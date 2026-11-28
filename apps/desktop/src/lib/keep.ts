@@ -11,6 +11,7 @@
  * `keep::keep_in_project`).
  */
 import { splitAsideNote, type NoteRow } from "./asideNotes";
+import { splitDismissNote } from "./askDismiss";
 
 export type KeepPhase = "idle" | "keeping" | "kept";
 
@@ -89,14 +90,24 @@ export interface SplitNote {
    *  (`asideNotes.ts`), drawn as a chip; absent when it carried none. Their
    *  block is part of `note`, so an edit puts it back with the files'. */
   aside?: NoteRow[];
+  /** Item 1032: the question he dismissed that the message told the model of (its first words); absent when
+   *  none. Its block is part of `note`, never drawn as his words. */
+  dismissed?: string;
 }
 
-/** Item 775: the asides' block off the end of his words, into the note. */
+/** Item 775: the asides' block off the end of his words, into the note; then item 1032's dismissed-question
+ *  block, which sits just before it. */
 function withAside(s: SplitNote): SplitNote {
   const a = splitAsideNote(s.said);
-  if (!a.rows) return s;
-  const block = s.said.slice(a.text.length).replace(/^\n\n/, "");
-  return { said: a.text, files: s.files, note: s.note ? `${block}\n\n${s.note}` : block, aside: a.rows };
+  const out: SplitNote = a.rows
+    ? (() => {
+        const block = s.said.slice(a.text.length).replace(/^\n\n/, "");
+        return { said: a.text, files: s.files, note: s.note ? `${block}\n\n${s.note}` : block, aside: a.rows };
+      })()
+    : s;
+  const d = splitDismissNote(out.said);
+  if (d.question === null) return out;
+  return { ...out, said: d.text, note: out.note ? `${d.block}\n\n${out.note}` : d.block, dismissed: d.question };
 }
 
 const FILES_HEAD = /^\[Attached (?:a file|files) — saved for you to open with your tools:\n/;

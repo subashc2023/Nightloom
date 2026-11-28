@@ -151,7 +151,10 @@ export type ChatAction =
   | { op: "kind"; kind: "build" | "chat" }
   | { op: "resume_limit" }
   | { op: "budget"; decision: string; text: string | null }
-  | { op: "checkpoint"; index: number };
+  | { op: "checkpoint"; index: number }
+  // Item 1032: the X on a chat's question, and its Show (the Mac tells the model with the next message).
+  | { op: "dismiss_ask"; question: string; options?: string[] }
+  | { op: "reopen_ask" };
 
 /** `ActReply`: the chat now showing (a fork's new id) and its log. */
 export interface ActReply {

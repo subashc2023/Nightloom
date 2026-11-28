@@ -165,6 +165,8 @@
   import { SECRET_DECLINED, secretView, type BwApi } from "../lib/secret";
   import { DRIVE_DECLINED, DRIVE_HEAD, DRIVE_NO_WHY, DRIVE_PHONE, driveWhy } from "../lib/drive";
   import SecretAsk from "./SecretAsk.svelte";
+  // Item 1032: the X on a reply's open question (the phone's form of the Mac's question card's X).
+  import { loadPhoneDismissed, phoneAskX, savePhoneDismissed, toggled } from "./askDismissPhone";
   // Item 300 (wave 8B F1): the drawer follows the finger; Recents and Projects.
   import { dragAxis, drawerX, fingerSpeed, settleOpen } from "./client";
   import { UNFILED, lastActive as chatWhen, projectSummaries, recentRows } from "./recents";
@@ -737,6 +739,21 @@
             ? "connected"
             : `no engine on ${hostWord}`,
   );
+
+  // Item 1032: the boxes he dismissed here (this page's store), and the Mac told so its next message says it.
+  let phoneDismissed = $state<string[]>(loadPhoneDismissed(typeof localStorage === "undefined" ? null : localStorage));
+  function setPhoneDismiss(key: string, on: boolean, ask: { question: string; options: string[] }) {
+    phoneDismissed = toggled(phoneDismissed, key, on);
+    savePhoneDismissed(phoneDismissed, typeof localStorage === "undefined" ? null : localStorage);
+    const via = sameHost ? client : chatClient;
+    const chat = chatId;
+    if (via && chat) {
+      void via.act(chat, on ? { op: "dismiss_ask", question: ask.question, options: ask.options } : { op: "reopen_ask" }, sendProject).catch(() => {
+        // An older Mac (or Away): the phone still hides it; the Mac's card stays.
+      });
+    }
+    if (on) note("Question dismissed — your next message tells Claude you skipped it. Show brings it back.");
+  }
 
   function note(text: string, open: string | null = null) {
     toast = text;
@@ -3703,7 +3720,7 @@
               {:else if s.part.removed}
                 <div class="part-gone" use:press={() => openMenu(r, s.part)}>[text removed]</div>
               {:else if s.part.text}
-                <div class="md" use:press={() => openMenu(r, s.part)} use:codeBlocks={copy} use:replyPages={{ copy }} use:replyMediaInline={{ chat: chatId, off: !canMedia }}>{@html renderMarkdown(shown[k] ?? s.part.text, { breaks: true, localImagesAsText: true })}</div>
+                <div class="md" use:press={() => openMenu(r, s.part)} use:codeBlocks={copy} use:replyPages={{ copy }} use:replyMediaInline={{ chat: chatId, off: !canMedia }} use:phoneAskX={{ chat: chatId, at: r.at, last: i === rows.length - 1, keys: phoneDismissed, set: setPhoneDismiss }}>{@html renderMarkdown(shown[k] ?? s.part.text, { breaks: true, localImagesAsText: true })}</div>
                 {#if canMedia}<ReplyMedia items={stripMedia(s.part.text, [])} chat={chatId} />{/if}
               {/if}
             {/each}
@@ -5454,6 +5471,57 @@
   :global(.nl-ask .nl-ask-o) {
     margin: 0;
     padding-left: 1.2em;
+  }
+  /* Item 1032: the X on the open question's box (top right, a 32 px touch target), and the folded line. */
+  :global(.nl-ask) {
+    position: relative;
+  }
+  :global(.nl-ask > .nl-ask-x) {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink2);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  :global(.nl-ask > .nl-ask-x:active) {
+    background: var(--line2);
+    color: var(--ink);
+  }
+  :global(.nl-ask > .nl-ask-folded) {
+    display: none;
+    font-size: 0.85em;
+    color: var(--ink2);
+  }
+  :global(.nl-ask-show) {
+    font: inherit;
+    padding: 2px 10px;
+    border: 1px solid var(--line2);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  :global(.nl-ask-show:active) {
+    background: var(--line2);
+  }
+  :global(.nl-ask[data-dismissed] > :not(.nl-ask-folded)) {
+    display: none;
+  }
+  :global(.nl-ask[data-dismissed] > .nl-ask-folded) {
+    display: block;
+  }
+  :global(.nl-ask[data-dismissed]) {
+    padding: 6px 12px;
+  }
+  :global(.nl-ask:has(> .nl-ask-x) > .nl-ask-h) {
+    padding-right: 26px;
   }
 
   /* ---- cards ---- */
