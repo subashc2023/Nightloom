@@ -421,16 +421,43 @@ fn keep_the_name(parent: &Session, fork: &mut Session, first: Option<&str>) {
 /// Continue `parent` in a fresh chat after a hand-off (backlog 086): empty,
 /// in the same folder, linked by `forked_from` with `reason: "handoff"`,
 /// with no CLI conversation to resume.
+///
+/// Item 1037: a parent in a research thread whose title is a series name
+/// ("Stuart POC 3 (x)") hands its next chat the keyword and the next
+/// number at once — "Stuart POC 4", written `by: model` so its first
+/// naming fills in the description (`chat_series`). Any other parent's
+/// next chat starts untitled, as before.
 pub fn continue_from(
     parent: &Session,
     log_dir: &Path,
     agent: Option<&mut ClaudeCodeAgent>,
 ) -> Result<Session, String> {
-    let next = parent.continued_from(log_dir).map_err(|e| e.to_string())?;
+    let mut next = parent.continued_from(log_dir).map_err(|e| e.to_string())?;
     if let Some(agent) = agent {
         agent.set_resume(None);
     }
+    if let Some(title) = crate::chat_series::handoff_title(parent, &thread_titles(parent, log_dir))
+    {
+        next.record_title_by(title, nightloom_core::TitleBy::Model);
+    }
     Ok(next)
+}
+
+/// The titles of the other chats in `parent`'s thread in `log_dir`, for the
+/// next number of its series; empty when it is in no thread or the folder
+/// cannot be listed (the next number is then the parent's + 1).
+fn thread_titles(parent: &Session, log_dir: &Path) -> Vec<String> {
+    let Some(thread) = parent.thread() else {
+        return Vec::new();
+    };
+    crate::store::list(log_dir)
+        .map(|all| {
+            all.into_iter()
+                .filter(|s| s.id != parent.id && s.thread.as_deref() == Some(thread))
+                .filter_map(|s| s.title)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Move the log at `path` (chat `full_id`) to `<log_dir>/trash/` — the
@@ -1603,6 +1630,39 @@ mod tests {
             carry_subagents_after_turn_in(&fresh, &projects, &cwd, "next-2"),
             0
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Item 1037, the spec's check: a hand-off of "Stuart POC 3 (x)" in a
+    /// thread names its next chat "Stuart POC 4" at once — past a sibling
+    /// that already holds 4 — and its first naming then writes only the
+    /// description. A loose chat's hand-off starts untitled, as before.
+    #[test]
+    fn a_hand_off_in_a_thread_continues_the_series() {
+        let root = std::env::temp_dir().join(format!("nl-1037-{}", uuid::Uuid::new_v4()));
+        let logs = root.join("sessions");
+        std::fs::create_dir_all(&logs).unwrap();
+        let mut parent = Session::start(&logs, ChatMode::Normal, ChatKind::Build).unwrap();
+        parent.record_thread(Some("proof-of-concept".into()));
+        parent.record_user("check the Hertz demo");
+        parent.record_title_by("Stuart POC 3 (x)", nightloom_core::TitleBy::Model);
+        let next = continue_from(&parent, &logs, None).unwrap();
+        assert_eq!(next.title(), Some("Stuart POC 4"));
+        assert_eq!(next.thread(), Some("proof-of-concept"));
+        assert!(!next.named_by_user());
+        assert_eq!(
+            crate::chat_name::title_state(&next),
+            crate::chat_name::TitleState::Default,
+            "its first naming is still due"
+        );
+        drop(next);
+        let again = continue_from(&parent, &logs, None).unwrap();
+        assert_eq!(again.title(), Some("Stuart POC 5"), "4 is taken");
+
+        let mut loose = Session::start(&logs, ChatMode::Normal, ChatKind::Build).unwrap();
+        loose.record_user("q");
+        loose.record_title_by("Stuart POC 3 (x)", nightloom_core::TitleBy::Model);
+        assert_eq!(continue_from(&loose, &logs, None).unwrap().title(), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
