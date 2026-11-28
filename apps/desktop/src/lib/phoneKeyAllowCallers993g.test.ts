@@ -16,7 +16,8 @@ describe("993g: enrollment cannot complete without the Mac window's command", ()
       const p = join(dir, n);
       return statSync(p).isDirectory() ? files(p) : /\.(ts|svelte)$/.test(n) && !/\.test\.ts$/.test(n) ? [p] : [];
     });
-  const all = files(src).map((p) => [p.slice(src.length + 1), readFileSync(p, "utf8")] as const);
+  // Posix separators, so the paths match on the Windows CI runner too.
+  const all = files(src).map((p) => [p.slice(src.length + 1).replace(/\\/g, "/"), readFileSync(p, "utf8")] as const);
 
   it("the window calls phone_key_allow from the Allow button's component only", () => {
     // The command's one binding, and that binding's one caller.
@@ -41,7 +42,7 @@ describe("993g: enrollment cannot complete without the Mac window's command", ()
     for (const p of [...rust(join(root, "crates")), ...rust(join(root, "apps", "desktop", "src-tauri", "src"))]) {
       // Code before a file's test module (test modules sit at the end of a file here).
       const code = readFileSync(p, "utf8").split(/^#\[cfg\(test\)\]/m)[0];
-      for (const line of code.split("\n")) if (/\.allow\(&/.test(line) && !line.trim().startsWith("//")) callers.push(`${p.slice(root.length + 1)}: ${line.trim()}`);
+      for (const line of code.split("\n")) if (/\.allow\(&/.test(line) && !line.trim().startsWith("//")) callers.push(`${p.slice(root.length + 1).replace(/\\/g, "/")}: ${line.trim()}`);
     }
     expect(callers).toEqual(["apps/desktop/src-tauri/src/remote.rs: phone_keys().allow(&id, &code, chrono::Utc::now())?;"]);
   });
