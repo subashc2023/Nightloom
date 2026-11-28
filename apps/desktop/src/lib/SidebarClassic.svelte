@@ -23,6 +23,9 @@
   import { type SidebarRow } from "./forkTree";
   import { newInThreadTip } from "./thread";
   import { openThreadAs, openThreadView, revealThread } from "./threadPanel.svelte";
+  // Item 1037: name a thread's existing chats as a series (N2), once.
+  import ThreadRenameOffer from "./ThreadRenameOffer.svelte";
+  import { refreshSessions } from "./state.svelte";
   // Edits as versions (item 299): Make main, and the chat made main in
   // its original's row.
   import { canMakeMain } from "./versions";
@@ -472,6 +475,9 @@
                 >+</button>
               {/if}
             </div>
+            {#if !g.missing}
+              <ThreadRenameOffer mode="nudge" project={app.project?.id ?? null} slug={g.slug} title={g.title} onrenamed={() => void refreshSessions()} />
+            {/if}
             {#if g.open}
               <div class="tg-rows">
                 {#each g.rows as r (r.meta.id)}{@render chatRow(r, g.slug)}{/each}
@@ -547,11 +553,15 @@
               onclick={() => T.threadPick((g) => void newChatInThread(g.slug))}>New chat in this thread</button
             >
             <button role="menuitem" use:tip={"The thread's name only; its folder and slug stay, so its chats still find it"} onclick={() => T.threadPick(T.startThreadRename)}>Rename</button>
+            <button role="menuitem" use:tip={"Rename its chats \"keyword number (what it did)\"; names you typed stay"} onclick={() => T.threadPick((g) => (T.renameOfferFor = { slug: g.slug, title: g.title }))}>Name chats as a series…</button>
             <button role="menuitem" onclick={() => T.threadPick((g) => void revealThread(g.slug))}>Reveal in Finder</button>
             <div class="row-sep"></div>
             <button role="menuitem" onclick={() => T.threadPick((g) => (T.deletingThread = g))}>Delete thread…</button>
           {/if}
         </div>
+      {/if}
+      {#if T.renameOfferFor}
+        <ThreadRenameOffer project={app.project?.id ?? null} slug={T.renameOfferFor.slug} title={T.renameOfferFor.title} onclose={() => (T.renameOfferFor = null)} onrenamed={() => void refreshSessions()} />
       {/if}
       {#if T.rowMenu}
         <button class="scrim" aria-label="Close" onclick={() => (T.rowMenu = null)} oncontextmenu={(e) => { e.preventDefault(); T.rowMenu = null; }}></button>

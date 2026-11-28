@@ -427,6 +427,8 @@ export function sidebarLogic(props: () => SidebarLogicProps) {
     await renameThread(slug, name);
   }
   let deletingThread = $state<ThreadGroup | null>(null);
+  // Item 1037: the thread whose "Name chats as a series" dialog is open (both looks' thread menus).
+  let renameOfferFor = $state<{ slug: string; title: string } | null>(null);
   function confirmDeleteThread() {
     const g = deletingThread;
     deletingThread = null;
@@ -976,6 +978,12 @@ export function sidebarLogic(props: () => SidebarLogicProps) {
     },
     set deletingThread(v) {
       deletingThread = v;
+    },
+    get renameOfferFor() {
+      return renameOfferFor;
+    },
+    set renameOfferFor(v) {
+      renameOfferFor = v;
     },
     get disableBusy() {
       return disableBusy;
