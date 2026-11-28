@@ -71,13 +71,14 @@ describe("548: which waiting messages the transcript draws", () => {
   });
   it("the state lines are short, the long ones stay as their tips", () => {
     expect(pb.pendingHead("turn-end")).toBe("queued · goes when this turn ends");
-    expect(pb.pendingHead("next-step")).toBe("waiting for a gap · goes at Claude's next step");
-    expect(pb.pendingHead("now")).toContain("interrupting");
-    expect(pb.pendingHead("turn-end", false, "stopped")).toBe("queued · held — you stopped the turn");
-    expect(pb.pendingHead("turn-end", false, "wrapped")).toContain("HANDOFF.md");
-    expect(pb.pendingHead("turn-end", false, "idle")).toBe("queued · waiting to send");
+    // Item 1039: the handed-in row's line says what it waits on (midturn1039.test.ts).
+    expect(pb.pendingHead("next-step")).toBe("goes at Claude's next step");
+    expect(pb.pendingHead("now")).toContain("sending now");
+    expect(pb.pendingHead("turn-end", "stopped")).toBe("queued · held — you stopped the turn");
+    expect(pb.pendingHead("turn-end", "wrapped")).toContain("HANDOFF.md");
+    expect(pb.pendingHead("turn-end", "idle")).toBe("queued · waiting to send");
     expect(pb.heldTip("stopped")).toContain("Send now");
-    expect(midSrc).toContain("use:tip={held ? heldTip(held) : pendingLabel(st, arrive)}");
+    expect(midSrc).toContain("use:tip={held ? heldTip(held) : plan ? waitTip(st, wait, plan.plan, plan.why, agents) : pendingLabel(st, wait)}");
   });
   it("no waiting message's whole text is a hover tip under Filament IV", () => {
     const fil = composerSrc.slice(composerSrc.indexOf('<div class="queue-row fil"'), composerSrc.indexOf("{/if}\n      {/each}"));
@@ -195,7 +196,6 @@ describe("549: every action is an icon with a name, a tip and the keyboard", () 
       ["send-held", "sendHeld(row!.id)"],
       ["send-reply", "sendAsReply(chatKey, row!.id)"],
       ["send-now", "sendNow(chatKey, row!.id)"],
-      ["arrive", "letArrive[row!.id] = true"],
       ["edit", "editPending(chatKey, row!.id)"],
       // Item 925: at once, no confirm (was "confirming = true").
       ["cancel", "cancelPending(chatKey, row!.id)"],

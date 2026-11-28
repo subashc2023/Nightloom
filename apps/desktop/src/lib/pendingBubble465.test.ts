@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "./api";
 import { drafts, enqueueMessage, historyFor, markInjected, readDraft } from "./drafts.svelte";
-import { cancelPending, editPending, offersChoice, pendingLabel, pendingRows, pendingState } from "./pendingBubble.svelte";
+import { cancelPending, editPending, offersSendNow, pendingLabel, pendingRows, pendingState } from "./pendingBubble.svelte";
 import assistantMessageLogicRaw from "./assistantMessage/logic.svelte.ts?raw";
 import assistantSourceRaw from "./AssistantMessage.svelte?raw";
 const assistantSource = asOneFile(assistantSourceRaw, assistantMessageLogicRaw);
@@ -27,23 +27,19 @@ beforeEach(() => {
 });
 
 describe("where a pending message stands", () => {
-  it("handed to the turn: next step, with Send now and Let it arrive", () => {
+  // ~~Let it arrive~~ — item 1039 (2026-11-28): gone; one Send now.
+  it("handed to the turn: next step, with Send now", () => {
     const s = pendingState({ inject: { id: "u", turn: "t" } });
     expect(s).toBe("next-step");
-    expect(offersChoice(s, false)).toBe(true);
+    expect(offersSendNow(s, "now")).toBe(true);
     expect(pendingLabel(s)).toMatch(/^not sent yet/);
+    expect(pendingLabel(s)).toBe("not sent yet — goes at Claude's next step");
   });
 
-  it("after Let it arrive: no choice left, still not sent", () => {
-    expect(offersChoice("next-step", true)).toBe(false);
-    expect(pendingLabel("next-step", true)).toBe("not sent yet — waiting for a gap: Claude reads it at its next step");
-  });
-
-  it("sending now, and a row the turn cannot take (provider engine, files): no Send now", () => {
+  it("sending now: no Send now left; a row not handed in: goes when the turn ends", () => {
     expect(pendingState({ inject: { id: "u", turn: "t", now: true } })).toBe("now");
-    expect(offersChoice("now", false)).toBe(false);
+    expect(offersSendNow("now", "now")).toBe(false);
     expect(pendingState({})).toBe("turn-end");
-    expect(offersChoice("turn-end", false)).toBe(false);
     expect(pendingLabel("turn-end")).toContain("goes when this turn ends");
   });
 
@@ -98,7 +94,7 @@ describe("the wiring", () => {
     expect(transcriptSource).toContain("<PendingBubbles of={src.queue} />");
     expect(bubbleSource).not.toContain("Cancel this message?");
     expect(bubbleSource).toContain('data-mt="send-now"');
-    expect(bubbleSource).toContain('data-mt="arrive"');
+    expect(bubbleSource).not.toContain('data-mt="arrive"');
   });
 });
 

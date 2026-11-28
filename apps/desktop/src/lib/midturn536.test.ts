@@ -28,7 +28,8 @@ const api = await import("./api");
 const { drafts, enqueueMessage, readDraft } = await import("./drafts.svelte");
 const st = await import("./state.svelte");
 const { app, applyTurnEvent, injectIntoTurn, openChatKey, send, remoteSend, takeQueued, takeStopSend, frontQueued, handReason, sendNowPlan, RETRY_HAND_MS, turnWasStopped } = st;
-const { offersInterrupt: offersSendNow, pendingLabel, pendingState, interruptSend: sendNow, interruptTip: sendNowTip } = await import("./pendingBubble.svelte");
+// Item 1039: Send now is 536/720's Interrupt and send again, under its old name.
+const { offersSendNow, pendingLabel, pendingState, sendNow, waitTip } = await import("./pendingBubble.svelte");
 const composerSrc = (await import("./Composer.svelte?raw")).default as string;
 
 const CHAT = "chat-536";
@@ -113,7 +114,7 @@ describe("536: the root cause — an un-handed row waited for a CLI init that ne
     // The bubble offers Send now even so.
     expect(sendNowPlan(key, row.id)).toBe("hand");
     expect(offersSendNow("turn-end", "hand")).toBe(true);
-    expect(pendingLabel("turn-end")).toContain("or interrupt and send");
+    expect(pendingLabel("turn-end")).toContain("or Send now");
     // The turn's stdin opens; an ordinary event comes (no new `init`).
     inject.mockImplementation(async () => true);
     applyTurnEvent({ type: "thinking_delta", text: "…", chat: CHAT } as never);
@@ -148,7 +149,7 @@ describe("536: Send now on a row handed in — Claude Code's own send now", () =
     const row = enqueueMessage(key, "look here", []);
     await injectIntoTurn(key, row);
     expect(sendNowPlan(key, row.id)).toBe("now");
-    expect(sendNowTip("now")).toContain("Claude Code's own send now");
+    expect(waitTip("next-step", null, "now")).toContain("read at once");
     await sendNow(key, row.id);
     expect(sendNowInjected).toHaveBeenCalledTimes(1);
     expect(cancel).not.toHaveBeenCalled();
@@ -185,12 +186,13 @@ describe("536: Send now on an un-handed row — Stop the turn, send this at once
     const row = enqueueMessage(key, "STOP spawning helpers", []);
     await injectIntoTurn(key, older);
     await injectIntoTurn(key, row);
-    expect(sendNowTip("hand", "no-inbox")).toContain("stops the turn instead");
+    expect(waitTip("turn-end", null, "hand", "no-inbox")).toContain("the running step is not taking messages yet");
     await sendNow(key, row.id);
     // It tried the hand-in first, then stopped.
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(cancel.mock.calls[0]![0]).toBe(CHAT);
-    expect(app.toasts.some((t) => t.text.includes("the reply so far stays"))).toBe(true);
+    // ~~A "Stopping the turn — the reply so far stays" toast~~ — item 1039: Send now says nothing of its own.
+    expect(app.toasts.some((t) => t.text.includes("the reply so far stays"))).toBe(false);
     expect(readDraft(key).queue[0]!.id).toBe(row.id);
     finish({ ...ENDED, stop_reason: "stopped" });
     await going;
@@ -271,7 +273,8 @@ describe("536: the class — every kind of running turn", () => {
     expect(inject).not.toHaveBeenCalled();
     expect(handReason(key, row.id)).toBe("provider");
     expect(sendNowPlan(key, row.id)).toBe("stop");
-    expect(sendNowTip("stop", "provider")).toContain("this engine cannot take a message");
+    expect(waitTip("turn-end", null, "stop", "provider")).toContain("this engine cannot take a message");
+    expect(waitTip("turn-end", null, "stop", "provider")).toContain("stops the turn");
     await sendNow(key, row.id);
     expect(cancel).toHaveBeenCalledTimes(1);
   });

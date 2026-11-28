@@ -21,7 +21,7 @@ const api = await import("./api");
 const { drafts, enqueueMessage, loadDrafts, readDraft, serializeDrafts } = await import("./drafts.svelte");
 const { app, applyTurnEvent, injectIntoTurn, openChatKey, replyToPending, resolveApproval, send } = await import("./state.svelte");
 const { handBack, handBackLine, SLOW_MS } = await import("./handBack.svelte");
-const { offersChoice, offersReply, pendingLabel, pendingRows, pendingState, sendAsReply } = await import("./pendingBubble.svelte");
+const { offersSendNow, offersReply, pendingLabel, pendingRows, pendingState, sendAsReply } = await import("./pendingBubble.svelte");
 const { askKind, carriesAlone, FOLLOWS, pendingFor } = await import("./askReply");
 
 const CHAT = "chat-522";
@@ -126,7 +126,7 @@ describe("522: a message sent while a prompt waits goes at once, as his reply", 
     expect(held.inject).toMatchObject({ id: reply.id, reply: true });
     expect(pendingState(held, false)).toBe("replying");
     expect(pendingLabel("replying")).toBe("sending — in place of an answer");
-    expect(offersChoice("replying", false)).toBe(false);
+    expect(offersSendNow("replying", "none")).toBe(false);
     applyTurnEvent({ type: "tool_result", tool_use_id: "toolu_q", name: "AskUserQuestion", content: "…", is_error: true, chat: CHAT } as never);
     applyTurnEvent({ type: "message_delivered", id: reply.id, text: reply.text, after: "in place of an answer to AskUserQuestion", chat: CHAT } as never);
     expect(readDraft(key).queue).toEqual([]);

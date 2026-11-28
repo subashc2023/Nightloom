@@ -129,7 +129,7 @@
   import { cacheFrame, cacheLook } from "./cacheLook.svelte";
   import ThreadPicker from "./ThreadPicker.svelte";
   import HandoffGoal from "./HandoffGoal.svelte";
-  import { chatThread, refreshThreadFlags, injectIntoTurn, sendNowRow, openChatKey, takeQueued, takeStopSend, frontQueued, stopSendFor } from "./state.svelte";
+  import { chatThread, refreshThreadFlags, injectIntoTurn, openChatKey, takeQueued, takeStopSend, frontQueued, stopSendFor, asideSendNow, registerAsideSendNow } from "./state.svelte";
   import { injectChip, queueHeadLabel } from "./midTurn";
   import { rowsOf } from "./subagentRows";
   import { draftEstimate, draftEstimateTitle, draftExact, draftExactTitle, EXACT_TOKENS_FROM, fmtTokens } from "./tokens";
@@ -142,7 +142,7 @@
   import { declaredKind, useEngine } from "./state.svelte";
   import { openSession } from "./state.svelte";
   import { handoffChildren } from "./chatList";
-  import { bubbledRows, cancelPending, registerSendHeld } from "./pendingBubble.svelte";
+  import { bubbledRows, cancelPending, registerSendHeld, sendNow } from "./pendingBubble.svelte";
   import WaitAct from "./WaitAct.svelte";
   import {
     canUndo,
@@ -2796,6 +2796,20 @@
     if (!q) return;
     await asideDispatch(a, q.text, q.attachments);
   }
+  // Item 1039: an aside's Send now — the row to the head of this box's
+  // queue; a running answer is stopped (what arrived stays) and its end
+  // sends it (the effect below), else it goes at once.
+  $effect(() =>
+    untrack(() =>
+      aside
+        ? registerAsideSendNow(key, async (qid) => {
+            if (!frontQueued(key, qid)) return;
+            if (aside && asideBusy) stopAside(aside);
+            else await asideDrain();
+          })
+        : undefined,
+    ),
+  );
   // An answer that ends while a message is held sends the next (283).
   let wasBusy = untrack(() => asideBusy);
   $effect(() => {
@@ -4102,7 +4116,10 @@
           <span class="queue-text" use:tip={q.text} data-find-text={q.text}>{#if handoffHere && q.id === handoff.queuedId}<span class="ns-chip mono" use:tip={"Put here by Nightloom: the window crossed this chat's hand-off mark while you were away. × takes it back."}>wrap-up · queued while you were away</span> {/if}<MathText text={firstLine(q.text) || "(no text)"} />{#if q.attachments.length > 0} <span class="ns-chip mono">{q.attachments.length} {q.attachments.length === 1 ? "file" : "files"}</span>{/if}</span>
           {#if q.inject}{@const chip = injectChip(q.inject)}<span class="ns-chip mono" data-inject={chip.state} use:tip={chip.tip}>{chip.label}</span>{/if}
           {#if q.inject && q.inject.after === undefined && !q.inject.now}
-            <button class="ns-btn ghost small" data-send-now use:tip={"Interrupt and send: stop what Claude is doing (a long answer, a long command) and give it this message at once — as Claude Code's own send now does. The reply so far stays and the turn goes on. Left alone, the message slips in at Claude's next gap."} onclick={() => void sendNowRow(key, q.id)}>interrupt and send</button>
+            <!-- Item 1039: the bubble's Send now, the same path (no confirm). -->
+            <button class="ns-btn small" data-send-now use:tip={"Send now: Claude Code's own send now — the step Claude is in is cut and it reads this at once; the reply so far stays and the turn goes on. Left alone, it is read at Claude's next step."} onclick={() => void sendNow(key, q.id)}>Send now</button>
+          {:else if aside && asideBusy}
+            <button class="ns-btn small" data-send-now use:tip={"Send now: stop this answer (what arrived stays) and ask this next"} onclick={() => void asideSendNow(key, q.id)}>Send now</button>
           {/if}
           {#if q.inject?.after === undefined}
             <button class="ns-btn ghost small" use:tip={"Back into the message box"} onclick={() => void takeBack(q.id)}>take back</button>
@@ -4129,7 +4146,10 @@
             {#if q.inject}{@const chip = injectChip(q.inject)}<span class="ns-chip mono" data-inject={chip.state} use:tip={chip.tip}>{chip.label}</span>{/if}
             <span class="queue-acts">
               {#if q.inject && q.inject.after === undefined && !q.inject.now}
-                <WaitAct icon="stop" label="Interrupt and send" hint="stop what Claude is doing (a long answer, a long command) and give it this message at once — as Claude Code's own send now does; the reply so far stays and the turn goes on. Left alone, the message slips in at Claude's next gap" data-send-now="" onclick={() => void sendNowRow(key, q.id)} />
+                <!-- Item 1039: the bubble's Send now, the same path (no confirm). -->
+                <WaitAct icon="send" accent label="Send now" hint="Claude Code's own send now: the step Claude is in is cut and it reads this at once; the reply so far stays" data-send-now="" onclick={() => void sendNow(key, q.id)} />
+              {:else if aside && asideBusy}
+                <WaitAct icon="send" accent label="Send now" hint="stop this answer (what arrived stays) and ask this next" data-send-now="" onclick={() => void asideSendNow(key, q.id)} />
               {/if}
               {#if q.inject?.after === undefined}
                 <WaitAct icon="pencil" label="Take back" hint="back into the message box" onclick={() => void takeBack(q.id)} />
