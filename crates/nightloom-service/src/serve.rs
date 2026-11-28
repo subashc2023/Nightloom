@@ -1596,7 +1596,9 @@ impl ServeHost {
             ChatAction::Compact
             | ChatAction::ResumeLimit
             | ChatAction::Budget { .. }
-            | ChatAction::Checkpoint { .. } => Err(not_yet(&action)),
+            | ChatAction::Checkpoint { .. }
+            | ChatAction::DismissAsk { .. }
+            | ChatAction::ReopenAsk => Err(not_yet(&action)),
         }
     }
 
@@ -1695,6 +1697,8 @@ fn not_yet(action: &ChatAction) -> String {
         ChatAction::ResumeLimit => "resuming after a usage limit",
         ChatAction::Budget { .. } => "answering a turn's budget",
         ChatAction::Checkpoint { .. } => "setting a checkpoint",
+        // Item 1032: the dismissal is the Mac's (its next message tells the model); the phone keeps its own.
+        ChatAction::DismissAsk { .. } | ChatAction::ReopenAsk => "dismissing a question",
         _ => "this action",
     };
     format!("{what} is not on the away server yet — do it on the Mac")
@@ -2151,7 +2155,10 @@ impl Host for ServeHost {
             ChatAction::Budget { decision, text } => {
                 return self.budget(chat, decision, text.clone()).await;
             }
-            ChatAction::Compact | ChatAction::Checkpoint { .. } => return Err(not_yet(&action)),
+            ChatAction::Compact
+            | ChatAction::Checkpoint { .. }
+            | ChatAction::DismissAsk { .. }
+            | ChatAction::ReopenAsk => return Err(not_yet(&action)),
             _ => {}
         }
         let (project, path, session) = self.load(chat).await?;

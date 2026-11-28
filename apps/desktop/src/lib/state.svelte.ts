@@ -193,6 +193,7 @@ import { withNote } from "./asideNotes";
 import { loadNoteDrafts, noteDraftsWriter, type DraftBase } from "./noteDraftStore";
 import { saveDelay } from "./drafts.svelte";
 import { restoreAsideNotes, takeAsideNote } from "./asideNotes.svelte";
+import { restoreDismiss, takeDismissNote } from "./askDismiss.svelte";
 import { resolveAsideApproval } from "./asideAsk.svelte";
 import { loadCentreMode, loadNeedsSeen, type CentreMode } from "./oneButton";
 export { TOAST_MS, ACTION_TOAST_MS, IMPORTANT_TOAST_MS, addToast, dismissToast, runToastAction, holdToast, releaseToast, copyToast, progressToast, updateToast, settleToast };
@@ -2161,8 +2162,10 @@ export async function runInChat(
   const project = was?.project ?? null;
   // Item 775: what asides of this chat changed since its last turn, at the
   // end of the message (past the cached prefix).
+  // Item 1032: a question he dismissed rides it too, before the asides' block (which ends the message).
+  const dismissNote = takeDismissNote(id);
   const asideNote = takeAsideNote(id);
-  const text = withNote(q.text, asideNote?.text ?? "");
+  const text = withNote(withNote(q.text, dismissNote?.text ?? ""), asideNote?.text ?? "");
   const turn: TurnCtx = { chat: id, detached: true, key: newTurnKey(), contextLimit: ended.contextLimit, pendingKey: null, choice: ended.choice };
   const mine: SessionEvent = {
     event: "user_message",
@@ -2216,6 +2219,7 @@ export async function runInChat(
     // Item 775: a failed send may not have reached the chat — its notes
     // wait again (told twice is harmless; never told is the harm).
     if (asideNote) restoreAsideNotes(id, asideNote.notes);
+    if (dismissNote) restoreDismiss(id, dismissNote.rec);
   }
   // Refused before anything was sent (the chat not loaded, or its project
   // closed with no agent of its own): back at the head of its own queue.
@@ -2566,6 +2570,9 @@ async function sendAgent(
   // Item 775: what asides of this chat changed since its last turn, at the
   // end of his message — past the cached prefix, which stays as it was.
   const noteChat = target?.chat ?? app.activeSessionId;
+  // Item 1032: a question he dismissed, told as dismissed (not answered) — before the asides' block.
+  const dismissNote = takeDismissNote(noteChat);
+  if (dismissNote) text = withNote(text, dismissNote.text);
   const asideNote = takeAsideNote(noteChat);
   if (asideNote) text = withNote(text, asideNote.text);
   // Item 699: the replies the log holds now — the turn's first round is
@@ -2683,6 +2690,7 @@ async function sendAgent(
     failed = String(e);
     // Item 775: as `runInChat` — a failed send's notes wait again.
     if (asideNote && noteChat) restoreAsideNotes(noteChat, asideNote.notes);
+    if (dismissNote && noteChat) restoreDismiss(noteChat, dismissNote.rec);
     if (turn.detached) {
       endBackground(turn, failed, null);
       return;

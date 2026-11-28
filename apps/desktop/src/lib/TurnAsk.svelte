@@ -19,6 +19,8 @@
    */
   import AskQuestions from "./AskQuestions.svelte";
   import AskLock from "./AskLock.svelte";
+  import Icon from "./Icon.svelte";
+  import { tip } from "./tip";
   import { flyAnswer } from "./askMotion";
   import { answerText, isAnswered } from "./askQuestions";
   import type { Ask } from "./askTag";
@@ -37,6 +39,7 @@
     files = [],
     onfiles,
     onunfile,
+    ondismiss,
   }: {
     ask: Ask;
     /** Unique per card (chat + reply): element ids, and the key his unsent words are kept under. */
@@ -53,6 +56,9 @@
     files?: { id: number; name: string; pending?: boolean }[];
     onfiles?: (list: File[]) => void;
     onunfile?: (id: number) => void;
+    /** Item 1032: the X at the card's top right — hide it without answering (the host keeps the dismissal and
+     *  offers it back). Without it, no X. */
+    ondismiss?: () => void;
   } = $props();
 
   // (Read once, at mount: a function, so the prop is not captured as a stale value.)
@@ -118,6 +124,10 @@
   }
 </script>
 
+{#snippet dismissX()}
+  <button type="button" class="ta-x" aria-label="Dismiss this question without answering" use:tip={"Dismiss — no answer sent\nShow brings it back"} onclick={() => ondismiss?.()}><Icon name="x" size={12} /></button>
+{/snippet}
+
 <div class="turn-ask lk-shell" class:sending={sending || queued !== null} data-queued={queued !== null ? "1" : undefined} data-turn-ask={idBase} data-stack={stack ? "1" : undefined} aria-busy={sending || queued !== null} bind:this={shell}>
   <AskLock />
   <AskQuestions
@@ -133,6 +143,7 @@
     files={{ 0: files }}
     onfiles={onfiles ? (_i, list) => onfiles(list) : undefined}
     onunfile={(_i, id) => onunfile?.(id)}
+    tail={ondismiss && queued === null && !sending ? dismissX : undefined}
   />
   {#if queued !== null}
     <div class="ta-foot"><div class="ta-note">Queued — it goes when the running work allows. Remove it from the queue under the message box to answer differently.</div></div>
@@ -159,6 +170,43 @@
     :global(:where(:root:not([data-layout="classic"]))) .turn-ask :global(.aq-one) {
       letter-spacing: 0.04em;
     }
+  }
+  /* Item 1032: the X at the strip's right — quiet until hovered, highlighted on hover and press. */
+  .ta-x {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin-right: -4px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--dim);
+    cursor: pointer;
+    transition:
+      background 120ms ease,
+      border-color 120ms ease,
+      color 120ms ease;
+  }
+  .ta-x:hover {
+    color: var(--ink);
+    background: var(--well2, var(--well));
+    border-color: var(--line2);
+  }
+  .ta-x:active {
+    transform: translateY(1px);
+    background: var(--well);
+  }
+  .ta-x:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .ta-x:hover {
+    color: var(--accent-ink);
+    border-color: color-mix(in srgb, var(--accent) 50%, var(--line2));
+    box-shadow: var(--glow-main, none);
   }
   .turn-ask.sending {
     opacity: 0.6;

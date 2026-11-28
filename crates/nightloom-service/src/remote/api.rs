@@ -296,6 +296,15 @@ pub enum ChatAction {
     Checkpoint {
         index: usize,
     },
+    /// Item 1032: the chat's turn-end question hidden without an answer (the
+    /// card's X); the Mac tells the model so with his next message there.
+    DismissAsk {
+        question: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        options: Vec<String>,
+    },
+    /// Item 1032: the dismissed question back (Show); no note goes.
+    ReopenAsk,
 }
 
 impl ChatAction {

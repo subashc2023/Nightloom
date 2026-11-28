@@ -21,6 +21,7 @@ import { answeredWhen, extractAsk, pendingAsk, type Ask } from "./askTag";
 import { followUpTitle, homeNeeds, isHeld, needRows, parseEnded, seenNow, trimEnded, type HomeNeeds, type EndedTurn, type NeedRow, type OpenBlocker, type PendingProposal, type ShippedItem } from "./needsYou";
 import { proposalNoticeId } from "./centre";
 import { home } from "./home.svelte";
+import { isDismissed, reopenAsk } from "./askDismiss.svelte";
 
 export const ENDED_KEY = "nightloom.needsYou.ended";
 export const DRAFTS_KEY = "nightloom.needsYou.drafts";
@@ -171,11 +172,13 @@ export async function reviewProposalRow(row: NeedRow): Promise<void> {
 
 /** Every row of the view, now. */
 export function needsNow(): NeedRow[] {
-  const here = hereAsk();
+  // Item 1032: a question he dismissed (the card's X) waits on him nowhere until he reopens it.
+  const shown = hereAsk();
+  const here = shown && !isDismissed(app.activeSessionId, shown.ask) ? shown : null;
   const target = here ? hereTarget() : null;
   return needRows({
     runs: allRunning(),
-    ended: needs.ended,
+    ended: needs.ended.filter((x) => !(x.ask && isDismissed(x.chat, x.ask))),
     here: here && target ? { ...target, ask: here.ask } : null,
     blockers: needs.blockers,
     shipped: needs.shipped,
@@ -288,6 +291,8 @@ export async function answerAsk(
 ): Promise<boolean> {
   const text = answer.trim();
   if (!t || !text) return false;
+  // Item 1032: an answer to a question he had dismissed is an answer — its message carries no "dismissed" note.
+  if (isDismissed(t.chat, ask)) reopenAsk(t.chat);
   const how = sendTo(t, text, attachments);
   if (!how) return false;
   if (how.queued !== null) {

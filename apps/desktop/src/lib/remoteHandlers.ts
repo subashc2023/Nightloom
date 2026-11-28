@@ -85,6 +85,7 @@ import type { ApprovalDecision, ChatKind, DocumentInput, EditableLayer, ImageInp
 import type { SubagentLimits } from "./catalog";
 import { modelList } from "./modelList.svelte";
 import type { Aim } from "./aim";
+import { dismissAsk, reopenAsk } from "./askDismiss.svelte";
 
 // ---- the wire shapes (design §4; 1A's `remote/api.rs` is the contract) ----
 
@@ -112,7 +113,10 @@ export type ChatAction =
   | { op: "kind"; kind: string }
   | { op: "resume_limit" }
   | { op: "budget"; decision: string; text?: string | null }
-  | { op: "checkpoint"; index: number };
+  | { op: "checkpoint"; index: number }
+  // Item 1032: the phone's X on a chat's question (and its Show) — the Mac's dismissal, told with his next message.
+  | { op: "dismiss_ask"; question: string; options?: string[] }
+  | { op: "reopen_ask" };
 
 /** The chat now showing (a fork's new id) and its log; `note` when the
  *  action did something other than change the log now (wave 5: a resume
@@ -320,7 +324,15 @@ export async function runAct(chat: string, project: string | null, action: ChatA
       if (app.limitResumeAt != null) {
         return { ...replyOf(chat), note: `already scheduled for ${clock(app.limitResumeAt)}` };
       }
+      break;
     }
+    // Item 1032: by id, no open (nothing on his screen moves); the log is not changed.
+    case "dismiss_ask":
+      dismissAsk(chat, { question: action.question, options: action.options ?? [] }, -1);
+      return { chat, events: [] };
+    case "reopen_ask":
+      reopenAsk(chat);
+      return { chat, events: [] };
   }
   await ensureChat(chat, project);
   // Everything below is refused mid-turn on the Mac (the running turn
