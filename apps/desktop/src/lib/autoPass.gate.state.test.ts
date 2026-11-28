@@ -21,6 +21,7 @@ vi.mock("./api", async (importOriginal) => ({
   devScratchHome: vi.fn(async () => false),
   tidyMemory: vi.fn(async () => []),
   tidyThreads: vi.fn(async () => []),
+  liftThreads: vi.fn(async () => ({ lifted: 0, interrupted: false, line: null, projects: [] })),
   listNotes: vi.fn(async () => []),
   centreProposals: vi.fn(async () => []),
   centreDreamCommits: vi.fn(async () => []),

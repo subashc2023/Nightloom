@@ -7,6 +7,7 @@ mod eval;
 mod import;
 mod keys;
 mod knowledge;
+mod lift;
 mod mcp_serve;
 mod probe;
 mod serve;
@@ -57,6 +58,8 @@ enum Command {
     Knowledge(knowledge::KnowledgeArgs),
     /// Consolidate remembered observations into the knowledge vault
     Dream(dream::DreamArgs),
+    /// Lift research threads' settled conclusions into project memory
+    Lift(lift::LiftArgs),
     /// Read the session logs since their watermarks into the memory inbox
     Capture(capture::CaptureArgs),
     /// The council experiment (nightshift backlog 149): one dump answered
@@ -108,6 +111,7 @@ async fn main() -> Result<()> {
         Some(Command::Keys(args)) => keys::run(args),
         Some(Command::Knowledge(args)) => knowledge::run(args),
         Some(Command::Dream(args)) => dream::run(args).await,
+        Some(Command::Lift(args)) => lift::run(args).await,
         Some(Command::Capture(args)) => capture::run(args).await,
         Some(Command::CouncilTrial(args)) => council_trial::run(args).await,
         Some(Command::McpServe(args)) => mcp_serve::run(args).await,

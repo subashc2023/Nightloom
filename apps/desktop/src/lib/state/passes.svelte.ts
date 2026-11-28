@@ -818,6 +818,16 @@ export async function runDailyPass(byHand = true): Promise<void> {
     } catch (e) {
       said.push(`thread upkeep failed: ${String(e)}`);
     }
+    // Item 1038: the thread lift — each thread's settled conclusions into
+    // its project's memory, on the dream's connection. No turn (and no
+    // spend) when no thread row changed since the last lift.
+    try {
+      updateToast(tid, outerText(kind, "lifting thread conclusions"));
+      const lift = await api.liftThreads(passTarget());
+      if (lift.line) said.push(lift.line);
+    } catch (e) {
+      said.push(`thread lift failed: ${String(e)}`);
+    }
   } catch (e) {
     // A capture or a dream that failed — the pass lock held by another
     // Nightloom, a provider without a key — used to leave through here

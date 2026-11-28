@@ -313,7 +313,7 @@ const DREAM_IDENTITY: &str = "You are Nightloom's dream: the consolidation pass 
 /// The identity segment, per target. A project's pass is told whose memory
 /// it is holding and that the folder is read by that project's chats alone,
 /// so the model does not write for an audience it does not have.
-fn identity_for(target: &Target) -> String {
+pub(crate) fn identity_for(target: &Target) -> String {
     match target {
         Target::Vault(_) => DREAM_IDENTITY.into(),
         Target::Project { name, .. } => format!(
@@ -438,7 +438,7 @@ pub(crate) fn strict_mcp(spec: &mut AgentSpec) {
 /// says less than "filed stack.md". Rewritten here so both shells agree;
 /// the `id` and `input` go through untouched, and any other event is
 /// forwarded as it came.
-fn describe_agent_event(event: TurnEvent) -> TurnEvent {
+pub(crate) fn describe_agent_event(event: TurnEvent) -> TurnEvent {
     let TurnEvent::ToolCall { id, name, input } = event else {
         return event;
     };
@@ -1456,7 +1456,7 @@ pub fn tidy_threads(
 /// docspace, which is the only part of the repository the pass can write.
 /// The rollback argument still holds for what is committed — a memory note
 /// the dream is about to amend loses its uncommitted edit otherwise.
-fn snapshot_target(target: &Target, message: &str) -> GitNote {
+pub(crate) fn snapshot_target(target: &Target, message: &str) -> GitNote {
     snapshot_target_with(target, message, false)
 }
 
@@ -1497,7 +1497,7 @@ fn snapshot_target_with(target: &Target, message: &str, with_instructions: bool)
 /// already holds `.agents/` (a nested repository would hide the notes from
 /// it). `None` when there was history already; a failure is reported as the
 /// pre-dream snapshot's, and the pass goes on without rollback.
-fn start_history(target: &Target) -> Option<GitNote> {
+pub(crate) fn start_history(target: &Target) -> Option<GitNote> {
     let dir = match target {
         Target::Vault(dir) => dir.clone(),
         Target::Project { workspace, .. } => {
@@ -1834,6 +1834,24 @@ pub fn screen_notes(
     exempt: &[String],
     messages: &mut dyn FnMut(&str) -> Option<Vec<grounding::Said>>,
 ) -> Vec<NoteRefused> {
+    screen_notes_with(dir, before, &mut |line| {
+        grounding::check_memory_line(line, exempt, messages).map_err(|r| (r.chat, r.missing))
+    })
+}
+
+/// [`screen_notes`] with the check on one line supplied: `Err((cited,
+/// missing))` refuses it. The walk, the run-level revert and the removal of
+/// a created note left with no claims are the same for every check; the
+/// thread lift (item 1038, `crate::lift`) checks its pointers this way.
+/// One line's verdict for [`screen_notes_with`]: `Err((cited, missing))`
+/// refuses it.
+pub(crate) type LineVerdict = Result<(), (String, Vec<String>)>;
+
+pub(crate) fn screen_notes_with(
+    dir: &Path,
+    before: &std::collections::BTreeMap<PathBuf, String>,
+    check: &mut dyn FnMut(&str) -> LineVerdict,
+) -> Vec<NoteRefused> {
     let known: std::collections::HashSet<&str> = before
         .values()
         .flat_map(|t| t.lines().map(str::trim))
@@ -1866,12 +1884,12 @@ pub fn screen_notes(
                 if !claim_set.contains(&(*line as *const str)) || known.contains(line.trim()) {
                     continue;
                 }
-                if let Err(r) = grounding::check_memory_line(line, exempt, messages) {
+                if let Err((chat, missing)) = check(line) {
                     refused.push(NoteRefused {
                         file: rel.clone(),
                         line: line.trim().to_string(),
-                        chat: r.chat,
-                        missing: r.missing,
+                        chat,
+                        missing,
                     });
                     bad = true;
                 }

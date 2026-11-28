@@ -1851,6 +1851,7 @@ fn main() {
             commands::notes::knowledge_graph,
             commands::memory::dream_status,
             commands::memory::dream,
+            commands::memory::lift_threads,
             commands::memory::cancel_dream,
             commands::memory::capture_status,
             commands::memory::capture_backfill_status,

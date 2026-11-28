@@ -156,6 +156,74 @@ pub(crate) async fn dream(
     })
 }
 
+/// The thread lift (item 1038): each research thread's settled
+/// conclusions into its project's memory, one turn per project with rows
+/// due, on the dream's connection. `apply = false` is the dry run: what
+/// would be sent, nothing written and no model call. Shares the dream's
+/// lock and its Stop (`dream_cancel`).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn lift_threads(
+    state: State<'_, AppState>,
+    power: State<'_, power::Holder>,
+    app: AppHandle,
+    provider: String,
+    model: Option<String>,
+    base_url: Option<String>,
+    thinking: Option<String>,
+    binary: Option<String>,
+    safe_mode: Option<bool>,
+    apply: bool,
+) -> Result<serde_json::Value, String> {
+    let Some(config) = project::config_dir() else {
+        return Ok(serde_json::json!({ "lifted": 0, "line": null, "projects": [] }));
+    };
+    if !apply {
+        let plan = nightloom_service::lift::plan(&config);
+        return serde_json::to_value(plan).map_err(|e| e.to_string());
+    }
+    let Ok(_running) = state.dreaming.try_lock() else {
+        return Err("a dream or a capture is already running".into());
+    };
+    let _awake = power.acquire();
+    let cancel = CancellationToken::new();
+    *state.dream_cancel.lock().unwrap() = cancel.clone();
+    let emitter = app.clone();
+    let mut on_event = move |event: TurnEvent| {
+        let _ = emitter.emit("dream-event", &event);
+    };
+    let outcome = match pass_engine(&provider)? {
+        PassEngine::Agent => {
+            let pass = pass_spec(binary, model, safe_mode)?;
+            nightloom_service::lift::run_on_agent(&pass, &config, None, &cancel, &mut on_event)
+                .await?
+        }
+        PassEngine::Provider(kind) => {
+            let thinking = match thinking {
+                Some(s) => s.parse::<Thinking>()?,
+                None => Thinking::Default,
+            };
+            let (provider, model) = nightloom_service::connect(
+                kind,
+                model,
+                credentials::provider_key(kind),
+                base_url,
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+            let mut chat = Chat::new(provider, model);
+            chat.thinking = thinking;
+            chat.context_limit = nightloom_service::context_limit(kind, &chat.model);
+            chat.price = nightloom_service::price(kind, &chat.model);
+            nightloom_service::lift::run(&mut chat, &config, None, &cancel, &mut on_event).await?
+        }
+    };
+    let line = outcome.line();
+    let mut v = serde_json::to_value(&outcome).map_err(|e| e.to_string())?;
+    v["line"] = serde_json::json!(line);
+    Ok(v)
+}
+
 /// One clause about rollback for one folder — the CLI's `print_git`,
 /// phrased for a toast. `what` names the folder (the vault, or a project's
 /// `.agents`); both snapshots ran on it, so `after` carries the story.
