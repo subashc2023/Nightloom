@@ -1,5 +1,7 @@
 <script lang="ts">
-  import CacheDot from "./CacheDot.svelte"; // Item 1022: the cache dot before a chat's name
+  import FuelLine from "./sidebar/FuelLine.svelte"; // Item 1034b: the sidebar row's marks, small, in a tab
+  import UnreadDot from "./sidebar/UnreadDot.svelte";
+  import { chatUnread } from "./sidebar/unread.svelte";
   import { tip } from "./tip";
   import { dragScroll } from "./dragScroll";
   import { activateTab, app, closeTab, moveTab, splitTab } from "./state.svelte";
@@ -97,7 +99,7 @@
       {:else}
         {@const f = T.fork(t)}
         {#if f}<span class="fork" role="img" aria-label={f.tip} use:tip={f.tip}>{FORK_GLYPH}</span>{/if}
-        {#if t.content.kind === "chat"}<CacheDot session={t.content.session} />{:else if t.content.kind === "aside"}<CacheDot session={t.content.session} thread={t.content.thread} aside />{/if}
+        {#if t.content.kind === "chat" && t.content.session}{@const u = chatUnread(t.content.session)}<UnreadDot on={u.on} hint={u.hint} /><FuelLine session={t.content.session} inline live={T.running(t)} />{:else if t.content.kind === "aside"}<FuelLine session={t.content.session} thread={t.content.thread ?? null} inline live={T.running(t)} />{/if}
         <span class="name">{T.title(t)}</span>
       {/if}
       {#if T.needsYou(t)}

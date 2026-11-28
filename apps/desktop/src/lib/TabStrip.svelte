@@ -1,5 +1,7 @@
 <script lang="ts">
-  import CacheDot from "./CacheDot.svelte"; // Item 1022: the cache dot before a chat's name
+  import FuelLine from "./sidebar/FuelLine.svelte"; // Item 1034b: the sidebar row's marks, small, in a tab
+  import UnreadDot from "./sidebar/UnreadDot.svelte";
+  import { chatUnread } from "./sidebar/unread.svelte";
   import { hudIn, hudOut } from "./hudMenu";
   import { tip } from "./tip";
   import { dragScroll } from "./dragScroll";
@@ -106,7 +108,7 @@
           <span class="dot run" use:tip={"A turn is running"}></span>
         {/if}
         {#if f}<span class="fork" role="img" aria-label={f.tip} use:tip={f.tip}>{FORK_GLYPH}</span>{/if}
-        {#if t.content.kind === "chat"}<CacheDot session={t.content.session} />{:else if t.content.kind === "aside"}<CacheDot session={t.content.session} thread={t.content.thread} aside />{/if}
+        {#if t.content.kind === "chat" && t.content.session}{@const u = chatUnread(t.content.session)}<UnreadDot on={u.on} hint={u.hint} /><FuelLine session={t.content.session} inline live={T.running(t)} />{:else if t.content.kind === "aside"}<FuelLine session={t.content.session} thread={t.content.thread ?? null} inline live={T.running(t)} />{/if}
         <span class="name">{T.title(t)}</span>
       {/if}
       <!-- Item 867: on a note's tab the ring says its edits are not on disk yet. -->
