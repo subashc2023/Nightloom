@@ -366,6 +366,35 @@ export async function slipRow(key: string, qid: number): Promise<"sent" | "deliv
   return after.inject ? "sent" : "none";
 }
 
+/** The running agents beside the open turn (item 703), by name. */
+export function agentsBeside(): string[] {
+  return runningAgents(rowsOf(app.subagents, fg?.chat ?? app.activeSessionId));
+}
+
+/**
+ * *Send now* on an aside's held message (item 1039; asides mirror the main
+ * chat): an aside's answer takes nothing mid-way, so it is Stop + send —
+ * the row goes to the head of the aside's queue, the answer is stopped
+ * (what arrived stays) and its end sends the row next. The aside's own
+ * composer registers how (its queue and drain are its own).
+ */
+const asideSenders = new Map<string, (qid: number) => Promise<void>>();
+export function registerAsideSendNow(key: string, fn: (qid: number) => Promise<void>): () => void {
+  asideSenders.set(key, fn);
+  return () => {
+    if (asideSenders.get(key) === fn) asideSenders.delete(key);
+  };
+}
+export async function asideSendNow(key: string, qid: number): Promise<boolean> {
+  const fn = asideSenders.get(key);
+  if (!fn) {
+    addToast("The aside's box is not open — open the aside to send it.");
+    return false;
+  }
+  await fn(qid);
+  return true;
+}
+
 /** Whether the main thread is writing its answer now (item 720): then
  *  nothing it waits on is aborted by Claude Code's own send now, and
  *  any agents running are background ones. */

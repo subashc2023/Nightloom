@@ -38,11 +38,20 @@
  * (`sendNowAny`) — Claude Code's own send now in the running process, and
  * Stop + send only for a row the turn cannot take at all. It is dimmed
  * while a gap is coming and lit when none is (`interruptLit.ts`).
+ *
+ * Item 1039 (2026-11-28, his "it should be like a send now button … and
+ * doing so shouldn't have like a toast question"): the two are one again.
+ * Every pending row has **Send now** (the send icon, always full strength),
+ * **Edit** and **Cancel**; Send now is what *Interrupt and send* did, with
+ * no confirm and no toast of its own. The state line says what the row
+ * waits on (`pendingHead`: the open calls and the seconds, or "Claude is
+ * writing"), so he can judge without a dimmed button.
  */
 import { takeBackInjected } from "./api";
 import { clearInjected, dropQueued, readDraft, recordDraft, restoreQueued, takeBackQueued, type QueuedMessage } from "./drafts.svelte";
 import { requestComposerFocus } from "./rewindDraft.svelte";
-import { addToast, app, handReason, injectIntoTurn, replyToPending, sendNowAny, sendNowPlan, slipRow, type HandReason, type SendNowPlan } from "./state.svelte";
+import { addToast, app, handReason, injectIntoTurn, replyToPending, sendNowAny, sendNowPlan, type HandReason, type SendNowPlan } from "./state.svelte";
+import { mainNow } from "./interruptLit";
 
 export type PendingState = "next-step" | "now" | "turn-end" | "waiting" | "replying";
 
@@ -59,45 +68,107 @@ export function pendingState(q: Pick<QueuedMessage, "inject">, waiting = false):
   return q.inject.now ? "now" : "next-step";
 }
 
-/** The line beside the pending mark. */
-export function pendingLabel(s: PendingState, letArrive = false): string {
+/** The line beside the pending mark (Classic's state line, and the long
+ *  form under Jarvis). Item 1039: a handed-in row says what it waits on. */
+export function pendingLabel(s: PendingState, wait: MainWait | null = null): string {
   switch (s) {
     case "now":
-      return "interrupting — Claude was asked to stop what it is doing and read this";
+      return "sending now — Claude was asked to stop the step it is in and read this";
     case "turn-end":
-      return "not sent yet — goes when this turn ends, or interrupt and send";
+      return "not sent yet — goes when this turn ends, or Send now";
     case "waiting":
       return "not sent yet — Claude is waiting on your answer above; send this instead, or answer and it goes after";
     case "replying":
       return "sending — in place of an answer";
     default:
-      return letArrive ? "not sent yet — waiting for a gap: Claude reads it at its next step" : "not sent yet — waiting for a gap: Claude reads it at its next step, or interrupt and send";
+      return `not sent yet — ${waitPhrase(wait)}`;
   }
 }
 
-/** Whether the bubble offers *Let it arrive* (it is what happens anyway
- *  to a row handed in; item 536 split it from *Send now*). */
-export function offersChoice(s: PendingState, letArrive: boolean): boolean {
-  return s === "next-step" && !letArrive;
-}
-
-/** Whether the bubble offers *Interrupt and send* (item 536's *Send
- *  now*, renamed by 720): every state but one already going (`now`,
- *  `replying`) or waiting on a prompt (its own *Send now*,
- *  `offersReply`), whenever the plan can do something. */
-export function offersInterrupt(s: PendingState, plan: SendNowPlan): boolean {
+/**
+ * Item 1039 (2026-11-28, his "it should be like a send now button … and
+ * doing so shouldn't have like a toast question"): one **Send now** on
+ * every pending row the running turn could take sooner — handed in
+ * (`next-step`) or not yet (`turn-end`) — whenever the plan can do
+ * something. It is item 720's *Interrupt and send* under the send icon:
+ * Claude Code's own send now (`priority: "now"`), Stop + send only for a
+ * row the turn cannot take, item 703's rule beside running agents. ~~720's
+ * slip-only *Send now* and *Let it arrive*~~ are gone: a row is handed in
+ * at send already, so neither did anything.
+ */
+export function offersSendNow(s: PendingState, plan: SendNowPlan): boolean {
   return (s === "next-step" || s === "turn-end") && (plan === "now" || plan === "hand" || plan === "stop");
 }
 
-/** Whether the bubble offers *Send now* (item 720: slip it in, never a
- *  stop): only a row not yet handed in that the running turn can take.
- *  One already handed in is waiting for its gap — nothing to press. */
-export function offersSendNow(s: PendingState, plan: SendNowPlan): boolean {
-  return s === "turn-end" && plan === "hand";
+/** What the main thread is doing while a handed-in row waits (item 1039). */
+export interface MainWait {
+  /** The main thread's open calls, by tool name, in order (no repeats). */
+  calls: string[];
+  /** The main agent is writing its answer, no call open. */
+  writing: boolean;
+  /** Whole seconds since he sent the row. */
+  secs: number;
 }
 
-/** The *Send now* tip (item 720). */
-export const SLIP_TIP = "Slip it into the running turn: Claude reads it at its next gap (after the step it is in). Nothing is stopped.";
+/** A tool's name as he reads it: an MCP tool without its server prefix
+ *  (`mcp__playwright__browser_navigate` → `browser_navigate`). */
+export function toolShort(name: string): string {
+  const m = /^mcp__[^_]+(?:_[^_]+)*?__(.+)$/.exec(name);
+  return m ? m[1]! : name;
+}
+
+/** The main thread's wait now, from the live reply's segments (the main
+ *  thread's own; a subagent's calls are its call's children). */
+export function mainWait(
+  segments: readonly { kind: string; call?: { name: string; result: unknown } }[] | null | undefined,
+  sinceMs: number,
+): MainWait {
+  const calls: string[] = [];
+  for (const g of segments ?? []) {
+    if (g.kind !== "tool" || !g.call || g.call.result !== null) continue;
+    const n = toolShort(g.call.name);
+    if (!calls.includes(n)) calls.push(n);
+  }
+  return { calls, writing: calls.length === 0 && mainNow(segments as never) === "writing", secs: Math.max(0, Math.floor(sinceMs / 1000)) };
+}
+
+/** "Bash + browser_navigate", or "Bash + 2 more" past two names. */
+export function callNames(calls: readonly string[]): string {
+  if (calls.length <= 2) return calls.join(" + ");
+  return `${calls[0]} + ${calls.length - 1} more`;
+}
+
+/** What a handed-in row waits on, in a phrase. */
+function waitPhrase(w: MainWait | null): string {
+  if (w && w.calls.length > 0) return `goes when ${callNames(w.calls)} finish${w.calls.length === 1 ? "es" : ""} · ${w.secs} s`;
+  if (w?.writing) return "goes when Claude finishes writing — Send now to cut in";
+  return "goes at Claude's next step";
+}
+
+/** The state line's tip (item 1039; two short lines, numbers first): what
+ *  it waits on, then what *Send now* does now. */
+export function waitTip(s: PendingState, w: MainWait | null, plan: SendNowPlan, why: HandReason | null = null, agents = false): string {
+  const secs = w ? `${w.secs} s · ` : "";
+  const first =
+    s === "turn-end"
+      ? `Not handed in: ${handNote(why) ?? "it goes when this turn ends"}`
+      : w && w.calls.length > 0
+        ? `${secs}waiting on ${w.calls.length} running ${w.calls.length === 1 ? "call" : "calls"}`
+        : w?.writing
+          ? `${secs}Claude is writing; read when it ends`
+          : `${secs}Claude reads it at its next step`;
+  return `${first}\n${sendNowWhat(plan, w, agents)}`;
+}
+
+/** What *Send now* does now, in one short line (item 1039). */
+export function sendNowWhat(plan: SendNowPlan, w: MainWait | null, agents = false): string {
+  if (plan === "stop") return agents ? "Send now: held — agents are running" : "Send now: stops the turn, sends this next";
+  if (plan !== "now" && plan !== "hand") return "Send now: nothing to do";
+  if (agents && !w?.writing) return "Send now: agents run, so nothing is cut";
+  if (w && w.calls.length > 0) return `Send now: cuts ${w.calls.length === 1 ? "it" : "them"}, read at once`;
+  if (w?.writing) return "Send now: cuts the answer, read at once";
+  return "Send now: read at once";
+}
 
 /** Why a row is not handed in, in his words (item 536). */
 export function handNote(r: HandReason | null): string | null {
@@ -115,23 +186,15 @@ export function handNote(r: HandReason | null): string | null {
   }
 }
 
-/** The *Interrupt and send* tooltip: which of the two it will do (item
- *  536), and — item 720 — whether now is the time for it (`lit`). */
-export function interruptTip(plan: SendNowPlan, why: HandReason | null = null, lit: "writing" | "long" | null | undefined = undefined): string {
-  const when =
-    lit === "writing"
-      ? " Claude is writing its answer, so no gap is coming: this is the way to be read now."
-      : lit === "long"
-        ? " No gap has come for a while: this is the way to be read now."
-        : lit === null
-          ? " A gap is coming (a step is running), so the message will be read soon without this."
-          : "";
-  if (plan === "now")
-    return `Stop what Claude is doing (a long answer, a long command) and give it this message at once — Claude Code's own send now. The reply so far stays, the turn goes on in the same process, and background agents keep running.${when}`;
-  const note = handNote(why);
-  const stop = "Stop this turn and send this at once as the next message. The reply so far stays.";
-  if (plan === "stop") return note ? `${stop} (It cannot go into the running turn: ${note}.)` : stop;
-  return `Give it to Claude at once (Claude Code's own send now: what it is doing stops, the turn goes on). If the running turn cannot take messages, Nightloom stops the turn instead — the reply so far stays — and sends this as the next message.${note ? ` Not handed in yet: ${note}.` : ""}${when}`;
+/** When each pending row was first drawn (item 1039: the state line's
+ *  seconds), this launch; a bubble drawn again (a chat switch) keeps it. */
+const sentAt = new Map<number, number>();
+export function sentAtOf(qid: number | null, now = Date.now()): number {
+  if (qid === null) return now;
+  const at = sentAt.get(qid);
+  if (at !== undefined) return at;
+  sentAt.set(qid, now);
+  return now;
 }
 
 /** The plan and the reason for the bubble (item 536). */
@@ -143,9 +206,6 @@ export function bubblePlan(key: string, qid: number): { plan: SendNowPlan; why: 
 export function pendingRows(queue: readonly QueuedMessage[], busy: boolean): QueuedMessage[] {
   return busy ? queue.filter((q) => q.inject?.after === undefined) : [];
 }
-
-/** The rows he chose *Let it arrive* for (this launch; the default anyway). */
-export const letArrive = $state<Record<number, true>>({});
 
 /** Ask the running turn to give the row back, if it was handed in; false
  *  when the turn already took it (it is sent). As the composer's own. */
@@ -170,16 +230,12 @@ async function unsend(key: string, qid: number): Promise<boolean> {
   return true;
 }
 
-/** *Interrupt and send* (item 536's *Send now*; 720). */
-export async function interruptSend(key: string, qid: number): Promise<void> {
-  const r = await sendNowAny(key, qid);
-  if (r === "stopping") addToast("Stopping the turn — the reply so far stays, and your message goes the moment it has stopped.");
-}
-
-/** *Send now* (item 720): slip the row into the running turn; never a stop. */
+/** *Send now* (item 1039; item 536's, 720's *Interrupt and send*): Claude
+ *  Code's own send now, else Stop + send, beside agents 703's rule. No
+ *  confirm and no toast of its own (blocker 2381): only facts after the
+ *  fact — already reached, taken back, the beside-agents note. */
 export async function sendNow(key: string, qid: number): Promise<void> {
-  const r = await slipRow(key, qid);
-  if (r === "none") addToast("It cannot go into the running turn yet — it goes when this turn ends. Interrupt and send is there if it cannot wait.");
+  await sendNowAny(key, qid);
 }
 
 /** Whether the bubble offers *Send now* as a reply to the prompt that waits (item 522). */
@@ -200,7 +256,6 @@ export async function sendAsReply(key: string, qid: number): Promise<void> {
 export async function editPending(key: string, qid: number): Promise<boolean> {
   if (!(await unsend(key, qid))) return false;
   if (!takeBackQueued(key, qid)) return false;
-  delete letArrive[qid];
   groundFlight(qid);
   requestComposerFocus(key);
   return true;
@@ -221,7 +276,6 @@ export async function cancelPending(key: string, qid: number): Promise<boolean> 
   const kept: QueuedMessage = { id: q.id, text: q.text, attachments: q.attachments.slice() };
   recordDraft(key, q.text, new Date().toISOString(), 1);
   dropQueued(key, qid);
-  delete letArrive[qid];
   groundFlight(qid);
   addToast("Cancelled — not sent. Its words are in the message box's history too.", {
     label: "Undo",
@@ -258,14 +312,16 @@ export function bubbledRows(queue: readonly QueuedMessage[], busyHere: boolean, 
 export type HeldWhy = "stopped" | "wrapped" | "idle";
 
 /** The short state line over a waiting bubble under Filament IV (item 548),
- *  "queued · goes when this turn ends"; the long one (`pendingLabel`) is its tip. */
-export function pendingHead(s: PendingState | null, arrive = false, held: HeldWhy | null = null): string {
+ *  "queued · goes when this turn ends". Item 1039: a handed-in row names
+ *  what it waits on — the open calls and the seconds since he sent it, or
+ *  that Claude is writing ({@link mainWait}). */
+export function pendingHead(s: PendingState | null, held: HeldWhy | null = null, wait: MainWait | null = null): string {
   if (held === "stopped") return "queued · held — you stopped the turn";
   if (held === "wrapped") return "queued · held — HANDOFF.md is written";
   if (held === "idle") return "queued · waiting to send";
   switch (s) {
     case "now":
-      return "interrupting · Claude was asked to stop and read it";
+      return "sending now · Claude stops the step and reads it";
     case "turn-end":
       return "queued · goes when this turn ends";
     case "waiting":
@@ -273,7 +329,7 @@ export function pendingHead(s: PendingState | null, arrive = false, held: HeldWh
     case "replying":
       return "sending · in place of an answer";
     default:
-      return arrive ? "waiting for a gap · Claude reads it at its next step" : "waiting for a gap · goes at Claude's next step";
+      return waitPhrase(wait);
   }
 }
 

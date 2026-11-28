@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import UserBubble from "./UserBubble.svelte";
   // Item 542: under the Classic layout, 1d4ca17's bubble.
   import UserBubbleClassic from "./UserBubbleClassic.svelte";
@@ -12,7 +12,7 @@
   import { arrive as arriveFrom, fly, launchAt, QUEUED_CHANNEL, reducedMotion, takeLaunch } from "./sendMotion";
   import { handoff } from "./handoff.svelte";
   import { app } from "./state.svelte";
-  import { interruptLit, mainNow } from "./interruptLit";
+  import { agentsBeside, asideSendNow } from "./state.svelte";
   import { readDraft } from "./drafts.svelte";
   import {
     bubblePlan,
@@ -26,18 +26,17 @@
     type HeldWhy,
     cancelPending,
     editPending,
-    letArrive,
-    offersChoice,
+    mainWait,
     offersReply,
     offersSendNow,
-    offersInterrupt,
-    interruptSend,
-    interruptTip,
-    SLIP_TIP,
+    sendNowWhat,
+    waitTip,
+    type MainWait,
     pendingLabel,
     pendingState,
     sendAsReply,
     sendNow,
+    sentAtOf,
   } from "./pendingBubble.svelte";
   import type { QueuedMessage } from "./drafts.svelte";
 
@@ -63,8 +62,9 @@
     /** Item 548 (Filament IV): no turn runs and the row waits — why. */
     held?: HeldWhy | null;
     /** Item 674's follow-up: a row of an aside's queue — it goes when the
-     *  aside's answer ends; nothing reaches a running answer, so no Send
-     *  now / Let it arrive, only Edit and Cancel. */
+     *  aside's answer ends; nothing reaches a running answer. Item 1039
+     *  (asides mirror the main chat): its Send now stops the aside's
+     *  answer (what arrived stays) and asks this next. */
     aside?: { busy: boolean; blocked: "engine" | "not-open" | null } | null;
   } = $props();
   /** An aside row's state line and its tip (the aside box's own words). */
@@ -87,23 +87,29 @@
 
   const pending = $derived(row !== null);
   const st = $derived(row ? pendingState(row, waiting) : null);
-  const arrive = $derived(row ? letArrive[row.id] === true : false);
   /** Item 536: what *Send now* does for this row, and why it is not handed in. */
   const plan = $derived(row && st ? bubblePlan(chatKey, row.id) : null);
   let working = $state(false);
   /**
-   * Item 720: whether *Interrupt and send* is the better option now — the
-   * main agent is writing its answer (no gap before the turn ends), or
-   * this row has waited {@link NO_GAP_MS} with no gap. Dimmed otherwise.
+   * Item 1039: what a handed-in row waits on — the main thread's open
+   * calls and the seconds since he sent it, or that Claude is writing —
+   * read once a second (a stream of short calls flips the line at most
+   * that often, never on every event).
    */
-  const shownAt = Date.now();
-  let clock = $state(Date.now());
+  const shownAt = $derived(sentAtOf(row?.id ?? null));
+  const readWait = (): MainWait | null => (pending ? mainWait(app.live?.segments, Date.now() - shownAt) : null);
+  let wait = $state<MainWait | null>(untrack(readWait));
   $effect(() => {
     if (!pending) return;
-    const t = setInterval(() => (clock = Date.now()), 5000);
+    const t = setInterval(() => (wait = untrack(readWait)), 1000);
     return () => clearInterval(t);
   });
-  const lit = $derived(pending ? interruptLit(mainNow(app.live?.segments), clock - shownAt) : null);
+  /** Item 703: agents run beside the turn (Send now then cuts nothing). */
+  const agents = $derived(pending && !aside ? agentsBeside().length > 0 : false);
+  /** The aside's Send now (item 1039): what it would do, or why it cannot. */
+  const asideSend = $derived(
+    !aside ? null : aside.blocked === "not-open" ? "Open the chat to send — an aside answers from its context" : aside.blocked === "engine" ? "An aside is answered by Claude Code — connect it to send" : null,
+  );
 
   const images = $derived((row?.attachments ?? []).filter((a: Attachment) => a.kind === "image" && a.data).map((a) => ({ media_type: a.media_type, data: a.data! })));
   const documents = $derived(
@@ -213,7 +219,7 @@
       {#if asideHead}
         <span class="mt-state" data-state={held ? `held-${held}` : st} data-aside use:tip={asideHead.tip}>{asideHead.line}</span>
       {:else}
-        <span class="mt-state" data-state={held ? `held-${held}` : st} use:tip={held ? heldTip(held) : pendingLabel(st, arrive)}>{pendingHead(st, arrive, held)}</span>
+        <span class="mt-state" data-state={held ? `held-${held}` : st} use:tip={held ? heldTip(held) : plan ? waitTip(st, wait, plan.plan, plan.why, agents) : pendingLabel(st, wait)}>{pendingHead(st, held, wait)}</span>
       {/if}
       {#if wrapUp}
         <span class="ns-chip mono" data-wrapup use:tip={"Put here by Nightloom: the window crossed this chat's hand-off mark while you were away. Cancel takes it back."}
@@ -271,11 +277,13 @@
           />
         {/if}
         {#if !held && !aside && plan && offersSendNow(st, plan.plan)}
+          <!-- Item 1039: Claude Code's send now under the send icon, always
+               full strength; no confirm, no toast of its own (blocker 2381). -->
           <WaitAct
             icon="send"
             accent
             label="Send now"
-            hint={SLIP_TIP}
+            hint={sendNowWhat(plan.plan, wait, agents).replace(/^Send now: /, "")}
             data-mt="send-now"
             data-plan={plan.plan}
             disabled={working}
@@ -285,30 +293,19 @@
             }}
           />
         {/if}
-        {#if !held && !aside && plan && offersInterrupt(st, plan.plan)}
-          <span class="mt-interrupt" class:dim={!lit} data-lit={lit ?? "no"}>
-            <WaitAct
-              icon="stop"
-              accent={!!lit}
-              label="Interrupt and send"
-              hint={interruptTip(plan.plan, plan.why, lit)}
-              data-mt="interrupt"
-              data-plan={plan.plan}
-              disabled={working}
-              onclick={() => {
-                lift();
-                void run(() => interruptSend(chatKey, row!.id));
-              }}
-            />
-          </span>
-        {/if}
-        {#if !held && !aside && offersChoice(st, arrive)}
+        {#if aside}
           <WaitAct
-            icon="check"
-            label="Let it arrive"
-            hint="leave it: Claude reads it at its next step, as it would anyway"
-            data-mt="arrive"
-            onclick={() => (letArrive[row!.id] = true)}
+            icon="send"
+            accent
+            label="Send now"
+            hint={asideSend ?? "stop this answer (what arrived stays) and ask this next"}
+            data-mt="send-now"
+            data-aside=""
+            disabled={working || asideSend !== null}
+            onclick={() => {
+              lift();
+              void run(() => asideSendNow(chatKey, row!.id));
+            }}
           />
         {/if}
         {#if st !== "replying"}
@@ -323,7 +320,7 @@
   <div class="mt-key">
     {#if pending && st}
       <span class="mt-mark" aria-hidden="true"></span>
-      <span class="mt-state" data-state={st}>{pendingLabel(st, arrive)}</span>
+      <span class="mt-state" data-state={st} use:tip={plan && !aside ? waitTip(st, wait, plan.plan, plan.why, agents) : null}>{aside && asideHead ? asideHead.line : pendingLabel(st, wait)}</span>
     {:else if delivered}
       <span class="mt-state" use:tip={`The running turn took it ${delivered.after}.`}>sent mid-reply · {delivered.after}</span>
     {/if}
@@ -337,7 +334,7 @@
       <!-- Item 925: no "Cancel message / Keep it" ask — Cancel goes at once;
            its toast's Undo puts the message back (his words: "it should
            jus delete it"). -->
-        {#if offersReply(st)}
+        {#if !aside && offersReply(st)}
           <button
             class="ns-btn small"
             data-mt="send-reply"
@@ -346,35 +343,24 @@
             onclick={() => void run(() => sendAsReply(chatKey, row!.id))}>Send now</button
           >
         {/if}
-        {#if plan && offersSendNow(st, plan.plan)}
+        {#if !aside && plan && offersSendNow(st, plan.plan)}
           <button
             class="ns-btn small"
             data-mt="send-now"
             data-plan={plan.plan}
             disabled={working}
-            use:tip={SLIP_TIP}
+            use:tip={waitTip(st, wait, plan.plan, plan.why, agents)}
             onclick={() => void run(() => sendNow(chatKey, row!.id))}>Send now</button
           >
         {/if}
-        {#if plan && offersInterrupt(st, plan.plan)}
+        {#if aside}
           <button
             class="ns-btn small"
-            class:ghost={!lit}
-            class:dim={!lit}
-            data-mt="interrupt"
-            data-plan={plan.plan}
-            data-lit={lit ?? "no"}
-            disabled={working}
-            use:tip={interruptTip(plan.plan, plan.why, lit)}
-            onclick={() => void run(() => interruptSend(chatKey, row!.id))}>Interrupt and send</button
-          >
-        {/if}
-        {#if offersChoice(st, arrive)}
-          <button
-            class="ns-btn ghost small"
-            data-mt="arrive"
-            use:tip={"Leave it: Claude reads it at its next step, as it would anyway."}
-            onclick={() => (letArrive[row!.id] = true)}>Let it arrive</button
+            data-mt="send-now"
+            data-aside=""
+            disabled={working || asideSend !== null}
+            use:tip={asideSend ?? "Stop this answer (what arrived stays) and ask this next"}
+            onclick={() => void run(() => asideSendNow(chatKey, row!.id))}>Send now</button
           >
         {/if}
         {#if st !== "replying"}
@@ -445,21 +431,6 @@
     justify-content: flex-end;
     align-items: center;
     gap: 6px;
-  }
-  /* Item 720: Interrupt and send is always there, dimmed while a gap is
-     coming and lit (the accent) when none is. Still pressable when dim. */
-  .mt-interrupt {
-    display: inline-flex;
-  }
-  .mt-interrupt.dim,
-  .ns-btn.dim {
-    opacity: 0.45;
-  }
-  .mt-interrupt.dim:hover,
-  .mt-interrupt.dim:focus-within,
-  .ns-btn.dim:hover,
-  .ns-btn.dim:focus-visible {
-    opacity: 0.85;
   }
   /* Item 549: the icon row sits tight under the bubble. */
   .fil .mt-actions {
