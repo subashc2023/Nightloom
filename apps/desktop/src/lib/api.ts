@@ -2182,6 +2182,37 @@ export interface PassArgs {
   safeMode?: boolean;
 }
 
+/** What the thread lift did (item 1038), flattened by the backend. */
+export interface LiftReport {
+  lifted: number;
+  interrupted: boolean;
+  /** The daily pass's clause, or null when nothing was due. */
+  line: string | null;
+  projects: {
+    project: string;
+    threads: { slug: string; sent: number; waiting: number; cited: number; over_cap: boolean }[];
+    gone: string[];
+    skipped: string[];
+    refused: number;
+    git: string;
+  }[];
+}
+
+/** The thread lift (item 1038): settled thread conclusions into each
+ *  project's memory, on the dream's connection. Apply only; the dry run
+ *  (`apply: false`) returns the plan, for the CLI-style check. */
+export function liftThreads(args: PassArgs): Promise<LiftReport> {
+  return invoke("lift_threads", {
+    provider: args.provider,
+    model: args.model,
+    baseUrl: args.baseUrl,
+    thinking: args.thinking,
+    binary: args.binary,
+    safeMode: args.safeMode,
+    apply: true,
+  });
+}
+
 /** Interrupt the in-flight dream; nothing is consumed. */
 export function cancelDream(): Promise<null> {
   return invoke("cancel_dream");
