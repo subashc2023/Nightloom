@@ -75,7 +75,7 @@ async function clickChat(id: string, meta = false): Promise<void> {
 function highlighted(): { chats: string[]; threads: string[] } {
   const html = render(Sidebar).body.replace(/<!--[^>]*-->/g, "");
   const chats = [...html.matchAll(/<div class="session-item[^"]*\bactive\b[^"]*"[^>]*>[\s\S]*?<span class="snippet[^"]*">([^<]*)/g)].map((m) => m[1].trim());
-  const threads = [...html.matchAll(/<div class="tg-head[^"]*\bactive\b[^"]*"[^>]*>[\s\S]*?tg-name[^"]*"><span[^>]*>◇<\/span> ([^<]*)/g)].map((m) => m[1].trim());
+  const threads = [...html.matchAll(/<div class="tg-head[^"]*\bactive\b[^"]*"[^>]*>[\s\S]*?tg-name[^"]*">([^<]*)/g)].map((m) => m[1].trim());
   return { chats, threads };
 }
 

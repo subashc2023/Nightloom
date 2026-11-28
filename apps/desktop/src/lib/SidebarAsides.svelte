@@ -1,5 +1,5 @@
 <script lang="ts">
-  import CacheDot from "./CacheDot.svelte"; // Item 1022: the cache dot before a chat's name
+  import FuelLine from "./sidebar/FuelLine.svelte"; // Item 1034b: the chat row's fuel line, cache only
   import { hudIn, hudOut } from "./hudMenu";
   /**
   * A chat's open asides, listed under its sidebar row when its asides
@@ -11,7 +11,7 @@
   * Rename names it; the menu's Close moves it to the chat's Past list, as
   * the card's × does (text in its box asks first).
   */
-  import { requestDismissAside } from "./state.svelte";
+  import { asideAsking, requestDismissAside } from "./state.svelte";
   import Icon from "./Icon.svelte";
   import AsideNameEdit from "./AsideNameEdit.svelte";
   import { quoteSummary } from "./asideQuote";
@@ -56,9 +56,10 @@
         use:tip={a.quote ? `About: ${quoteSummary(a.quote.text, 160)}` : "An aside asked from the composer"}
       >
         <span class="snippet"
-          ><CacheDot session={T.session} thread={a.id} aside /><span class="glyph" aria-hidden="true"><Icon name="think" size={11} /></span>{asideLabel(a)}</span
+          ><span class="glyph" aria-hidden="true"><Icon name="think" size={11} /></span>{asideLabel(a)}</span
         >
         <span class="meta">aside · {T.statusOf(a)}</span>
+        <FuelLine session={T.session} thread={a.id} live={asideAsking(a) !== null} />
       </button>
       <button
         class="more-btn"
@@ -124,6 +125,7 @@
     box-shadow: inset 2px 0 0 var(--accent);
   }
   .aside-row {
+    position: relative;
     flex: 1;
     min-width: 0;
     display: flex;
@@ -140,6 +142,7 @@
     font-family: var(--sans);
   }
   .snippet {
+    padding-right: 36px; /* the fuel line (1034b) */
     font-size: 12.5px;
     color: var(--ink2);
     white-space: nowrap;
