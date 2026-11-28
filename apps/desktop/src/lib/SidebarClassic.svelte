@@ -1,5 +1,9 @@
 <script lang="ts">
-  import CacheDot from "./CacheDot.svelte"; // Item 1022: the cache dot before a chat's name
+  // ~~CacheDot before a chat's name (item 1022)~~ — item 1034: Classic's plain equivalent of option C, the unread
+  // dot before the name and the fuel line (flat) at the right.
+  import FuelLine from "./sidebar/FuelLine.svelte";
+  import UnreadDot from "./sidebar/UnreadDot.svelte";
+  import { unreadTip } from "./sidebar/marks";
   import { home } from "./home.svelte";
   import { BY_HOME_TIP } from "./homeRoutes";
   import { BY_DOOR_GLYPH, byDoorTip } from "./door";
@@ -106,9 +110,10 @@
           ondragend={endContentDrag}
           use:tip={T.rowTip(s)}
         >
-          <span class="snippet"
-            ><CacheDot session={s.id} />{#if s.mode === "incognito"}<span class="mark" use:tip={"Incognito: knows nothing about you, writes nothing, unread by other chats"}>{MODE_GLYPH.incognito}</span> {/if}{#if hasBoxDraft(s.id)}<span class="mark draft" role="img" aria-label="has a draft" use:tip={"has a draft"}></span> {/if}{#if home.startedByHome.includes(s.id)}<span class="mark by-home" role="img" aria-label={BY_HOME_TIP} data-by-home use:tip={BY_HOME_TIP}>⌂</span> {/if}{#if door.startedBy[s.id]}<span class="mark by-door" role="img" aria-label={byDoorTip(door.startedBy[s.id])} data-by-door use:tip={byDoorTip(door.startedBy[s.id])}>{BY_DOOR_GLYPH}</span> {/if}{#if fork}<span class="mark fork" role="img" aria-label={fork.tip} use:tip={fork.tip}>{FORK_GLYPH}</span> {/if}{#if waitsFor}<span class="mark sched" role="img" aria-label="scheduled message" data-sched-mark use:tip={`A message is scheduled here: it sends at ${scheduleWhen(dueAt(waitsFor))}`}>◷</span> {/if}{rowName(s, waitsFor?.text ?? null, readDraft(s.id).text)}</span
+          <span class="snippet fueled"
+            ><UnreadDot on={T.rowUnread(s)} hint={unreadTip(s.last_reply)} />{#if s.mode === "incognito"}<span class="mark" use:tip={"Incognito: knows nothing about you, writes nothing, unread by other chats"}>{MODE_GLYPH.incognito}</span> {/if}{#if hasBoxDraft(s.id)}<span class="mark draft" role="img" aria-label="has a draft" use:tip={"has a draft"}></span> {/if}{#if home.startedByHome.includes(s.id)}<span class="mark by-home" role="img" aria-label={BY_HOME_TIP} data-by-home use:tip={BY_HOME_TIP}>⌂</span> {/if}{#if door.startedBy[s.id]}<span class="mark by-door" role="img" aria-label={byDoorTip(door.startedBy[s.id])} data-by-door use:tip={byDoorTip(door.startedBy[s.id])}>{BY_DOOR_GLYPH}</span> {/if}{#if fork}<span class="mark fork" role="img" aria-label={fork.tip} use:tip={fork.tip}>{FORK_GLYPH}</span> {/if}{#if waitsFor}<span class="mark sched" role="img" aria-label="scheduled message" data-sched-mark use:tip={`A message is scheduled here: it sends at ${scheduleWhen(dueAt(waitsFor))}`}>◷</span> {/if}{rowName(s, waitsFor?.text ?? null, readDraft(s.id).text)}</span
           >
+          <FuelLine session={s.id} {ctx} live={!!live && live.waiting === 0} />
           <!-- A fork says where it came from (backlog 062): the
                parent's name as its own row shows it, or that the
                parent is gone. -->
@@ -391,9 +396,10 @@
       <!-- Item 495: the chat list's scroll survives Notes and back, per project. -->
       <div class="session-list" use:tabPlace={`chat-list:${app.project?.id ?? "unfiled"}`} use:dragScroll>
         {#if T.groups.length > 0}
-          <div class="section-head threads-head" role="heading" aria-level="3">Threads</div>
+          <div class="section-head threads-head" role="heading" aria-level="3">Threads <span class="order-rule" data-order-rule>· {T.orderRule}</span></div>
         {/if}
         {#each T.groups as g (g.slug)}
+          {@const roll = T.threadRoll(g)}
           <div
             class="thread-group"
             class:drop={T.dropOn === g.slug}
@@ -450,7 +456,7 @@
                 ondragstart={(e) => startContentDrag(e, g.title && g.title !== g.slug ? { kind: "thread", slug: g.slug, title: g.title } : { kind: "thread", slug: g.slug })}
               >
                 <span class="tg-text">
-                  <span class="tg-name"><span class="tg-mark" aria-hidden="true">◇</span> {g.title}{#if hasThreadDraft(app.project?.id, g.slug)} <span class="mark draft" role="img" aria-label="a new chat here has a draft" use:tip={"A new chat in this thread has a draft: its + opens it"}></span>{/if}</span>
+                  <span class="tg-name"><span class="tg-mark" role="img" aria-label={T.threadTip(g).replace("\n", " — ")} use:tip={T.threadTip(g)}>◇</span> {#if roll.unread}<span class="tg-roll" use:tip={"An unread reply inside"}>●</span> {/if}{#if roll.running}<span class="tg-roll run">running</span> {/if}{g.title}{#if T.threadIsNew(g.slug)} <span class="tg-newp">new</span>{/if}{#if hasThreadDraft(app.project?.id, g.slug)} <span class="mark draft" role="img" aria-label="a new chat here has a draft" use:tip={"A new chat in this thread has a draft: its + opens it"}></span>{/if}</span>
                   <span class="tg-status">{g.missing ? "no thread.md in this project" : g.status || "no status line yet"}</span>
                 </span>
                 <span class="tg-count" aria-label={`${g.chats} chat${g.chats === 1 ? "" : "s"}`}>{g.chats}</span>
@@ -472,6 +478,12 @@
                 {#if g.rows.length === 0}
                   <p class="tg-empty">No chats yet — + starts one, or drag a chat here.</p>
                 {/if}
+              </div>
+            {:else if g.holds}
+              <!-- Item 1036: a closed thread holding the open chat shows only that chat, and "N more". -->
+              <div class="tg-rows">
+                {#each T.holdRows(g) as r (r.meta.id)}{@render chatRow(r, g.slug)}{/each}
+                <button class="tg-more" onclick={() => T.toggleThread(g.slug)}>holds the open chat · {Math.max(0, g.chats - 1)} more ▾</button>
               </div>
             {/if}
           </div>
@@ -1171,6 +1183,49 @@
   /* A row's marks sit before the title with a gap (nightshift backlog 239):
      the space written after each mark is the last thing in its {#if}
      block, which Svelte trims, so the dot and ◐ touched the title. */
+  /* Item 1034: room for the fuel line at the right. */
+  .snippet.fueled {
+    padding-right: 40px;
+  }
+  .session-row {
+    position: relative;
+  }
+  .order-rule {
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 400;
+    color: var(--dim);
+  }
+  .tg-roll {
+    color: var(--accent);
+    font-size: 9px;
+  }
+  .tg-roll.run {
+    color: var(--live);
+    font-size: 10px;
+  }
+  .tg-newp {
+    font-size: 10px;
+    color: var(--dim);
+    border: 1px solid var(--line2);
+    border-radius: 99px;
+    padding: 0 5px;
+  }
+  .tg-more {
+    align-self: flex-start;
+    margin: 2px 0 4px 6px;
+    padding: 2px 6px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    font-size: 11px;
+    color: var(--dim);
+    cursor: pointer;
+  }
+  .tg-more:hover {
+    background: var(--line);
+    color: var(--ink);
+  }
   .snippet > .mark,
   .snippet > .mark.draft {
     margin-right: 0.35em;

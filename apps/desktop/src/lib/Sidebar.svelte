@@ -1,5 +1,8 @@
 <script lang="ts">
-  import CacheDot from "./CacheDot.svelte"; // Item 1022: the cache dot before a chat's name
+  // ~~CacheDot before a chat's name (item 1022)~~ — item 1034 (option C): the fuel line carries the cache.
+  import FuelLine from "./sidebar/FuelLine.svelte";
+  import UnreadDot from "./sidebar/UnreadDot.svelte";
+  import { railIn, railOut, unreadTip } from "./sidebar/marks";
   import { home } from "./home.svelte";
   import { BY_HOME_TIP } from "./homeRoutes";
   import { BY_DOOR_GLYPH, byDoorTip } from "./door";
@@ -68,6 +71,7 @@
     {@const live = T.liveBy.get(s.id)}
     {@const ctx = T.rowCtx(s.id)}
     {@const cue = T.rowCue(s, ctx)}
+    {@const unread = T.rowUnread(s)}
     <div class="session-item" class:active={T.rowLit(s.id)} class:live={!!live} class:waiting={!!live && live.waiting > 0} class:fork={r.depth > 0} style:--depth={r.depth > 0 ? r.depth : undefined}>
       {#if T.renaming === s.id}
         <!-- Opens with the whole title selected (backlog 376): typing
@@ -112,21 +116,19 @@
           ondragend={endContentDrag}
           use:tip={T.rowTip(s)}
         >
-          <span class="snippet" class:barred={!!ctx?.look}
-            ><CacheDot session={s.id} />{#if s.mode === "incognito"}<span class="mark" use:tip={"Incognito: knows nothing about you, writes nothing, unread by other chats"}>{MODE_GLYPH.incognito}</span> {/if}{#if hasBoxDraft(s.id)}<span class="mark draft" role="img" aria-label="has a draft" use:tip={"has a draft"}></span> {/if}{#if home.startedByHome.includes(s.id)}<span class="mark by-home" role="img" aria-label={BY_HOME_TIP} data-by-home use:tip={BY_HOME_TIP}>⌂</span> {/if}{#if door.startedBy[s.id]}<span class="mark by-door" role="img" aria-label={byDoorTip(door.startedBy[s.id])} data-by-door use:tip={byDoorTip(door.startedBy[s.id])}>{BY_DOOR_GLYPH}</span> {/if}{#if fork}<span class="mark fork" role="img" aria-label={fork.tip} use:tip={fork.tip}>{FORK_GLYPH}</span> {/if}{#if waitsFor}<span class="mark sched" role="img" aria-label="scheduled message" data-sched-mark use:tip={`A message is scheduled here: it sends at ${scheduleWhen(dueAt(waitsFor))}`}>◷</span> {/if}{rowName(s, waitsFor?.text ?? null, readDraft(s.id).text)}</span
+          <!-- Item 1034 (option C, blocker 2373): one amber dot only while a reply is unread before the name; the
+               draft, the fork and the schedule became words on the second line; one fuel line at the right. -->
+          <span class="snippet barred" class:unread
+            ><UnreadDot on={unread} hint={unreadTip(s.last_reply)} />{#if s.mode === "incognito"}<span class="mark" use:tip={"Incognito: knows nothing about you, writes nothing, unread by other chats"}>{MODE_GLYPH.incognito}</span> {/if}{#if home.startedByHome.includes(s.id)}<span class="mark by-home" role="img" aria-label={BY_HOME_TIP} data-by-home use:tip={BY_HOME_TIP}>⌂</span> {/if}{#if door.startedBy[s.id]}<span class="mark by-door" role="img" aria-label={byDoorTip(door.startedBy[s.id])} data-by-door use:tip={byDoorTip(door.startedBy[s.id])}>{BY_DOOR_GLYPH}</span> {/if}{rowName(s, waitsFor?.text ?? null, readDraft(s.id).text)}</span
           >
-          {#if ctx?.look}
-            <span class="cg" class:hot={ctx.look.past} aria-hidden="true"
-              ><i style:width="{Math.max(ctx.look.fill * 100, 4)}%"></i></span
-            >
-          {/if}
+          <FuelLine session={s.id} {ctx} live={!!live && live.waiting === 0} />
           <!-- A fork says where it came from (backlog 062): the
                parent's name as its own row shows it, or that the
                parent is gone. ~~The short id and "5m ago"~~ — the clock
                and the size since item 534; the id and the exact time are
                the row's hover. -->
           <span class="meta"
-            >{#if live}{#if live.waiting > 0}<span class="wait">waiting on you</span>{:else}<span class="live-dot" aria-hidden="true"></span><span class="sig">running</span>{/if}{#if live.startedAt !== null}<span class="num">{liveClock(T.liveNow - live.startedAt)}</span>{/if}{#if T.toolsText(s.id)}<span>{T.toolsText(s.id)}</span>{/if}{:else}{#if waitsFor && s.user_turns === 0}<span class="sched-line">scheduled · {scheduleWhen(dueAt(waitsFor))}</span>{:else}<span class="num">{rowClock(s.modified, T.dayNow)}</span>{/if}{#if ctx}<span class="num">{ctxText(ctx.used)}</span>{/if}{/if}{#if s.kind === "chat"}<span>chat</span>{/if}{#if s.mode === "incognito"}<span>incognito</span>{/if}{#if s.thread && s.thread !== group}<span class="thread" use:tip={`Works from the research thread ${s.thread}`}>◇ {s.thread}</span>{/if}{#if r.depth === 0 && forkLine(s, app.sessions)}<span class="from" use:tip={"Forked from that chat; the parent is unchanged"}>{forkLine(s, app.sessions)}</span>{/if}</span
+            >{#if live}{#if live.waiting > 0}<span class="wait">waiting on you</span>{:else}<span class="sig">running</span>{/if}{#if live.startedAt !== null}<span class="num">{liveClock(T.liveNow - live.startedAt)}</span>{/if}{#if T.toolsText(s.id)}<span>{T.toolsText(s.id)}</span>{/if}{:else}{#if waitsFor && s.user_turns === 0}<span class="sched-line" data-sched-mark use:tip={`A message is scheduled here\nIt sends at ${scheduleWhen(dueAt(waitsFor))}`}>◷ sends {scheduleWhen(dueAt(waitsFor))}</span>{:else}<span class="num">{rowClock(s.modified, T.dayNow)}</span>{/if}{#if ctx}<span class="num">{ctxText(ctx.used)}</span>{/if}{#if waitsFor && s.user_turns > 0}<span class="sched-line" data-sched-mark use:tip={`A message is scheduled here\nIt sends at ${scheduleWhen(dueAt(waitsFor))}`}>◷ {scheduleWhen(dueAt(waitsFor))}</span>{/if}{/if}{#if hasBoxDraft(s.id)}<span class="draft-w" role="img" aria-label="has a draft" use:tip={"Words wait in its box\nOpen the chat to send them"}>draft</span>{/if}{#if s.kind === "chat"}<span>chat</span>{/if}{#if s.mode === "incognito"}<span>incognito</span>{/if}{#if s.thread && s.thread !== group}<span class="thread" use:tip={`Works from the research thread ${s.thread}`}>◇ {s.thread}</span>{/if}{#if fork}<span class="from" data-fork-mark use:tip={`${fork.tip}\nThe parent is unchanged`}>{FORK_GLYPH} {fork.parent ?? "a deleted chat"}</span>{:else if r.depth === 0 && forkLine(s, app.sessions)}<span class="from" use:tip={"Forked from that chat; the parent is unchanged"}>{forkLine(s, app.sessions)}</span>{/if}</span
           >
         </button>
         <!-- The origin's forks (backlog 207): a chevron and the count,
@@ -410,11 +412,15 @@
       <div class="session-list" use:tabPlace={`chat-list:${app.project?.id ?? "unfiled"}`} use:dragScroll>
         {#if T.groups.length > 0}
           <!-- Item 534: a ruled capital heading with its count (Filament IV). -->
-          <div class="ns-cap section-cap" role="heading" aria-level="3">Threads<b class="cap-n">{T.groups.length}</b></div>
+          <!-- Item 1036 (Rail): the heading says the order rule — his drag order (new ones on top), or recency. -->
+          <div class="ns-cap section-cap threads-cap" role="heading" aria-level="3">Threads<b class="cap-n">{T.groups.length}</b><span class="cap-rule" data-order-rule use:tip={T.orderRule.replace(" · ", "\n")}>{T.orderRule}</span></div>
         {/if}
         {#each T.groups as g (g.slug)}
+          {@const roll = T.threadRoll(g)}
           <div
             class="thread-group"
+            class:open={g.open}
+            class:holds={!!g.holds}
             class:drop={T.dropOn === g.slug}
             class:ins-before={T.lineAt(g) === "before"}
             class:ins-after={T.lineAt(g) === "after"}
@@ -428,8 +434,22 @@
             <!-- Backlog 292: the chevron folds the group; the name (and status
                  line) opens the thread's tab — what the thread stores. A slug
                  with no thread.md has nothing to show, so its name folds too. -->
+            <span class="tg-rail" aria-hidden="true"></span>
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div class="tg-head" class:active={threadSelected(g.slug)} oncontextmenu={(e) => T.openThreadMenu(e, g)}>
+              <!-- Item 1036 (Rail): the ◇ chip heads the rail; on hover it turns into a ⋮⋮ grip that drags the
+                   thread (today's drag, item 426). Its hover says the rank and why. -->
+              <span
+                class="tg-lead"
+                role="img"
+                aria-label={T.threadTip(g).replace("\n", " — ")}
+                draggable={!g.missing}
+                ondragstart={(e) => startContentDrag(e, g.title && g.title !== g.slug ? { kind: "thread", slug: g.slug, title: g.title } : { kind: "thread", slug: g.slug })}
+                ondragend={endContentDrag}
+                use:tip={T.threadTip(g)}
+                ><span class="tg-chip" aria-hidden="true">◇</span><span class="tg-grip" aria-hidden="true">⋮⋮</span></span
+              >
+              {#snippet toggle()}
               <button
                 class="tg-toggle"
                 class:open={g.open}
@@ -440,6 +460,7 @@
               >
                 <span class="tg-chev"><Icon name="chevr" size={13} /></span>
               </button>
+              {/snippet}
               {#if T.threadRenaming === g.slug}
                 <!-- Rename (item 424): the title only; the slug stays. -->
                 <input autocorrect="off" autocapitalize="off" spellcheck="false"
@@ -469,9 +490,10 @@
                 ondragstart={(e) => startContentDrag(e, g.title && g.title !== g.slug ? { kind: "thread", slug: g.slug, title: g.title } : { kind: "thread", slug: g.slug })}
               >
                 <span class="tg-text">
-                  <span class="tg-name"><span class="tg-mark" aria-hidden="true">◇</span> {g.title}{#if hasThreadDraft(app.project?.id, g.slug)} <span class="mark draft" role="img" aria-label="a new chat here has a draft" use:tip={"A new chat in this thread has a draft: its + opens it"}></span>{/if}</span>
+                  <span class="tg-name">{#if roll.unread}<span class="tg-roll-dot" role="img" aria-label="an unread reply inside" use:tip={"An unread reply inside\nOpen the thread's chats to see it"}></span>{/if}{#if roll.running}<span class="tg-roll-run">running</span>{/if}{g.title}{#if hasThreadDraft(app.project?.id, g.slug)} <span class="mark draft" role="img" aria-label="a new chat here has a draft" use:tip={"A new chat in this thread has a draft: its + opens it"}></span>{/if}</span>
                   <span class="tg-status">{g.missing ? "no thread.md in this project" : g.status || "no status line yet"}</span>
                 </span>
+                {#if T.threadIsNew(g.slug)}<span class="tg-newp" use:tip={"New since your last drag\nJoins at the top"}>new</span>{/if}
                 <span class="tg-count" aria-label={`${g.chats} chat${g.chats === 1 ? "" : "s"}`}>{g.chats}</span>
               </button>
               {/if}
@@ -484,13 +506,24 @@
                   onclick={() => void newChatInThread(g.slug)}
                 >+</button>
               {/if}
+              {@render toggle()}
             </div>
+            <!-- Item 1036 (Rail): the chats slide down from the rail on open (180 ms), back up on close (140 ms). A
+                 closed thread holding the open chat shows only that chat, and "N more" opens the rest. -->
             {#if g.open}
-              <div class="tg-rows">
+              <div class="tg-rows" in:railIn out:railOut>
                 {#each g.rows as r (r.meta.id)}{@render chatRow(r, g.slug)}{/each}
                 {#if g.rows.length === 0}
                   <p class="tg-empty">No chats yet — + starts one, or drag a chat here.</p>
                 {/if}
+              </div>
+            {:else if g.holds}
+              {@const held = T.holdRows(g)}
+              <div class="tg-rows" in:railIn out:railOut>
+                {#each held as r (r.meta.id)}{@render chatRow(r, g.slug)}{/each}
+                <button class="tg-more" use:tip={`Show all ${g.chats} chats\nThe thread stays open`} onclick={() => T.toggleThread(g.slug)}
+                  >holds the open chat · {Math.max(0, g.chats - 1)} more ▾</button
+                >
               </div>
             {/if}
           </div>
@@ -1269,8 +1302,7 @@
   /* A row's marks sit before the title with a gap (nightshift backlog 239):
      the space written after each mark is the last thing in its {#if}
      block, which Svelte trims, so the dot and ◐ touched the title. */
-  .snippet > .mark,
-  .snippet > .mark.draft {
+  .snippet > .mark {
     margin-right: 0.35em;
   }
   /* A chat with words waiting in its composer (nightshift backlog 065):
@@ -1583,37 +1615,20 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  /* Room for the context bar at the title's right. */
+  /* Room for the fuel line at the title's right (item 1034; was the context bar's 36 px). */
   .snippet.barred {
-    padding-right: 36px;
+    padding-right: 40px;
   }
-  /* The chat's context bar (item 534): 28 × 3 px, its share of the window;
-     the selected row's in the accent, past the hand-off line in orange. */
-  .cg {
-    position: absolute;
-    right: 10px;
-    top: 14px;
-    width: 28px;
-    height: 3px;
-    border-radius: 1px;
-    background: var(--well2);
-    overflow: hidden;
+  /* Item 1034 (option C): a quiet row's name in the second ink; an unread one, and the one in front, in the first. */
+  .session-row .snippet {
+    color: var(--ink2);
   }
-  .cg > i {
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    border-radius: 1px;
-    background: var(--ink2);
+  .session-row .snippet.unread,
+  .session-item.active .session-row .snippet {
+    color: var(--ink);
   }
-  .session-item.active .cg > i {
-    background: var(--accent);
-  }
-  .cg.hot > i,
-  .session-item.active .cg.hot > i {
-    background: var(--hot);
-  }
+  /* ~~The chat's context bar (item 534, `.cg`): 28 × 3 px~~ — item 1034: `sidebar/FuelLine.svelte` replaces it and
+     the cache dot (1022) with one line. */
   /* The second line: machine data in mono, spaced, never wrapping. */
   .meta {
     display: flex;
@@ -1645,25 +1660,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  /* The live dot: the signal, lit in IV+ (`--glow-live`), a slow pulse
-     only while it is live and only with motion allowed. */
-  .live-dot {
-    flex: none;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--signal);
-    box-shadow: var(--glow-live);
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .live-dot {
-      animation: side-live 1.6s ease-in-out infinite;
-    }
-  }
-  @keyframes side-live {
-    50% {
-      opacity: 0.45;
-    }
+  /* ~~The live dot: a slow pulse for as long as a turn runs (1.6 s, infinite)~~ — item 1034 retired the loop: the
+     running row says "running" in the signal and keeps its weft line; the fuel line turns blue. */
+  /* A draft waiting in the chat's box (item 1034: a word on the second line, was an accent dot before the name). */
+  .meta .draft-w {
+    color: var(--accent);
   }
   /* The fork's lineage, in the interface face so the parent's name reads
      as a name and not as an id. */
@@ -1948,10 +1949,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .tg-mark {
-    color: var(--dim);
-    font-size: 11px;
-  }
+  /* ~~.tg-mark, a dim ◇ before the name~~ — item 1036: the ◇ chip on the rail (.tg-lead). */
   .tg-status {
     font-size: 11.5px;
     line-height: 1.35;
@@ -2001,13 +1999,177 @@
     opacity: 0.4;
     cursor: default;
   }
+  /* ~~.tg-rows: a 1 px line, 10 px in~~ — item 1036 (Rail, blocker 2374): a 2 px rail runs from the ◇ chip down
+     past the thread's chats (amber-ink while it holds the open chat); it draws down on open (180 ms) and up on close
+     (140 ms), the chats sliding with it (railIn / railOut). */
   .tg-rows {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    margin-left: 10px;
-    padding-left: 4px;
-    border-left: 1px solid var(--line);
+    padding-left: 18px;
+  }
+  .tg-rail {
+    position: absolute;
+    left: 12px;
+    top: 29px;
+    bottom: 6px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--line2);
+    transform-origin: top;
+    transform: scaleY(0);
+    pointer-events: none;
+  }
+  .thread-group.open > .tg-rail,
+  .thread-group.holds > .tg-rail {
+    transform: scaleY(1);
+  }
+  .thread-group.holds > .tg-rail {
+    background: color-mix(in srgb, var(--accent) 60%, var(--line2));
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .tg-rail {
+      transition: transform 0.14s ease;
+    }
+    .thread-group.open > .tg-rail,
+    .thread-group.holds > .tg-rail {
+      transition: transform 0.18s ease;
+    }
+  }
+  /* The ◇ chip, and the ⋮⋮ grip it turns into on hover (the thread's drag handle). */
+  .tg-lead {
+    position: relative;
+    flex: none;
+    align-self: flex-start;
+    width: 22px;
+    height: 20px;
+    margin: 5px 0 0 2px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 5px;
+    cursor: grab;
+  }
+  .tg-chip {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    background: var(--well);
+    border: 1px solid var(--line2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    color: var(--ink2);
+    transition: opacity 0.12s;
+  }
+  .thread-group.open .tg-chip {
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--line2));
+    color: var(--accent-ink);
+  }
+  .tg-grip {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--ink2);
+    font-size: 12px;
+    letter-spacing: -2px;
+    opacity: 0;
+    border-radius: 5px;
+    transition: opacity 0.12s;
+  }
+  .tg-head:hover .tg-grip {
+    opacity: 1;
+    background: var(--line);
+  }
+  .tg-head:hover .tg-chip {
+    opacity: 0;
+  }
+  .tg-lead:hover .tg-grip {
+    color: var(--ink);
+  }
+  .tg-lead:active {
+    cursor: grabbing;
+  }
+  .tg-lead:active .tg-grip {
+    background: var(--well2);
+  }
+  /* The name in semibold; a one-line status, shown while open. */
+  .tg-name {
+    font-weight: 600;
+    font-size: 13px;
+  }
+  .tg-status {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+  .thread-group:not(.open) .tg-status {
+    display: none;
+  }
+  /* A closed head carries what its hidden chats need: an unread reply, a running turn. */
+  .tg-roll-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin: 0 6px 1px 0;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: var(--glow-accent);
+    vertical-align: middle;
+  }
+  .tg-roll-run {
+    font: 400 10px var(--mono);
+    color: var(--signal);
+    margin-right: 6px;
+  }
+  /* "new": a thread he has not placed since his last drag. */
+  .tg-newp {
+    flex: none;
+    font: 9.5px var(--mono);
+    letter-spacing: 0.06em;
+    color: var(--done);
+    border: 1px solid color-mix(in srgb, var(--done) 45%, transparent);
+    background: var(--done-soft);
+    border-radius: 99px;
+    padding: 0 6px;
+    margin-top: 2px;
+  }
+  /* "holds the open chat · 5 more": opens the rest. */
+  .tg-more {
+    align-self: flex-start;
+    margin: 2px 0 4px 10px;
+    padding: 2px 8px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    font: 10.5px var(--mono);
+    color: var(--dim);
+    cursor: pointer;
+  }
+  .tg-more:hover {
+    background: var(--line);
+    color: var(--ink);
+  }
+  .tg-more:active {
+    background: var(--well2);
+  }
+  /* The order rule at the Threads heading's right. */
+  .threads-cap::after {
+    order: 3;
+  }
+  .cap-rule {
+    order: 4;
+    flex: 0 1 auto;
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+    text-transform: none;
+    color: var(--dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
   .tg-empty {
     margin: 0;

@@ -30,7 +30,8 @@ import { type ChatKind, type ChatMode, type NightshiftInfo, type NightshiftRow, 
 import { exactTime, relativeTime } from "../time";
 import { sameMorning } from "../nightshift";
 import { splitSettled } from "../leftBehind";
-import { setSettled, settledChat } from "../leftBehind.svelte";
+import { leftBehind, setSettled, settledChat } from "../leftBehind.svelte";
+import { isUnread, newestByThread, orderRule as orderRuleText, threadPlace, threadRankTip } from "./marks";
 
 export type SidebarLogicProps = Record<string, never>;
 
@@ -195,7 +196,14 @@ export function sidebarLogic(props: () => SidebarLogicProps) {
   function rowCtx(id: string) {
     const r = contextOf(id);
     if (!r) return null;
-    return { used: r.used, look: ctxLook(r.used, r.limit, handoffMark(id, r.limit || null)) };
+    const mark = handoffMark(id, r.limit || null);
+    return { used: r.used, limit: r.limit, mark, look: ctxLook(r.used, r.limit, mark) };
+  }
+  /** Items 1034 + 2372: a reply landed since he last had the chat in front of him (item 771's `opened` mark,
+   *  kept in localStorage); opening the chat clears it. Never the chat in front, never a running one. */
+  function rowUnread(s: SessionMeta): boolean {
+    const m = leftBehind.store.marks[s.id];
+    return isUnread(s.last_reply, m?.opened, leftBehind.store.since, rowLit(s.id), liveBy.has(s.id));
   }
   /** Item 597: which chats a next chat continues, once per listing. */
   const handedTo = $derived(handoffChildren(app.sessions));
@@ -229,7 +237,9 @@ export function sidebarLogic(props: () => SidebarLogicProps) {
   $effect(() => {
     threadOrder = loadThreadOrder(projectKey);
   });
-  const ordered = $derived(orderedThreads(threads, threadOrder));
+  // Blocker 2375 (default applied): threads he has not placed sort by his newest chat in them.
+  const threadNewest = $derived(newestByThread(app.sessions));
+  const ordered = $derived(orderedThreads(threads, threadOrder, threadNewest));
   // The groups without the open chat, then (item 454) a closed group that
   // holds it opened over them — the same object back when none does, so a
   // tab click between chats outside closed groups redraws no row.
@@ -241,8 +251,37 @@ export function sidebarLogic(props: () => SidebarLogicProps) {
     const s = split0;
     const holds = (g: (typeof s.groups)[number]) => !g.open && g.rows.some((r) => r.meta.id === a);
     if (!a || !s.groups.some(holds)) return s;
-    return { groups: s.groups.map((g) => (holds(g) ? { ...g, open: true } : g)), loose: s.loose };
+    // ~~opened whole (item 454)~~ — item 1036 (Rail): only the open chat shows, with "N more".
+    return { groups: s.groups.map((g) => (holds(g) ? { ...g, holds: true } : g)), loose: s.loose };
   });
+  /** Item 1036: what a closed thread holding the open chat shows — that chat (and its forks shown under it). */
+  function holdRows(g: ThreadGroup) {
+    const a = app.activeSessionId;
+    const i = g.rows.findIndex((r) => r.meta.id === a);
+    if (i < 0) return [];
+    let j = i + 1;
+    while (j < g.rows.length && g.rows[j].depth > g.rows[i].depth) j++;
+    return g.rows.slice(i, j);
+  }
+  /** Item 1036: a closed head carries what its hidden chats need — an unread reply, a running turn. */
+  function threadRoll(g: ThreadGroup): { unread: boolean; running: boolean } {
+    if (g.open) return { unread: false, running: false };
+    return {
+      unread: g.rows.some((r) => rowUnread(r.meta)),
+      running: g.rows.some((r) => liveBy.has(r.meta.id)),
+    };
+  }
+  /** Item 1036: the Threads heading says the order rule; a thread he has not placed wears "new". */
+  const orderRule = $derived(
+    orderRuleText(!!threadOrder && threadOrder.length > 0, ordered.filter((t) => threadPlace(t.slug, threadOrder) === "new").length),
+  );
+  function threadIsNew(slug: string): boolean {
+    return threadPlace(slug, threadOrder) === "new";
+  }
+  function threadTip(g: ThreadGroup): string {
+    const i = groups.findIndex((x) => x.slug === g.slug);
+    return threadRankTip(Math.max(0, i), groups.length, threadPlace(g.slug, threadOrder));
+  }
   const groups = $derived(split.groups);
   const loose = $derived(split.loose);
   /** Item 534: the chats in no thread, cut by day under ruled headings. */
@@ -1130,6 +1169,14 @@ export function sidebarLogic(props: () => SidebarLogicProps) {
     },
     toggleForks,
     toggleThread,
+    holdRows,
+    threadRoll,
+    get orderRule() {
+      return orderRule;
+    },
+    threadIsNew,
+    threadTip,
+    rowUnread,
     toolsText,
     windowKeys,
   };

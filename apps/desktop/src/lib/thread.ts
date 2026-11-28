@@ -146,6 +146,8 @@ export interface ThreadGroup {
   chats: number;
   /** Its chats are shown. */
   open: boolean;
+  /** Item 1036 (Rail): closed, but it holds the open chat — only that chat shows, with "N more". */
+  holds?: boolean;
 }
 
 /** The key a thread's collapsed state is kept under: per project. */
@@ -223,12 +225,36 @@ export const THREAD_ORDER_KEY = "nightloom.threadOrder";
  * thread is the most recently touched). A slug in the order that is no
  * longer a thread is skipped.
  */
-export function orderedThreads(threads: ThreadInfo[], order: readonly string[] | undefined): ThreadInfo[] {
-  if (!order || order.length === 0) return threads;
+export function orderedThreads(
+  threads: ThreadInfo[],
+  order: readonly string[] | undefined,
+  newest?: ReadonlyMap<string, number>,
+): ThreadInfo[] {
+  // ~~the backend's order for the unplaced~~ — blocker 2375 (2026-11-28): by his newest chat in the thread.
+  if (!order || order.length === 0) return newest ? byRecent(threads, newest) : threads;
   const at = new Map(order.map((s, i) => [s, i] as const));
-  const fresh = threads.filter((t) => !at.has(t.slug));
+  const fresh = byRecent(threads, newest).filter((t) => !at.has(t.slug));
   const placed = threads.filter((t) => at.has(t.slug)).sort((a, b) => at.get(a.slug)! - at.get(b.slug)!);
   return [...fresh, ...placed];
+}
+
+function dayMs(day: string): number {
+  const t = Date.parse(`${day}T00:00:00`);
+  return Number.isNaN(t) ? 0 : t;
+}
+
+/**
+ * Threads by recency (blocker 2375, default applied): his newest chat in the thread, or thread.md's change day when
+ * that is later (a thread just made from the picker, no chat yet) — not thread.md's day alone, which the backend
+ * sorts by (thread.rs `list_threads`), so a thread he chats in daily never sinks. Ties keep the backend's order.
+ */
+export function byRecent(threads: readonly ThreadInfo[], newest: ReadonlyMap<string, number> | undefined): ThreadInfo[] {
+  if (!newest) return [...threads];
+  const key = (t: ThreadInfo) => Math.max(newest.get(t.slug) ?? 0, t.touched ? dayMs(t.touched) : 0);
+  return threads
+    .map((t, i) => ({ t, i, k: key(t) }))
+    .sort((a, b) => b.k - a.k || a.i - b.i)
+    .map((x) => x.t);
 }
 
 /** `slugs` with `slug` moved to just before `before` (`null`: to the end). */
