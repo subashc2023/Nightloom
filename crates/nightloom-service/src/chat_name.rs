@@ -15,9 +15,10 @@
 //! model can do nothing but answer.
 //!
 //! What this module does not decide is the name's *shape* beyond "a few
-//! words": backlog 093 (naming schemes, `<prefix> <n> (<desc>)`) would feed
-//! its description rule through here — [`compose`] is the one place the
-//! prompt is written.
+//! words" for a chat in no thread. A chat in a research thread is named
+//! `<Keyword> <N> (<what it did>)` (item 1037, backlog 093's scheme) by
+//! [`crate::chat_series`], which reuses this module's timing, guards and
+//! cleanup; [`compose`] stays the loose chat's prompt.
 
 use crate::agent::{AgentSpec, PassSpec};
 use nightloom_core::{ChatMode, ContentBlock, Session, SessionEvent, TitleBy};
@@ -225,6 +226,27 @@ pub fn compose(pass: NamingPass, exchanges: &[Exchange]) -> String {
              say what it has turned out to be about, not only how it started.",
         ),
     };
+    let body = conversation_body(take, clip_at, exchanges);
+    format!(
+        "{lead} Use 3 to 7 words. Say what it is about, using the user's own words for it \
+         where they gave any, and prefer the specific noun to the general one. Reply with the \
+         title by itself: no quotes, no trailing period, no preamble.\n\n\
+         <conversation>\n{}</conversation>\n",
+        body
+    )
+}
+
+/// The answered exchanges a pass shows the namer, clipped: one on the first
+/// pass, [`REFINE_AT`] on the refinement. Shared with the thread form
+/// ([`crate::chat_series`], item 1037).
+pub(crate) fn pass_body(pass: NamingPass, exchanges: &[Exchange]) -> String {
+    match pass {
+        NamingPass::First => conversation_body(1, FIRST_CLIP, exchanges),
+        NamingPass::Refine => conversation_body(REFINE_AT, REFINE_CLIP, exchanges),
+    }
+}
+
+fn conversation_body(take: usize, clip_at: usize, exchanges: &[Exchange]) -> String {
     let mut body = String::new();
     for e in exchanges.iter().filter(|e| e.answered).take(take) {
         body.push_str(&format!(
@@ -233,13 +255,7 @@ pub fn compose(pass: NamingPass, exchanges: &[Exchange]) -> String {
             clip(&e.replied, clip_at)
         ));
     }
-    format!(
-        "{lead} Use 3 to 7 words. Say what it is about, using the user's own words for it \
-         where they gave any, and prefer the specific noun to the general one. Reply with the \
-         title by itself: no quotes, no trailing period, no preamble.\n\n\
-         <conversation>\n{}</conversation>\n",
-        body
-    )
+    body
 }
 
 /// Trim a model's answer down to a name: the first non-empty line, a

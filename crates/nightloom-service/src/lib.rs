@@ -21,6 +21,7 @@ pub mod centre;
 pub mod chain;
 pub mod chat_name;
 pub mod chat_ops;
+pub mod chat_series;
 pub mod claude_browser;
 pub mod claude_memory;
 pub mod cli_auth;

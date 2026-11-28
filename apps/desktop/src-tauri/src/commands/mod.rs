@@ -21,6 +21,7 @@ pub(crate) mod saved_prompts;
 pub(crate) mod sessions;
 pub(crate) mod steer;
 pub(crate) mod system;
+pub(crate) mod thread_names;
 pub(crate) mod threads;
 pub(crate) mod turns;
 pub(crate) mod usage;

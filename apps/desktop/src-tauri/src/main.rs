@@ -1730,6 +1730,8 @@ fn main() {
             commands::threads::set_chat_thread,
             commands::threads::set_session_thread,
             commands::threads::list_threads,
+            commands::thread_names::thread_rename_offer,
+            commands::thread_names::retitle_chats,
             commands::threads::new_thread,
             commands::threads::rename_thread,
             commands::threads::delete_thread,
