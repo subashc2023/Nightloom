@@ -24,6 +24,10 @@
   import { type SidebarRow } from "./forkTree";
   import { newInThreadTip } from "./thread";
   import { openThreadAs, openThreadView, revealThread } from "./threadPanel.svelte";
+  // Item 1037: name a thread's existing chats as a series (N2), once.
+  import ThreadRenameOffer from "./ThreadRenameOffer.svelte";
+  import { refreshSessions } from "./state.svelte";
+  let renameOfferFor: { slug: string; title: string } | null = $state(null);
   // Edits as versions (item 299): Make main, and the chat made main in
   // its original's row.
   import { canMakeMain } from "./versions";
@@ -508,6 +512,9 @@
               {/if}
               {@render toggle()}
             </div>
+            {#if !g.missing}
+              <ThreadRenameOffer mode="nudge" project={app.project?.id ?? null} slug={g.slug} title={g.title} onrenamed={() => void refreshSessions()} />
+            {/if}
             <!-- Item 1036 (Rail): the chats slide down from the rail on open (180 ms), back up on close (140 ms). A
                  closed thread holding the open chat shows only that chat, and "N more" opens the rest. -->
             {#if g.open}
@@ -598,11 +605,15 @@
               onclick={() => T.threadPick((g) => void newChatInThread(g.slug))}>New chat in this thread</button
             >
             <button role="menuitem" use:tip={"The thread's name only; its folder and slug stay, so its chats still find it"} onclick={() => T.threadPick(T.startThreadRename)}>Rename</button>
+            <button role="menuitem" use:tip={"Rename its chats \"keyword number (what it did)\"; names you typed stay"} onclick={() => T.threadPick((g) => (renameOfferFor = { slug: g.slug, title: g.title }))}>Name chats as a series…</button>
             <button role="menuitem" onclick={() => T.threadPick((g) => void revealThread(g.slug))}>Reveal in Finder</button>
             <div class="row-sep"></div>
             <button role="menuitem" class="danger" onclick={() => T.threadPick((g) => (T.deletingThread = g))}>Delete thread… <span class="row-key del-note">to the trash</span></button>
           {/if}
         </div>
+      {/if}
+      {#if renameOfferFor}
+        <ThreadRenameOffer project={app.project?.id ?? null} slug={renameOfferFor.slug} title={renameOfferFor.title} onclose={() => (renameOfferFor = null)} onrenamed={() => void refreshSessions()} />
       {/if}
       {#if T.rowMenu}
         <button class="scrim" aria-label="Close" onclick={() => (T.rowMenu = null)} oncontextmenu={(e) => { e.preventDefault(); T.rowMenu = null; }}></button>
