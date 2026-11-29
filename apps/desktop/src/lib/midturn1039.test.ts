@@ -164,7 +164,7 @@ describe("1039: every pending row offers exactly Send now, Edit and Cancel", () 
   it("an aside's held message gets the same Send now (asides mirror the main chat)", () => {
     const fil = bubbleSrc.slice(bubbleSrc.indexOf("{#if filament}"), bubbleSrc.indexOf("{:else}\n<div"));
     expect(fil).toContain("asideSendNow(chatKey, row!.id)");
-    expect(composerSrc).toContain("registerAsideSendNow(key,");
+    expect(composerSrc).toContain("registerAsideSendNow(k,");
     expect(composerSrc).not.toContain("Interrupt and send");
     expect(composerSrc).not.toContain('icon="stop" label="Interrupt');
   });
