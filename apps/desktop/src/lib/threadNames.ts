@@ -47,6 +47,9 @@ export function readMarks(s: Store | null = store()): Record<string, OfferMark> 
   }
 }
 
+/** The window event every mounted offer listens to, so a nudge hears an Accept made in the menu's dialog (review nit 7). */
+export const MARK_EVENT = "nl-thread-rename-mark";
+
 export function writeMark(key: string, mark: OfferMark | null, s: Store | null = store()): void {
   if (!s) return;
   const all = readMarks(s);
@@ -57,11 +60,46 @@ export function writeMark(key: string, mark: OfferMark | null, s: Store | null =
   } catch {
     // best effort: the offer shows again next time
   }
+  forgetCounts();
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(MARK_EVENT, { detail: key }));
 }
 
 /** Whether the nudge under a thread's head shows: never settled, and something to rename. */
 export function offerDue(mark: OfferMark | undefined, offer: Offer | null): boolean {
   return !mark && !!offer && offer.renames.length > 0;
+}
+
+/** The nudge's test from the per-project count alone (no offer built). */
+export function nudgeDue(mark: OfferMark | undefined, count: number | undefined): boolean {
+  return !mark && (count ?? 0) > 0;
+}
+
+/**
+ * Whether the offer on screen was worked out for another keyword than the
+ * one in the field (review finding 4): `asked` is the keyword it was
+ * fetched with (null: the default). The server cleans what he typed, so
+ * either spelling counts as current.
+ */
+export function offerStale(offer: Offer, keyword: string, asked: string | null): boolean {
+  const k = keyword.trim();
+  if (k === "" || k === offer.keyword) return false;
+  return asked === null || k !== asked.trim();
+}
+
+/**
+ * Accept against the keyword in the field (review finding 4): an offer
+ * worked out for another keyword is fetched again first, and the names
+ * written are the fresh offer's. Returns the offer used and what was written.
+ */
+export async function acceptWith(
+  offer: Offer,
+  keyword: string,
+  asked: string | null,
+  load: (keyword: string) => Promise<Offer>,
+  write: (renames: Rename[]) => Promise<Retitled>,
+): Promise<{ offer: Offer; result: Retitled }> {
+  const used = offerStale(offer, keyword, asked) ? await load(keyword.trim()) : offer;
+  return { offer: used, result: await write(used.renames) };
 }
 
 /** The undo of what was written: each rename with its two names swapped. */
@@ -76,6 +114,27 @@ export function resultLine(verb: "Renamed" | "Put back", r: Retitled): string {
   return r.skipped > 0
     ? `${base}; ${r.skipped} left as ${r.skipped === 1 ? "it was" : "they were"} (renamed since, or running a turn)`
     : base;
+}
+
+// One count call per project, shared by every thread's nudge (review
+// finding 5); dropped when a mark changes or the sessions are refreshed.
+let counts: { project: string; at: number; p: Promise<Record<string, number>> } | null = null;
+const COUNTS_FOR_MS = 60_000;
+
+export function forgetCounts(): void {
+  counts = null;
+}
+
+export function loadCounts(
+  project: string | null | undefined,
+  call: () => Promise<Record<string, number>> = () => invoke("thread_rename_counts"),
+  now: number = Date.now(),
+): Promise<Record<string, number>> {
+  const p = project ?? "-";
+  if (counts && counts.project === p && now - counts.at < COUNTS_FOR_MS) return counts.p;
+  const fresh = call().catch(() => ({}) as Record<string, number>);
+  counts = { project: p, at: now, p: fresh };
+  return fresh;
 }
 
 export function loadOffer(slug: string, keyword?: string | null): Promise<Offer> {
