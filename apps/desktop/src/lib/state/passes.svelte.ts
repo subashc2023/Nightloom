@@ -821,7 +821,8 @@ export async function runDailyPass(byHand = true): Promise<void> {
     // Item 1038: the thread lift — each thread's settled conclusions into
     // its project's memory, on the dream's connection. No turn (and no
     // spend) when no thread row changed since the last lift.
-    try {
+    // Off by default (blocker 2388): the Settings switch turns it on.
+    if (app.dreamPrefs.liftThreads) try {
       updateToast(tid, outerText(kind, "lifting thread conclusions"));
       const lift = await api.liftThreads(passTarget());
       if (lift.line) said.push(lift.line);

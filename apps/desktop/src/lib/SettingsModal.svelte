@@ -4366,6 +4366,11 @@
         {#if app.autoPassNote}
           <p class="dim small auto-pass-note">{app.autoPassNote}</p>
         {/if}
+        <!-- Item 1038 (blocker 2388, held): the thread lift, off until he turns it on. -->
+        <label class="dream-auto">
+          <input type="checkbox" bind:checked={app.dreamPrefs.liftThreads} onchange={() => saveDreamPrefs()} />
+          <span>Lift thread conclusions into project memory</span>
+        </label>
         <!-- The backfill (nightshift item 779): outside Claude Code
              sessions from before the mirror began, read a few calls at a
              time under a daily cap. The numbers come from the memory

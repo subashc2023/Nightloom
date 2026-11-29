@@ -4,7 +4,7 @@ import { defaultDraft } from "./catalog";
 
 // Item 779 added the backfill switch and cap; their defaults ride along.
 /** The usage limits every parsed preference carries (item 279). */
-const LIM = { limitFiveHour: 50, limitWeek: 80, backfill: true, backfillCap: 30 };
+const LIM = { limitFiveHour: 50, limitWeek: 80, backfill: true, backfillCap: 30, liftThreads: false };
 
 // Settings → Knowledge's dream row can name the Claude Code engine since
 // 2026-09-16 (nightshift backlog 070). What the preference stores and what

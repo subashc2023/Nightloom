@@ -99,7 +99,7 @@ beforeEach(() => {
   app.capturePending = 0;
   app.dreamPending = 0;
   app.planUsage = usage();
-  app.dreamPrefs = { auto: true, provider: DREAM_ENGINE, model: "haiku", limitFiveHour: 50, limitWeek: 80, backfill: false, backfillCap: 30 };
+  app.dreamPrefs = { auto: true, provider: DREAM_ENGINE, model: "haiku", limitFiveHour: 50, limitWeek: 80, backfill: false, backfillCap: 30, liftThreads: false };
 });
 afterEach(() => vi.useRealTimers());
 

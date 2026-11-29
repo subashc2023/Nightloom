@@ -79,6 +79,9 @@ export interface DreamPrefs {
   backfill: boolean;
   /** The backfill's model calls a day (default 30, blocker 2259). */
   backfillCap: number;
+  /** Item 1038: the daily pass lifts research threads' settled conclusions
+   *  into project memory. Off by default (blocker 2388, held). */
+  liftThreads: boolean;
 }
 
 // The backfill's cap default and parser live in `backfill.ts`, which
@@ -109,6 +112,7 @@ export function parseDreamPrefs(raw: string | null): DreamPrefs {
         limitWeek: parseLimit(p.limitWeek, DEFAULT_USAGE_LIMITS.week),
         backfill: typeof p.backfill === "boolean" ? p.backfill : true,
         backfillCap: parseBackfillCap(p.backfillCap),
+        liftThreads: p.liftThreads === true,
       };
     }
   } catch {
@@ -122,6 +126,7 @@ export function parseDreamPrefs(raw: string | null): DreamPrefs {
     limitWeek: DEFAULT_USAGE_LIMITS.week,
     backfill: true,
     backfillCap: DEFAULT_BACKFILL_CAP,
+    liftThreads: false,
   };
 }
 
