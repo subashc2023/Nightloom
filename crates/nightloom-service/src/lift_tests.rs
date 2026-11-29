@@ -348,3 +348,74 @@ fn the_instruction_opens_with_fold_or_strike_for_an_over_cap_thread() {
     assert!(text.contains("- s: 18 lines now, 3 over"));
     assert!(text.contains("never act on it"));
 }
+
+#[test]
+fn rows_sharing_an_id_keep_their_own_ledger_slots_and_settle() {
+    let t = "# Thread: T\n\n## Start here\nAs of now.\n\n## Claims\n| id | Claim | Tag | Status | Pointer |\n|---|---|---|---|---|\n| C-1 | First. | user_stated | live | ev 1 |\n| C-1 | Typed twice. | user_stated | live | ev 2 |\n\n## Tried and failed / rejected\n| What | Who rejected | Reason | Pointer |\n|---|---|---|---|\n| Simulation | he | slow | ev 3 |\n| Simulation | he | costly | ev 4 |\n";
+    let rows = rows_of(t);
+    let got = ids(&rows);
+    assert!(got.contains(&"C-1") && got.contains(&"C-1#2"), "{got:?}");
+    assert_eq!(got.iter().filter(|i| i.starts_with("tried-")).count(), 2);
+    let mut l = ThreadLedger::default();
+    mark_sent(&mut l, &rows);
+    assert!(due(&rows_of(t), Some(&l)).is_empty(), "no row alternates");
+}
+
+#[test]
+fn a_struck_pointer_inside_a_live_row_does_not_strike_the_row() {
+    let t = THREAD.replace("| 5c2122a9, his msg |", "| ~~ev 1~~ 5c2122a9, his msg |");
+    let rows = rows_of(&t);
+    let c70 = rows.iter().find(|r| r.id == "C-70").unwrap();
+    assert!(!c70.struck);
+}
+
+#[tokio::test]
+async fn a_failing_turn_is_logged_does_not_stop_other_projects_and_backs_off() {
+    let (config, _ws) = fixture("fail", "proof-of-concept", THREAD);
+    // A second project with a thread.
+    let ws2 = config.parent().unwrap().join("other");
+    let d2 = ws2.join(".agents/threads/t2");
+    fs::create_dir_all(&d2).unwrap();
+    fs::write(d2.join(THREAD_FILE), THREAD).unwrap();
+    let mut registry = Registry::load_in(&config);
+    registry.add(&ws2, Some("Other".into())).unwrap();
+    // A binary that does not exist: every turn errors.
+    let pass = PassSpec::new("/nonexistent/claude-1038", vec![]);
+    let cancel = CancellationToken::new();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
+    let out = run_on_agent(&pass, &config, Some(day), &cancel, &mut |_| {})
+        .await
+        .unwrap();
+    assert_eq!(out.projects.len(), 2, "both projects were tried");
+    assert!(out.projects.iter().all(|p| p.error.is_some()), "{out:?}");
+    assert!(
+        out.line()
+            .unwrap()
+            .starts_with("the thread lift failed for ")
+    );
+    let ledger = load_ledger(&config);
+    assert_eq!(ledger.failing["VG"].count, 1);
+    assert_eq!(ledger.failing["VG"].next, "2026-11-29");
+    assert!(ledger.projects.is_empty(), "nothing consumed");
+    // The same day: backing off, no turn.
+    let again = run_on_agent(&pass, &config, Some(day), &cancel, &mut |_| {})
+        .await
+        .unwrap();
+    assert!(
+        again
+            .projects
+            .iter()
+            .all(|p| p.backing_off.as_deref() == Some("2026-11-29"))
+    );
+    // Next day it fails again and waits two days, then four.
+    let d1 = chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+    run_on_agent(&pass, &config, Some(d1), &cancel, &mut |_| {})
+        .await
+        .unwrap();
+    assert_eq!(load_ledger(&config).failing["VG"].next, "2026-12-01");
+    assert_eq!(
+        backoff(day, 3),
+        chrono::NaiveDate::from_ymd_opt(2026, 12, 2).unwrap()
+    );
+    assert_eq!(backoff(day, 9), day + chrono::Duration::days(16));
+}

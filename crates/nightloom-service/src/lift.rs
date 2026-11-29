@@ -206,7 +206,12 @@ pub fn rows_of(text: &str) -> Vec<Row> {
                 continue;
             }
             let status = &c[3];
-            let struck = line.contains("~~") || first_word(status) == "struck";
+            // Struck means the row itself: its id, its claim cell from the start,
+            // or its status — never a `~~` inside one cell (a superseded
+            // pointer), which a live row may carry (pre-ship review nit).
+            let struck = c[0].contains("~~")
+                || c[1].trim_start().starts_with("~~")
+                || first_word(status) == "struck";
             if struck || (settled(status) && liftable(&c[2], status)) {
                 out.push(Row {
                     id,
@@ -231,8 +236,20 @@ pub fn rows_of(text: &str) -> Vec<Row> {
                 id: format!("tried-{:08x}", fnv1a(what.as_bytes()) as u32),
                 kind: RowKind::Tried,
                 text: line.trim().to_string(),
-                struck: line.contains("~~"),
+                struck: c[0].trim_start().starts_with("~~"),
             });
+        }
+    }
+    // Pre-ship review finding 2: two rows sharing an id (two Tried rows
+    // with one What, a Claims id typed twice) would share one ledger slot
+    // and alternate, resent every run. The nth repeat gets `#n`, so each
+    // row keeps its own slot; a pointer to it still resolves on the id.
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    for r in &mut out {
+        let n = seen.entry(r.id.clone()).or_insert(0);
+        *n += 1;
+        if *n > 1 {
+            r.id = format!("{}#{n}", r.id);
         }
     }
     out
@@ -246,6 +263,27 @@ pub struct Ledger {
     pub version: u32,
     #[serde(default)]
     pub projects: BTreeMap<String, BTreeMap<String, ThreadLedger>>,
+    /// Projects whose lift turn failed, by name (pre-ship review finding
+    /// 3): a failing project backs off rather than spending a full turn
+    /// every day.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub failing: BTreeMap<String, Failing>,
+}
+
+/// A project's run of failed lift turns: how many in a row, and the first
+/// day it is tried again (1, 2, 4, 8, then every 16 days).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Failing {
+    pub count: u32,
+    pub next: String,
+    pub error: String,
+}
+
+/// The day a project that has now failed `count` times in a row is next
+/// tried.
+pub fn backoff(today: chrono::NaiveDate, count: u32) -> chrono::NaiveDate {
+    let days = 1i64 << count.saturating_sub(1).min(4);
+    today + chrono::Duration::days(days)
 }
 
 /// One thread's share: each sent row's hash (`struck:<hash>` once its
@@ -640,6 +678,13 @@ pub struct LiftReport {
     pub refused: usize,
     /// The snapshot clause, as `dream::TidyOutcome::git`.
     pub git: String,
+    /// The turn failed: its error. The project's rows stay due and it backs
+    /// off ([`backoff`]); the other projects still run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Not tried today: a failing project waiting for its next day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backing_off: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -676,6 +721,18 @@ impl LiftOutcome {
             .count();
         if self.interrupted {
             return Some("the thread lift was interrupted (nothing consumed)".into());
+        }
+        let failed: Vec<&str> = self
+            .projects
+            .iter()
+            .filter(|p| p.error.is_some())
+            .map(|p| p.project.as_str())
+            .collect();
+        if !failed.is_empty() && self.lifted == 0 {
+            return Some(format!(
+                "the thread lift failed for {} (tried again after a pause)",
+                failed.join(", ")
+            ));
         }
         (self.lifted > 0).then(|| {
             format!(
@@ -864,7 +921,17 @@ async fn run_with(
             skipped: plan.skipped.clone(),
             refused: 0,
             git: String::new(),
+            error: None,
+            backing_off: None,
         };
+        if sends > 0
+            && let Some(f) = ledger.failing.get(&plan.project)
+            && f.next.as_str() > today.to_string().as_str()
+        {
+            report.backing_off = Some(f.next.clone());
+            out.projects.push(report);
+            continue;
+        }
         if sends == 0 && plan.gone.is_empty() {
             report.threads = plan
                 .threads
@@ -901,7 +968,41 @@ async fn run_with(
                 }
                 on_event(event);
             };
-            let turn = turn_on(&mut engine, &target, &instruction, cancel, &mut forward).await?;
+            let turn = turn_on(&mut engine, &target, &instruction, cancel, &mut forward).await;
+            let notes = p.notes_dir();
+            let turn = match turn {
+                Ok(t) => t,
+                Err(e) => {
+                    // Finding 3: a failed or cut-off turn may have written
+                    // something; screen it, record the failure, back off,
+                    // and go on to the next project.
+                    let refused = dream::screen_notes_with(&memory, &notes_before, &mut |line| {
+                        check_line(&notes, line)
+                    });
+                    for r in &refused {
+                        crate::grounding::log_refusal(config, "lift", &r.chat, &r.line, &r.missing);
+                    }
+                    report.refused = refused.len();
+                    let count = ledger.failing.get(&plan.project).map_or(0, |f| f.count) + 1;
+                    ledger.failing.insert(
+                        plan.project.clone(),
+                        Failing {
+                            count,
+                            next: backoff(today, count).to_string(),
+                            error: e.clone(),
+                        },
+                    );
+                    save_ledger(config, &ledger)?;
+                    report.git = dream::snapshot_target(
+                        &target,
+                        "nightloom: thread lift failed (nothing consumed)",
+                    )
+                    .brief();
+                    report.error = Some(e);
+                    out.projects.push(report);
+                    continue;
+                }
+            };
             out.usage.add(turn.usage);
             match turn.cost {
                 Some(c) => usd += c,
@@ -910,7 +1011,6 @@ async fn run_with(
             if !out.summary.is_empty() && !out.summary.ends_with('\n') {
                 out.summary.push('\n');
             }
-            let notes = p.notes_dir();
             let refused: Vec<NoteRefused> =
                 dream::screen_notes_with(&memory, &notes_before, &mut |line| {
                     check_line(&notes, line)
@@ -933,6 +1033,7 @@ async fn run_with(
             out.projects.push(report);
             break;
         }
+        ledger.failing.remove(&plan.project);
         let entry = ledger.projects.entry(plan.project.clone()).or_default();
         for t in &plan.threads {
             mark_sent(entry.entry(t.slug.clone()).or_default(), &t.rows);
