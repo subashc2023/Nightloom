@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  acceptWith,
+  forgetCounts,
+  loadCounts,
+  nudgeDue,
   offerDue,
+  offerStale,
   readMarks,
   resultLine,
   threadKey,
@@ -54,5 +59,62 @@ describe("the rename offer", () => {
     expect(resultLine("Put back", { done: [], skipped: 2 })).toBe(
       "Put back 0 chats; 2 left as they were (renamed since, or running a turn)",
     );
+  });
+
+  // Review 2026-11-28, finding 4: he edits the keyword and clicks Rename
+  // before the refetch lands — the names written are the edited keyword's.
+  it("accepts against the keyword in the field, fetching it first when the offer is for another", async () => {
+    const hertz: Offer = {
+      keyword: "Hertz",
+      renames: [{ id: "a", from: "WPE investor scope", to: "Hertz 1 (WPE investor scope)" }],
+    };
+    const asked: string[] = [];
+    const written: string[][] = [];
+    const load = async (k: string) => {
+      asked.push(k);
+      return hertz;
+    };
+    const write = async (r: { to: string }[]) => {
+      written.push(r.map((x) => x.to));
+      return { done: [], skipped: 0 };
+    };
+    expect(offerStale(offer, "Hertz", null)).toBe(true);
+    const got = await acceptWith(offer, " Hertz ", null, load, write);
+    expect(asked).toEqual(["Hertz"]);
+    expect(written).toEqual([["Hertz 1 (WPE investor scope)"]]);
+    expect(got.offer).toBe(hertz);
+    // Unchanged field (or the server's cleaned spelling): no refetch.
+    expect(offerStale(offer, "Stuart POC", null)).toBe(false);
+    expect(offerStale(hertz, "hertz", "hertz")).toBe(false);
+    expect(offerStale(offer, "", null)).toBe(false);
+    await acceptWith(offer, "Stuart POC", null, load, write);
+    expect(asked).toEqual(["Hertz"]);
+  });
+
+  // Review 2026-11-28, finding 5: every thread's nudge shares one count
+  // call per project, not one offer per thread.
+  it("asks for the counts once per project while they are fresh", async () => {
+    forgetCounts();
+    let calls = 0;
+    const call = async () => {
+      calls += 1;
+      return { poc: 2 };
+    };
+    const a = await loadCounts("p1", call, 1000);
+    const b = await loadCounts("p1", call, 2000);
+    expect(a).toEqual({ poc: 2 });
+    expect(b).toBe(a);
+    expect(calls).toBe(1);
+    await loadCounts("p2", call, 3000);
+    expect(calls).toBe(2);
+    await loadCounts("p2", call, 3000 + 61_000);
+    expect(calls).toBe(3);
+    forgetCounts();
+    await loadCounts("p2", call, 3000 + 61_001);
+    expect(calls).toBe(4);
+    expect(nudgeDue(undefined, 2)).toBe(true);
+    expect(nudgeDue(undefined, 0)).toBe(false);
+    expect(nudgeDue(undefined, undefined)).toBe(false);
+    expect(nudgeDue({ state: "later" }, 2)).toBe(false);
   });
 });

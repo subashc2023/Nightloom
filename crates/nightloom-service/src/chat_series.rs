@@ -115,12 +115,48 @@ pub struct Series {
     pub count: usize,
 }
 
+/// Whether `title` is a place in a series among the thread's `others`
+/// (review 2026-11-28, nit 9): it reads as `<K> <N>` and either carries a
+/// ` (description)` or shares its keyword with another chat's `<K> <N>`. A
+/// lone "Python 3", "iOS 18" or "Top 10" is a plain name, not chat 3 of
+/// "Python".
+pub fn is_series_in<'a>(title: &str, others: impl IntoIterator<Item = &'a str>) -> bool {
+    let Some(p) = parse(title) else {
+        return false;
+    };
+    p.desc.is_some()
+        || others
+            .into_iter()
+            .filter_map(parse)
+            .any(|o| same_keyword(&o.keyword, &p.keyword))
+}
+
+/// The titles among `titles` that are places in a series ([`is_series_in`]
+/// against the rest), parsed, in order.
+fn series_names<'a>(titles: impl IntoIterator<Item = &'a str>) -> Vec<(&'a str, SeriesName)> {
+    let all: Vec<&str> = titles.into_iter().collect();
+    let parsed: Vec<Option<SeriesName>> = all.iter().map(|t| parse(t)).collect();
+    let mut out = Vec::new();
+    for (i, p) in parsed.iter().enumerate() {
+        let Some(p) = p else { continue };
+        let shared = parsed.iter().enumerate().any(|(j, o)| {
+            j != i
+                && o.as_ref()
+                    .is_some_and(|o| same_keyword(&o.keyword, &p.keyword))
+        });
+        if p.desc.is_some() || shared {
+            out.push((all[i], p.clone()));
+        }
+    }
+    out
+}
+
 /// The series among `titles` (the thread's chats), in order of first
-/// appearance.
+/// appearance. Only titles that are places in a series count
+/// ([`is_series_in`]).
 pub fn series_of<'a>(titles: impl IntoIterator<Item = &'a str>) -> Vec<Series> {
     let mut out: Vec<Series> = Vec::new();
-    for t in titles {
-        let Some(p) = parse(t) else { continue };
+    for (t, p) in series_names(titles) {
         match out
             .iter_mut()
             .find(|s| same_keyword(&s.keyword, &p.keyword))
@@ -147,6 +183,8 @@ pub fn series_of<'a>(titles: impl IntoIterator<Item = &'a str>) -> Vec<Series> {
 /// The next number in series `keyword` among `titles`: its highest + 1, or
 /// 1 for a series with no chat yet.
 pub fn next_number<'a>(titles: impl IntoIterator<Item = &'a str>, keyword: &str) -> u32 {
+    // Every `<K> <N>` with this keyword counts, a lone one too: choosing
+    // the keyword makes it part of the series ("Hertz Demo 1" then "2").
     titles
         .into_iter()
         .filter_map(parse)
@@ -166,6 +204,9 @@ pub fn next_number<'a>(titles: impl IntoIterator<Item = &'a str>, keyword: &str)
 pub fn handoff_title(parent: &Session, siblings: &[String]) -> Option<String> {
     parent.thread()?;
     let title = parent.title()?;
+    if !is_series_in(title, siblings.iter().map(String::as_str)) {
+        return None;
+    }
     let p = parse(title)?;
     let next = next_number(
         siblings
@@ -262,7 +303,8 @@ pub fn thread_message(
             " Judge from all of it: say what it has turned out to do, not only how it started."
         }
     };
-    if let Some(p) = current.and_then(parse) {
+    let named = current.filter(|c| is_series_in(c, siblings.iter().map(String::as_str)));
+    if let Some(p) = named.and_then(parse) {
         let name = format(&p.keyword, p.number, None);
         return format!(
             "The conversation below is \"{name}\" in a series of saved chats. Say in 2 to 5 \
@@ -308,7 +350,8 @@ pub fn thread_result(
         None => (None, line),
     };
     let desc = clean_desc(desc_part);
-    if let Some(p) = current.and_then(parse) {
+    let named = current.filter(|c| is_series_in(c, siblings.iter().map(String::as_str)));
+    if let Some(p) = named.and_then(parse) {
         if desc.is_empty() {
             return None;
         }
@@ -364,6 +407,51 @@ impl OfferChat {
     }
 }
 
+/// A thread chat as the sessions listing gives it — no log read (review
+/// 2026-11-28, finding 5).
+#[derive(Debug, Clone)]
+pub struct Listed {
+    pub id: String,
+    pub title: Option<String>,
+    pub modified: DateTime<Utc>,
+}
+
+/// The thread's chats for [`rename_offer`], reading a chat's log only when
+/// its listed title could be offered (a title that is not yet a series
+/// name): `read(i)` loads `listed[i]`. Every other chat — untitled, or
+/// already a series name — is never offered, whoever wrote its title, so it
+/// stands in from the listing alone, its title kept for the numbering. A
+/// chat whose log cannot be read is left out.
+pub fn offer_chats(
+    listed: &[Listed],
+    mut read: impl FnMut(usize) -> Option<OfferChat>,
+) -> Vec<OfferChat> {
+    let mut out = Vec::new();
+    for (i, l) in listed.iter().enumerate() {
+        let candidate = l.title.as_deref().is_some_and(|t| {
+            let others = listed
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .filter_map(|(_, o)| o.title.as_deref());
+            !is_series_in(t, others)
+        });
+        if candidate {
+            if let Some(c) = read(i) {
+                out.push(c);
+            }
+        } else {
+            out.push(OfferChat {
+                id: l.id.clone(),
+                title: l.title.clone(),
+                state: TitleState::Default,
+                created: l.modified,
+            });
+        }
+    }
+    out
+}
+
 /// One rename: `from` is the title it was offered against, so a chat
 /// renamed since is skipped ([`may_retitle`]); undo is the same rename with
 /// the two swapped.
@@ -402,7 +490,15 @@ pub fn rename_offer(chats: &[OfferChat], thread_name: &str, keyword: Option<&str
     let mut todo: Vec<&OfferChat> = chats
         .iter()
         .filter(|c| c.state == TitleState::Model)
-        .filter(|c| c.title.as_deref().is_some_and(|t| parse(t).is_none()))
+        .filter(|c| {
+            c.title.as_deref().is_some_and(|t| {
+                let others = chats
+                    .iter()
+                    .filter(|o| o.id != c.id)
+                    .filter_map(|o| o.title.as_deref());
+                !is_series_in(t, others)
+            })
+        })
         .collect();
     todo.sort_by_key(|c| c.created);
     let mut n = next_number(titles.iter().copied(), &keyword);
@@ -526,7 +622,7 @@ mod tests {
         let sib = vec![
             "Stuart POC 1 (scope)".to_string(),
             "Stuart POC 3 (Hertz demo check)".to_string(),
-            "Hertz Demo 1".to_string(),
+            "Hertz Demo 1 (fleet)".to_string(),
         ];
         let r = |raw: &str| thread_result(raw, None, &sib, "proof-of-concept");
         assert_eq!(
@@ -547,7 +643,7 @@ mod tests {
             Some("Proof of Concept 1 (fleet numbers)")
         );
         assert_eq!(r("  \n"), None);
-        let one = vec!["Stuart POC 2".to_string()];
+        let one = vec!["Stuart POC 2 (scope)".to_string()];
         assert_eq!(
             thread_result("fleet numbers", None, &one, "x").as_deref(),
             Some("Stuart POC 3 (fleet numbers)")
@@ -556,7 +652,7 @@ mod tests {
 
     #[test]
     fn a_named_series_chat_gets_only_its_description_written() {
-        let sib = vec!["Stuart POC 9".to_string()];
+        let sib = vec!["Stuart POC 9 (wrap-up)".to_string()];
         let cur = Some("Stuart POC 4");
         assert_eq!(
             thread_result("Hertz demo check.", cur, &sib, "t").as_deref(),
@@ -582,8 +678,78 @@ mod tests {
         assert!(m.contains("\"Stuart POC 4\""), "{m}");
         assert!(!m.contains(" | "), "{m}");
         let n = thread_message(NamingPass::First, &ex, None, &sib, "proof-of-concept");
-        assert!(n.contains("Stuart POC (latest: \"Stuart POC 9\")"), "{n}");
+        assert!(
+            n.contains("Stuart POC (latest: \"Stuart POC 9 (wrap-up)\")"),
+            "{n}"
+        );
         assert!(n.contains("User: q"), "{n}");
+    }
+
+    /// Review 2026-11-28, finding 5: only a chat whose title could be
+    /// offered is read; the offer is the same as from every log.
+    #[test]
+    fn the_offer_reads_only_the_chats_it_could_rename() {
+        let at = |d| chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 11, d, 9, 0, 0).unwrap();
+        let listed = vec![
+            Listed {
+                id: "a".into(),
+                title: Some("WPE investor scope".into()),
+                modified: at(2),
+            },
+            Listed {
+                id: "s".into(),
+                title: Some("Stuart POC 1 (scope)".into()),
+                modified: at(1),
+            },
+            Listed {
+                id: "u".into(),
+                title: None,
+                modified: at(3),
+            },
+            Listed {
+                id: "h".into(),
+                title: Some("Typed by him".into()),
+                modified: at(4),
+            },
+        ];
+        let mut read = Vec::new();
+        let chats = offer_chats(&listed, |i| {
+            read.push(listed[i].id.clone());
+            let state = if listed[i].id == "h" {
+                TitleState::His
+            } else {
+                TitleState::Model
+            };
+            Some(chat(&listed[i].id, listed[i].title.as_deref(), state, 2))
+        });
+        assert_eq!(read, vec!["a", "h"]);
+        let o = rename_offer(&chats, "t", None);
+        let got: Vec<&str> = o.renames.iter().map(|r| r.to.as_str()).collect();
+        assert_eq!(got, vec!["Stuart POC 2 (WPE investor scope)"]);
+    }
+
+    /// Review 2026-11-28, nit 9: a lone "Python 3" or "Top 10" is a plain
+    /// name — not continued by a hand-off, offered for renaming, never
+    /// shown as a series — until another chat shares its keyword.
+    #[test]
+    fn a_lone_number_title_is_a_name_not_a_series() {
+        assert!(!is_series_in("Top 10", ["Sourdough"]));
+        assert!(!is_series_in("Python 3", Vec::<&str>::new()));
+        assert!(is_series_in("Python 3", ["Python 2"]));
+        assert!(is_series_in("Stuart POC 4 (x)", Vec::<&str>::new()));
+        let top = in_thread("Top 10", TitleBy::Model);
+        assert_eq!(handoff_title(&top, &["Sourdough".to_string()]), None);
+        assert!(series_of(["Top 10", "iOS 18", "Stuart POC 1 (a)"]).len() == 1);
+        let chats = vec![
+            chat("p", Some("Python 3"), TitleState::Model, 1),
+            chat("s", Some("Stuart POC 1 (a)"), TitleState::Model, 2),
+        ];
+        let o = rename_offer(&chats, "t", None);
+        assert_eq!(o.renames.len(), 1);
+        assert_eq!(o.renames[0].to, "Stuart POC 2 (Python 3)");
+        // A lone one is a plain name to the namer too: shown the series.
+        let m = thread_message(NamingPass::First, &[], Some("Top 10"), &[], "t");
+        assert!(m.contains(" | "), "{m}");
     }
 
     #[test]

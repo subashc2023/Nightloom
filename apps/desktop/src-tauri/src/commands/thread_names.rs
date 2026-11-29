@@ -5,7 +5,38 @@
 
 #[allow(unused_imports)]
 use crate::*;
-use nightloom_service::chat_series::{self, OfferChat, Rename};
+use nightloom_service::chat_series::{self, Listed, OfferChat, Rename};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::{LazyLock, Mutex};
+
+/// The open project's chats grouped by thread, as the listing gives them.
+fn listed_by_thread(dir: &Path) -> Result<HashMap<String, Vec<(Listed, PathBuf)>>, String> {
+    let mut by: HashMap<String, Vec<(Listed, PathBuf)>> = HashMap::new();
+    for s in store::list(dir).map_err(|e| e.to_string())? {
+        let Some(slug) = s.thread.clone() else {
+            continue;
+        };
+        by.entry(slug).or_default().push((
+            Listed {
+                id: s.id,
+                title: s.title,
+                modified: s.modified,
+            },
+            s.path,
+        ));
+    }
+    Ok(by)
+}
+
+/// The offer's chats for one thread, reading only the logs it could rename
+/// (`chat_series::offer_chats`; review 2026-11-28, finding 5).
+fn offer_chats_of(rows: &[(Listed, PathBuf)]) -> Vec<OfferChat> {
+    let listed: Vec<Listed> = rows.iter().map(|(l, _)| l.clone()).collect();
+    chat_series::offer_chats(&listed, |i| {
+        Session::load(&rows[i].1).ok().map(|s| OfferChat::of(&s))
+    })
+}
 
 /// What the offer shows: the keyword and each rename.
 #[tauri::command]
@@ -25,14 +56,71 @@ pub(crate) async fn thread_rename_offer(
                     .map(|t| t.title)
             })
             .unwrap_or_else(|| slug.clone());
-        let chats: Vec<OfferChat> = store::list(&dir)
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .filter(|s| s.thread.as_deref() == Some(slug.as_str()))
-            .filter_map(|s| Session::load(&s.path).ok())
-            .map(|s| OfferChat::of(&s))
-            .collect();
+        let rows = listed_by_thread(&dir)?.remove(&slug).unwrap_or_default();
+        let chats = offer_chats_of(&rows);
         Ok::<_, String>(chat_series::rename_offer(&chats, &name, keyword.as_deref()))
+    })
+    .await
+}
+
+/// Per sessions folder and thread: the listing's fingerprint of the
+/// thread's chats and how many the offer would rename then.
+type CountCache = HashMap<(PathBuf, String), (u64, usize)>;
+static COUNTS: LazyLock<Mutex<CountCache>> = LazyLock::new(Mutex::default);
+
+fn fingerprint(rows: &[(Listed, PathBuf)]) -> u64 {
+    let mut keys: Vec<(&str, i64, Option<&str>)> = rows
+        .iter()
+        .map(|(l, _)| {
+            (
+                l.id.as_str(),
+                l.modified.timestamp_millis(),
+                l.title.as_deref(),
+            )
+        })
+        .collect();
+    keys.sort();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    keys.hash(&mut h);
+    h.finish()
+}
+
+/// How many chats each of the open project's threads would rename — for
+/// the sidebar's one-line nudge, one call per project (review 2026-11-28,
+/// finding 5). One listing; a thread's logs are read only when its chats
+/// changed since the last count, and then only the ones it could rename.
+#[tauri::command]
+pub(crate) async fn thread_rename_counts(
+    state: State<'_, AppState>,
+) -> Result<HashMap<String, usize>, String> {
+    let dir = state.log_dir().await;
+    blocking(move || {
+        let mut out = HashMap::new();
+        for (slug, rows) in listed_by_thread(&dir)? {
+            let fp = fingerprint(&rows);
+            let key = (dir.clone(), slug.clone());
+            let cached = COUNTS
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(&key)
+                .filter(|(f, _)| *f == fp)
+                .map(|(_, n)| *n);
+            let n = match cached {
+                Some(n) => n,
+                None => {
+                    let n = chat_series::rename_offer(&offer_chats_of(&rows), &slug, None)
+                        .renames
+                        .len();
+                    COUNTS
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .insert(key, (fp, n));
+                    n
+                }
+            };
+            out.insert(slug, n);
+        }
+        Ok::<_, String>(out)
     })
     .await
 }

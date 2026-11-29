@@ -19,8 +19,11 @@
   import { untrack } from "svelte";
   import { scrimClose } from "./scrimClose";
   import {
+    acceptWith,
+    loadCounts,
     loadOffer,
-    offerDue,
+    MARK_EVENT,
+    nudgeDue,
     readMarks,
     resultLine,
     retitle,
@@ -57,15 +60,36 @@
   let busy = $state(false);
   let line = $state("");
   let failed = $state("");
+  // The keyword the offer on screen was asked for, and a fetch in flight
+  // (review finding 4: Rename waits for the names of the keyword typed).
+  let asked = $state<string | null>(null);
+  let fetching = $state(false);
+  // The nudge's count, from one call per project (review finding 5).
+  let count = $state<number | undefined>(undefined);
 
   async function fetchOffer(kw?: string) {
     failed = "";
+    fetching = true;
     try {
-      offer = await loadOffer(slug, kw ?? null);
-      keyword = offer.keyword;
+      const got = await loadOffer(slug, kw ?? null);
+      offer = got;
+      asked = kw ?? null;
+      keyword = got.keyword;
     } catch (e) {
       failed = String(e);
+    } finally {
+      fetching = false;
     }
+  }
+
+  async function fetchCount() {
+    const all = await loadCounts(project);
+    count = all[slug] ?? 0;
+  }
+
+  function openDialog() {
+    open = true;
+    void fetchOffer();
   }
 
   // Once per thread shown (its key) and form: the mark is read, not
@@ -77,12 +101,25 @@
       mark = readMarks()[k];
       open = m === "dialog";
       line = "";
-      // A nudge asks only when the offer was never settled; the dialog always.
-      if (m === "dialog" || !mark) void fetchOffer();
+      // The dialog builds the offer; a nudge asks only for its count, and
+      // only when the offer was never settled.
+      if (m === "dialog") void fetchOffer();
+      else if (!mark) void fetchCount();
     });
   });
 
-  const due = $derived(offerDue(mark, offer));
+  // Review nit 7: an Accept or Not now in another instance (the menu's
+  // dialog) settles this thread's nudge too.
+  $effect(() => {
+    const k = key;
+    const heard = (e: Event) => {
+      if ((e as CustomEvent).detail === k) mark = readMarks()[k];
+    };
+    window.addEventListener(MARK_EVENT, heard);
+    return () => window.removeEventListener(MARK_EVENT, heard);
+  });
+
+  const due = $derived(nudgeDue(mark, count));
   const undo: Rename[] = $derived(mark?.state === "accepted" ? mark.undo : []);
 
   function close() {
@@ -100,10 +137,12 @@
   }
 
   async function accept() {
-    if (!offer || busy) return;
+    if (!offer || busy || fetching) return;
     busy = true;
     try {
-      const r = await retitle(offer.renames);
+      const done = await acceptWith(offer, keyword, asked, (k) => loadOffer(slug, k), retitle);
+      offer = done.offer;
+      const r = done.result;
       const m: OfferMark = { state: "accepted", undo: undoOf(r.done) };
       writeMark(key, m);
       mark = m;
@@ -149,9 +188,9 @@
 
 <svelte:window onkeydown={keys} />
 
-{#if mode === "nudge" && due && offer && !open}
-  <button type="button" class="tro-nudge" onclick={() => (open = true)}>
-    Name {offer.renames.length} chat{offer.renames.length === 1 ? "" : "s"} as a series
+{#if mode === "nudge" && due && count && !open}
+  <button type="button" class="tro-nudge" onclick={openDialog}>
+    Name {count} chat{count === 1 ? "" : "s"} as a series
   </button>
 {/if}
 
@@ -199,7 +238,7 @@
         <button class="ns-btn" disabled={busy} onclick={later}>{mark ? "Close" : "Not now"}</button>
         <button
           class="ns-btn accent"
-          disabled={busy || !offer || offer.renames.length === 0}
+          disabled={busy || fetching || !offer || offer.renames.length === 0}
           onclick={() => void accept()}>{busy ? "Renaming…" : `Rename ${offer?.renames.length ?? 0}`}</button
         >
       </div>
