@@ -187,7 +187,11 @@ pub fn snapshot_commit(root: &Path, until: Instant) -> Result<String, Skip> {
         until,
     ) {
         let real = root.join(real.trim());
-        let _ = std::fs::copy(&real, &index);
+        if std::fs::copy(&real, &index).is_ok() && keep_index_time(&real, &index).is_err() {
+            // An index without its own time would trust stale stats: none
+            // at all hashes every file instead (slow, but right).
+            let _ = std::fs::remove_file(&index);
+        }
     }
     let env: [(&str, &Path); 1] = [("GIT_INDEX_FILE", &index)];
     let list = git(
@@ -247,6 +251,20 @@ pub fn snapshot_commit(root: &Path, until: Instant) -> Result<String, Skip> {
     })();
     let _ = std::fs::remove_dir_all(&tmp);
     result
+}
+
+/// Give the copy of his index `real`'s own modified time (item 1040). Git
+/// re-reads a file whose time is not older than the index's ("racily
+/// clean": rewritten in the second the index was written, at the same size)
+/// instead of trusting its stat. A copy stamped now (Linux; a macOS clone
+/// keeps the time) made such a file look clean, and the snapshot kept its
+/// old text.
+fn keep_index_time(real: &Path, copy: &Path) -> std::io::Result<()> {
+    let t = std::fs::metadata(real)?.modified()?;
+    std::fs::File::options()
+        .write(true)
+        .open(copy)?
+        .set_modified(t)
 }
 
 fn tempfile_dir() -> Result<PathBuf, Skip> {
@@ -887,6 +905,46 @@ mod tests {
     fn a_snapshot_past_its_deadline_is_dropped() {
         let d = repo("slow");
         assert_eq!(snapshot_commit(&d, Instant::now()), Err(Skip::Slow));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn set_mtime(path: &Path, t: std::time::SystemTime) {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+
+    /// Item 1040: CI (Ubuntu) once saw a snapshot keep a file's old text
+    /// when the test wrote it, committed it and rewrote it at the same size
+    /// all within one second. His index then holds a racily-clean entry
+    /// (file time not older than the index's own): git re-reads such a file
+    /// rather than trust its stat. A copy of the index with a fresh time made
+    /// the entry look safely clean. Made deterministic here: whole-second
+    /// stat only (as a git without nanosecond times compares), and the file
+    /// and the index stamped with one time.
+    #[test]
+    fn a_same_second_same_size_rewrite_is_snapshotted() {
+        let d = repo("racy");
+        sh(&d, &["config", "core.checkStat", "minimal"]);
+        sh(&d, &["config", "core.trustCtime", "false"]);
+        let t = std::time::SystemTime::now() - Duration::from_secs(100);
+        set_mtime(&d.join("kept.txt"), t);
+        sh(&d, &["update-index", "--refresh"]);
+        // His index written in the same second as the file: racily clean.
+        set_mtime(&d.join(".git/index"), t);
+        assert!(out(&d, &["--no-optional-locks", "status", "--porcelain"]).is_empty());
+        std::fs::write(d.join("kept.txt"), "t2\n").unwrap();
+        set_mtime(&d.join("kept.txt"), t);
+        // Git itself sees the rewrite in his index.
+        assert_eq!(
+            out(&d, &["--no-optional-locks", "status", "--porcelain"]),
+            " M kept.txt\n"
+        );
+        let c = snapshot_commit(&d, deadline(Duration::from_secs(30))).unwrap();
+        assert_eq!(out(&d, &["show", &format!("{c}:kept.txt")]), "t2\n");
         let _ = std::fs::remove_dir_all(&d);
     }
 
