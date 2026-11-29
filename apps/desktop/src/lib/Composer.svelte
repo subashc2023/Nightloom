@@ -2799,17 +2799,22 @@
   // Item 1039: an aside's Send now — the row to the head of this box's
   // queue; a running answer is stopped (what arrived stays) and its end
   // sends it (the effect below), else it goes at once.
-  $effect(() =>
-    untrack(() =>
-      aside
-        ? registerAsideSendNow(key, async (qid) => {
-            if (!frontQueued(key, qid)) return;
-            if (aside && asideBusy) stopAside(aside);
-            else await asideDrain();
-          })
-        : undefined,
-    ),
-  );
+  // Tracked on the box's aside and key (review wave 1128, finding 1): a
+  // no-thread tab that switches to the chat's newest aside reuses this
+  // Composer (AsideView), so the registration follows the switch — the old
+  // key's is dropped by the teardown, the new one's made.
+  $effect(() => {
+    const a = aside;
+    const k = key;
+    if (!a) return;
+    return untrack(() =>
+      registerAsideSendNow(k, async (qid) => {
+        if (!frontQueued(k, qid)) return;
+        if (asideAsking(a) !== null) stopAside(a);
+        else await asideDrain();
+      }),
+    );
+  });
   // An answer that ends while a message is held sends the next (283).
   let wasBusy = untrack(() => asideBusy);
   $effect(() => {

@@ -130,8 +130,6 @@ export const COMPOSER_ASIDE_GATES: { match: string; behaviour: string; why: stri
   { match: "registerProviderDrain", behaviour: "queue", why: "chat-only: a provider turn off screen holds the chat's engine" },
   { match: "registerRunDrain", behaviour: "queue", why: "chat-only: a ran block's output is the chat's next turn (item 503)" },
   { match: "registerSendHeld", behaviour: "queue", why: "chat-only: Send now on a transcript bubble is the chat's (item 548)" },
-  { match: "registerAsideSendNow(key,", behaviour: "queue", why: "aside-only: the aside's Send now (Stop + send; item 1039), the chat's is registerSendHeld / sendNow" },
-  { match: "if (aside && asideBusy) stopAside(aside);", behaviour: "queue", why: "aside-only: the aside's Send now stops its own answer (item 1039)" },
   { match: "afterSend(key);", behaviour: "queue", why: "the aside's queue waits for its answer: same behaviour" },
   { match: "void asideDrain()", behaviour: "queue", why: "the aside's own drain: same behaviour" },
   { match: "return asideSubmit();", behaviour: "enterSend", why: "the aside's own send: same behaviour" },
