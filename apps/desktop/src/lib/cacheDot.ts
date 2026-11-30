@@ -18,7 +18,7 @@ import { clockTime, endingWords, isKeeping, isWarmEnding, type KeepWarmStatus } 
  * - null: no cache to time (no reply that touched one) — nothing drawn.
  *
  * The tooltip is two short lines, numbers first. Pure, for the suite; the
- * component (`CacheDot.svelte`) reads the state and the clock.
+ * component (CacheDot.svelte, removed 2026-11-29: item 1034 moved the cache to the fuel line) read the state and the clock.
  */
 export type DotFace = "kept" | "warm" | "cold";
 
