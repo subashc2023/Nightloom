@@ -837,6 +837,22 @@ pub fn examine(req: &Request) -> Option<Record> {
         .iter()
         .rev()
         .find(|s| s.at_ms <= req.at_ms + SHAPE_GRACE_MS);
+    // Item 750: a fork of a turn the CLI repaired rebuilds the repaired
+    // message, so it reads the system and tools and nothing after.
+    if diff.is_none()
+        && matches!(req.kind, Kind::Ping | Kind::Aside)
+        && req.cli_file.as_deref().is_some_and(last_turn_repaired)
+    {
+        diff = Some(Diff {
+            part: "messages".into(),
+            changed: vec!["messages".into()],
+            how: "the CLI rebuilt a tool result its turn had sent as missing \
+                  (\"[Tool result missing due to internal error]\"), so a fork \
+                  cannot read past that message (item 750)"
+                .into(),
+            ..Diff::default()
+        });
+    }
     if diff.is_none() {
         let printed = req
             .ask_dir
@@ -1004,11 +1020,111 @@ pub fn ask_dir_of(session: &Session) -> Option<PathBuf> {
 }
 
 /// The CLI session file a request reads its shapes from: `<id>.jsonl`
-/// under the CLI's folder for `cwd`.
+/// under the CLI's folder for `cwd` — or, when it is not there, wherever
+/// the CLI keeps it (item 750: chat 8aa62fa4's file sat under the folder
+/// of the cwd it was started in, `…/ComputerScience/Nightloom/…`, while
+/// its workspace now reads `…/PersonalProjects/Nightloom/…`, the same
+/// folder by a link). The folder for `cwd` when it is found nowhere.
 pub fn cli_file(cwd: &Path, session_id: Option<&str>) -> Option<PathBuf> {
     let id = session_id?;
     let dir = crate::agent::cli_session::project_dir(cwd)?;
-    Some(dir.join(format!("{id}.jsonl")))
+    let direct = dir.join(format!("{id}.jsonl"));
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let found = crate::agent::cli_session::projects_dir()
+        .and_then(|p| crate::agent::cli_session::find(&p, cwd, id).ok());
+    Some(found.unwrap_or(direct))
+}
+
+// ---- item 750: a turn the CLI repaired ----
+
+/// What the CLI sends in place of a tool result it lost (CLI 2.1.332):
+/// a `tool_result` with `is_error` and this text.
+pub const REPAIR_MARKER: &str = "[Tool result missing due to internal error]";
+
+/// Whether the CLI session file's latest turn — every line after his
+/// newest prompt — sent a tool result the CLI had repaired
+/// ([`REPAIR_MARKER`], in an `api-request-blob` line).
+///
+/// Item 750, measured 2026-11-29 (capture of chat 8aa62fa4's keep-warm
+/// fork against a closed port, no model call; `750-capture-report`): the
+/// live turn sent `messages[5]` as the repair — the marker for the
+/// Playwright call and the Bash result — and later requests kept it, so
+/// the cache holds that version. A fresh process (a ping's or an aside's
+/// fork, the chat's next turn) rebuilds `messages[5]` from the file, which
+/// holds the real late result: the Bash result, the Playwright result and
+/// the queued "Continue from where you left off." in one message.
+/// `messages[0..5]` matched byte for byte; from 5 on nothing can be read.
+/// So a fork of such a turn reads only the system and tool blocks.
+pub fn last_turn_repaired(file: &Path) -> bool {
+    let Ok(f) = std::fs::File::open(file) else {
+        return false;
+    };
+    let mut repaired = false;
+    for line in std::io::BufReader::new(f).lines().map_while(Result::ok) {
+        if line.contains(REPAIR_MARKER) && line.contains("api-request-blob") {
+            if serde_json::from_str::<serde_json::Value>(&line)
+                .is_ok_and(|v| v["type"] == "api-request-blob" && sends_repair(&v["message"]))
+            {
+                repaired = true;
+            }
+        } else if line.contains("\"user\"")
+            && serde_json::from_str::<serde_json::Value>(&line).is_ok_and(|v| is_prompt(&v))
+        {
+            repaired = false;
+        }
+    }
+    repaired
+}
+
+/// Item 750's fixture: chat 8aa62fa4's first turn in shape (CLI 2.1.332
+/// records, compact JSON as the CLI writes them; texts are stand-ins):
+/// his prompt, two parallel tool calls, the CLI's queued "Continue" and
+/// synthetic reply, the relist's blob sending the repair beside the Bash
+/// result, the late real result, and the turn's last request.
+#[cfg(test)]
+pub(crate) fn repaired_session_fixture(file: &Path) {
+    let lines = [
+        r#"{"type":"user","isSidechain":false,"uuid":"u1","timestamp":"2026-11-27T21:10:03.900Z","message":{"role":"user","content":[{"type":"text","text":"copy the form questions"}]}}"#,
+        r#"{"type":"api-request-blob","sessionId":"s","hash":"h0","message":{"role":"user","content":[{"type":"text","text":"copy the form questions"}]}}"#,
+        r#"{"type":"assistant","uuid":"a1","timestamp":"2026-11-27T21:10:20.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_pw","name":"mcp__playwright__browser_navigate","input":{}},{"type":"tool_use","id":"toolu_bash","name":"Bash","input":{}}]}}"#,
+        r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-27T21:10:39.925Z"}"#,
+        r#"{"type":"assistant","uuid":"a2","timestamp":"2026-11-27T21:10:39.793Z","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}"#,
+        r#"{"type":"user","isMeta":true,"uuid":"u2","timestamp":"2026-11-27T21:10:48.793Z","message":{"role":"user","content":[{"type":"text","text":"Continue from where you left off."}]}}"#,
+        r#"{"type":"api-request-blob","sessionId":"s","hash":"h5","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_pw","is_error":true,"content":"[Tool result missing due to internal error]"},{"type":"tool_result","tool_use_id":"toolu_bash","is_error":false,"content":"AGENTS.md"}]}}"#,
+        r#"{"type":"user","uuid":"u3","timestamp":"2026-11-27T21:10:49.500Z","message":{"role":"user","content":[{"tool_use_id":"toolu_pw","type":"tool_result","content":[{"type":"text","text":"Ran Playwright code"}]}]}}"#,
+        r#"{"type":"assistant","uuid":"a3","timestamp":"2026-11-27T21:15:39.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}"#,
+    ];
+    std::fs::write(file, lines.join("\n") + "\n").unwrap();
+}
+
+/// A message holding a `tool_result` whose text is [`REPAIR_MARKER`].
+fn sends_repair(message: &serde_json::Value) -> bool {
+    let is_marker = |c: &serde_json::Value| match c {
+        serde_json::Value::String(s) => s == REPAIR_MARKER,
+        serde_json::Value::Array(a) => a.iter().any(|b| b["text"] == REPAIR_MARKER),
+        _ => false,
+    };
+    message["content"].as_array().is_some_and(|blocks| {
+        blocks
+            .iter()
+            .any(|b| b["type"] == "tool_result" && is_marker(&b["content"]))
+    })
+}
+
+/// A line of the CLI file that is his prompt: a `user` record, not the
+/// CLI's own (`isMeta`, as its queued "Continue from where you left off."
+/// is) nor a subagent's, and not a tool result.
+fn is_prompt(v: &serde_json::Value) -> bool {
+    if v["type"] != "user" || v["isMeta"] == true || v["isSidechain"] == true {
+        return false;
+    }
+    match &v["message"]["content"] {
+        serde_json::Value::String(_) => true,
+        serde_json::Value::Array(a) => !a.iter().any(|b| b["type"] == "tool_result"),
+        _ => false,
+    }
 }
 
 /// The project id of a chat's folder `<config>/projects/<id>/sessions/ask/<chat>`.

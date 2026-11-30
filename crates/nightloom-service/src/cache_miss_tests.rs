@@ -500,3 +500,74 @@ fn the_project_is_read_off_the_chats_folder() {
     assert_eq!(project_of(p).as_deref(), Some("513c"));
     assert_eq!(project_of(Path::new("/a/b")), None);
 }
+
+/// Item 750: a turn the CLI repaired is found in its file — the repair in
+/// a blob after his newest prompt — and ends at his next prompt; the
+/// CLI's own queued "Continue" (`isMeta`) and the tool results are not
+/// prompts, and a user's text quoting the marker is not a repair.
+#[test]
+fn a_turn_the_cli_repaired_is_found_until_his_next_prompt() {
+    let dir = scratch("750-repair");
+    let file = dir.join("091d32b2.jsonl");
+    repaired_session_fixture(&file);
+    assert!(last_turn_repaired(&file));
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .unwrap();
+    writeln!(
+        f,
+        r#"{{"type":"user","uuid":"u4","message":{{"role":"user","content":"why did it say [Tool result missing due to internal error]?"}}}}"#
+    )
+    .unwrap();
+    assert!(
+        !last_turn_repaired(&file),
+        "his next prompt starts a clean turn"
+    );
+    writeln!(
+        f,
+        r#"{{"type":"api-request-blob","hash":"h9","message":{{"role":"user","content":"why did it say [Tool result missing due to internal error]?"}}}}"#
+    )
+    .unwrap();
+    assert!(
+        !last_turn_repaired(&file),
+        "quoting the marker is no repair"
+    );
+    assert!(!last_turn_repaired(&dir.join("missing.jsonl")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Item 750: the 2:10 PM miss of 2026-11-27 replayed — a ping 55 min after
+/// the reply reading 26,919 of 119,118 — is put on the repaired message,
+/// not on an estimate.
+#[test]
+fn a_fork_of_a_repaired_turn_is_logged_as_the_cli_rebuilding_it() {
+    let dir = scratch("750-examine");
+    let file = dir.join("091d32b2.jsonl");
+    repaired_session_fixture(&file);
+    let req = |kind, cli_file: Option<PathBuf>| Request {
+        kind,
+        chat: "8aa62fa4".into(),
+        project: None,
+        at_ms: 1_795_817_446_822,
+        read: 26_919,
+        context: 119_118,
+        last_ms: Some(1_795_817_446_822 - 3_307_368),
+        one_hour: true,
+        cost_usd: Some(0.36),
+        chosen: None,
+        cli_file,
+        ask_dir: None,
+    };
+    let rec = examine(&req(Kind::Ping, Some(file.clone()))).expect("an unexplained miss");
+    assert_eq!(rec.part, "messages");
+    assert!(rec.how.contains("item 750"), "{}", rec.how);
+    let aside = examine(&req(Kind::Aside, Some(file.clone()))).unwrap();
+    assert!(aside.how.contains("item 750"));
+    // Without the repair the record is what it was: no shape, no print.
+    let plain = dir.join("plain.jsonl");
+    std::fs::write(&plain, "").unwrap();
+    let rec = examine(&req(Kind::Ping, Some(plain))).unwrap();
+    assert!(!rec.how.contains("item 750"), "{}", rec.how);
+    let _ = std::fs::remove_dir_all(&dir);
+}
