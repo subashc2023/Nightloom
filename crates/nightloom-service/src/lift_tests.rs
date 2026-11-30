@@ -419,3 +419,62 @@ async fn a_failing_turn_is_logged_does_not_stop_other_projects_and_backs_off() {
     );
     assert_eq!(backoff(day, 9), day + chrono::Duration::days(16));
 }
+
+#[test]
+fn one_pointer_format_only_and_a_tried_row_uses_it_too() {
+    let (_config, ws) = fixture("format", "proof-of-concept", THREAD);
+    let notes = ws.join(".agents");
+    assert!(
+        check_line(
+            &notes,
+            "- [user_stated] X. (thread proof-of-concept C-70; chat 5c2122a9)"
+        )
+        .is_ok()
+    );
+    assert!(
+        check_line(
+            &notes,
+            "- [user_stated] X. (thread proof-of-concept D-7) (thread proof-of-concept C-70)"
+        )
+        .is_ok()
+    );
+    for bad in [
+        "- X. thread proof-of-concept C-70",
+        "- X. (thread proof-of-concept C-70, thread proof-of-concept D-7)",
+        "- X. (thread proof-of-concept C-70; chat 5c21)",
+    ] {
+        let (_, why) = check_line(&notes, bad).unwrap_err();
+        assert!(why[0].contains("not in the format"), "{bad}: {why:?}");
+    }
+}
+
+#[test]
+fn the_instruction_forbids_dropping_detail_and_names_the_tag_and_pointer_style() {
+    let plan = ProjectPlan {
+        project: "VG".into(),
+        threads: vec![],
+        gone: vec![],
+        skipped: vec![],
+    };
+    let text = compose_instruction(&plan);
+    assert!(text.contains("keeps EVERY detail of its row"));
+    assert!(text.contains("Never summarise"));
+    assert!(text.contains("[user_stated], [inferred] or [external]"));
+    assert!(text.contains("in this one format for every kind of row"));
+    assert!(!text.contains("short sentence"));
+}
+
+#[test]
+fn a_new_threads_note_is_listed_in_the_index_once() {
+    let dir = test_dir("lift-index");
+    assert!(!ensure_threads_indexed(&dir), "no note, nothing to list");
+    fs::write(dir.join(THREADS_NOTE), "# Thread conclusions\n").unwrap();
+    fs::write(dir.join("index.md"), "---\nname: x\n---\n\n- [[a]] — a.").unwrap();
+    assert!(ensure_threads_indexed(&dir));
+    let idx = fs::read_to_string(dir.join("index.md")).unwrap();
+    assert!(idx.contains("- [[a]] — a.\n- [[threads]] — "), "{idx}");
+    assert!(!ensure_threads_indexed(&dir));
+    assert_eq!(fs::read_to_string(dir.join("index.md")).unwrap(), idx);
+    // The index line carries no pointer, so it never counts against a cap.
+    assert_eq!(lines_citing(&dir, "threads"), 0);
+}
