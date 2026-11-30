@@ -448,6 +448,13 @@ fn strict_pointer_re() -> &'static regex::Regex {
     })
 }
 
+/// A closing pointer or parenthesis followed at once by another bullet's
+/// opening `- [`: two lines the model's edit ran together (run 4, item 1038).
+fn glued_lines() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"\)- \[").unwrap())
+}
+
 fn pointer_form_errors(line: &str) -> Option<String> {
     let all = pointer_re().find_iter(line).count();
     let ok = strict_pointer_re().find_iter(line).count();
@@ -492,6 +499,9 @@ pub fn check_line(notes: &Path, line: &str) -> dream::LineVerdict {
         return Err((String::new(), vec!["no thread pointer".into()]));
     }
     let mut missing = Vec::new();
+    if glued_lines().is_match(line) {
+        missing.push("two memory lines were joined on one line (a line break was lost)".into());
+    }
     if let Some(bad) = pointer_form_errors(line) {
         missing.push(bad);
     }

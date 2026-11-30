@@ -602,3 +602,15 @@ fn the_dream_screen_still_reverts_a_whole_run_and_the_lift_screen_only_the_line(
         assert!(t.contains("old claim"));
     }
 }
+
+#[test]
+fn two_lines_joined_by_a_lost_line_break_are_refused() {
+    let (_config, ws) = fixture("glue", "proof-of-concept", THREAD);
+    let notes = ws.join(".agents");
+    let (_, why) = check_line(
+        &notes,
+        "- [external] A. (thread proof-of-concept C-70)- [stated] B. (thread proof-of-concept D-7)",
+    )
+    .unwrap_err();
+    assert!(why[0].contains("joined"), "{why:?}");
+}
