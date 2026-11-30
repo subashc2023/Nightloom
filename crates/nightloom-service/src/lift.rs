@@ -392,7 +392,7 @@ fn pointer_re() -> &'static regex::Regex {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     RE.get_or_init(|| {
         regex::Regex::new(
-            r"\bthread ([a-z0-9][a-z0-9_-]*)[ ,]+([A-Za-z][A-Za-z0-9]*-[0-9]+[a-z]?|status|tried-[0-9a-f]{8}|tried)(?:#[0-9]+)?\b",
+            r"\bthread ([a-z0-9][a-z0-9_-]*)[ ,]+(([A-Za-z][A-Za-z0-9]*-[0-9]+[a-z]?|status|tried-[0-9a-f]{8}|tried)(?:#[0-9]+)?)\b",
         )
         .unwrap()
     })

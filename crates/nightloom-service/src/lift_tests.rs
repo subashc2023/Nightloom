@@ -540,6 +540,9 @@ fn a_split_row_counts_once_and_the_index_line_counts_for_nothing() {
     )
     .unwrap();
     assert_eq!(lines_citing(&dir, "t"), 2);
+    // A duplicate id lands under its own `#n` id, apart from the first row.
+    assert!(pointers_in_memory(&dir, "t", false).contains("C-94#2"));
+    assert!(!pointers_in_memory(&dir, "t", false).contains("C-94"));
 }
 
 #[test]
