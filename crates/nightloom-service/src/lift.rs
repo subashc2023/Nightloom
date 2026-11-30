@@ -351,35 +351,48 @@ fn mark_sent(ledger: &mut ThreadLedger, rows: &[Row]) {
 
 // ---- counting and checking memory lines ----
 
-fn cites(line: &str, slug: &str) -> bool {
-    let key = format!("thread {slug}");
-    line.match_indices(&key).any(|(i, _)| {
-        let after = line[i + key.len()..].chars().next();
-        let before = line[..i].chars().next_back();
-        matches!(after, Some(' ' | ',' | ';' | ')'))
-            && !before.is_some_and(|c| c.is_alphanumeric() || c == '-')
-    })
+/// The distinct rows of thread `slug` the live memory lines cite (item
+/// 1038): not struck, not in `archive/`. A row split over several lines
+/// counts once, a line citing two rows counts two; a line with no pointer
+/// (the index line for threads.md) counts for nothing. Cap, report and the
+/// fold-first instruction all count this.
+pub fn lines_citing(memory: &Path, slug: &str) -> usize {
+    pointers_in_memory(memory, slug, false).len()
 }
 
-/// Live lines under the memory folder citing thread `slug`: not struck,
-/// not in `archive/`.
-pub fn lines_citing(memory: &Path, slug: &str) -> usize {
-    dream::snapshot_notes(memory)
-        .iter()
-        .filter(|(p, _)| {
-            !p.strip_prefix(memory)
-                .is_ok_and(|r| r.starts_with("archive"))
-        })
-        .flat_map(|(_, t)| t.lines())
-        .filter(|l| cites(l, slug) && !l.contains("~~"))
-        .count()
+/// Pointer ids of thread `slug` found in memory; `struck_too` includes
+/// struck lines (a struck row's pointer stays on the line it struck).
+fn pointers_in_memory(
+    memory: &Path,
+    slug: &str,
+    struck_too: bool,
+) -> std::collections::BTreeSet<String> {
+    let mut found = std::collections::BTreeSet::new();
+    for (p, t) in dream::snapshot_notes(memory) {
+        if p.strip_prefix(memory)
+            .is_ok_and(|r| r.starts_with("archive"))
+        {
+            continue;
+        }
+        for l in t.lines() {
+            if !struck_too && l.contains("~~") {
+                continue;
+            }
+            for c in pointer_re().captures_iter(l) {
+                if &c[1] == slug {
+                    found.insert(c[2].to_string());
+                }
+            }
+        }
+    }
+    found
 }
 
 fn pointer_re() -> &'static regex::Regex {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     RE.get_or_init(|| {
         regex::Regex::new(
-            r"\bthread ([a-z0-9][a-z0-9_-]*)[ ,]+([A-Za-z][A-Za-z0-9]*-[0-9]+[a-z]?|status|tried-[0-9a-f]{8}|tried)\b",
+            r"\bthread ([a-z0-9][a-z0-9_-]*)[ ,]+(([A-Za-z][A-Za-z0-9]*-[0-9]+[a-z]?|status|tried-[0-9a-f]{8}|tried)(?:#[0-9]+)?)\b",
         )
         .unwrap()
     })
@@ -422,6 +435,52 @@ fn has_id(text: &str, id: &str) -> bool {
     })
 }
 
+/// The one pointer format: `(thread <slug> <id>)` or
+/// `(thread <slug> <id>; chat <8 hex>)`. A pointer outside a parenthesis of
+/// that exact form (a comma list, a bare "thread x C-1") is a format error.
+fn strict_pointer_re() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(
+            r"\(thread [a-z0-9][a-z0-9_-]* (?:[A-Za-z][A-Za-z0-9]*-[0-9]+[a-z]?|status|tried-[0-9a-f]{8}|tried)(?:#[0-9]+)?(?:; chat [0-9a-f]{8})?\)",
+        )
+        .unwrap()
+    })
+}
+
+fn pointer_form_errors(line: &str) -> Option<String> {
+    let all = pointer_re().find_iter(line).count();
+    let ok = strict_pointer_re().find_iter(line).count();
+    (ok < all).then(|| {
+        "a pointer is not in the format (thread <slug> <id>) or (thread <slug> <id>; chat <id>)"
+            .to_string()
+    })
+}
+
+/// A new `threads.md` is listed in `index.md`: the lift adds the one line
+/// when the note exists and the index does not name it. Returns whether it
+/// wrote. Never touches an index that already names the note.
+pub fn ensure_threads_indexed(memory: &Path) -> bool {
+    let note = memory.join(THREADS_NOTE);
+    if !note.is_file() {
+        return false;
+    }
+    let stem = THREADS_NOTE.trim_end_matches(".md");
+    let index = memory.join("index.md");
+    let text = std::fs::read_to_string(&index).unwrap_or_default();
+    if text.contains(&format!("[[{stem}]]")) {
+        return false;
+    }
+    let mut out = text;
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&format!(
+        "- [[{stem}]] — settled conclusions lifted from the project's research threads, by thread.\n"
+    ));
+    std::fs::write(&index, out).is_ok()
+}
+
 /// The lift's check on one line it wrote: it carries a thread pointer, and
 /// each pointer's thread and id resolve. `Err((cited, missing))`.
 pub fn check_line(notes: &Path, line: &str) -> dream::LineVerdict {
@@ -433,10 +492,14 @@ pub fn check_line(notes: &Path, line: &str) -> dream::LineVerdict {
         return Err((String::new(), vec!["no thread pointer".into()]));
     }
     let mut missing = Vec::new();
+    if let Some(bad) = pointer_form_errors(line) {
+        missing.push(bad);
+    }
     for (slug, id) in &found {
         match thread_texts(notes, slug) {
             None => missing.push(format!("thread {slug} does not exist")),
             Some(text) => {
+                let id = id.split('#').next().unwrap_or(id);
                 let pseudo = id == "status" || id.starts_with("tried");
                 if !pseudo && !has_id(&text, id) {
                     missing.push(format!("{id} is not in thread {slug}"));
@@ -613,8 +676,12 @@ pub fn compose_instruction(plan: &ProjectPlan) -> String {
     let _ = write!(
         out,
         "\nRules:\n\
-         - One claim per line, in your own short sentence: never paste a table row, never quote \
-         the user's \"His view\" words beyond what the row itself says.\n\
+         - One claim per line, in your own sentence, but a line keeps EVERY detail of its row: \
+         each amount, number, name, date, caveat and qualifier such as \"unverified\", and the \
+         row's provenance tag. Never summarise, shorten or leave out part of a row. A row too \
+         long for one line becomes two lines (each with the same pointer) or is kept whole; the \
+         length of a line is never a reason to drop anything. Never paste a table row's pipes, \
+         never quote the user's \"His view\" words beyond what the row itself says.\n\
          - Place each claim in the topical note it belongs in, amending with edit_file at claim \
          granularity; never rewrite a note whole and never delete a note. If a line already \
          says the same thing, add this pointer to it instead of writing a second line.\n\
@@ -622,14 +689,20 @@ pub fn compose_instruction(plan: &ProjectPlan) -> String {
          \"## <slug>\" for its thread (create the file with a \"# Thread conclusions\" title if \
          it does not exist). The [status] row always goes there, as the first line under its \
          heading, replacing that thread's previous status line in place.\n\
-         - Every line you add or change ends with its pointer in parentheses: \
-         (thread <slug> <id>), and \"; chat <id>\" after it when the row's Pointer names a chat \
-         by its 8-character id — for example (thread proof-of-concept C-70; chat 5c2122a9). \
-         Tried rows use their tried-… id. A check after your turn takes out every line you \
-         wrote without a pointer, or whose thread or id does not exist.\n\
-         - Keep the row's provenance in the line the way the notes already mark it: \
-         user_stated → [stated], inferred → [inferred], external → [external] written as \
-         \"source X claims Y\".\n\
+         - Every line you add or change ends with its pointer, in this one format for every \
+         kind of row (claims, status and tried rows alike): (thread <slug> <id>), or \
+         (thread <slug> <id>; chat <8-character id>) when the row's Pointer names a chat. \
+         Examples: (thread proof-of-concept C-70; chat 5c2122a9), (thread stuart-brainstorm \
+         tried-ab5049a1), (thread recruitment status). One pointer per parenthesis; a line \
+         that holds several rows carries several parentheses. Tried rows use their tried-… id. \
+         A check after your turn takes out every line you wrote without a pointer in this \
+         format, or whose thread or id does not exist.\n\
+         - Mark each line's provenance with the row's tag exactly as the row gives it, in square \
+         brackets at the start: [user_stated], [inferred] or [external]. An external claim stays \
+         \"source X claims Y\"; keep the row's own words about its checking (\"unverified\", \
+         \"checked <date>\"). A row with no tag of its own (a status row, a tried row) stays untagged: never invent \
+         a tag for it.\n\
+         - Never write or edit index.md: the code lists threads.md there itself.\n\
          - A row marked [struck] was lifted before and is now struck in the thread. Find the \
          memory line citing its id. If the thread says it was simply wrong, replace that line in \
          place with the replacement row's claim and pointer (no date, no strike). If it was true \
@@ -976,9 +1049,10 @@ async fn run_with(
                     // Finding 3: a failed or cut-off turn may have written
                     // something; screen it, record the failure, back off,
                     // and go on to the next project.
-                    let refused = dream::screen_notes_with(&memory, &notes_before, &mut |line| {
-                        check_line(&notes, line)
-                    });
+                    let refused =
+                        dream::screen_notes_per_line(&memory, &notes_before, &mut |line| {
+                            check_line(&notes, line)
+                        });
                     for r in &refused {
                         crate::grounding::log_refusal(config, "lift", &r.chat, &r.line, &r.missing);
                     }
@@ -1012,13 +1086,14 @@ async fn run_with(
                 out.summary.push('\n');
             }
             let refused: Vec<NoteRefused> =
-                dream::screen_notes_with(&memory, &notes_before, &mut |line| {
+                dream::screen_notes_per_line(&memory, &notes_before, &mut |line| {
                     check_line(&notes, line)
                 });
             for r in &refused {
                 crate::grounding::log_refusal(config, "lift", &r.chat, &r.line, &r.missing);
             }
             report.refused = refused.len();
+            ensure_threads_indexed(&memory);
             if turn.interrupted {
                 completed = false;
             }
@@ -1035,14 +1110,32 @@ async fn run_with(
         }
         ledger.failing.remove(&plan.project);
         let entry = ledger.projects.entry(plan.project.clone()).or_default();
+        // A row counts as lifted only if a line with its pointer is in
+        // memory after the screen (item 1038); the rest stay due and retry.
+        let mut landed_by: BTreeMap<String, usize> = BTreeMap::new();
         for t in &plan.threads {
-            mark_sent(entry.entry(t.slug.clone()).or_default(), &t.rows);
+            let live = pointers_in_memory(&memory, &t.slug, false);
+            let any = pointers_in_memory(&memory, &t.slug, true);
+            let landed: Vec<Row> = t
+                .rows
+                .iter()
+                .filter(|r| {
+                    if r.struck {
+                        any.contains(&r.id)
+                    } else {
+                        live.contains(&r.id)
+                    }
+                })
+                .cloned()
+                .collect();
+            landed_by.insert(t.slug.clone(), landed.len());
+            mark_sent(entry.entry(t.slug.clone()).or_default(), &landed);
         }
         for slug in &plan.gone {
             entry.entry(slug.clone()).or_default().gone = Some(today.to_string());
         }
         save_ledger(config, &ledger)?;
-        let lifted = sends;
+        let lifted: usize = landed_by.values().sum();
         out.lifted += lifted;
         let threads_sent = plan.threads.iter().filter(|t| !t.rows.is_empty()).count();
         let after: GitNote = dream::snapshot_target(
@@ -1061,8 +1154,9 @@ async fn run_with(
                 let cited = lines_citing(&memory, &t.slug);
                 ThreadReport {
                     slug: t.slug.clone(),
-                    sent: t.rows.len(),
-                    waiting: t.waiting,
+                    sent: landed_by.get(&t.slug).copied().unwrap_or(0),
+                    waiting: t.waiting + t.rows.len()
+                        - landed_by.get(&t.slug).copied().unwrap_or(0),
                     cited,
                     over_cap: cited > LINES_PER_THREAD,
                 }
