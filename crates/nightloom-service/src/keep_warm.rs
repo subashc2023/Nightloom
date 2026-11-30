@@ -687,13 +687,48 @@ pub struct PingResult {
     pub error: Option<String>,
 }
 
+/// Item 750: a ping's line when it was not sent because the chat's last
+/// turn holds a tool result the CLI repaired ([`crate::cache_miss::last_turn_repaired`]).
+pub const SKIPPED_REPAIRED: &str = "not sent: the chat's last turn has a tool result Claude Code repaired, so a fork cannot read its cache (item 750)";
+
 /// Run one ping: a fork of the session `spec` resumes, one round, the
 /// chat's own model and tools so the prefix is the chat's. `Err` when the
 /// spec has no session to fork or the process could not run.
+///
+/// Item 750: a chat whose last turn the CLI repaired is not pinged — the
+/// fork rebuilds the repaired message and reads only the system and tools
+/// (26,919 of 119,118 on 2026-11-27, $0.36 for a write), and his own next
+/// send rebuilds it the same way and writes it then anyway. The result is
+/// a miss with [`SKIPPED_REPAIRED`] on its line and nothing spent, so the
+/// run ends for this reply (`Why::Missed`) and starts again at the next,
+/// which the CLI writes from the rebuilt history.
 pub async fn ping(spec: &AgentSpec, cancel: &CancellationToken) -> Result<PingResult, String> {
+    let file = crate::cache_miss::cli_file(&spec.workspace, spec.resume.as_deref());
+    ping_with_file(spec, file, cancel).await
+}
+
+/// [`ping`] with the CLI session file to check named (`None`: not found,
+/// so no check).
+pub(crate) async fn ping_with_file(
+    spec: &AgentSpec,
+    cli_file: Option<PathBuf>,
+    cancel: &CancellationToken,
+) -> Result<PingResult, String> {
     let fork = spec
         .keep_warm_ping()
         .ok_or_else(|| "no Claude Code session to fork".to_string())?;
+    if let Some(file) = cli_file {
+        let repaired =
+            tokio::task::spawn_blocking(move || crate::cache_miss::last_turn_repaired(&file))
+                .await
+                .unwrap_or(false);
+        if repaired {
+            return Ok(PingResult {
+                error: Some(SKIPPED_REPAIRED.to_string()),
+                ..PingResult::default()
+            });
+        }
+    }
     let agent = ClaudeCodeAgent::new(spec.clone());
     let out = agent
         .run_with(&fork, PING_PROMPT, cancel, &mut |_| {})
@@ -2310,6 +2345,39 @@ mod tests {
         assert!(!load_default(Some(&dir)));
         save_default(&dir, true).unwrap();
         assert!(load_default(Some(&dir)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 750: a chat whose last turn Claude Code repaired is not
+    /// pinged — no process starts (the binary here does not exist, so a
+    /// start would be an `Err`) and the line says why — while a chat
+    /// without the repair, or whose file is not found, is pinged as before.
+    #[tokio::test]
+    async fn a_chat_whose_last_turn_was_repaired_is_not_pinged() {
+        let dir = scratch("750");
+        let file = dir.join("sess-1.jsonl");
+        crate::cache_miss::repaired_session_fixture(&file);
+        let mut s = spec();
+        s.binary = dir.join("no-such-claude").to_string_lossy().into_owned();
+        let cancel = CancellationToken::new();
+        let r = ping_with_file(&s, Some(file.clone()), &cancel)
+            .await
+            .expect("skipped, not started");
+        assert_eq!(r.error.as_deref(), Some(SKIPPED_REPAIRED));
+        assert_eq!((r.cache_read, r.cache_write, r.cost_usd), (0, 0, None));
+        // Its line is a miss: the run ends for this reply.
+        let reg = Registry::default();
+        let p = Policy::default();
+        reg.set_mode("c", &dir, Mode::On, Some((s.clone(), reply(119_118))), 0);
+        let jobs = reg.due(&p, 55 * MIN, |_| false);
+        reg.done(&jobs[0], 55 * MIN, Ok(r));
+        assert_eq!(reg.status("c", None, &p, 56 * MIN).why, Some(Why::Missed));
+        assert_eq!(read_pings(&dir)[0].error.as_deref(), Some(SKIPPED_REPAIRED));
+        // His next prompt ends the repaired turn: the ping would start.
+        let plain = dir.join("plain.jsonl");
+        std::fs::write(&plain, "").unwrap();
+        assert!(ping_with_file(&s, Some(plain), &cancel).await.is_err());
+        assert!(ping_with_file(&s, None, &cancel).await.is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
