@@ -1424,7 +1424,7 @@ export class Client {
    * Resolves when the stream ends (the listener went off, or the network
    * dropped); the caller reconnects.
    */
-  async events(onEvent: (name: string, data: string) => void, signal?: AbortSignal): Promise<void> {
+  async events(onEvent: (name: string, data: string) => void, signal?: AbortSignal, onBytes?: () => void): Promise<void> {
     const r = await this.call("/events", { headers: { Accept: "text/event-stream" }, signal });
     if (!r.body) throw new Unreachable("no stream body", this.base);
     const reader = r.body.getReader();
@@ -1433,6 +1433,8 @@ export class Client {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
+      // Item 1042: any bytes, the 15 s heartbeat comment included, are the stream alive.
+      onBytes?.();
       for (const ev of parser.push(decoder.decode(value, { stream: true }))) onEvent(ev.name, ev.data);
     }
   }
@@ -2159,6 +2161,17 @@ export function questionAnswer(
 
 /** The plan card's "keep planning" reason, the desktop's own words. */
 export const KEEP_PLANNING = "keep planning: the user wants changes to the plan";
+
+/** Item 1042: a stream that has said nothing this long is dead — the host
+ *  sends a comment every 15 s, so this is two missed heartbeats and slack.
+ *  iOS can freeze the page with its stream open and never end it. */
+export const STREAM_SILENT_MS = 40_000;
+
+/** Item 1042: whether the event stream needs opening again — none is open,
+ *  or the open one has been silent past `STREAM_SILENT_MS`. */
+export function streamDead(open: boolean, lastBytesAt: number, now: number): boolean {
+  return !open || now - lastBytesAt > STREAM_SILENT_MS;
+}
 
 /** The reconnect wait after `n` failures: 1 s, 2 s, 4 s, … capped at 15 s. */
 export function backoffMs(n: number): number {

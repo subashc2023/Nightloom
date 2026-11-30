@@ -444,6 +444,7 @@ impl ServeHost {
         let (tx, _) = broadcast::channel(1024);
         Arc::new_cyclic(|me| {
             let weak: Weak<ServeHost> = me.clone();
+            let told: Weak<ServeHost> = me.clone();
             let sync = Arc::new(
                 crate::sync::SyncServer::new(
                     cfg.home.clone(),
@@ -453,6 +454,13 @@ impl ServeHost {
                 .with_busy(Arc::new(move |chat: &str| {
                     weak.upgrade()
                         .is_some_and(|h| lock(&h.turn).as_ref().is_some_and(|t| t.chat == chat))
+                }))
+                // Item 1043: the Mac's push landed a file — the phones
+                // here re-read the open chat and the lists (`synced`).
+                .with_landed(Arc::new(move |rel: &str| {
+                    if let Some(h) = told.upgrade() {
+                        h.emit("synced", serde_json::json!({ "path": rel }).to_string());
+                    }
                 })),
             );
             Self {
@@ -4665,6 +4673,26 @@ mod job_hold_tests {
             nightshift_root: None,
         };
         ServeHost::new(cfg, Registry::load_from(root.join("projects.json")))
+    }
+
+    /// Item 1043: a file the Mac's push wrote is told to the phones on
+    /// this host as `synced`, so a chat open there re-reads itself.
+    #[test]
+    fn a_landed_sync_file_is_told_to_the_phones_as_synced() {
+        let root = std::env::temp_dir().join(format!("nightloom-synced-{}", uuid::Uuid::new_v4()));
+        let host = host(&root);
+        let mut rx = host.events();
+        host.sync()
+            .expect("serve has a sync home")
+            .landed("projects/p/sessions/c.jsonl");
+        let ev = rx.try_recv().expect("an event");
+        assert_eq!(ev.name, "synced");
+        assert!(
+            ev.payload.contains("projects/p/sessions/c.jsonl"),
+            "{}",
+            ev.payload
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn prep(chat: Option<String>, read_only: bool) -> crate::jobs::Prep {

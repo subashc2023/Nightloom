@@ -162,6 +162,8 @@ async fn file(
     else {
         return (StatusCode::BAD_REQUEST, format!("{SHA_HEADER} is missing")).into_response();
     };
+    let told = sync.clone();
+    let rel = path.clone();
     match blocking(move || {
         sync.put(&path, &sha, &body).map_err(|e| {
             let status = match &e {
@@ -173,7 +175,11 @@ async fn file(
     })
     .await
     {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            // Item 1043: a phone on this host with the chat open re-reads it.
+            told.landed(&rel);
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(r) => *r,
     }
 }

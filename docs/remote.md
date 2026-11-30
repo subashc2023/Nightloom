@@ -63,6 +63,17 @@ beside it, and `apps/desktop/remote.html` (the entry).
   queue, blockers with an Answer box, mornings, Add item), Jobs
   (`JobsSheet.svelte`), Running (`RunningSheet.svelte`), Send feedback
   (`FeedbackSheet.svelte`).
+- **Catching up after a suspend** (item 1042): shown again, restored from
+  the back-forward cache (`pageshow`, persisted) or the network back
+  (`online`), the page opens a new event stream if the old one is gone or
+  has said nothing for `STREAM_SILENT_MS` = 40 s (`client.ts`), and its
+  `hello` re-reads the state, the open chat and Recents; a live stream stays
+  and they are re-read on it. While shown, the 3 s poll drops a stream
+  silent that long. No reload — place, scroll, sheets and drafts stay.
+- **Away sync after a Mac turn** (item 1043): a Mac turn's end in a project
+  marked available away (or No project, while on) pushes `AFTER_TURN` = 5 s
+  later (`away.rs`, `after_turn`; one pass at a time, a burst of turns is one
+  push); the 15-minute pass stays.
 - **Held messages** survive closing the page; an unreachable Mac or a running
   turn turns Send into Hold (see "Setting it up", step 6).
 
@@ -107,7 +118,7 @@ About 90 routes:
 | State and chats | `GET /state`, `GET /chats`, `POST /new`, `POST /chats/{id}/rename`, `/open`, `GET /chats/{id}/transcript`, `/context` (also `POST`), `POST /chats/{id}/act`, `/media`, `/layers`, `/cancel`, `POST /cancel` | `mod.rs` |
 | Send | `POST /chats/{id}/send`, `POST /send` — body `SendRequest` (`mod.rs:188–202`): `text`, `spoken`, `project`, `images`, `documents`, `council`; the 202 body is `{"status":"sent"}` or `{"status":"queued"}`, a refusal is a 409 | `mod.rs` |
 | Approvals, secrets | `POST /approve` (`allow` / `always` / `deny` / `later`, question answers, plan approval), `POST /secret`, `GET /bitwarden/ready`, `POST /bitwarden/search`, `/bitwarden/store` | `mod.rs` |
-| Stream | `GET /events` — SSE: `hello`, then the desktop's `turn-event`, `tool-approval`, `turn-notice` by name with payloads unchanged, `lagged` when the phone fell behind, a comment every 15 s | `mod.rs` |
+| Stream | `GET /events` — SSE: `hello`, then the desktop's `turn-event`, `tool-approval`, `turn-notice` by name with payloads unchanged, `lagged` when the phone fell behind, `synced` on the away server when the Mac's push wrote a file (`{"path"}`, item 1043; the page re-reads the open chat and the lists), a comment every 15 s | `mod.rs` |
 | Projects | `GET`/`POST /projects`, `POST /projects/{id}/open`, `/rename`, `/forget`, `GET /projects/{id}/chats`, `GET /projects/{pid}/chats/{id}/transcript` | `mod.rs` |
 | Asides, settings, status | `POST /chats/{id}/aside`, `/aside/cancel`, `GET /chats/{id}/asides`, `GET`/`POST /rail`, `GET /running`, `/usage`, `/cache-rates`, `/search` | `mod.rs` |
 | Notes, passes, files, voice | `GET /notes`, `GET`/`PUT`/`DELETE /notes/{scope}/{*name}`, `POST /dream`, `POST /capture`, `GET /sent-files/{id}/{name}`, `POST /listen`, `/listen/brief` | `mod.rs` |

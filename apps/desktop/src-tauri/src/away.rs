@@ -40,6 +40,9 @@ pub const INTERVAL: Duration = Duration::from_secs(15 * 60);
 const FIRST_PASS_AFTER: Duration = Duration::from_secs(10);
 /// The most a quit waits for its push (blocker 770's default).
 pub const QUIT_BUDGET: Duration = Duration::from_secs(5);
+/// Item 1043: how long after a Mac turn ends its push waits, so a run of
+/// turns (a queue draining) goes up as one pass, not one each.
+pub const AFTER_TURN: Duration = Duration::from_secs(5);
 
 /// What is kept on disk: `~/.nightloom/away.json`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -79,6 +82,88 @@ pub struct Away {
     /// Hashes of earlier pushes, so a pass reads only what changed.
     cache: Arc<Mutex<push::PushCache>>,
     running: std::sync::atomic::AtomicBool,
+    /// Item 1043: the latest turn end, so only the last of a run pushes.
+    after_turn: Settle,
+}
+
+/// Item 1043: a debounce by generation — each call takes a number, waits,
+/// and goes on only if no later call took one meanwhile.
+#[derive(Default)]
+pub(crate) struct Settle {
+    generation: std::sync::atomic::AtomicU64,
+}
+
+impl Settle {
+    /// Wait `wait`; true when this call is still the latest at its end.
+    pub(crate) async fn settle(&self, wait: Duration) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mine = self.generation.fetch_add(1, SeqCst) + 1;
+        tokio::time::sleep(wait).await;
+        self.generation.load(SeqCst) == mine
+    }
+}
+
+/// Item 1043: whether a turn in `project` (`None` = No project) is in what
+/// the pass pushes — a project marked "available away", or No project
+/// while its mark is on.
+pub(crate) fn marked(
+    projects: &[project::Project],
+    no_project_on: bool,
+    project: Option<&str>,
+) -> bool {
+    match project {
+        None => no_project_on,
+        Some(id) if id == NO_PROJECT_ID => no_project_on,
+        Some(id) => projects.iter().any(|p| p.id == id && p.available_away),
+    }
+}
+
+/// Item 1043: run `pass` once the turn ends have settled, for a marked
+/// chat only. True when it ran.
+pub(crate) async fn push_after<F, Fut>(
+    settle: &Settle,
+    marked: bool,
+    wait: Duration,
+    pass: F,
+) -> bool
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    if !marked || !settle.settle(wait).await {
+        return false;
+    }
+    pass().await;
+    true
+}
+
+/// Item 1043: a Mac turn in `project` ended (typed on the Mac or sent from
+/// the phone). A marked chat's log goes up [`AFTER_TURN`] later, push only,
+/// through [`run_pass`] (one pass at a time), so the phone on Away sees it
+/// in seconds, not at the next [`INTERVAL`]. The 15-minute pass stays.
+pub fn after_turn(app: &AppHandle, project: Option<&str>) {
+    if app.try_state::<Away>().is_none() {
+        return;
+    }
+    let app = app.clone();
+    let project = project.map(str::to_string);
+    tauri::async_runtime::spawn(async move {
+        let away = app.state::<Away>();
+        let saved = away.saved();
+        if saved.url.trim().is_empty() {
+            return;
+        }
+        let projects = {
+            let state = app.state::<AppState>();
+            let guard = state.workspaces.lock().await;
+            guard.registry.projects()
+        };
+        let on = marked(&projects, saved.no_project_on(), project.as_deref());
+        push_after(&away.after_turn, on, AFTER_TURN, || async {
+            let _ = run_pass(&app, false).await;
+        })
+        .await;
+    });
 }
 
 fn config() -> Option<PathBuf> {
@@ -209,6 +294,7 @@ pub fn start(app: &AppHandle) {
         kick: tokio::sync::Notify::new(),
         cache: Arc::new(Mutex::new(push::PushCache::default())),
         running: std::sync::atomic::AtomicBool::new(false),
+        after_turn: Settle::default(),
     });
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -428,4 +514,80 @@ pub async fn away_set_project(
         }
     }
     Ok(status_of(&app).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn proj(id: &str, away: bool) -> project::Project {
+        let mut p: project::Project = serde_json::from_value(serde_json::json!({
+            "id": id, "name": id,
+            "created": "2026-11-29T00:00:00Z", "last_opened": "2026-11-29T00:00:00Z"
+        }))
+        .expect("a project from its fields");
+        p.available_away = away;
+        p
+    }
+
+    #[test]
+    fn away_marked_reads_the_project_s_mark_and_no_project_s() {
+        let ps = vec![proj("philosophy", true), proj("other", false)];
+        assert!(marked(&ps, false, Some("philosophy")));
+        assert!(!marked(&ps, true, Some("other")));
+        assert!(!marked(&ps, true, Some("gone")));
+        assert!(marked(&ps, true, None));
+        assert!(!marked(&ps, false, None));
+        assert!(marked(&ps, true, Some(NO_PROJECT_ID)));
+    }
+
+    const WAIT: Duration = Duration::from_millis(120);
+
+    async fn turn_ends(settle: Arc<Settle>, marked: bool, gaps: &[u64], runs: Arc<AtomicUsize>) {
+        let mut tasks = Vec::new();
+        for gap in gaps {
+            tokio::time::sleep(Duration::from_millis(*gap)).await;
+            let (settle, runs) = (settle.clone(), runs.clone());
+            tasks.push(tokio::spawn(async move {
+                push_after(&settle, marked, WAIT, || async {
+                    runs.fetch_add(1, Ordering::SeqCst);
+                })
+                .await
+            }));
+        }
+        for t in tasks {
+            t.await.expect("the task ran");
+        }
+    }
+
+    #[tokio::test]
+    async fn away_a_turn_end_in_a_marked_project_pushes_once_within_the_debounce() {
+        let (settle, runs) = (Arc::new(Settle::default()), Arc::new(AtomicUsize::new(0)));
+        let started = std::time::Instant::now();
+        turn_ends(settle, true, &[0], runs.clone()).await;
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        assert!(started.elapsed() < WAIT * 3, "{:?}", started.elapsed());
+    }
+
+    #[tokio::test]
+    async fn away_three_quick_turn_ends_push_once() {
+        let (settle, runs) = (Arc::new(Settle::default()), Arc::new(AtomicUsize::new(0)));
+        turn_ends(settle, true, &[0, 20, 20], runs.clone()).await;
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn away_turn_ends_far_apart_push_each() {
+        let (settle, runs) = (Arc::new(Settle::default()), Arc::new(AtomicUsize::new(0)));
+        turn_ends(settle, true, &[0, 300], runs.clone()).await;
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn away_a_turn_end_in_an_unmarked_project_pushes_nothing() {
+        let (settle, runs) = (Arc::new(Settle::default()), Arc::new(AtomicUsize::new(0)));
+        turn_ends(settle, false, &[0], runs.clone()).await;
+        assert_eq!(runs.load(Ordering::SeqCst), 0);
+    }
 }

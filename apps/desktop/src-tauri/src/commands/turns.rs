@@ -43,6 +43,9 @@ pub(crate) async fn send(
     // the end of this function, whichever way it ends.
     let _awake = power.acquire();
 
+    // Item 1043: a provider turn runs in the open project, read before the
+    // chat's lock (the order `log_dir` takes them in).
+    let away_project = state.active().await.map(|p| p.id);
     let log_dir = state.log_dir().await;
     let pending = *state.pending_mode.lock().await;
     let pending_kind = *state.pending_kind.lock().await;
@@ -93,6 +96,9 @@ pub(crate) async fn send(
     } else {
         chat.run_turn(session, input, &cancel, &mut on_event).await
     };
+    // Item 1043: its chat goes up to the away server soon after, as an
+    // agent turn's does.
+    crate::away::after_turn(&app, away_project.as_deref());
     // On the transition only, which needs no flag to remember: a log seals
     // once, and a turn that sealed it looks from here exactly like one that
     // did not. There is no stderr behind this window for the notice to go to,
@@ -418,6 +424,8 @@ pub(crate) async fn send_agent(
             agent.spec(),
         );
     }
+    // Item 1043: the turn's own project, for the away push at its end.
+    let away_project = turn_project.clone();
     let env = DesktopTurnEnv {
         app: &app,
         state: &state,
@@ -440,6 +448,9 @@ pub(crate) async fn send_agent(
         &env,
     )
     .await;
+    // Item 1043: a marked chat's log goes up to the away server seconds
+    // after its turn ends (whichever way it ended), not at the next pass.
+    crate::away::after_turn(&app, away_project.as_deref());
     // Item 872 (845 review finding 11): his stage clicks this message
     // carried are given back for Home's next look when the model never
     // read it — the turn failed outright, stopped in the council (no chair

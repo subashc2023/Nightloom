@@ -26,6 +26,7 @@
     Unreachable,
     SEND_DEADLINE_MS,
     backoffMs,
+    streamDead,
     cardKind,
     draftKey,
     emptyTurn,
@@ -288,6 +289,12 @@
   let link = $state<"connecting" | "online" | "offline" | "off">("connecting");
   let failures = 0;
   let abort: AbortController | null = null;
+  /** Item 1042: an event stream is open, and when it last said anything. */
+  let streamOpen = false;
+  let streamAt = 0;
+  /** Item 1043: a burst of `synced` events (one per file of a push) re-reads once. */
+  const SYNCED_SETTLE_MS = 800;
+  let syncedSoon: ReturnType<typeof setTimeout> | null = null;
   /** Bumped to end a stream loop (a new pairing, Try again). */
   let loopId = 0;
   /** Wakes the loop from its wait between tries (Try again). */
@@ -1001,7 +1008,12 @@
         if (near) scrollToEnd();
         // 300 A31: a turn sent from another device — its message is on
         // disk before the first event; read it so it shows above the reply.
-        if (first && chatId !== null && chatId === remote.active_chat) void refreshTranscript();
+        // Item 1043: by the event's own chat too — a turn typed on the Mac in
+        // the chat on screen, though the last state named another as open;
+        // the state is read now so the live reply shows here at once.
+        const evChat = (ev as { chat?: unknown }).chat;
+        if (first && chatId !== null && (chatId === remote.active_chat || evChat === chatId)) void refreshTranscript();
+        if (first && typeof evChat === "string" && evChat !== remote.active_chat) void refreshState();
         break;
       }
       case "tool-approval": {
@@ -1056,6 +1068,16 @@
         break;
       case "lagged":
         void everything();
+        break;
+      case "synced":
+        // Item 1043: the away server took a file from the Mac's push —
+        // the open chat and the lists are read again, once per burst.
+        if (syncedSoon) clearTimeout(syncedSoon);
+        syncedSoon = setTimeout(() => {
+          syncedSoon = null;
+          void refreshChats();
+          void refreshTranscript();
+        }, SYNCED_SETTLE_MS);
         break;
       case "aside-event":
       case "aside-delta": {
@@ -1169,12 +1191,15 @@
       if (tokenRefused()) return;
       if (ok && client) {
         abort = new AbortController();
+        streamOpen = true;
+        streamAt = Date.now();
         try {
-          await client.events(onEvent, abort.signal);
+          await client.events(onEvent, abort.signal, () => (streamAt = Date.now()));
           // The stream ended cleanly: the listener went off. Try again.
         } catch (e) {
           fail(e, true);
         }
+        streamOpen = false;
         if (run !== loopId) return;
       }
       failures += 1;
@@ -1193,6 +1218,22 @@
     }
   }
 
+  /** Item 1042: the page is back (shown again, restored from the
+   *  back-forward cache, the network back). A dead stream is opened again —
+   *  its `hello` re-reads the state, the open chat and Recents; a live one
+   *  stays, and they are re-read now. No reload: place, scroll, sheets and
+   *  drafts are untouched. */
+  function catchUp() {
+    if (link === "off") return;
+    if (streamDead(streamOpen, streamAt, Date.now())) {
+      failures = 0;
+      abort?.abort();
+      if (wake) wake();
+      return;
+    }
+    if (client) void everything();
+  }
+
   /** Try every host again now (the offline bar's button). */
   function retry() {
     failures = 0;
@@ -1208,6 +1249,9 @@
    *  every 30 s, and the page moves back when it answers. */
   function pollLoop() {
     setInterval(() => {
+      // Item 1042: a stream silent past two heartbeats while shown is dead
+      // (a network change, a frozen page) — drop it; the loop opens another.
+      if (streamOpen && document.visibilityState === "visible" && streamDead(true, streamAt, Date.now())) abort?.abort();
       if (link === "online" && (remote.busy || live !== null || queue.length > 0 || pendingNew)) void refreshState();
       // Wave 3 B2: the other host's state while one of its chats is shown
       // (its approvals, its limit pause), and the running turn's budget
@@ -1323,14 +1367,21 @@
       // now, before the stream and reads start, if nothing is at risk.
       if (considerReload()) return;
       if (link === "off") return;
+      // Item 1042: a stream let go on hide is opened again; one that died
+      // without a hide (iOS froze the page with it open) too.
       failures = 0;
-      if (wake) wake();
-      if (client) void everything();
+      catchUp();
       pushCatchUp(false);
     });
     // Leaving or going into the back-forward cache: the stream goes too.
     window.addEventListener("pagehide", () => abort?.abort());
-    window.addEventListener("pageshow", () => void considerReload());
+    window.addEventListener("pageshow", (e) => {
+      if (considerReload()) return;
+      // Item 1042: back from the back-forward cache, the page catches up.
+      if (e.persisted) catchUp();
+    });
+    // Item 1042: the network is back — a stream cut by it is opened again.
+    window.addEventListener("online", () => catchUp());
     const clock = setInterval(() => (now = Date.now()), 15000);
     // The phone's own light or dark decides which (blocker 577): read here
     // rather than by a media query, so the palette blocks key on one

@@ -85,12 +85,17 @@ pub enum PutError {
 /// Answers "is this chat running a turn now" — `serve`'s turn slot.
 pub type Busy = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
+/// Told the path of each file the Mac's push wrote (item 1043): `serve`
+/// tells its phones, so a chat open there re-reads it.
+pub type Landed = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// The server's sync state for one Nightloom home.
 pub struct SyncServer {
     layout: Layout,
     /// The server's CLI projects folder, where its chats' session files are.
     claude_projects: PathBuf,
     busy: Busy,
+    landed: Landed,
     /// One writer at a time on the index and the acked list.
     lock: Mutex<()>,
 }
@@ -112,6 +117,7 @@ impl SyncServer {
             layout: Layout::new(home),
             claude_projects: claude_projects.into(),
             busy: Arc::new(|_| false),
+            landed: Arc::new(|_| {}),
             lock: Mutex::new(()),
         }
     }
@@ -121,6 +127,17 @@ impl SyncServer {
     pub fn with_busy(mut self, busy: Busy) -> Self {
         self.busy = busy;
         self
+    }
+
+    /// Who is told of each file a push wrote (item 1043).
+    pub fn with_landed(mut self, landed: Landed) -> Self {
+        self.landed = landed;
+        self
+    }
+
+    /// Tell [`SyncServer::with_landed`]'s listener that `rel` was written.
+    pub fn landed(&self, rel: &str) {
+        (self.landed)(rel);
     }
 
     pub fn layout(&self) -> &Layout {
