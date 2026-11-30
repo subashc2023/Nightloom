@@ -142,11 +142,23 @@ where
 /// through [`run_pass`] (one pass at a time), so the phone on Away sees it
 /// in seconds, not at the next [`INTERVAL`]. The 15-minute pass stays.
 pub fn after_turn(app: &AppHandle, project: Option<&str>) {
+    schedule(app, Some(project.map(str::to_string)));
+}
+
+/// Item 1043 follow-up: a chat changed without a turn (an edit, a rename,
+/// a move, a compaction…) — which project's is not always known (a move
+/// has two), so it goes up when any chat is marked.
+pub fn after_change(app: &AppHandle) {
+    schedule(app, None);
+}
+
+/// `which`: `Some(project)` a turn's own project (`None` inside = No
+/// project); `None` any marked chat.
+fn schedule(app: &AppHandle, which: Option<Option<String>>) {
     if app.try_state::<Away>().is_none() {
         return;
     }
     let app = app.clone();
-    let project = project.map(str::to_string);
     tauri::async_runtime::spawn(async move {
         let away = app.state::<Away>();
         let saved = away.saved();
@@ -158,12 +170,79 @@ pub fn after_turn(app: &AppHandle, project: Option<&str>) {
             let guard = state.workspaces.lock().await;
             guard.registry.projects()
         };
-        let on = marked(&projects, saved.no_project_on(), project.as_deref());
+        let on = match &which {
+            Some(project) => marked(&projects, saved.no_project_on(), project.as_deref()),
+            None => marked_any(&projects, saved.no_project_on()),
+        };
         push_after(&away.after_turn, on, AFTER_TURN, || async {
             let _ = run_pass(&app, false).await;
         })
         .await;
     });
+}
+
+/// Item 1043 follow-up: any chat goes up at all — a project marked, or No
+/// project's mark on.
+pub(crate) fn marked_any(projects: &[project::Project], no_project_on: bool) -> bool {
+    no_project_on || projects.iter().any(|p| p.available_away)
+}
+
+/// Item 1043 follow-up: the app commands that change a chat's log, or what
+/// the push sends of one (the project list's names and marks), with no turn
+/// — each quick (a file written), so the push [`AFTER_TURN`] after its
+/// dispatch finds it done. Turns and the provider's compaction (a model
+/// call, too long for that) call [`after_turn`] at their end instead. The
+/// phone's acts (edit, rewind, fork, rename, delete, …) run these same
+/// commands in the window, so they are covered too.
+pub(crate) const CHAT_CHANGES: &[&str] = &[
+    // Edits (`commands/edits.rs`).
+    "rewind",
+    "unrewind",
+    "edit_message",
+    "remove_message",
+    "restore_message",
+    "remove_block",
+    "restore_block",
+    "fork_session",
+    "continue_session",
+    "continue_chat",
+    // The chat list (`commands/sessions.rs`).
+    "rename_session",
+    "set_chapter_edit",
+    "new_session",
+    "delete_session",
+    "restore_session",
+    "move_session",
+    // A chat's own settings, written to its log (`commands/chat.rs`, `threads.rs`).
+    "start_chat",
+    "set_chat_kind",
+    "set_chat_folders",
+    "set_chat_thread",
+    "set_session_thread",
+    // The namer's renames (`commands/thread_names.rs`).
+    "retitle_chats",
+    // The project list the push sends (`commands/projects.rs`, this file).
+    "rename_project",
+    "forget_project",
+    "away_set_project",
+];
+
+/// Whether app command `cmd` changes a chat the push sends.
+pub(crate) fn changes_chat(cmd: &str) -> bool {
+    CHAT_CHANGES.contains(&cmd)
+}
+
+/// Item 1043 follow-up: wraps the app's command handler — a command that
+/// changes a chat ([`CHAT_CHANGES`]) schedules the push as it is handed on.
+pub fn on_command(
+    inner: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if changes_chat(invoke.message.command()) {
+            after_change(invoke.message.webview_ref().app_handle());
+        }
+        inner(invoke)
+    }
 }
 
 fn config() -> Option<PathBuf> {
@@ -582,6 +661,77 @@ mod tests {
         let (settle, runs) = (Arc::new(Settle::default()), Arc::new(AtomicUsize::new(0)));
         turn_ends(settle, true, &[0, 300], runs.clone()).await;
         assert_eq!(runs.load(Ordering::SeqCst), 2);
+    }
+
+    /// The follow-up's triggers, one by one: each is a registered command,
+    /// and with a chat marked its dispatch pushes once within the debounce;
+    /// with none marked, none.
+    #[tokio::test]
+    async fn away_every_chat_changing_command_pushes_once_when_a_chat_is_marked() {
+        let main = include_str!("main.rs");
+        let marked_ps = vec![proj("philosophy", true)];
+        let none = vec![proj("other", false)];
+        for cmd in CHAT_CHANGES {
+            assert!(
+                main.contains(&format!("::{cmd},")),
+                "{cmd} is not a registered command"
+            );
+            assert!(changes_chat(cmd), "{cmd}");
+            let settle = Settle::default();
+            let runs = AtomicUsize::new(0);
+            let on = changes_chat(cmd) && marked_any(&marked_ps, false);
+            push_after(&settle, on, Duration::from_millis(5), || async {
+                runs.fetch_add(1, Ordering::SeqCst);
+            })
+            .await;
+            assert_eq!(runs.load(Ordering::SeqCst), 1, "{cmd}");
+            let on = changes_chat(cmd) && marked_any(&none, false);
+            assert!(
+                !push_after(&settle, on, Duration::from_millis(5), || async {}).await,
+                "{cmd}"
+            );
+        }
+        // No project's mark alone is enough.
+        assert!(marked_any(&none, true));
+    }
+
+    #[test]
+    fn away_reads_and_unrelated_commands_push_nothing() {
+        for cmd in [
+            "list_sessions",
+            "transcript",
+            "open_session",
+            "peek_session",
+            "search_sessions",
+            "chat_history_meta",
+            "away_status",
+            "list_projects",
+        ] {
+            assert!(!changes_chat(cmd), "{cmd}");
+        }
+    }
+
+    /// Turn kinds that end in a function, not at a dispatch: an agent turn,
+    /// a provider turn, the provider's compaction — each calls `after_turn`.
+    #[test]
+    fn away_every_turn_kind_pushes_at_its_end() {
+        let turns = include_str!("commands/turns.rs");
+        for f in ["fn send(", "fn send_agent(", "fn compact("] {
+            let at = turns.find(f).unwrap_or_else(|| panic!("{f} not found"));
+            let rest = &turns[at..];
+            let end = rest[1..]
+                .find("\npub(crate) ")
+                .map_or(rest.len(), |e| e + 1);
+            assert!(
+                rest[..end].contains("crate::away::after_turn("),
+                "{f} does not push at its end"
+            );
+        }
+        let main = include_str!("main.rs");
+        assert!(
+            main.contains("away::on_command("),
+            "the handler is not wrapped"
+        );
     }
 
     #[tokio::test]

@@ -1630,7 +1630,7 @@ fn main() {
             Ok(())
         })
         // Wrapped (backlog 172): no app command answers a web tab's page.
-        .invoke_handler(webtab::guard(tauri::generate_handler![
+        .invoke_handler(webtab::guard(away::on_command(tauri::generate_handler![
             commands::providers::providers,
             commands::providers::set_api_key,
             commands::providers::clear_api_key,
@@ -2013,7 +2013,7 @@ fn main() {
             claude_browser::claude_browser_input,
             claude_browser::claude_browser_nav,
             claude_browser::claude_browser_hold,
-        ]))
+        ])))
         .build(tauri::generate_context!())
         .expect("error while building Nightloom")
         .run(|app, event| match event {

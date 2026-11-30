@@ -741,6 +741,7 @@ impl TurnEnv for DesktopTurnEnv<'_> {
 /// unchanged.
 #[tauri::command]
 pub(crate) async fn compact(
+    app: AppHandle,
     state: State<'_, AppState>,
     power: State<'_, power::Holder>,
 ) -> Result<CompactOutcome, String> {
@@ -762,6 +763,8 @@ pub(crate) async fn compact(
     )?;
     // A compaction is a model call too (nightshift backlog 101).
     let _awake = power.acquire();
+    // Item 1043 follow-up: read before the chat's lock (the order `log_dir` takes them in).
+    let away_project = state.active().await.map(|p| p.id);
     let mut session_guard = state.chats.lock_focused().await;
     let session = session_guard
         .as_mut()
@@ -769,9 +772,14 @@ pub(crate) async fn compact(
 
     let cancel = CancellationToken::new();
     *state.cancel.lock().unwrap() = cancel.clone();
-    chat.compact(session, &cancel)
+    let out = chat
+        .compact(session, &cancel)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+    // Item 1043 follow-up: a compaction writes its summary to the log —
+    // a marked chat's goes up to the away server soon after, as a turn's.
+    crate::away::after_turn(&app, away_project.as_deref());
+    out
 }
 
 /// Interrupt the in-flight turn or compaction, if any.

@@ -73,7 +73,13 @@ beside it, and `apps/desktop/remote.html` (the entry).
 - **Away sync after a Mac turn** (item 1043): a Mac turn's end in a project
   marked available away (or No project, while on) pushes `AFTER_TURN` = 5 s
   later (`away.rs`, `after_turn`; one pass at a time, a burst of turns is one
-  push); the 15-minute pass stays.
+  push); the 15-minute pass stays. Since the follow-up, every way a chat
+  changes on the Mac without a turn does too: the provider's compaction at
+  its end, and the commands in `away::CHAT_CHANGES` (edits, rewind, fork,
+  continue, rename, delete, restore, move, a chat's kind / folders / thread,
+  the namer's renames, a project's rename, forget and mark) at their
+  dispatch, through `away::on_command` around the app's handler — the
+  phone's acts run the same commands, so they are covered too.
 - **Held messages** survive closing the page; an unreachable Mac or a running
   turn turns Send into Hold (see "Setting it up", step 6).
 
