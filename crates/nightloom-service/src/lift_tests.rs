@@ -218,12 +218,18 @@ async fn a_lift_files_with_pointers_takes_out_a_bad_line_and_advances_the_ledger
             .rows
             .contains_key("C-70")
     );
-    let mut idle = chat_scripted(vec![]);
+    // Rows whose pointer did not land stay due (D-7 was never written).
+    assert!(
+        !ledger.projects["VG"]["proof-of-concept"]
+            .rows
+            .contains_key("D-7")
+    );
+    assert_eq!(out.lifted, 2, "only landed rows count: status and C-70");
+    let mut idle = chat_scripted(vec![says("nothing new")]);
     let again = run(&mut idle, &config, None, &cancel, &mut |_| {})
         .await
         .unwrap();
     assert_eq!(again.lifted, 0);
-    assert!(again.line().is_none());
     // Thread files were never written.
     let thread = fs::read_to_string(
         ws.join(".agents/threads/proof-of-concept")
@@ -236,7 +242,15 @@ async fn a_lift_files_with_pointers_takes_out_a_bad_line_and_advances_the_ledger
 #[tokio::test]
 async fn a_struck_row_is_sent_marked_struck_on_the_next_run() {
     let (config, ws) = fixture("struck", "proof-of-concept", THREAD);
-    let mut chat = chat_scripted(vec![says("done")]);
+    let all: String = rows_of(THREAD)
+        .iter()
+        .filter(|r| !matches!(r.id.as_str(), "C-71" | "C-77"))
+        .map(|r| format!("- Line. (thread proof-of-concept {})\n", r.id))
+        .collect();
+    let mut chat = chat_scripted(vec![
+        write_note(THREADS_NOTE, &format!("# T\n\n## p\n{all}")),
+        says("done"),
+    ]);
     let cancel = CancellationToken::new();
     run(&mut chat, &config, None, &cancel, &mut |_| {})
         .await
@@ -477,4 +491,111 @@ fn a_new_threads_note_is_listed_in_the_index_once() {
     assert_eq!(fs::read_to_string(dir.join("index.md")).unwrap(), idx);
     // The index line carries no pointer, so it never counts against a cap.
     assert_eq!(lines_citing(&dir, "threads"), 0);
+}
+
+#[tokio::test]
+async fn a_refused_line_in_a_hunk_keeps_its_good_neighbours_and_a_row_that_did_not_land_stays_waiting()
+ {
+    let (config, ws) = fixture("hunk", "proof-of-concept", THREAD);
+    let mem = ws.join(".agents/memory");
+    fs::create_dir_all(&mem).unwrap();
+    fs::write(mem.join("a.md"), "# A\n\n- Old line.\n").unwrap();
+    // One edit adds a good line, a line with a made-up id and another good one.
+    let edit = write_note(
+        "a.md",
+        "# A\n\n- Old line.\n- Good one. (thread proof-of-concept C-70; chat 5c2122a9)\n- Bad. (thread proof-of-concept C-999)\n- Good two. (thread proof-of-concept D-7)\n",
+    );
+    let (mut chat, _) = chat_recording(vec![edit, says("done")]);
+    let cancel = CancellationToken::new();
+    let out = run(&mut chat, &config, None, &cancel, &mut |_| {})
+        .await
+        .unwrap();
+    let note = fs::read_to_string(mem.join("a.md")).unwrap();
+    assert!(
+        note.contains("Good one") && note.contains("Good two"),
+        "{note}"
+    );
+    assert!(
+        note.contains("Old line.") && !note.contains("Bad."),
+        "{note}"
+    );
+    assert_eq!(out.projects[0].refused, 1);
+    let ledger = load_ledger(&config);
+    let rows = &ledger.projects["VG"]["proof-of-concept"].rows;
+    assert!(rows.contains_key("C-70") && rows.contains_key("D-7"));
+    assert!(
+        !rows.contains_key("status"),
+        "status never landed, stays due"
+    );
+    assert_eq!(out.lifted, 2);
+    assert_eq!(out.projects[0].threads[0].sent, 2);
+}
+
+#[test]
+fn a_split_row_counts_once_and_the_index_line_counts_for_nothing() {
+    let dir = test_dir("lift-split");
+    fs::write(
+        dir.join("a.md"),
+        "- one. (thread t C-79)\n- two. (thread t C-79)\n- three. (thread t C-79)\n- dup. (thread t C-94#2; chat 5c2122a9)\n- [[threads]] — index.\n~~- struck. (thread t C-5)~~\n",
+    )
+    .unwrap();
+    assert_eq!(lines_citing(&dir, "t"), 2);
+}
+
+#[test]
+fn a_duplicate_id_pointer_is_accepted_and_resolves_on_the_plain_id() {
+    let (_config, ws) = fixture("dup", "proof-of-concept", THREAD);
+    let notes = ws.join(".agents");
+    assert!(
+        check_line(
+            &notes,
+            "- X. (thread proof-of-concept C-70#2; chat 5c2122a9)"
+        )
+        .is_ok()
+    );
+    assert!(check_line(&notes, "- X. (thread proof-of-concept C-999#2)").is_err());
+}
+
+#[test]
+fn the_instruction_says_untagged_rows_stay_untagged_and_index_is_not_the_models() {
+    let plan = ProjectPlan {
+        project: "VG".into(),
+        threads: vec![],
+        gone: vec![],
+        skipped: vec![],
+    };
+    let text = compose_instruction(&plan);
+    assert!(text.contains("stays untagged: never invent a tag"));
+    assert!(text.contains("Never write or edit index.md"));
+}
+
+#[test]
+fn the_dream_screen_still_reverts_a_whole_run_and_the_lift_screen_only_the_line() {
+    let check = |line: &str| -> dream::LineVerdict {
+        if line.contains("BAD") {
+            Err((String::new(), vec!["bad".into()]))
+        } else {
+            Ok(())
+        }
+    };
+    for per_line in [false, true] {
+        let dir = test_dir(if per_line { "scr-pl" } else { "scr-run" });
+        fs::write(dir.join("a.md"), "# A\n\n- old claim.\n").unwrap();
+        let before = dream::snapshot_notes(&dir);
+        fs::write(
+            dir.join("a.md"),
+            "# A\n\n- old claim.\n- good new.\n- BAD new.\n",
+        )
+        .unwrap();
+        let refused = if per_line {
+            dream::screen_notes_per_line(&dir, &before, &mut |l| check(l))
+        } else {
+            dream::screen_notes_with(&dir, &before, &mut |l| check(l))
+        };
+        assert_eq!(refused.len(), 1);
+        let t = fs::read_to_string(dir.join("a.md")).unwrap();
+        assert!(!t.contains("BAD"), "{t}");
+        assert_eq!(t.contains("good new"), per_line, "per_line={per_line}: {t}");
+        assert!(t.contains("old claim"));
+    }
 }
