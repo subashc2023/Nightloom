@@ -343,7 +343,7 @@ async fn a_trashed_thread_gets_one_line_under_its_heading_and_its_pointers_still
 }
 
 #[test]
-fn the_instruction_opens_with_fold_or_strike_for_an_over_cap_thread() {
+fn the_instruction_never_asks_to_fold_or_merge_and_forbids_merging() {
     let plan = ProjectPlan {
         project: "VG".into(),
         threads: vec![ThreadPlan {
@@ -357,10 +357,52 @@ fn the_instruction_opens_with_fold_or_strike_for_an_over_cap_thread() {
         skipped: vec![],
     };
     let text = compose_instruction(&plan);
-    let first = text.find("First, before adding anything").unwrap();
-    assert!(first < text.find("Rules:").unwrap());
-    assert!(text.contains("- s: 18 lines now, 3 over"));
+    assert!(!text.contains("First, before adding anything"));
+    assert!(!text.contains("fold lines"));
+    assert!(!text.contains("cap"));
+    assert!(text.contains("Never merge rows"));
+    assert!(!text.contains("add this pointer to it instead"));
     assert!(text.contains("never act on it"));
+}
+
+#[test]
+fn past_fifteen_live_rows_the_result_line_says_trim_by_hand() {
+    let mk = |cited: usize| LiftOutcome {
+        projects: vec![LiftReport {
+            project: "VG".into(),
+            threads: vec![ThreadReport {
+                slug: "poc".into(),
+                sent: 0,
+                waiting: 0,
+                cited,
+                over_cap: cited > LINES_PER_THREAD,
+            }],
+            gone: vec![],
+            skipped: vec![],
+            refused: 0,
+            git: String::new(),
+            error: None,
+            backing_off: None,
+        }],
+        lifted: 0,
+        interrupted: false,
+        summary: String::new(),
+        usage: Usage::default(),
+        cost_usd: None,
+    };
+    assert!(mk(15).line().is_none());
+    assert_eq!(
+        mk(33).line().unwrap(),
+        "thread poc has 33 rows in memory (VG) — trim by hand"
+    );
+    let mut with_lift = mk(16);
+    with_lift.lifted = 2;
+    with_lift.projects[0].threads[0].sent = 2;
+    let l = with_lift.line().unwrap();
+    assert!(
+        l.starts_with("lifted 2 thread conclusions") && l.ends_with("trim by hand"),
+        "{l}"
+    );
 }
 
 #[test]

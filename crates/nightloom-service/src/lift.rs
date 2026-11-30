@@ -29,9 +29,9 @@
 //!   such pointer, or whose thread or id does not resolve in the thread's
 //!   `thread.md`, `archive.md` or trash.
 //! - **Bloat guard:** at most [`ROWS_PER_RUN`] rows per thread per run (the
-//!   rest wait in the ledger); past [`LINES_PER_THREAD`] live memory lines
-//!   citing a thread, the next instruction opens with "fold or strike"
-//!   before adding — code never cuts.
+//!   rest wait in the ledger); past [`LINES_PER_THREAD`] live rows
+//!   of a thread in memory, the run's result line says to trim by hand —
+//!   the model never folds or merges, and code never cuts.
 //! - **AGENTS.md is never touched** (blocker 2382, default applied: memory
 //!   only): the turn has no `propose_instructions`, on either engine.
 //!
@@ -54,8 +54,8 @@ use crate::turn::{Chat, TurnEvent};
 pub const LEDGER_FILE: &str = "lift.json";
 /// Rows one thread sends in one run; the rest wait for the next run.
 pub const ROWS_PER_RUN: usize = 20;
-/// Live memory lines citing one thread before the next run must fold or
-/// strike before it adds.
+/// Rows of one thread live in memory past which the result line says
+/// "trim by hand" (no model action; item 1038).
 pub const LINES_PER_THREAD: usize = 15;
 /// The note a claim with no topical home goes to, inside the memory folder.
 pub const THREADS_NOTE: &str = "threads.md";
@@ -659,30 +659,6 @@ pub fn compose_instruction(plan: &ProjectPlan) -> String {
         "Lift the settled conclusions of the research threads of the project «{name}» into its \
          memory: this folder (.agents/memory), which every conversation in the project indexes."
     );
-    let over: Vec<&ThreadPlan> = plan
-        .threads
-        .iter()
-        .filter(|t| t.cited > LINES_PER_THREAD)
-        .collect();
-    if !over.is_empty() {
-        let _ = writeln!(
-            out,
-            "\nFirst, before adding anything: the memory already holds more than \
-             {LINES_PER_THREAD} live lines citing these threads. For each, fold lines that say \
-             the same thing into one line that keeps every pointer, or strike lines whose rows \
-             are struck in the thread (~~old~~ (struck <date>: why)), until it is at most \
-             {LINES_PER_THREAD}. Never delete a line outright."
-        );
-        for t in over {
-            let _ = writeln!(
-                out,
-                "- {}: {} lines now, {} over",
-                t.slug,
-                t.cited,
-                t.cited - LINES_PER_THREAD
-            );
-        }
-    }
     let _ = write!(
         out,
         "\nRules:\n\
@@ -693,8 +669,10 @@ pub fn compose_instruction(plan: &ProjectPlan) -> String {
          length of a line is never a reason to drop anything. Never paste a table row's pipes, \
          never quote the user's \"His view\" words beyond what the row itself says.\n\
          - Place each claim in the topical note it belongs in, amending with edit_file at claim \
-         granularity; never rewrite a note whole and never delete a note. If a line already \
-         says the same thing, add this pointer to it instead of writing a second line.\n\
+         granularity; never rewrite a note whole and never delete a note. Never merge rows: \
+         each row is its own line (or lines) with its own tag and pointer; never put two rows' \
+         claims in one line, never add a row's pointer to another row's line, and never fold, \
+         shorten or rewrite lines that are already there.\n\
          - A claim with no topical home goes to {THREADS_NOTE} in this folder, under a heading \
          \"## <slug>\" for its thread (create the file with a \"# Thread conclusions\" title if \
          it does not exist). The [status] row always goes there, as the first line under its \
@@ -729,7 +707,7 @@ pub fn compose_instruction(plan: &ProjectPlan) -> String {
         }
         let _ = write!(
             out,
-            "\n## Thread {} («{}») — {} memory line{} cite it now (cap {LINES_PER_THREAD})\n",
+            "\n## Thread {} («{}») — {} memory line{} cite it now\n",
             t.slug,
             t.title,
             t.cited,
@@ -817,14 +795,36 @@ impl LiftOutcome {
                 failed.join(", ")
             ));
         }
-        (self.lifted > 0).then(|| {
+        let base = (self.lifted > 0).then(|| {
             format!(
                 "lifted {} thread conclusion{} from {threads} thread{} into project memory",
                 self.lifted,
                 if self.lifted == 1 { "" } else { "s" },
                 if threads == 1 { "" } else { "s" }
             )
-        })
+        });
+        let trims = self.trim_notes();
+        match (base, trims.is_empty()) {
+            (b, true) => b,
+            (Some(b), false) => Some(format!("{b}; {}", trims.join("; "))),
+            (None, false) => Some(trims.join("; ")),
+        }
+    }
+
+    /// One note per thread with more than [`LINES_PER_THREAD`] live rows in
+    /// memory: for him to trim by hand (the lift never does).
+    pub fn trim_notes(&self) -> Vec<String> {
+        self.projects
+            .iter()
+            .flat_map(|p| p.threads.iter().map(move |t| (p, t)))
+            .filter(|(_, t)| t.over_cap)
+            .map(|(p, t)| {
+                format!(
+                    "thread {} has {} rows in memory ({}) — trim by hand",
+                    t.slug, t.cited, p.project
+                )
+            })
+            .collect()
     }
 }
 
