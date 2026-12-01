@@ -780,7 +780,8 @@
     <textarea id="h-tell" rows="2" bind:value={tell} oninput={typedTell} placeholder="Check why CI is red in Nightloom" data-home-tell></textarea>
     <div class="h-acts">
       <span class="h-dim h-ellip">{home.chat ? "Goes to today's Home chat" : home.project ? "Starts Home's chat" : feed === null && (loading || problem) ? (loading ? "Reading Home…" : "Home could not be read yet") : "Home is not set up on this host yet"}</span>
-      <button class="h-btn primary" disabled={tellBusy || !tell.trim()} onclick={sendTell}>Send</button>
+      <!-- Item 1050 (his 11:32 PM shot): no Send while Home has nowhere to go; the words stay in the box. -->
+      <button class="h-btn primary" disabled={tellBusy || !tell.trim() || !homeTarget(home)} onclick={sendTell}>Send</button>
     </div>
   </div>
   {#if watching}
