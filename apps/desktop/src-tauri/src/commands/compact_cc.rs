@@ -75,7 +75,10 @@ pub(crate) async fn compact_claude(
             &app,
             &chat,
             "done",
-            format!("Compacted at {} · ledger {} characters", r.turn, r.ledger_chars),
+            format!(
+                "Compacted at {} · ledger {} characters",
+                r.turn, r.ledger_chars
+            ),
         ),
         Err(e) => tell(&app, &chat, "failed", e.clone()),
     }
@@ -126,15 +129,22 @@ async fn run(
             session.last_reply_context().map(|(c, _)| c).unwrap_or(0),
         )
     };
-    tell(app, chat, "running", "Compacting — writing the record and the ledger");
+    tell(
+        app,
+        chat,
+        "running",
+        "Compacting — writing the record and the ledger",
+    );
     let workspace = spec.workspace.clone();
     let folder_dir = compact_ledger::compact_dir(&workspace, chat);
     let sid = session_id.clone();
     let plan = blocking(move || -> Result<compact_ledger::Plan, String> {
         let projects = cli_session::projects_dir().ok_or("no home folder")?;
         let file = cli_session::find(&projects, &workspace, &sid).map_err(|e| e.to_string())?;
-        let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        compact_ledger::plan(Folder::new(folder_dir), &text, &chrono::Local).map_err(|e| e.to_string())
+        let text =
+            std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        compact_ledger::plan(Folder::new(folder_dir), &text, &chrono::Local)
+            .map_err(|e| e.to_string())
     })
     .await?;
     // The Sonnet request: no tools, no project, no session kept.
@@ -144,7 +154,11 @@ async fn run(
     pass.safe_mode = spec.safe_mode;
     pass.use_subscription = spec.use_subscription;
     let outcome = ClaudeCodeAgent::new(compact_ledger::ledger_spec(&pass, &scratch))
-        .run_turn(plan.request.as_str(), &CancellationToken::new(), &mut |_| {})
+        .run_turn(
+            plan.request.as_str(),
+            &CancellationToken::new(),
+            &mut |_| {},
+        )
         .await
         .map_err(|e| format!("The ledger request failed: {e} — nothing changed"))?;
     if outcome.is_error {

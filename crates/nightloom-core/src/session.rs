@@ -3043,9 +3043,9 @@ impl Session {
         else {
             return None;
         };
-        let undone = live[at + 1..].iter().any(|(_, e)| {
-            matches!(e, SessionEvent::AgentSession { id, .. } if *id == mark.from_session)
-        });
+        let undone = live[at + 1..].iter().any(
+            |(_, e)| matches!(e, SessionEvent::AgentSession { id, .. } if *id == mark.from_session),
+        );
         (!undone).then_some(mark)
     }
 
@@ -5532,12 +5532,20 @@ mod tests {
             turn: "T0042".into(),
         };
         s.record_compact("header + ledger".into(), 300_000, mark.clone());
-        assert_eq!(s.agent_session(), None, "the next turn starts a fresh session");
+        assert_eq!(
+            s.agent_session(),
+            None,
+            "the next turn starts a fresh session"
+        );
         assert_eq!(s.pending_hand_off(), Some("header + ledger"));
         assert_eq!(s.active_compact(), Some(&mark));
         s.record_agent_session("claude-code", "new-session");
         assert_eq!(s.pending_hand_off(), None);
-        assert_eq!(s.active_compact(), Some(&mark), "still living on the ledger");
+        assert_eq!(
+            s.active_compact(),
+            Some(&mark),
+            "still living on the ledger"
+        );
         let back = Session::load(dir.join(format!("{}.jsonl", s.id))).unwrap();
         assert_eq!(back.active_compact(), Some(&mark));
         assert_eq!(s.undo_compact().as_deref(), Some("old-session"));
@@ -5545,7 +5553,10 @@ mod tests {
         assert!(s.active_compact().is_none());
         assert!(s.undo_compact().is_none(), "nothing left to undo");
         assert_eq!(
-            s.events().iter().filter(|e| matches!(e, SessionEvent::HandOff { .. })).count(),
+            s.events()
+                .iter()
+                .filter(|e| matches!(e, SessionEvent::HandOff { .. }))
+                .count(),
             1,
             "the divider stays"
         );

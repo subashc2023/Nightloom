@@ -1531,6 +1531,93 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns"
         }
     }
 
+    /// Item 1058: after his Compact the next message starts a fresh session
+    /// whose first message is the brief (header + ledger + his messages) and
+    /// then his words; every later message carries the one-line reminder.
+    #[tokio::test]
+    async fn a_compacted_chat_opens_with_its_ledger_then_carries_the_reminder() {
+        let dir =
+            std::env::temp_dir().join(format!("nightloom-1058-turn-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cli = stand_in(&dir);
+        let seen = dir.join("stdin.txt");
+        let body = std::fs::read_to_string(&cli).unwrap().replacen(
+            "#!/bin/sh\n",
+            &format!(
+                "#!/bin/sh\nhead -n 1 >> '{}'\necho '=====' >> '{}'\n",
+                seen.display(),
+                seen.display()
+            ),
+            1,
+        );
+        std::fs::write(&cli, body).unwrap();
+        let mut session = Session::start(&dir, ChatMode::Normal, ChatKind::Build).unwrap();
+        session.record_agent_session("claude-code", "old-session");
+        let mark = nightloom_core::CompactMark {
+            from_session: "old-session".into(),
+            record: "/p/.nightloom/compact/c/record.txt".into(),
+            turn: "T0042".into(),
+        };
+        let seed = crate::compact_ledger::seed(
+            "## 1. Now\nLEDGER-NOW",
+            "- T0001 [x] \"hi\"\n",
+            Path::new(&mark.record),
+            &session.id,
+        );
+        session.record_compact(seed, 300_000, mark);
+        let mut spec = AgentSpec::new(&dir);
+        spec.binary = cli;
+        spec.resume = Some("old-session".into());
+        let mut agent = ClaudeCodeAgent::new(spec);
+        let ask = AskGate::new();
+        let chat = session.id.clone();
+        let env = Env {
+            timing: TurnTiming::begin(turn_timing::DESKTOP, None, None),
+        };
+        for said in ["FIRST-WORDS", "SECOND-WORDS"] {
+            let cancel = CancellationToken::new();
+            let end = run_agent_turn(
+                AgentTurnRun {
+                    agent: &mut agent,
+                    session: &mut session,
+                    chat_id: &chat,
+                    input: TurnInput::from(said),
+                    spoken: false,
+                    wire_note: None,
+                    council: None,
+                    cancel: &cancel,
+                    ask_dir: None,
+                    ask: &ask,
+                },
+                &env,
+            )
+            .await;
+            assert!(matches!(end, Ok(AgentTurnEnd::Done { .. })));
+        }
+        let wire = std::fs::read_to_string(&seen).unwrap();
+        let turns: Vec<&str> = wire.split("=====").collect();
+        let (first, second) = (turns[0], turns[1]);
+        assert!(first.contains("# Carried ledger for this chat"), "{first}");
+        assert!(
+            first.contains("LEDGER-NOW") && first.contains("## 6. His messages"),
+            "{first}"
+        );
+        assert!(first.contains("FIRST-WORDS"));
+        assert!(
+            !first.contains("(Nightloom: this chat was compacted"),
+            "the first carries the header instead"
+        );
+        assert!(!second.contains("# Carried ledger"), "{second}");
+        assert!(second.contains("SECOND-WORDS"));
+        assert!(
+            second.contains("(Nightloom: this chat was compacted at T0042."),
+            "{second}"
+        );
+        // The log keeps his words as typed, and the chat stays compacted.
+        assert!(session.active_compact().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Item 765: a turn in a git folder saves its start and end under the
     /// chat's hidden refs, named by its message's log index, and a plan
     /// for rewinding it lists what the turn wrote.

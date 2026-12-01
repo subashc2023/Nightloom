@@ -286,9 +286,10 @@ where
                         {
                             let one = squash(&txt);
                             let more = if one.chars().count() > 260 { "…" } else { "" };
-                            em.out
-                                .his
-                                .push(format!("- {tid} [{ts}] \"{}{more}\"", take_chars(&one, 260)));
+                            em.out.his.push(format!(
+                                "- {tid} [{ts}] \"{}{more}\"",
+                                take_chars(&one, 260)
+                            ));
                         }
                     } else {
                         em.emit("AGENT", &txt, &ts);
@@ -323,7 +324,11 @@ where
                             .join(" "),
                         _ => String::new(),
                     };
-                    em.emit("RESULT", &take_chars(&squash(&clean(&s)), RESULT_CHARS), &ts);
+                    em.emit(
+                        "RESULT",
+                        &take_chars(&squash(&clean(&s)), RESULT_CHARS),
+                        &ts,
+                    );
                 }
                 _ => {}
             }
@@ -618,7 +623,8 @@ impl Plan {
                 "first".into()
             },
         });
-        let json = serde_json::to_string_pretty(&state).map_err(|e| CompactError::Io(e.to_string()))?;
+        let json =
+            serde_json::to_string_pretty(&state).map_err(|e| CompactError::Io(e.to_string()))?;
         std::fs::write(f.state_path(), json).map_err(io)?;
         std::fs::write(f.ledger(), &ledger).map_err(io)?;
         let his = std::fs::read_to_string(f.his()).unwrap_or_default();
@@ -725,12 +731,27 @@ mod tests {
         );
         let result = &r.lines[5];
         assert!(result.starts_with("T0004 RESULT [Nov 30 11:05 AM]| xxx"));
-        assert_eq!(result.chars().count(), "T0004 RESULT [Nov 30 11:05 AM]| ".len() + RESULT_CHARS);
-        assert_eq!(r.lines[6], "T0005 HIM [Nov 30 11:06 AM]| <command-name>/model</command-name>");
-        assert!(!r.text().contains("secret stuff"), "system reminders are dropped");
-        assert!(!r.text().contains("helper text"), "a subagent's lines are not the chat's");
+        assert_eq!(
+            result.chars().count(),
+            "T0004 RESULT [Nov 30 11:05 AM]| ".len() + RESULT_CHARS
+        );
+        assert_eq!(
+            r.lines[6],
+            "T0005 HIM [Nov 30 11:06 AM]| <command-name>/model</command-name>"
+        );
+        assert!(
+            !r.text().contains("secret stuff"),
+            "system reminders are dropped"
+        );
+        assert!(
+            !r.text().contains("helper text"),
+            "a subagent's lines are not the chat's"
+        );
         // His messages: word for word, flattened, a tag-only line left out.
-        assert_eq!(r.his, ["- T0001 [Nov 30 11:05 AM] \"Fix the build and check CI\""]);
+        assert_eq!(
+            r.his,
+            ["- T0001 [Nov 30 11:05 AM] \"Fix the build and check CI\""]
+        );
         assert_eq!((r.first_turn, r.next_turn), (1, 6));
         assert_eq!(r.ids, ["u1", "a1", "r1", "u2"]);
     }
@@ -745,7 +766,10 @@ mod tests {
         let h = &r.his[0];
         assert!(h.starts_with("- T0007 [Nov 30 11:05 AM] \"word word"));
         assert!(h.ends_with("…\""));
-        assert_eq!(h.chars().count(), "- T0007 [Nov 30 11:05 AM] \"".chars().count() + 260 + 2);
+        assert_eq!(
+            h.chars().count(),
+            "- T0007 [Nov 30 11:05 AM] \"".chars().count() + 260 + 2
+        );
     }
 
     fn ledger_reply() -> String {
@@ -757,7 +781,11 @@ mod tests {
         let dir = scratch();
         let folder = Folder::new(dir.join("c"));
         let first = plan(folder, &fixture(), &pst()).unwrap();
-        assert!(first.request.starts_with(LEDGER_PROMPT.trim_end_matches('\n')));
+        assert!(
+            first
+                .request
+                .starts_with(LEDGER_PROMPT.trim_end_matches('\n'))
+        );
         assert!(first.request.contains(&format!("{DASHES}\nT0001 HIM [")));
         let done = first.finish(&ledger_reply(), "s-1", "chat-1").unwrap();
         assert_eq!(done.turn, "T0005");
@@ -774,30 +802,54 @@ mod tests {
                 "message":{"role":"assistant","content":[{"type":"text","text":"Shipped."}]}})
         );
         let second = plan(Folder::new(dir.join("c")), &more, &pst()).unwrap();
-        assert_eq!(second.span.lines, [
-            "T0006 HIM [Nov 30 12:00 PM]| Now ship it",
-            "T0007 AGENT [Nov 30 12:00 PM]| Shipped.",
-        ]);
+        assert_eq!(
+            second.span.lines,
+            [
+                "T0006 HIM [Nov 30 12:00 PM]| Now ship it",
+                "T0007 AGENT [Nov 30 12:00 PM]| Shipped.",
+            ]
+        );
         assert!(second.request.starts_with(MERGE_PROMPT));
-        assert!(second.request.contains("- **build: the CI fix**"), "the old ledger goes in");
-        assert!(!second.request.contains("T0001 HIM ["), "only the new span's record goes in");
+        assert!(
+            second.request.contains("- **build: the CI fix**"),
+            "the old ledger goes in"
+        );
+        assert!(
+            !second.request.contains("T0001 HIM ["),
+            "only the new span's record goes in"
+        );
         let delta = "## 1. Now\nShipped.\n\n## 2. His standing instructions from this chat\nnone\n\n## 3. Topics\n- **Update: build**\n  - State now: shipped (T0007)\n\n## 5. Open questions\n- none\n";
         let done2 = second.finish(delta, "s-2", "chat-1").unwrap();
         let record2 = std::fs::read_to_string(&done2.record).unwrap();
-        assert!(record2.starts_with(&record1), "the record is appended, never rewritten");
+        assert!(
+            record2.starts_with(&record1),
+            "the record is appended, never rewritten"
+        );
         assert!(record2.ends_with("T0007 AGENT [Nov 30 12:00 PM]| Shipped.\n"));
         let ledger = std::fs::read_to_string(dir.join("c/ledger.md")).unwrap();
-        assert!(ledger.contains("## 1. Now\nShipped.\n"), "Now is replaced: {ledger}");
+        assert!(
+            ledger.contains("## 1. Now\nShipped.\n"),
+            "Now is replaced: {ledger}"
+        );
         assert!(!ledger.contains("Building."));
-        assert!(ledger.contains("- **build: the CI fix**\n  - State now: running (T0003)"), "old topics are kept word for word");
+        assert!(
+            ledger.contains("- **build: the CI fix**\n  - State now: running (T0003)"),
+            "old topics are kept word for word"
+        );
         assert!(ledger.contains("- **Update: build**"));
-        assert!(ledger.contains("- \"no stash\" (T0001)"), "a 'none' adds nothing and drops nothing");
+        assert!(
+            ledger.contains("- \"no stash\" (T0001)"),
+            "a 'none' adds nothing and drops nothing"
+        );
         let state = Folder::new(dir.join("c")).state();
         assert_eq!(state.next_turn, 8);
         assert_eq!(state.compactions.len(), 2);
         assert_eq!(state.compactions[1].mode, "merge");
         // Nothing new: refused.
-        assert!(matches!(plan(Folder::new(dir.join("c")), &more, &pst()), Err(CompactError::NothingNew)));
+        assert!(matches!(
+            plan(Folder::new(dir.join("c")), &more, &pst()),
+            Err(CompactError::NothingNew)
+        ));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -805,9 +857,15 @@ mod tests {
     fn a_failed_ledger_writes_nothing() {
         let dir = scratch();
         let p = plan(Folder::new(dir.join("c")), &fixture(), &pst()).unwrap();
-        assert_eq!(p.finish("  ", "s", "c").unwrap_err(), CompactError::EmptyLedger);
+        assert_eq!(
+            p.finish("  ", "s", "c").unwrap_err(),
+            CompactError::EmptyLedger
+        );
         let p = plan(Folder::new(dir.join("c")), &fixture(), &pst()).unwrap();
-        assert_eq!(p.finish("I cannot do that.", "s", "c").unwrap_err(), CompactError::NoSections);
+        assert_eq!(
+            p.finish("I cannot do that.", "s", "c").unwrap_err(),
+            CompactError::NoSections
+        );
         assert!(!dir.join("c").exists());
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -821,15 +879,24 @@ mod tests {
         assert_eq!(RULE_HEADER, include_str!("compact_ledger/rule-header.md"));
         assert!(RULE_HEADER.starts_with("# Carried ledger for this chat"));
         assert!(LEDGER_PROMPT.starts_with("You are writing the carried ledger"));
-        assert!(done.seed.starts_with(RULE_HEADER), "the header opens it, unchanged");
+        assert!(
+            done.seed.starts_with(RULE_HEADER),
+            "the header opens it, unchanged"
+        );
         let rest = &done.seed[RULE_HEADER.len()..];
         assert!(rest.starts_with(&where_line(&done.record, "chat-9")));
         let rest = &rest[where_line(&done.record, "chat-9").len()..];
-        assert!(rest.starts_with(ledger_reply().trim_end()), "then the ledger");
+        assert!(
+            rest.starts_with(ledger_reply().trim_end()),
+            "then the ledger"
+        );
         assert!(rest.ends_with(&format!(
             "{HIS_HEAD}- T0001 [Nov 30 11:05 AM] \"Fix the build and check CI\"\n"
         )));
-        assert!(done.seed.contains(&done.record.display().to_string()), "the record's real path");
+        assert!(
+            done.seed.contains(&done.record.display().to_string()),
+            "the record's real path"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
