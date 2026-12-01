@@ -1253,12 +1253,20 @@
    * prompt, dimmed in the empty box; Tab puts it in the box, Esc drops
    * it, typing hides it. Never sent on its own.
    */
-  // The chat's predicted next prompt; not an aside's (283).
-  const ghost = $derived(composerShows("ghost", !!aside) ? ghostFor(app.suggestion, text) : null);
+  // ~~The chat's predicted next prompt; not an aside's (283).~~ Item 1056 (blocker 2392, default "build it"): an
+  // aside's box shows the aside's own prediction, made by its fork from its own exchanges (`Aside.suggestion`).
+  const ghost = $derived(
+    composerShows("ghost", !!aside) ? ghostFor(aside ? (aside.suggestion ?? null) : app.suggestion, text) : null,
+  );
+  /** Drop the shown prediction: the aside's own in an aside's box, else the chat's. */
+  function dropGhost(): void {
+    if (aside) aside.suggestion = null;
+    else app.suggestion = null;
+  }
   function acceptGhost(): void {
     if (!ghost) return;
     setDraftText(key, ghost);
-    app.suggestion = null;
+    dropGhost();
     ta?.focus();
   }
 
@@ -1773,7 +1781,7 @@
     }
     if (ghost && e.key === "Escape") {
       e.preventDefault();
-      app.suggestion = null;
+      dropGhost();
       return;
     }
     if (slashOpen && slashMatches.length > 0) {

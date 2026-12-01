@@ -23,8 +23,9 @@
  *   drawn disabled, blocker 2392.
  * - ~~askAside: "the box is already an aside's: its Send asks"~~ — built: Ask aside in an aside's box asks a new
  *   aside off the same chat, beside it.
- * - ~~ghost: "the CLI's predicted next prompt is the chat's"~~ — drawn: the chat's prediction, as in the chat's box
- *   (blocker 2392 asks whether an aside should predict its own).
+ * - ~~ghost: "the CLI's predicted next prompt is the chat's"~~ — ~~drawn: the chat's prediction, as in the chat's box
+ *   (blocker 2392 asks whether an aside should predict its own).~~ Built 2026-12-01 (blocker 2392's default): the
+ *   aside's box shows the aside's own prediction, its fork's `prompt_suggestion` (`Aside.suggestion`).
  * - ~~fork: "Fork helpers from here checkpoints the chat's session; an aside has no session of its own"~~ — drawn
  *   disabled on an aside's messages, blocker 2392.
  * - ~~removeFromContext: "an aside keeps no context to remove from …"~~ — built: an aside message's trash drops that

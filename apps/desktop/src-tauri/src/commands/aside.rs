@@ -55,6 +55,11 @@ pub(crate) struct AsideResult {
     /// that model reads it back (933b run C2, 96.3%). The window prices
     /// such a switch warm while the aside's hour lasts.
     marks_chat: bool,
+    /// Item 1056 (blocker 2392): the aside's own predicted next prompt — the
+    /// CLI's `prompt_suggestion` line from the aside's fork (its spec keeps
+    /// the chat's `prompt_suggestions`, `aside_parity`), so the aside's box
+    /// shows its own ghost line, not the chat's. `None` when none came.
+    suggestion: Option<String>,
 }
 
 /// A piece of an aside's answer as it streams (nightshift backlog 128):
@@ -240,9 +245,15 @@ pub(crate) async fn ask_aside(
         nightloom_service::agent::own_browser::ReasonTracker::default(),
     ));
     let tracked = reasons.clone();
+    // Item 1056: the aside's own predicted next prompt (its ghost line).
+    let mut suggestion: Option<String> = None;
     let mut on_event = |e: TurnEvent| {
         collector.on_event(&e);
         tracked.lock().unwrap().push(&e);
+        if let TurnEvent::PromptSuggestion { text } = &e {
+            suggestion = Some(text.clone());
+            return;
+        }
         if let TurnEvent::TextDelta { text } = &e {
             answer.push_str(text);
             let _ = app.emit(
@@ -449,6 +460,7 @@ pub(crate) async fn ask_aside(
             .map(|u| u.cache_write_tokens.unwrap_or(0)),
         changes,
         marks_chat,
+        suggestion,
     })
 }
 

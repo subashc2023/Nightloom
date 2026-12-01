@@ -1662,6 +1662,9 @@ export interface AsideResult {
   limit?: AgentTurnResult["limit"];
   /** Item 775: the files the aside changed. Absent from an older backend. */
   changes?: unknown;
+  /** Item 1056 (blocker 2392): the aside's own predicted next prompt, its box's ghost line. Absent from an older
+   *  backend, null when the CLI predicted none. */
+  suggestion?: string | null;
 }
 
 /** What an aside's question carries besides its words (backlog 283): the

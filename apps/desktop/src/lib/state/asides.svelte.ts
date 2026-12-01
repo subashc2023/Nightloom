@@ -196,6 +196,10 @@ export interface Aside {
    *  composer; absent or null is the chat's own. */
   model?: string | null;
   effort?: string | null;
+  /** Item 1056 (blocker 2392): the aside's own predicted next prompt — its box's ghost line, from its newest
+   *  answer (`ask_aside`'s `suggestion`), as the chat's box shows the chat's. In memory only, as the chat's is;
+   *  cleared by a send in the aside, Tab (taken) or Esc. */
+  suggestion?: string | null;
 }
 
 /** The aside's live exchange — the last turn while it is still asking. */
@@ -430,6 +434,8 @@ export function asideWaiting(a: Aside | null): boolean {
  */
 async function runAside(turn: AsideTurn, sent: string, thread: Aside | null = null, chips: Attachment[] = []): Promise<void> {
   const live = () => findAsideTurn(turn.seq);
+  // Item 1056: a new question retires the thread's old prediction, as a send does the chat's.
+  if (thread) thread.suggestion = null;
   // Item 699: the context the aside resumes — it forks the chat's session,
   // so the newest live reply's prompt; 0 (no toast) before the first.
   const resumed = lastPrompt(app.events);
@@ -479,6 +485,8 @@ async function runAside(turn: AsideTurn, sent: string, thread: Aside | null = nu
       t.noteId = noteId;
     }
     t.at = new Date().toISOString();
+    // Item 1056 (blocker 2392): the aside's own next-prompt prediction, for its box's ghost line.
+    if (thread && !t.error && typeof res.suggestion === "string" && res.suggestion.trim()) thread.suggestion = res.suggestion;
     noteAsideReply(turn.seq);
     // Item 1055 (1054's leftover): an answer that ends on a question for him is a question on the phone too — the
     // chat's own push, named as its aside (the backend sends nothing while he is at the Mac).
