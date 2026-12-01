@@ -18,8 +18,23 @@
     /** Tests and the harness: the support verdict and the browser's half. */
     support?: PushSupport;
     env?: PushEnv;
+    /** Item 1065 (Notifications 2): "card" draws it as the bell's drop's last card — head, switch, and Send a test
+     *  under it; "row" (default) is the settings sheet's row. Same logic either way. */
+    variant?: "row" | "card";
+    /** The card opens unfolded (another door — the drawer's Notifications, a push deep link — brought him here). */
+    unfolded?: boolean;
   }
-  let { hosts, support = supportHere(), env }: Props = $props();
+  let { hosts, support = supportHere(), env, variant = "row", unfolded = false }: Props = $props();
+  // svelte-ignore state_referenced_locally
+  let folded = $state(!unfolded);
+  const still = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function unclip(_n: Element) {
+    return {
+      duration: still ? 0 : 280,
+      easing: (t: number) => 1 - Math.pow(1 - t, 3),
+      css: (t: number) => `clip-path: inset(0 0 ${((1 - t) * 100).toFixed(1)}% 0); opacity: ${Math.min(1, t * 1.6)};`,
+    };
+  }
 
   const words = $derived(supportWords(support));
   let mode = $state<"off" | "on" | "denied">("off");
@@ -93,6 +108,35 @@
   }
 </script>
 
+{#if variant === "card"}
+  <div class="b5-push p2-g" class:open={!folded} data-push-card>
+    <div class="b5-push-h">
+      <button class="b5-push-t" aria-expanded={!folded} onclick={() => (folded = !folded)}>
+        <b>Push to this iPhone</b>
+        <small>{words ? "Not available in this browser" : mode === "denied" ? "Turned off in the iPhone's Settings" : mode === "on" ? pushSummary(standing) : "Off · a turn finished, failed or paused; an approval or a question waiting."}</small>
+      </button>
+      {#if !words && mode !== "denied"}
+        <button class="p2-sw" class:on={mode === "on"} role="switch" aria-checked={mode === "on"} aria-label="Notifications on this phone" disabled={busy} data-act="push" onclick={() => (mode === "on" ? turnOff() : turnOn())}><i></i></button>
+      {/if}
+    </div>
+    {#if !folded}
+      <div class="b5-push-x" in:unclip>
+        {#if words}
+          <small class="b5-push-s" data-push="unavailable">{words}</small>
+        {:else if mode === "denied"}
+          <small class="b5-push-s" data-push="denied">Notifications are turned off for Nightloom in the iPhone's Settings → Notifications → Nightloom. Allow them there, then come back.</small>
+        {:else if mode === "on"}
+          <div class="b5-push-a">
+            <button class="p2-bg p2-g b5-test" disabled={busy || !Object.values(standing).includes("on")} data-act="push-test" onclick={sendTest}>Send a test</button>
+            {#if tested}<small class="b5-push-s" role="status">{tested}</small>{/if}
+          </div>
+        {/if}
+        <small class="b5-push-s">It shows the chat's name and its state — never the reply. None are sent while you are at the Mac.</small>
+      </div>
+    {/if}
+    {#if problem}<p class="pr-bad" role="alert">{problem}</p>{/if}
+  </div>
+{:else}
 <div class="pr-label">Notifications on this phone</div>
 {#if words}
   <small class="pr-small" data-push="unavailable">{words}</small>
@@ -113,6 +157,7 @@
   <small class="pr-small">It shows the chat's name and its state — never the reply. None are sent while you are at the Mac.</small>
 {/if}
 {#if problem}<p class="pr-bad" role="alert">{problem}</p>{/if}
+{/if}
 
 <style>
   .pr-label {

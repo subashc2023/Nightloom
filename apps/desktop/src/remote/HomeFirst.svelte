@@ -52,6 +52,9 @@
   import JobRunConfirm from "./JobRunConfirm.svelte";
   import BlockerAnswer from "./BlockerAnswer.svelte";
   import { handledRows, pruneMarked } from "../lib/homeStage/watch";
+  import NotifyDrop from "./NotifyDrop.svelte"; // Item 1065: Notifications 2
+  import { loadCleared, pruneCleared, saveCleared, shownRows } from "./screens1065";
+  import type { PushHost } from "./push";
   import { NightshiftClient, type NsBlocker } from "./nightshiftClient";
   import {
     asOfWords,
@@ -84,7 +87,7 @@
   import HomeStage from "./HomeStage.svelte";
   import HapticTap from "./HapticTap.svelte";
   import P2Icon from "./P2Icon.svelte";
-  import { fade, fly } from "svelte/transition";
+  import { fly } from "svelte/transition";
   import { chatsToday, doneWindow, elapsedShort, inWindow, loadDetailRef, projectHue, relWhen, saveDetailRef, standingAllow, type DetailRef } from "./phoneShell";
   import { isSend } from "../lib/sendGuard";
   import { isIncognitoRead } from "../lib/incognitoRead";
@@ -118,6 +121,7 @@
     /** Item 1048: All chats (the Chats tab), Settings (the avatar), push setup (the bell's sheet). */
     onchats?: () => void;
     onsettings?: () => void;
+    /** Item 1065: push now lives in the bell's drop; kept for callers, not drawn. */
     onpush?: () => void;
     /** Item 1048: the dock is shown, so Jobs lives there (no Jobs row here). */
     ondock?: boolean;
@@ -125,8 +129,12 @@
     initials?: string;
     /** Item 1048 (finish): Home's Needs-you count and running count, for the dock's badges. */
     oncounts?: (needs: number, running: number) => void;
+    /** Item 1065: every paired host's push routes — push lives in the bell's drop (its last card). */
+    pushHosts?: PushHost[] | null;
+    /** Item 1065: bumped by another door (the drawer's Notifications, a push link): the drop opens on push. */
+    bell?: number;
   }
-  let { client, active, macPaired, remote, openLabel, fil, resume, tick: bump = 0, onopen, onjobs, ondrawer, onhold, queued = 0, recent = [], onchats, onsettings, onpush, ondock = false, initials = "", oncounts }: Props = $props();
+  let { client, active, macPaired, remote, openLabel, fil, resume, tick: bump = 0, onopen, onjobs, ondrawer, onhold, queued = 0, recent = [], onchats, onsettings, ondock = false, initials = "", oncounts, pushHosts = null, bell = 0 }: Props = $props();
 
 
   // Home covers the page's dock, so its notes show here.
@@ -312,57 +320,37 @@
   // ---- Item 1065: the bell's sheet opens on a spring, closes by sliding down, and follows a finger down ----
   const still = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const ms = (n: number) => (still ? 0 : n);
-  /** How far a finger has pulled the sheet down (px); kept through the close so it slides on from there. */
-  let sheetDy = $state(0);
-  let sheetDragging = $state(false);
-  function sheetSlide(_n: Element, { out = false }: { out?: boolean } = {}) {
-    const from = sheetDy;
-    return {
-      duration: ms(out ? 240 : 380),
-      easing: out ? (t: number) => t * t : (t: number) => 1 - Math.pow(1 - t, 3) + Math.sin(t * Math.PI) * 0.05,
-      css: (t: number) => `transform: translate3d(0, calc(${from}px + ${((1 - t) * 105).toFixed(2)}%), 0);`,
-    };
+  // Item 1065: the bell's old bottom sheet (spring up, finger-down close) is now NotifyDrop (Notifications 2).
+  // ---- Item 1065, Notifications 2: rows swiped clear (kept on this phone), and other doors that open on push ----
+  let cleared = $state(loadCleared());
+  const shown = $derived(shownRows(handled.list, cleared));
+  $effect(() => {
+    const keys = handled.list.map((h) => h.key);
+    if (!feed) return;
+    const next = pruneCleared(cleared, keys);
+    if (next !== cleared) {
+      cleared = next;
+      saveCleared(next);
+    }
+  });
+  function clearRow(key: string) {
+    markOne(key);
+    cleared = { ...cleared, [key]: 1 };
+    saveCleared(cleared);
   }
-  /** Swipe the sheet down by its grabber or its head: it follows 1:1, a long or quick pull closes it. */
-  function swipeDown(node: HTMLElement) {
-    let y0 = 0;
-    let t0 = 0;
-    let id: number | null = null;
-    const down = (e: PointerEvent) => {
-      if ((e.target as Element | null)?.closest?.("button")) return;
-      id = e.pointerId;
-      y0 = e.clientY;
-      t0 = performance.now();
-      sheetDragging = true;
-      node.setPointerCapture?.(e.pointerId);
-    };
-    const move = (e: PointerEvent) => {
-      if (e.pointerId !== id) return;
-      sheetDy = Math.max(0, e.clientY - y0);
-    };
-    const up = (e: PointerEvent) => {
-      if (e.pointerId !== id) return;
-      id = null;
-      sheetDragging = false;
-      const dt = performance.now() - t0;
-      if (sheetDy > 110 || (sheetDy > 30 && sheetDy / Math.max(dt, 1) > 0.6)) {
-        toggleHandled();
-        setTimeout(() => (sheetDy = 0), ms(260));
-      } else sheetDy = 0;
-    };
-    node.addEventListener("pointerdown", down);
-    node.addEventListener("pointermove", move);
-    node.addEventListener("pointerup", up);
-    node.addEventListener("pointercancel", up);
-    return {
-      destroy() {
-        node.removeEventListener("pointerdown", down);
-        node.removeEventListener("pointermove", move);
-        node.removeEventListener("pointerup", up);
-        node.removeEventListener("pointercancel", up);
-      },
-    };
-  }
+  /** The drop opened from another door (the drawer's Notifications, a push link): the push card first. */
+  let bellPush = $state(false);
+  let lastBell = 0;
+  $effect(() => {
+    if (bell === lastBell) return;
+    lastBell = bell;
+    if (bell === 0) return;
+    bellPush = true;
+    if (!kept.handledOpen) toggleHandled();
+  });
+  $effect(() => {
+    if (!kept.handledOpen) bellPush = false;
+  });
   function markOne(key: string) {
     if (kept.marked[key]) return;
     kept = { ...kept, marked: { ...kept.marked, [key]: 1 } };
@@ -954,49 +942,34 @@
 
 <!-- Item 1048 mock phone 4: the bell's sheet — tonight's events on a rail, Mark all seen, Push to this iPhone. -->
 {#if kept.handledOpen}
-  <div class="p2-scrim" onclick={toggleHandled} role="presentation" transition:fade={{ duration: ms(220) }} style:opacity={sheetDy ? Math.max(0.2, 1 - sheetDy / 400) : null}></div>
-  <div
-    class="p2-sheet"
-    class:dragging={sheetDragging}
-    style:transform={sheetDy ? `translate3d(0, ${sheetDy}px, 0)` : null}
-    in:sheetSlide
-    out:sheetSlide={{ out: true }}
-    role="dialog"
-    aria-label="Notifications"
-    data-home-section="handled"
-  >
-    <span class="p2-grab" use:swipeDown></span>
-    <div class="p2-sh-head" use:swipeDown>
-      <b>Notifications</b>
-      <span class="h-extra">{handled.unseen ? `${handled.unseen} not seen` : handled.list.length ? "all seen" : ""}</span>
-      {#if handled.unseen}<button class="p2-bt" onclick={markSeen}>Mark all seen</button>{/if}
-      <button class="p2-gi s36 p2-g" onclick={toggleHandled} aria-label="Close"><P2Icon name="x" /></button>
-    </div>
-    <div class="p2-sh-body">
-      {#if onpush}
-        <button class="p2-r p2-g pushrow" onclick={onpush}><span class="p2-rb"><b>Push to this phone</b><small>Needs-you and finished turns, on the lock screen</small></span><P2Icon name="chev" cls="p2-chev" /></button>
-      {/if}
-      {#if handled.list.length === 0}
-        <p class="p2-empty">Nothing handled yet.</p>
-      {:else}
-        <div class="p2-rc p2-g p2-rail">
-          {#each handled.list as h (h.key)}
-            {@const r = h.row}
-            {@const m = doneMark(r.kind)}
-            <div class="p2-hrow" class:seen={!h.unseen}>
-              <button class="p2-r" disabled={!r.chat} onclick={() => { markOne(h.key); if (r.chat) { kept = { ...kept, handledOpen: false }; saveHomeKept(kept); onopen(r.chat, r.project ?? null); } }}>
-                <span class="p2-nd" class:done={m.tone === "ok"} class:failed={m.tone === "bad"} class:need={h.unseen && m.tone !== "bad"}>{#if m.tone === "ok"}<P2Icon name="check" />{/if}</span>
-                <span class="p2-rb"><b>{r.label ?? "A chat"}</b><small>{m.mark} · {plainLine(r.line)}</small></span>
-                <span class="p2-ts {m.tone === 'bad' ? 'k-failed' : 'k-done'}">{shortWhen(r.at)}</span>
-              </button>
-              {#if h.unseen}<button class="h-hseen" onclick={() => markOne(h.key)} aria-label={`Mark seen — ${r.label ?? r.line}`}>✓</button>{/if}
-            </div>
-          {/each}
-        </div>
-        {#if handled.more > 0}<p class="p2-empty">{handled.more} older, seen — not shown.</p>{/if}
-      {/if}
-    </div>
-  </div>
+  <!-- Item 1065, Notifications 2 (his pick of round 2): a drop from the bell that unrolls and deals its rows in, as tall
+       as they need up to the full screen; swipe a row left to clear it; push is its last card. -->
+  <NotifyDrop
+    rows={shown.rows.map((h) => {
+      const r = h.row;
+      const m = doneMark(r.kind);
+      return { key: h.key, unseen: h.unseen, label: r.label ?? "A chat", sub: `${m.mark} · ${plainLine(r.line)}`, when: shortWhen(r.at), tone: m.tone === "ok" ? "ok" : m.tone === "bad" ? "bad" : "need", opens: !!r.chat };
+    })}
+    unseen={handled.unseen}
+    older={handled.more + shown.cleared}
+    never={handled.list.length === 0}
+    {pushHosts}
+    pushFirst={bellPush}
+    onmarkone={markOne}
+    onmarkall={markSeen}
+    onclear={clearRow}
+    onopenrow={(key) => {
+      const h = handled.list.find((x) => x.key === key);
+      if (!h) return;
+      markOne(key);
+      if (h.row.chat) {
+        kept = { ...kept, handledOpen: false };
+        saveHomeKept(kept);
+        onopen(h.row.chat, h.row.project ?? null);
+      }
+    }}
+    onclose={toggleHandled}
+  />
 {/if}
 
 <!-- Item 1048 mock phones 13–15: what tapping a row opens, pushed from the right. -->
@@ -1273,12 +1246,6 @@
     box-sizing: content-box;
     background-clip: content-box;
   }
-  .p2-sh-head b {
-    flex: 1;
-  }
-  .p2-sh-head .p2-bt {
-    margin-left: 0;
-  }
   .p2-sh-body {
     flex: 1;
     overflow-y: auto;
@@ -1292,16 +1259,6 @@
     position: relative;
     display: flex;
     align-items: center;
-  }
-  .p2-hrow + .p2-hrow {
-    border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-  }
-  .p2-hrow .p2-r + .h-hseen {
-    margin-right: 8px;
-  }
-  .p2-hrow.seen .p2-rb b {
-    color: var(--ink2);
-    font-weight: 400;
   }
   .p2-detail {
     position: fixed;

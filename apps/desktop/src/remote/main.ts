@@ -16,6 +16,8 @@ import "@fontsource/ibm-plex-sans/latin-600.css";
 import "@fontsource/ibm-plex-mono/latin-400.css";
 // Item 1048: the round-2 phone shell's shared recipe (glass, tiles, rail cards, dock, tree).
 import "./phoneR2.css";
+// Item 1065: New chat 1, Search 2, Notifications 2 (his round-2 picks), in their own file.
+import "./screens1065.css";
 
 // Item 352: copying a rendered formula gives its TeX, as on the desktop.
 installMathCopy();

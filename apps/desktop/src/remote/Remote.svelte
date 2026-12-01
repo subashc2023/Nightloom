@@ -150,6 +150,8 @@
   import { promptBox, setPhonePrompts } from "./promptBox";
   // Item 763 H8: Home, the phone's first screen.
   import HomeFirst from "./HomeFirst.svelte";
+  import NewChatCard from "./NewChatCard.svelte"; // Item 1065: New chat 1 (his round-2 pick)
+  import { LANES, churnAt, dropIn, emptyLanes, laneCount, loadRecentSearches, otherWithHits, pushRecentSearch, saveRecentSearches, modeOf, type CardRow } from "./screens1065";
   import JobChatCard from "./JobChatCard.svelte";
   import { parseRepeat, parseWatch, type WatchPrefill } from "./jobs";
   import UsageLine from "./UsageLine.svelte";
@@ -466,9 +468,31 @@
   let projProblem = $state<string | null>(null);
   let projBusy = $state(false);
   let searchScope = $state<SearchScope>("all");
-  let found = $state<SearchResult | null>(null);
-  let searching = $state(false);
-  let searchProblem = $state<string | null>(null);
+  /** Item 1065: the New chat card's open row (a composer chip opens its row too). */
+  let ncOpen = $state<CardRow | null>(null);
+  /** Bumped each time the New chat page comes up (it stays mounted under Home): the card's lock-on, its headline's
+   *  decode and the page's rise replay then, not at page load. */
+  let ncKey = $state(0);
+  let ncWas = false;
+  $effect(() => {
+    const on = !home && chatId === null;
+    if (on && !ncWas) ncKey++;
+    ncWas = on;
+  });
+  /** Item 1065, Search 2: every scope searched at once — one lane per tile, each with its own answer. */
+  let lanes = $state(emptyLanes());
+  const found = $derived<SearchResult | null>(lanes[searchScope].result);
+  const searching = $derived(lanes[searchScope].busy);
+  const searchProblem = $derived(lanes[searchScope].problem);
+  let recentSearches = $state<string[]>(loadRecentSearches());
+  /** The scanning tiles' churning digits: a clock that runs only while a lane scans. */
+  let churnT = $state(0);
+  $effect(() => {
+    if (!LANES.some((l) => lanes[l.scope].busy)) return;
+    const t0 = performance.now();
+    const id = setInterval(() => (churnT = performance.now() - t0), 70);
+    return () => clearInterval(id);
+  });
   let searchTimer: number | null = null;
   let searchAbort: AbortController | null = null;
   /** A pull-to-refresh in progress: how far, and where. */
@@ -874,7 +898,7 @@
       }
       // Item 1004: a search of the project (or its notes) is of the project
       // open now — the Mac's switch searches again, never keeps the old answer.
-      if (remote.project !== wasProject && searchOn && searchScope !== "all") void runSearch();
+      if (remote.project !== wasProject && searchOn) void runSearch(); // Item 1065: every lane at once, so "This project" and Notes follow the project
       // A new chat's id is the Mac's once its log exists (item 246).
       if (pendingNew && remote.active_chat && remote.active_chat !== pendingNew.before && chatId === null) {
         const id = remote.active_chat;
@@ -2972,7 +2996,15 @@
 
   /** Item 1050 (his bug, 11:39 PM Nov 30): the notifications switch has its own drawer row and sheet; it stays in the
    *  settings sheet too. */
+  /** Item 1065 (Notifications 2): push lives in the bell's drop — in Jarvis every door (the drawer's Notifications, a
+   *  push deep link) opens Home's drop on its push card; Classic keeps its own push sheet. */
+  let bellPush = $state(0);
   function openPush() {
+    if (fil && paired.length > 0) {
+      openHome("home");
+      bellPush++;
+      return;
+    }
     ({ drawer, sheetTall, sheet } = pushOpened());
   }
 
@@ -3144,9 +3176,7 @@
     const q = search.trim();
     if (q.length < 2) {
       searchAbort?.abort();
-      found = null;
-      searchProblem = null;
-      searching = false;
+      lanes = emptyLanes();
       return;
     }
     searchTimer = window.setTimeout(() => void runSearch(), 300);
@@ -3158,21 +3188,30 @@
     searchAbort?.abort();
     const ctl = new AbortController();
     searchAbort = ctl;
-    searching = true;
-    searchProblem = null;
-    try {
-      const r = await client.search(q, searchScope, ctl.signal);
-      if (searchAbort === ctl) found = r;
-    } catch (e) {
-      if (searchAbort === ctl && !ctl.signal.aborted) searchProblem = e instanceof Unreachable ? `${ActiveWord} is unreachable.` : String(e instanceof Error ? e.message : e);
-    } finally {
-      if (searchAbort === ctl) searching = false;
+    const api = client;
+    // Item 1065 (Search 2): the three tiles scan at once; each lands on its own.
+    lanes = { this: { ...lanes.this, busy: true, problem: null }, all: { ...lanes.all, busy: true, problem: null }, notes: { ...lanes.notes, busy: true, problem: null } };
+    await Promise.all(
+      LANES.map(async ({ scope }) => {
+        try {
+          const r = await api.search(q, scope, ctl.signal);
+          if (searchAbort === ctl) lanes = { ...lanes, [scope]: { result: r, busy: false, problem: null } };
+        } catch (e) {
+          if (searchAbort === ctl && !ctl.signal.aborted)
+            lanes = { ...lanes, [scope]: { result: lanes[scope].result, busy: false, problem: e instanceof Unreachable ? `${ActiveWord} is unreachable.` : String(e instanceof Error ? e.message : e) } };
+        }
+      }),
+    );
+    if (searchAbort === ctl && LANES.some(({ scope }) => lanes[scope].result)) {
+      recentSearches = pushRecentSearch(recentSearches, q);
+      saveRecentSearches(recentSearches);
     }
   }
 
+  /** A tile tapped: its lane is already searched — the list switches at once (its hits drop out of the tile). */
   function setSearchScope(s: SearchScope) {
     searchScope = s;
-    void runSearch();
+    if (!lanes[s].result && !lanes[s].busy) void runSearch();
   }
 
   function clearSearch() {
@@ -3870,6 +3909,8 @@
         onchats={() => pickTab("chats")}
         onsettings={openSettings}
         onpush={openPush}
+        {pushHosts}
+        bell={bellPush}
         onopen={(chat, project) => void openChat(chat, project, active)}
         onjobs={() => openJobs()}
         ondrawer={openDrawer}
@@ -3930,9 +3971,34 @@
             </label>
           </header>
           {#if hasFeature(remote, "search")}
-            <div class="p2-chips" role="tablist" aria-label="Search in">
-              {#each [["this", "This project"], ["all", "All chats"], ["notes", "Notes"]] as [k, label] (k)}
-                <button role="tab" class="p2-chip p2-g" aria-selected={searchScope === k} class:on={searchScope === k} onclick={() => setSearchScope(k as SearchScope)}>{label}</button>
+            <!-- Item 1065, Search 2 (his pick of round 2): B's three tiles at the top; while a query is in, each tile scans its
+                 own scope at once (its lane), its count churns and settles, and the hits drop out of their tile. -->
+            <div class="p2-tiles s5-tiles" role="tablist" aria-label="Search in">
+              {#each LANES as l, li (l.scope)}
+                {@const lane = lanes[l.scope]}
+                {@const n = searchOn ? laneCount(lane) : null}
+                {@const idle = l.scope === "this" ? (chatsBy[activePid] ?? []).length : l.scope === "all" ? recents.length : null}
+                <button
+                  role="tab"
+                  class="p2-tile p2-g s5-tile {l.scope === 'this' ? 'k-you' : l.scope === 'all' ? 'k-live' : 'k-ink'}"
+                  class:on={searchScope === l.scope}
+                  class:scan={searchOn && lane.busy}
+                  class:hint={searchOn && found?.matches === 0 && otherWithHits(searchScope, lanes)?.scope === l.scope}
+                  aria-selected={searchScope === l.scope}
+                  data-s5-tile={l.scope}
+                  onclick={() => setSearchScope(l.scope)}
+                >
+                  <i class="s5-lane" aria-hidden="true"></i>
+                  {#if searchOn}
+                    {#key n}<span class="p2-tn s5-n" class:settle={n !== null}>{n ?? (lane.busy ? churnAt(churnT, li + 1) : "–")}</span>{/key}
+                  {:else if idle !== null && idle > 0}
+                    <span class="p2-tn s5-n">{idle}</span>
+                  {:else}
+                    <span class="p2-tn s5-n dim" aria-hidden="true">·</span>
+                  {/if}
+                  <span class="p2-tl">{l.label}</span>
+                  <i class="p2-tdot {l.scope === 'this' ? 'need' : l.scope === 'all' ? 'live' : 'you'}"></i>
+                </button>
               {/each}
             </div>
           {/if}
@@ -3940,34 +4006,45 @@
             {#if searchProblem}
               <p class="p2-empty">{searchProblem}</p>
             {:else if !found}
-              <p class="p2-empty">Searching…</p>
+              <p class="p2-eb s5-sum">Searching {LANES.filter((l) => lanes[l.scope].busy).length || 3} places…</p>
+            {:else if found.matches === 0}
+              {@const other = otherWithHits(searchScope, lanes)}
+              <p class="p2-eb s5-sum">{searchSummary(found)}{searchWhere ? ` · in ${searchWhere}` : ""}{searching ? " · searching…" : ""}</p>
+              <div class="s5-nomatch p2-g" data-s5-nomatch>
+                <b>No match for “{search.trim()}” in {LANES.find((l) => l.scope === searchScope)?.label}</b>
+                <small>{other ? `${other.label} has ${other.n} — tap its tile` : LANES.some((l) => l.scope !== searchScope && lanes[l.scope].busy) ? "Still looking in the other places…" : "Nothing in the other places either."}</small>
+              </div>
             {:else}
-              <p class="p2-eb">{searchSummary(found)}{searchWhere ? ` · in ${searchWhere}` : ""}{searching ? " · searching…" : ""}</p>
-              {#each found.groups as g (g.id)}
-                <button class="p2-hit p2-g" onclick={() => void openChat(g.id, g.project?.id ?? null)}>
-                  <P2Icon name="chats" />
-                  <span class="p2-rb">
-                    <b>{searchGroupLabel(g)}{#if g.project && g.project.id !== UNFILED}<span class="p2-tagp">{g.project.name}</span>{/if}</b>
-                    {#each g.rows.slice(0, 2) as h (h.index)}
-                      {@const ph = plainHit(h.before, h.matched, h.after)}
-                      <small>{ph.before}<mark>{ph.matched}</mark>{ph.after}</small>
-                    {/each}
-                    {#if g.hits > 2}<small class="p2-tagp">{g.hits} matches</small>{/if}
-                  </span>
-                </button>
-              {/each}
-              {#each found.notes as n (`${n.scope}/${n.name}`)}
-                <button class="p2-hit p2-g" onclick={() => openNotes({ scope: n.scope as NoteScope, name: n.name })}>
-                  <P2Icon name="pencil" />
-                  <span class="p2-rb">
-                    <b>{n.name.replace(/\.md$/i, "")}<span class="p2-tagp">{n.scope === "knowledge" ? "vault" : "note"}</span></b>
-                    {#each n.rows.slice(0, 2) as h (h.line)}
-                      {@const ph = plainHit(h.before, h.matched, h.after)}
-                      <small>{ph.before}<mark>{ph.matched}</mark>{ph.after}</small>
-                    {/each}
-                  </span>
-                </button>
-              {/each}
+              <p class="p2-eb s5-sum">{searchSummary(found)}{searchWhere ? ` · in ${searchWhere}` : ""}{searching ? " · searching…" : ""}</p>
+              {#key found}
+                <div class="s5-hits" use:dropIn={`[data-s5-tile="${searchScope}"]`}>
+                  {#each found.groups as g (g.id)}
+                    <button class="p2-hit p2-g" onclick={() => void openChat(g.id, g.project?.id ?? null)}>
+                      <P2Icon name="chats" />
+                      <span class="p2-rb">
+                        <b>{searchGroupLabel(g)}{#if g.project && g.project.id !== UNFILED}<span class="p2-tagp">{g.project.name}</span>{/if}</b>
+                        {#each g.rows.slice(0, 2) as h (h.index)}
+                          {@const ph = plainHit(h.before, h.matched, h.after)}
+                          <small>{ph.before}<mark>{ph.matched}</mark>{ph.after}</small>
+                        {/each}
+                        {#if g.hits > 2}<small class="p2-tagp">{g.hits} matches</small>{/if}
+                      </span>
+                    </button>
+                  {/each}
+                  {#each found.notes as n (`${n.scope}/${n.name}`)}
+                    <button class="p2-hit p2-g" onclick={() => openNotes({ scope: n.scope as NoteScope, name: n.name })}>
+                      <P2Icon name="pencil" />
+                      <span class="p2-rb">
+                        <b>{n.name.replace(/\.md$/i, "")}<span class="p2-tagp">{n.scope === "knowledge" ? "vault" : "note"}</span></b>
+                        {#each n.rows.slice(0, 2) as h (h.line)}
+                          {@const ph = plainHit(h.before, h.matched, h.after)}
+                          <small>{ph.before}<mark>{ph.matched}</mark>{ph.after}</small>
+                        {/each}
+                      </span>
+                    </button>
+                  {/each}
+                </div>
+              {/key}
             {/if}
           {:else if search.trim()}
             <!-- A host without /api/search (or one letter typed): chat names that match. -->
@@ -3983,7 +4060,31 @@
               {/each}
             </div>
           {:else}
-            <p class="p2-empty">Search every chat{hasFeature(remote, "search") ? " and note" : ""} on {hostName(active ?? "mac")}.</p>
+            <!-- Item 1065 (S10, "search page looks ugly asf"): an empty field offers where to look, what he searched last and
+                 the chats to jump back into, instead of one dim sentence. -->
+            <div class="s5-empty">
+              <p class="s5-hint">{hasFeature(remote, "search") ? "Pick where to look · try a file name, an error, a person" : `Search every chat on ${hostName(active ?? "mac")}`}</p>
+              {#if hasFeature(remote, "search") && recentSearches.length > 0}
+                <div class="p2-eb">Recent searches</div>
+                <div class="p2-chips wrap">
+                  {#each recentSearches as q (q)}
+                    <button class="p2-chip p2-g s5-rq" onclick={() => { search = q; searchTyped(); if (searchTimer !== null) clearTimeout(searchTimer); void runSearch(); }}><P2Icon name="search" />{q}</button>
+                  {/each}
+                </div>
+              {/if}
+              {#if recents.length > 0}
+                <div class="p2-eb">Jump back in</div>
+                <div class="p2-rc p2-g">
+                  {#each recents.slice(0, 3) as r (r.pid + "/" + r.chat.id)}
+                    <button class="p2-r" onclick={() => openChat(r.chat.id, r.pid || null)}>
+                      <span class="p2-pdot p2-h{projectHue(r.pid || UNFILED)}"></span>
+                      <span class="p2-rb"><b>{r.chat.label}</b><small>chat · {r.project ?? "No project"}</small></span>
+                      <P2Icon name="chev" cls="p2-chev" />
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+            </div>
           {/if}
         </section>
       {/if}
@@ -4048,27 +4149,31 @@
              readings (engine, host, plan use) stay as one line; its project cell is the chips. -->
         {@const here = newProject ?? activePid}
         {@const ready = link === "online" && remote.connected && !remote.busy}
-        <div class="p2nc" in:riseFromFab={{ duration: motion(380) }} data-new-chat>
-          <div class="p2-eb">Project</div>
-          <div class="p2-chips wrap">
-            {#each projects as p (p.id)}
-              <button class="p2-chip p2-g" class:on={here === p.id} onclick={() => chooseProject(p.id)}><span class="p2-pdot {p.id === NO_PROJECT ? 'k-dim' : `p2-h${projectHue(p.id)}`}"></span>{p.name}</button>
-            {:else}
-              <button class="p2-chip p2-g on" onclick={() => (sheet = "project")}>{projectName(newProject)}</button>
-            {/each}
-          </div>
-          <div class="p2-eb">Starts with</div>
-          <div class="p2-chips wrap">
-            <button class="p2-chip p2-g on" onclick={openRail}>{pillFull}</button>
-            {#if rail?.effort}<button class="p2-chip p2-g" onclick={openRail}>{rail.effort} effort</button>{/if}
-            {#if rail && rail.plan !== undefined}<button class="p2-chip p2-g" onclick={openRail}>{rail.plan ? "Plan mode" : "Normal mode"}</button>{/if}
-          </div>
-          <p class="p2nc-read">
-            <span class="dot" class:ok={ready} class:run={link === "online" && remote.busy} class:bad={link !== "online"}></span>
-            {remote.engine === "claude-code" ? "Claude Code" : (remote.engine ?? "No engine")} · {active === "away" ? "Away" : "the Mac"}{ready ? "" : ` · ${link !== "online" ? status : remote.busy ? "busy in another chat" : status}`}{usage && usage.plan.five_hour !== null ? ` · 5h ${Math.round(usage.plan.five_hour)}%` : ""}{usage && usage.plan.seven_day !== null ? ` · week ${Math.round(usage.plan.seven_day)}%` : ""}
-          </p>
-          <p class="hello-note">Your first message starts the chat on {active === "away" ? "Away" : "the Mac"}.</p>
+        <!-- Item 1065, New chat 1 (his pick of round 2): B's lock-on card with C's decoding headline; a pick flies into
+             its chip in the composer below (the chips are a second door into the card). Every control of the 1048 page
+             is here: the project chips are the card's Project row (or the project sheet with no list, N7), model,
+             effort and mode are picked in place (the whole Model and settings sheet stays on the sliders, N5), the
+             readout and the first-message line are kept word for word. -->
+        {#key ncKey}
+        <div class="p2nc nc5-page" in:riseFromFab={{ duration: motion(380) }} data-new-chat>
+          <NewChatCard
+            {projects}
+            {here}
+            hereName={projectName(newProject)}
+            dot={(pid) => (pid === NO_PROJECT ? "k-dim" : `p2-h${projectHue(pid)}`)}
+            {rail}
+            modelWord={pillFull}
+            readout={`${remote.engine === "claude-code" ? "Claude Code" : (remote.engine ?? "No engine")} · ${active === "away" ? "Away" : "the Mac"}${ready ? "" : ` · ${link !== "online" ? status : remote.busy ? "busy in another chat" : status}`}${usage && usage.plan.five_hour !== null ? ` · 5h ${Math.round(usage.plan.five_hour)}%` : ""}${usage && usage.plan.seven_day !== null ? ` · week ${Math.round(usage.plan.seven_day)}%` : ""}`}
+            tone={ready ? "ok" : link === "online" && remote.busy ? "run" : "bad"}
+            runsOn={`${active === "away" ? "Away" : "the Mac"} · ${remote.engine === "claude-code" ? "Claude Code" : (remote.engine ?? "no engine")}`}
+            note={`Your first message starts the chat on ${active === "away" ? "Away" : "the Mac"}.`}
+            bind:open={ncOpen}
+            onproject={chooseProject}
+            onprojectsheet={() => (sheet = "project")}
+            onpatch={patchRail}
+          />
         </div>
+        {/key}
         {:else}
         <div class="hello" in:fade={{ duration: motion(200) }}>
           <div class="hello-title">How can I help you this {hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}?</div>
@@ -4451,6 +4556,19 @@
           </div>
         {/if}
         <div class="composer">
+          {#if fil && chatId === null && rows.length === 0 && !liveHere}
+            <!-- Item 1065, New chat 1: what the chat starts with, as chips on the box; each opens its row in the card above,
+                 and a pick there flies down into its chip. -->
+            {@const ncMode = modeOf(rail)}
+            <div class="nc5-chips" role="group" aria-label="The new chat starts with">
+              <button class="nc5-chip p2-g" class:open={ncOpen === "project"} data-nc-chip="project" onclick={() => (projects.length === 0 ? (sheet = "project") : (ncOpen = ncOpen === "project" ? null : "project"))}>
+                <span class="p2-pdot {(newProject ?? activePid) === NO_PROJECT ? 'k-dim' : `p2-h${projectHue(newProject ?? activePid ?? '')}`}"></span><span>{projectName(newProject)}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+              </button>
+              <button class="nc5-chip p2-g" class:open={ncOpen === "model"} data-nc-chip="model" onclick={() => (ncOpen = ncOpen === "model" ? null : "model")}><span>{pillFull}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></button>
+              {#if rail?.effort !== undefined}<button class="nc5-chip p2-g" class:open={ncOpen === "effort"} data-nc-chip="effort" onclick={() => (ncOpen = ncOpen === "effort" ? null : "effort")}><span>{rail.effort || "default"}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></button>{/if}
+              {#if ncMode}<button class="nc5-chip p2-g" class:open={ncOpen === "mode"} data-nc-chip="mode" onclick={() => (ncOpen = ncOpen === "mode" ? null : "mode")}><span>{ncMode}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></button>{/if}
+            </div>
+          {/if}
           <input bind:this={picker} class="picker" type="file" accept={canFile ? "*/*" : "image/*"} multiple onchange={(e) => void addPhotos(e.currentTarget.files)} />
           {#if canPhoto}
             <button class="attach" onclick={() => picker?.click()} aria-label="Attach a photo">{@render icon("plus")}</button>
@@ -4467,7 +4585,7 @@
             bind:this={box}
             use:promptBox={{ commands: true }}
             rows="1"
-            placeholder={chatId ? "Reply…" : fil ? "What are we making?" : `Message ${projectName(newProject)}…`}
+            placeholder={chatId ? "Reply…" : fil ? "Ask anything…" : `Message ${projectName(newProject)}…`}
             bind:value={draft}
             oninput={typed}
             onkeydown={(e) => {
@@ -7890,16 +8008,8 @@
     padding: 0 2px 3vh;
     box-sizing: border-box;
   }
-  :global(:where(:root:not([data-layout="classic"]))) .p2nc .p2-chips {
-    gap: 8px;
-  }
-  /* Item 1061: the New chat chips at the mock's size (11), the same as the drawer's. */
-  :global(:where(:root:not([data-layout="classic"]))) .p2nc .p2-chip {
-    height: 34px;
-    font-size: 13.5px;
-    padding: 0 13px 0 10px;
-  }
-  /* Item 1061: with no model chip (the New chat page), the mic and Send keep to the right. */
+  /* Item 1061: with no model chip (the New chat page), the mic and Send keep to the right. (Item 1065: the page's
+     project/model/effort chips are now the card's rows and the composer's .nc5-chips, screens1065.css.) */
   :global(:where(:root:not([data-layout="classic"]))) .composer:not(:has(.model-btn)) :global(.mic-wrap) {
     margin-left: auto;
   }
@@ -7915,10 +8025,6 @@
     font-family: var(--mono);
     font-size: 11.5px;
     color: var(--dim);
-  }
-  :global(:where(:root:not([data-layout="classic"]))) .p2nc .hello-note {
-    text-align: left;
-    margin: 6px 6px 0;
   }
 
   /* -- the drawer and the sheets -- */

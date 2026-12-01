@@ -1,0 +1,194 @@
+/* ==== Item 1065: his round-2 picks (1:18 PM Dec 1) — New chat 1, Search 2, Notifications 2. Mock: nightshift-code
+   notes/runner-design/1048-mock/1065-design-round2.html (1065-design-r2-style.css, ROUND 2). Its own file so the drawer
+   motion (phoneR2.css, another agent) merges cleanly. Motion: transform, opacity and clip-path only; every animation
+   here is off under prefers-reduced-motion. ==== */
+
+/* ---------------------------------------------------------------- New chat 1 ---------------------------------------------------------------- */
+.nc5-page { padding: 4px 2px 12px; }
+.nc5 { display: flex; flex-direction: column; }
+.nc5-hello { margin: 6px 6px 0; transition: opacity 240ms, transform 360ms var(--p2-ease, ease); transform-origin: 50% 0; }
+/* A row opens: the headline folds away for the card's room (out of the flow at once; the card glides up by FLIP). */
+.nc5-hello.folded { position: absolute; left: 0; right: 0; opacity: 0; transform: translateY(-14px) scale(0.96); pointer-events: none; }
+.nc5-title { font-size: 25px; font-weight: 600; letter-spacing: -0.02em; color: var(--ink); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.nc5-read { display: flex; align-items: center; gap: 7px; font: 11.5px var(--mono); color: var(--dim); margin: 6px 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nc5-card { position: relative; margin-top: 10px; border-radius: 22px; padding: 14px 6px 12px; }
+.nc5-h { display: flex; align-items: center; gap: 9px; padding: 0 12px 10px; font: 500 12px var(--mono); letter-spacing: 0.16em; color: var(--accent-ink); white-space: pre; }
+.nc5-h b { font-weight: 500; }
+.nc5-q { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); font: 600 13px var(--sans); letter-spacing: 0; }
+.nc5-row { border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent); }
+.nc5-rh { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 10px; width: 100%; height: 46px; padding: 0 12px; border-radius: 12px; transition: background-color 140ms, transform 140ms var(--p2-ease); }
+.nc5-rh:hover { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 70%); }
+.nc5-rh:active { background: color-mix(in srgb, var(--accent) 13%, transparent); transform: scale(0.985); }
+.nc5-rh:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: -2px; }
+.nc5-row.ro .nc5-rh { cursor: default; }
+.nc5-row.ro .nc5-rh:hover, .nc5-row.ro .nc5-rh:active { background: none; transform: none; }
+.nc5-l { width: 74px; flex: none; font: 500 10.5px var(--mono); letter-spacing: 0.15em; text-transform: uppercase; color: var(--dim); }
+.nc5-v { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 15.5px; color: var(--ink); }
+.nc5-v b { font-weight: 500; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.nc5-c { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--dim); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 260ms var(--spring); }
+.nc5-row.open .nc5-c { transform: rotate(180deg); stroke: var(--accent); }
+.nc5-row.open .nc5-l { color: var(--accent-ink); }
+.nc5-opts { padding: 0 10px 6px; }
+/* The question card's options: bracket corners close in on hover, the mark locks on. */
+.nc5-opt { all: unset; box-sizing: border-box; cursor: pointer; position: relative; display: flex; align-items: center; gap: 10px; width: 100%; height: 38px; padding: 0 12px; margin: 2px 0; border-radius: 10px; font-size: 14.5px; color: var(--ink2); transition: background-color 120ms, color 120ms, transform 140ms var(--p2-ease); }
+.nc5-opt::before, .nc5-opt::after { content: ""; position: absolute; width: 9px; height: 9px; border: 1.5px solid var(--accent); opacity: 0; transition: opacity 0.15s, transform 0.25s cubic-bezier(0.2, 0.9, 0.25, 1.3); }
+.nc5-opt::before { left: 0; top: 0; border-right: 0; border-bottom: 0; border-top-left-radius: 5px; transform: translate(-5px, -5px); }
+.nc5-opt::after { right: 0; bottom: 0; border-left: 0; border-top: 0; border-bottom-right-radius: 5px; transform: translate(5px, 5px); }
+.nc5-opt:hover, .nc5-opt.cur { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 70%); color: var(--ink); }
+.nc5-opt:hover::before, .nc5-opt:hover::after, .nc5-opt.cur::before, .nc5-opt.cur::after { opacity: 1; transform: none; }
+.nc5-opt:active { background: color-mix(in srgb, var(--accent) 14%, transparent); transform: scale(0.97); }
+.nc5-opt:disabled { cursor: default; opacity: 0.6; }
+.nc5-opt:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: -2px; }
+.nc5-mk { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--line2); box-sizing: border-box; }
+.nc5-opt.cur .nc5-mk { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 8px var(--accent); }
+.nc5-opt em { margin-left: auto; font: 10.5px var(--mono); color: var(--dim); font-style: normal; }
+.nc5-foot { font: 11px var(--mono); color: var(--dim); padding: 8px 12px 0; margin: 0; border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent); }
+/* The lock-on (the question card's, app.css §"ask lock-on"): brackets fly in, the scan sweeps, a veil lifts. */
+.nc5-br { position: absolute; z-index: 5; width: 14px; height: 14px; box-sizing: border-box; border: 2px solid var(--accent); pointer-events: none; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 60%, transparent)); }
+.nc5-br.tl { left: 0; top: 0; border-right: 0; border-bottom: 0; border-top-left-radius: 7px; }
+.nc5-br.tr { right: 0; top: 0; border-left: 0; border-bottom: 0; border-top-right-radius: 7px; }
+.nc5-br.bl { left: 0; bottom: 0; border-right: 0; border-top: 0; border-bottom-left-radius: 7px; }
+.nc5-br.br { right: 0; bottom: 0; border-left: 0; border-top: 0; border-bottom-right-radius: 7px; }
+.nc5-scan, .nc5-veil { display: none; }
+/* At rest (an animation done, or none run) the scan is gone and the veil lifted; the lock-on animates from the start. */
+/* The composer's chips: what the chat starts with; each is a door into its card row. */
+.nc5-chips { order: -1; flex: 1 0 100%; min-width: 0; display: flex; gap: 6px; margin: -2px -2px 2px; padding: 0; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); }
+.nc5-chips::-webkit-scrollbar { display: none; }
+:where(.nc5-chip) { all: unset; }
+.nc5-chip { box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 9px 0 10px; border-radius: 15px; flex: none; font: 500 12px var(--mono); color: var(--ink2); transition: border-color 140ms, color 140ms, transform 140ms var(--p2-ease); }
+.nc5-chip svg { width: 12px; height: 12px; fill: none; stroke: var(--dim); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 240ms var(--spring); }
+.nc5-chip.open { border-color: color-mix(in srgb, var(--accent) 60%, transparent); color: var(--accent-ink); }
+.nc5-chip.open svg { transform: rotate(180deg); stroke: var(--accent); }
+.nc5-chip:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 2px; }
+/* The pick on its way to its chip. */
+.nc5-flyer { position: fixed; z-index: 200; left: 0; top: 0; pointer-events: none; white-space: nowrap; font: 500 12.5px var(--mono); color: var(--on-accent); padding: 3px 9px; border-radius: 11px;
+  background: linear-gradient(180deg, #ffc678, var(--accent)); box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 60%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .nc5-br { animation: nc5-breathe 2.4s ease-in-out 900ms infinite; }
+  .nc5-br.tl { animation: nc5-tl 450ms cubic-bezier(0.2, 0.9, 0.25, 1.25) both, nc5-breathe 2.4s ease-in-out 900ms infinite; }
+  .nc5-br.tr { animation: nc5-tr 450ms cubic-bezier(0.2, 0.9, 0.25, 1.25) both, nc5-breathe 2.4s ease-in-out 900ms infinite; }
+  .nc5-br.bl { animation: nc5-bl 450ms cubic-bezier(0.2, 0.9, 0.25, 1.25) both, nc5-breathe 2.4s ease-in-out 900ms infinite; }
+  .nc5-br.br { animation: nc5-brr 450ms cubic-bezier(0.2, 0.9, 0.25, 1.25) both, nc5-breathe 2.4s ease-in-out 900ms infinite; }
+  .nc5-scan { display: block; position: absolute; left: 0; right: 0; top: 0; bottom: 0; z-index: 6; pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--accent-ink) 20%, var(--accent-ink) 80%, transparent) 0 0 / 100% 2px no-repeat,
+      linear-gradient(to bottom, color-mix(in srgb, var(--accent) 35%, transparent), transparent) 0 2px / 100% 8px no-repeat;
+    opacity: 0; animation: nc5-scan 720ms 180ms cubic-bezier(0.3, 0.6, 0.3, 1) backwards; }
+  .nc5-veil { display: block; position: absolute; inset: 0; z-index: 4; pointer-events: none; border-radius: inherit; background: var(--sheet);
+    clip-path: inset(100% 0 0 0); animation: nc5-veil 720ms 180ms cubic-bezier(0.3, 0.6, 0.3, 1) backwards; }
+  .nc5-opts > .nc5-opt { animation: nc5-optin 320ms var(--spring) both; animation-delay: calc(var(--i, 0) * 35ms); }
+}
+@keyframes nc5-tl { from { transform: translate(-18px, -18px); opacity: 0; } }
+@keyframes nc5-tr { from { transform: translate(18px, -18px); opacity: 0; } }
+@keyframes nc5-bl { from { transform: translate(-18px, 18px); opacity: 0; } }
+@keyframes nc5-brr { from { transform: translate(18px, 18px); opacity: 0; } }
+@keyframes nc5-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+/* The scan is a card-tall box whose top edge is the lit line; it moves by its own height (transform only). */
+@keyframes nc5-scan { 0% { transform: translateY(0); opacity: 1; } 90% { opacity: 1; } 100% { transform: translateY(100%); opacity: 0; } }
+@keyframes nc5-veil { from { clip-path: inset(0 0 0 0); } to { clip-path: inset(100% 0 0 0); } }
+@keyframes nc5-optin { from { opacity: 0; transform: translateY(-6px); } }
+
+/* ---------------------------------------------------------------- Search 2 ---------------------------------------------------------------- */
+.s5-tiles { margin: 10px 2px 4px; }
+.s5-tile { overflow: hidden; transition: border-color 220ms, box-shadow 220ms, transform 140ms var(--p2-ease), background-color 140ms; }
+.s5-tile.on { border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 0 16px color-mix(in srgb, var(--accent) 22%, transparent), 0 8px 22px rgba(0, 0, 0, 0.32); }
+.s5-tile.on::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: 0; height: 2px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+.s5-tile.hint { border-color: var(--accent); }
+.s5-n { font-variant-numeric: tabular-nums; }
+.s5-n.dim { color: var(--dim); }
+/* Each tile's own lane: a lit line with a soft tail scans down it while its scope is searched. */
+.s5-lane { position: absolute; left: 0; right: 0; top: 0; height: 2px; opacity: 0; pointer-events: none; z-index: 2;
+  background: linear-gradient(90deg, transparent, var(--accent-ink) 20%, var(--accent-ink) 80%, transparent); box-shadow: 0 0 10px var(--accent); }
+.s5-lane::before { content: ""; position: absolute; left: 0; right: 0; bottom: 2px; height: 34px; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--accent) 16%, transparent)); }
+.s5-tile.scan .p2-tn { color: var(--accent-ink); text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent); }
+.s5-sum { margin-top: 12px; }
+.s5-hits { position: relative; }
+.s5-nomatch { border-radius: 18px; padding: 14px 16px; margin-top: 4px; }
+.s5-nomatch b { display: block; font-size: 15px; font-weight: 500; color: var(--ink); }
+.s5-nomatch small { display: block; font-size: 12.5px; color: var(--dim); margin-top: 3px; }
+.s5-empty { padding: 0 2px; }
+.s5-hint { font-size: 12.5px; color: var(--dim); margin: 12px 6px 0; }
+.s5-rq svg { width: 13px; height: 13px; color: var(--dim); }
+@media (prefers-reduced-motion: no-preference) {
+  .s5-tile.scan .s5-lane { animation: s5-lane 620ms linear infinite; }
+  .s5-n.settle { animation: s5-settle 420ms var(--spring); }
+  .s5-tile.hint { animation: s5-hint 900ms var(--p2-ease) 2; }
+  .s5-nomatch, .s5-empty { animation: s5-rise 320ms var(--p2-ease) both; }
+  .s5-tile.on::after { animation: s5-rise 300ms var(--p2-ease) both; }
+}
+@keyframes s5-lane { 0% { transform: translateY(0); opacity: 1; } 90% { opacity: 1; } 100% { transform: translateY(70px); opacity: 0; } }
+@keyframes s5-settle { 0% { transform: scale(1.35); } 100% { transform: none; } }
+@keyframes s5-hint { 0%, 100% { transform: none; } 30% { transform: scale(1.05); } }
+@keyframes s5-rise { from { opacity: 0; transform: translateY(8px); } }
+
+/* ---------------------------------------------------------------- Notifications 2 ---------------------------------------------------------------- */
+.b5-scrim { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.45); }
+.b5-drop { position: fixed; z-index: 51; left: 8px; right: 8px; top: max(60px, calc(env(safe-area-inset-top, 0px) + 54px)); max-width: 760px; margin: 0 auto;
+  transform-origin: 82% 0; filter: drop-shadow(0 24px 40px rgba(0, 0, 0, 0.55)); transition: transform 280ms var(--spring); }
+.b5-drop.pulling { transition: none; }
+/* The ground is as tall as the screen allows; its clip's bottom follows the content, so the drop grows and shrinks
+   with its rows without animating height. */
+.b5-ground { position: absolute; left: 0; right: 0; top: 0; height: calc(100dvh - max(60px, calc(env(safe-area-inset-top, 0px) + 54px)) - max(8px, env(safe-area-inset-bottom, 0px)));
+  border-radius: 28px; border: 1px solid color-mix(in srgb, var(--accent) 12%, rgba(255, 255, 255, 0.1)); box-sizing: border-box;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.01) 30%), var(--sheet);
+  clip-path: inset(0 0 max(0px, calc(100% - var(--h, 0px))) 0 round 28px); transition: clip-path 420ms var(--spring); }
+.b5-drop.full .b5-ground { border-color: color-mix(in srgb, var(--accent) 22%, rgba(255, 255, 255, 0.1)); }
+.b5-in { position: relative; display: flex; flex-direction: column; max-height: calc(100dvh - max(60px, calc(env(safe-area-inset-top, 0px) + 54px)) - max(8px, env(safe-area-inset-bottom, 0px))); padding: 12px 12px 4px; box-sizing: border-box; }
+.b5-head { flex: none; gap: 8px; padding: 0 4px 2px; }
+.b5-head b { flex: 1; font-size: 20px; font-weight: 600; color: var(--ink); }
+.b5-head .p2-bt { margin-left: 0; }
+.b5-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; margin: 0 -4px; padding: 0 4px 6px; }
+.b5-list::-webkit-scrollbar { display: none; }
+.b5-drop.full .b5-list { -webkit-mask-image: linear-gradient(#000 calc(100% - 46px), transparent); mask-image: linear-gradient(#000 calc(100% - 46px), transparent); }
+.b5-eb { margin-top: 10px; }
+.b5-rows { overflow: hidden; background: var(--raised); }
+.b5-row { position: relative; overflow: hidden; }
+.b5-row + .b5-row { border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent); }
+.b5-under { position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding-right: 18px; font: 500 13px var(--sans); color: var(--on-accent); background: linear-gradient(90deg, transparent, var(--accent)); }
+.b5-under svg { width: 16px; height: 16px; }
+.b5-hrow { position: relative; display: flex; align-items: center; background: var(--raised); transform: translateX(var(--sx, 0px)); transition: transform 260ms var(--p2-ease); touch-action: pan-y; }
+.b5-hrow.held { transition: none; }
+.b5-row.gone .b5-hrow { transform: translateX(-105%); }
+.b5-row.gone { opacity: 0; transition: opacity 200ms 120ms; }
+.b5-hrow .p2-r { flex: 1; min-width: 0; }
+.b5-hrow .p2-r::before { content: ""; position: absolute; left: 20.25px; top: 0; bottom: 0; width: 1.5px; background: color-mix(in srgb, var(--home) 30%, var(--line2)); }
+.b5-row:first-child .p2-r::before { top: 50%; } .b5-row:last-child .p2-r::before { bottom: 50%; } .b5-row:only-child .p2-r::before { display: none; }
+.b5-hrow::after { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); box-shadow: 0 0 8px var(--accent); opacity: 0; transform: scaleY(0.3); transition: opacity 260ms, transform 260ms var(--p2-ease); }
+.b5-hrow.unseen::after { opacity: 1; transform: none; }
+/* Mark all seen: the unseen edges go one after another, down the list. */
+.b5-drop.ripple .b5-hrow::after { transition-delay: calc(var(--i, 0) * 70ms); }
+.b5-hrow.seen .p2-rb b { color: var(--ink2); font-weight: 400; }
+.b5-hrow .h-hseen { all: unset; box-sizing: border-box; cursor: pointer; flex: none; display: grid; place-items: center; width: 36px; height: 36px; margin-right: 8px; border: 1px solid var(--line); border-radius: 50%; color: var(--dim); transition: transform 200ms var(--spring), color 140ms, border-color 140ms; }
+.b5-hrow .h-hseen svg { width: 13px; height: 13px; }
+.b5-hrow .h-hseen:hover { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+.b5-hrow .h-hseen:active { transform: scale(0.86); }
+.b5-caught { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 0 10px; }
+.b5-caught b { font-size: 16px; font-weight: 600; margin-top: 4px; color: var(--ink); }
+.b5-caught small { font: 11.5px var(--mono); color: var(--dim); }
+.p2-nd.b5-big { width: 30px; height: 30px; }
+.p2-nd.b5-big svg { width: 14px; height: 14px; }
+.b5-older { margin: 8px 6px 0; }
+.b5-pushw { margin-top: 10px; }
+.b5-grab { flex: none; margin: 8px auto 2px; padding: 6px 30px; background-clip: content-box; box-sizing: content-box; touch-action: none; cursor: grab; }
+/* Push to this iPhone, the drop's last card (PushRow variant="card"). */
+.b5-push { border-radius: 18px; padding: 4px 6px 4px 4px; }
+.b5-push-h { display: flex; align-items: center; gap: 10px; }
+.b5-push-t { all: unset; box-sizing: border-box; cursor: pointer; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 10px; border-radius: 14px; }
+.b5-push-t b { font-size: 15px; font-weight: 500; color: var(--ink); }
+.b5-push-t small { font-size: 12px; color: var(--dim); line-height: 1.35; }
+.b5-push-t:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: -2px; }
+.b5-push .p2-sw { all: unset; position: relative; flex: none; display: inline-block; width: 46px; height: 28px; border-radius: 14px; background: var(--well); border: 1px solid var(--line2); box-sizing: border-box; cursor: pointer; margin-right: 6px; transition: background-color 160ms, transform 200ms var(--spring); }
+.b5-push .p2-sw i { position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: #dfe4ea; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4); transition: transform 180ms var(--spring); }
+.b5-push .p2-sw.on { background: var(--accent); border-color: var(--accent); }
+.b5-push .p2-sw.on i { transform: translateX(18px); }
+.b5-push .p2-sw:active { transform: scale(0.9); }
+.b5-push .p2-sw:disabled { opacity: 0.6; cursor: default; }
+.b5-push-x { display: flex; flex-direction: column; gap: 8px; padding: 2px 10px 10px; }
+.b5-push-a { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.b5-test { height: 34px; padding: 0 14px; border-radius: 17px; font-size: 13.5px; }
+.b5-push-s { font-size: 12px; color: var(--dim); line-height: 1.4; }
+@media (prefers-reduced-motion: no-preference) {
+  .b5-row.dealt .b5-hrow { animation: b5-deal 420ms var(--spring) backwards; animation-delay: calc(80ms + var(--i, 0) * 75ms); transform-origin: 50% 0; }
+  .b5-scrim { animation: b5-fade 220ms both; }
+}
+@keyframes b5-deal { 0% { transform: perspective(500px) rotateX(-70deg) translateY(-10px); opacity: 0; } 60% { opacity: 1; } 100% { transform: none; } }
+@keyframes b5-fade { from { opacity: 0; } }
