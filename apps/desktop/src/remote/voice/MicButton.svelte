@@ -21,6 +21,7 @@
     draft,
     box = null,
     still = false,
+    keep = false,
     send,
     onkeep,
     reply,
@@ -34,6 +35,8 @@
     draft: string;
     box?: HTMLTextAreaElement | null;
     still?: boolean;
+    /** Item 1061: Jarvis keeps the mic in the composer while he types (the mock's glass composer), not only on an empty box. */
+    keep?: boolean;
     /** The composer's own send (fallback D). */
     send: () => void;
     /** His words the host could not send, for the composer. */
@@ -57,7 +60,7 @@
   // A new chat (no id yet) dictates: the socket speaks into an existing
   // chat, and would otherwise land in whatever the Mac has open.
   const full = $derived(!!voice && chat !== null && canCapture());
-  const shown = $derived(!!token && (!draft.trim() || armed));
+  const shown = $derived(!!token && (keep || !draft.trim() || armed));
 
   $effect(() => {
     auto.changed(draft);

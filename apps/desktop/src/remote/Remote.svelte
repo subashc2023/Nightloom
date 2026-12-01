@@ -2637,7 +2637,8 @@
   // Item 1048 (finish): the New chat sheet's model, effort and mode chips read the rail once, quietly.
   let railTried = false;
   $effect(() => {
-    if (!fil || chatId !== null || rail || railTried || !client || !hasFeature(remote, "rail")) return;
+    // Item 1061: a chat's composer shows the effort chip too (mock phone 9/10), so the rail is read in a chat as well.
+    if (!fil || rail || railTried || !client || !hasFeature(remote, "rail")) return;
     railTried = true;
     const c = client;
     c.rail().then(
@@ -4458,6 +4459,8 @@
           {#if fil}
             <!-- Item 572: the model, as the desktop's composer shows it; opens Model and settings. -->
             <button class="model-btn" onclick={openRail} aria-label="Model and settings — {pillFull}" title={pillFull}><span class="dot" class:ok={link === "online"} class:bad={link !== "online"}></span>{pillModel}<span class="caret" aria-hidden="true">▾</span></button>
+            <!-- Item 1061: effort beside the model, as the mock's composer has it (it opens Model and settings, where effort is set). -->
+            {#if rail?.effort}<button class="model-btn effort-btn" onclick={openRail} aria-label="Effort {rail.effort} — Model and settings">{rail.effort}</button>{/if}
           {/if}
           <textarea
             data-kept
@@ -4489,6 +4492,7 @@
             {draft}
             {box}
             {still}
+            keep={fil}
             send={() => void sendNow()}
             onkeep={(t) => setDraft(draft.trim() ? `${draft}\n${t}` : t)}
             reply={lastReply}
@@ -7518,6 +7522,15 @@
   .model-btn .caret {
     font-size: 10px;
     color: var(--dim);
+  }
+  /* Item 1061: the effort chip sits beside the model and takes the push to the right in its place. */
+  .model-btn:has(+ .effort-btn) {
+    margin-right: 0;
+  }
+  .model-btn.effort-btn {
+    flex: none;
+    max-width: none;
+    margin-right: auto;
   }
   :global(:where(:root:not([data-layout="classic"]))) .send {
     width: auto;
