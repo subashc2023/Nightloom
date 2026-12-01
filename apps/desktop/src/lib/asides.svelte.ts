@@ -19,11 +19,12 @@ import { asideDraftKey, cleanAsideName, isPrivateChat, markChatMode, saveAsides,
 import { drafts } from "./drafts.svelte";
 import { setNoteSkip } from "./asideNotes.svelte";
 import { setDismissSkip } from "./askDismiss.svelte";
+import { chatOfDismissKey } from "./askDismiss";
 
 // Item 775: a private chat's pending aside notes are kept for the window only.
 setNoteSkip((chat) => isPrivateChat(chat, app.sessions));
-// Item 1032: and its dismissed question cards.
-setDismissSkip((chat) => isPrivateChat(chat, app.sessions));
+// Item 1032: and its dismissed question cards (item 1054: its asides' too).
+setDismissSkip((key) => isPrivateChat(chatOfDismissKey(key), app.sessions));
 
 // Backlog 283: a thread's composer keeps its chips and held messages in
 // the drafts store; a draft card holding only those is still his.

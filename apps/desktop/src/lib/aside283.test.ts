@@ -293,6 +293,7 @@ describe("what an aside draws and hides (283)", () => {
   };
   const src = (f: string) => files[f]!;
 
+  // test-change: item 1056 — ASIDE_HIDDEN is empty unless he approved a key (aside1056parity.dom.test.ts).
   it("every chat-only control is hidden in an aside and shown in the chat", () => {
     for (const c of Object.keys(ASIDE_HIDDEN) as ChatOnlyControl[]) {
       expect(composerShows(c, true)).toBe(false);
@@ -323,12 +324,15 @@ describe("what an aside draws and hides (283)", () => {
 
   it("the composer gates the chat-only pieces through the list", () => {
     const s = src("./Composer.svelte");
-    expect(s).toMatch(/composerShows\("schedule", !!aside\)/);
     expect(s).toMatch(/composerShows\("handoff", !!aside\)/);
     expect(s).toMatch(/composerShows\("ghost", !!aside\)/);
-    // The aside's Send branch has neither the schedule ▾ nor the council.
-    const branch = s.slice(s.indexOf("<!-- The aside's Send (backlog 283)"), s.indexOf("{:else}", s.indexOf("<!-- The aside's Send (backlog 283)")));
-    expect(branch).not.toMatch(/ScheduleMenu|CouncilPopover|submitAside/);
+    // ~~The aside's Send branch has neither the schedule ▾ nor the council.~~ test-change: item 1056 — it has the
+    // schedule ▾ and Ask aside; the council is drawn disabled (blocker 2392).
+    const at = s.indexOf("Item 1056 (his \"for what possible");
+    const branch = s.slice(at, s.indexOf("{:else}", at));
+    expect(branch).toMatch(/ScheduleMenu/);
+    expect(branch).toMatch(/submitAside/);
+    expect(branch).toMatch(/data-aside-council/);
   });
 
   it("Fold into thread is still offered on an asked aside, in the card and the tab", () => {

@@ -62,6 +62,7 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "fork helpers from here, checkpoint line": mainOnly("an aside has no session of its own"),
   "ask aside on a selection, aside cards": mainOnly("an aside of an aside has no context to fork from"),
   "comment on a selection (item 754): chips over the chat's box": mainOnly("comments collect in the chat's message box; an aside's thread has Reply for its own box"),
+  "turn-end question card with its X (items 753, 1032, 1054)": shared,
   "approval prompts, answer hand-back": mainOnly("an aside runs without prompts"),
   "budget stop card": mainOnly("the 85% hold is on the chat's turn"),
   "rewound-writes card": mainOnly("an aside writes nothing"),
@@ -77,6 +78,8 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "stopped-here mark, error under an exchange": asideOnly,
   "quoted passage at the head, Fold into thread at the end": asideOnly,
   "header strip (item 673), tint and edge": asideOnly,
+  // Item 1056: the chat's Fork helpers from here, drawn disabled on an aside's messages until blocker 2392 is answered.
+  "fork helpers, shown disabled pending blocker 2392": asideOnly,
 };
 
 /** The pieces `Transcript.svelte` mounts: each classified. */
@@ -98,8 +101,8 @@ export const TRANSCRIPT_PIECES: Record<string, Where> = {
   AsideLayer: TRANSCRIPT_FEATURES["ask aside on a selection, aside cards"]!,
   ApprovalPrompt: TRANSCRIPT_FEATURES["approval prompts, answer hand-back"]!,
   AskHandBack: TRANSCRIPT_FEATURES["approval prompts, answer hand-back"]!,
-  // Item 753: the turn-end question's card sits with the waiting calls' cards, in the chat only.
-  TurnAskHost: TRANSCRIPT_FEATURES["approval prompts, answer hand-back"]!,
+  // Item 753: the turn-end question's card sits with the waiting calls' cards; item 1054: an aside's too.
+  TurnAskHost: TRANSCRIPT_FEATURES["turn-end question card with its X (items 753, 1032, 1054)"]!,
   BudgetStopCard: TRANSCRIPT_FEATURES["budget stop card"]!,
   SessionCutNotice: TRANSCRIPT_FEATURES["session-cut notice (item 703), resumed"]!,
   // Item 763 (H3): the date and hand-off dividers and the scan card are drawn from the events, so an
@@ -125,7 +128,8 @@ export const KIND_GUARDS = {
   inPane: 8,
   // 8 since item 799: the chapters' scope (an aside keys its renames by its fold name).
   // 9 since item 771: "left it?"'s Open at the newest reply, the chat's only.
-  inAside: 9,
+  // 10 since item 1056: the aside's disabled Fork helpers (blocker 2392).
+  inAside: 10,
   "src.chatActions": 10,
 } as const;
 

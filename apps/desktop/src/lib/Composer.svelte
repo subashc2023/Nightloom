@@ -4103,7 +4103,7 @@
   {/if}
   <!-- Item 548: under Filament IV the scheduled message is drawn in the
        transcript as his message (ScheduledBubble); Classic keeps the row. -->
-  {#if composerShows("schedule", !!aside) && !onWaitingPage && classic()}
+  {#if !onWaitingPage && classic()}
     <ScheduledChip {key} onedit={scheduleEdited} />
   {/if}
   {#if boxQueue.length > 0}
@@ -4843,15 +4843,42 @@
           >
         {/if}
       {:else if aside}
-        <!-- The aside's Send (backlog 283): no schedule ▾, no council. -->
-        <button
-          class="ns-btn accent send act fil-btn fil-send"
-          use:tip={asideSendTip}
-          onclick={() => void submit()}
-          disabled={!app.connection || asideBlock !== null || boxEmpty}
-        >
-          <span class="fil-scan" aria-hidden="true"></span><FilamentMark kind="send" />Send
-        </button>
+        <!-- ~~The aside's Send (backlog 283): no schedule ▾, no council.~~ Item 1056 (his "for what possible fucking
+             reason should it be that you are not able to schedule a message in an aside"): the chat's controls, on
+             the aside — Ask aside (a new aside off the same chat), Council (blocker 2392: shown, not yet built for
+             an aside), and Send with its schedule ▾, which sends into this aside at its time. -->
+        {#if app.connection?.engine === "claude-code"}
+          <button
+            class="ns-btn ghost small act fil-btn fil-ghost"
+            data-aside-ask-aside
+            use:tip={"Ask aside: a new aside off the same chat, beside this one — answered from the chat's context, recorded nowhere"}
+            disabled={boxEmpty || asideBlock !== null}
+            onclick={() => void submitAside()}
+          >
+            <FilamentMark kind="aside" /><span class="fold-word">Ask aside</span><span class="short-word">Aside</span>
+          </button>
+          <span class="council-wrap act">
+            <button
+              class="ns-btn ghost small fil-btn fil-ghost"
+              data-aside-council
+              disabled
+              use:tip={"Council in an aside: not built yet\nWaiting on your answer, blocker 2392"}
+              aria-label="Council"
+            >
+              <FilamentMark kind="council" /><span class="council-ico" aria-hidden="true"><Icon name="agent" size={13} /></span><span class="council-word">Council</span>
+            </button>
+          </span>
+        {/if}
+        <span class="send-split act">
+          <button
+            class="ns-btn accent send act fil-btn fil-send"
+            use:tip={asideSendTip}
+            onclick={() => void submit()}
+            disabled={!app.connection || asideBlock !== null || boxEmpty}
+          >
+            <span class="fil-scan" aria-hidden="true"></span><FilamentMark kind="send" />Send
+          </button><ScheduleMenu {key} {text} {attachments} blocked={scheduleBlocked} onscheduled={scheduled} bind:this={scheduleMenu} />
+        </span>
       {:else}
         {#if app.connection?.engine === "claude-code" && app.events.length > 0}
           <!-- Ask aside (nightshift backlog 081): the typed question goes

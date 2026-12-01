@@ -479,6 +479,23 @@
                   >
                     <Icon name="trash" size={14} />
                   </button>
+                  {:else if T.src.actions.removeExchange}
+                  <!-- Item 1056: an aside's trash — the exchange leaves what its later questions carry (Undo on the notice). -->
+                  <button
+                    class="tool-btn danger"
+                    data-aside-remove
+                    use:tip={"Remove this exchange from the aside\nLater questions no longer carry it (Undo on the notice)"}
+                    aria-label="Remove this exchange from the aside"
+                    onclick={() => T.src.actions.removeExchange?.(item.index)}
+                  >
+                    <Icon name="trash" size={14} />
+                  </button>
+                  {/if}
+                  {#if T.inAside && app.connection?.engine === "claude-code"}
+                    <!-- Item 1056: the chat's Fork helpers from here, shown in an aside; not built there yet (blocker 2392). -->
+                    <button class="tool-btn" data-aside-fork disabled use:tip={"Fork helpers from here, in an aside: not built yet\nWaiting on your answer, blocker 2392"} aria-label="Fork helpers from here">
+                      <Icon name="branch" size={14} />
+                    </button>
                   {/if}
                   {#if T.src.chatActions && app.connection?.engine === "claude-code" && checkpointOwner(T.userIndexes, app.checkpoint) !== item.index}
                     <!-- "Fork from here" (nightshift backlog 104, pass 3):
@@ -725,7 +742,8 @@
       <ApprovalPrompt {req} />
     {/each}
     <!-- Item 753: the question the last turn ended on, as a card, until he answers. -->
-    {#if T.isChat}<TurnAskHost />{/if}
+    <!-- Item 1054: an aside's too — the same card, X and "dismissed · show", keyed to the aside. -->
+    {#if T.isChat}<TurnAskHost />{:else if T.src.turnAsk}<TurnAskHost of={T.src.turnAsk} />{/if}
     <!-- A call held at the 85% stop line for his answer (nightshift
          backlog 189): ~~only in the chat the turn runs in~~ — since 192 in
          the chat on screen whichever it is, naming the running chat when

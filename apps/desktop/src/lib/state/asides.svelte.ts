@@ -21,6 +21,9 @@ import { cleanChanges, type AsideChange } from "../asideNotes";
 import { addAsideNote } from "../asideNotes.svelte";
 import { pickDocuments } from "../pick";
 import { scheduleAsideSave } from "../asides.svelte";
+// Item 1054: a question of the thread dismissed with its card's X is told to the model with the next follow-up.
+import { takeDismissNote } from "../askDismiss.svelte";
+import { asideAskKey } from "../askDismiss";
 
 /** One exchange of the open chat's aside (backlog 081; streamed since
  *  backlog 128; a thread of them since backlog 130) — see `app.aside`. */
@@ -568,7 +571,10 @@ export async function followUpAside(question: string, thread: Aside | null = nul
   const prior = a.turns
     .filter((t) => t.partial.trim())
     .map((t) => ({ question: t.question || ATTACHMENTS_ONLY, answer: t.partial }));
-  const sent = asideFollowUp(a.quote, prior, q || ATTACHMENTS_ONLY);
+  // Item 1054: the thread's question he dismissed (its card's X) — the follow-up ends with the chat's note
+  // (blocker 2379's block), after his words, so the model does not ask it again; the question shown stays his.
+  const dismissed = takeDismissNote(asideAskKey(app.activeSessionId, a));
+  const sent = asideFollowUp(a.quote, prior, q || ATTACHMENTS_ONLY) + (dismissed ? `\n\n${dismissed.text}` : "");
   const earlier = a.turns.flatMap((t) => t.attachments ?? []).filter((c) => c.data);
   const turn: AsideTurn = { seq: ++asideSeq, question: q, partial: "", answer: null, error: null, cancelled: false, cacheRead: 0, startedAt: Date.now() };
   if (chips.length > 0) turn.attachments = chips.map((c) => ({ ...c }));

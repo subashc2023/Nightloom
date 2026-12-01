@@ -271,7 +271,8 @@ describe("532 — a chat made by Send later looks like a chat", () => {
   });
 
   it("the composer under the waiting page does not repeat the scheduled row", () => {
-    expect(composerSrc).toContain('composerShows("schedule", !!aside) && !onWaitingPage');
+    // test-change: item 1056 — the row shows in an aside's box too (it schedules into the aside).
+    expect(composerSrc).toContain("{#if !onWaitingPage && classic()}");
   });
 
   it("the files chip says one name or a count", () => {

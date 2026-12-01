@@ -23,6 +23,18 @@ export const ASK_DISMISS_OPEN = "<nightloom-ask-dismissed>";
 export const ASK_DISMISS_CLOSE = "</nightloom-ask-dismissed>";
 export const ASK_DISMISS_KEY = "nightloom.askDismissed";
 
+/** Item 1054: the key an aside's dismissal is kept under, beside the chats' ids — its chat first, so a private
+ *  chat's aside is kept for the window only, as the chat's own is (`chatOfDismissKey`). */
+export const ASIDE_ASK_PREFIX = "aside:";
+export function asideAskKey(owner: string | null, a: { uid?: string; id: number }): string {
+  return `${ASIDE_ASK_PREFIX}${owner ?? ""}|${a.uid ?? `w${a.id}`}`;
+}
+
+/** The chat a dismissal key belongs to: the key itself for a chat, the aside's chat for an aside's. */
+export function chatOfDismissKey(key: string): string {
+  return key.startsWith(ASIDE_ASK_PREFIX) ? key.slice(ASIDE_ASK_PREFIX.length).split("|")[0]! : key;
+}
+
 /** Whether `rec` hides the question `ask`. */
 export function hides(rec: DismissedAsk | null | undefined, ask: { question: string } | null | undefined): boolean {
   return !!rec && !!ask && rec.question === ask.question;

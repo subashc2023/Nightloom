@@ -25,9 +25,11 @@ describe("966: one table of app commands", () => {
   });
 
   it("an aside lists all but the chat's own (ASIDE_HIDDEN's words)", () => {
-    expect(names(commandsOn("aside")).slice(0, 7)).toEqual(["model", "effort", "rename", "rewind", "context", "new", "search"]);
-    expect(APP_COMMANDS.find((c) => c.name === "handoff")!.notInAside).toBe(ASIDE_HIDDEN.handoff);
-    expect(APP_COMMANDS.find((c) => c.name === "aside")!.notInAside).toBe(ASIDE_HIDDEN.askAside);
+    // test-change: item 1056 — /handoff and /aside run in an aside too (ASIDE_HIDDEN is empty).
+    expect(names(commandsOn("aside")).slice(0, 9)).toEqual(["handoff", "aside", "model", "effort", "rename", "rewind", "context", "new", "search"]);
+    expect(Object.keys(ASIDE_HIDDEN)).toEqual([]);
+    expect(APP_COMMANDS.find((c) => c.name === "handoff")!.notInAside).toBeNull();
+    expect(APP_COMMANDS.find((c) => c.name === "aside")!.notInAside).toBeNull();
   });
 
   it("the phone lists the ones its page can run (no hand-off there)", () => {
@@ -51,10 +53,11 @@ describe("966: the menu's matches", () => {
   });
   it("by surface", () => {
     expect(names(commandMatches("/h", "chat"))).toEqual(["handoff"]);
-    expect(commandMatches("/h", "aside")).toEqual([]);
+    // test-change: item 1056 — /handoff and /aside run in an aside too.
+    expect(names(commandMatches("/h", "aside"))).toEqual(["handoff"]);
     expect(commandMatches("/h", "phone")).toEqual([]);
     expect(names(commandMatches("/a", "chat"))).toEqual(["aside"]);
-    expect(commandMatches("/a", "aside")).toEqual([]);
+    expect(names(commandMatches("/a", "aside"))).toEqual(["aside"]);
   });
 });
 
@@ -88,8 +91,8 @@ describe("966: what Send runs", () => {
     expect(run("/simplify")).toBeNull(); // a Claude Code skill goes to the CLI
   });
   it("by surface", () => {
-    expect(run("/handoff", "aside")).toBeNull();
-    expect(run("/aside q", "aside")).toBeNull();
+    expect(run("/handoff", "aside")).toEqual({ name: "handoff", arg: "" });
+    expect(run("/aside q", "aside")).toEqual({ name: "aside", arg: "q" });
     expect(run("/handoff", "phone")).toBeNull();
     expect(run("/model opus", "aside")).toEqual({ name: "model", arg: "opus" });
     expect(run("/rewind", "phone")).toEqual({ name: "rewind", arg: "" });
