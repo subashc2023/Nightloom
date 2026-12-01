@@ -1,6 +1,9 @@
 <script lang="ts">
   // ~~CacheDot before a chat's name (item 1022)~~ — item 1034 (option C): the fuel line carries the cache.
-  import FuelLine from "./sidebar/FuelLine.svelte";
+  // ~~FuelLine at the row's right (1034)~~ — item 1051: the context is cells on the second line (CtxCells).
+  import CtxCells from "./sidebar/CtxCells.svelte";
+  // Item 1051: the hand-off elbows over each list, and the light on a parent.
+  import { handoffLinks, handoffParent, hoLit, linkRows, litParent, unlit } from "./sidebar/handoffLinks.svelte";
   import UnreadDot from "./sidebar/UnreadDot.svelte";
   import { railIn, railOut, unreadTip } from "./sidebar/marks";
   import { home } from "./home.svelte";
@@ -13,13 +16,13 @@
   import { selectAllOnMount } from "./renameField";
   // Item 534 (Filament IV stage 3): the dated sections, the two-line row's
   // clock and context reading, the live row's line.
-  import { ctxText, handoffCueTip, liveClock, rowClock } from "./chatList";
+  import { handoffCueTip, liveClock, rowClock } from "./chatList";
   import { hasBoxDraft, hasThreadDraft, newDraftKey, readDraft } from "./drafts.svelte";
   import { scheduledFor } from "./scheduled.svelte";
   import { dueAt } from "./schedule";
   import { rowName, scheduleWhen } from "./waitingChat";
   import TerminalButton from "./TerminalButton.svelte";
-  import { forkLine } from "./edit";
+  // ~~forkLine ("from <parent>")~~ — item 1051: a hand-off draws an elbow from its parent (handoffLinks).
   import { FORK_GLYPH, forkMark } from "./forkMark";
   import { type SidebarRow } from "./forkTree";
   import { newInThreadTip } from "./thread";
@@ -75,7 +78,7 @@
     {@const ctx = T.rowCtx(s.id)}
     {@const cue = T.rowCue(s, ctx)}
     {@const unread = T.rowUnread(s)}
-    <div class="session-item" class:active={T.rowLit(s.id)} class:live={!!live} class:waiting={!!live && live.waiting > 0} class:fork={r.depth > 0} style:--depth={r.depth > 0 ? r.depth : undefined}>
+    <div class="session-item" data-row-id={s.id} class:ho-lit={hoLit.level === 1 && hoLit.parent === s.id} class:ho-lit2={hoLit.level === 2 && hoLit.parent === s.id} class:active={T.rowLit(s.id)} class:live={!!live} class:waiting={!!live && live.waiting > 0} class:fork={r.depth > 0} style:--depth={r.depth > 0 ? r.depth : undefined}>
       {#if T.renaming === s.id}
         <!-- Opens with the whole title selected (backlog 376): typing
              replaces it, Esc leaves the name as it was. -->
@@ -104,6 +107,8 @@
              it beside. The drag carries `{kind: "chat", session}`. -->
         <button
           class="session-row"
+          onpointerenter={() => litParent(handoffParent(s), 1)}
+          onpointerleave={() => unlit(1)}
           onclick={(e) => {
             // ⌘-click opens the chat in a new tab (nightshift
             // backlog 099, blocker 140); a plain click replaces the
@@ -121,17 +126,16 @@
         >
           <!-- Item 1034 (option C, blocker 2373): one amber dot only while a reply is unread before the name; the
                draft, the fork and the schedule became words on the second line; one fuel line at the right. -->
-          <span class="snippet barred" class:unread
+          <span class="snippet" class:unread
             ><UnreadDot on={unread} hint={unreadTip(s.last_reply)} />{#if s.mode === "incognito"}<span class="mark" use:tip={"Incognito: knows nothing about you, writes nothing, unread by other chats"}>{MODE_GLYPH.incognito}</span> {/if}{#if home.startedByHome.includes(s.id)}<span class="mark by-home" role="img" aria-label={BY_HOME_TIP} data-by-home use:tip={BY_HOME_TIP}>⌂</span> {/if}{#if door.startedBy[s.id]}<span class="mark by-door" role="img" aria-label={byDoorTip(door.startedBy[s.id])} data-by-door use:tip={byDoorTip(door.startedBy[s.id])}>{BY_DOOR_GLYPH}</span> {/if}{rowName(s, waitsFor?.text ?? null, readDraft(s.id).text)}</span
           >
-          <FuelLine session={s.id} {ctx} live={!!live && live.waiting === 0} />
           <!-- A fork says where it came from (backlog 062): the
                parent's name as its own row shows it, or that the
                parent is gone. ~~The short id and "5m ago"~~ — the clock
                and the size since item 534; the id and the exact time are
                the row's hover. -->
           <span class="meta"
-            >{#if live}{#if live.waiting > 0}<span class="wait">waiting on you</span>{:else}<span class="sig">running</span>{/if}{#if live.startedAt !== null}<span class="num">{liveClock(T.liveNow - live.startedAt)}</span>{/if}{#if T.toolsText(s.id)}<span>{T.toolsText(s.id)}</span>{/if}{:else}{#if waitsFor && s.user_turns === 0}<span class="sched-line" data-sched-mark use:tip={`A message is scheduled here\nIt sends at ${scheduleWhen(dueAt(waitsFor))}`}>◷ sends {scheduleWhen(dueAt(waitsFor))}</span>{:else}<span class="num">{rowClock(s.modified, T.dayNow)}</span>{/if}{#if ctx}<span class="num">{ctxText(ctx.used)}</span>{/if}{#if waitsFor && s.user_turns > 0}<span class="sched-line" data-sched-mark use:tip={`A message is scheduled here\nIt sends at ${scheduleWhen(dueAt(waitsFor))}`}>◷ {scheduleWhen(dueAt(waitsFor))}</span>{/if}{/if}{#if hasBoxDraft(s.id)}<span class="draft-w" role="img" aria-label="has a draft" use:tip={"Words wait in its box\nOpen the chat to send them"}>draft</span>{/if}{#if s.kind === "chat"}<span>chat</span>{/if}{#if s.mode === "incognito"}<span>incognito</span>{/if}{#if s.thread && s.thread !== group}<span class="thread" use:tip={`Works from the research thread ${s.thread}`}>◇ {s.thread}</span>{/if}{#if fork}<span class="from" data-fork-mark use:tip={`${fork.tip}\nThe parent is unchanged`}>{FORK_GLYPH} {fork.parent ?? "a deleted chat"}</span>{:else if r.depth === 0 && forkLine(s, app.sessions)}<span class="from" use:tip={"Forked from that chat; the parent is unchanged"}>{forkLine(s, app.sessions)}</span>{/if}</span
+            >{#if live}{#if live.waiting > 0}<span class="wait">waiting on you</span>{:else}<span class="sig">running</span>{/if}{#if live.startedAt !== null}<span class="num">{liveClock(T.liveNow - live.startedAt)}</span>{/if}<CtxCells session={s.id} {ctx} live={live.waiting === 0} />{#if T.toolsText(s.id)}<span>{T.toolsText(s.id)}</span>{/if}{:else}{#if waitsFor && s.user_turns === 0}<span class="sched-line" data-sched-mark use:tip={`A message is scheduled here\nIt sends at ${scheduleWhen(dueAt(waitsFor))}`}>◷ sends {scheduleWhen(dueAt(waitsFor))}</span>{:else}<span class="num">{rowClock(s.modified, T.dayNow)}</span>{/if}<CtxCells session={s.id} {ctx} />{#if waitsFor && s.user_turns > 0}<span class="sched-line" data-sched-mark use:tip={`A message is scheduled here\nIt sends at ${scheduleWhen(dueAt(waitsFor))}`}>◷ {scheduleWhen(dueAt(waitsFor))}</span>{/if}{/if}{#if hasBoxDraft(s.id)}<span class="draft-w" role="img" aria-label="has a draft" use:tip={"Words wait in its box\nOpen the chat to send them"}>draft</span>{/if}{#if s.kind === "chat"}<span>chat</span>{/if}{#if s.mode === "incognito"}<span>incognito</span>{/if}{#if s.thread && s.thread !== group}<span class="thread" use:tip={`Works from the research thread ${s.thread}`}>◇ {s.thread}</span>{/if}{#if fork}<span class="from" data-fork-mark use:tip={`${fork.tip}\nThe parent is unchanged`}>{FORK_GLYPH} {fork.parent ?? "a deleted chat"}</span>{/if}</span
           >
         </button>
         <!-- The origin's forks (backlog 207): a chevron and the count,
@@ -517,7 +521,7 @@
             <!-- Item 1036 (Rail): the chats slide down from the rail on open (180 ms), back up on close (140 ms). A
                  closed thread holding the open chat shows only that chat, and "N more" opens the rest. -->
             {#if g.open}
-              <div class="tg-rows" in:railIn out:railOut>
+              <div class="tg-rows" in:railIn out:railOut use:handoffLinks={linkRows(g.rows, app.sessions)}>
                 {#each g.rows as r (r.meta.id)}{@render chatRow(r, g.slug)}{/each}
                 {#if g.rows.length === 0}
                   <p class="tg-empty">No chats yet — + starts one, or drag a chat here.</p>
@@ -525,7 +529,7 @@
               </div>
             {:else if g.holds}
               {@const held = T.holdRows(g)}
-              <div class="tg-rows" in:railIn out:railOut>
+              <div class="tg-rows" in:railIn out:railOut use:handoffLinks={linkRows(held, app.sessions)}>
                 {#each held as r (r.meta.id)}{@render chatRow(r, g.slug)}{/each}
                 <button class="tg-more" use:tip={`Show all ${g.chats} chats\nThe thread stays open`} onclick={() => T.toggleThread(g.slug)}
                   >holds the open chat · {Math.max(0, g.chats - 1)} more ▾</button
@@ -560,6 +564,7 @@
           ondragover={(e) => T.overThreadsEnd(e) || (T.groups.length > 0 && T.overDrop(e, null))}
           ondragleave={T.leaveDrop}
           ondrop={(e) => T.dropThread(e) || (T.groups.length > 0 && T.onDropChat(e, null))}
+          use:handoffLinks={linkRows([...T.sections.flatMap((sec) => sec.rows), ...(T.settledRows.length > 0 ? T.settledShown : [])], app.sessions)}
         >
           <!-- Item 534: Today · Yesterday · Previous 7 days · Earlier, each a
                ruled heading with its count; a fork stays under its origin. -->
@@ -1528,6 +1533,47 @@
   .session-item.active {
     background: var(--well);
     box-shadow: inset 2px 0 0 var(--accent);
+  }
+  /* Item 1051: the light on a hand-off's parent (his words: "a slight lighting", more on the elbow): a faint accent
+     wash and tick while its child row is hovered, a little more while the elbow is. It comes in after 0.5 s and eases
+     over 0.5 s; it leaves at once. An inset shadow, so it sits over any row fill (selected, live). */
+  .session-item.ho-lit {
+    box-shadow:
+      inset 2px 0 0 color-mix(in srgb, var(--accent) 35%, transparent),
+      inset 0 0 0 999px color-mix(in srgb, var(--accent) 5%, transparent);
+    transition: box-shadow 0.5s ease 0.5s;
+  }
+  .session-item.ho-lit2 {
+    box-shadow:
+      inset 2px 0 0 color-mix(in srgb, var(--accent) 70%, transparent),
+      inset 0 0 0 999px color-mix(in srgb, var(--accent) 10%, transparent);
+    transition: box-shadow 0.5s ease 0.5s;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .session-item.ho-lit,
+    .session-item.ho-lit2 {
+      transition: box-shadow 0s linear 0.5s;
+    }
+  }
+  /* A list with an elbow or a stub makes room left of the names for the lanes and the arrowheads. */
+  :global(.ho-has > .session-item) .session-row {
+    padding-left: 23px;
+  }
+  /* An elbow's origin dot says the row was handed off, so its hollow tick (597) steps aside. */
+  .session-item:global(.ho-origin) > .ho-cue.handed {
+    display: none;
+  }
+  /* A hand-off that lands while the app runs: the new row glows once as the pulse reaches it. */
+  @media (prefers-reduced-motion: no-preference) {
+    .session-item:global(.ho-fresh) {
+      animation: ho-wash 1.4s ease 0.6s 1;
+    }
+  }
+  /* Only the peak: it rises from the row's own fill and falls back to it. */
+  @keyframes ho-wash {
+    25% {
+      background-color: color-mix(in srgb, var(--accent) 16%, var(--well));
+    }
   }
   /* The live row: the lit level's wash (none in calm) and the weft — a
      thin signal thread along its foot, as the mockup draws it. */
