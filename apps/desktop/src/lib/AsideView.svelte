@@ -1,6 +1,7 @@
 <script lang="ts">
   import { chatLabel } from "./chatLabel";
   import { tip } from "./tip";
+  import { asideFitRows } from "./asideFit";
   import { renderReply } from "./markdown";
   import { app, asideAsking, asideOf, asideTabThread } from "./state.svelte";
   import { quoteLabel } from "./asideQuote";
@@ -167,10 +168,13 @@
   // with `aside`): the same box for the first question and every
   // follow-up (238's rule), now with the chat's controls; it types on a
   // chat that is not the open one and says to open it, as before.
+  // Item 1055: the tab's size — a short or narrow pane's box takes fewer control rows (`asideFitRows`).
+  let viewW = $state(0);
+  let viewH = $state(0);
 </script>
 
 <svelte:window onpointerup={() => (held = false)} onpointercancel={() => (held = false)} />
-<div class="aside-view" role="note" aria-label="aside, not part of the chat" style:--head-full={`${headFull}px`}>
+<div class="aside-view" role="note" aria-label="aside, not part of the chat" style:--head-full={`${headFull}px`} bind:clientWidth={viewW} bind:clientHeight={viewH}>
   {#if classic()}
     <!-- Classic keeps round 1's Kicker strip as built (item 673 round 2). -->
     <!-- Item 673 (pick A, Kicker): the aside's own strip under the top bar —
@@ -424,7 +428,7 @@
         <!-- Since backlog 283 the chat's composer, in the aside's frame. -->
         <!-- Item 763 H5 (asides mirror the main chat): Home's Start cards over the aside tab's box. -->
         {#if isHome(app.project)}<div class="aside-start-cards"><StartCards /></div>{/if}
-        <Composer {aside} asideChat={session} takeFocus />
+        <Composer {aside} asideChat={session} takeFocus fitRows={asideFitRows({ width: viewW, height: viewH })} />
       </div>
     </div>
   {/if}

@@ -385,6 +385,10 @@ export function registerAsideSendNow(key: string, fn: (qid: number) => Promise<v
     if (asideSenders.get(key) === fn) asideSenders.delete(key);
   };
 }
+/** Item 1055: whether an aside's box is drawn now (its composer registered); a minimized or folded card's is not. */
+export function asideBoxOpen(key: string): boolean {
+  return asideSenders.has(key);
+}
 export async function asideSendNow(key: string, qid: number): Promise<boolean> {
   const fn = asideSenders.get(key);
   if (!fn) {

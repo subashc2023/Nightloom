@@ -42,7 +42,9 @@ import {
   sendInChat,
 } from "./state.svelte";
 import { ASIDE_DRAFT_PREFIX, asideDraftKey } from "./asides";
-import { enqueueMessage } from "./drafts.svelte";
+import { enqueueMessage, readDraft, shiftQueue } from "./drafts.svelte";
+import { asideBoxOpen } from "./state/queue.svelte";
+import type { Aside } from "./state/asides.svelte";
 import { checkAwayHandoffs } from "./state/resumes.svelte";
 import * as api from "./api";
 import { deliverTo, isLimited, type ChatProject, type Delivery, type Scheduled, type TickDeps } from "./schedule";
@@ -174,10 +176,65 @@ export async function deliverAside(s: Scheduled): Promise<Delivery> {
   const chips = (s.attachments ?? []).map((c) => ({ ...c }));
   if (asideAsking(a)) {
     enqueueMessage(s.key, s.text, chips);
+    // Item 1055 (1054's leftover): the box's own drain sends it when the answer ends — but only a box that is
+    // drawn; a minimized or folded card's is not, so this sends it then instead of leaving it in the queue.
+    drainWithoutBox(a, s.key);
     return { ok: true };
   }
   void (a.draft ? askAside(s.text, a.quote, a, { attachments: chips }) : followUpAside(s.text, a, { attachments: chips }));
   return { ok: true };
+}
+
+/** How often a box-less drain looks, and how long it keeps looking (an answer, then any queued after it). */
+export const BOXLESS_POLL_MS = 500;
+export const BOXLESS_GIVE_UP_MS = 2 * 60 * 60 * 1000;
+const boxless = new Set<string>();
+
+/**
+ * Item 1055: an aside's held messages sent when its answer ends while its box is not drawn (the card minimized or
+ * folded, or its tab closed). Each time the aside is idle in the open chat with no box drawn, the oldest held
+ * message goes as its next question; a drawn box drains its own queue (`asideDrain` in the composer), so this
+ * waits then. Stops when the queue is empty, the aside is gone, or after `BOXLESS_GIVE_UP_MS`. One per key.
+ */
+export function drainWithoutBox(
+  a: Aside,
+  key: string,
+  deps: {
+    every?: (fn: () => void, ms: number) => () => void;
+    now?: () => number;
+  } = {},
+): void {
+  if (boxless.has(key)) return;
+  boxless.add(key);
+  const every =
+    deps.every ??
+    ((fn: () => void, ms: number) => {
+      const t = setInterval(fn, ms);
+      return () => clearInterval(t);
+    });
+  const now = deps.now ?? Date.now;
+  const started = now();
+  let busy = false;
+  const stop = every(() => {
+    if (busy) return;
+    const live = app.asides.find((x) => asideDraftKey(x) === key) ?? null;
+    const stashed = !live && [...asideStash.values()].some((list) => list.some((x) => asideDraftKey(x) === key));
+    if ((!live && !stashed) || readDraft(key).queue.length === 0 || now() - started > BOXLESS_GIVE_UP_MS) {
+      stop();
+      boxless.delete(key);
+      return;
+    }
+    // Its chat not open (an aside answers from the open chat) or not on Claude Code: wait.
+    if (!live || app.connection?.engine !== "claude-code") return;
+    if (asideAsking(live) || asideBoxOpen(key)) return;
+    const q = shiftQueue(key);
+    if (!q) return;
+    log(`aside drain without its box ${key.slice(0, 14)}`);
+    busy = true;
+    void (live.draft ? askAside(q.text, live.quote, live, { attachments: q.attachments }) : followUpAside(q.text, live, { attachments: q.attachments })).finally(
+      () => (busy = false),
+    );
+  }, BOXLESS_POLL_MS);
 }
 
 export const scheduleDeps: TickDeps = {

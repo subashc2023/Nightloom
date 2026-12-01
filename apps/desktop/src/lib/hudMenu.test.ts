@@ -17,7 +17,8 @@ const src = (name: string) => sources[`./${name}.svelte`];
 const CENSUS: [string, number][] = [
   ["ProjectMenu", 1],
   ["ScheduleMenu", 1],
-  ["Composer", 2], // the model / effort / drafts snippet (one piece of markup), and the slash list
+  // test-change: item 1055 — ~~2~~ 3: a small aside's ⋯ menu joined the census.
+  ["Composer", 3], // the model / effort / drafts snippet (one piece of markup), the slash list, and a small aside's ⋯ menu (1055)
   ["CouncilPopover", 1],
   ["ClipPanel", 1],
   ["TurnCapChip", 1],
@@ -96,9 +97,10 @@ describe("620 every menu of the census is on the shared menu", () => {
       expect(s.match(/out:hudOut\|global/g)?.length).toBe(n);
     });
   }
-  it("25 pieces of markup in 19 files carry the census's 28 menus (model, effort and drafts share one snippet; the thread picker's list rides in the thread chip's card)", () => {
+  // test-change: item 1055 — ~~25 pieces, 28 menus~~ 26 and 29 (the ⋯ menu).
+  it("26 pieces of markup in 19 files carry the census's 29 menus (model, effort and drafts share one snippet; the thread picker's list rides in the thread chip's card)", () => {
     expect(CENSUS.length).toBe(19);
-    expect(CENSUS.reduce((a, [, n]) => a + n, 0)).toBe(25);
+    expect(CENSUS.reduce((a, [, n]) => a + n, 0)).toBe(26);
   });
 });
 

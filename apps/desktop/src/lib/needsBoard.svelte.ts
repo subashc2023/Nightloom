@@ -10,7 +10,12 @@
  * the view opens and every few minutes for the badge.
  */
 import { untrack } from "svelte";
-import { app, sendInChat, chatRuns, injectIntoTurn, openNotice } from "./state.svelte";
+import { app, sendInChat, chatRuns, injectIntoTurn, openNotice, asideAsking, asideStash, followUpAside } from "./state.svelte";
+import type { Aside } from "./state.svelte";
+import { asideEvents } from "./asideTranscript";
+import { asideAskKey } from "./askDismiss";
+import { asideLabel } from "./asides";
+import { openRun } from "./state/running.svelte";
 import type { Attachment } from "./types";
 import { enqueueMessage, readDraft } from "./drafts.svelte";
 import { addToast } from "./state/toasts.svelte";
@@ -18,7 +23,7 @@ import { allRunning } from "./running.svelte";
 import * as api from "./api";
 import { chatName, turnEndListeners, windowFocused, type TurnEnded } from "./notify";
 import { answeredWhen, extractAsk, pendingAsk, type Ask } from "./askTag";
-import { followUpTitle, homeNeeds, isHeld, needRows, parseEnded, seenNow, trimEnded, type HomeNeeds, type EndedTurn, type NeedRow, type OpenBlocker, type PendingProposal, type ShippedItem } from "./needsYou";
+import { followUpTitle, homeNeeds, isHeld, needRows, parseEnded, seenNow, trimEnded, type HomeNeeds, type EndedTurn, type NeedRow, type OpenBlocker, type PendingProposal, type ShippedItem, type AsideAskSource } from "./needsYou";
 import { proposalNoticeId } from "./centre";
 import { home } from "./home.svelte";
 import { isDismissed, reopenAsk } from "./askDismiss.svelte";
@@ -170,6 +175,56 @@ export async function reviewProposalRow(row: NeedRow): Promise<void> {
   await openNotice({ kind: "proposal", id: proposalNoticeId(p), title: row.title, detail: row.detail, at: p.entry.proposal.at ?? null, project: p.project, proposal: p });
 }
 
+/** Item 1055 (1054's leftover): every aside whose last answer ended on a question he has not answered or dismissed —
+ *  the open chat's cards and the stashed chats' alike; one running or a draft has none. */
+export function asideAsksNow(): AsideAskSource[] {
+  const out: AsideAskSource[] = [];
+  const lists: [string, Aside[]][] = [
+    ...(app.activeSessionId ? ([[app.activeSessionId, app.asides]] as [string, Aside[]][]) : []),
+    ...[...asideStash.entries()].filter(([chat]) => chat !== app.activeSessionId),
+  ];
+  for (const [chat, list] of lists) {
+    for (const a of list) {
+      if (a.draft || asideAsking(a) || !a.uid) continue;
+      const pending = pendingAsk(asideEvents(a).events);
+      if (!pending || isDismissed(asideAskKey(chat, a), pending.ask)) continue;
+      const row = app.sessions.find((x) => x.id === chat);
+      const here = chat === app.activeSessionId || !!row;
+      out.push({
+        chat,
+        name: chatName(row?.title, row?.first_user),
+        project: here ? (app.project?.id ?? null) : null,
+        projectName: here ? (app.project?.name ?? null) : null,
+        uid: a.uid,
+        label: asideLabel(a, 40),
+        ask: pending.ask,
+      });
+    }
+  }
+  return out;
+}
+
+/** Item 1055: an aside question's answer — its next question, asked from its chat (opened first if it is not). */
+async function answerAsideAsk(row: NeedRow, text: string, attachments: Attachment[]): Promise<boolean> {
+  if (!row.chat || !row.aside) return false;
+  if (row.chat !== app.activeSessionId) await openRun({ session: row.chat, project: row.project, onScreen: false });
+  const a = app.activeSessionId === row.chat ? app.asides.find((x) => x.uid === row.aside) : undefined;
+  if (!a) {
+    addToast("The aside is not open in its chat any more — open the chat to answer it.");
+    return false;
+  }
+  if (app.connection?.engine !== "claude-code") {
+    addToast("An aside is answered by Claude Code — connect it to answer.");
+    return false;
+  }
+  if (asideAsking(a)) {
+    addToast("This aside is still answering — send your answer when it is done.");
+    return false;
+  }
+  void followUpAside(text, a, { attachments: attachments.map((c) => ({ ...c })) });
+  return true;
+}
+
 /** Every row of the view, now. */
 export function needsNow(): NeedRow[] {
   // Item 1032: a question he dismissed (the card's X) waits on him nowhere until he reopens it.
@@ -183,6 +238,7 @@ export function needsNow(): NeedRow[] {
     blockers: needs.blockers,
     shipped: needs.shipped,
     proposals: pendingProposals(),
+    asides: asideAsksNow(),
     running: chatRuns,
   });
 }
@@ -324,6 +380,7 @@ export async function replyTo(
   needs.sending[row.id] = true;
   try {
     const target = row.chat ? { chat: row.chat, name: row.title, project: row.project, projectName: projectName(row.project) } : null;
+    if (row.reply === "answer-ask" && row.ask && row.aside) return await answerAsideAsk(row, text, attachments);
     if (row.reply === "answer-ask" && row.ask) return await answerAsk(target, row.ask, text, attachments);
     if (row.reply === "message" && target) {
       if (!sendTo(target, text, attachments)) return false;
