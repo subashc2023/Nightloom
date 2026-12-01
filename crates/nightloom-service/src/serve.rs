@@ -2422,6 +2422,11 @@ impl Host for ServeHost {
             return crate::sync::lease::away_claim(&self.cfg.home, job, due, now);
         }
         if self.mac_runner {
+            // Item 1050: a run started in a dark wake freezes when the Mac
+            // sleeps again; wait for a full wake (or the away server).
+            if crate::jobs::wake::mac_in_dark_wake() {
+                return crate::sync::lease::Claim::Wait;
+            }
             let projects = lock(&self.registry).projects();
             if let Some(away) = crate::sync::lease::MacAway::load(&self.cfg.home, &projects) {
                 return away.claim(job, due, now).await;

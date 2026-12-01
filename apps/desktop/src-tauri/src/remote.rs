@@ -763,6 +763,12 @@ impl Host for DesktopHost {
         due: chrono::DateTime<chrono::Utc>,
         now: chrono::DateTime<chrono::Utc>,
     ) -> nightloom_service::sync::lease::Claim {
+        // Item 1050: a run started in a dark wake (Nov 27, 29, 30) froze
+        // when the Mac slept again; wait for a full wake, or the away
+        // server's copy once the Mac has been quiet.
+        if nightloom_service::jobs::wake::mac_in_dark_wake() {
+            return nightloom_service::sync::lease::Claim::Wait;
+        }
         let Some(config) = nightloom_service::project::config_dir() else {
             return nightloom_service::sync::lease::Claim::Granted;
         };

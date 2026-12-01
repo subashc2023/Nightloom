@@ -379,7 +379,14 @@ pub fn start(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_PASS_AFTER).await;
         loop {
-            let _ = run_pass(&app, true).await;
+            // Item 1050: no timed pass in a macOS dark wake. Every request
+            // marks the Mac as heard from, so a sleeping Mac that synced in
+            // its dark wakes never looked silent and the away server never
+            // took a run the Mac (which starts none in a dark wake) left.
+            // Sync now and the quit push still run.
+            if !nightloom_service::jobs::wake::mac_in_dark_wake() {
+                let _ = run_pass(&app, true).await;
+            }
             let away = app.state::<Away>();
             tokio::select! {
                 _ = tokio::time::sleep(INTERVAL) => {}

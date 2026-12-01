@@ -2174,6 +2174,8 @@ pub async fn run_loop(
 
 pub mod knock;
 pub mod runner;
+/// Item 1050: no run starts in a macOS dark wake.
+pub mod wake;
 pub mod watch;
 
 #[cfg(test)]
