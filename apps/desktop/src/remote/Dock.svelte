@@ -1,0 +1,29 @@
+<script lang="ts">
+  /** Item 1048 (mock phone 1, B's dock): Home · Chats · Jobs · Search, and the round New chat. Each tab tap ticks
+   *  (HapticTap, Keepsake F). The dock hides while a chat or the keyboard is up (Remote decides). */
+  import HapticTap from "./HapticTap.svelte";
+  import P2Icon from "./P2Icon.svelte";
+  import { PHONE_TABS, type PhoneTab } from "./phoneShell";
+
+  interface Props {
+    tab: PhoneTab;
+    /** Badges: needs-you on Home, failed or waiting jobs on Jobs. */
+    badges?: Partial<Record<PhoneTab, number>>;
+    onpick: (t: PhoneTab) => void;
+    onnew: () => void;
+  }
+  let { tab, badges = {}, onpick, onnew }: Props = $props();
+</script>
+
+<div class="p2-dockw" data-dock>
+  <nav class="p2-dock p2-g" aria-label="Places">
+    {#each PHONE_TABS as t (t.id)}
+      <HapticTap class="p2-dk {tab === t.id ? 'on' : ''}" on={tab === t.id} label={t.label} act={`tab-${t.id}`} onpress={() => onpick(t.id)}>
+        <P2Icon name={t.id} />
+        <span>{t.label}</span>
+        {#if (badges[t.id] ?? 0) > 0}<i class="p2-badge" aria-hidden="true">{badges[t.id]}</i>{/if}
+      </HapticTap>
+    {/each}
+  </nav>
+  <HapticTap class="p2-a p2-fab" label="New chat" act="new-chat" onpress={onnew}><P2Icon name="pencil" /></HapticTap>
+</div>
