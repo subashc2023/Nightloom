@@ -17,7 +17,8 @@
  */
 import { noteFileName, onOff, pickRow, scheduleArg, SCHEDULE_HINT, type TypedCommand } from "./appCommands";
 
-/** Item 1056: a chat command an aside lists but cannot run yet — the blocker that asks him. */
+/** Item 1056: a chat command an aside lists but cannot run yet — the blocker that asks him. (None since
+ *  2026-12-01: /fork and /council run in an aside, blocker 2392's default; kept for the next such command.) */
 export const PENDING_IN_ASIDE = (what: string): string => `${what} in an aside is not built yet — waiting on your answer, blocker 2392`;
 
 export type ScheduleWhen = "five_hour" | "seven_day" | "time";
@@ -35,6 +36,9 @@ export interface BoxActions {
   lastLiveUser(): number;
   // /fork — the transcript's "Fork helpers from here".
   setCheckpoint(index: number): Promise<void>;
+  /** Item 1056 (blocker 2392): in an aside, its newest exchange becomes where its helpers fork from; false when
+   *  nothing is answered yet. */
+  forkAsideHere(): boolean;
   // /schedule — Send's ▾.
   scheduleBlocked(): string | null;
   /** The reset's time for a reset kind; a clock time's from `hhmm`. Null: unknown. */
@@ -79,9 +83,13 @@ export interface BoxActions {
 export async function runBatch2({ cmd, arg }: TypedCommand, a: BoxActions): Promise<boolean> {
   switch (cmd.name) {
     case "fork": {
-      // Item 1056: listed in an aside's / menu as in the chat's; not built for an aside yet.
-      if (a.aside) a.toast(PENDING_IN_ASIDE("Fork helpers"));
-      else if (a.engine() !== "claude-code") a.toast("Helpers fork on the Claude Code engine");
+      // Item 1056: listed in an aside's / menu as in the chat's; ~~not built for an aside yet~~ — built 2026-12-01
+      // (blocker 2392): its helpers fork from the chat plus the aside up to its newest exchange.
+      if (a.aside) {
+        if (a.engine() !== "claude-code") a.toast("Helpers fork on the Claude Code engine");
+        else if (a.forkAsideHere()) a.clear();
+        else a.toast("Nothing to fork from yet — ask something in this aside first");
+      } else if (a.engine() !== "claude-code") a.toast("Helpers fork on the Claude Code engine");
       else if (!a.sessionId()) a.toast("Nothing to fork from yet — send a message first");
       else {
         const at = a.lastLiveUser();
@@ -118,8 +126,8 @@ export async function runBatch2({ cmd, arg }: TypedCommand, a: BoxActions): Prom
       return true;
     }
     case "council": {
-      if (a.aside) a.toast(PENDING_IN_ASIDE("The council"));
-      else if (a.engine() !== "claude-code") a.toast("The council runs on the Claude Code engine");
+      // Item 1056 (blocker 2392): in an aside too — the aside's council (its box's `sendCouncil`, `busy`).
+      if (a.engine() !== "claude-code") a.toast("The council runs on the Claude Code engine");
       else if (!arg) {
         a.clear();
         a.openCouncil();

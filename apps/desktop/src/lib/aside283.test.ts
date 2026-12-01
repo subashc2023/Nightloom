@@ -327,12 +327,14 @@ describe("what an aside draws and hides (283)", () => {
     expect(s).toMatch(/composerShows\("handoff", !!aside\)/);
     expect(s).toMatch(/composerShows\("ghost", !!aside\)/);
     // ~~The aside's Send branch has neither the schedule ▾ nor the council.~~ test-change: item 1056 — it has the
-    // schedule ▾ and Ask aside; the council is drawn disabled (blocker 2392).
+    // schedule ▾ and Ask aside; the council is drawn ~~disabled (blocker 2392)~~ working (test-change: item 1056,
+    // 2026-12-01 — blocker 2392's default: the snippet `asideCouncil` holds it, with the chat's popover).
     const at = s.indexOf("Item 1056 (his \"for what possible");
     const branch = s.slice(at, s.indexOf("{:else}", at));
     expect(branch).toMatch(/ScheduleMenu/);
     expect(branch).toMatch(/submitAside/);
-    expect(branch).toMatch(/data-aside-council/);
+    expect(branch).toMatch(/asideCouncil\(\)/);
+    expect(s).toMatch(/data-aside-council/);
   });
 
   it("Fold into thread is still offered on an asked aside, in the card and the tab", () => {

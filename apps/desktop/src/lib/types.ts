@@ -1665,6 +1665,9 @@ export interface AsideResult {
   /** Item 1056 (blocker 2392): the aside's own predicted next prompt, its box's ghost line. Absent from an older
    *  backend, null when the CLI predicted none. */
   suggestion?: string | null;
+  /** Item 1056 (blocker 2392): asked with Council — the seats' blocks and the council's record, in order, as a chat's
+   *  council turn records them after the chair's text. Absent otherwise and from an older backend. */
+  council_blocks?: string[];
 }
 
 /** What an aside's question carries besides its words (backlog 283): the
@@ -1679,6 +1682,18 @@ export interface AsideSendOptions {
   /** The thread's stable name (item 919): the aside sits on its own place
    *  — its own browser tab, its own approval cards. */
   aside?: string;
+  /** Item 1056 (blocker 2392): ask it of a council — the seats run off the chat's cache on these words (the thread's
+   *  exchanges and the question), the aside's fork chairs. The shape the chat's send takes. */
+  council?: { seats: CouncilSeatWire[]; mode: "answer" | "disproof"; areas: string[] };
+  /** Item 1056 (blocker 2392): "Fork helpers from here" in this aside — the thread's exchanges up to the point he
+   *  picked, framed; a checkpoint helper this answer starts forks from the chat with these in front of its task. */
+  fork?: string;
+}
+
+/** A council seat as it crosses to the backend (`council.ts` `Seat`). */
+export interface CouncilSeatWire {
+  model: string;
+  engine: "subscription" | "api";
 }
 
 /** A piece of an aside's answer as it streams (nightshift backlog 128),

@@ -55,6 +55,29 @@ pub const FORK_SPEC_FILE: &str = "fork-spec.json";
 pub const FORKS_DIR: &str = "forks";
 /// The `subagent_type` that means a checkpoint fork.
 pub const CHECKPOINT_AGENT: &str = "checkpoint";
+/// "Fork helpers from here" on an aside (nightshift item 1056, blocker
+/// 2392): the variable naming the file that holds the aside's exchanges up
+/// to the point he picked. Set on the aside's process (and so on its
+/// hooks') by [`super::AgentSpec::env_set`] when the aside is seated on a
+/// directory holding [`ASIDE_FORK_FILE`].
+pub const ASIDE_FORK_ENV: &str = "NIGHTLOOM_ASIDE_FORK";
+/// The aside's fork point, in its own directory (`<chat>/asides/<key>/`).
+pub const ASIDE_FORK_FILE: &str = "aside-fork.txt";
+
+/// The aside's carry the hook reads: the file `env_value` names, when it
+/// holds text. `None` outside an aside, or with no point picked.
+pub fn aside_fork_carry(env_value: Option<&str>) -> Option<String> {
+    let path = env_value.map(str::trim).filter(|p| !p.is_empty())?;
+    let text = std::fs::read_to_string(path).ok()?;
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// A checkpoint helper's prompt from an aside: the aside's exchanges up to
+/// the point he picked, then the model's task.
+pub fn aside_fork_prompt(carry: &str, task: &str) -> String {
+    format!("{}\n\n{task}", carry.trim_end())
+}
+
 /// How long the hook waits on a fork before stopping it: 45 minutes,
 /// under the hook's own registration timeout (`brief::HOOK_TIMEOUT_S`).
 pub const FORK_WALL_MS: u64 = 45 * 60 * 1000;
@@ -199,16 +222,15 @@ pub fn run_fork(
     prompt: &str,
     wall_ms: u64,
 ) -> std::io::Result<ForkOutcome> {
+    run_fork_at(dir, spec, Some(uuid), prompt, wall_ms)
+}
+
+/// The fork's argv: the chat's, the task in the `-p` slot, and
+/// `--resume-session-at <uuid>` when there is one. `None` (an aside's
+/// fork, item 1056) forks the chat's whole session — what the aside itself
+/// answers from — with the aside's exchanges in the prompt.
+pub fn fork_argv(spec: &ForkSpec, uuid: Option<&str>, prompt: &str) -> Vec<String> {
     let mut argv = spec.argv.clone();
-    // No `--resume` means no session to fork from — a dev home's foreign
-    // session was dropped from the argv (item 1011): `Err`, so the hook
-    // lets the spawn through as a fresh helper, never a lone
-    // `--resume-session-at`.
-    if !argv.iter().any(|a| a == "--resume") {
-        return Err(std::io::Error::other(
-            "no session to fork (a dev home never resumes a real session, item 1011)",
-        ));
-    }
     match argv.iter().position(|a| a == "-p") {
         Some(i) if i + 1 < argv.len() && argv[i + 1].is_empty() => {
             argv[i + 1] = prompt.to_string();
@@ -218,8 +240,33 @@ pub fn run_fork(
             argv.insert(0, "-p".into());
         }
     }
-    argv.push("--resume-session-at".into());
-    argv.push(uuid.to_string());
+    if let Some(uuid) = uuid {
+        argv.push("--resume-session-at".into());
+        argv.push(uuid.to_string());
+    }
+    argv
+}
+
+/// [`run_fork`] from a message (`Some(uuid)`), or from the chat's end
+/// (`None`, an aside's fork — item 1056).
+pub fn run_fork_at(
+    dir: &Path,
+    spec: &ForkSpec,
+    uuid: Option<&str>,
+    prompt: &str,
+    wall_ms: u64,
+) -> std::io::Result<ForkOutcome> {
+    let argv0 = &spec.argv;
+    // No `--resume` means no session to fork from — a dev home's foreign
+    // session was dropped from the argv (item 1011): `Err`, so the hook
+    // lets the spawn through as a fresh helper, never a lone
+    // `--resume-session-at`.
+    if !argv0.iter().any(|a| a == "--resume") {
+        return Err(std::io::Error::other(
+            "no session to fork (a dev home never resumes a real session, item 1011)",
+        ));
+    }
+    let argv = fork_argv(spec, uuid, prompt);
 
     let forks = dir.join(FORKS_DIR);
     std::fs::create_dir_all(&forks)?;
@@ -528,6 +575,75 @@ mod tests {
         let mut missing = spec.clone();
         missing.binary = dir.join("no-such-binary").to_string_lossy().into_owned();
         assert!(run_fork(&dir, &missing, "u", "task", 300).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 1056 (blocker 2392): an aside's fork starts from the chat's end
+    /// (no `--resume-session-at`) with the aside's exchanges in front of the
+    /// task; a chat's checkpoint fork is unchanged.
+    #[test]
+    fn an_asides_fork_takes_the_whole_chat_and_carries_the_aside_in_its_prompt() {
+        let spec = ForkSpec {
+            binary: "claude".into(),
+            workspace: PathBuf::from("/w"),
+            argv: vec![
+                "-p".into(),
+                String::new(),
+                "--resume".into(),
+                "s".into(),
+                "--fork-session".into(),
+            ],
+            env: vec![],
+            env_remove: vec![],
+        };
+        let chat = fork_argv(&spec, Some("u-9"), "task");
+        assert_eq!(chat[1], "task");
+        assert_eq!(&chat[chat.len() - 2..], ["--resume-session-at", "u-9"]);
+        let prompt = aside_fork_prompt("The aside so far: Q1 … A1\n", "find the papers");
+        let aside = fork_argv(&spec, None, &prompt);
+        assert!(!aside.iter().any(|a| a == "--resume-session-at"));
+        assert!(aside.iter().any(|a| a == "--fork-session"));
+        assert_eq!(aside[1], "The aside so far: Q1 … A1\n\nfind the papers");
+
+        let dir = std::env::temp_dir().join(format!("nl-asidefork-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(ASIDE_FORK_FILE);
+        assert_eq!(aside_fork_carry(None), None);
+        assert_eq!(
+            aside_fork_carry(Some(file.to_str().unwrap())),
+            None,
+            "no file"
+        );
+        std::fs::write(&file, "  \n").unwrap();
+        assert_eq!(
+            aside_fork_carry(Some(file.to_str().unwrap())),
+            None,
+            "blank"
+        );
+        std::fs::write(&file, "the aside").unwrap();
+        assert_eq!(
+            aside_fork_carry(Some(file.to_str().unwrap())).as_deref(),
+            Some("the aside")
+        );
+
+        // Seated on that place, the aside's process names the file; without it, nothing.
+        let mut a = super::super::AgentSpec::new("/w");
+        a.seat_aside(&super::super::AsideSeat {
+            dir: dir.clone(),
+            endpoint: None,
+        });
+        assert!(
+            a.env_set()
+                .iter()
+                .any(|(k, v)| *k == ASIDE_FORK_ENV && v == file.to_str().unwrap())
+        );
+        std::fs::remove_file(&file).unwrap();
+        let mut b = super::super::AgentSpec::new("/w");
+        b.seat_aside(&super::super::AsideSeat {
+            dir: dir.clone(),
+            endpoint: None,
+        });
+        assert!(!b.env_set().iter().any(|(k, _)| *k == ASIDE_FORK_ENV));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

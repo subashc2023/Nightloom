@@ -80,11 +80,19 @@ describe("1056: every main-chat composer control is in an aside's box", () => {
     });
   }
 
-  it("a control drawn disabled in an aside names its blocker", async () => {
-    const side = await box({ aside: thread });
+  // test-change: item 1056b (2026-12-01) — ~~a control drawn disabled in an aside names its blocker~~: blocker 2392's
+  // default built Council (and Fork) in asides, so nothing is pending and the aside's Council opens the chat's popover.
+  it("the aside's Council works: enabled, the chat's popover; nothing left pending", async () => {
+    // The live thread (the store's proxy), as the card passes it: its chat is open, so its Send and Council ask.
+    const side = await box({ aside: app.asides[0] });
     const council = side.querySelector<HTMLButtonElement>("[data-aside-council]")!;
-    expect(council.disabled).toBe(true);
-    expect(ASIDE_PENDING.council).toBe(2392);
+    expect(council.disabled).toBe(false);
+    expect(ASIDE_PENDING).toEqual({});
+    council.click();
+    flushSync();
+    await tick();
+    flushSync();
+    expect(document.querySelector(".council-menu"), "the council popover opens from the aside's box").toBeTruthy();
     expect(side.querySelector("[data-aside-ask-aside]")).not.toBeNull();
   });
 });

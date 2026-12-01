@@ -584,6 +584,14 @@ pub struct AgentSpec {
     /// would defer. Only `--settings` changes — no flag, tool or mode — so
     /// the aside still reads the chat's cached prefix.
     pub aside_cards: bool,
+    /// "Fork helpers from here" on an aside (nightshift item 1056, blocker
+    /// 2392): the file holding the aside's exchanges up to the point he
+    /// picked ([`fork::ASIDE_FORK_FILE`] in the aside's own directory),
+    /// named to the process as [`fork::ASIDE_FORK_ENV`] so the brief hook's
+    /// checkpoint fork starts from the chat with that text in front of its
+    /// task. Set by [`AgentSpec::seat_aside`] when the file is there; an
+    /// environment variable only — nothing the model is shown changes.
+    pub aside_fork: Option<PathBuf>,
     /// An incognito chat (nightshift backlog 405): set by
     /// [`apply_incognito`](Self::apply_incognito), never directly. On, the
     /// CLI loads no setting file — so not his `~/.claude/CLAUDE.md`, his

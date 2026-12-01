@@ -91,6 +91,7 @@ impl AgentSpec {
             folder_side: false,
             side_cache_mark: false,
             aside_cards: false,
+            aside_fork: None,
             incognito: false,
             denied_reads: Vec::new(),
             extra_args: Vec::new(),
@@ -429,6 +430,10 @@ impl AgentSpec {
             pw.dir = seat.dir.clone();
             pw.wait = !pw.no_card;
         }
+        // Item 1056: the aside's fork point, when he picked one (the window
+        // writes the file before it asks, `ask_aside`'s `fork`).
+        let carry = seat.dir.join(fork::ASIDE_FORK_FILE);
+        self.aside_fork = carry.is_file().then_some(carry);
         if let Some(endpoint) = &seat.endpoint
             && self.playwright.is_some()
             && let Some(cfg) = &self.mcp_config
@@ -674,6 +679,11 @@ impl AgentSpec {
         if self.incognito {
             let (k, v) = crate::incognito::SESSION_ORIGIN;
             env.push((k, v.into()));
+        }
+        // Item 1056: an aside's fork point, for the brief hook's checkpoint
+        // fork (`fork::aside_fork_carry`). Inherited by the CLI's hooks.
+        if let Some(carry) = &self.aside_fork {
+            env.push((fork::ASIDE_FORK_ENV, carry.to_string_lossy().into_owned()));
         }
         // Nightloom's mark on its own `claude` processes (backlog 435): his
         // `~/.claude/hooks/notify.sh` exits quietly when it is set, since

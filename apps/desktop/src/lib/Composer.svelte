@@ -276,6 +276,8 @@
     type Aside,
   } from "./state.svelte";
   import { asideDraftKey, asideLabel } from "./asides";
+  // Item 1056 (blocker 2392): Fork helpers from here, on an aside.
+  import { forkAsideAt } from "./state/asides.svelte";
   import { composerShows } from "./asideControls";
   import { pickText } from "./pick";
   import { scheduleAsideSave } from "./asides.svelte";
@@ -2787,6 +2789,30 @@
     afterSend(key);
     await asideDispatch(a, typed, pending);
   }
+  /**
+   * Item 1056 (blocker 2392): the aside's question sent to a council — the popover's roster and mode; the seats run
+   * off the chat's cache on the aside's words (its exchanges and this question), the aside's fork chairs. Not
+   * queued: while the aside answers, Council waits (the chat's rule — the queue holds plain messages only).
+   */
+  async function submitAsideCouncil(prefs: CouncilPrefs): Promise<void> {
+    councilOpen = false;
+    const a = aside;
+    if (!a) return;
+    const t = text.trim();
+    if ((!t && attachments.length === 0) || asideBlock || asideBusy) return;
+    const sendKey = key;
+    if (!(await conversionsDone(sendKey))) return;
+    if (sendKey !== key || asideBusy || asideBlock) return;
+    const pending = attachments.map((c) => $state.snapshot(c) as Attachment);
+    const typed = text;
+    recordText("sent", typed);
+    launch("aside", boxElement(ta));
+    clearDraft(key);
+    afterSend(key);
+    if (a.draft) await askAside(typed, a.quote, a, { attachments: pending, council: prefs });
+    else await followUpAside(typed, a, { attachments: pending, council: prefs });
+    await asideDrain();
+  }
   async function asideDispatch(a: Aside, typed: string, chips: Attachment[]): Promise<void> {
     if (a.draft) await askAside(typed, a.quote, a, { attachments: chips });
     else await followUpAside(typed, a, { attachments: chips });
@@ -3021,7 +3047,8 @@
       toast: (m) => addToast(m),
       clear,
       engine: () => app.connection?.engine ?? null,
-      busy: () => app.busy,
+      // Item 1056: an aside's box is busy while its own answer runs (its /council waits for that, not the chat's).
+      busy: () => (aside ? asideBusy : app.busy),
       sessionId: () => app.activeSessionId,
       lastLiveUser: () => {
         const live = liveFlags(app.events);
@@ -3029,6 +3056,8 @@
         return -1;
       },
       setCheckpoint: (i) => setCheckpoint(i),
+      // Item 1056 (blocker 2392): /fork in an aside — its newest exchange is where its helpers fork from.
+      forkAsideHere: () => (aside ? forkAsideAt(aside, aside.turns.length - 1) : false),
       scheduleBlocked: () => scheduleBlocked ?? (scheduledFor(key) !== null ? "this chat already has a scheduled message — Edit or Cancel it first" : null),
       scheduleTime: (kind, hhmm) =>
         kind === "five_hour"
@@ -3043,7 +3072,9 @@
         // this chat's roster (the one the popover opens with).
         setDraftText(key, words);
         await tick();
-        await submitCouncil(councilFor(app.activeSessionId));
+        // Item 1056: in an aside's box, the aside's council.
+        if (aside) await submitAsideCouncil(councilFor(app.activeSessionId));
+        else await submitCouncil(councilFor(app.activeSessionId));
       },
       keepWarmChat: () => kwChat,
       keepWarmOn: () => isOn(kw),
@@ -4825,17 +4856,7 @@
             >
               <FilamentMark kind="aside" /><span class="fold-word">Ask aside</span><span class="short-word">Aside</span>
             </button>
-            <span class="council-wrap act">
-              <button
-                class="ns-btn ghost small fil-btn fil-ghost"
-                data-aside-council
-                disabled
-                use:tip={"Council in an aside: not built yet\nWaiting on your answer, blocker 2392"}
-                aria-label="Council"
-              >
-                <FilamentMark kind="council" /><span class="council-ico" aria-hidden="true"><Icon name="agent" size={13} /></span><span class="council-word">Council</span>
-              </button>
-            </span>
+            {@render asideCouncil()}
           {/if}
         {/if}
         <span class="send-split act">
@@ -5014,7 +5035,40 @@
   {/snippet}
   <!-- Item 1055: a small aside's ⋯ menu — every control the full box draws, the same buttons and chips. Portalled
        (floatMenu) on a `composer aside` root, so the composer's own control styles hold there. -->
-  {#snippet moreMenu()}
+  {#snippet asideCouncil()}
+  <!-- Item 1056 (blocker 2392, default "build it"): the chat's Council on an aside — the same popover (the chat's
+       roster and mode); the seats answer this question from the chat's cache plus the aside's exchanges, and the
+       aside's fork chairs. Not while the aside answers (a council is not queued, as in the chat). -->
+  <span class="council-wrap act" bind:this={councilWrap}>
+    <button
+      class="ns-btn ghost small fil-btn fil-ghost"
+      class:on={councilOpen}
+      data-aside-council
+      bind:this={councilBtn}
+      disabled={asideBlock !== null || asideBusy}
+      use:tip={"Send this question to a council: several models answer it from the chat's context and this aside's exchanges, then the aside chairs their answers"}
+      aria-haspopup="dialog"
+      aria-expanded={councilOpen}
+      aria-label="Council"
+      onclick={() => (councilOpen = !councilOpen)}
+    >
+      <FilamentMark kind="council" /><span class="council-ico" aria-hidden="true"><Icon name="agent" size={13} /></span><span class="council-word">Council</span>
+    </button>
+    {#if councilOpen}
+      <CouncilPopover
+        anchor={councilBtn}
+        disabled={!app.connection || asideBlock !== null || asideBusy || boxEmpty}
+        onsend={(p) => void submitAsideCouncil(p)}
+        onclose={() => {
+          councilOpen = false;
+          councilBtn?.focus();
+        }}
+      />
+    {/if}
+  </span>
+{/snippet}
+
+{#snippet moreMenu()}
     <div
       class="composer aside more-menu hud-m"
       role="dialog"
@@ -5047,17 +5101,7 @@
               >
                 <FilamentMark kind="aside" /><span class="fold-word">Ask aside</span><span class="short-word">Aside</span>
               </button>
-              <span class="council-wrap act">
-                <button
-                  class="ns-btn ghost small fil-btn fil-ghost"
-                  data-aside-council
-                  disabled
-                  use:tip={"Council in an aside: not built yet\nWaiting on your answer, blocker 2392"}
-                  aria-label="Council"
-                >
-                  <FilamentMark kind="council" /><span class="council-ico" aria-hidden="true"><Icon name="agent" size={13} /></span><span class="council-word">Council</span>
-                </button>
-              </span>
+              {@render asideCouncil()}
         </div>
       {/if}
       {#if (fit === 0 && busy) || handoffStayed || shown}

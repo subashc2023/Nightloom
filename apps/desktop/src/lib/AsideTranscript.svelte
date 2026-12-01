@@ -15,6 +15,8 @@
   } from "./state.svelte";
   import type { Attachment } from "./types";
   import { scheduleAsideSave } from "./asides.svelte";
+  // Item 1056 (blocker 2392): Fork helpers from here, on an aside.
+  import { forkAsideAt } from "./state/asides.svelte";
   import { asideDraftKey } from "./asides";
   import { asideWait, quietLabel } from "./asideWait";
   import { rewindAsideWithUndo } from "./asideRewind.svelte";
@@ -120,6 +122,8 @@
     if (aside.turns.length === 1) return rewindAsideWithUndo(aside, 0);
     const [gone] = aside.turns.splice(i, 1);
     if (!gone) return false;
+    // Item 1056: the fork point follows its exchange; removed itself, it falls to the one before (none: the newest).
+    if (aside.forkAt != null && i <= aside.forkAt) aside.forkAt = aside.forkAt - 1 >= 0 ? aside.forkAt - 1 : null;
     scheduleAsideSave();
     addToast("Exchange removed from the aside — later questions no longer carry it.", {
       label: "Undo",
@@ -252,6 +256,14 @@
     return () => clearTimeout(id);
   });
 
+  // Item 1056: his message whose exchange the aside's helpers fork from — drawn marked; none picked, none marked.
+  const forkOwnerIndex = $derived.by<number | null>(() => {
+    const at = aside.forkAt;
+    if (at == null) return null;
+    const i = ev.turnOf.findIndex((t, k) => t === at && ev.events[k]?.event === "user_message");
+    return i < 0 ? null : i;
+  });
+
   const source = $derived<TranscriptSource>({
     kind: "aside",
     frame,
@@ -284,7 +296,10 @@
       ...(open && onClaudeCode ? { retry: (index: number) => askAgain(ev.turnOf[index] ?? -1) } : {}),
       answer: answerPick,
       removeExchange,
+      // Item 1056 (blocker 2392): Fork helpers from here, on the aside's own exchanges.
+      ...(onClaudeCode ? { forkFrom: (index: number) => { const i = ev.turnOf[index]; return i !== undefined && forkAsideAt(aside, i); } } : {}),
     },
+    forkOwner: forkOwnerIndex,
     words: {
       rewindTip:
         "Rewind to here: this exchange and the later ones leave the aside, and the question goes back into its box (Undo on the notice)",

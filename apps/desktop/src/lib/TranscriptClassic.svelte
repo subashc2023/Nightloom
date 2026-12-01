@@ -488,8 +488,17 @@
                   </button>
                   {/if}
                   {#if T.inAside && app.connection?.engine === "claude-code"}
-                    <!-- Item 1056: the chat's Fork helpers from here, shown in an aside; not built there yet (blocker 2392). -->
-                    <button class="tool-btn" data-aside-fork disabled use:tip={"Fork helpers from here, in an aside: not built yet\nWaiting on your answer, blocker 2392"} aria-label="Fork helpers from here">
+                    <!-- Item 1056 (blocker 2392, built): the chat's Fork helpers from here, on an aside's message — a checkpoint
+                         helper the aside starts later begins with the chat and this aside up to the end of this exchange. -->
+                    <button
+                      class="tool-btn"
+                      class:on={T.src.forkOwner === item.index}
+                      data-aside-fork
+                      disabled={!T.src.actions.forkFrom}
+                      use:tip={T.src.forkOwner === item.index ? "Helpers this aside starts fork from here\nThe chat, then this aside up to this exchange" : "Fork helpers from here: a long-research helper this aside starts begins with the chat and this aside up to the end of this exchange"}
+                      aria-label="Fork helpers from here"
+                      onclick={() => T.src.actions.forkFrom?.(item.index)}
+                    >
                       <Icon name="branch" size={14} />
                     </button>
                   {/if}
