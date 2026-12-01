@@ -57,7 +57,34 @@ const SAME_END: Duration = Duration::from_secs(10);
 /// service uses it to reach a sender that misbehaves; it must be a
 /// `mailto:` or `https:` URI, and his own address is never put here by
 /// default.
-const DEFAULT_SUBJECT: &str = "mailto:push@nightloom.invalid";
+///
+/// Item 1065 (his bug, 2026-12-01: "No host could send one"): it was
+/// `mailto:push@nightloom.invalid`, and Apple's push service refuses a
+/// reserved domain before it reads anything else — measured 2026-12-01 with a
+/// throwaway key: `.invalid` → 403 `{"reason":"BadJwtToken"}`; this URL →
+/// past the signature check. So it is the project's public page.
+const DEFAULT_SUBJECT: &str = "https://github.com/subashc2023/Nightloom";
+
+/// A contact Apple refuses (403 BadJwtToken): a reserved or local domain.
+fn refused_contact(subject: &str) -> bool {
+    let rest = subject
+        .strip_prefix("mailto:")
+        .map(|m| m.rsplit('@').next().unwrap_or(""))
+        .or_else(|| subject.strip_prefix("https://"))
+        .unwrap_or("");
+    let host = rest
+        .split(['/', '?', '#', ':'])
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    host.is_empty()
+        || host == "localhost"
+        || !host.contains('.')
+        || [".invalid", ".localhost", ".local", ".test", ".example"]
+            .iter()
+            .any(|t| host.ends_with(t))
+}
 /// The longest chat name a push carries.
 const NAME_MAX: usize = 80;
 /// The most of a stuck run's line a push carries (item 784).
@@ -208,6 +235,10 @@ pub struct Sent {
     /// Why nothing was tried, when nothing was.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped: Option<&'static str>,
+    /// Item 1065: why the first failed send failed, in words (the push
+    /// service's status, never the endpoint), so the phone can say why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// A phone's subscription, as the page's `PushSubscription.toJSON()` plus
@@ -753,7 +784,14 @@ impl Push {
                     gone.push(s.endpoint);
                     out.dropped += 1;
                 }
-                Ok(_) | Err(_) => out.failed += 1,
+                Ok(status) => {
+                    out.failed += 1;
+                    out.reason.get_or_insert_with(|| refusal_words(status));
+                }
+                Err(e) => {
+                    out.failed += 1;
+                    out.reason.get_or_insert(e);
+                }
             }
         }
         if !gone.is_empty() {
@@ -771,7 +809,18 @@ impl Push {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| s.starts_with("mailto:") || s.starts_with("https://"))
+            .filter(|s| !refused_contact(s))
             .unwrap_or_else(|| DEFAULT_SUBJECT.to_string())
+    }
+}
+
+/// A push service's refusal in words (item 1065).
+fn refusal_words(status: u16) -> String {
+    match status {
+        403 => "the push service refused this host's signature (403)".into(),
+        413 => "the push service said the message is too large (413)".into(),
+        429 => "the push service asked to slow down (429)".into(),
+        s => format!("the push service answered {s}"),
     }
 }
 

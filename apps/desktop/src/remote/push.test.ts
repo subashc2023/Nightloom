@@ -8,6 +8,7 @@ import {
   pushSummary,
   pushSupport,
   refreshPush,
+  sendTestPush,
   supportWords,
   syncBadge,
   tapFrom,
@@ -254,5 +255,37 @@ describe("a tapped notification", () => {
     expect(tapFrom({ type: "other", chat: "c1" })).toBeNull();
     expect(tapFrom("nightloom-open")).toBeNull();
     expect(tapFrom(null)).toBeNull();
+  });
+});
+
+describe("Send a test (item 1065)", () => {
+  // His bug, 2026-12-01: Away held the subscription, Apple refused Away's signature (403 BadJwtToken: the
+  // contact claim was on the reserved `.invalid` domain), and the card said only "No host could send one just now."
+  it("says which host failed and why, never the bare 'No host could send one'", async () => {
+    const away = fakeHost("away", KEY_A);
+    away.host.test = async () => ({ sent: 0, dropped: 0, failed: 1, reason: "the push service refused this host's signature (403)" });
+    const mac = fakeHost("mac", KEY_A, { down: true });
+    const words = await sendTestPush([mac.host, away.host], { mac: "offline", away: "on" });
+    expect(words).not.toContain("No host could send one");
+    expect(words).toBe("Nothing was sent — Away: the push service refused this host's signature (403).");
+  });
+
+  it("an older host with no reason, a host that threw, a gone subscription, none on, and a success", async () => {
+    const away = fakeHost("away", KEY_A);
+    away.host.test = async () => ({ sent: 0, dropped: 0, failed: 1 });
+    const mac = fakeHost("mac", KEY_A);
+    mac.host.test = async () => {
+      throw new PushRefusal(0, "unreachable");
+    };
+    expect(await sendTestPush([mac.host, away.host], { mac: "on", away: "on" })).toBe(
+      "Nothing was sent — The Mac: did not answer; Away: the push service would not take it.",
+    );
+    away.host.test = async () => ({ sent: 0, dropped: 1, failed: 0 });
+    expect(await sendTestPush([away.host], { away: "on" })).toContain("subscription is gone — turn the switch off and on");
+    away.host.test = async () => ({ sent: 0, dropped: 0, failed: 0, skipped: "no phone is subscribed" });
+    expect(await sendTestPush([away.host], { away: "on" })).toContain("Away: has no subscription for this phone");
+    expect(await sendTestPush([away.host], { away: "offline" })).toContain("no host holds this phone's subscription");
+    away.host.test = async () => ({ sent: 1, dropped: 0, failed: 0 });
+    expect(await sendTestPush([mac.host, away.host], { mac: "on", away: "on" })).toBe("Sent — it should arrive in a few seconds.");
   });
 });
