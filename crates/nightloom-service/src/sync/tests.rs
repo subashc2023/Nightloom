@@ -294,7 +294,8 @@ async fn a_push_writes_only_under_mirror_sends_only_changes_and_nothing_unmarked
         Layout::new(&home).projects(),
         vec![MirrorProject {
             id: marked.id.clone(),
-            name: "Marked".into()
+            name: "Marked".into(),
+            source: None,
         }]
     );
 
@@ -840,4 +841,37 @@ async fn the_probe_times_an_answer_and_names_a_refusal() {
         "{none}"
     );
     fs::remove_dir_all(&root).ok();
+}
+
+/// Item 1050: Home marked "available away" reaches the server as Home —
+/// its source rides on its mirror row — and no other project's source
+/// does; a row from an older Mac (no source) still reads.
+#[test]
+fn homes_mirror_row_carries_its_source_and_no_other_does() {
+    let dir = std::env::temp_dir().join(format!("mirror-home-{}", uuid::Uuid::new_v4()));
+    let mut reg = crate::project::Registry::load_in(&dir);
+    let home = reg
+        .create(
+            "Home".to_string(),
+            Some(dir.join("home")),
+            Some(crate::home::SOURCE.into()),
+        )
+        .unwrap();
+    let other = reg
+        .create(
+            "Other".to_string(),
+            Some(dir.join("o")),
+            Some("github:x/y".into()),
+        )
+        .unwrap();
+    assert_eq!(
+        MirrorProject::of(&home).source.as_deref(),
+        Some(crate::home::SOURCE)
+    );
+    assert_eq!(MirrorProject::of(&other).source, None);
+    let json = serde_json::to_string(&MirrorProject::of(&other)).unwrap();
+    assert!(!json.contains("source"), "{json}");
+    let old: MirrorProject = serde_json::from_str(r#"{"id":"a","name":"b"}"#).unwrap();
+    assert_eq!(old.source, None);
+    let _ = std::fs::remove_dir_all(&dir);
 }

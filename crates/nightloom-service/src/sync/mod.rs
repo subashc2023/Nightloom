@@ -85,6 +85,22 @@ pub struct Layout {
 pub struct MirrorProject {
     pub id: String,
     pub name: String,
+    /// Item 1050: Home's registry `source` ([`crate::home::SOURCE`]), so
+    /// the away server treats its copy as Home — its model, connectors,
+    /// read-only hold and mail reads. No other source is sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+impl MirrorProject {
+    /// The mirror's row for `p`: its id and name, and Home's mark.
+    pub fn of(p: &crate::project::Project) -> Self {
+        Self {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            source: p.source.clone().filter(|s| s == crate::home::SOURCE),
+        }
+    }
 }
 
 impl Layout {

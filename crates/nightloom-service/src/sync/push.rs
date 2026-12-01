@@ -220,10 +220,7 @@ pub fn collect(
 
     let mut listed = Vec::new();
     for p in snap.projects.iter().filter(|p| p.available_away) {
-        listed.push(MirrorProject {
-            id: p.id.clone(),
-            name: p.name.clone(),
-        });
+        listed.push(MirrorProject::of(p));
         let base = format!("{PROJECTS_DIR}/{}", p.id);
         let memory = p.workspace_dir().join("AGENTS.md");
         if memory.is_file() {

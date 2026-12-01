@@ -582,7 +582,8 @@ impl ServeHost {
             id: m.id,
             name: m.name,
             workspace: Some(workspace),
-            source: None,
+            // Item 1050: Home's copy is Home here too.
+            source: m.source.filter(|s| s == crate::home::SOURCE),
             extra_folders: Vec::new(),
             available_away: false,
             created: now,
