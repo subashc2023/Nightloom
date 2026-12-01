@@ -271,6 +271,7 @@ pub async fn run_agent_turn(
     } = run;
     let workspace = agent.spec().workspace.clone();
     let before = session.events().len();
+    let started = std::time::Instant::now();
     let result = turn_body(
         AgentTurnRun {
             agent,
@@ -307,6 +308,23 @@ pub async fn run_agent_turn(
         Err(_) => "error",
     };
     timing.end(outcome);
+    // Item 1062: every turn on a compacted chat leaves one telemetry line
+    // (an ordinary chat only; `turn_line` checks the mode).
+    let mut figures = crate::compact_telemetry::TurnFigures {
+        latency_ms: started.elapsed().as_millis() as u64,
+        outcome: outcome.to_string(),
+        ..Default::default()
+    };
+    if let Ok(AgentTurnEnd::Done { outcome, .. }) = &result {
+        figures.usage = outcome.usage;
+        figures.last_round = outcome.last_round;
+        figures.cost_usd = outcome.cost_usd;
+    }
+    if let Some(line) =
+        crate::compact_telemetry::turn_line(session, chat_id, before, &figures, chrono::Utc::now())
+    {
+        crate::compact_telemetry::record(&crate::compact_telemetry::Line::Turn(line));
+    }
     result
 }
 

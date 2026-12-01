@@ -408,9 +408,15 @@ export async function runAct(chat: string, project: string | null, action: ChatA
         }
         if (why) throw new Error(why.replace("\n", " "));
         let failed: string | null = null;
-        await compactNow(chat, project, (t) => (failed = t.startsWith("Compact did not happen") ? t : null), async () => {
-          if (app.activeSessionId === chat) app.events = await api.transcript();
-        });
+        await compactNow(
+          chat,
+          project,
+          (t) => (failed = t.startsWith("Compact did not happen") ? t : null),
+          async () => {
+            if (app.activeSessionId === chat) app.events = await api.transcript();
+          },
+          "phone",
+        );
         if (failed) throw new Error(failed);
         return reply();
       }

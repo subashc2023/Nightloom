@@ -69,6 +69,14 @@ enum Command {
     /// The phone page and Claude Code turns with the desktop app closed:
     /// the listener on this Mac's tailnet address (nightshift item 268)
     Serve(serve::ServeArgs),
+    /// The compact telemetry readout (nightshift item 1062): per chat and
+    /// overall — compactions, undos, tokens saved, cache hit after, record
+    /// searches per turn, dissatisfaction flags, failures, archive folders
+    CompactReport {
+        /// Only lines since: `3d`, `24h`, `90m` or a date `2026-12-01`
+        #[arg(long)]
+        since: Option<String>,
+    },
     /// Write the GitHub workflow that wakes the away server before each
     /// job it keeps a copy of (item 781), from the Mac's job list.
     JobsKnock(serve::KnockArgs),
@@ -128,6 +136,17 @@ async fn main() -> Result<()> {
         }
         Some(Command::Serve(args)) => serve::run(args).await,
         Some(Command::JobsKnock(args)) => serve::knock(args),
+        Some(Command::CompactReport { since }) => {
+            use nightloom_service::compact_telemetry as t;
+            let dir = t::default_dir()
+                .ok_or_else(|| anyhow::anyhow!("no Nightloom home — set HOME or NIGHTLOOM_HOME"))?;
+            let since = since
+                .map(|s| t::parse_since(&s, chrono::Utc::now(), &chrono::Local))
+                .transpose()
+                .map_err(|e| anyhow::anyhow!(e))?;
+            print!("{}", t::report(&dir, since));
+            Ok(())
+        }
         Some(Command::PermissionHook {
             dir,
             side,

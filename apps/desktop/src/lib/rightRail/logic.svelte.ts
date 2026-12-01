@@ -365,7 +365,7 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
   function compact(): void {
     const chat = ccChat;
     if (!chat || ccBlock) return;
-    void compactNow(chat, app.project?.id ?? null, (t) => addToast(t), reloadIfOpen(chat));
+    void compactNow(chat, app.project?.id ?? null, (t) => addToast(t), reloadIfOpen(chat), aside ? "aside" : "mac");
   }
   function uncompact(): void {
     const chat = ccChat;

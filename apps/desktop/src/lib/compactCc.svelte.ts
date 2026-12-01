@@ -108,11 +108,13 @@ export async function compactNow(
   project: string | null,
   toast: (text: string) => void,
   after: () => Promise<void> | void,
+  surface: api.CompactSurface = "mac",
+  trigger: api.CompactTrigger = "click",
 ): Promise<api.ClaudeCompactResult | null> {
   if (compacting[chat]?.stage === "running") return null;
   noteCompact(chat, "running", "Compacting — writing the record and the ledger");
   try {
-    const r = await api.compactClaude(chat, project);
+    const r = await api.compactClaude(chat, project, trigger, surface);
     noteCompact(chat, "done", `Compacted at ${r.turn}`);
     toast(`Compacted at ${r.turn} — the next message starts from the ledger`);
     await after();

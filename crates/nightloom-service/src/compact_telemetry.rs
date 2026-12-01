@@ -1,0 +1,1061 @@
+//! Telemetry for his Compact (nightshift item 1062): enough on every
+//! compaction, every undo and every turn after a compaction to judge over
+//! days how well the custom compact (item 1058) works — and to re-run a
+//! future compaction design on the same inputs and compare.
+//!
+//! On by default, nothing to enable. Where it lives (all under the
+//! Nightloom home, `~/.nightloom`, never in a project folder):
+//!
+//! ```text
+//! telemetry/compact/index.jsonl                       one line per compaction and per undo, every chat
+//! telemetry/compact/chats/<chat>/events.jsonl         that chat's compactions, undos and turns after a compaction
+//! telemetry/compact/chats/<chat>/compactions/<n>/     compaction n's full inputs and outputs, kept forever
+//! ```
+//!
+//! Every file is append-only; nothing here prunes or rewrites. Read it with
+//! `nightloom compact-report [--since 3d|2026-12-01]` ([`report`]).
+//!
+//! What is never stored: his message text (only its length and the
+//! dissatisfaction flags a fixed regex raised), secrets, and anything of an
+//! incognito or ephemeral chat ([`may_record`]). The archive keeps what the
+//! record and the ledger already hold (both derived from the chat by code
+//! and Sonnet), plus the request and reply around them.
+
+use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
+use nightloom_core::{ChatMode, CompactMark, ContentBlock, Session, SessionEvent, Usage};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+/// `~/.nightloom/telemetry/compact` (or under `NIGHTLOOM_HOME`).
+pub fn default_dir() -> Option<PathBuf> {
+    crate::project::config_dir().map(|c| c.join("telemetry").join("compact"))
+}
+
+/// Only an ordinary chat is ever recorded: an incognito or ephemeral chat
+/// leaves nothing here (spec 1062).
+pub fn may_record(mode: ChatMode) -> bool {
+    mode == ChatMode::Normal
+}
+
+fn safe(chat: &str) -> String {
+    chat.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// One chat's telemetry folder.
+pub fn chat_dir(dir: &Path, chat: &str) -> PathBuf {
+    dir.join("chats").join(safe(chat))
+}
+
+/// Where compaction `n` of `chat` keeps its inputs and outputs; a failed
+/// attempt gets its own folder beside the numbered ones.
+pub fn archive_dir(dir: &Path, chat: &str, n: usize, ok: bool, at: DateTime<Utc>) -> PathBuf {
+    let name = if ok {
+        n.to_string()
+    } else {
+        format!("{n}-failed-{}", at.format("%Y%m%dT%H%M%SZ"))
+    };
+    chat_dir(dir, chat).join("compactions").join(name)
+}
+
+/// sha256 as lowercase hex.
+pub fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The Sonnet ledger request's own figures.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Request {
+    pub model: Option<String>,
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_usd: Option<f64>,
+    pub latency_ms: u64,
+}
+
+impl Request {
+    pub fn from_usage(model: Option<String>, u: &Usage, cost: Option<f64>, ms: u64) -> Self {
+        Self {
+            model,
+            input_tokens: u.input_tokens,
+            cache_read_tokens: u.cache_read_tokens.unwrap_or(0),
+            cache_write_tokens: u.cache_write_tokens.unwrap_or(0),
+            output_tokens: u.output_tokens,
+            cost_usd: cost,
+            latency_ms: ms,
+        }
+    }
+}
+
+/// One compaction, done or failed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CompactionLine {
+    pub at: DateTime<Utc>,
+    pub chat: String,
+    #[serde(default)]
+    pub workspace: String,
+    /// The chat's model (its newest reply's).
+    pub model: Option<String>,
+    pub engine: String,
+    /// `click` (his), `auto-cold` or `fly` (automatic, coming next).
+    pub trigger: String,
+    /// `mac`, `aside` or `phone`.
+    pub surface: String,
+    /// The newest reply's context when compacted.
+    pub context_before: u64,
+    /// `record.txt` after this compaction: bytes and turns.
+    pub record_bytes: u64,
+    pub record_turns: u32,
+    /// The turns this compaction added to the record.
+    pub span_turns: u32,
+    pub ledger_chars: usize,
+    pub ledger_bytes: usize,
+    /// Each ledger section's heading and its non-empty lines.
+    pub ledger_sections: Vec<(String, usize)>,
+    /// His messages carried in the seed (all of them, every compaction).
+    pub his_carried: usize,
+    /// The seed (the next request's opening text) in characters.
+    pub seed_chars: usize,
+    pub request: Request,
+    pub ok: bool,
+    pub reason: Option<String>,
+    /// 1st, 2nd… compaction of this chat (a failed one: the number it would have had).
+    pub n: usize,
+    pub merge: bool,
+    /// The CLI session it left, and the record's last turn id.
+    pub from_session: String,
+    pub turn: Option<String>,
+    /// Whole time from his click to the files written.
+    pub total_ms: u64,
+    /// The compaction's archive folder, when one was written.
+    pub archive: Option<String>,
+}
+
+/// One "Continue from the full chat instead".
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct UndoLine {
+    pub at: DateTime<Utc>,
+    pub chat: String,
+    /// The compaction undone: its number, when it was made, how long ago.
+    pub n: usize,
+    pub compacted_at: Option<DateTime<Utc>>,
+    pub after_secs: Option<i64>,
+    /// His messages sent while the chat lived on that compaction.
+    pub turns_while_compacted: usize,
+}
+
+/// One turn on a compacted chat (from the compaction to the next one or
+/// the undo).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct TurnLine {
+    pub at: DateTime<Utc>,
+    pub chat: String,
+    /// The compaction the chat lived on, and this turn's place after it (1 = the seeded first).
+    pub n: usize,
+    pub nth: usize,
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub output_tokens: u64,
+    /// The newest round's prompt + output: what the next request carries.
+    pub context: u64,
+    pub cost_usd: Option<f64>,
+    pub latency_ms: u64,
+    /// Tool calls on `record.txt`: searches (Grep, Glob, grep/rg in Bash) and reads.
+    pub record_searches: usize,
+    pub record_reads: usize,
+    /// search_chats / read_chat calls (the seed names them too).
+    pub chat_searches: usize,
+    /// The reply names a record turn id (`T0123`).
+    pub cites_turn: bool,
+    /// His message that opened this turn: its length and the flags it raised
+    /// (for turn 2 on, his message after the previous reply).
+    pub his_chars: usize,
+    pub flags: Vec<String>,
+    /// `ok`, `error` or `stopped`.
+    pub outcome: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Line {
+    Compaction(Box<CompactionLine>),
+    Undo(UndoLine),
+    Turn(TurnLine),
+}
+
+impl Line {
+    fn chat(&self) -> &str {
+        match self {
+            Line::Compaction(l) => &l.chat,
+            Line::Undo(l) => &l.chat,
+            Line::Turn(l) => &l.chat,
+        }
+    }
+    pub fn at(&self) -> DateTime<Utc> {
+        match self {
+            Line::Compaction(l) => l.at,
+            Line::Undo(l) => l.at,
+            Line::Turn(l) => l.at,
+        }
+    }
+}
+
+fn append_to(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    f.write_all(text.as_bytes())
+}
+
+/// Append `line` to its chat's `events.jsonl` (and a compaction or undo to
+/// `index.jsonl`). Best-effort: telemetry never fails a turn.
+pub fn append(dir: &Path, line: &Line) -> std::io::Result<()> {
+    let mut text = serde_json::to_string(line).map_err(std::io::Error::other)?;
+    text.push('\n');
+    append_to(&chat_dir(dir, line.chat()).join("events.jsonl"), &text)?;
+    if !matches!(line, Line::Turn(_)) {
+        append_to(&dir.join("index.jsonl"), &text)?;
+    }
+    Ok(())
+}
+
+/// [`append`] into [`default_dir`], errors dropped. A test build writes
+/// nothing (the turn tests run compacted chats; his home is never touched).
+pub fn record(line: &Line) {
+    if cfg!(test) {
+        return;
+    }
+    if let Some(dir) = default_dir() {
+        let _ = append(&dir, line);
+    }
+}
+
+/// Each `## ` heading of a ledger and its non-empty lines.
+pub fn ledger_sections(ledger: &str) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for line in ledger.lines() {
+        if let Some(h) = line.strip_prefix("## ") {
+            out.push((h.trim().to_string(), 0));
+        } else if !line.trim().is_empty()
+            && let Some(last) = out.last_mut()
+        {
+            last.1 += 1;
+        }
+    }
+    out
+}
+
+static FLAGS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
+    [
+        ("you forgot", r"(?i)\byou forgot\b"),
+        ("we already", r"(?i)\bwe already\b"),
+        ("I told you", r"(?i)\bi told you\b"),
+        ("again", r"(?i)\bagain\b"),
+        ("no,", r"(?i)\bno,"),
+        ("wrong", r"(?i)\bwrong\b"),
+        ("that's not", r"(?i)\bthat['’]?s not\b"),
+    ]
+    .into_iter()
+    .map(|(k, r)| (k, Regex::new(r).expect("flag regex")))
+    .collect()
+});
+
+/// The dissatisfaction phrases in a message (flagged by regex, never judged).
+pub fn flags(text: &str) -> Vec<String> {
+    FLAGS
+        .iter()
+        .filter(|(_, r)| r.is_match(text))
+        .map(|(k, _)| (*k).to_string())
+        .collect()
+}
+
+static TURN_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bT\d{4,}\b").expect("turn id"));
+
+/// Which compaction `mark` is (1st, 2nd…) among the chat's compact hand-offs.
+pub fn compaction_number(session: &Session, mark: &CompactMark) -> usize {
+    let mut n = 0;
+    for e in session.events() {
+        if let SessionEvent::HandOff {
+            compact: Some(m), ..
+        } = e
+        {
+            n += 1;
+            if m == mark {
+                return n;
+            }
+        }
+    }
+    n
+}
+
+/// When `mark`'s hand-off was recorded and the log index after it.
+fn compacted(session: &Session, mark: &CompactMark) -> Option<(DateTime<Utc>, usize)> {
+    session
+        .events()
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, e)| match e {
+            SessionEvent::HandOff {
+                compact: Some(m),
+                at,
+                ..
+            } if m == mark => Some((*at, i + 1)),
+            _ => None,
+        })
+}
+
+/// The undo line for the chat's live compaction, read before the undo is
+/// recorded. `None` when the chat is not on a compaction.
+pub fn undo_line(session: &Session, chat: &str, now: DateTime<Utc>) -> Option<UndoLine> {
+    let mark = session.active_compact()?;
+    let (at, from) = compacted(session, mark)
+        .map(|(a, i)| (Some(a), i))
+        .unwrap_or((None, session.events().len()));
+    let turns = session.events()[from..]
+        .iter()
+        .filter(|e| matches!(e, SessionEvent::UserMessage { .. }))
+        .count();
+    Some(UndoLine {
+        at: now,
+        chat: chat.to_string(),
+        n: compaction_number(session, mark),
+        compacted_at: at,
+        after_secs: at.map(|a| (now - a).num_seconds()),
+        turns_while_compacted: turns,
+    })
+}
+
+/// A turn's own figures, from the engine's outcome.
+#[derive(Debug, Clone, Default)]
+pub struct TurnFigures {
+    pub usage: Usage,
+    pub last_round: Option<Usage>,
+    pub cost_usd: Option<f64>,
+    pub latency_ms: u64,
+    pub outcome: String,
+}
+
+/// The turn line for the events a turn added (`since` = the log's length
+/// before it), when the chat lives on a compaction and may be recorded.
+pub fn turn_line(
+    session: &Session,
+    chat: &str,
+    since: usize,
+    figures: &TurnFigures,
+    now: DateTime<Utc>,
+) -> Option<TurnLine> {
+    if !may_record(session.mode()) {
+        return None;
+    }
+    let mark = session.active_compact()?;
+    let start = compacted(session, mark).map(|(_, i)| i).unwrap_or(0);
+    let nth = session.events()[start..]
+        .iter()
+        .filter(|e| matches!(e, SessionEvent::UserMessage { .. }))
+        .count();
+    let record_name = Path::new(&mark.record)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "record.txt".into());
+    let mut line = TurnLine {
+        at: now,
+        chat: chat.to_string(),
+        n: compaction_number(session, mark),
+        nth,
+        input_tokens: figures.usage.input_tokens,
+        cache_read_tokens: figures.usage.cache_read_tokens.unwrap_or(0),
+        cache_write_tokens: figures.usage.cache_write_tokens.unwrap_or(0),
+        output_tokens: figures.usage.output_tokens,
+        context: figures
+            .last_round
+            .as_ref()
+            .map(|u| u.input_tokens + u.output_tokens)
+            .unwrap_or(0),
+        cost_usd: figures.cost_usd,
+        latency_ms: figures.latency_ms,
+        outcome: figures.outcome.clone(),
+        ..Default::default()
+    };
+    for e in session.events().iter().skip(since) {
+        match e {
+            SessionEvent::UserMessage { text, .. } => {
+                line.his_chars = text.chars().count();
+                line.flags = flags(text);
+            }
+            SessionEvent::AssistantMessage { blocks, .. } => {
+                for b in blocks {
+                    match b {
+                        ContentBlock::Text { text } => {
+                            if TURN_ID.is_match(text) {
+                                line.cites_turn = true;
+                            }
+                        }
+                        ContentBlock::ToolUse { name, input, .. } => {
+                            let lower = name.to_ascii_lowercase();
+                            if lower.contains("search_chats") || lower.contains("read_chat") {
+                                line.chat_searches += 1;
+                                continue;
+                            }
+                            let args = input.to_string();
+                            if !args.contains(&mark.record) && !args.contains(&record_name) {
+                                continue;
+                            }
+                            let shell_search = lower == "bash"
+                                && input
+                                    .get("command")
+                                    .and_then(|c| c.as_str())
+                                    .is_some_and(|c| {
+                                        c.contains("grep") || c.contains("rg ") || c.contains("ag ")
+                                    });
+                            if lower == "grep" || lower == "glob" || shell_search {
+                                line.record_searches += 1;
+                            } else {
+                                line.record_reads += 1;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(line)
+}
+
+/// Everything compaction `n` is kept with, written once into its archive
+/// folder: enough to re-run a later compaction design on the same input.
+pub struct Archive<'a> {
+    /// `record.txt` as it stands after this compaction (or before, on a failure).
+    pub record: Option<&'a str>,
+    /// This compaction's new span of the record (the request's input).
+    pub span: &'a str,
+    /// The exact request sent to Sonnet, and which template it used.
+    pub request: &'a str,
+    pub prompt_kind: &'a str,
+    pub prompt_sha256: String,
+    pub rule_header_sha256: String,
+    /// What Sonnet returned, verbatim, and the ledger and seed it became.
+    pub reply: Option<&'a str>,
+    pub ledger: Option<&'a str>,
+    pub seed: Option<&'a str>,
+    /// Model, params, the source session, the outcome.
+    pub meta: serde_json::Value,
+}
+
+/// Write `a` into `folder` (created; a file already there is kept).
+pub fn write_archive(folder: &Path, a: &Archive<'_>) -> std::io::Result<()> {
+    std::fs::create_dir_all(folder)?;
+    let put = |name: &str, text: &str| -> std::io::Result<()> {
+        let p = folder.join(name);
+        if p.exists() {
+            return Ok(());
+        }
+        std::fs::write(p, text)
+    };
+    if let Some(r) = a.record {
+        put("record.txt", r)?;
+    }
+    put("span.txt", a.span)?;
+    put("request.txt", a.request)?;
+    if let Some(r) = a.reply {
+        put("reply.txt", r)?;
+    }
+    if let Some(l) = a.ledger {
+        put("ledger.md", l)?;
+    }
+    if let Some(s) = a.seed {
+        put("seed.txt", s)?;
+    }
+    let mut meta = a.meta.clone();
+    if let Some(m) = meta.as_object_mut() {
+        m.insert("prompt_kind".into(), a.prompt_kind.into());
+        m.insert("prompt_sha256".into(), a.prompt_sha256.clone().into());
+        m.insert(
+            "rule_header_sha256".into(),
+            a.rule_header_sha256.clone().into(),
+        );
+    }
+    put(
+        "meta.json",
+        &serde_json::to_string_pretty(&meta).map_err(std::io::Error::other)?,
+    )
+}
+
+/// Every line under `dir`, oldest first, from each chat's `events.jsonl`.
+/// A line that does not parse is skipped.
+pub fn read_all(dir: &Path) -> Vec<Line> {
+    let mut out = Vec::new();
+    let Ok(chats) = std::fs::read_dir(dir.join("chats")) else {
+        return out;
+    };
+    for chat in chats.flatten() {
+        let Ok(text) = std::fs::read_to_string(chat.path().join("events.jsonl")) else {
+            continue;
+        };
+        out.extend(
+            text.lines()
+                .filter_map(|l| serde_json::from_str::<Line>(l).ok()),
+        );
+    }
+    out.sort_by_key(Line::at);
+    out
+}
+
+/// `--since`: `3d`, `24h`, `90m`, or a date `2026-12-01` (local midnight).
+pub fn parse_since<Tz: TimeZone>(
+    text: &str,
+    now: DateTime<Utc>,
+    tz: &Tz,
+) -> Result<DateTime<Utc>, String> {
+    let t = text.trim();
+    let num = |s: &str| s.parse::<i64>().map_err(|_| format!("not a span: {t}"));
+    if let Some(d) = t.strip_suffix('d') {
+        return Ok(now - Duration::days(num(d)?));
+    }
+    if let Some(h) = t.strip_suffix('h') {
+        return Ok(now - Duration::hours(num(h)?));
+    }
+    if let Some(m) = t.strip_suffix('m') {
+        return Ok(now - Duration::minutes(num(m)?));
+    }
+    let date = NaiveDate::parse_from_str(t, "%Y-%m-%d")
+        .map_err(|_| format!("--since takes 3d, 24h, 90m or 2026-12-01, not {t}"))?;
+    let midnight = date.and_hms_opt(0, 0, 0).expect("midnight");
+    tz.from_local_datetime(&midnight)
+        .earliest()
+        .map(|d| d.with_timezone(&Utc))
+        .ok_or_else(|| format!("no local midnight on {t}"))
+}
+
+#[derive(Default)]
+struct Tally {
+    compactions: usize,
+    failures: usize,
+    failure_reasons: Vec<String>,
+    undos: usize,
+    saved: Vec<u64>,
+    before: Vec<u64>,
+    turns: usize,
+    input: u64,
+    cache_read: u64,
+    searches: usize,
+    reads: usize,
+    chat_searches: usize,
+    cites: usize,
+    flagged: usize,
+    flags: BTreeMap<String, usize>,
+    ledger_ms: Vec<u64>,
+    ledger_cost: f64,
+    archives: Vec<String>,
+    undo_turns: Vec<usize>,
+}
+
+impl Tally {
+    fn add(&mut self, lines: &[&Line]) {
+        // The first turn after each compaction, for "tokens saved".
+        let mut waiting: Option<u64> = None;
+        for line in lines {
+            match line {
+                Line::Compaction(c) if c.ok => {
+                    self.compactions += 1;
+                    self.before.push(c.context_before);
+                    self.ledger_ms.push(c.request.latency_ms);
+                    self.ledger_cost += c.request.cost_usd.unwrap_or(0.0);
+                    if let Some(a) = &c.archive {
+                        self.archives.push(a.clone());
+                    }
+                    waiting = Some(c.context_before);
+                }
+                Line::Compaction(c) => {
+                    self.failures += 1;
+                    self.failure_reasons
+                        .push(c.reason.clone().unwrap_or_else(|| "no reason".into()));
+                    self.ledger_cost += c.request.cost_usd.unwrap_or(0.0);
+                    if let Some(a) = &c.archive {
+                        self.archives.push(a.clone());
+                    }
+                }
+                Line::Undo(u) => {
+                    self.undos += 1;
+                    self.undo_turns.push(u.turns_while_compacted);
+                    waiting = None;
+                }
+                Line::Turn(t) => {
+                    self.turns += 1;
+                    self.input += t.input_tokens;
+                    self.cache_read += t.cache_read_tokens;
+                    self.searches += t.record_searches;
+                    self.reads += t.record_reads;
+                    self.chat_searches += t.chat_searches;
+                    self.cites += usize::from(t.cites_turn);
+                    if !t.flags.is_empty() {
+                        self.flagged += 1;
+                    }
+                    for f in &t.flags {
+                        *self.flags.entry(f.clone()).or_default() += 1;
+                    }
+                    if let Some(before) = waiting.take()
+                        && t.context > 0
+                    {
+                        self.saved.push(before.saturating_sub(t.context));
+                    }
+                }
+            }
+        }
+    }
+
+    fn lines(&self, indent: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let avg = |v: &[u64]| {
+            if v.is_empty() {
+                0
+            } else {
+                v.iter().sum::<u64>() / v.len() as u64
+            }
+        };
+        out.push(format!(
+            "{indent}compactions {} (failed {}), undos {}{}",
+            self.compactions,
+            self.failures,
+            self.undos,
+            if self.undo_turns.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " after {} turns",
+                    self.undo_turns
+                        .iter()
+                        .map(usize::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }
+        ));
+        if self.compactions > 0 {
+            out.push(format!(
+                "{indent}context before {}k avg; tokens saved {}k avg (first turn after, {} measured); ledger {:.0}s avg, ${:.2} est.",
+                avg(&self.before) / 1000,
+                avg(&self.saved) / 1000,
+                self.saved.len(),
+                avg(&self.ledger_ms) as f64 / 1000.0,
+                self.ledger_cost
+            ));
+        }
+        if self.turns > 0 {
+            let pct = |a: u64, b: u64| (a * 100).checked_div(b).unwrap_or(0);
+            let per = |a: usize| a as f64 / self.turns as f64;
+            out.push(format!(
+                "{indent}turns after {}: cache hit {}%, record searches {:.2}/turn, reads {:.2}/turn, chat searches {:.2}/turn, cites a turn id {}/{}",
+                self.turns,
+                pct(self.cache_read, self.input),
+                per(self.searches),
+                per(self.reads),
+                per(self.chat_searches),
+                self.cites,
+                self.turns
+            ));
+            out.push(format!(
+                "{indent}dissatisfaction flags: {} of {} messages{}",
+                self.flagged,
+                self.turns,
+                if self.flags.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        " ({})",
+                        self.flags
+                            .iter()
+                            .map(|(k, v)| format!("\"{k}\" ×{v}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }
+            ));
+        }
+        for r in &self.failure_reasons {
+            out.push(format!("{indent}failed: {r}"));
+        }
+        for a in &self.archives {
+            out.push(format!("{indent}archive: {a}"));
+        }
+        out
+    }
+}
+
+/// The readout: per chat, then overall, then one plain line.
+pub fn report(dir: &Path, since: Option<DateTime<Utc>>) -> String {
+    let all = read_all(dir);
+    let lines: Vec<&Line> = all
+        .iter()
+        .filter(|l| since.is_none_or(|s| l.at() >= s))
+        .collect();
+    let mut out = String::new();
+    out.push_str(&format!(
+        "Compact telemetry{} — {}\n",
+        since
+            .map(|s| format!(
+                " since {}",
+                s.with_timezone(&chrono::Local).format("%Y-%m-%d %-I:%M %p")
+            ))
+            .unwrap_or_default(),
+        dir.display()
+    ));
+    if lines.is_empty() {
+        out.push_str("Nothing recorded yet: no compaction in this window.\n");
+        return out;
+    }
+    let mut by_chat: BTreeMap<&str, Vec<&Line>> = BTreeMap::new();
+    for l in &lines {
+        by_chat.entry(l.chat()).or_default().push(l);
+    }
+    let mut total = Tally::default();
+    for (chat, ls) in &by_chat {
+        let workspace = ls.iter().find_map(|l| match l {
+            Line::Compaction(c) if !c.workspace.is_empty() => Some(c.workspace.as_str()),
+            _ => None,
+        });
+        out.push_str(&format!(
+            "\n{chat}{}\n",
+            workspace.map(|w| format!("  ({w})")).unwrap_or_default()
+        ));
+        let mut t = Tally::default();
+        t.add(ls);
+        for l in t.lines("  ") {
+            out.push_str(&l);
+            out.push('\n');
+        }
+        total.add(ls);
+    }
+    out.push_str("\nOverall\n");
+    for l in total
+        .lines("  ")
+        .into_iter()
+        .filter(|l| !l.contains("archive: "))
+    {
+        out.push_str(&l);
+        out.push('\n');
+    }
+    let saved = if total.saved.is_empty() {
+        "no turn after it yet".to_string()
+    } else {
+        format!(
+            "each saved about {}k tokens",
+            total.saved.iter().sum::<u64>() / total.saved.len() as u64 / 1000
+        )
+    };
+    let search = if total.turns == 0 {
+        String::new()
+    } else {
+        format!(
+            "; the model looked in the record on {} of {} turns; you pushed back in {} of {} messages",
+            lines
+                .iter()
+                .filter(|l| matches!(l, Line::Turn(t) if t.record_searches + t.record_reads > 0))
+                .count(),
+            total.turns,
+            total.flagged,
+            total.turns
+        )
+    };
+    out.push_str(&format!(
+        "\nIn short: {} compaction{} in {} chat{}, {} failed, {} undone; {saved}{search}.\n",
+        total.compactions,
+        if total.compactions == 1 { "" } else { "s" },
+        by_chat.len(),
+        if by_chat.len() == 1 { "" } else { "s" },
+        total.failures,
+        total.undos,
+    ));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flags_catch_the_listed_phrases_only() {
+        assert_eq!(
+            flags("No, you forgot the cache. We already did that AGAIN"),
+            vec!["you forgot", "we already", "again", "no,"]
+        );
+        assert_eq!(
+            flags("That’s not it, wrong file"),
+            vec!["wrong", "that's not"]
+        );
+        assert!(flags("nothing to see; another go").is_empty());
+        assert!(flags("Know, gain, wronged").is_empty());
+    }
+
+    #[test]
+    fn ledger_sections_count_their_lines() {
+        let s = ledger_sections("intro\n## 1. Now\na\n\nb\n## 5. Open questions\nNone.\n");
+        assert_eq!(
+            s,
+            vec![
+                ("1. Now".to_string(), 2),
+                ("5. Open questions".to_string(), 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn since_reads_spans_and_dates() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 1, 18, 0, 0).unwrap();
+        assert_eq!(
+            parse_since("3d", now, &Utc).unwrap(),
+            now - Duration::days(3)
+        );
+        assert_eq!(
+            parse_since("24h", now, &Utc).unwrap(),
+            now - Duration::hours(24)
+        );
+        assert_eq!(
+            parse_since("2026-11-30", now, &Utc).unwrap(),
+            Utc.with_ymd_and_hms(2026, 11, 30, 0, 0, 0).unwrap()
+        );
+        assert!(parse_since("soon", now, &Utc).is_err());
+    }
+
+    fn scratch() -> PathBuf {
+        std::env::temp_dir().join(format!("nightloom-telemetry-{}", uuid::Uuid::new_v4()))
+    }
+
+    fn usage(input: u64, read: u64, write: u64, output: u64) -> Usage {
+        Usage {
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_tokens: Some(read),
+            cache_write_tokens: Some(write),
+            ..Default::default()
+        }
+    }
+
+    /// Spec 1062's check: a compaction, two turns and an undo produce the
+    /// expected records, and the report prints them.
+    #[test]
+    fn a_compaction_two_turns_and_an_undo_are_recorded_and_reported() {
+        let dir = scratch().join("telemetry");
+        let chat = "chat-1062";
+        let mut session = Session::new();
+        session.record_user_message("start", vec![], vec![], false);
+        session.record_agent_session("claude-code", "cli-old");
+        let mark = CompactMark {
+            from_session: "cli-old".into(),
+            record: "/p/.nightloom/compact/chat-1062/record.txt".into(),
+            turn: "T0042".into(),
+        };
+        session.record_compact("seed".into(), 312_000, mark.clone());
+        let t0 = Utc::now();
+        append(
+            &dir,
+            &Line::Compaction(Box::new(CompactionLine {
+                at: t0,
+                chat: chat.into(),
+                workspace: "/p".into(),
+                engine: "claude-code".into(),
+                trigger: "click".into(),
+                surface: "mac".into(),
+                context_before: 312_000,
+                record_turns: 42,
+                span_turns: 42,
+                ledger_sections: ledger_sections("## 1. Now\nx\n"),
+                request: Request {
+                    latency_ms: 70_000,
+                    cost_usd: Some(0.3),
+                    ..Default::default()
+                },
+                ok: true,
+                n: 1,
+                from_session: "cli-old".into(),
+                turn: Some("T0042".into()),
+                archive: Some("/arch/1".into()),
+                ..Default::default()
+            })),
+        )
+        .unwrap();
+
+        // Turn 1: the seeded first; the model greps the record and cites a turn.
+        let before = session.events().len();
+        session.record_user_message("where were we", vec![], vec![], false);
+        session.record_agent_session("claude-code", "cli-new");
+        session.record_assistant_priced(
+            "claude-opus",
+            vec![
+                ContentBlock::ToolUse {
+                    id: "1".into(),
+                    name: "Grep".into(),
+                    input: serde_json::json!({"pattern": "cache", "path": mark.record}),
+                    signature: None,
+                },
+                ContentBlock::Text {
+                    text: "At T0031 you chose the 1h cache.".into(),
+                },
+            ],
+            Some("end_turn".into()),
+            usage(40_000, 0, 39_000, 500),
+            None,
+        );
+        let f1 = TurnFigures {
+            usage: usage(40_000, 0, 39_000, 500),
+            last_round: Some(usage(40_000, 0, 39_000, 500)),
+            latency_ms: 9_000,
+            outcome: "ok".into(),
+            ..Default::default()
+        };
+        let l1 = turn_line(&session, chat, before, &f1, Utc::now()).unwrap();
+        assert_eq!(
+            (l1.n, l1.nth, l1.record_searches, l1.record_reads),
+            (1, 1, 1, 0)
+        );
+        assert!(l1.cites_turn);
+        assert_eq!(l1.context, 40_500);
+        assert_eq!(l1.his_chars, 13);
+        assert!(l1.flags.is_empty());
+        append(&dir, &Line::Turn(l1)).unwrap();
+
+        // Turn 2: he pushes back; the model reads the record.
+        let before = session.events().len();
+        session.record_user_message("No, we already decided that", vec![], vec![], false);
+        session.record_assistant_priced(
+            "claude-opus",
+            vec![ContentBlock::ToolUse {
+                id: "2".into(),
+                name: "Read".into(),
+                input: serde_json::json!({"file_path": mark.record}),
+                signature: None,
+            }],
+            Some("end_turn".into()),
+            usage(42_000, 40_000, 2_000, 300),
+            None,
+        );
+        let f2 = TurnFigures {
+            usage: usage(42_000, 40_000, 2_000, 300),
+            last_round: Some(usage(42_000, 40_000, 2_000, 300)),
+            latency_ms: 5_000,
+            outcome: "ok".into(),
+            ..Default::default()
+        };
+        let l2 = turn_line(&session, chat, before, &f2, Utc::now()).unwrap();
+        assert_eq!((l2.nth, l2.record_searches, l2.record_reads), (2, 0, 1));
+        assert_eq!(l2.flags, vec!["we already", "no,"]);
+        assert!(!l2.cites_turn);
+        append(&dir, &Line::Turn(l2)).unwrap();
+
+        // The undo: two messages were sent while compacted.
+        let undo = undo_line(&session, chat, Utc::now()).unwrap();
+        assert_eq!((undo.n, undo.turns_while_compacted), (1, 2));
+        assert!(undo.after_secs.unwrap() >= 0);
+        append(&dir, &Line::Undo(undo)).unwrap();
+        session.undo_compact();
+        // After the undo nothing more is a turn after a compaction.
+        assert!(turn_line(&session, chat, session.events().len(), &f2, Utc::now()).is_none());
+
+        let lines = read_all(&dir);
+        assert_eq!(lines.len(), 4);
+        let index = std::fs::read_to_string(dir.join("index.jsonl")).unwrap();
+        assert_eq!(index.lines().count(), 2, "compaction and undo only");
+
+        let text = report(&dir, None);
+        eprintln!("{text}");
+        assert!(text.contains("chat-1062  (/p)"), "{text}");
+        assert!(
+            text.contains("compactions 1 (failed 0), undos 1 after 2 turns"),
+            "{text}"
+        );
+        assert!(text.contains("tokens saved 271k avg"), "{text}");
+        assert!(text.contains("cache hit 48%"), "{text}");
+        assert!(
+            text.contains("record searches 0.50/turn, reads 0.50/turn"),
+            "{text}"
+        );
+        assert!(text.contains("cites a turn id 1/2"), "{text}");
+        assert!(
+            text.contains("dissatisfaction flags: 1 of 2 messages"),
+            "{text}"
+        );
+        assert!(text.contains("archive: /arch/1"), "{text}");
+        assert!(
+            text.contains("In short: 1 compaction in 1 chat, 0 failed, 1 undone"),
+            "{text}"
+        );
+        // A window after everything shows nothing.
+        let later = report(&dir, Some(Utc::now() + Duration::hours(1)));
+        assert!(later.contains("Nothing recorded yet"), "{later}");
+    }
+
+    #[test]
+    fn an_incognito_chat_records_no_turn() {
+        assert!(!may_record(ChatMode::Incognito));
+        assert!(!may_record(ChatMode::Ephemeral));
+        assert!(may_record(ChatMode::Normal));
+    }
+
+    #[test]
+    fn the_archive_keeps_every_input_and_output() {
+        let tmp = scratch();
+        let at = Utc.with_ymd_and_hms(2026, 12, 1, 18, 0, 0).unwrap();
+        let folder = archive_dir(&tmp, "c/1", 2, true, at);
+        assert!(folder.ends_with("chats/c_1/compactions/2"));
+        assert!(
+            archive_dir(&tmp, "c", 3, false, at).ends_with("compactions/3-failed-20261201T180000Z")
+        );
+        write_archive(
+            &folder,
+            &Archive {
+                record: Some("T0001 HIM hi\n"),
+                span: "T0001 HIM hi\n",
+                request: "PROMPT\nT0001 HIM hi\n",
+                prompt_kind: "first",
+                prompt_sha256: sha256(b"PROMPT"),
+                rule_header_sha256: sha256(b"H"),
+                reply: Some("## 1. Now\nx"),
+                ledger: Some("## 1. Now\nx\n"),
+                seed: Some("H ## 1. Now"),
+                meta: serde_json::json!({"model": "sonnet"}),
+            },
+        )
+        .unwrap();
+        for f in [
+            "record.txt",
+            "span.txt",
+            "request.txt",
+            "reply.txt",
+            "ledger.md",
+            "seed.txt",
+            "meta.json",
+        ] {
+            assert!(folder.join(f).is_file(), "{f}");
+        }
+        let meta: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(folder.join("meta.json")).unwrap())
+                .unwrap();
+        assert_eq!(meta["prompt_kind"], "first");
+        assert_eq!(meta["model"], "sonnet");
+        assert_eq!(meta["prompt_sha256"].as_str().unwrap().len(), 64);
+    }
+}

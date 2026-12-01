@@ -22,6 +22,8 @@ chrono.workspace = true
 jiff = "0.2"
 async-trait.workspace = true
 regex.workspace = true
+# Item 1062: the compaction archive names its inputs by sha256 (already in the lock).
+sha2 = "0.10"
 globset.workspace = true
 walkdir.workspace = true
 uuid.workspace = true

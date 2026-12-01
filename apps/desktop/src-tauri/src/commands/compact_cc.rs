@@ -11,9 +11,11 @@
 use crate::*;
 use nightloom_core::CompactMark;
 use nightloom_service::compact_ledger::{self, Folder};
+use nightloom_service::compact_telemetry::{self as telemetry, CompactionLine, Line};
 use nightloom_service::{ClaudeCodeAgent, PassSpec};
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex};
+use std::time::Instant;
 
 /// Chats with a compaction running, so a second click is refused.
 static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
@@ -61,15 +63,86 @@ pub(crate) struct CompactReply {
     ledger_chars: usize,
 }
 
+/// Item 1062: what one compaction leaves for telemetry, filled as [`run`]
+/// goes. `recordable` turns true only once the chat is read as an ordinary
+/// one: an incognito or ephemeral chat, or a refusal before the chat was
+/// read (busy), leaves nothing.
+#[derive(Default)]
+struct Draft {
+    line: CompactionLine,
+    recordable: bool,
+    span: Option<String>,
+    request: Option<String>,
+    reply: Option<String>,
+    ledger: Option<String>,
+    seed: Option<String>,
+    record_text: Option<String>,
+    meta: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Write the draft's line and its archive (`compactions/<n>/`), off the
+/// runtime; best-effort, never failing the compaction.
+async fn keep(mut d: Draft, out: &Result<CompactReply, String>, started: Instant) {
+    if !d.recordable {
+        return;
+    }
+    let Some(dir) = telemetry::default_dir() else {
+        return;
+    };
+    d.line.ok = out.is_ok();
+    d.line.reason = out.as_ref().err().cloned();
+    d.line.total_ms = started.elapsed().as_millis() as u64;
+    let _ = blocking(move || -> Result<(), String> {
+        if let Some(request) = &d.request {
+            let folder = telemetry::archive_dir(&dir, &d.line.chat, d.line.n, d.line.ok, d.line.at);
+            let mut meta = d.meta.clone();
+            meta.insert(
+                "line".into(),
+                serde_json::to_value(&d.line).unwrap_or_default(),
+            );
+            let kind = if d.line.merge { "merge" } else { "first" };
+            let template = if d.line.merge {
+                compact_ledger::MERGE_PROMPT
+            } else {
+                compact_ledger::LEDGER_PROMPT
+            };
+            let written = telemetry::write_archive(
+                &folder,
+                &telemetry::Archive {
+                    record: d.record_text.as_deref(),
+                    span: d.span.as_deref().unwrap_or(""),
+                    request,
+                    prompt_kind: kind,
+                    prompt_sha256: telemetry::sha256(template.as_bytes()),
+                    rule_header_sha256: telemetry::sha256(compact_ledger::RULE_HEADER.as_bytes()),
+                    reply: d.reply.as_deref(),
+                    ledger: d.ledger.as_deref(),
+                    seed: d.seed.as_deref(),
+                    meta: serde_json::Value::Object(meta),
+                },
+            );
+            if written.is_ok() {
+                d.line.archive = Some(folder.to_string_lossy().into_owned());
+            }
+        }
+        telemetry::append(&dir, &Line::Compaction(Box::new(d.line))).map_err(|e| e.to_string())
+    })
+    .await;
+}
+
 /// Compact chat `chat` (of `project`; `None` is the app-data folder): see
 /// the module docs. Refused while the chat's turn or an aside runs, on an
 /// incognito or ephemeral chat, and on a chat with no Claude Code session.
+/// `trigger` is `click` (his; the default), `auto-cold` or `fly`;
+/// `surface` is `mac` (the default), `aside` or `phone` — telemetry only.
 #[tauri::command]
 pub(crate) async fn compact_claude(
     app: AppHandle,
     state: State<'_, AppState>,
     chat: String,
     project: Option<String>,
+    trigger: Option<String>,
+    surface: Option<String>,
 ) -> Result<CompactReply, String> {
     {
         let mut running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
@@ -77,11 +150,19 @@ pub(crate) async fn compact_claude(
             return Err("This chat is already compacting".into());
         }
     }
-    let out = run(&app, &state, &chat, project.as_deref()).await;
+    let started = Instant::now();
+    let mut draft = Draft::default();
+    draft.line.at = chrono::Utc::now();
+    draft.line.chat = chat.clone();
+    draft.line.engine = "claude-code".into();
+    draft.line.trigger = trigger.unwrap_or_else(|| "click".into());
+    draft.line.surface = surface.unwrap_or_else(|| "mac".into());
+    let out = run(&app, &state, &chat, project.as_deref(), &mut draft).await;
     RUNNING
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .remove(&chat);
+    keep(draft, &out, started).await;
     match &out {
         Ok(r) => tell(
             &app,
@@ -102,6 +183,7 @@ async fn run(
     state: &AppState,
     chat: &str,
     project: Option<&str>,
+    draft: &mut Draft,
 ) -> Result<CompactReply, String> {
     let target = chat_target(state, chat, project).await?;
     // The chat's agent, only to read its spec; never waited on (a turn or
@@ -133,6 +215,8 @@ async fn run(
                 return Err("Compact is off in a chat that keeps no log".into());
             }
         }
+        draft.recordable = telemetry::may_record(session.mode());
+        draft.line.model = nightloom_service::agent_turn::last_model(session);
         let id = resume_of(session)
             .ok_or("Nothing to compact yet — this chat has no Claude Code session")?;
         (
@@ -147,24 +231,68 @@ async fn run(
         "running",
         "Compacting — writing the record and the ledger",
     );
+    draft.line.context_before = context;
+    draft.line.from_session = session_id.clone();
+    draft.line.workspace = spec.workspace.to_string_lossy().into_owned();
     let workspace = spec.workspace.clone();
     let folder_dir = compact_ledger::compact_dir(&workspace, chat);
     let sid = session_id.clone();
-    let plan = blocking(move || -> Result<compact_ledger::Plan, String> {
+    let (plan, source) = blocking(move || -> Result<_, String> {
         let projects = cli_session::projects_dir().ok_or("no home folder")?;
         let file = cli_session::find(&projects, &workspace, &sid).map_err(|e| e.to_string())?;
         let text =
             std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        compact_ledger::plan(Folder::new(folder_dir), &text, &chrono::Local)
-            .map_err(|e| e.to_string())
+        // Item 1062: the source the record was rendered from, by hash.
+        let source = serde_json::json!({
+            "session": sid,
+            "file": file.to_string_lossy(),
+            "bytes": text.len(),
+            "sha256": telemetry::sha256(text.as_bytes()),
+        });
+        let plan = compact_ledger::plan(Folder::new(folder_dir), &text, &chrono::Local)
+            .map_err(|e| e.to_string())?;
+        Ok((plan, source))
     })
     .await?;
+    draft.line.n = plan.state.compactions.len() + 1;
+    draft.line.merge = plan.old_ledger.is_some();
+    draft.line.span_turns = plan.span.next_turn.saturating_sub(plan.span.first_turn);
+    draft.span = Some(plan.span.text());
+    draft.request = Some(plan.request.clone());
+    let mut source = source;
+    if let Some(o) = source.as_object_mut() {
+        o.insert("first_uuid".into(), plan.span.ids.first().cloned().into());
+        o.insert("last_uuid".into(), plan.span.ids.last().cloned().into());
+        o.insert(
+            "first_turn".into(),
+            compact_ledger::turn_id(plan.span.first_turn).into(),
+        );
+        o.insert(
+            "last_turn".into(),
+            compact_ledger::turn_id(plan.span.next_turn.saturating_sub(1)).into(),
+        );
+    }
+    draft.meta.insert("source".into(), source);
+    draft.meta.insert(
+        "params".into(),
+        serde_json::json!({
+            "model": compact_ledger::LEDGER_MODEL,
+            "tools": [],
+            "max_turns": 1,
+            "no_session_persistence": true,
+            "safe_mode": spec.safe_mode,
+            "use_subscription": spec.use_subscription,
+            "nightloom_version": env!("CARGO_PKG_VERSION"),
+        }),
+    );
+    let record_turns = plan.span.next_turn.saturating_sub(1);
     // The Sonnet request: no tools, no project, no session kept.
     let scratch = std::env::temp_dir().join("nightloom-compact-ledger");
     std::fs::create_dir_all(&scratch).map_err(|e| format!("no scratch folder: {e}"))?;
     let mut pass = PassSpec::new(spec.binary.clone(), Vec::new());
     pass.safe_mode = spec.safe_mode;
     pass.use_subscription = spec.use_subscription;
+    let asked = Instant::now();
     let outcome = ClaudeCodeAgent::new(compact_ledger::ledger_spec(&pass, &scratch))
         .run_turn(
             plan.request.as_str(),
@@ -173,6 +301,13 @@ async fn run(
         )
         .await
         .map_err(|e| format!("The ledger request failed: {e} — nothing changed"))?;
+    draft.line.request = telemetry::Request::from_usage(
+        outcome.model.clone(),
+        &outcome.usage,
+        outcome.cost_usd,
+        asked.elapsed().as_millis() as u64,
+    );
+    draft.reply = Some(outcome.text.clone());
     if outcome.is_error {
         return Err(format!(
             "The ledger request failed: {} — nothing changed",
@@ -191,6 +326,24 @@ async fn run(
     let (sid, cid) = (session_id.clone(), chat.to_string());
     let done = blocking(move || plan.finish(&reply, &sid, &cid).map_err(|e| e.to_string())).await?;
     let record = done.record.to_string_lossy().into_owned();
+    // Item 1062: the files as this compaction left them.
+    {
+        let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+        let text = read(done.record.clone());
+        let ledger = read(done.record.with_file_name("ledger.md"));
+        let his = read(done.record.with_file_name("his-messages.txt"));
+        draft.line.record_bytes = text.len() as u64;
+        draft.line.record_turns = record_turns;
+        draft.line.ledger_chars = ledger.chars().count();
+        draft.line.ledger_bytes = ledger.len();
+        draft.line.ledger_sections = telemetry::ledger_sections(&ledger);
+        draft.line.his_carried = his.lines().filter(|l| !l.trim().is_empty()).count();
+        draft.line.seed_chars = done.seed.chars().count();
+        draft.line.turn = Some(done.turn.clone());
+        draft.record_text = Some(text);
+        draft.ledger = Some(ledger);
+        draft.seed = Some(done.seed.clone());
+    }
     session.record_compact(
         done.seed.clone(),
         context,
@@ -237,9 +390,16 @@ pub(crate) async fn uncompact_claude(
     };
     let mut open = target.try_lock().map_err(|_| BUSY.to_string())?;
     let session = open.as_mut().ok_or("no chat is open")?;
+    // Item 1062: the undo's line, read before the undo is recorded.
+    let undo = telemetry::may_record(session.mode())
+        .then(|| telemetry::undo_line(session, &chat, chrono::Utc::now()))
+        .flatten();
     let from = session
         .undo_compact()
         .ok_or("This chat is not on a compaction now")?;
+    if let Some(line) = undo {
+        telemetry::record(&Line::Undo(line));
+    }
     if let Some(agent) = agent.as_mut() {
         agent.set_resume(Some(from));
     }

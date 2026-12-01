@@ -871,9 +871,18 @@ export interface ClaudeCompactResult {
   ledger_chars: number;
 }
 
+/** Where a compaction came from, for its telemetry line (item 1062). */
+export type CompactTrigger = "click" | "auto-cold" | "fly";
+export type CompactSurface = "mac" | "aside" | "phone";
+
 /** Item 1058: compact Claude Code chat `chat` — record by code, ledger by one Sonnet request. */
-export function compactClaude(chat: string, project: string | null): Promise<ClaudeCompactResult> {
-  return invoke("compact_claude", { chat, project });
+export function compactClaude(
+  chat: string,
+  project: string | null,
+  trigger: CompactTrigger = "click",
+  surface: CompactSurface = "mac",
+): Promise<ClaudeCompactResult> {
+  return invoke("compact_claude", { chat, project, trigger, surface });
 }
 
 /** Item 1058: "Continue from the full chat instead" — back to the session the compaction left. */
