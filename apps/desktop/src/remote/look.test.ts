@@ -96,3 +96,15 @@ describe("item 1066: the phone follows the Mac's look", () => {
     expect(hostLook("jarvis")).toBeNull();
   });
 });
+
+describe("item 1065: the drawer motion (dev switch)", () => {
+  it("defaults to ride and reads only the known motions", async () => {
+    const { loadDrawerMotion, DRAWER_MOTION_KEY } = await import("./look");
+    const st = (v: string | null) => ({ getItem: (k: string) => (k === DRAWER_MOTION_KEY ? v : null) });
+    expect(loadDrawerMotion(st(null))).toBe("ride");
+    expect(loadDrawerMotion(st("sink"))).toBe("sink");
+    expect(loadDrawerMotion(st("morph"))).toBe("morph");
+    expect(loadDrawerMotion(st("spin"))).toBe("ride");
+    expect(loadDrawerMotion(null)).toBe("ride");
+  });
+});
