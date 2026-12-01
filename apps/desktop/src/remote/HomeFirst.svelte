@@ -73,6 +73,7 @@
     scanBody,
     scanWhen,
     stopWords,
+    noPhoneWords,
     setFold,
     withScroll,
     type HomeSection,
@@ -182,6 +183,7 @@
   const header = $derived(headerWords(total, today, needsRead));
   const headParts = $derived(header.split(" · "));
   const stop = $derived(stopWords(today));
+  const noPhone = $derived(noPhoneWords(today));
   const fromAway = $derived(active === "away" && macPaired);
   const asOf = $derived(asOfWords(fromAway, feed?.as_of ?? null, (ms) => clock12(ms)));
   const scanJob = $derived(jobs.find((j) => j.id === "home-morning-scan") ?? null);
@@ -605,6 +607,7 @@
     </div>
   {/if}
   {#if stop}<p class="h-stop" role="status">{stop}</p>{/if}
+  {#if noPhone}<p class="h-stop" role="status" data-no-phone>{noPhone}</p>{/if}
   {#if asOf}<p class="h-asof">{asOf}</p>{/if}
   {#if problem}<p class="h-asof">{problem}</p>{/if}
   {#if resume}

@@ -78,12 +78,17 @@ pub(crate) async fn home_today() -> Result<home::guard::Today, String> {
             nightloom_service::plan_usage::current(nightloom_service::plan_usage::MaxAge::OnHand);
         let now = chrono::Utc::now();
         let pace = home::guard::pace_in(&config, now);
-        Ok::<_, String>(home::guard::today(
+        let mut today = home::guard::today(
             &config,
             Some(&plan),
             Some(&pace),
             chrono::Local::now().date_naive(),
-        ))
+        );
+        // Item 1050: the phones the Mac would push to (none = none told).
+        today.phones = Some(nightloom_service::push::Push::subscriptions_in(
+            &nightloom_service::push::Push::dir_under(&config),
+        ));
+        Ok::<_, String>(today)
     })
     .await
 }

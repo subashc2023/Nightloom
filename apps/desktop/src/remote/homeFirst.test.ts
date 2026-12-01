@@ -19,6 +19,7 @@ import {
   scanBody,
   scanWhen,
   stopWords,
+  noPhoneWords,
   toggleFold,
   tokensShort,
   withScroll,
@@ -67,6 +68,12 @@ describe("the header (763 H8)", () => {
     expect(stopWords({ ...today, stop: "the 5-hour window is at 82%" })).toBe("Home's own runs are paused: the 5-hour window is at 82%");
     expect(stopWords(today)).toBeNull();
     expect(stopWords(null)).toBeNull();
+  });
+  it("says no phone will be told only when the host counts none (item 1050)", () => {
+    expect(noPhoneWords({ ...today, phones: 0 })).toMatch(/^No phone will be told/);
+    expect(noPhoneWords({ ...today, phones: 1 })).toBeNull();
+    expect(noPhoneWords(today)).toBeNull(); // an older host says nothing
+    expect(noPhoneWords(null)).toBeNull();
   });
   it("says 'as of' only for the away server's copy", () => {
     expect(asOfWords(false, 1, clock)).toBeNull();

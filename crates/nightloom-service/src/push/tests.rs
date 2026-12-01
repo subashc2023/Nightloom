@@ -125,6 +125,10 @@ fn a_subscription_is_kept_replaced_by_endpoint_and_forgotten() {
     p.subscribe(phone(APPLE, &key)).unwrap();
     p.subscribe(phone(APPLE2, &key)).unwrap();
     assert_eq!(p.status().unwrap().subscriptions, 2);
+    // Item 1050: the count Home warns on, from the store and from the file.
+    assert_eq!(p.subscription_count(), 2);
+    assert_eq!(Push::subscriptions_in(&dir), 2);
+    assert_eq!(Push::subscriptions_in(&dir.join("nowhere")), 0);
     // On disk, private, and read by a second instance.
     let again = Push::with_transport(dir.clone(), "mac", Arc::new(Recorder::default()));
     assert_eq!(again.status().unwrap().subscriptions, 2);

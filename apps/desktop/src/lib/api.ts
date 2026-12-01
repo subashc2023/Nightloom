@@ -2715,6 +2715,8 @@ export interface HomeToday {
   week: number | null;
   five_hour: number | null;
   stop: string | null;
+  /** Item 1050: phones the Mac would push to; 0 = none would be told. */
+  phones?: number;
 }
 export function homeToday(): Promise<HomeToday> {
   return invoke("home_today");

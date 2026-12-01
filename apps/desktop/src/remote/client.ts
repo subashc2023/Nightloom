@@ -830,6 +830,8 @@ export interface HomeTodayWire {
   week: number | null;
   five_hour: number | null;
   stop: string | null;
+  /** Item 1050: phones this host would push to; 0 = no phone will be told. Absent from an older host. */
+  phones?: number;
 }
 
 /** One row of Home's feed (`home/feed.jsonl`). */

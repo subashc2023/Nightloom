@@ -234,12 +234,10 @@ async fn today(State(shared): State<Arc<Shared>>) -> Response {
     let plan = shared.host.usage().await.ok().map(|u| u.plan);
     let pace = home::guard::pace_in(&config, chrono::Utc::now());
     let date = chrono::Local::now().date_naive();
-    answer(Ok::<_, String>(home::guard::today(
-        &config,
-        plan.as_ref(),
-        Some(&pace),
-        date,
-    )))
+    let mut today = home::guard::today(&config, plan.as_ref(), Some(&pace), date);
+    // Item 1050: whether this host can tell a phone anything at all.
+    today.phones = shared.host.push().map(|p| p.subscription_count());
+    answer(Ok::<_, String>(today))
 }
 
 async fn seen(State(shared): State<Arc<Shared>>) -> Response {

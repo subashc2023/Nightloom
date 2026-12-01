@@ -46,6 +46,14 @@ export function stopWords(today: HomeTodayWire | null): string | null {
   return why ? `Home's own runs are paused: ${why}` : null;
 }
 
+/** Item 1050: the line under the header when this host can push to no phone — measured on 2026-11-30, neither
+ *  the Mac nor the away server held a subscription, so nothing Home did could reach him. Null when it can, or
+ *  when the host does not say (an older build). Pure. */
+export function noPhoneWords(today: HomeTodayWire | null): string | null {
+  if (today?.phones !== 0) return null;
+  return "No phone will be told: notifications are off for this host. Turn them on: ☰ → Notifications.";
+}
+
 /** "as of 11:40 PM" when the rows came from the away server because the
  *  Mac did not answer; null when they are the Mac's own (live). */
 export function asOfWords(fromAway: boolean, asOf: number | null, clock: (ms: number) => string): string | null {

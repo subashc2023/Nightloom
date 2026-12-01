@@ -58,6 +58,11 @@ pub struct Today {
     pub five_hour: Option<u8>,
     /// Why unattended Home runs are stopped now, in his words.
     pub stop: Option<String>,
+    /// Item 1050: the phones this host would push to; `Some(0)` is "no
+    /// phone will be told". Filled by the host that answers (left out by
+    /// one that cannot say).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phones: Option<usize>,
 }
 
 /// The daily cap, percent of the week.
@@ -326,6 +331,7 @@ pub fn today(
         week: plan.and_then(|p| p.seven_day),
         five_hour: plan.and_then(|p| p.five_hour),
         stop,
+        phones: None,
     }
 }
 

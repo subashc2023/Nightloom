@@ -369,6 +369,16 @@ impl Push {
         home.join("remote").join("push")
     }
 
+    /// Item 1050: the phones subscribed in `dir` (a [`Push::dir_under`]),
+    /// read from the file — for a reader that holds no `Push` (the Mac's
+    /// Home row). A missing or unreadable file is none.
+    pub fn subscriptions_in(dir: &Path) -> usize {
+        std::fs::read(dir.join("subscriptions.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Vec<Subscription>>(&b).ok())
+            .map_or(0, |v| v.len())
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -421,6 +431,13 @@ impl Push {
     pub fn public_key(&self) -> Result<String, String> {
         let mut inner = self.lock();
         Ok(self.vapid(&mut inner)?.public_key())
+    }
+
+    /// Item 1050: how many phones this host would push to, without making
+    /// a key (Home says when the answer is none).
+    pub fn subscription_count(&self) -> usize {
+        let mut inner = self.lock();
+        self.subs(&mut inner).len()
     }
 
     pub fn status(&self) -> Result<Status, String> {
