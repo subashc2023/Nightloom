@@ -311,6 +311,64 @@ export function columnAtRest(colH: number, slotH: number, slotMin: number): numb
   return Math.max(0, colH - (slotH - slotMin));
 }
 
+/**
+ * Item 1046 (his bug, 2026-11-30: the dial at a third of its size): 839's
+ * `slotMin` was the least box height *seen*, so a page that opened with a
+ * long draft already in the box (a restored draft, a prefill, attachments)
+ * never saw the box at rest and sized the dial against the grown box. The
+ * slot's height at rest is now worked out from its geometry as it stands:
+ * the slot less the text box's growth past one line (`boxH` − `oneLineH`)
+ * and less the rows that come and go with what it holds (`extrasH`: the
+ * attachment strip, a long paste's offer, a lost-paste note). Pure.
+ */
+export function slotAtRest(slotH: number, boxH: number, oneLineH: number, extrasH: number): number {
+  if (!(slotH > 0)) return slotH;
+  const growth = boxH > 0 && oneLineH > 0 ? Math.max(0, boxH - oneLineH) : 0;
+  return Math.max(0, slotH - growth - Math.max(0, extrasH));
+}
+
+/** The rows in the composer that come and go with what the box holds (1046). */
+export const SLOT_EXTRAS = ".attachments, .pick-detail, .lost-paste, .paste-offer";
+
+/** A px length from a computed style ("23.25px"); `fallback` for "normal" or "". */
+function px(v: string, fallback = 0): number {
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/**
+ * The composer slot's height at rest, read off the DOM (1046): the text
+ * box is the plain textarea or the formatted editor (`.cm-editor`, whose
+ * `.cm-content` carries the line height and padding); one line is its
+ * line height plus its vertical padding and border, as `autogrow` sizes
+ * the box (border-box, no floor on the floating composer).
+ */
+export function slotRestHeight(
+  slot: Element,
+  slotH: number,
+  style: (e: Element) => CSSStyleDeclaration = (e) => getComputedStyle(e),
+): number {
+  const box = slot.querySelector<HTMLElement>("textarea[data-own-undo]") ?? slot.querySelector<HTMLElement>(".cm-editor");
+  let boxH = 0;
+  let oneLine = 0;
+  if (box) {
+    const lineEl = box.tagName === "TEXTAREA" ? box : (box.querySelector(".cm-content") ?? box);
+    const s = style(lineEl);
+    const lh = px(s.lineHeight, px(s.fontSize, 15) * 1.2);
+    // Rounded as `autogrow` sizes the box: to its whole-px scrollHeight
+    // (23.25 + 4 → 27; unrounded, the dial came out a pixel short).
+    oneLine = Math.round(lh + px(s.paddingTop) + px(s.paddingBottom) + px(s.borderTopWidth) + px(s.borderBottomWidth));
+    boxH = box.getBoundingClientRect().height;
+  }
+  let extras = 0;
+  for (const el of Array.from(slot.querySelectorAll(SLOT_EXTRAS))) {
+    const s = style(el);
+    if (s.display === "none") continue;
+    extras += el.getBoundingClientRect().height + px(s.marginTop) + px(s.marginBottom);
+  }
+  return slotAtRest(slotH, boxH, oneLine, extras);
+}
+
 /** A thread's `touched` (YYYY-MM-DD) as the list's right-hand date: "today", "Nov 8". */
 export function threadWhen(touched: string | null, now: Date = new Date()): string {
   if (!touched) return "";

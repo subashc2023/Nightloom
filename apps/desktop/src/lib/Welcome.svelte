@@ -54,6 +54,7 @@
     columnWithoutRow,
     dialSize,
     columnAtRest,
+    slotRestHeight,
     greeting,
     quarterLabels,
     readings,
@@ -157,11 +158,18 @@
   /** Page padding (10 + 44), the dial's margin (4) and its box's pad (2 × PAD). */
   // Item 839: the message box's height and the least it has been on this
   // page — its growth (text, attachments) never shrinks the dial.
+  // Item 1046: ~~the least it has been~~ (a page opened on a long draft
+  // never saw the box at rest; the dial came up at a third of its size) —
+  // the box's height at rest, from its geometry as it stands: the slot
+  // less the text's growth past one line and the attachment strip.
   let slotH = $state(0);
+  let slotEl = $state<HTMLElement | undefined>(undefined);
   let slotMin = $state(Infinity);
   $effect(() => {
     const s = slotH;
-    if (s > 0 && s < untrack(() => slotMin)) slotMin = s;
+    const el = slotEl;
+    if (!(s > 0) || !el) return;
+    slotMin = untrack(() => slotRestHeight(el, s));
   });
   const restH = $derived(columnAtRest(colH, slotH, slotMin));
   const size = $derived(dialSize(h, restH + 58 + PAD * 2));
@@ -660,7 +668,7 @@
         <p class="warn">{app.error}</p>
       {/if}
 
-      <div class="composer-slot" bind:clientHeight={slotH} oninput={() => { typed++; keepBoxInView(); }}>
+      <div class="composer-slot" bind:this={slotEl} bind:clientHeight={slotH} oninput={() => { typed++; keepBoxInView(); }}>
         <Composer floating />
       </div>
 
@@ -771,7 +779,14 @@
     position: relative;
     flex: 1;
     min-height: 0;
-    overflow-y: auto;
+    /* Item 1046: `scroll`, not `auto` — the bar's 10 px (app.css's
+       ::-webkit-scrollbar) are kept whether or not the page scrolls, and
+       its track is clear, so nothing shows until there is something to
+       scroll. With `auto` a long draft that made the page scroll took the
+       10 px off the column, a kind's line wrapped, and the dial lost 17 px
+       at 1000 × 748. (`scrollbar-gutter: stable` was not kept by WebKit
+       with the custom bar: measured 692 px wide unscrolled, 682 scrolled.) */
+    overflow-y: scroll;
     overflow-x: hidden;
     display: flex;
     flex-direction: column;
