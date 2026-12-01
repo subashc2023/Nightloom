@@ -18,6 +18,7 @@
    */
   import { onMount, tick, untrack } from "svelte";
   import { fade, fly } from "svelte/transition";
+  import { COPIED_MS, copyIconSvg } from "../lib/copyIcon";
   import { cubicOut } from "svelte/easing";
   import {
     ApiError,
@@ -2618,6 +2619,33 @@
 
   /** Copy without the Clipboard API, which a page served over plain HTTP
    *  (the tailnet listener, blocker 660) does not get. */
+  /** Item 1048 (finish): a whole reply's Copy (its words, without removed parts); the icon is a check a moment. */
+  let copiedRow = $state<number | null>(null);
+  function copyReply(r: Row, i: number) {
+    if (r.kind !== "assistant") return;
+    copy(
+      r.seq
+        .map((x) => (x.kind === "text" && !x.part.removed ? x.part.text : ""))
+        .filter(Boolean)
+        .join("\n\n"),
+    );
+    copiedRow = i;
+    setTimeout(() => (copiedRow = copiedRow === i ? null : copiedRow), COPIED_MS);
+  }
+  // Item 1048 (finish): the New chat sheet's model, effort and mode chips read the rail once, quietly.
+  let railTried = false;
+  $effect(() => {
+    if (!fil || chatId !== null || rail || railTried || !client || !hasFeature(remote, "rail")) return;
+    railTried = true;
+    const c = client;
+    c.rail().then(
+      (r) => {
+        if (!rail) rail = r;
+      },
+      () => {},
+    );
+  });
+
   function copy(text: string) {
     const done = () => note("Copied");
     try {
@@ -3718,7 +3746,13 @@
     </div>
   {:else}
     <header class="top">
-      <button class="icon-btn" onclick={openDrawer} aria-label="Chats and projects">{@render icon("menu")}</button>
+      {#if fil && chatId === null && rows.length === 0 && !liveHere}
+        <!-- Item 1048 (finish), mock phone 11: the New chat sheet closes back to Home (the drawer is an edge swipe, or
+             Home's ☰). -->
+        <button class="icon-btn" onclick={() => openHome()} aria-label="Close the new chat">{@render icon("x")}</button>
+      {:else}
+        <button class="icon-btn" onclick={openDrawer} aria-label="Chats and projects">{@render icon("menu")}</button>
+      {/if}
       <button class="title-btn" onclick={() => (chatId ? (sheet = "chat") : (sheet = "project"))} aria-label={chatId ? "Chat actions" : "Choose the project"}>
         <span class="title">{title}</span>
         <span class="sub">
@@ -3999,40 +4033,30 @@
              avatar (the Claude app's empty chat, `inferred`). -->
         {@const hour = new Date(now).getHours()}
         {#if fil}
-        <!-- Item 572 (f4-phonenew-390): the new-chat page — the dial with the
-             date, the project and the ready line, then the readings. The
-             kinds and the folder's git state are left out: the phone has
-             neither (report "Left out"). -->
-        {@const d = new Date(now)}
+        <!-- Item 1048 (finish), mock phone 11: the New chat sheet — the project and what the chat starts with, as
+             chips (Model and settings opens from the model, effort and mode); the box below. The old dial page's
+             readings (engine, host, plan use) stay as one line; its project cell is the chips. -->
+        {@const here = newProject ?? activePid}
         {@const ready = link === "online" && remote.connected && !remote.busy}
-        <div class="hello4" in:fade={{ duration: motion(200) }}>
-          <div class="h4-dial">
-            <ContextDial size={210} stroke={2} pad={16} minor={60} major={12} share={0} label="Nothing in context yet" />
-            <div class="h4-in">
-              <span class="h4-when">{d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · {clock12(now)}</span>
-              <span class="h4-name">{projectName(newProject)}</span>
-              <span class="h4-ready"><span class="dot" class:ok={ready} class:run={link === "online" && remote.busy} class:bad={link !== "online"}></span>{ready ? "" : link !== "online" ? status : remote.busy ? "Busy in another chat." : status}</span>
-              <span class="h4-zero"><b>0</b> in context</span>
-            </div>
+        <div class="p2nc" in:fly={{ y: 28, duration: motion(260), easing: cubicOut }} data-new-chat>
+          <div class="p2-eb">Project</div>
+          <div class="p2-chips wrap">
+            {#each projects as p (p.id)}
+              <button class="p2-chip p2-g" class:on={here === p.id} onclick={() => chooseProject(p.id)}><span class="p2-pdot {p.id === NO_PROJECT ? 'k-dim' : `p2-h${projectHue(p.id)}`}"></span>{p.name}</button>
+            {:else}
+              <button class="p2-chip p2-g on" onclick={() => (sheet = "project")}>{projectName(newProject)}</button>
+            {/each}
           </div>
-          <div class="h4-read">
-            <div class="h4-cell">
-              <span class="h4-k">Engine</span>
-              <span class="h4-v">{#if remote.connected}<i class="ok">✓</i>{/if}{remote.engine === "claude-code" ? "Claude Code" : remote.engine ?? "none"}</span>
-            </div>
-            <button class="h4-cell" onclick={() => (sheet = "project")}>
-              <span class="h4-k">Project</span>
-              <span class="h4-v">{projectName(newProject)} {@render icon("chev")}</span>
-            </button>
-            <div class="h4-cell">
-              <span class="h4-k">Plan use</span>
-              <span class="h4-v">{usage && usage.plan.five_hour !== null ? `${Math.round(usage.plan.five_hour)}%` : "—"}{usage && usage.plan.seven_day !== null ? ` · ${Math.round(usage.plan.seven_day)}%` : ""}</span>
-            </div>
-            <div class="h4-cell">
-              <span class="h4-k">Host</span>
-              <span class="h4-v">{#if link === "online"}<i class="ok">✓</i>{/if}{active === "away" ? "Away" : "the Mac"}</span>
-            </div>
+          <div class="p2-eb">Starts with</div>
+          <div class="p2-chips wrap">
+            <button class="p2-chip p2-g on" onclick={openRail}>{pillFull}</button>
+            {#if rail?.effort}<button class="p2-chip p2-g" onclick={openRail}>{rail.effort} effort</button>{/if}
+            {#if rail && rail.plan !== undefined}<button class="p2-chip p2-g" onclick={openRail}>{rail.plan ? "Plan mode" : "Normal mode"}</button>{/if}
           </div>
+          <p class="p2nc-read">
+            <span class="dot" class:ok={ready} class:run={link === "online" && remote.busy} class:bad={link !== "online"}></span>
+            {remote.engine === "claude-code" ? "Claude Code" : (remote.engine ?? "No engine")} · {active === "away" ? "Away" : "the Mac"}{ready ? "" : ` · ${link !== "online" ? status : remote.busy ? "busy in another chat" : status}`}{usage && usage.plan.five_hour !== null ? ` · 5h ${Math.round(usage.plan.five_hour)}%` : ""}{usage && usage.plan.seven_day !== null ? ` · week ${Math.round(usage.plan.seven_day)}%` : ""}
+          </p>
           <p class="hello-note">Your first message starts the chat on {active === "away" ? "Away" : "the Mac"}.</p>
         </div>
         {:else}
@@ -4087,6 +4111,15 @@
               </button>
             {/if}
             {#if r.removed}<div class="stamp">removed from the context — long-press to restore</div>
+            {:else if fil}
+              <!-- Item 1048 (finish), mock phone 9: under a whole reply, Copy, More (the long-press menu: Rewind,
+                   Fork) and its cost line. -->
+              {@const line = replyLine(events, r, sizes)}
+              <div class="msg-acts">
+                <button class="ma-btn" onclick={() => copyReply(r, i)} aria-label={copiedRow === i ? "Copied" : "Copy the reply"}>{@html copyIconSvg(copiedRow === i, 16)}</button>
+                <button class="ma-btn" onclick={() => openMenu(r)} aria-label="More: rewind, fork">{@render icon("more")}</button>
+                {#if line}<span class="stamp reply-line">{line}</span>{/if}
+              </div>
             {:else}{@const line = replyLine(events, r, sizes)}{#if line}<div class="stamp reply-line">{line}</div>{/if}{/if}
           </div>
         {:else}
@@ -7500,117 +7533,241 @@
     color: var(--failed);
   }
 
-  /* -- the new-chat page (f4-phonenew-390) -- */
-  .hello4 {
-    margin: 4px auto auto;
-    width: 100%;
-    max-width: 440px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 14px;
-    padding: 0 2px 4vh;
+  /* -- Item 1048 (finish): the chat page as mock phones 9–11 (1048-phone-r2.html) — round glass controls and a
+     centred title, his message a soft glass bubble, whole replies with a Copy / More / cost row, the composer a glass
+     box over its controls with a round amber Send, and the New chat sheet's chips. Jarvis only; every control kept. -- */
+  :global(:where(:root:not([data-layout="classic"]))) .top {
+    background: var(--paper);
+    border-bottom-color: transparent;
+    gap: 8px;
+    padding: 8px 14px;
   }
-  .h4-dial {
-    position: relative;
-    display: grid;
-    place-items: center;
+  :global(:where(:root:not([data-layout="classic"]))) .top > .icon-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.015) 55%, rgba(0, 0, 0, 0.06)), color-mix(in srgb, var(--raised, var(--sheet)) 58%, transparent);
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--accent) 12%, rgba(255, 255, 255, 0.1)),
+      inset 0 1px 0 rgba(255, 255, 255, 0.15),
+      0 8px 22px rgba(0, 0, 0, 0.32);
+    transition:
+      transform 140ms var(--p2-ease),
+      box-shadow 140ms;
   }
-  .h4-in {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
+  :global(:where(:root:not([data-layout="classic"]))) .top > .icon-btn:active {
+    transform: scale(0.93);
+    background: color-mix(in srgb, var(--accent) 14%, var(--term, var(--paper)));
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .title-btn {
     align-items: center;
-    justify-content: center;
-    gap: 6px;
     text-align: center;
-    padding: 0 30px;
   }
-  .h4-when {
+  :global(:where(:root:not([data-layout="classic"]))) .title {
+    font-size: 16px;
+    font-weight: 600;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .sub {
+    justify-content: center;
     font-family: var(--mono);
-    font-size: 11.5px;
-    white-space: nowrap;
+    font-size: 11px;
+    letter-spacing: 0.02em;
     color: var(--dim);
   }
-  .h4-name {
-    font-weight: 300;
-    font-size: 26px;
-    line-height: 1.12;
-    color: var(--ink);
-    overflow-wrap: anywhere;
+  :global(:where(:root:not([data-layout="classic"]))) .ctx-row {
+    background: var(--paper);
+    border-bottom-color: transparent;
+    justify-content: center;
+    font-size: 11.5px;
   }
-  .h4-ready {
+  :global(:where(:root:not([data-layout="classic"]))) .bubble {
+    border-radius: 20px 20px 6px 20px;
+    padding: 9px 14px;
+    font-size: 15.5px;
+    line-height: 1.45;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.01)), var(--raised);
+    border: 1px solid var(--line);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .turn.reply {
+    font-size: 15.5px;
+    line-height: 1.5;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .turn.reply .md :global(ol > li::marker) {
+    color: var(--accent);
+    font: 500 13px var(--mono);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .msg-acts {
     display: flex;
     align-items: center;
-    gap: 7px;
-    font-size: 13.5px;
-    color: var(--ink2);
-  }
-  .h4-zero {
-    font-family: var(--mono);
-    font-size: 13px;
+    gap: 2px;
+    margin: 4px 0 0 -8px;
     color: var(--dim);
   }
-  .h4-zero b {
-    color: var(--ink);
-    font-weight: 500;
-  }
-  .h4-read {
-    width: 100%;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    border: 1px solid var(--line2);
-    border-radius: var(--r2);
-    background: var(--sheet);
-    overflow: hidden;
-  }
-  .h4-cell {
+  :global(:where(:root:not([data-layout="classic"]))) .ma-btn {
     all: unset;
     box-sizing: border-box;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 10px 14px;
-    border-right: 1px solid var(--line);
-    border-bottom: 1px solid var(--line);
-  }
-  button.h4-cell {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    color: var(--dim);
     cursor: pointer;
+    transition:
+      color 140ms,
+      background-color 140ms,
+      transform 140ms;
   }
-  button.h4-cell:active {
-    background: var(--well);
+  :global(:where(:root:not([data-layout="classic"]))) .ma-btn:hover {
+    color: var(--ink);
+    background: color-mix(in srgb, var(--well) 60%, transparent);
   }
-  .h4-cell:nth-child(2n) {
-    border-right: 0;
+  :global(:where(:root:not([data-layout="classic"]))) .ma-btn:active {
+    transform: scale(0.9);
   }
-  .h4-cell:nth-child(n + 3) {
-    border-bottom: 0;
+  :global(:where(:root:not([data-layout="classic"]))) .ma-btn :global(svg) {
+    width: 16px;
+    height: 16px;
   }
-  .h4-k {
-    font-size: 12.5px;
+  :global(:where(:root:not([data-layout="classic"]))) .msg-acts .reply-line {
+    margin: 0 0 0 6px;
+    font-family: var(--mono);
+    font-size: 10.5px;
     color: var(--dim);
   }
-  .h4-v {
+  :global(:where(:root:not([data-layout="classic"]))) .composer {
+    gap: 8px;
+    padding: 10px 10px 8px 12px;
+    border: 1px solid color-mix(in srgb, var(--accent) 12%, rgba(255, 255, 255, 0.1));
+    border-radius: 26px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.015) 55%, rgba(0, 0, 0, 0.06)), color-mix(in srgb, var(--raised, var(--sheet)) 58%, transparent);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.15),
+      0 8px 22px rgba(0, 0, 0, 0.32);
+    transition:
+      border-color 140ms,
+      box-shadow 140ms;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .composer:focus-within {
+    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.15),
+      0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .composer textarea {
+    padding: 4px 6px;
+    font-size: 16.5px;
+    background: transparent;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .attach {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.015) 55%, rgba(0, 0, 0, 0.06)), color-mix(in srgb, var(--raised, var(--sheet)) 58%, transparent);
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--accent) 12%, rgba(255, 255, 255, 0.1)),
+      inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .model-btn,
+  :global(:where(:root:not([data-layout="classic"]))) .aside-btn {
+    position: relative;
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 17px;
+    font-family: var(--mono);
+    font-size: 13.5px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.015) 55%, rgba(0, 0, 0, 0.06)), color-mix(in srgb, var(--raised, var(--sheet)) 58%, transparent);
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--accent) 12%, rgba(255, 255, 255, 0.1)),
+      inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .model-btn::after {
+    content: "";
+    position: absolute;
+    left: 30%;
+    right: 30%;
+    bottom: 1px;
+    height: 1.5px;
+    border-radius: 2px;
+    background: var(--accent);
+    box-shadow: 0 0 6px var(--accent);
+    opacity: 0.8;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .composer :global(.mic:not(.armed)) {
+    background: transparent;
+    box-shadow: none;
+    border-radius: 50%;
+    color: var(--dim);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .send {
+    position: relative;
+    width: 38px;
+    min-width: 38px;
+    height: 38px;
+    padding: 0;
+    border-radius: 50%;
+    justify-content: center;
+    color: var(--on-accent);
+    background: linear-gradient(180deg, #ffc678, var(--accent) 60%, #f0a040);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.4),
+      var(--glow-main);
+    transition:
+      transform 140ms var(--p2-ease),
+      filter 140ms,
+      opacity 140ms;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .send:active {
+    transform: scale(0.92);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .send:disabled {
+    opacity: 0.45;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .send:not(.stop) .ico {
+    display: block;
+    width: 18px;
+    height: 18px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .send .send-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .send.stop {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.015) 55%, rgba(0, 0, 0, 0.06)), color-mix(in srgb, var(--raised, var(--sheet)) 58%, transparent);
+    color: var(--ink);
+    box-shadow:
+      inset 0 0 0 1.5px var(--ink2),
+      inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .p2nc {
+    width: 100%;
+    max-width: 440px;
+    margin: 4px auto auto;
+    padding: 0 2px 3vh;
+    box-sizing: border-box;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .p2nc .p2-chips {
+    gap: 8px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .p2nc-read {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
-    font-size: 15px;
-    font-weight: 500;
-    color: var(--ink);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .h4-v i {
-    font-style: normal;
-    color: var(--done);
-  }
-  .h4-v .ico {
-    width: 14px;
-    height: 14px;
+    margin: 18px 6px 0;
+    font-family: var(--mono);
+    font-size: 11.5px;
     color: var(--dim);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .p2nc .hello-note {
+    text-align: left;
+    margin: 6px 6px 0;
   }
 
   /* -- the drawer and the sheets -- */

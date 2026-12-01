@@ -1,6 +1,6 @@
 <script lang="ts">
   /** Item 1048: the round-2 mock's line icons (24-unit, stroke 1.7), one place for the dock, top bar, tree and rows. */
-  export type P2IconName = "home" | "chats" | "jobs" | "search" | "pencil" | "bell" | "menu" | "chev" | "plus" | "check" | "back" | "x" | "gear" | "stop";
+  export type P2IconName = "home" | "chats" | "jobs" | "search" | "pencil" | "bell" | "menu" | "chev" | "plus" | "check" | "back" | "x" | "gear" | "stop" | "copy" | "more" | "up";
   let { name, cls = "" }: { name: P2IconName; cls?: string } = $props();
 </script>
 
@@ -18,5 +18,8 @@
   {:else if name === "back"}<path d="m14.5 6-6 6 6 6" />
   {:else if name === "x"}<path d="m7 7 10 10M17 7 7 17" />
   {:else if name === "gear"}<circle cx="12" cy="12" r="3" /><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M6 18l1.6-1.6M16.4 7.6 18 6" />
-  {:else if name === "stop"}<rect x="7" y="7" width="10" height="10" rx="2" />{/if}
+  {:else if name === "stop"}<rect x="7" y="7" width="10" height="10" rx="2" />
+  {:else if name === "copy"}<path d="M8 8h11v12H8zM5 16V4h11" />
+  {:else if name === "more"}<path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6" />
+  {:else if name === "up"}<path d="M12 19V5M6 11l6-6 6 6" />{/if}
 </svg>
