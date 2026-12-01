@@ -107,6 +107,7 @@ vi.mock("./api", () => ({
     return { never };
   },
   uncompactClaude: async (chat: string) => calls.push(`uncompact ${chat}`),
+  autoCompactDefault: async () => ({ on: true, floor: 150000 }),
   transcript: async () => [],
 }));
 vi.mock("./asideHistory.svelte", () => ({
@@ -744,9 +745,9 @@ describe("automatic compaction from the phone (item 1063)", () => {
   it("reads and sets Never auto-compact by id, without opening the chat", async () => {
     fake.app.activeSessionId = "c1";
     const read = await runAct("c2", null, { op: "auto_compact_never" });
-    expect(read).toMatchObject({ chat: "c2", events: [], note: "auto" });
+    expect(read).toMatchObject({ chat: "c2", events: [], note: "auto 150000" });
     const set = await runAct("c2", null, { op: "auto_compact_never", never: true });
-    expect(set.note).toBe("never");
+    expect(set.note).toBe("never 150000");
     expect(calls).toEqual(["autoCompactChat c2", "autoCompactChatSet c2 true"]);
     expect(fake.app.activeSessionId).toBe("c1");
   });

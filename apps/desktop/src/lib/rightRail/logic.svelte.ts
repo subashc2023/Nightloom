@@ -9,7 +9,7 @@ import { modelName, spenderName, stackParts, type ScopedLimits, type SessionFigu
 import { mark as handoffMark } from "../handoff.svelte";
 import { handOffNow } from "../manualHandoff.svelte";
 import { activeCompact, compactBlock, compactLabel, compactNow, compactShown, compacting, hasAgentSession, undoCompact, COMPACT_TIP, UNDO_TIP } from "../compactCc.svelte";
-import { autoCompactNever, loadNever, setNever, startAutoCompactNotices } from "../autoCompact.svelte";
+import { autoCompactDefaults, autoCompactNever, loadAutoCompactDefault, loadNever, setNever, startAutoCompactNotices } from "../autoCompact.svelte";
 import { NEVER_LABEL, neverTip } from "../autoCompact";
 import { touchedUntil } from "../keepWarm";
 import { keepWarm } from "../keepWarm.svelte";
@@ -376,6 +376,10 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
     const chat = ccChat;
     if (chat && ccShown) void loadNever(chat, app.project?.id ?? null);
   });
+  // The floor the tooltip names, read from Rust once (150k only when the call fails).
+  $effect(() => {
+    if (ccShown && autoCompactDefaults.floor === null) void loadAutoCompactDefault();
+  });
   function toggleNever(): void {
     const chat = ccChat;
     if (!chat || ccNever === null) return;
@@ -396,7 +400,7 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
       return ccNever;
     },
     get ccNeverTip() {
-      return neverTip(ccNever);
+      return neverTip(ccNever, autoCompactDefaults.floor);
     },
     get NEVER_LABEL() {
       return NEVER_LABEL;

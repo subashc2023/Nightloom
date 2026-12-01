@@ -15,16 +15,27 @@ export function neverAction(never?: boolean): ChatAction {
   return never === undefined ? { op: "auto_compact_never" } : { op: "auto_compact_never", never };
 }
 
-/** The reply's note → the choice: "never" is on; anything else (an older Mac included) is off. */
+/** The reply's note → the choice: "never…" is on; anything else (an older Mac included) is off. */
 export function neverOf(reply: { note?: string } | null | undefined): boolean {
-  return reply?.note === "never";
+  return reply?.note?.split(" ")[0] === "never";
 }
 
-/** Read the chat's choice; null when the host cannot say (an older Mac, offline). */
-export async function readNever(via: Acts | null | undefined, chat: string, project: string | null): Promise<boolean | null> {
+/** The floor the note carries ("auto 150000" → 150000), or null when it carries none. */
+export function floorOf(reply: { note?: string } | null | undefined): number | null {
+  const n = Number(reply?.note?.split(" ")[1]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Read the chat's choice and the floor; null when the host cannot say (an older Mac, offline). */
+export async function readNever(
+  via: Acts | null | undefined,
+  chat: string,
+  project: string | null,
+): Promise<{ never: boolean; floor: number | null } | null> {
   if (!via) return null;
   try {
-    return neverOf(await via.act(chat, neverAction(), project));
+    const r = await via.act(chat, neverAction(), project);
+    return { never: neverOf(r), floor: floorOf(r) };
   } catch {
     return null;
   }

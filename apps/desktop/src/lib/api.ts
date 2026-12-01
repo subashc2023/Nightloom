@@ -913,6 +913,12 @@ export function autoCompactChatSet(chat: string, project: string | null, never: 
   return invoke("auto_compact_chat_set", { chat, project, never });
 }
 
+/** Item 1063: every chat with a message of his waiting to go (the whole set each call; empty clears it) —
+ *  automatic compaction holds back for those. */
+export function autoCompactQueued(chats: string[]): Promise<void> {
+  return invoke("auto_compact_queued", { chats });
+}
+
 /** Delete a session log; returns the deleted session's full id. */
 export function deleteSession(id: string, active: string | null = null): Promise<string> {
   return invoke("delete_session", { id, active });

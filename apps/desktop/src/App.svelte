@@ -136,6 +136,7 @@
   import LeftItCard from "./lib/LeftItCard.svelte";
   import { launch } from "./lib/launch.svelte";
   import { startScheduleRuntime } from "./lib/scheduleRuntime";
+  import { watchAutoCompactQueued } from "./lib/autoCompact.svelte";
 
   onMount(() => {
     // The pickers' models from `model-list.json` (item 272); the built-in
@@ -157,6 +158,8 @@
       // The schedule's clock and the backend's wakes (535f, 535-3): from
       // app start, whatever tab is in front — not from a composer's mount.
       .finally(() => startScheduleRuntime());
+    // Item 1063: from app start, Rust hears which chats have a message waiting (never auto-compacted).
+    watchAutoCompactQueued();
     // The stored zoom back on the window, and the View menu's zoom items
     // (nightshift backlog 108).
     void initZoom();

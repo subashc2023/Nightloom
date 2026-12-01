@@ -3,8 +3,8 @@
 // Logic only; no component source is read.
 import { describe, expect, it } from "vitest";
 import { handOffLine, handOffTip, handOffsOf } from "./home";
-import { autoCompactNotice, autoCompactSubline, liveCompactLine, liveCompaction, neverTip, triggerOf, undoOffered, undoTip } from "./autoCompact";
-import { neverAction, neverOf, readNever, setNeverOn } from "../remote/autoCompactPhone";
+import { autoCompactNotice, autoCompactSubline, liveCompactLine, liveCompaction, neverSub, neverTip, shortTitle, triggerOf, undoOffered, undoTip, waitingChats } from "./autoCompact";
+import { floorOf, neverAction, neverOf, readNever, setNeverOn } from "../remote/autoCompactPhone";
 import type { SessionEvent } from "./types";
 
 const at = "2026-12-01T12:12:00Z";
@@ -104,15 +104,18 @@ describe("the phone's per-chat toggle", () => {
     expect(neverAction(true)).toEqual({ op: "auto_compact_never", never: true });
     expect(neverOf({ note: "never" })).toBe(true);
     expect(neverOf({ note: "auto" })).toBe(false);
+    expect(neverOf({ note: "never 150000" })).toBe(true);
+    expect(floorOf({ note: "auto 150000" })).toBe(150000);
+    expect(floorOf({ note: "auto" })).toBeNull();
     const sent: unknown[] = [];
     const via = {
       act: async (chat: string, a: unknown) => {
         sent.push([chat, a]);
         const n = (a as { never?: boolean }).never;
-        return { chat, events: [], note: n ? "never" : "auto" };
+        return { chat, events: [], note: n ? "never" : "auto 200000" };
       },
     };
-    expect(await readNever(via, "c1", null)).toBe(false);
+    expect(await readNever(via, "c1", null)).toEqual({ never: false, floor: 200000 });
     expect(await setNeverOn(via, "c1", null, true)).toBe(true);
     expect(sent).toEqual([
       ["c1", { op: "auto_compact_never" }],
@@ -120,5 +123,39 @@ describe("the phone's per-chat toggle", () => {
     ]);
     // An older Mac refuses the op: unknown, so the row stays disabled.
     expect(await readNever({ act: async () => Promise.reject(new Error("409")) }, "c1", null)).toBeNull();
+  });
+});
+
+describe("follow-up: the floor and the chat's name", () => {
+  it("names the floor Rust gives, 150k only when it gave none", () => {
+    expect(neverTip(false, 200_000)).toMatch(/over 200k/);
+    expect(neverTip(false, null)).toMatch(/over 150k/);
+    expect(neverSub(false, 180_000)).toBe("Off — compacted just before its cache goes cold, over 180k");
+    expect(neverSub(null, 180_000)).toBe("Reading this chat's choice…");
+  });
+
+  it("names another chat in the toast, cut to ~40 characters", () => {
+    expect(autoCompactNotice("done", "auto-cold", "Refactor the sync engine")?.toast).toBe(
+      "“Refactor the sync engine” compacted automatically while idle — Undo is on its divider",
+    );
+    const long = "A very long chat title that goes on and on past forty characters";
+    expect(shortTitle(long)).toHaveLength(40);
+    expect(shortTitle(long).endsWith("…")).toBe(true);
+    expect(shortTitle("  ")).toBe("a chat");
+    // The open chat's stays unnamed.
+    expect(autoCompactNotice("done", "auto-cold", null)?.toast).toBe("Compacted automatically while idle — Undo is on the divider");
+  });
+});
+
+describe("follow-up: the chats with a message waiting (auto-compact holds back)", () => {
+  it("collects queued rows, scheduled sends and waiting resumes, by chat id", () => {
+    const drafts = { c1: { queue: [{ id: 1 }] }, c2: { queue: [] }, "new:p1:normal": { queue: [{ id: 2 }] }, "aside:abc": { queue: [{ id: 3 }] } };
+    const scheduled = { c3: { key: "c3" }, "new:unfiled:normal": { key: "x" } };
+    const resumes = { c4: { chat: "c4" }, c1: { chat: "c1" } };
+    expect(waitingChats(drafts, scheduled, resumes)).toEqual(["c1", "c3", "c4"]);
+  });
+
+  it("is empty when nothing waits (the call clears Rust's set)", () => {
+    expect(waitingChats({ c1: { queue: [] }, c2: undefined }, {}, {})).toEqual([]);
   });
 });

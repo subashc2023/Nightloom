@@ -11,6 +11,7 @@
   // Item 977: the phone's tool-call view, kept in this browser across reloads.
   import { nextToolView } from "../lib/toolView";
   import { phoneTools, stepPhoneToolView, toolViewName } from "./toolView.svelte";
+  import { neverSub } from "../lib/autoCompact"; // item 1063
 
   type Icon = "new" | "mac" | "pencil" | "sliders" | "play" | "swap" | "pulse" | "aside" | "council" | "compact" | "stop" | "trash" | "chev" | "note";
 
@@ -40,6 +41,8 @@
     onuncompact?: () => void;
     /** Item 1063: "Never auto-compact this chat" — null while unread or on a host without it. */
     autoNever?: boolean | null;
+    /** The floor in tokens, from the Mac's Settings; null: "150k". */
+    autoFloor?: number | null;
     onautonever?: () => void;
     context: boolean;
     /** Item 799: how many chapters the chat has; a Contents row shows when it has any. */
@@ -121,7 +124,7 @@
         {#if p.compact && p.engine === "claude-code" && p.onautonever}
           <button data-act="auto-compact-never" role="switch" aria-checked={p.autoNever === true} onclick={p.onautonever} disabled={p.autoNever == null}>
             {@render p.icon("compact")}
-            <span class="cm-grow">Never auto-compact this chat<small>{p.autoNever == null ? "Reading this chat's choice…" : p.autoNever ? "On — this chat is never compacted while idle" : "Off — compacted just before its cache goes cold, over 150k"}</small></span>
+            <span class="cm-grow">Never auto-compact this chat<small>{neverSub(p.autoNever, p.autoFloor)}</small></span>
             <span class="cm-tag">{p.autoNever ? "on" : "off"}</span>
           </button>
         {/if}

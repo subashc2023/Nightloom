@@ -2847,6 +2847,7 @@
 
   // Item 1063: the live compaction's Undo and "Never auto-compact this chat", in the chat's ⋯ menu.
   let autoNever = $state<boolean | null>(null);
+  let autoFloor = $state<number | null>(null);
   const ccHost = $derived(remote.engine === "claude-code");
   $effect(() => {
     // Read once each time the menu opens on a chat (not on every state poll).
@@ -2854,7 +2855,11 @@
     const c = chatId;
     untrack(() => {
       autoNever = null;
-      void readNever(chatRole ? clients[chatRole] : null, c, sendProject).then((n) => chatId === c && (autoNever = n));
+      void readNever(chatRole ? clients[chatRole] : null, c, sendProject).then((n) => {
+        if (chatId !== c) return;
+        autoNever = n?.never ?? null;
+        autoFloor = n?.floor ?? null;
+      });
     });
   });
   async function flipAutoNever() {
@@ -4715,6 +4720,7 @@
             compactLine={remote.engine === "claude-code" ? liveCompactLine(events) : null}
             onuncompact={uncompactChat}
             {autoNever}
+            {autoFloor}
             onautonever={flipAutoNever}
             context={hasFeature(remote, "context")}
             chapters={chapterList.length}

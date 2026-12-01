@@ -112,7 +112,8 @@ export type ChatAction =
   | { op: "compact" }
   // Item 1063: Undo the live compaction (the Mac's "Continue from the full chat instead").
   | { op: "uncompact" }
-  // Item 1063: "Never auto-compact this chat" — set with `never`, read without it (the reply's note is "never" or "auto").
+  // Item 1063: "Never auto-compact this chat" — set with `never`, read without it (the reply's note is
+  // "never" or "auto", then the floor in tokens when Rust gives it: "auto 150000").
   | { op: "auto_compact_never"; never?: boolean | null }
   | { op: "delete" }
   | { op: "undelete" }
@@ -342,7 +343,9 @@ export async function runAct(chat: string, project: string | null, action: ChatA
     // Item 1063: by id, no open — a per-chat setting kept in Rust; the log is not changed.
     case "auto_compact_never": {
       const r = action.never == null ? await api.autoCompactChat(chat, project) : await api.autoCompactChatSet(chat, project, action.never);
-      return { chat, events: [], note: r.never ? "never" : "auto" };
+      // The floor rides along for the phone's words ("never 150000"); left off when Rust cannot say.
+      const floor = await api.autoCompactDefault().then((d) => d.floor, () => null);
+      return { chat, events: [], note: `${r.never ? "never" : "auto"}${floor ? ` ${floor}` : ""}` };
     }
   }
   await ensureChat(chat, project);

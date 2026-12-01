@@ -16,11 +16,10 @@ export function triggerOf(t: unknown): CompactTriggerWord {
 /** What the window does on a `claude-compact` event: reload the chat if it is on screen, and say one toast.
  *  Only an automatic compaction that finished does anything here — his click has its own toast and reload
  *  (`compactNow`), and a failed automatic one changed nothing, so it says nothing (Rust logs it). */
-export function autoCompactNotice(stage: string, trigger: unknown): { reload: boolean; toast: string } | null {
+export function autoCompactNotice(stage: string, trigger: unknown, chatTitle: string | null = null): { reload: boolean; toast: string } | null {
   const t = triggerOf(trigger);
   if (t === "click" || stage !== "done") return null;
-  const why = t === "fly" ? "while your Mac was closed" : "while idle";
-  return { reload: true, toast: `Compacted automatically ${why} — Undo is on the divider` };
+  return { reload: true, toast: autoCompactToast(t, chatTitle) };
 }
 
 /** Undo sits on a compaction's divider only while it is the live one (the chat lives on it). */
@@ -51,17 +50,67 @@ export function undoTip(busy: boolean): string {
   return busy ? "A reply is running.\nUndo when it ends." : "Back to the full chat's session\nThe ledger and record stay on disk";
 }
 
-/** The Settings switch's sub-line, the floor from Rust (150000 → "150k"). */
+/** The floor in words (150000 → "150k"); "150k", the built-in floor, when Rust has not said. */
+export function floorWords(floor: number | null | undefined): string {
+  return floor != null && Number.isFinite(floor) && floor > 0 ? kTokens(floor) : "150k";
+}
+
+/** The Settings switch's sub-line, the floor from Rust. */
 export function autoCompactSubline(floor: number | null | undefined): string {
-  const f = floor != null && Number.isFinite(floor) && floor > 0 ? kTokens(floor) : "150k";
-  return `Claude Code chats over ${f}, just before their cache goes cold · Undo any time`;
+  return `Claude Code chats over ${floorWords(floor)}, just before their cache goes cold · Undo any time`;
 }
 
 export const AUTO_COMPACT_LABEL = "Compact idle chats automatically";
 export const NEVER_LABEL = "Never auto-compact this chat";
 
 /** The per-chat toggle's tooltip: two short lines. */
-export function neverTip(never: boolean | null): string {
+export function neverTip(never: boolean | null, floor?: number | null): string {
   if (never === null) return "Reading this chat's choice…\nThe Settings default applies";
-  return never ? "Off for this chat\nIt is never compacted while idle" : "Follows Settings (over 150k)\nCompacted just before its cache goes cold";
+  return never ? "Off for this chat\nIt is never compacted while idle" : `Follows Settings (over ${floorWords(floor)})\nCompacted just before its cache goes cold`;
+}
+
+/** The phone row's sub-line for "Never auto-compact this chat". */
+export function neverSub(never: boolean | null | undefined, floor?: number | null): string {
+  if (never == null) return "Reading this chat's choice…";
+  return never ? "On — this chat is never compacted while idle" : `Off — compacted just before its cache goes cold, over ${floorWords(floor)}`;
+}
+
+/** A chat's title for a toast, cut to `max` characters with an ellipsis. */
+export function shortTitle(title: string | null | undefined, max = 40): string {
+  const t = (title ?? "").replace(/\s+/g, " ").trim();
+  if (!t) return "a chat";
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
+}
+
+/** The toast for an automatic compaction: the open chat's says where Undo is; another chat's names it. */
+export function autoCompactToast(trigger: unknown, chatTitle: string | null): string {
+  const why = triggerOf(trigger) === "fly" ? "while your Mac was closed" : "while idle";
+  if (chatTitle === null) return `Compacted automatically ${why} — Undo is on the divider`;
+  return `“${shortTitle(chatTitle)}” compacted automatically ${why} — Undo is on its divider`;
+}
+
+/**
+ * Item 1063 follow-up: the chats with a message of his that will be sent later in that chat — auto-compact
+ * holds back for them (the message would otherwise land on a freshly compacted chat he never saw).
+ * - `drafts`: a composer's queue (messages sent mid-turn, `drafts.svelte.ts`; `state/queue.svelte.ts` only
+ *   moves rows of that same queue), keyed by chat id;
+ * - `scheduled`: a scheduled send (`scheduled.svelte.ts`), keyed by chat id;
+ * - `resumes`: a waiting resume (`state/resumes.svelte.ts`: the usage limit's, or one the chat asked for).
+ * Keys that are not a chat's id are skipped: a pending new chat (`new…`, no session yet) and an aside's
+ * composer (`aside:…`, which talks to its own model call, not the chat's session). Sorted, no repeats.
+ */
+export function waitingChats(
+  drafts: Readonly<Record<string, { queue?: readonly unknown[] } | undefined>>,
+  scheduled: Readonly<Record<string, unknown>>,
+  resumes: Readonly<Record<string, { chat?: string | null } | undefined>>,
+): string[] {
+  const isChat = (k: string) => !!k && k !== "new" && !k.startsWith("new:") && !k.startsWith("aside:");
+  const out = new Set<string>();
+  for (const [k, d] of Object.entries(drafts)) if (isChat(k) && (d?.queue?.length ?? 0) > 0) out.add(k);
+  for (const [k, s] of Object.entries(scheduled)) if (isChat(k) && s) out.add(k);
+  for (const [k, r] of Object.entries(resumes)) {
+    const c = r?.chat || k;
+    if (r && isChat(c)) out.add(c);
+  }
+  return [...out].sort();
 }
