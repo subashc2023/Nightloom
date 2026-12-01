@@ -11,13 +11,15 @@
     badges?: Partial<Record<PhoneTab, number>>;
     /** Item 1065: the drawer is open — the dock leaves with the page (the drawer motion: ride, sink or morph). */
     away?: boolean;
+    /** Item 1065 (Lock-on): the drawer has just closed — the dock comes back (a small glint redraws it bottom to top). */
+    back?: boolean;
     onpick: (t: PhoneTab) => void;
     onnew: () => void;
   }
-  let { tab, badges = {}, away = false, onpick, onnew }: Props = $props();
+  let { tab, badges = {}, away = false, back = false, onpick, onnew }: Props = $props();
 </script>
 
-<div class="p2-dockw" class:away data-dock inert={away} aria-hidden={away ? "true" : undefined}>
+<div class="p2-dockw" class:away class:back={back && !away} data-dock inert={away} aria-hidden={away ? "true" : undefined}>
   <nav class="p2-dock p2-g" aria-label="Places">
     {#each PHONE_TABS as t (t.id)}
       <HapticTap class="p2-dk {tab === t.id ? 'on' : ''}" on={tab === t.id} label={(badges[t.id] ?? 0) > 0 ? `${t.label}, ${badges[t.id]} ${t.id === "home" ? "need you" : "running"}` : t.label} act={`tab-${t.id}`} onpress={() => onpick(t.id)}>
@@ -27,5 +29,6 @@
       </HapticTap>
     {/each}
   </nav>
+  <i class="p2-rise" aria-hidden="true"></i>
   <HapticTap class="p2-a p2-fab" label="New chat" act="new-chat" onpress={onnew}><P2Icon name="pencil" /></HapticTap>
 </div>

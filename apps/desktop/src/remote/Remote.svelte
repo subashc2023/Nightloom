@@ -127,6 +127,7 @@
   import { isIncognitoRead } from "../lib/incognitoRead";
   import { subagentCalls } from "../lib/subagent";
   import { arrive, launch, reducedMotion } from "../lib/sendMotion";
+  import { drawerDecode } from "./drawerDecode";
   import type { ApprovalRequest, AskQuestion, DocumentInput, ImageInput, SessionEvent, TurnEvent } from "../lib/types";
   import { badgeOf, extOf, looksLikeText, MAX_TEXT_BYTES, notebookText, routeOf } from "../lib/attachKinds";
   import MessageMenu from "./MessageMenu.svelte";
@@ -1878,6 +1879,29 @@
   const chatGroups = $derived(groupChats(recents, shell.chatsFilter, Date.now()));
   // Item 1065: the dock stays while the drawer opens and leaves with it (`away`, the drawer motion); his 1048 mock.
   const showDock = $derived(home && !!client && sheet === null && !projectsView);
+  /** Item 1065 (Lock-on, his 1:15 PM pick): the drawer has just closed — the page, its frame and the dock play their
+   *  way back (phoneR2.css `.back` / `.unpushed`) for a little longer than the longest of them (840 ms). */
+  const DRAWER_BACK_MS = 900;
+  let drawerBack = $state(false);
+  let drawerWasShown = false;
+  let drawerBackTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const shown = drawerShown;
+    clearTimeout(drawerBackTimer);
+    if (shown) drawerBack = false;
+    else if (drawerWasShown) {
+      drawerBack = true;
+      drawerBackTimer = setTimeout(() => (drawerBack = false), DRAWER_BACK_MS);
+    }
+    drawerWasShown = shown;
+  });
+  /** Item 1065 (Lock-on): the drawer was opened (or is held) by a finger — it then settles at once, without the tapped
+   *  open's wait for the page to lock into its card (phoneR2.css `.by-finger`). */
+  let drawerByFinger = $state(false);
+  $effect(() => {
+    if (dragX !== null) drawerByFinger = true;
+    else if (!drawer) drawerByFinger = false;
+  });
 
   /** Everything the drawer lists, read fresh: every project's chats by its
    *  id (A28: no group waits on a read nobody started). */
@@ -3855,7 +3879,12 @@
            tabs so its scroll, folds and half-typed boxes survive a tab switch. -->
       <!-- Item 1065: behind the page as it slides and sinks back for the drawer (the chat under Home showed round it). -->
       <div class="p2-under" class:shown={drawerShown && home} aria-hidden="true"></div>
-      <div class="p2-tabwrap" class:off={shell.tab !== "home"} class:away={!home} inert={!home} class:pushed={drawerShown}>
+      <!-- Item 1065 (Lock-on): the frame that locks onto the page as the drawer opens — four corner brackets, a scanline
+           and a veil, moving with the page (phoneR2.css .p2-lkfr; drawn only under the lockon drawer motion). -->
+      <div class="p2-lkfr" class:on={drawerShown && home} class:back={drawerBack && home} aria-hidden="true">
+        <i class="lk-veil"></i><i class="lk-scan"></i><b class="lk-tl"></b><b class="lk-tr"></b><b class="lk-bl"></b><b class="lk-br"></b>
+      </div>
+      <div class="p2-tabwrap" class:off={shell.tab !== "home"} class:away={!home} inert={!home} class:pushed={drawerShown} class:unpushed={drawerBack}>
       <HomeFirst
         {client}
         {active}
@@ -3883,7 +3912,7 @@
       </div>
       {#if visited.chats}
         <!-- Item 1048 mock phone 6: the Chats tab — project chips, Today / Yesterday / This week. -->
-        <section class="p2-tab" class:off={shell.tab !== "chats"} class:away={!home} inert={!home} class:pushed={drawerShown} data-tab-page="chats" onscroll={(e) => keepTabScroll("chats", e)} use:keepScrollAt={"chats"} aria-label="Chats">
+        <section class="p2-tab" class:off={shell.tab !== "chats"} class:away={!home} inert={!home} class:pushed={drawerShown} class:unpushed={drawerBack} data-tab-page="chats" onscroll={(e) => keepTabScroll("chats", e)} use:keepScrollAt={"chats"} aria-label="Chats">
           <header class="p2-top p2-tabtop">
             <button class="p2-gi p2-g" onclick={openDrawer} aria-label="Chats and projects"><P2Icon name="menu" /></button>
             <h1 class="p2-t2">Chats</h1>
@@ -3914,7 +3943,7 @@
       {/if}
       {#if visited.search}
         <!-- Item 1048 mock phone 7: the Search tab — the drawer's search, moved here, with its scopes and hits. -->
-        <section class="p2-tab" class:off={shell.tab !== "search"} class:away={!home} inert={!home} class:pushed={drawerShown} data-tab-page="search" onscroll={(e) => keepTabScroll("search", e)} use:keepScrollAt={"search"} aria-label="Search">
+        <section class="p2-tab" class:off={shell.tab !== "search"} class:away={!home} inert={!home} class:pushed={drawerShown} class:unpushed={drawerBack} data-tab-page="search" onscroll={(e) => keepTabScroll("search", e)} use:keepScrollAt={"search"} aria-label="Search">
           <header class="p2-top p2-tabtop">
             <label class="p2-sfield p2-g">
               <P2Icon name="search" />
@@ -3989,7 +4018,7 @@
       {/if}
       {#if visited.jobs}
         <!-- Item 1048 mock phone 8: the Jobs tab — the Jobs sheet's own view, as a page. -->
-        <section class="p2-tab" class:off={shell.tab !== "jobs"} class:away={!home} inert={!home} class:pushed={drawerShown} data-tab-page="jobs" onscroll={(e) => keepTabScroll("jobs", e)} use:keepScrollAt={"jobs"} aria-label="Jobs">
+        <section class="p2-tab" class:off={shell.tab !== "jobs"} class:away={!home} inert={!home} class:pushed={drawerShown} class:unpushed={drawerBack} data-tab-page="jobs" onscroll={(e) => keepTabScroll("jobs", e)} use:keepScrollAt={"jobs"} aria-label="Jobs">
           <header class="p2-top p2-tabtop">
             <button class="p2-gi p2-g" onclick={openDrawer} aria-label="Chats and projects"><P2Icon name="menu" /></button>
             <h1 class="p2-t2">Jobs</h1>
@@ -4012,7 +4041,7 @@
         </section>
       {/if}
       {#if showDock}
-        <Dock tab={shell.tab} badges={dockBadges(homeCounts.needs, homeCounts.running)} away={drawerShown} onpick={pickTab} onnew={() => startNew(null)} />
+        <Dock tab={shell.tab} badges={dockBadges(homeCounts.needs, homeCounts.running)} away={drawerShown} back={drawerBack} onpick={pickTab} onnew={() => startNew(null)} />
       {/if}
     {/if}
     {#if paired.length > 0 && !drawer && !sheet}
@@ -4530,6 +4559,7 @@
       class="drawer"
       class:dragging={dragX !== null}
       class:closed={!drawerShown}
+      class:by-finger={drawerByFinger}
       class:still
       style:transform={dragX !== null ? `translate3d(${dragX}px, 0, 0)` : drawer ? "translate3d(0, 0, 0)" : null}
       bind:offsetWidth={drawerW}
@@ -4541,7 +4571,7 @@
         <!-- Item 1048 mock phone 5 (C2's tree): the drawer is projects → chats only; Home, Chats, Jobs and Search
              live in the dock. Every other place the old drawer listed is a chip here, so none is lost. -->
         <div class="drawer-head p2-drhead">
-          <span class="drawer-title">Nightloom</span>
+          <span class="drawer-title" use:drawerDecode={drawerShown}>Nightloom</span>
           <!-- Item 763 H8's way back to Home from a chat (the dock hides in a chat). -->
           <button class="p2-gi s36 p2-g drawer-home" class:on={home} onclick={() => openHome("home")} aria-label="Home" data-act="home"><P2Icon name="home" /></button>
           <button class="p2-gi s36 p2-g" onclick={() => (drawer = false)} aria-label="Close"><P2Icon name="x" /></button>

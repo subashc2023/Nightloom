@@ -297,3 +297,106 @@ html[data-drawer-motion="morph"] .p2-dockw:not(.away) > .p2-dock > * { transitio
 @media (prefers-reduced-motion: reduce) {
   .p2-dockw::before, .p2-dockw > .p2-dock, .p2-dockw > .p2-fab, .p2-dockw > .p2-dock > * { transition: none !important; }
 }
+
+/* ---- lockon — the default (his pick 2026-12-01 1:15 PM, mock 1048-mock/1065-drawer-lockon.html; round 2's Lock-on, built
+   from the Mac's ask lock-on, app.css §"ask lock-on"). Open, 600 ms: the page shrinks into a card (0–270), four amber
+   brackets spring onto its corners (150–450) and breathe, a scanline runs down it leaving a veil (160–600), then the card
+   slides aside (310–600) as the drawer arrives (270–600, tapped; a finger's drawer settles at once); the bar pinches shut
+   to its centre (0–200) and the New chat button pops (90–290); the drawer's title decodes (drawerDecode.ts).
+   Close: the page comes back (0–560), the brackets fly off (280–500), the veil lifts (260–520); the bar is redrawn bottom
+   to top by a small, faint glint locked to its clipped top edge (260–600, his 1:15 PM change: Shine's glint, turned and
+   made subtle) and the button stamps in (480–840). Transform, opacity and clip-path only. Remote.svelte stamps
+   `.pushed` (open), `.unpushed` (just closed, 900 ms) on the page, `.on` / `.back` on .p2-lkfr, Dock `.away` / `.back`. ---- */
+.p2-lkfr, .p2-rise { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-drawer-motion="lockon"] .p2-tabwrap, html[data-drawer-motion="lockon"] .p2-tab { transform-origin: 50% 50%; }
+  html[data-drawer-motion="lockon"] .p2-tabwrap.pushed, html[data-drawer-motion="lockon"] .p2-tab.pushed, html[data-drawer-motion="lockon"] .p2-tabwrap.unpushed, html[data-drawer-motion="lockon"] .p2-tab.unpushed {
+    border-radius: 0; transition: opacity 0.22s ease, visibility 0s;
+  }
+  html[data-drawer-motion="lockon"] .p2-tabwrap.pushed, html[data-drawer-motion="lockon"] .p2-tab.pushed {
+    transform: translate3d(calc(min(86vw, 340px) - 10vw - 4px), 0, 0) scale(0.8); clip-path: inset(0 round 30px);
+    animation: p2-lk-pg-in 600ms linear both;
+  }
+  html[data-drawer-motion="lockon"] .p2-tabwrap.unpushed:not(.pushed), html[data-drawer-motion="lockon"] .p2-tab.unpushed:not(.pushed) { animation: p2-lk-pg-out 560ms linear both; }
+  html[data-drawer-motion="lockon"] .p2-under:not(.shown) { transition-delay: 0.6s; }
+  /* the frame: moves exactly as the page does (same keyframes, no clip, so the brackets can sit outside the card) */
+  html[data-drawer-motion="lockon"] .p2-lkfr.on, html[data-drawer-motion="lockon"] .p2-lkfr.back { display: block; position: fixed; inset: 0; z-index: 7; pointer-events: none; transform-origin: 50% 50%; }
+  html[data-drawer-motion="lockon"] .p2-lkfr.on { animation: p2-lk-fr-in 600ms linear both; }
+  html[data-drawer-motion="lockon"] .p2-lkfr.back:not(.on) { animation: p2-lk-fr-out 560ms linear both; }
+  .p2-lkfr > b { position: absolute; width: 30px; height: 30px; border: 2.5px solid var(--accent-ink, var(--accent)); opacity: 0;
+    filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 70%, transparent)); }
+  .p2-lkfr > .lk-tl { left: -9px; top: -9px; border-right: 0; border-bottom: 0; border-top-left-radius: 10px; --bx: -36px; --by: -36px; }
+  .p2-lkfr > .lk-tr { right: -9px; top: -9px; border-left: 0; border-bottom: 0; border-top-right-radius: 10px; --bx: 36px; --by: -36px; }
+  .p2-lkfr > .lk-bl { left: -9px; bottom: -9px; border-right: 0; border-top: 0; border-bottom-left-radius: 10px; --bx: -36px; --by: 36px; }
+  .p2-lkfr > .lk-br { right: -9px; bottom: -9px; border-left: 0; border-top: 0; border-bottom-right-radius: 10px; --bx: 36px; --by: 36px; }
+  .p2-lkfr > .lk-veil { position: absolute; inset: 0; opacity: 0; clip-path: inset(0 0 100% 0 round 30px);
+    background: linear-gradient(180deg, rgba(255, 180, 84, 0.05), rgba(7, 9, 12, 0.38)); }
+  .p2-lkfr > .lk-scan { position: absolute; left: 0; right: 0; top: 0; height: 2px; opacity: 0;
+    background: linear-gradient(90deg, transparent, var(--accent-ink, var(--accent)) 18%, var(--accent-ink, var(--accent)) 82%, transparent);
+    box-shadow: 0 0 12px var(--accent), 0 0 3px var(--accent-ink, var(--accent)); }
+  .p2-lkfr.on > b { animation: p2-lk-bk-in 300ms cubic-bezier(0.2, 0.9, 0.25, 1.25) 150ms both, p2-lk-breathe 2.4s ease-in-out 750ms infinite; }
+  .p2-lkfr.back:not(.on) > b { animation: p2-lk-bk-out 220ms cubic-bezier(0.5, 0, 0.75, 0.4) 280ms both; }
+  .p2-lkfr.on > .lk-scan { animation: p2-lk-scan 440ms cubic-bezier(0.3, 0.6, 0.3, 1) 160ms both; }
+  .p2-lkfr.on > .lk-veil { animation: p2-lk-veil 440ms cubic-bezier(0.3, 0.6, 0.3, 1) 160ms both; }
+  .p2-lkfr.back:not(.on) > .lk-veil { clip-path: inset(0 round 30px); animation: p2-lk-fade 260ms ease 260ms both; }
+  /* the drawer, tapped open: it waits for the page to lock into its card, then arrives as the card slides aside */
+  html[data-drawer-motion="lockon"] .drawer:not(.closed):not(.by-finger):not(.dragging) { transition: transform 330ms cubic-bezier(0.25, 0.85, 0.25, 1.04) 270ms, visibility 0s; }
+  html[data-drawer-motion="lockon"] .drawer:not(.closed):not(.by-finger) .p2-tg { animation-delay: calc(330ms + var(--d, 0s)); }
+  /* the dock */
+  html[data-drawer-motion="lockon"] .p2-dockw > .p2-dock, html[data-drawer-motion="lockon"] .p2-dockw > .p2-fab { transition: none; }
+  html[data-drawer-motion="lockon"] .p2-dockw.away > .p2-dock { opacity: 0; animation: p2-lk-dock-in 200ms cubic-bezier(0.5, 0, 0.75, 0.3) both; }
+  html[data-drawer-motion="lockon"] .p2-dockw.away > .p2-fab { opacity: 0; transform: scale(0); animation: p2-lk-stamp-out 200ms ease-in 90ms both; }
+  html[data-drawer-motion="lockon"] .p2-dockw.back > .p2-dock { animation: p2-lk-dock-up 340ms linear 260ms both; }
+  html[data-drawer-motion="lockon"] .p2-dockw.back > .p2-fab { animation: p2-lk-stamp-in 360ms cubic-bezier(0.2, 0.9, 0.3, 1) 480ms both; }
+  /* the glint: a 14 px band at most ~40 % white, across the four buttons only (the button is 64 px + the 10 px gap) */
+  html[data-drawer-motion="lockon"] .p2-dockw.back > .p2-rise { display: block; position: absolute; left: 0; right: 74px; top: 0; height: 14px; z-index: 1; pointer-events: none; opacity: 0;
+    background: linear-gradient(180deg, transparent, rgba(255, 214, 150, 0.16) 35%, rgba(255, 240, 215, 0.5) 50%, rgba(255, 214, 150, 0.16) 65%, transparent);
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
+    animation: p2-lk-rise 340ms linear 260ms both; }
+}
+@keyframes p2-lk-pg-in {
+  0% { transform: none; clip-path: inset(0 round 0px); animation-timing-function: cubic-bezier(0.3, 0.7, 0.2, 1); }
+  45% { transform: scale(0.8); clip-path: inset(0 round 30px); animation-timing-function: cubic-bezier(0.3, 0.7, 0.2, 1); }
+  52% { transform: scale(0.8); clip-path: inset(0 round 30px); animation-timing-function: cubic-bezier(0.25, 0.85, 0.25, 1.04); }
+  100% { transform: translate3d(calc(min(86vw, 340px) - 10vw - 4px), 0, 0) scale(0.8); clip-path: inset(0 round 30px); }
+}
+@keyframes p2-lk-pg-out {
+  0% { transform: translate3d(calc(min(86vw, 340px) - 10vw - 4px), 0, 0) scale(0.8); clip-path: inset(0 round 30px); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
+  50% { transform: scale(0.8); clip-path: inset(0 round 30px); animation-timing-function: cubic-bezier(0.2, 0.9, 0.25, 1.06); }
+  100% { transform: none; clip-path: inset(0 round 0px); }
+}
+@keyframes p2-lk-fr-in {
+  0% { transform: none; animation-timing-function: cubic-bezier(0.3, 0.7, 0.2, 1); }
+  45%, 52% { transform: scale(0.8); animation-timing-function: cubic-bezier(0.25, 0.85, 0.25, 1.04); }
+  100% { transform: translate3d(calc(min(86vw, 340px) - 10vw - 4px), 0, 0) scale(0.8); }
+}
+@keyframes p2-lk-fr-out {
+  0% { transform: translate3d(calc(min(86vw, 340px) - 10vw - 4px), 0, 0) scale(0.8); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
+  50% { transform: scale(0.8); animation-timing-function: cubic-bezier(0.2, 0.9, 0.25, 1.06); }
+  100% { transform: none; }
+}
+@keyframes p2-lk-bk-in { from { opacity: 0; transform: translate(var(--bx), var(--by)) scale(1.3); } to { opacity: 1; transform: none; } }
+@keyframes p2-lk-bk-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translate(var(--bx), var(--by)) scale(1.3); } }
+@keyframes p2-lk-breathe { 50% { opacity: 0.5; } }
+@keyframes p2-lk-scan { 0% { opacity: 0; transform: translate3d(0, 0, 0); } 4% { opacity: 1; } 88% { opacity: 1; } 100% { opacity: 0; transform: translate3d(0, 100vh, 0); } }
+@keyframes p2-lk-veil { from { clip-path: inset(0 0 100% 0 round 30px); opacity: 1; } to { clip-path: inset(0 0 0 0 round 30px); opacity: 1; } }
+@keyframes p2-lk-fade { from { opacity: 1; } to { opacity: 0; } }
+@keyframes p2-lk-dock-in {
+  0% { clip-path: inset(0 0 0 0 round 32px); opacity: 1; }
+  85% { clip-path: inset(0 49.5% 0 49.5% round 32px); opacity: 1; }
+  100% { clip-path: inset(0 49.5% 0 49.5% round 32px); opacity: 0; }
+}
+@keyframes p2-lk-dock-up { 0% { clip-path: inset(100% 0 0 0 round 32px); opacity: 1; } 100% { clip-path: inset(0 0 0 0 round 32px); opacity: 1; } }
+@keyframes p2-lk-rise { 0% { opacity: 0; transform: translate3d(0, 57px, 0); } 12% { opacity: 0.8; } 86% { opacity: 0.8; } 100% { opacity: 0; transform: translate3d(0, -7px, 0); } }
+@keyframes p2-lk-stamp-in { 0% { transform: scale(1.7); opacity: 0; } 30% { opacity: 1; } 60% { transform: scale(0.92); opacity: 1; } 100% { transform: none; opacity: 1; } }
+@keyframes p2-lk-stamp-out { 0% { transform: none; opacity: 1; } 35% { transform: scale(1.16); opacity: 1; } 100% { transform: scale(0); opacity: 0; } }
+/* Reduced motion: a short fade — the page stays put, the drawer and its scrim fade in over it, the bar fades out. */
+@media (prefers-reduced-motion: reduce) {
+  html[data-drawer-motion="lockon"] .p2-tabwrap.pushed, html[data-drawer-motion="lockon"] .p2-tab.pushed { transform: none; clip-path: none; border-radius: 0; animation: none; }
+  html[data-drawer-motion="lockon"] .drawer.closed { transform: none; opacity: 0; transition: opacity 160ms ease, visibility 0s linear 160ms; }
+  html[data-drawer-motion="lockon"] .drawer:not(.closed):not(.dragging) { opacity: 1; transition: opacity 160ms ease, visibility 0s; }
+  html[data-drawer-motion="lockon"] .drawer-scrim { transition: opacity 160ms ease, visibility 0s linear 160ms; }
+  html[data-drawer-motion="lockon"] .drawer-scrim.shown:not(.dragging) { transition: opacity 160ms ease, visibility 0s; }
+  html[data-drawer-motion="lockon"] .p2-dockw > .p2-dock, html[data-drawer-motion="lockon"] .p2-dockw > .p2-fab { animation: none !important; transform: none !important; clip-path: none !important; transition: opacity 160ms ease !important; }
+  html[data-drawer-motion="lockon"] .p2-dockw.away > .p2-dock, html[data-drawer-motion="lockon"] .p2-dockw.away > .p2-fab { opacity: 0; }
+}
