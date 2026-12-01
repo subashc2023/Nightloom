@@ -711,8 +711,13 @@ impl ServeHost {
                 args.push(p.id.clone());
             }
             if incognito {
-                // Backlog 405: no chat search, memory or Notion either.
+                // Backlog 405: no chat search, memory or Notion either —
+                // but a chat with a card keeps the past-chat readers, each
+                // call on its own card (item 1059, phase 3).
                 args.push("--incognito".into());
+                if session.mode() == nightloom_core::ChatMode::Incognito {
+                    args.push(crate::incognito::CHATS_ON_ASK_ARG.into());
+                }
             } else if session.mode().writes_nothing() {
                 args.push("--no-remember".into());
             }

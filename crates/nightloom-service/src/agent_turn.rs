@@ -93,6 +93,11 @@ pub struct ApprovalPrompt<'a> {
     /// answer (items 743, 783): this time the card waits for him.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub back: bool,
+    /// An incognito chat's read (item 1059): the hook runs it only on this
+    /// card's answer (`--every-call`), so the card offers Allow once and
+    /// Deny, never a standing allow.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub once: bool,
 }
 
 /// A card nobody has answered (item 783), as the window and the phone
@@ -643,9 +648,11 @@ async fn turn_body(
             // A read-only chat's own cards (item 783): a connector action that
             // is not a known read, and `remember`.
             let rules_home = ask.rules_home();
-            let card_kind = agent
-                .spec()
-                .refuses_mcp_writers()
+            // An incognito chat's read (item 1059): its own card, once — no
+            // read-only chat's *Allow always* on it.
+            let once =
+                agent.spec().incognito && crate::incognito::READS.contains(&call.name.as_str());
+            let card_kind = (agent.spec().refuses_mcp_writers() && !once)
                 .then(|| crate::agent::ask::read_only_card(rules_home.as_deref(), &call.name))
                 .flatten();
             let session_id = outcome.session_id.clone();
@@ -783,6 +790,9 @@ async fn turn_body(
                 let rx = ask.wait(&call.id);
                 let outside = match &folder_ask {
                     Some(Ok(d)) => Some(d.clone()),
+                    // An incognito read is this item, once (item 1059): no
+                    // "let this chat see the folder" grant on its card.
+                    _ if once => None,
                     _ => outside_folder(&call.input, &trees),
                 };
                 // An Allow or a Deny that nobody gives is reminded of and then
@@ -800,6 +810,7 @@ async fn turn_body(
                 env.approval(&ApprovalPrompt {
                     kind: card_kind,
                     back,
+                    once,
                     id: &call.id,
                     name: &call.name,
                     input: &call.input,
@@ -1172,6 +1183,7 @@ async fn turn_body(
             reason: Some(trip.sentence()),
             kind: None,
             back: false,
+            once: false,
         });
         let answer = tokio::select! {
             _ = cancel.cancelled() => None,

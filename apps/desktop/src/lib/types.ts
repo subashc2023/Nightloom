@@ -1294,6 +1294,10 @@ export interface ApprovalRequest {
   kind?: "connector" | "remember" | "home_write";
   /** Set aside earlier in this reply and back for its answer (743, 783). */
   back?: boolean;
+  /** An incognito chat's read (item 1059): Allow once or Deny, never a
+   *  standing allow. Only on a Claude Code deferred call; the API engine's
+   *  readers are named by `isIncognitoRead`. */
+  once?: boolean;
   /** An aside's card (item 919): the aside's `seq` its hook waits on. The
    *  answer goes to the aside alone — Allow or Deny, never "for this
    *  chat" — and nothing is approved in the chat. */

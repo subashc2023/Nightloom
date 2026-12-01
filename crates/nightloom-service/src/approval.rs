@@ -95,6 +95,13 @@ impl AutoApprove {
         Self::new(Arc::new(FnApprover(decide)))
     }
 
+    /// The prompt behind this policy, for a caller that must ask about a
+    /// call this policy would wave through — an incognito chat's reads
+    /// (`incognito::EveryReadAsks`, item 1059).
+    pub fn inner(&self) -> Arc<dyn Approver> {
+        self.inner.clone()
+    }
+
     /// Pre-approve a tool by name, as `--allow-tool bash` would.
     pub fn always_allow(&self, name: impl Into<String>) {
         self.always.lock().unwrap().insert(name.into());

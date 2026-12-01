@@ -144,6 +144,12 @@ pub(crate) struct ChatSpec {
     /// incognito chat's `incognito::denied_roots` — his config dir, the
     /// vault, `~/.claude`, every project. Empty for every other chat.
     denied: Vec<PathBuf>,
+    /// An incognito chat that can show a card (item 1059, phase 3): its
+    /// readers reach any absolute path, its past-chat readers are served,
+    /// and every call to one waits on his card
+    /// (`incognito::EveryReadAsks`). False for an ephemeral chat, which
+    /// stays confined to its folder, and for every reviewer and subagent.
+    asks_reads: bool,
     /// The focused chat's id at connect time, for the image tool's count
     /// (item 823); `None` before the chat has a log.
     chat_id: Option<String>,
@@ -266,8 +272,26 @@ pub(crate) fn build_chat(
             inner: chat.approver.take(),
         }));
     }
+    // An incognito chat's reads (item 1059, phase 3): each call to a reader
+    // goes to the window's card, past `AutoApprove`'s wave for `ReadOnly`,
+    // whatever the approval switch says; Allow is this call alone.
+    if spec.asks_reads {
+        chat.approver = Some(Arc::new(nightloom_service::incognito::EveryReadAsks {
+            card: policy.inner(),
+            rest: chat.approver.take(),
+        }));
+        if spec.tools {
+            chat.system
+                .push(nightloom_service::incognito::api_note_segment());
+        }
+    }
     if spec.tools {
-        chat.tools = nightloom_service::tools::builtin_in(spec.root());
+        let tool_root = if spec.asks_reads {
+            nightloom_service::incognito::open_root(&spec.workspace)
+        } else {
+            spec.root()
+        };
+        chat.tools = nightloom_service::tools::builtin_in(tool_root);
         // Cloned handles, not new connections: the servers were started once
         // for this workspace and every subagent shares them.
         chat.tools.extend(
@@ -385,7 +409,13 @@ pub(crate) fn build_chat(
         // workspace and the tool set. The engine strips their own `task` tool
         // and replaces their approver, so this cannot recurse or route around
         // the gate.
-        let (sub_app, sub_policy, sub_spec) = (app.clone(), policy.clone(), spec.clone());
+        let (sub_app, sub_policy, mut sub_spec) = (app.clone(), policy.clone(), spec.clone());
+        // A subagent's approver is replaced by the engine, so no card would
+        // stand in front of an incognito chat's readers one level down.
+        if sub_spec.asks_reads {
+            sub_spec.asks_reads = false;
+            sub_spec.chats = None;
+        }
         let sub_mcp = mcp_tools.to_vec();
         chat.enable_subagents(Arc::new(move || {
             build_chat(&sub_app, &sub_policy, &sub_spec, &sub_mcp)
@@ -502,6 +532,9 @@ pub(crate) fn reviewers(
         spec.knowledge = None;
         // The same argument, and the transcripts are at least as personal.
         spec.chats = None;
+        // And no reader past the chat's own folder (item 1059): a reviewer
+        // has no card in front of its reads.
+        spec.asks_reads = false;
         let (app, policy, mcp) = (app.clone(), policy.clone(), mcp_tools.to_vec());
         Reviewer::new(
             candidate.name,
@@ -589,6 +622,9 @@ pub(crate) async fn connect(
     // project's layers never read, and every folder of his refused.
     let mode = session_mode(&state).await;
     let incognito = mode.writes_nothing();
+    // Item 1059, phase 3: an incognito chat asks for each read on its card;
+    // an ephemeral one keeps no answer and stays confined.
+    let asks_reads = mode == ChatMode::Incognito;
     let workspace = if incognito {
         let id = state
             .chats
@@ -685,7 +721,9 @@ pub(crate) async fn connect(
             notes_dir: p.notes_dir(),
         }),
         project_id: seen.map(|p| p.id.clone()),
-        chats: (!incognito).then_some(chats),
+        // An incognito chat with a card keeps them, each call on its own
+        // card (item 1059, phase 3).
+        chats: (!incognito || asks_reads).then_some(chats),
         layers_off: {
             let mut off = layers_off(&state).await;
             if incognito {
@@ -700,6 +738,7 @@ pub(crate) async fn connect(
         declared_kind,
         extra_folders: granted.iter().map(|(p, _)| p.clone()).collect(),
         denied,
+        asks_reads,
         chat_id: state
             .chats
             .lock_focused()

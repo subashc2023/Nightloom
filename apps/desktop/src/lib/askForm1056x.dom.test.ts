@@ -20,6 +20,9 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {}, emit: async () => {} }));
 
+// asides.svelte first: it and state.svelte import each other, and entering at state.svelte runs the
+// asides effect before `app` exists (the aside test does the same).
+await import("./asides.svelte");
 const { app } = await import("./state.svelte");
 const { FORM_DISMISSED_REASON, FORM_UNDO_MS, makeFormDismisser } = await import("./askFormDismiss");
 const { formDismissed } = await import("./askFormDismiss.svelte");

@@ -129,6 +129,11 @@ pub struct Root {
     /// every project. Checked after the grant, so a denied tree inside the
     /// workspace is refused too.
     denied: Vec<Anchor>,
+    /// An incognito chat's readers on the API engine (item 1059, phase 3):
+    /// an absolute path anywhere resolves, because every call waits on his
+    /// card ([`crate::incognito::EveryReadAsks`]) before it runs. Never set
+    /// on a root a writer or an unasked reader is given.
+    open: bool,
 }
 
 impl Root {
@@ -138,7 +143,17 @@ impl Root {
             vault: None,
             extras: Vec::new(),
             denied: Vec::new(),
+            open: false,
         }
+    }
+
+    /// Let an absolute path anywhere resolve (item 1059, phase 3), for an
+    /// incognito chat whose every read is approved one call at a time; see
+    /// [`crate::incognito::open_root`]. A relative path still resolves from
+    /// the workspace and may not climb out of it.
+    pub fn with_open_reads(mut self) -> Self {
+        self.open = true;
+        self
     }
 
     /// Refuse every path inside `trees` (backlog 405), whichever of this
@@ -228,6 +243,12 @@ impl Root {
     /// it is, the vault being decided at connect time and never per turn.
     pub fn path_hint(&self) -> String {
         let mut hint = String::new();
+        if self.open {
+            hint.push_str(
+                " An absolute path reaches outside this folder; each call waits for the user's \
+                 approval of that one call.",
+            );
+        }
         if self.vault.is_some() {
             hint.push_str(
                 " A path beginning \"@kb/\" reaches the knowledge vault instead, which is outside \
@@ -337,6 +358,10 @@ impl Root {
         if self.extras.iter().any(|(_, a)| a.holds(&candidate)) {
             return Ok(candidate);
         }
+        // Item 1059, phase 3: his card for this very call is the gate.
+        if self.open && raw.is_absolute() {
+            return Ok(candidate);
+        }
         Err(self.escaped(arg))
     }
 
@@ -375,6 +400,13 @@ impl Root {
     }
 
     fn escaped(&self, arg: &str) -> String {
+        if self.open {
+            return format!(
+                "path \"{arg}\" climbs out of this chat's folder ({}). Pass an absolute path to \
+                 ask the user for something outside it.",
+                self.tree.path.display()
+            );
+        }
         let mut message = format!(
             "path \"{arg}\" is outside the workspace root ({}). The file tools only reach paths \
              inside that directory",
@@ -615,6 +647,27 @@ mod tests {
         // Interior `..` that stays inside is fine.
         assert!(root.resolve("a/../b.txt").is_ok());
         fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Item 1059, phase 3: an open root resolves an absolute path anywhere
+    /// (the card is the gate), still refuses a relative climb, and says so
+    /// in the path hint; a plain root is unchanged.
+    #[test]
+    fn an_open_root_reaches_an_absolute_path_only() {
+        let dir = test_dir("root-open");
+        let ws = dir.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let outside = dir.join("elsewhere/notes.txt");
+        let open = Root::new(&ws).with_open_reads();
+        assert_eq!(
+            open.resolve(&outside.to_string_lossy()).unwrap(),
+            normalize(&outside)
+        );
+        assert!(open.resolve("../elsewhere/notes.txt").is_err());
+        assert!(open.path_hint().contains("absolute path"));
+        let plain = Root::new(&ws);
+        assert!(plain.resolve(&outside.to_string_lossy()).is_err());
+        assert!(!plain.path_hint().contains("approval"));
     }
 
     #[test]

@@ -143,7 +143,7 @@
   // the service never reads a standing allow for one, so no "for this chat" or "always" is offered.
   const sends = $derived(kind === "call" && isSend(req.name));
   // Item 1059: an incognito chat's read — this one item, once; no standing allow.
-  const oneRead = $derived(kind === "call" && isIncognitoRead(req.name));
+  const oneRead = $derived(kind === "call" && isIncognitoRead(req.name, req.once));
   const folderScope = $derived(
     addsFolder && (req.input as { scope?: unknown } | undefined)?.scope === "project" ? "project" : "chat",
   );

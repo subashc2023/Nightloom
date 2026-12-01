@@ -4346,7 +4346,7 @@
                 <!-- 993d: a send asks every time; no standing allow is offered (the service reads none for one). -->
                 <button class="btn accent" data-act="allow" onclick={() => answer(req, "allow")}>Allow once</button>
                 <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Deny</button>
-              {:else if isIncognitoRead(req.name)}
+              {:else if isIncognitoRead(req.name, req.once)}
                 <!-- 1059: an incognito chat's read is this one item, once; no standing allow. -->
                 <button class="btn accent" data-act="allow" onclick={() => answer(req, "allow")}>Allow once</button>
                 <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Deny</button>
