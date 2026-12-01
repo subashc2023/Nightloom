@@ -131,22 +131,35 @@ impl AgentSpec {
     }
 
     /// Make this the chat that knows nothing about him (nightshift backlog
-    /// 405, blocker 1513) — for a chat whose mode writes nothing, beside
-    /// [`apply_mode`](Self::apply_mode), after the shell has chosen the
-    /// chat's own empty folder ([`crate::incognito::workspace`]) and built
-    /// the prompt without the project's layers. Here: no `--add-dir` (the
-    /// vault and the extra folders), no auto memory, none of his settings
-    /// files, skills or other MCP servers ([`incognito`](Self::incognito)),
-    /// neither his claude.ai connectors nor his own Chrome, and every read
-    /// of `denied` refused. Narrows, never widens.
-    pub fn apply_incognito(&mut self, denied: Vec<PathBuf>) {
+    /// 405, blocker 1513; item 1059) — for a chat whose mode writes
+    /// nothing, after [`apply_mode`](Self::apply_mode), once the shell has
+    /// chosen the chat's own empty folder ([`crate::incognito::workspace`])
+    /// and built the prompt without [`crate::incognito::LAYERS_OFF`]. Here:
+    /// no `--add-dir`, no auto memory, none of his settings files, skills
+    /// or other MCP servers ([`incognito`](Self::incognito)), neither his
+    /// claude.ai connectors nor his own Chrome, and no account email
+    /// ([`crate::incognito::SESSION_ORIGIN`], in [`env_set`](Self::env_set)).
+    ///
+    /// Reads (item 1059): a chat with a card to show is put in the Ask
+    /// position — `default`, never `auto`, whose classifier is sent his home
+    /// folder and username — and its hook pauses every `Read`, `Glob` and
+    /// `Grep` for his answer on that one call. A chat with no card (an
+    /// ephemeral one: `apply_mode` dropped `ask`) refuses every read.
+    /// Narrows, never widens.
+    pub fn apply_incognito(&mut self) {
         self.incognito = true;
         self.auto_memory = false;
         self.add_dirs.clear();
         self.claude_ai_connectors = false;
         self.claude_ai_blocked.clear();
         self.browser = false;
-        self.denied_reads = denied;
+        match &mut self.ask {
+            Some(ask) => {
+                ask.mode = AskMode::Ask;
+                self.denied_reads.clear();
+            }
+            None => self.denied_reads = vec![PathBuf::from("/")],
+        }
     }
 
     /// Shape the spec for a chat of `kind` (nightshift backlog 102,
@@ -657,6 +670,11 @@ impl AgentSpec {
         if self.side_cache_mark {
             env.push((TETHER_OFF_ENV, "false".into()));
         }
+        // No account email for a chat that knows nothing (item 1059).
+        if self.incognito {
+            let (k, v) = crate::incognito::SESSION_ORIGIN;
+            env.push((k, v.into()));
+        }
         // Nightloom's mark on its own `claude` processes (backlog 435): his
         // `~/.claude/hooks/notify.sh` exits quietly when it is set, since
         // Nightloom raises its own banner. Inherited by the CLI's hooks.
@@ -833,18 +851,41 @@ impl AgentSpec {
             } else {
                 base.to_string()
             };
+            // An incognito chat's reads pause too, each on its own card
+            // (item 1059): the hook's `--every-call` lets no standing allow
+            // answer them.
+            let reads_ask = self.incognito && (seated || ask.mode == AskMode::Ask);
+            let matcher = if reads_ask && !matcher.is_empty() {
+                format!("{}|{matcher}", crate::incognito::READS_MATCHER)
+            } else if reads_ask {
+                crate::incognito::READS_MATCHER.to_string()
+            } else {
+                matcher
+            };
+            let every: &[&str] = if reads_ask {
+                &[ask::EVERY_CALL_ARG]
+            } else {
+                &[]
+            };
             if seated && !matcher.is_empty() {
-                let mut entry = ask::hook_entry(&ask.hook, &ask.dir, &matcher, &[ask::WAIT_ARG]);
+                let flags: Vec<&str> = std::iter::once(ask::WAIT_ARG)
+                    .chain(every.iter().copied())
+                    .collect();
+                let mut entry = ask::hook_entry(&ask.hook, &ask.dir, &matcher, &flags);
                 entry["hooks"][0]["timeout"] = ask::WAIT_TIMEOUT_SECS.into();
                 settings.insert("hooks".into(), serde_json::json!({ "PreToolUse": [entry] }));
             }
-            if !matches!(ask.mode, AskMode::Aside | AskMode::PlanAside)
-                && !matcher.is_empty()
-                && let Ok(serde_json::Value::Object(hook)) = serde_json::from_str::<serde_json::Value>(
-                    &ask::settings_json_matching(&ask.hook, &ask.dir, &matcher),
-                )
-            {
-                settings.extend(hook);
+            if !matches!(ask.mode, AskMode::Aside | AskMode::PlanAside) && !matcher.is_empty() {
+                if reads_ask {
+                    let entry = ask::hook_entry(&ask.hook, &ask.dir, &matcher, every);
+                    settings.insert("hooks".into(), serde_json::json!({ "PreToolUse": [entry] }));
+                } else if let Ok(serde_json::Value::Object(hook)) =
+                    serde_json::from_str::<serde_json::Value>(&ask::settings_json_matching(
+                        &ask.hook, &ask.dir, &matcher,
+                    ))
+                {
+                    settings.extend(hook);
+                }
             }
             a.push("--permission-prompt-tool".into());
             a.push(ask::PROMPT_TOOL.into());

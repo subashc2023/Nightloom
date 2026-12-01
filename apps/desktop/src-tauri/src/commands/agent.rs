@@ -534,7 +534,10 @@ pub(crate) async fn connect_agent_body(
         // on `AskUserQuestion` alone, so any position with approval on
         // carries them. Off (`bypassPermissions`) stays without (blocker
         // 1033).
-        let questions = approval.unwrap_or(true);
+        // An incognito chat always carries the hook (item 1059): each read
+        // pauses for his card, whatever the rail's position — the spec's
+        // `apply_incognito` puts it in the Ask position.
+        let questions = approval.unwrap_or(true) || incognito;
         // The CLI lists AskUserQuestion and the plan tools only when a
         // prompt tool is named (084's M1), but its descriptions assume a
         // terminal; nothing tells the model a person is here and sees a
@@ -695,15 +698,12 @@ pub(crate) async fn connect_agent_body(
     // the measured read-only list for either non-normal mode, and no CLI
     // session file for an ephemeral one (`AgentSpec::apply_mode`).
     spec.apply_mode(mode);
-    // Backlog 405: no `--add-dir`, auto memory, settings files, skills,
-    // other MCP servers, connectors or Chrome, and every folder of his
-    // refused to Read, Glob and Grep (`AgentSpec::apply_incognito`).
+    // Backlog 405 + item 1059: no `--add-dir`, auto memory, settings
+    // files, skills, other MCP servers, connectors, Chrome or account
+    // email, and every Read, Glob and Grep on its own card — or refused
+    // where no card can show (`AgentSpec::apply_incognito`).
     if incognito {
-        let projects = state.workspaces.lock().await.registry.projects();
-        spec.apply_incognito(nightloom_service::incognito::denied_roots(
-            project::config_dir().as_deref(),
-            &projects,
-        ));
+        spec.apply_incognito();
     }
     // And the kind's own narrowing (nightshift backlog 102): a Chat gets
     // the same five read-only tools; the folder was chosen above. By the

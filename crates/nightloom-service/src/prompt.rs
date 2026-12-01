@@ -1148,17 +1148,20 @@ pub const PERSONAL_DATA_NOTE: &str = "Claude Code attaches the account's email a
      context: do not put it, or the user's school, employer or other personal details, into \
      files the user might publish or share (a page, a README, a commit) unless they ask for it.";
 
-/// What an incognito chat is told about the one fact of his it cannot be
-/// kept from (nightshift backlog 405, blocker 1515): Claude Code attaches
-/// the subscription account's email to every request as `userEmail`
-/// context, unconditionally on a subscription login (read from the CLI
-/// 2.1.310 bundle: it is left out only under `ANTHROPIC_UNIX_SOCKET`), and
-/// no flag or setting drops it. Measured in the 405 report: without this
-/// sentence a Haiku turn asked "what do you know about me?" named it.
+/// What an incognito chat is told (nightshift backlog 405, item 1059).
+/// ~~Claude Code attaches the account's email and no flag drops it (blocker
+/// 1515)~~ — since item 1059 (2026-12-01) the CLI is started with
+/// [`crate::incognito::SESSION_ORIGIN`], which leaves the email out
+/// (measured by request capture, 1059 report); the sentence about any
+/// account detail stays as the belt to that brace, for a CLI release that
+/// attaches it another way. Every read pauses for his card, so the model
+/// is told to ask for exactly the one thing it needs.
 pub const INCOGNITO_NOTE: &str = "This chat is incognito: the user started it so that it knows \
-     nothing about them. Claude Code attaches the account's email address as context; do not \
-     use it, repeat it or infer anything from it (a name, a school, an employer), and answer as \
-     someone who knows nothing about the user.";
+     nothing about them; answer as someone who knows nothing about the user. If any context \
+     names an email address or an account, do not use it, repeat it or infer anything from it. \
+     Every Read, Glob and Grep pauses until the user approves that one call in the window: ask \
+     for exactly the file, folder or pattern you need, one at a time, and if they decline, say so \
+     and go on without it.";
 
 /// The engine note of an incognito chat (nightshift backlog 405): the file
 /// tools' mapping, the one Nightloom tool its server serves, and the cite

@@ -1,35 +1,38 @@
 //! Incognito is the chat that knows nothing about him (nightshift backlog
-//! 405, blocker 1513, 2026-10-24).
+//! 405, blocker 1513, 2026-10-24; rebuilt by item 1059, 2026-12-01).
 //!
 //! Item 059 made an incognito chat one that *writes* nothing: no file
 //! edits, no `remember`, no dream intake, invisible to the other chats.
-//! It still *read* everything — the project's name and notes index, the
-//! vault, the project's `AGENTS.md`, and on the Claude Code engine his
-//! `~/.claude/CLAUDE.md` and the CLI's auto memory — and his screenshot of
-//! 2026-10-20 shows one reading `~/.nightloom/knowledge/profile.md` when
-//! asked what it knew about him. Since this item the same mode also knows
-//! nothing about him:
+//! Item 405 made it stop *reading* the project, the vault and his
+//! `~/.claude` files. Item 1059's audit (nightshift
+//! `notes/runner-design/1059-report-2026-11-30.md`) found it still knew his
+//! name — his `~/.nightloom/AGENTS.md` and the practices layer were still
+//! in the prompt, and Claude Code attached his account email — and could
+//! read any file of his outside the few denied folders. His design
+//! (2026-11-30): by default it knows nothing but general model rules, and
+//! every access to his things is an ask he approves item by item.
 //!
-//! | kept | dropped |
+//! | kept | dropped ([`LAYERS_OFF`]) |
 //! |---|---|
-//! | identity, environment (of the chat's own empty folder) | the project: its name and notes index ([`SegmentKind::ProjectNotes`]) |
-//! | `~/.nightloom/AGENTS.md`, his general rules (blocker 1514) | the project's `AGENTS.md` walk ([`SegmentKind::ProjectInstructions`]) |
-//! | the model's own file, `CHAT.md` | the vault index ([`SegmentKind::Knowledge`]), the research thread |
-//! | the web | Claude Code's user `CLAUDE.md`, auto memory, skills, other MCP servers |
+//! | identity, environment (of the chat's own empty folder) | the project: its name and notes index, its `AGENTS.md` walk |
+//! | Nightloom's engine note (general tool rules) | the vault index, the research thread |
+//! | the web | his `~/.nightloom/AGENTS.md`, the model's file, `CHAT.md`, the practices layer, his subagent rules (1059; blocker 1514's default reversed by his words) |
+//! | | Claude Code's user `CLAUDE.md`, auto memory, skills, other MCP servers, his account email ([`SESSION_ORIGIN`]) |
 //!
-//! and three things beyond the prompt: the engine runs in an empty folder
-//! of the chat's own under the system's temporary folder
-//! ([`workspace`]), so no project name is in its cwd, its environment
-//! segment or an `--add-dir`; reads of [`denied_roots`] are refused on
-//! both engines (the CLI by `permissions.deny` rules, measured in the
-//! 405 report's M0; the API engine by `Root::with_denied`); and
-//! Nightloom's MCP server is started `--incognito`, without the chat
-//! search, memory and Notion tools ([`SERVER_DROPS`]).
-//!
-//! `~/.nightloom/AGENTS.md` stays by a stated rule rather than by reading
-//! it: it is the file he called "model instructions or general rules", the
-//! one layer of his own he asked to keep; whether it states facts about
-//! him is his call (blocker 1514, default kept).
+//! Beyond the prompt: the engine runs in an empty folder of the chat's own
+//! under the system's temporary folder ([`workspace`]), so no project name
+//! is in its cwd, its environment segment or an `--add-dir`. On Claude Code
+//! every `Read`, `Glob` and `Grep` goes through the Ask hook
+//! ([`READS_MATCHER`], `--every-call`): the card names the exact path or
+//! pattern, *Allow* runs that one call, no standing allow — his or the
+//! chat's — answers it, and *Deny* tells the model. A chat that cannot show
+//! a card (ephemeral: no resume to carry the answer) refuses every read
+//! instead (`Read(//**)`). The permission mode is `default`, never `auto`:
+//! `auto` sends the classifier his home folder, his username and every
+//! deny rule (measured, 1059 report). The API engine keeps its file tools
+//! confined to the empty folder with [`denied_roots`] refused (no card
+//! there yet). Nightloom's MCP server is started `--incognito`, without the
+//! chat search, memory and Notion tools ([`SERVER_DROPS`]).
 
 use std::path::{Path, PathBuf};
 
@@ -40,12 +43,39 @@ use crate::project::Project;
 /// The prompt layers an incognito chat never assembles. Laid over the
 /// chat's own exclusions with [`crate::PromptConfig::without`], so each is
 /// "never read from disk", not "hidden from the view".
-pub const LAYERS_OFF: [SegmentKind; 4] = [
+pub const LAYERS_OFF: [SegmentKind; 9] = [
     SegmentKind::ProjectInstructions,
     SegmentKind::ProjectNotes,
     SegmentKind::Knowledge,
     SegmentKind::Thread,
+    // Item 1059: his own standing text names him (the audit's capture:
+    // "Swaraag" four times in his AGENTS.md, "How Swaraag works" in the
+    // practices layer), so none of it reaches a chat that knows nothing.
+    SegmentKind::UserMemory,
+    SegmentKind::ModelInstructions,
+    SegmentKind::ChatInstructions,
+    SegmentKind::Practices,
+    // His own words on subagents from the rail (Claude Code's engine
+    // layers, which read the chat's `off` list).
+    SegmentKind::SubagentRules,
 ];
+
+/// The Ask hook's extra matcher on an incognito chat (item 1059): every
+/// read of a file or folder pauses for his card, laid in front of the
+/// position's own matcher.
+pub const READS_MATCHER: &str = "Read|Glob|Grep";
+
+/// The tools [`READS_MATCHER`] covers, for the hook's `--every-call` rule:
+/// only this call's own answer runs one, never a standing allow.
+pub const READS: [&str; 3] = ["Read", "Glob", "Grep"];
+
+/// The environment that keeps Claude Code from attaching his account
+/// email (item 1059). Read from the CLI 2.1.332 bundle: the `userEmail`
+/// context is left out when `CLAUDE_CODE_SESSION_ORIGIN` is
+/// `claude_ai_chat`; measured with a capture endpoint, the request then
+/// carries no address, and the only other change to the system prompt is
+/// one line about a chart plugin Nightloom turns off anyway.
+pub const SESSION_ORIGIN: (&str, &str) = ("CLAUDE_CODE_SESSION_ORIGIN", "claude_ai_chat");
 
 /// The tools of Nightloom's own MCP server an incognito chat's server does
 /// not serve (`--incognito`): the other chats, where in memory a belief
@@ -169,6 +199,10 @@ pub fn deny_rules(roots: &[PathBuf]) -> Vec<String> {
         let s = root.to_string_lossy();
         let s = s.trim_end_matches('/');
         if s.is_empty() {
+            // The root itself (item 1059's fallback): every read refused.
+            if root.has_root() {
+                rules.push("Read(//**)".to_string());
+            }
             continue;
         }
         // An absolute path is `//path` in a permission rule; a single
@@ -260,6 +294,42 @@ mod tests {
                 "Read(//Users/x/.nightloom)".to_string()
             ]
         );
+    }
+
+    /// Item 1059's fallback: the root refuses every read.
+    #[test]
+    fn the_root_refuses_every_read() {
+        assert_eq!(
+            deny_rules(&[PathBuf::from("/")]),
+            vec!["Read(//**)".to_string()]
+        );
+    }
+
+    /// Item 1059: none of his own standing text is assembled — his
+    /// `AGENTS.md`, the model's file, `CHAT.md`, the practices layer —
+    /// whatever the chat's switches said.
+    #[test]
+    fn none_of_his_own_layers_is_read() {
+        let cfg = PromptConfig {
+            identity: true,
+            environment: true,
+            project_instructions: true,
+            user_memory: true,
+            model: Some("opus".into()),
+            chat_instructions: true,
+            practices: true,
+            project: None,
+            knowledge: None,
+            thread: None,
+            cwd: workspace_in(&temp("layers"), None),
+            custom: None,
+            edits: Default::default(),
+        }
+        .without(&LAYERS_OFF);
+        assert!(!cfg.user_memory && !cfg.practices && !cfg.chat_instructions);
+        assert!(cfg.model.is_none(), "{:?}", cfg.model);
+        assert!(!cfg.project_instructions);
+        assert!(cfg.identity && cfg.environment, "general rules kept");
     }
 
     /// The assembled prompt: a planted fact in the project's `AGENTS.md`,
@@ -458,7 +528,7 @@ mod tests {
             );
         }
         spec.apply_mode(ChatMode::Incognito);
-        spec.apply_incognito(denied_roots(Some(&config), std::slice::from_ref(&p)));
+        spec.apply_incognito();
 
         // The exact question of the Definition of done; another by
         // `NIGHTLOOM_LIVE_405_Q` for a probe (asking it to read his files).
