@@ -84,7 +84,9 @@
   import HomeStage from "./HomeStage.svelte";
   import HapticTap from "./HapticTap.svelte";
   import P2Icon from "./P2Icon.svelte";
-  import { chatsToday, doneWindow, elapsedShort, inWindow, projectHue, relWhen } from "./phoneShell";
+  import { chatsToday, doneWindow, elapsedShort, inWindow, loadDetailRef, projectHue, relWhen, saveDetailRef, standingAllow, type DetailRef } from "./phoneShell";
+  import { isSend } from "../lib/sendGuard";
+  import { isIncognitoRead } from "../lib/incognitoRead";
   import { lastActive, type RecentRow } from "./recents";
 
   interface Props {
@@ -120,8 +122,10 @@
     ondock?: boolean;
     /** The avatar's letters. */
     initials?: string;
+    /** Item 1048 (finish): Home's Needs-you count and running count, for the dock's badges. */
+    oncounts?: (needs: number, running: number) => void;
   }
-  let { client, active, macPaired, remote, openLabel, fil, resume, tick: bump = 0, onopen, onjobs, ondrawer, onhold, queued = 0, recent = [], onchats, onsettings, onpush, ondock = false, initials = "" }: Props = $props();
+  let { client, active, macPaired, remote, openLabel, fil, resume, tick: bump = 0, onopen, onjobs, ondrawer, onhold, queued = 0, recent = [], onchats, onsettings, onpush, ondock = false, initials = "", oncounts }: Props = $props();
 
 
   // Home covers the page's dock, so its notes show here.
@@ -319,6 +323,57 @@
   const todayCount = $derived(chatsToday(recent, now));
   type Detail = { kind: "run"; c: RunningChat } | { kind: "need"; row: NeedRow } | { kind: "done"; h: (typeof handled.list)[number] };
   let detail = $state<Detail | null>(null);
+  // Item 1048 (finish): the open detail view survives a reload — its kind and key are kept, and the row is found
+  // again once Home's first read is in (gone by then: nothing opens, and the kept key is dropped).
+  let detailWant: DetailRef | null = loadDetailRef();
+  function detailRef(d: Detail): DetailRef | null {
+    if (d.kind === "run") return d.c.chat ? { kind: "run", key: d.c.chat } : null;
+    if (d.kind === "need") return { kind: "need", key: d.row.key };
+    return { kind: "done", key: d.h.key };
+  }
+  $effect(() => {
+    const d = detail;
+    if (d) saveDetailRef(detailRef(d));
+    else if (detailWant === null) saveDetailRef(null);
+  });
+  $effect(() => {
+    const w = detailWant;
+    if (!w || loading) return;
+    let d: Detail | null = null;
+    if (w.kind === "run") {
+      const c = running?.chats.find((x) => x.chat === w.key);
+      if (c) d = { kind: "run", c };
+    } else if (w.kind === "need") {
+      const row = needs.find((r) => r.key === w.key);
+      if (row) d = { kind: "need", row };
+    } else {
+      const h = handled.list.find((x) => x.key === w.key);
+      if (h) d = { kind: "done", h };
+    }
+    detailWant = null;
+    if (d) detail = d;
+    else saveDetailRef(null);
+  });
+  // The dock's badges (Remote draws the dock; Home holds the counts).
+  $effect(() => {
+    oncounts?.(total, runCount);
+  });
+  /** Item 1048 (finish): Stop from a running task's detail — the chat's own Stop (its turn is cancelled; what had
+   *  arrived stays). */
+  let stopping = $state<string | null>(null);
+  async function stopRun(chat: string) {
+    stopping = chat;
+    try {
+      await client.cancel(chat);
+      onnote("Stopped");
+      detail = null;
+      await load();
+    } catch (e) {
+      onnote(e instanceof ApiError ? e.message : "Could not stop it — open the chat to try again");
+    } finally {
+      stopping = null;
+    }
+  }
   /** B4: the card that was just allowed shows "Allowed" a moment before it leaves. */
   let allowedKey = $state<string | null>(null);
   function jump(id: "needs" | "running" | "done" | "recent") {
@@ -376,14 +431,14 @@
     return remote.pending.find((p) => (p.chat ?? remote.active_chat) === chat) ?? null;
   }
 
-  async function decide(row: NeedRow, decision: "allow" | "deny") {
+  async function decide(row: NeedRow, decision: "allow" | "always" | "deny") {
     const req = pendingFor(row.chat);
     if (!req) return;
     busyKey = row.key;
     try {
       await client.approve({ id: req.id, name: req.name, decision });
-      onnote(decision === "allow" ? "Allowed" : "Denied");
-      if (decision === "allow") {
+      onnote(decision === "deny" ? "Denied" : decision === "always" ? "Allowed from now on" : "Allowed");
+      if (decision !== "deny") {
         allowedKey = row.key;
         await new Promise((r) => setTimeout(r, 900));
         allowedKey = null;
@@ -742,7 +797,7 @@
     <div class="p2-eb k-live">Running <span class="n">{runCount}</span></div>
     <div class="p2-rc p2-g p2-rail">
       {#each running?.chats ?? [] as c, i (c.chat ?? `new-${i}`)}
-        <button class="p2-r" onclick={() => (detail = { kind: "run", c })} style:--d="{i * 0.1}s">
+        <button class="p2-r" onclick={() => (detail = { kind: "run", c })} style:--d="{i * 0.1}s" data-fly={c.chat ?? undefined} data-fly-tone="live">
           <span class="p2-nd live"></span>
           <span class="p2-rb"><b class="p2-rv k-live">{c.title || "A new chat"}</b><small>{runningLine(c, now, c.chat ? (running?.contexts?.[c.chat] ?? null) : null)}</small></span>
           <span class="p2-ts k-live">{elapsedShort(c.since, now)}</span><P2Icon name="chev" cls="p2-chev" />
@@ -775,7 +830,7 @@
     <div class="p2-eb">Recent chats{#if onchats}<button class="p2-bt" onclick={onchats}>All chats</button>{/if}</div>
     <div class="p2-rc p2-g">
       {#each recent.slice(0, 4) as r, i (r.pid + "/" + r.chat.id)}
-        <button class="p2-r" onclick={() => onopen(r.chat.id, r.pid || null)} style:--d="{i * 0.08}s">
+        <button class="p2-r" onclick={() => onopen(r.chat.id, r.pid || null)} style:--d="{i * 0.08}s" data-fly={r.chat.id} data-fly-tone="rec">
           <span class="p2-pdot p2-h{projectHue(r.pid || 'unfiled')}"></span>
           <span class="p2-rb"><b class="p2-rv k-you">{r.chat.label}</b><small>{r.project ?? "No project"}</small></span>
           <span class="p2-ts">{relWhen(lastActive(r.chat), now)}</span><P2Icon name="chev" cls="p2-chev" />
@@ -899,7 +954,8 @@
         </div>
         <p class="p2-quote p2-g">{runningLine(c, now, c.chat ? (running?.contexts?.[c.chat] ?? null) : null)}{c.on_screen ? " · on the Mac's screen" : ""}</p>
         <div class="p2-dact col">
-          {#if c.chat}<HapticTap class="p2-a wide" onpress={() => { const id = c.chat!; detail = null; onopen(id, c.project ?? null); }}>Open chat</HapticTap>{/if}
+          {#if c.chat}<HapticTap class="p2-a wide" onpress={() => { const id = c.chat!; detail = null; onopen(id, c.project ?? null); }}>Open chat</HapticTap>
+            <HapticTap class="p2-bg p2-g danger" disabled={stopping === c.chat} onpress={() => void stopRun(c.chat!)}>{stopping === c.chat ? "Stopping…" : "Stop"}</HapticTap>{/if}
         </div>
       {:else if detail.kind === "need"}
         {@const row = detail.row}
@@ -912,7 +968,12 @@
         <p class="p2-quote p2-g">{plainLine(row.line)}</p>
         <div class="p2-dact col">
           {#if row.kind === "approval" && req && cardKind(req) === "call"}
+            {@const standing = standingAllow(req, isSend(req.name), isIncognitoRead(req.name))}
             <HapticTap class="p2-a wide" onpress={() => { detail = null; void decide(row, "allow"); }}>Allow once</HapticTap>
+            {#if standing}
+              <HapticTap class="p2-bg p2-g" onpress={() => { detail = null; void decide(row, "always"); }}>{standing === "connector" ? "Allow always" : "Always in this chat"}</HapticTap>
+              {#if standing === "connector"}<p class="p2-empty">Allow always: it runs without asking in every read-only chat, on the Mac and Away. Take it back under Rules.</p>{/if}
+            {/if}
             <div class="p2-row2">
               <HapticTap class="p2-bg p2-g danger" onpress={() => { detail = null; void decide(row, "deny"); }}>Deny</HapticTap>
               {#if row.chat}<button class="p2-bg p2-g" onclick={() => { detail = null; onopen(row.chat!, row.project); }}>Open chat</button>{/if}

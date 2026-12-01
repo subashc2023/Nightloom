@@ -143,7 +143,7 @@
   import HapticOver from "./HapticOver.svelte";
   import P2Icon from "./P2Icon.svelte";
   import HomeSources from "./HomeSources.svelte";
-  import { groupChats, loadShell, projectHue, relWhen, saveShell, treeGroups, type PhoneTab } from "./phoneShell";
+  import { dockBadges, flyPlan, groupChats, loadShell, projectHue, relWhen, saveShell, treeGroups, type PhoneTab } from "./phoneShell";
   import { hapticsOn, setHaptics } from "./haptics";
   // Item 800: saved prompts after a `/` in the chat's, an aside's and a job's box.
   import { promptBox, setPhonePrompts } from "./promptBox";
@@ -1771,12 +1771,66 @@
   }
 
   function openDrawer() {
+    const from = foldFrom();
     drawer = true;
     void loadDrawer();
+    if (from.length > 0) requestAnimationFrame(() => requestAnimationFrame(() => foldFly(from)));
+  }
+
+  /** Item 1048 (finish), mock phone 5 "fold into the tree": as the drawer opens over Home, Home's running and recent
+   *  rows fly to their places in the project tree (at most three, both ends on screen). Measured before the page
+   *  moves; none under reduced motion. */
+  let drawerNav = $state<HTMLElement | null>(null);
+  function foldFrom(): { id: string; text: string; tone: "live" | "rec"; at: { left: number; top: number } }[] {
+    if (still || reducedMotion() || !home || shell.tab !== "home" || drawer) return [];
+    return [...document.querySelectorAll<HTMLElement>("[data-home-first] [data-fly]")].map((el) => {
+      const b = el.querySelector("b") ?? el;
+      const r = b.getBoundingClientRect();
+      return { id: el.dataset.fly ?? "", text: (b.textContent ?? "").trim(), tone: el.dataset.flyTone === "live" ? ("live" as const) : ("rec" as const), at: { left: r.left, top: r.top } };
+    });
+  }
+  function foldFly(from: ReturnType<typeof foldFrom>) {
+    const nav = drawerNav;
+    if (!nav || !drawer) return;
+    // The drawer is sliding in: a row's resting place is its place now less the drawer's offset (it rests at 0).
+    const off = nav.getBoundingClientRect().left;
+    const rows = [...nav.querySelectorAll<HTMLElement>("[data-fly]")];
+    const tree = rows.map((el) => {
+      const r = (el.firstElementChild ?? el).getBoundingClientRect();
+      return { id: el.dataset.fly ?? "", at: { left: r.left - off, top: r.top } };
+    });
+    const plan = flyPlan(from, tree, window.innerHeight);
+    plan.forEach((f, i) => {
+      const g = document.createElement("span");
+      g.className = `p2-ghost ${f.tone}`;
+      g.textContent = f.text;
+      g.setAttribute("aria-hidden", "true");
+      g.style.left = `${f.from.left}px`;
+      g.style.top = `${f.from.top}px`;
+      document.body.appendChild(g);
+      const to = `translate3d(${f.to.left - f.from.left}px, ${f.to.top - f.from.top}px, 0)`;
+      const a = g.animate(
+        [
+          { transform: "none", opacity: 0 },
+          { transform: "none", opacity: 1, offset: 0.12 },
+          { transform: to, opacity: 1, offset: 0.78 },
+          { transform: to, opacity: 0 },
+        ],
+        { duration: 560, delay: i * 50, easing: "cubic-bezier(0.2, 0.9, 0.25, 1.08)", fill: "both" },
+      );
+      const done = () => g.remove();
+      a.onfinish = done;
+      a.oncancel = done;
+      // The tree's own row shows as the ghost lands on it.
+      const target = rows.find((el) => el.dataset.fly === f.id)?.firstElementChild as HTMLElement | null;
+      target?.animate([{ opacity: 0 }, { opacity: 0, offset: 0.7 }, { opacity: 1 }], { duration: 560, delay: i * 50, fill: "backwards" });
+    });
   }
 
   // ---- Item 1048: the round-2 shell — the dock's tabs, kept across switches and reloads ----
   let shell = $state(loadShell());
+  /** Home's Needs-you and running counts, for the dock's badges (item 1048 finish). */
+  let homeCounts = $state({ needs: 0, running: 0 });
   /** Tabs he has opened this page load stay mounted (hidden) so each keeps its scroll, form and words. */
   let visited = $state<Record<PhoneTab, boolean>>({ home: true, chats: false, jobs: false, search: false });
   $effect(() => {
@@ -3778,6 +3832,9 @@
         ondrawer={openDrawer}
         onnew={() => startNew(null)}
         onhold={holdFromHome}
+        oncounts={(n, r) => {
+          if (homeCounts.needs !== n || homeCounts.running !== r) homeCounts = { needs: n, running: r };
+        }}
       />
       </div>
       {#if visited.chats}
@@ -3911,7 +3968,7 @@
         </section>
       {/if}
       {#if showDock}
-        <Dock tab={shell.tab} onpick={pickTab} onnew={() => startNew(null)} />
+        <Dock tab={shell.tab} badges={dockBadges(homeCounts.needs, homeCounts.running)} onpick={pickTab} onnew={() => startNew(null)} />
       {/if}
     {/if}
     {#if paired.length > 0 && !drawer && !sheet}
@@ -4429,6 +4486,7 @@
       class:still
       style:transform={dragX !== null ? `translate3d(${dragX}px, 0, 0)` : drawer ? "translate3d(0, 0, 0)" : null}
       bind:offsetWidth={drawerW}
+      bind:this={drawerNav}
       inert={!drawerShown}
       aria-label="Chats"
       aria-hidden={!drawerShown}
@@ -4472,7 +4530,7 @@
               {#each g.chats as r (r.pid + "/" + r.chat.id)}
                 {@const here = r.chat.id === chatId && (chatProject ?? activePid) === r.pid}
                 {@const live = (r.pid === activePid && r.chat.id === remote.active_chat && remote.busy) || runningIds.has(r.chat.id)}
-                <button class="p2-tg-row" class:here onclick={() => openChat(r.chat.id, r.pid || null)}>
+                <button class="p2-tg-row" class:here onclick={() => openChat(r.chat.id, r.pid || null)} data-fly={r.chat.id}>
                   <span class={live ? "p2-shim" : ""}>{#if r.chat.started_by}<span class="by-home" role="img" aria-label={`Started from outside Nightloom by ${r.chat.started_by}`} title={`Started from outside Nightloom by ${r.chat.started_by}`} data-by-door>↗</span>{" "}{/if}{#if byHome.has(r.chat.id)}<span class="by-home" role="img" aria-label={BY_HOME_TIP} title={BY_HOME_TIP} data-by-home>⌂</span>{" "}{/if}{r.chat.label}</span>
                   {#if live}<span class="live-dot run"></span>{:else}<span class="p2-ts">{relWhen(chatWhen(r.chat), Date.now())}</span>{/if}
                 </button>

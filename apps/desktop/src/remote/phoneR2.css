@@ -152,6 +152,8 @@
 .p2-dk.on::after { content: ""; position: absolute; bottom: 5px; width: 16px; height: 2px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 .p2-dk svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .p2-dk .p2-badge { top: 6px; right: auto; left: 50%; margin-left: 6px; }
+/* Item 1048 (finish): the running count on Chats wears the running colour, Needs-you on Home stays amber. */
+.p2-badge.b-chats { background: var(--p2-signal); box-shadow: 0 0 10px var(--p2-signal); color: var(--paper); }
 .p2-fab { width: 64px; height: 64px; border-radius: 50%; padding: 0; }
 .p2-fab svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -213,3 +215,9 @@
 .p2-sh-head { display: flex; align-items: center; justify-content: space-between; padding: 0 6px; }
 .p2-sh-head b { font-size: 20px; font-weight: 600; }
 .p2-pill3 { flex: none; font: 11px var(--mono); padding: 3px 9px; border-radius: 10px; color: var(--kc); background: color-mix(in srgb, var(--kc) 12%, transparent); border: 1px solid color-mix(in srgb, var(--kc) 30%, transparent); }
+
+/* ---- the fold's flying rows (item 1048 finish, mock phone 5): Home's row names flying into the drawer's tree ---- */
+.p2-ghost { position: fixed; z-index: 30; margin: 0; font: 500 15px var(--sans); white-space: nowrap; color: var(--ink); pointer-events: none; opacity: 0;
+  text-shadow: 0 0 12px color-mix(in srgb, var(--p2-signal) 60%, transparent); will-change: transform, opacity; }
+.p2-ghost.rec { text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 60%, transparent); }
+@media (prefers-reduced-motion: reduce) { .p2-ghost { display: none; } }

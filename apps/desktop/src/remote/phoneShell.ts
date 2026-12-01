@@ -190,3 +190,92 @@ export function relWhen(at: string, now: number): string {
   if (g === "This week") return d.toLocaleDateString("en-US", { weekday: "short" });
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
+
+/** Item 1048 (finish): the detail view open on Home — its kind and the key that finds its row again — kept across a
+ *  reload (his rule 2026-11-02). A running task is found by its chat, a needs-you row and a finished row by their keys. */
+export type DetailKind = "run" | "need" | "done";
+export interface DetailRef {
+  kind: DetailKind;
+  key: string;
+}
+export const DETAIL_KEY = "nightloom.phone.detail.v1";
+
+export function parseDetailRef(raw: string | null): DetailRef | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Partial<DetailRef>;
+    if ((v.kind === "run" || v.kind === "need" || v.kind === "done") && typeof v.key === "string" && v.key) return { kind: v.kind, key: v.key };
+  } catch {
+    // A broken value: no detail.
+  }
+  return null;
+}
+
+export function loadDetailRef(store: Pick<Storage, "getItem"> | null = globalThis.localStorage ?? null): DetailRef | null {
+  try {
+    return parseDetailRef(store?.getItem(DETAIL_KEY) ?? null);
+  } catch {
+    return null;
+  }
+}
+
+export function saveDetailRef(ref: DetailRef | null, store: Pick<Storage, "setItem" | "removeItem"> | null = globalThis.localStorage ?? null): void {
+  try {
+    if (ref) store?.setItem(DETAIL_KEY, JSON.stringify(ref));
+    else store?.removeItem(DETAIL_KEY);
+  } catch {
+    // Private mode or a full store: the view still opens, it is not kept.
+  }
+}
+
+/** Which standing allow a needs-you call's detail offers beside Allow once, as the chat's own card does (Remote's
+ *  approval card): none for a remember, a Home write, a send (993d) or an incognito read (1059); "Allow always" for a
+ *  connector; "Always in this chat" for any other call. */
+export function standingAllow(req: { kind?: string | null }, send: boolean, incognitoRead: boolean): "chat" | "connector" | null {
+  if (req.kind === "remember" || req.kind === "home_write" || send || incognitoRead) return null;
+  if (req.kind === "connector") return "connector";
+  return "chat";
+}
+
+/** The dock's badges (mock phone 1): the Needs-you count on Home, the running count on Chats. Zero draws none. */
+export function dockBadges(needs: number, running: number): Partial<Record<PhoneTab, number>> {
+  const out: Partial<Record<PhoneTab, number>> = {};
+  if (needs > 0) out.home = needs;
+  if (running > 0) out.chats = running;
+  return out;
+}
+
+/** One row flying from Home into the drawer's tree (mock phone 5, "fold into the tree"): where it starts and ends. */
+export interface FlyRect {
+  left: number;
+  top: number;
+}
+export interface Fly {
+  id: string;
+  text: string;
+  tone: "live" | "rec";
+  from: FlyRect;
+  to: FlyRect;
+}
+
+/** Pairs Home's rows with the tree rows of the same chat, at most `max`, keeping only those whose both ends are on
+ *  screen (`height`): a row flying in from off screen reads as a glitch. Home's row order wins (running first). */
+export function flyPlan(
+  home: readonly { id: string; text: string; tone: "live" | "rec"; at: FlyRect }[],
+  tree: readonly { id: string; at: FlyRect }[],
+  height: number,
+  max = 3,
+): Fly[] {
+  const out: Fly[] = [];
+  const seen = new Set<string>();
+  const on = (r: FlyRect) => r.top >= 0 && r.top < height;
+  for (const h of home) {
+    if (out.length >= max) break;
+    if (seen.has(h.id) || !on(h.at)) continue;
+    const t = tree.find((x) => x.id === h.id);
+    if (!t || !on(t.at)) continue;
+    seen.add(h.id);
+    out.push({ id: h.id, text: h.text, tone: h.tone, from: h.at, to: t.at });
+  }
+  return out;
+}

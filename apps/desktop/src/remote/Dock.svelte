@@ -18,10 +18,10 @@
 <div class="p2-dockw" data-dock>
   <nav class="p2-dock p2-g" aria-label="Places">
     {#each PHONE_TABS as t (t.id)}
-      <HapticTap class="p2-dk {tab === t.id ? 'on' : ''}" on={tab === t.id} label={t.label} act={`tab-${t.id}`} onpress={() => onpick(t.id)}>
+      <HapticTap class="p2-dk {tab === t.id ? 'on' : ''}" on={tab === t.id} label={(badges[t.id] ?? 0) > 0 ? `${t.label}, ${badges[t.id]} ${t.id === "home" ? "need you" : "running"}` : t.label} act={`tab-${t.id}`} onpress={() => onpick(t.id)}>
         <P2Icon name={t.id} />
         <span>{t.label}</span>
-        {#if (badges[t.id] ?? 0) > 0}<i class="p2-badge" aria-hidden="true">{badges[t.id]}</i>{/if}
+        {#if (badges[t.id] ?? 0) > 0}<i class="p2-badge b-{t.id}" aria-hidden="true">{badges[t.id]}</i>{/if}
       </HapticTap>
     {/each}
   </nav>
