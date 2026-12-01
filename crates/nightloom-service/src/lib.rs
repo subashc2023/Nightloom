@@ -12,6 +12,7 @@ pub mod agent_turn;
 pub mod approval;
 pub mod approval_rules;
 pub mod aside_changes;
+pub mod aside_store;
 pub mod attach;
 pub mod bitwarden;
 pub mod bitwarden_unlock;

@@ -9,7 +9,8 @@
 import { app, onAsideClosed, reopenAside } from "./state.svelte";
 import type { Aside } from "./state.svelte";
 import { cleanAsideName, isPrivateChat } from "./asides";
-import { deletePast, loadPast, recordPast, savePast, takePast, type PastMap } from "./asideHistory";
+import { deletePast, loadPast, recordPast, savePast, takePast, type PastAside, type PastMap } from "./asideHistory";
+import { scheduleAsideDiskSave, setPastHooks } from "./asideServer.svelte";
 
 export const pastAsides = $state({
   byChat: (typeof localStorage === "undefined" ? {} : loadPast(localStorage)) as PastMap,
@@ -26,7 +27,20 @@ export function flushPast(): void {
   timer = null;
   if (typeof localStorage === "undefined") return;
   savePast($state.snapshot(pastAsides.byChat) as PastMap, localStorage, (chat) => isPrivateChat(chat, app.sessions));
+  // Item 1044: and beside each chat on disk.
+  scheduleAsideDiskSave();
 }
+
+// Item 1044: the disk keeper reads the closed threads, and puts back a
+// chat's from disk when this window holds none for it.
+setPastHooks(
+  () => $state.snapshot(pastAsides.byChat) as PastMap,
+  (chat: string, past: PastAside[]) => {
+    if ((pastAsides.byChat[chat]?.length ?? 0) > 0) return;
+    pastAsides.byChat[chat] = past;
+    schedule();
+  },
+);
 
 function schedule(): void {
   if (timer !== null) clearTimeout(timer);

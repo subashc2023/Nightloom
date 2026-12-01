@@ -216,6 +216,9 @@ interface StoredTurn {
   roundRead?: number;
   /** Item 959: its write is the chat's prefix on its own model. */
   marksChat?: boolean;
+  /** Item 1057: the first round's cache read and write (`firstRead`). */
+  firstRead?: number;
+  firstWrite?: number;
   /** Item 775: the files the answer changed, and its note's name. */
   changes?: AsideChange[];
   noteId?: string;
@@ -310,6 +313,10 @@ function storeTurn(t: AsideTurn): StoredTurn | null {
     out.readAt = t.readAt;
     out.roundRead = t.roundRead;
     if (t.marksChat) out.marksChat = true;
+  }
+  if (typeof t.firstRead === "number" && typeof t.firstWrite === "number") {
+    out.firstRead = t.firstRead;
+    out.firstWrite = t.firstWrite;
   }
   if (t.changes && t.changes.length > 0 && t.noteId) {
     out.changes = t.changes.map((c) => ({ ...c }));
@@ -493,6 +500,11 @@ function loadAside(v: unknown): Aside | null {
       turn.roundRead = m.roundRead;
       if (m.marksChat === true) turn.marksChat = true;
     }
+    // Item 1057: the first round's read and write, for the cold label.
+    if (typeof m.firstRead === "number" && m.firstRead >= 0 && typeof m.firstWrite === "number" && m.firstWrite >= 0) {
+      turn.firstRead = m.firstRead;
+      turn.firstWrite = m.firstWrite;
+    }
     // Item 775: what it changed, for the thread's line.
     const changes = cleanChanges(m.changes);
     if (changes.length > 0 && typeof m.noteId === "string") {
@@ -660,4 +672,21 @@ export function asideLabel(
     oneLine(a.quote?.text) ??
     "Aside";
   return cutWords(pick, max);
+}
+
+// ---- Item 1044 (2026-12-01): the threads beside the chat, on disk ----
+// `asideServer.ts` writes each chat's threads whole beside the chat (the
+// service's `aside_store`), in this file's stored form, so the away server
+// mirrors them with the chat. These two wrappers keep everything the
+// window's own store keeps — a draft's text and the drafts-store name too.
+
+/** A live thread in the window store's form; null when nothing is kept. */
+export function storedOpenAside(a: Aside): StoredAsideForm | null {
+  return storeAside(a);
+}
+
+/** A thread read back from that form, drafts and unsent text kept; null
+ *  when malformed. */
+export function loadStoredAside(v: unknown): Aside | null {
+  return loadAside(v);
 }

@@ -227,6 +227,17 @@ async fn a_push_writes_only_under_mirror_sends_only_changes_and_nothing_unmarked
     let sync = Arc::new(SyncServer::new(&home, root.join("server-claude")));
     let (server, client) = listen(sync.clone()).await;
 
+    // Items 1044 + 1057: each chat's asides and aside records, beside its
+    // log; only the marked, normal chat's go.
+    let asides_doc = json!({"v": 1, "open": [{"quote": null, "turns": [{"question": "why", "answer": "because", "error": null, "cancelled": false}]}], "past": []});
+    for s in [&chat, &secret_chat, &incognito] {
+        let Some(log) = s.log_path() else { continue };
+        let ask = crate::approval_rules::ask_dir_of_log(log).unwrap();
+        crate::aside_store::write_asides(&ask, &asides_doc).unwrap();
+        crate::aside_store::append_request(&ask, &crate::aside_store::RequestRecord::default())
+            .unwrap();
+    }
+
     let mut cache = PushCache::default();
     let mut skipped = Vec::new();
     let out = push::collect(&m.snap, &mut cache, &mut skipped);
@@ -269,10 +280,25 @@ async fn a_push_writes_only_under_mirror_sends_only_changes_and_nothing_unmarked
         format!("{base}/AGENTS.md"),
         format!("{base}/sessions/{}.jsonl", chat.id),
         format!("claude/{slug}/{sid}.jsonl"),
+        format!("{base}/sessions/ask/{}/asides.json", chat.id),
+        format!("{base}/sessions/ask/{}/aside-requests.jsonl", chat.id),
     ] {
         assert!(mirror.join(&want).is_file(), "missing {want}");
     }
     assert!(!mirror.join("knowledge/.hidden").exists());
+    // Item 1044: the away server reads the mirrored asides beside the
+    // mirrored log, as its host's `asides` does.
+    let mirrored_log = mirror.join(format!("{base}/sessions/{}.jsonl", chat.id));
+    let ask = crate::approval_rules::ask_dir_of_log(&mirrored_log).unwrap();
+    assert_eq!(
+        crate::aside_store::read_asides(&ask),
+        Some(asides_doc.clone())
+    );
+    assert!(
+        !mirror
+            .join(format!("{base}/sessions/ask/{}/asides.json", incognito.id))
+            .exists()
+    );
     // Byte for byte, and read-only.
     assert_eq!(
         fs::read(mirror.join(format!("{base}/sessions/{}.jsonl", chat.id))).unwrap(),
@@ -800,6 +826,9 @@ fn the_layout_allows_only_its_shapes() {
         "projects/p1/sessions/0b6e-a.jsonl",
         "unfiled/sessions/0b6e-a.jsonl",
         "claude/-Users-me-x/abc.jsonl",
+        "projects/p1/sessions/ask/0b6e-a/asides.json",
+        "projects/p1/sessions/ask/0b6e-a/aside-requests.jsonl",
+        "unfiled/sessions/ask/0b6e-a/asides.json",
     ] {
         assert!(Layout::allowed(ok), "{ok}");
     }
@@ -814,6 +843,10 @@ fn the_layout_allows_only_its_shapes() {
         "remote/serve-token",
         "knowledge/../model-list.json",
         "projects/p1/model-list.json",
+        "projects/p1/sessions/ask/0b6e-a/rules.json",
+        "projects/p1/sessions/ask/0b6e-a/prefix-print.jsonl",
+        "projects/p1/sessions/ask/../asides.json",
+        "unfiled/sessions/ask/.x/asides.json",
     ] {
         assert!(!Layout::allowed(bad), "{bad}");
     }

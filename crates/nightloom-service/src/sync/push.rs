@@ -177,6 +177,26 @@ pub fn collect(
                 cache,
                 skipped,
             );
+            // Items 1044 + 1057: the chat's asides and their records go
+            // with it, so the phone on the away server lists them.
+            if let Some(stem) = log.file_stem().map(|s| s.to_string_lossy().into_owned()) {
+                let ask = dir.join("ask").join(&stem);
+                for file in [
+                    crate::aside_store::ASIDES_FILE,
+                    crate::aside_store::REQUESTS_FILE,
+                ] {
+                    let path = ask.join(file);
+                    if path.is_file() {
+                        add_file(
+                            format!("{base}/{SESSIONS_DIR}/ask/{stem}/{file}"),
+                            path,
+                            out,
+                            cache,
+                            skipped,
+                        );
+                    }
+                }
+            }
             if let Some(sid) = facts.cli {
                 // A chat whose CLI file is gone (cleaned up by the CLI) still
                 // goes; a fork of it starts from the log alone.

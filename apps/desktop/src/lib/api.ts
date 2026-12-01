@@ -453,6 +453,23 @@ export function cancelAside(seq: number): Promise<null> {
   return invoke("cancel_aside", { seq });
 }
 
+/** Item 1044: a chat's aside threads written whole beside the chat (the
+ *  stored form `asideServer.ts` builds), the copy the away server mirrors. */
+export function saveChatAsides(chat: string, doc: unknown): Promise<null> {
+  return invoke("save_chat_asides", { chat, doc });
+}
+
+/** Item 1044: a chat's aside threads as written beside it; null if none. */
+export function loadChatAsides(chat: string): Promise<unknown> {
+  return invoke("load_chat_asides", { chat });
+}
+
+/** Item 1057: the open chat's prefix parts changed since its newest turn
+ *  (non-empty: its context figure is from before a prompt change). */
+export function promptChangedSinceReply(chat: string): Promise<string[]> {
+  return invoke("prompt_changed_since_reply", { chat });
+}
+
 /** How one note-edit turn ended (nightshift backlog 151, pass 2). Returned
  *  on a stop or a failure too: edits may have landed either way. */
 export interface NoteEditResult {
