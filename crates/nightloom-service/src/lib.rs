@@ -27,6 +27,7 @@ pub mod claude_browser;
 pub mod claude_memory;
 pub mod cli_auth;
 pub mod cli_update;
+pub mod compact_ledger;
 pub mod context_ops;
 pub mod council;
 pub mod credentials;

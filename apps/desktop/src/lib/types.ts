@@ -1486,7 +1486,16 @@ export type SessionEvent =
   // Item 763 (H3, blocker 2021's answer): the chat handed off in place — the
   // model starts fresh from `brief` while he keeps scrolling one chat. Drawn
   // as a divider where it sits; `context` is the size it left at.
-  | { event: "hand_off"; brief: string; context: number; reason: "soft" | "hard"; at: string }
+  // Item 1058: `reason: "compact"` is his Compact on a Claude Code chat; `compact` names the
+  // CLI session it left (undo resumes it), the record's path and its last turn id.
+  | {
+      event: "hand_off";
+      brief: string;
+      context: number;
+      reason: "soft" | "hard" | "compact";
+      compact?: { from_session: string; record: string; turn: string };
+      at: string;
+    }
   // The chat's automatic hand-off thresholds: metadata, never drawn.
   | { event: "auto_hand_off"; soft: number; hard: number; at: string }
   // Item 842: his rename or removal of one chapter (item 799), by the

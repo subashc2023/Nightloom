@@ -125,6 +125,29 @@
             onclick={(e) => T.handOff(e.currentTarget)}>Hand off now</button
           >
         {/if}
+        {#if T.ccShown}
+          <!-- Item 1058: his Compact (ledger + record) — only on his click; beside an aside it compacts the aside's chat. -->
+          <button
+            class="hand"
+            class:sending={T.ccRunning}
+            data-compact
+            type="button"
+            disabled={!!T.ccBlock}
+            aria-busy={T.ccRunning}
+            use:tip={T.ccTip}
+            onclick={() => T.compact()}>{T.aside ? (T.ccRunning ? "Compacting the chat…" : "Compact the chat") : T.ccLabel}</button
+          >
+          {#if T.ccLive && !T.ccRunning}
+            <button
+              class="hand"
+              data-uncompact
+              type="button"
+              disabled={app.busy}
+              use:tip={T.ccUndoTip}
+              onclick={() => T.uncompact()}>Continue from the full chat instead</button
+            >
+          {/if}
+        {/if}
         {#if T.cache}
           <div
             class="dk"

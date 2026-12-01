@@ -2840,9 +2840,17 @@
     budgetBusy = false;
   }
 
+  // Item 1058: on a Claude Code chat the Mac runs his Compact (ledger + record, a minute or two).
+  let compactBusy = $state(false);
   async function compactChat() {
     sheet = null;
-    if (await act([{ op: "compact" }], `Compacted on ${hostWord}`)) void refreshChats();
+    if (compactBusy) return;
+    compactBusy = true;
+    try {
+      if (await act([{ op: "compact" }], `Compacted on ${hostWord}`)) void refreshChats();
+    } finally {
+      compactBusy = false;
+    }
   }
 
   /** The chat's last reply, read again, for voice mode's "Speak it"; null
@@ -4666,6 +4674,8 @@
             council={hasFeature(remote, "council")}
             kind={currentChat?.kind}
             compact={opOk("compact")}
+            compacting={compactBusy}
+            engine={remote.engine}
             context={hasFeature(remote, "context")}
             chapters={chapterList.length}
             onchapters={openChapters}
@@ -4708,7 +4718,7 @@
           </div>
         {:else if sheet === "compact"}
           <div class="sheet-title">Compact “{title}”?</div>
-          <p class="sheet-note">The Mac summarises the earlier turns for the model, as its own Compact does; the log keeps every message.</p>
+          <p class="sheet-note">{remote.engine === "claude-code" ? "Sonnet writes a ledger of the chat (a minute or two); the next message starts from it, and every earlier turn stays searchable in its record. Nothing is deleted; the Mac can go back to the full chat." : "The Mac summarises the earlier turns for the model, as its own Compact does; the log keeps every message."}</p>
           <div class="actions end">
             <button class="btn" onclick={() => (sheet = "chat")}>Cancel</button>
             <button class="btn accent" data-act="compact-go" disabled={!!actBlocked} onclick={compactChat}>Compact</button>
