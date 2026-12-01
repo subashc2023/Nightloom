@@ -139,6 +139,9 @@
   import type { CouncilTurnRow, Note, ProviderCredit, ProviderInfo, RemoteStatus, SearchBackendInfo, UsageSummary } from "./types";
   import {
     awayHeadline,
+    awaySetAll,
+    markAllState,
+    unmarkAllPrompt,
     awaySetProject,
     awaySetUrl,
     awayStatus,
@@ -1078,6 +1081,25 @@
   let awayUrl = $state("");
   let awayUrlTouched = $state(false);
   let awayFilter = $state("");
+  // Item 1045: the "Mark all" switch. Unmarking everything asks first.
+  let awayUnmarkAsk = $state(false);
+  const awayAllState = $derived(markAllState(away?.projects ?? []));
+  function awayMarkAllClick(e: MouseEvent) {
+    e.preventDefault();
+    if (awayBusy) return;
+    if (awayAllState === "all") {
+      awayUnmarkAsk = true;
+      return;
+    }
+    awayUnmarkAsk = false;
+    const ps = away?.projects ?? [];
+    void awayRun(async () => (await awaySetAll(ps, true)) ?? (await awayStatus()));
+  }
+  function awayUnmarkAll() {
+    awayUnmarkAsk = false;
+    const ps = away?.projects ?? [];
+    void awayRun(async () => (await awaySetAll(ps, false)) ?? (await awayStatus()));
+  }
   async function awayRun(call: () => Promise<AwayStatus>) {
     if (awayBusy) return;
     awayBusy = true;
@@ -2898,6 +2920,26 @@
         </p>
         {#if (away?.projects.length ?? 0) > 8}
           <input autocorrect="off" autocapitalize="off" spellcheck="false" class="away-filter" type="search" placeholder="Filter projects" bind:value={awayFilter} aria-label="Filter projects" />
+        {/if}
+        {#if (away?.projects.length ?? 0) > 0}
+          <label class="dream-auto away-all">
+            <input
+              type="checkbox"
+              checked={awayAllState === "all"}
+              indeterminate={awayAllState === "mixed"}
+              disabled={awayBusy}
+              aria-label="Mark all projects available away"
+              onclick={awayMarkAllClick}
+            />
+            <span>Mark all</span>
+          </label>
+          {#if awayUnmarkAsk}
+            <div class="remote-actions away-unmark-ask">
+              <span class="note small">{unmarkAllPrompt(away?.projects ?? [])}</span>
+              <button class="ns-btn" disabled={awayBusy} onclick={awayUnmarkAll}>Unmark all</button>
+              <button class="ns-btn" onclick={() => (awayUnmarkAsk = false)}>Cancel</button>
+            </div>
+          {/if}
         {/if}
         <div class="away-projects">
           {#each orderedProjects(away?.projects ?? [], awayFilter) as p (p.id)}
@@ -5715,6 +5757,29 @@
   .away-projects {
     max-height: 320px;
     overflow-y: auto;
+  }
+  .away-all {
+    border-radius: 6px;
+    transition: background-color 120ms;
+  }
+  .away-all:hover {
+    background: var(--well2);
+  }
+  .away-all:active {
+    background: var(--line);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .away-all > input[type="checkbox"]:indeterminate {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .away-all > input[type="checkbox"]:indeterminate::after {
+    left: 11px;
+    top: 7px;
+    width: 10px;
+    height: 4px;
+    border-radius: 2px;
+    margin-left: -5px;
+    background: var(--on-accent);
   }
   .away-filter {
     width: 100%;

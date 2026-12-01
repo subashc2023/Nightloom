@@ -108,6 +108,37 @@ export function markedLine(projects: AwayProject[]): string {
   return `${n} of ${projects.length} project${projects.length === 1 ? "" : "s"} available away.`;
 }
 
+/** The "Mark all" switch's state: every project (and No project) marked,
+ *  none, or some (shown as a dash). Nothing to mark reads as off. */
+export type MarkAllState = "all" | "none" | "mixed";
+export function markAllState(projects: AwayProject[]): MarkAllState {
+  const n = projects.filter((p) => p.available).length;
+  if (n === 0) return "none";
+  return n === projects.length ? "all" : "mixed";
+}
+
+/** The projects whose mark must change for "Mark all" to become `on`. */
+export function markAllTargets(projects: AwayProject[], on: boolean): AwayProject[] {
+  return projects.filter((p) => p.available !== on);
+}
+
+/** What the switch asks before unmarking everything (item 1045). */
+export function unmarkAllPrompt(projects: AwayProject[]): string {
+  const n = projects.filter((p) => p.available).length;
+  return `Unmark all ${n} project${n === 1 ? "" : "s"}? Their copies on the away server are dropped at the next pass.`;
+}
+
+/**
+ * Set every project's mark to `on`, one command each (the Rust side pushes
+ * 5 s after the last), and return the last status. `null` when nothing
+ * needed changing.
+ */
+export async function awaySetAll(projects: AwayProject[], on: boolean): Promise<AwayStatus | null> {
+  let last: AwayStatus | null = null;
+  for (const p of markAllTargets(projects, on)) last = await awaySetProject(p.id, on);
+  return last;
+}
+
 /**
  * The projects in the card's order: "No project" first, then marked, then by
  * name — so the ones that go up are at the top of a long list. `filter`

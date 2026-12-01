@@ -2,8 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
+import { invoke } from "@tauri-apps/api/core";
 import {
   awayHeadline,
+  awaySetAll,
+  markAllState,
+  markAllTargets,
+  unmarkAllPrompt,
   clock12,
   markedLine,
   NO_PROJECT_ID,
@@ -105,5 +110,41 @@ describe("Test from this Mac", () => {
       "Does not answer: the listener is off",
     );
     expect(selfTestLine(null)).toBe("");
+  });
+});
+
+describe("Mark all (item 1045)", () => {
+  const mk = (...on: boolean[]) =>
+    on.map((available, i) => ({ id: i === 0 ? NO_PROJECT_ID : `p${i}`, name: `P${i}`, available }));
+  it("reads all, none and mixed (a dash)", () => {
+    expect(markAllState(mk(true, true, true))).toBe("all");
+    expect(markAllState(mk(false, false, false))).toBe("none");
+    expect(markAllState(mk(true, false, true))).toBe("mixed");
+    expect(markAllState([])).toBe("none");
+  });
+  it("changes only the projects that differ", () => {
+    expect(markAllTargets(mk(true, false, true), true).map((p) => p.id)).toEqual(["p1"]);
+    expect(markAllTargets(mk(true, false, true), false).map((p) => p.id)).toEqual([NO_PROJECT_ID, "p2"]);
+  });
+  it("asks before unmarking, with the count", () => {
+    expect(unmarkAllPrompt(mk(true, true, false))).toBe(
+      "Unmark all 2 projects? Their copies on the away server are dropped at the next pass.",
+    );
+    expect(unmarkAllPrompt(mk(true, false))).toMatch(/^Unmark all 1 project\?/);
+  });
+  it("calls the command once per project that changes, including No project", async () => {
+    const inv = vi.mocked(invoke);
+    inv.mockReset();
+    inv.mockResolvedValue(status());
+    await awaySetAll(mk(false, true, false), true);
+    expect(inv.mock.calls).toEqual([
+      ["away_set_project", { id: NO_PROJECT_ID, on: true }],
+      ["away_set_project", { id: "p2", on: true }],
+    ]);
+    inv.mockClear();
+    expect(await awaySetAll(mk(true, true), true)).toBeNull();
+    expect(inv).not.toHaveBeenCalled();
+    await awaySetAll(mk(true, true), false);
+    expect(inv).toHaveBeenCalledTimes(2);
   });
 });
