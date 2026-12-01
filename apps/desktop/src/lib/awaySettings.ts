@@ -1,5 +1,5 @@
 /**
- * Settings → "Away server" (nightshift item 268 step 3) and the Remote
+ * Settings → Phone → Advanced (the away server; "Away server" before item 1060) (nightshift item 268 step 3) and the Remote
  * card's "Test from this Mac" (backlog 154's Mac half): the commands the
  * cards call, and the pure helpers that turn their answers into the lines
  * he reads. The sync itself is Rust (`away.rs`, `nightloom_service::sync`);

@@ -257,7 +257,7 @@ pub fn knock(args: KnockArgs) -> Result<()> {
         }
     };
     if url.trim().is_empty() {
-        bail!("no away server URL — pass --url or set it in Settings → Away server");
+        bail!("no away server URL — pass --url or set it in Settings → Phone → Advanced");
     }
     let text = knock::workflow(&url, &jobs, chrono::Utc::now());
     match args.out {

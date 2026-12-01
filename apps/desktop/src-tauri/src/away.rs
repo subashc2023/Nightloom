@@ -1,5 +1,5 @@
 //! The Mac's half of the away-server sync (nightshift item 268 step 3):
-//! Settings → "Away server", and the background pass that pushes the
+//! Settings → Phone → Advanced (the away server; "Away server" before item 1060), and the background pass that pushes the
 //! snapshot up and pulls server chats down (`nightloom_service::sync`).
 //!
 //! When it runs: ~10 s after launch, every [`INTERVAL`] while the app is
