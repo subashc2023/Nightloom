@@ -143,7 +143,8 @@ describe("the aside's box and column draw the chat's cache (786)", () => {
 
   it("one snippet draws the chips in the chat's row and the aside's", () => {
     expect(composerSrc).toContain("{#snippet cacheChips()}");
-    expect(composerSrc.split("{@render cacheChips()}").length - 1).toBe(2);
+    // test-change: item 1055 — ~~2~~ 3: a small aside's ⋯ menu draws the same chips.
+    expect(composerSrc.split("{@render cacheChips()}").length - 1).toBe(3);
     const asideRow = composerSrc.slice(composerSrc.indexOf('<div class="bottom-row aside-row">'), composerSrc.indexOf("{:else if !floating}"));
     expect(asideRow).toContain("{@render cacheChips()}");
   });

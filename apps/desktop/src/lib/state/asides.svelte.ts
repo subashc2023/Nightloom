@@ -1,4 +1,5 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
+import type { AsideSize } from "../asideFit";
 import * as api from "../api";
 import { noteChatProject } from "../handoff.svelte";
 import type { AsideFold, FoldRecord } from "../asideFold";
@@ -23,6 +24,7 @@ import { pickDocuments } from "../pick";
 import { scheduleAsideSave } from "../asides.svelte";
 // Item 1054: a question of the thread dismissed with its card's X is told to the model with the next follow-up.
 import { takeDismissNote } from "../askDismiss.svelte";
+import { extractAsk } from "../askTag";
 import { asideAskKey } from "../askDismiss";
 
 /** One exchange of the open chat's aside (backlog 081; streamed since
@@ -165,6 +167,9 @@ export interface Aside {
    *  so a chat switch and a relaunch keep it (`asides.ts`). Absent or
    *  null: the card is at its home. See `asideMove.ts`. */
   moved?: AsideMoved | null;
+  /** Item 1055: the size he gave the floating card by an edge or a corner, in CSS px (`asideFit.ts`); written with
+   *  the thread, so a chat switch and a relaunch keep it. Absent or null: sized by its content up to its room. */
+  size?: AsideSize | null;
   /** Text typed in the thread's box and not yet sent (backlog 228): the
    *  question in a draft's box, or the follow-up under an answered
    *  thread — the two never show at once. Kept here, not in the card, so
@@ -475,6 +480,9 @@ async function runAside(turn: AsideTurn, sent: string, thread: Aside | null = nu
     }
     t.at = new Date().toISOString();
     noteAsideReply(turn.seq);
+    // Item 1055 (1054's leftover): an answer that ends on a question for him is a question on the phone too — the
+    // chat's own push, named as its aside (the backend sends nothing while he is at the Mac).
+    if (!t.error && chat && extractAsk(res.answer)) pushAsideQuestion(chat);
     // Item 699: its first round read under 80% of that — what the miss cost.
     if (!res.is_error && res.first_read != null) {
       const miss = missToastFor({
@@ -493,6 +501,17 @@ async function runAside(turn: AsideTurn, sent: string, thread: Aside | null = nu
       t.error = String(e);
       noteAsideReply(turn.seq);
     }
+  }
+}
+
+/** Item 1055: tell the phone an aside of `chat` asks him something (its Needs you lists it under the chat). */
+function pushAsideQuestion(chat: string): void {
+  try {
+    const row = app.sessions.find((x) => x.id === chat);
+    const name = (row?.title ?? row?.first_user ?? "").trim() || "a chat";
+    void api.pushNote("question", chat, `Aside of ${name.slice(0, 60)}`, app.project?.id ?? null).catch(() => {});
+  } catch {
+    // Outside the app (a test, a harness): nothing to tell.
   }
 }
 

@@ -269,7 +269,6 @@
   // Backlog 283: the same composer in an aside.
   import {
     asideAsking,
-    asideWaiting,
     askAside,
     followUpAside,
     openContent,
@@ -301,6 +300,7 @@
     asideChat = null,
     compact = false,
     takeFocus = undefined,
+    fitRows = 2,
   }: {
     floating?: boolean;
     /**
@@ -322,6 +322,9 @@
     asideChat?: string | null;
     /** The floating card: a shorter box, so the card keeps its thread. */
     compact?: boolean;
+    /** Item 1055: an aside's room for control rows (`asideFitRows`, measured by its card or tab): 2 the full box,
+     *  1 one row (⋯ and Send ▾ / Stop), 0 none (the two in the box's own line). The chat's box is always 2. */
+    fitRows?: 0 | 1 | 2;
     /**
      * Take the focus when a chat arrives (backlog 290): the chat's box and
      * an aside tab's, not a floating aside card's — that one sits beside
@@ -3602,6 +3605,28 @@
   // 2026-11-19 (his "why does it not say how many tokens are in my msg anymore"): the token
   // estimate now folds last before the floor (level 5); Attach/Ask aside/Council shrink at 2.
   const ROW_FOLD_MAX = 6;
+  /** Item 1055: how many control rows this box takes (an aside's only; the chat's box is always full). */
+  const fit = $derived<0 | 1 | 2>(aside ? fitRows : 2);
+  let moreOpen = $state(false);
+  let moreBtn = $state<HTMLElement | null>(null);
+  let moreEl = $state<HTMLElement | null>(null);
+  // Full again, or another thread in the box: the ⋯ menu closes.
+  $effect(() => {
+    void key;
+    if (fit === 2) moreOpen = false;
+  });
+  function onMoreDocDown(e: MouseEvent): void {
+    const t = e.target as Element | null;
+    if (!t || moreEl?.contains(t) || moreBtn?.contains(t)) return;
+    // A picker's menu, the schedule or keep-warm popover opened from inside the ⋯ menu is its own portal.
+    if (t.closest?.(".pick-menu, .hud-m, [role='menu'], [role='dialog'], [role='tooltip']")) return;
+    moreOpen = false;
+  }
+  $effect(() => {
+    if (!moreOpen) return;
+    document.addEventListener("mousedown", onMoreDocDown, true);
+    return () => document.removeEventListener("mousedown", onMoreDocDown, true);
+  });
   let rowEl = $state<HTMLElement | null>(null);
   let rowFold = $state("0");
   function refoldRow(): void {
@@ -3636,6 +3661,7 @@
       app.events.length > 0,
       estimate !== null,
       shown?.long,
+      fit,
     ];
     refoldRow();
   });
@@ -4062,6 +4088,9 @@
   class:floating
   class:aside={aside !== null}
   class:compact
+  class:fit-1={fit === 1}
+  class:fit-0={fit === 0}
+  data-aside-fit={aside ? fit : undefined}
   class:dropping={dragDepth > 0}
   class:hc-grip={handoffCardUp}
   data-drop-box={aside ? "aside" : "main"}
@@ -4702,6 +4731,183 @@
         hidden
         onchange={onpick}
       />
+      {#if fit === 2}
+        {@render boxPicks()}
+      {:else}
+        <!-- Item 1055 (his "when it's this small … all those options as drop down menu … at most one line"): a small
+             aside's box keeps Send ▾ / Stop in its one row (or in the box's own line, `fit` 0); every other control is
+             in this menu, the same buttons the full row draws. -->
+        <span class="pick-wrap more-wrap">
+          <button
+            class="pick-btn more-btn"
+            class:open={moreOpen}
+            bind:this={moreBtn}
+            aria-haspopup="dialog"
+            aria-expanded={moreOpen}
+            aria-label="More controls"
+            data-aside-more
+            use:tip={"Model, effort, attach, Ask aside, toggles, cache"}
+            onclick={() => (moreOpen = !moreOpen)}
+          ><span class="more-dots" aria-hidden="true">⋯</span></button>
+          {#if moreOpen}{@render moreMenu()}{/if}
+        </span>
+      {/if}
+      <span class="spacer"></span>
+      {#if fit === 2}
+        {#if stopPressed && (stopState === "slow" || stopPref.shape !== "labelled")}
+          <!-- Item 466: a Stop with no room for the word (all but the
+               labelled shape) has it here; past 3 s, why it is still waiting. -->
+          <span class="stop-why" role="status" use:tip={stopState === "slow" ? `Stopping… ${slowStopLine(app.connection?.engine)}. The reply so far and your draft stay.` : "Stopping…"}
+            >Stopping…{#if stopState === "slow"}<span class="stop-why-more">{" "}{slowStopLine(app.connection?.engine)}</span>{/if}</span
+          >
+        {/if}
+        {#if handoffStayed}
+          <button
+            class="ns-btn ghost small act"
+            use:tip={`Bring back the hand-off notice now; it asks by itself again past ${reAskPct}%`}
+            onclick={() => reopenHandoff()}
+          ><Icon name="branch" size={12} /> Hand off</button>
+        {/if}
+        {#if shown}
+          <span class="draft-tokens mono act" data-fold-step="tokens" use:tip={shown.title}
+            ><span class="fold-word">{shown.long}</span><span class="short-word">{shown.short}</span></span
+          >
+        {/if}
+      {/if}
+      {#if busy}
+        {#if fit > 0}
+          <button
+            class="ns-btn ghost small act"
+            use:tip={aside ? "Hold this message; it goes when this answer ends" : "Hold this message; it goes when the turn ends"}
+            onclick={enqueue}
+            disabled={boxEmpty}>Queue</button
+          >
+        {/if}
+        <!-- Item 411: its shape is his pick in Settings → Appearance (square
+             unless he picks another); `wide` is item 398's, below.
+             Item 398: Stop is an icon button in Send's place at Send's size —
+             a filled square over an invisible "Send" that sizes it, so the
+             row keeps its height when a turn starts. Armed after 400 ms, so
+             a double-click on Send cannot stop the turn it started. -->
+        {#if aside}
+          <button class="ns-btn danger send stop act shape-{stopPref.shape}" aria-label="Stop" use:armStop use:tip={`Stop this answer; what has arrived stays (${stopChordLabel(isMac)})`} onclick={() => aside && stopAside(aside)}
+            ><span class="stop-size" aria-hidden="true">Send</span><span class="stop-ico" aria-hidden="true"><Icon name="stop" size={stopPref.shape === "wide" ? 16 : 12} />{#if stopPref.shape === "labelled"}<span class="stop-word">Stop</span>{/if}</span></button
+          >
+        {:else}
+          <!-- Item 466: pressed, it stays pressed — deflated, dimmed, a
+               spinner for the square — until the turn has ended, and a
+               second click asks nothing again. -->
+          <button class="ns-btn danger send stop act shape-{stopPref.shape}" class:stopping={stopPressed} aria-label={stopPressed ? "Stopping…" : "Stop"} aria-disabled={stopPressed} use:armStop use:tip={stopPressed ? "Stopping… — the turn ends when Claude has stopped; the reply so far and your draft stay" : `${app.parked ? `Stop the turn running in ${runningChatName()}` : "Stop this turn"} (${stopChordLabel(isMac)})`} onclick={() => { if (!stopPressed) void cancelTurn(); }}
+            ><span class="stop-size" aria-hidden="true">Send</span><span class="stop-ico" aria-hidden="true">{#if stopPressed}<span class="stop-spin"></span>{:else}<Icon name="stop" size={stopPref.shape === "wide" ? 16 : 12} />{/if}{#if stopPref.shape === "labelled"}<span class="stop-word">{stopPressed ? "Stopping…" : "Stop"}</span>{/if}</span></button
+          >
+        {/if}
+      {:else if aside}
+        <!-- ~~The aside's Send (backlog 283): no schedule ▾, no council.~~ Item 1056 (his "for what possible fucking
+             reason should it be that you are not able to schedule a message in an aside"): the chat's controls, on
+             the aside — Ask aside (a new aside off the same chat), Council (blocker 2392: shown, not yet built for
+             an aside), and Send with its schedule ▾, which sends into this aside at its time. -->
+        {#if fit === 2}
+          {#if app.connection?.engine === "claude-code"}
+            <button
+              class="ns-btn ghost small act fil-btn fil-ghost"
+              data-aside-ask-aside
+              use:tip={"Ask aside: a new aside off the same chat, beside this one — answered from the chat's context, recorded nowhere"}
+              disabled={boxEmpty || asideBlock !== null}
+              onclick={() => void submitAside()}
+            >
+              <FilamentMark kind="aside" /><span class="fold-word">Ask aside</span><span class="short-word">Aside</span>
+            </button>
+            <span class="council-wrap act">
+              <button
+                class="ns-btn ghost small fil-btn fil-ghost"
+                data-aside-council
+                disabled
+                use:tip={"Council in an aside: not built yet\nWaiting on your answer, blocker 2392"}
+                aria-label="Council"
+              >
+                <FilamentMark kind="council" /><span class="council-ico" aria-hidden="true"><Icon name="agent" size={13} /></span><span class="council-word">Council</span>
+              </button>
+            </span>
+          {/if}
+        {/if}
+        <span class="send-split act">
+          <button
+            class="ns-btn accent send act fil-btn fil-send"
+            use:tip={asideSendTip}
+            onclick={() => void submit()}
+            disabled={!app.connection || asideBlock !== null || boxEmpty}
+          >
+            <span class="fil-scan" aria-hidden="true"></span><FilamentMark kind="send" />Send
+          </button><ScheduleMenu {key} {text} {attachments} blocked={scheduleBlocked} onscheduled={scheduled} bind:this={scheduleMenu} />
+        </span>
+      {:else}
+        {#if app.connection?.engine === "claude-code" && app.events.length > 0}
+          <!-- Ask aside (nightshift backlog 081): the typed question goes
+               to the chat's context off its warm cache and is recorded
+               nowhere — the CLI's /btw. ~~Text only; attachments are a
+               turn's~~ — with the box's chips since backlog 283.
+               Not before the first turn: an empty chat has no context to
+               ask (the Welcome screen showed it — his report, 2026-09-17). -->
+          <button
+            class="ns-btn ghost small act fil-btn fil-ghost"
+            use:tip={"Ask this of the chat without adding it to the chat: answered from what is already in context, no changes, recorded nowhere (Claude Code's /btw)"}
+            disabled={boxEmpty}
+            onclick={() => void submitAside()}
+          >
+            <FilamentMark kind="aside" /><span class="fold-word">Ask aside</span><span class="short-word">Aside</span>
+          </button>
+        {/if}
+        {#if app.connection?.engine === "claude-code"}
+          <!-- The council (nightshift backlog 149): the popover's roster
+               and mode for this turn, then Send to the council. -->
+          <span class="council-wrap act" bind:this={councilWrap}>
+            <button
+              class="ns-btn ghost small fil-btn fil-ghost"
+              class:on={councilOpen}
+              bind:this={councilBtn}
+              use:tip={"Send this message to a council: several models answer it independently, then this chat's model chairs their answers"}
+              aria-haspopup="dialog"
+              aria-expanded={councilOpen}
+              aria-label="Council"
+              onclick={() => (councilOpen = !councilOpen)}
+            >
+              <!-- Item 289: its icon alone at fold 3 and past. -->
+              <FilamentMark kind="council" /><span class="council-ico" aria-hidden="true"><Icon name="agent" size={13} /></span><span class="council-word">Council</span>
+            </button>
+            {#if councilOpen}
+              <CouncilPopover
+                anchor={councilBtn}
+                disabled={!app.connection || sendHeld() || boxEmpty}
+                onsend={(p) => void submitCouncil(p)}
+                onclose={() => {
+                  councilOpen = false;
+                  councilBtn?.focus();
+                }}
+              />
+            {/if}
+          </span>
+        {/if}
+        <!-- Send and its ▾ (backlog 224): a split button, the sidebar's
+             New chat ▾ shape; the ▾ schedules the message instead. -->
+        <span class="send-split act">
+          <button
+            class="ns-btn accent send act fil-btn fil-send"
+            use:tip={withEstimate(sendTip(!!app.connection, boxEmpty, sendHeld()))}
+            onclick={() => void submit()}
+            class:sending
+            disabled={!app.connection || sendHeld() || boxEmpty}
+          >
+            <span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span><FilamentMark kind="send" />Send
+          </button><ScheduleMenu {key} {text} {attachments} blocked={scheduleBlocked} onscheduled={scheduled} bind:this={scheduleMenu} />
+        </span>
+      {/if}
+    </div>
+  </div>
+  <!-- The two transcript toggles (backlog 052), one snippet since item 605:
+       the chat's bottom row and an aside's draw the same pair, as an
+       aside's answer has thinking and tool rows since item 403. -->
+  <!-- Item 1055: the row's left controls as one snippet — drawn in the row at full size, in the ⋯ menu when small. -->
+  {#snippet boxPicks()}
       <!-- Item 607 (his "remove the word attach on the button so that it's
            just like the plus icon thing"): under Filament the plus alone,
            named by its tooltip and label; Classic keeps its word. -->
@@ -4797,154 +5003,86 @@
           {/if}
         </span>
       {/if}
-      <span class="spacer"></span>
-      {#if stopPressed && (stopState === "slow" || stopPref.shape !== "labelled")}
-        <!-- Item 466: a Stop with no room for the word (all but the
-             labelled shape) has it here; past 3 s, why it is still waiting. -->
-        <span class="stop-why" role="status" use:tip={stopState === "slow" ? `Stopping… ${slowStopLine(app.connection?.engine)}. The reply so far and your draft stay.` : "Stopping…"}
-          >Stopping…{#if stopState === "slow"}<span class="stop-why-more">{" "}{slowStopLine(app.connection?.engine)}</span>{/if}</span
-        >
+  {/snippet}
+  <!-- Item 1055: a small aside's ⋯ menu — every control the full box draws, the same buttons and chips. Portalled
+       (floatMenu) on a `composer aside` root, so the composer's own control styles hold there. -->
+  {#snippet moreMenu()}
+    <div
+      class="composer aside more-menu hud-m"
+      role="dialog"
+      aria-label="More controls"
+      tabindex="-1"
+      data-composer-row={composerRow.value}
+      data-model-family={family}
+      bind:this={moreEl}
+      use:floatMenu={{ anchor: moreBtn, align: "left" }}
+      in:hudIn|global={{ anchor: moreBtn }}
+      out:hudOut|global
+      onkeydown={(e) => {
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        e.preventDefault();
+        e.stopPropagation();
+        moreOpen = false;
+        moreBtn?.focus();
+      }}
+    >
+      {#if asideBlock}<div class="more-line" role="status">{@render asideLine()}</div>{/if}
+      <div class="more-group">{@render boxPicks()}</div>
+      {#if aside && !busy && app.connection?.engine === "claude-code"}
+        <div class="more-group">
+              <button
+                class="ns-btn ghost small act fil-btn fil-ghost"
+                data-aside-ask-aside
+                use:tip={"Ask aside: a new aside off the same chat, beside this one — answered from the chat's context, recorded nowhere"}
+                disabled={boxEmpty || asideBlock !== null}
+                onclick={() => void submitAside()}
+              >
+                <FilamentMark kind="aside" /><span class="fold-word">Ask aside</span><span class="short-word">Aside</span>
+              </button>
+              <span class="council-wrap act">
+                <button
+                  class="ns-btn ghost small fil-btn fil-ghost"
+                  data-aside-council
+                  disabled
+                  use:tip={"Council in an aside: not built yet\nWaiting on your answer, blocker 2392"}
+                  aria-label="Council"
+                >
+                  <FilamentMark kind="council" /><span class="council-ico" aria-hidden="true"><Icon name="agent" size={13} /></span><span class="council-word">Council</span>
+                </button>
+              </span>
+        </div>
       {/if}
-      {#if handoffStayed}
-        <button
-          class="ns-btn ghost small act"
-          use:tip={`Bring back the hand-off notice now; it asks by itself again past ${reAskPct}%`}
-          onclick={() => reopenHandoff()}
-        ><Icon name="branch" size={12} /> Hand off</button>
-      {/if}
-      {#if shown}
-        <span class="draft-tokens mono act" data-fold-step="tokens" use:tip={shown.title}
-          ><span class="fold-word">{shown.long}</span><span class="short-word">{shown.short}</span></span
-        >
-      {/if}
-      {#if busy}
-        <button
-          class="ns-btn ghost small act"
-          use:tip={aside ? "Hold this message; it goes when this answer ends" : "Hold this message; it goes when the turn ends"}
-          onclick={enqueue}
-          disabled={boxEmpty}>Queue</button
-        >
-        <!-- Item 411: its shape is his pick in Settings → Appearance (square
-             unless he picks another); `wide` is item 398's, below.
-             Item 398: Stop is an icon button in Send's place at Send's size —
-             a filled square over an invisible "Send" that sizes it, so the
-             row keeps its height when a turn starts. Armed after 400 ms, so
-             a double-click on Send cannot stop the turn it started. -->
-        {#if aside}
-          <button class="ns-btn danger send stop act shape-{stopPref.shape}" aria-label="Stop" use:armStop use:tip={`Stop this answer; what has arrived stays (${stopChordLabel(isMac)})`} onclick={() => aside && stopAside(aside)}
-            ><span class="stop-size" aria-hidden="true">Send</span><span class="stop-ico" aria-hidden="true"><Icon name="stop" size={stopPref.shape === "wide" ? 16 : 12} />{#if stopPref.shape === "labelled"}<span class="stop-word">Stop</span>{/if}</span></button
-          >
-        {:else}
-          <!-- Item 466: pressed, it stays pressed — deflated, dimmed, a
-               spinner for the square — until the turn has ended, and a
-               second click asks nothing again. -->
-          <button class="ns-btn danger send stop act shape-{stopPref.shape}" class:stopping={stopPressed} aria-label={stopPressed ? "Stopping…" : "Stop"} aria-disabled={stopPressed} use:armStop use:tip={stopPressed ? "Stopping… — the turn ends when Claude has stopped; the reply so far and your draft stay" : `${app.parked ? `Stop the turn running in ${runningChatName()}` : "Stop this turn"} (${stopChordLabel(isMac)})`} onclick={() => { if (!stopPressed) void cancelTurn(); }}
-            ><span class="stop-size" aria-hidden="true">Send</span><span class="stop-ico" aria-hidden="true">{#if stopPressed}<span class="stop-spin"></span>{:else}<Icon name="stop" size={stopPref.shape === "wide" ? 16 : 12} />{/if}{#if stopPref.shape === "labelled"}<span class="stop-word">{stopPressed ? "Stopping…" : "Stop"}</span>{/if}</span></button
-          >
-        {/if}
-      {:else if aside}
-        <!-- ~~The aside's Send (backlog 283): no schedule ▾, no council.~~ Item 1056 (his "for what possible fucking
-             reason should it be that you are not able to schedule a message in an aside"): the chat's controls, on
-             the aside — Ask aside (a new aside off the same chat), Council (blocker 2392: shown, not yet built for
-             an aside), and Send with its schedule ▾, which sends into this aside at its time. -->
-        {#if app.connection?.engine === "claude-code"}
-          <button
-            class="ns-btn ghost small act fil-btn fil-ghost"
-            data-aside-ask-aside
-            use:tip={"Ask aside: a new aside off the same chat, beside this one — answered from the chat's context, recorded nowhere"}
-            disabled={boxEmpty || asideBlock !== null}
-            onclick={() => void submitAside()}
-          >
-            <FilamentMark kind="aside" /><span class="fold-word">Ask aside</span><span class="short-word">Aside</span>
-          </button>
-          <span class="council-wrap act">
+      {#if (fit === 0 && busy) || handoffStayed || shown}
+        <div class="more-group">
+          {#if fit === 0 && busy}
             <button
-              class="ns-btn ghost small fil-btn fil-ghost"
-              data-aside-council
-              disabled
-              use:tip={"Council in an aside: not built yet\nWaiting on your answer, blocker 2392"}
-              aria-label="Council"
+              class="ns-btn ghost small act"
+              use:tip={aside ? "Hold this message; it goes when this answer ends" : "Hold this message; it goes when the turn ends"}
+              onclick={enqueue}
+              disabled={boxEmpty}>Queue</button
             >
-              <FilamentMark kind="council" /><span class="council-ico" aria-hidden="true"><Icon name="agent" size={13} /></span><span class="council-word">Council</span>
-            </button>
-          </span>
-        {/if}
-        <span class="send-split act">
-          <button
-            class="ns-btn accent send act fil-btn fil-send"
-            use:tip={asideSendTip}
-            onclick={() => void submit()}
-            disabled={!app.connection || asideBlock !== null || boxEmpty}
-          >
-            <span class="fil-scan" aria-hidden="true"></span><FilamentMark kind="send" />Send
-          </button><ScheduleMenu {key} {text} {attachments} blocked={scheduleBlocked} onscheduled={scheduled} bind:this={scheduleMenu} />
-        </span>
-      {:else}
-        {#if app.connection?.engine === "claude-code" && app.events.length > 0}
-          <!-- Ask aside (nightshift backlog 081): the typed question goes
-               to the chat's context off its warm cache and is recorded
-               nowhere — the CLI's /btw. ~~Text only; attachments are a
-               turn's~~ — with the box's chips since backlog 283.
-               Not before the first turn: an empty chat has no context to
-               ask (the Welcome screen showed it — his report, 2026-09-17). -->
-          <button
-            class="ns-btn ghost small act fil-btn fil-ghost"
-            use:tip={"Ask this of the chat without adding it to the chat: answered from what is already in context, no changes, recorded nowhere (Claude Code's /btw)"}
-            disabled={boxEmpty}
-            onclick={() => void submitAside()}
-          >
-            <FilamentMark kind="aside" /><span class="fold-word">Ask aside</span><span class="short-word">Aside</span>
-          </button>
-        {/if}
-        {#if app.connection?.engine === "claude-code"}
-          <!-- The council (nightshift backlog 149): the popover's roster
-               and mode for this turn, then Send to the council. -->
-          <span class="council-wrap act" bind:this={councilWrap}>
+          {/if}
+          {#if handoffStayed}
             <button
-              class="ns-btn ghost small fil-btn fil-ghost"
-              class:on={councilOpen}
-              bind:this={councilBtn}
-              use:tip={"Send this message to a council: several models answer it independently, then this chat's model chairs their answers"}
-              aria-haspopup="dialog"
-              aria-expanded={councilOpen}
-              aria-label="Council"
-              onclick={() => (councilOpen = !councilOpen)}
+              class="ns-btn ghost small act"
+              use:tip={`Bring back the hand-off notice now; it asks by itself again past ${reAskPct}%`}
+              onclick={() => reopenHandoff()}
+            ><Icon name="branch" size={12} /> Hand off</button>
+          {/if}
+          {#if shown}
+            <span class="draft-tokens mono act" data-fold-step="tokens" use:tip={shown.title}
+              ><span class="fold-word">{shown.long}</span><span class="short-word">{shown.short}</span></span
             >
-              <!-- Item 289: its icon alone at fold 3 and past. -->
-              <FilamentMark kind="council" /><span class="council-ico" aria-hidden="true"><Icon name="agent" size={13} /></span><span class="council-word">Council</span>
-            </button>
-            {#if councilOpen}
-              <CouncilPopover
-                anchor={councilBtn}
-                disabled={!app.connection || sendHeld() || boxEmpty}
-                onsend={(p) => void submitCouncil(p)}
-                onclose={() => {
-                  councilOpen = false;
-                  councilBtn?.focus();
-                }}
-              />
-            {/if}
-          </span>
-        {/if}
-        <!-- Send and its ▾ (backlog 224): a split button, the sidebar's
-             New chat ▾ shape; the ▾ schedules the message instead. -->
-        <span class="send-split act">
-          <button
-            class="ns-btn accent send act fil-btn fil-send"
-            use:tip={withEstimate(sendTip(!!app.connection, boxEmpty, sendHeld()))}
-            onclick={() => void submit()}
-            class:sending
-            disabled={!app.connection || sendHeld() || boxEmpty}
-          >
-            <span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span><FilamentMark kind="send" />Send
-          </button><ScheduleMenu {key} {text} {attachments} blocked={scheduleBlocked} onscheduled={scheduled} bind:this={scheduleMenu} />
-        </span>
+          {/if}
+        </div>
       {/if}
+      <div class="more-group more-chips">
+        {#if !classic()}{@render transcriptToggles()}{/if}
+        {@render formatChip()}
+        {@render cacheChips()}
+      </div>
     </div>
-  </div>
-  <!-- The two transcript toggles (backlog 052), one snippet since item 605:
-       the chat's bottom row and an aside's draw the same pair, as an
-       aside's answer has thinking and tool rows since item 403. -->
+  {/snippet}
   {#snippet transcriptToggles()}
       <button
         class="ns-chip bottom-toggle"
@@ -5025,40 +5163,45 @@
       </div>
     {/if}
   {/snippet}
-  {#if aside}
-    <!-- The aside's bottom row (backlog 283): its line — where it answers
-         from, or why Send waits — and the format toggle, the one bottom
+  <!-- Item 1055 (his "You can also remove the text saying like answers from this chat's context … I don't need
+       that"): ~~the line said where the aside answers from, or "Answering — ↵ holds the next message"~~ — only why
+       Send waits is left (the chat is not open, or not on Claude Code). -->
+  {#snippet asideLine()}
+    {#if asideBlock === "not-open"}
+      Sends only while <em>{asideChatName}</em> is open.
+      <button class="ns-btn ghost small" onclick={() => asideOwner && void openContent({ kind: "chat", session: asideOwner }, "new")}>Open the chat</button>
+    {:else if asideBlock === "engine"}
+      Asides run on the Claude Code engine; the box keeps what is typed.
+    {/if}
+  {/snippet}
+  {#snippet formatChip()}
+    <button
+      class="ns-chip bottom-toggle"
+      class:on={composerFormat.on}
+      aria-pressed={composerFormat.on}
+      use:tip={composerFormat.on
+        ? "Formatting drawn in the box — $…$ math, **bold**, *italic*, # headings; the message sent is the text as typed. Click for the plain box"
+        : "Plain box — click to draw $…$ math, **bold**, *italic* and # headings in place as you type"}
+      onclick={flipFormat}
+    >
+      <span class="bottom-mark" aria-hidden="true">∑</span>format
+    </button>
+  {/snippet}
+  {#if aside && fit === 2}
+    <!-- The aside's bottom row (backlog 283): ~~its line — where it answers
+         from, or why Send waits —~~ (item 1055: why Send waits, only) and the format toggle, the one bottom
          chip that is about the box rather than the chat's transcript. -->
     <div class="bottom-row aside-row">
-      <span class="aside-line" role="status">
-        {#if asideBlock === "not-open"}
-          Sends only while <em>{asideChatName}</em> is the open chat — an aside answers from its context.
-          <button class="ns-btn ghost small" onclick={() => asideOwner && void openContent({ kind: "chat", session: asideOwner }, "new")}>Open the chat</button>
-        {:else if asideBlock === "engine"}
-          Asides run on the Claude Code engine; the box keeps what is typed.
-        {:else if asideBusy}
-          {aside && asideWaiting(aside) ? "Waiting — one aside answers at a time; ↵ holds the next message." : "Answering — ↵ holds the next message for when it ends."}
-        {:else}
-          Answers from this chat's context; nothing here enters the chat.
-        {/if}
-      </span>
+      {#if asideBlock}<span class="aside-line" role="status">{@render asideLine()}</span>{/if}
       <span class="spacer"></span>
       <!-- Item 605: the transcript toggles, before the format chip as in the
            chat's row — Filament only: Classic keeps 1d4ca17's aside row. -->
       {#if !classic()}{@render transcriptToggles()}{/if}
-      <button
-        class="ns-chip bottom-toggle"
-        class:on={composerFormat.on}
-        aria-pressed={composerFormat.on}
-        use:tip={composerFormat.on
-          ? "Formatting drawn in the box — $…$ math, **bold**, *italic*, # headings; the message sent is the text as typed. Click for the plain box"
-          : "Plain box — click to draw $…$ math, **bold**, *italic* and # headings in place as you type"}
-        onclick={flipFormat}
-      >
-        <span class="bottom-mark" aria-hidden="true">∑</span>format
-      </button>
+      {@render formatChip()}
       {@render cacheChips()}
     </div>
+  {:else if aside}
+    <!-- Item 1055: a small aside — no bottom row; its chips are in the ⋯ menu. -->
   {:else if !floating}
     <!-- The bottom row (backlog 112, board 10's C): the two transcript
          toggles (backlog 052) and the cache chip (063), under the box,
@@ -5641,6 +5784,74 @@
     justify-content: flex-end;
     /* Item 786: the cache chips joined the row; it wraps, never clips. */
     flex-wrap: wrap;
+  }
+  /* Item 1055: a small aside's box. One row (fit 1): ⋯ at the left, Send ▾ / Stop at the right, nothing wraps. No
+     row (fit 0): the two sit in the box's own line, at its right foot, and the text keeps clear of them. */
+  .composer.aside.fit-1 .row,
+  .composer.aside.fit-0 .row {
+    flex-wrap: nowrap;
+    min-height: 0;
+  }
+  .composer.aside.fit-0 .row {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    gap: 6px;
+  }
+  .composer.aside.fit-0 .ta-wrap {
+    padding-right: 128px;
+  }
+  .composer.aside.fit-0 .card {
+    min-height: 44px;
+  }
+  .more-btn {
+    min-width: 30px;
+    justify-content: center;
+  }
+  .more-dots {
+    font-size: 16px;
+    line-height: 1;
+    letter-spacing: 0;
+  }
+  /* The ⋯ menu: the pick menu's card (front, real shadow), its controls in wrapped groups. */
+  .composer.aside.more-menu {
+    position: fixed;
+    z-index: 80;
+    box-sizing: border-box;
+    min-width: 220px;
+    max-width: min(340px, calc(100vw - 16px));
+    max-height: 70vh;
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--raised, var(--sheet));
+    border: 1px solid var(--line2);
+    border-radius: var(--r2, 10px);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6);
+    font-family: var(--sans);
+    font-size: 13px;
+  }
+  :global(:where([data-layout="classic"])) .composer.aside.more-menu {
+    background: var(--sheet);
+    border-radius: 10px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  }
+  .more-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .more-group + .more-group {
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+  .more-line {
+    color: var(--dim);
+    font-size: 11.5px;
+    line-height: 1.35;
   }
   .aside-line {
     min-width: 0;

@@ -32,6 +32,14 @@ const MAIN_CONTROLS: Record<string, (root: HTMLElement) => Element | null | unde
   attach: (r) => r.querySelector('[aria-label="Attach files"]'),
 };
 
+// happy-dom rejects a cancelled animation's `finished` (the ⋯ menu's hudIn, cut short by unmount); nobody reads it.
+const animate = Element.prototype.animate;
+Element.prototype.animate = function (this: Element, ...a: Parameters<Element["animate"]>) {
+  const an = animate.apply(this, a);
+  an.finished?.catch(() => {});
+  return an;
+};
+
 const thread = { id: 31, uid: "uid-1056", quote: null, draft: false, anchor: null, turns: [] } as never;
 let mounted: Record<string, unknown>[] = [];
 async function box(props: Record<string, unknown>): Promise<HTMLElement> {
@@ -79,6 +87,27 @@ describe("1056: every main-chat composer control is in an aside's box", () => {
     expect(ASIDE_PENDING.council).toBe(2392);
     expect(side.querySelector("[data-aside-ask-aside]")).not.toBeNull();
   });
+});
+
+// Item 1055: a small aside folds its controls into a ⋯ menu — each MAIN_CONTROL must still be REACHABLE there (in
+// the box, or in the ⋯ menu once opened), never removed. A control added to MAIN_CONTROLS is checked here too.
+describe("1055: every main-chat control is reachable in a small aside's box", () => {
+  for (const fitRows of [1, 0] as const) {
+    for (const [name, find] of Object.entries(MAIN_CONTROLS)) {
+      it(`${name}: reachable at fit ${fitRows}`, async () => {
+        const side = await box({ aside: thread, fitRows });
+        if (find(side)) return;
+        const more = side.querySelector<HTMLButtonElement>("[data-aside-more]");
+        expect(more, `${name} is not in the small box and there is no ⋯ menu`).toBeTruthy();
+        more!.click();
+        flushSync();
+        await tick();
+        flushSync();
+        const menu = document.querySelector<HTMLElement>(".more-menu");
+        expect(menu && find(menu), `${name} missing from the small aside's box and its ⋯ menu`).toBeTruthy();
+      });
+    }
+  }
 });
 
 describe("1056: a scheduled message in an aside's box goes into that aside", () => {
