@@ -123,6 +123,7 @@
   import { replyPages } from "../lib/replyPages";
   import { trackViewport } from "./viewport";
   import { isSend } from "../lib/sendGuard";
+  import { isIncognitoRead } from "../lib/incognitoRead";
   import { subagentCalls } from "../lib/subagent";
   import { arrive, launch, reducedMotion } from "../lib/sendMotion";
   import type { ApprovalRequest, AskQuestion, DocumentInput, ImageInput, SessionEvent, TurnEvent } from "../lib/types";
@@ -3996,6 +3997,10 @@
                 <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Deny</button>
               {:else if isSend(req.name)}
                 <!-- 993d: a send asks every time; no standing allow is offered (the service reads none for one). -->
+                <button class="btn accent" data-act="allow" onclick={() => answer(req, "allow")}>Allow once</button>
+                <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Deny</button>
+              {:else if isIncognitoRead(req.name)}
+                <!-- 1059: an incognito chat's read is this one item, once; no standing allow. -->
                 <button class="btn accent" data-act="allow" onclick={() => answer(req, "allow")}>Allow once</button>
                 <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Deny</button>
               {:else if req.kind === "connector"}
