@@ -77,6 +77,9 @@ struct Draft {
     ledger: Option<String>,
     seed: Option<String>,
     record_text: Option<String>,
+    /// The source CLI session file, copied whole into the archive as
+    /// `session.jsonl` (his preference: keep more data, 2026-12-01).
+    source_file: Option<std::path::PathBuf>,
     meta: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -123,6 +126,12 @@ async fn keep(mut d: Draft, out: &Result<CompactReply, String>, started: Instant
             );
             if written.is_ok() {
                 d.line.archive = Some(folder.to_string_lossy().into_owned());
+                let copy = folder.join("session.jsonl");
+                if let Some(src) = &d.source_file
+                    && !copy.exists()
+                {
+                    let _ = std::fs::copy(src, &copy);
+                }
             }
         }
         telemetry::append(&dir, &Line::Compaction(Box::new(d.line))).map_err(|e| e.to_string())
@@ -272,6 +281,10 @@ async fn run(
             compact_ledger::turn_id(plan.span.next_turn.saturating_sub(1)).into(),
         );
     }
+    draft.source_file = source
+        .get("file")
+        .and_then(|f| f.as_str())
+        .map(std::path::PathBuf::from);
     draft.meta.insert("source".into(), source);
     draft.meta.insert(
         "params".into(),

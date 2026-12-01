@@ -10,6 +10,7 @@
 //! telemetry/compact/index.jsonl                       one line per compaction and per undo, every chat
 //! telemetry/compact/chats/<chat>/events.jsonl         that chat's compactions, undos and turns after a compaction
 //! telemetry/compact/chats/<chat>/compactions/<n>/     compaction n's full inputs and outputs, kept forever
+//!     (record, span, request, reply, ledger, seed, meta.json, and session.jsonl: the source CLI session copied whole)
 //! ```
 //!
 //! Every file is append-only; nothing here prunes or rewrites. Read it with
