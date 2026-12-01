@@ -241,7 +241,7 @@
     cap as handoffCap,
     setCap as setHandoffCap,
   } from "./handoff.svelte";
-  import { onDestroy, tick, untrack } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { isMac } from "./platform";
   import Icon from "./Icon.svelte";
   import FilamentMark from "./FilamentMark.svelte"; // Item 716: the real controls in the Composer row previews.
@@ -1122,9 +1122,21 @@
     awayUrlTouched = false;
     void awayRun(() => awaySetUrl(awayUrl));
   }
+  function awayRefresh() {
+    void awayRun(awayStatus);
+  }
+  // Item 1060: the nav's Phone and Away server rows read `remote` and
+  // `away`, which only their own pane loaded — so each read "off" until he
+  // clicked into it. Both load when Settings opens (the modal mounts on
+  // open); each pane reads again when it is picked.
+  function loadRemoteOnOpen() {
+    void remoteRun(() => api.remoteStatus());
+    void awayRun(awayStatus);
+  }
+  onMount(loadRemoteOnOpen);
   $effect(() => {
     if (selected !== "away") return;
-    untrack(() => void awayRun(awayStatus));
+    untrack(awayRefresh);
     const timer = setInterval(() => {
       if (!awayBusy) void awayStatus().then((s) => (away = s)).catch(() => {});
     }, 20_000);
