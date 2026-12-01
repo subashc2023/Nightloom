@@ -169,6 +169,8 @@
   import SecretAsk from "./SecretAsk.svelte";
   // Item 1032: the X on a reply's open question (the phone's form of the Mac's question card's X).
   import { loadPhoneDismissed, phoneAskX, savePhoneDismissed, toggled } from "./askDismissPhone";
+  // Item 1056 (blocker 2407): the running turn's question form gets the X too — folded, then answered "dismissed".
+  import { FORM_DISMISSED_REASON, makeFormDismisser } from "../lib/askFormDismiss";
   // Item 300 (wave 8B F1): the drawer follows the finger; Recents and Projects.
   import { dragAxis, drawerX, fingerSpeed, settleOpen } from "./client";
   import { UNFILED, lastActive as chatWhen, projectSummaries, recentRows } from "./recents";
@@ -762,6 +764,27 @@
       });
     }
     if (on) note("Question dismissed — your next message tells Claude you skipped it. Show brings it back.");
+  }
+
+  // Item 1056 (blocker 2407): question forms folded by their X, by approval id; Show inside the window brings one
+  // back (nothing sent), after it the call is answered with the "dismissed" reason so the turn goes on.
+  let formGone = $state<Record<string, true>>({});
+  const formDismisser = makeFormDismisser((id, on) => {
+    const next = { ...formGone };
+    if (on) next[id] = true;
+    else delete next[id];
+    formGone = next;
+  });
+  function dismissForm(req: ApprovalRequest): void {
+    formDismisser.dismiss(req.id, () => void answer(req, "deny", undefined, undefined, FORM_DISMISSED_REASON));
+    note("Question dismissed — Claude is told in a few seconds and carries on. Show brings it back first.");
+  }
+  function showForm(id: string): void {
+    if (!formDismisser.undo(id)) {
+      const next = { ...formGone };
+      delete next[id];
+      formGone = next;
+    }
   }
 
   function note(text: string, open: string | null = null) {
@@ -3874,7 +3897,13 @@
       {#each pendingHere as req (req.id)}
         {@const kind = cardKind(req)}
         <section class="card" data-approval={req.id} tabindex="-1" use:keyPicks={{ pick: ".actions .btn:not(.quiet)" }} in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}>
-          {#if kind === "question"}
+          {#if kind === "question" && formGone[req.id]}
+            <!-- Item 1056 (blocker 2407): the dismissed form's line (1032's phone look). -->
+            <div class="form-folded" data-form-dismissed={req.id}>
+              1 question dismissed · <button type="button" class="nl-ask-show" onclick={() => showForm(req.id)}>show</button>
+            </div>
+          {:else if kind === "question"}
+            <button type="button" class="form-x" data-form-x aria-label="Dismiss this question without answering" onclick={() => dismissForm(req)}>×</button>
             <!-- 354: the desktop's question form — tabs on top, the questions inline, Next, the tab following
                  the scroll, previews (AskQuestions). The note, Answer and Skip stay this card's own. -->
             <AskQuestions
@@ -5594,6 +5623,34 @@
   }
   :global(.nl-ask:has(> .nl-ask-x) > .nl-ask-h) {
     padding-right: 26px;
+  }
+
+  /* Item 1056 (blocker 2407): the question form's X (a 32 px touch target, top right) and its folded line. */
+  .card:has(> .form-x) {
+    position: relative;
+    padding-right: 36px;
+  }
+  .form-x {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink2);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .form-x:active {
+    background: var(--line2);
+    color: var(--ink);
+  }
+  .form-folded {
+    font-size: 0.85em;
+    color: var(--ink2);
   }
 
   /* ---- cards ---- */
