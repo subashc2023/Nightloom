@@ -1070,7 +1070,6 @@ impl ServeHost {
         out
     }
 
-    /// Take the one turn slot for `chat`, or say what holds it.
     // ---- Item 1044, phase 2: asides asked on this host ----
 
     /// The threads asked of `chat` here: the server's own file, or memory
@@ -1474,6 +1473,7 @@ impl ServeHost {
         self.emit("aside-event", event.to_string());
     }
 
+    /// Take the one turn slot for `chat`, or say what holds it.
     fn claim(&self, chat: &str) -> Result<CancellationToken, String> {
         let mut turn = lock(&self.turn);
         if let Some(t) = turn.as_ref() {
@@ -3660,6 +3660,7 @@ esac
                 "projects",
                 "notes",
                 "notes_project",
+                "aside",
                 "budget",
                 "resume_limit",
                 "rules",

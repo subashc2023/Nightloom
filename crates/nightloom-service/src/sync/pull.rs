@@ -288,11 +288,15 @@ pub async fn asides(client: &Client, mac: &MacSide) -> Result<AsidesPulled, Stri
         if !crate::store::is_log_id(&entry.chat) {
             continue;
         }
+        // Not fetched: a chat that is not on this Mac (it comes down with
+        // its chat, or was deleted here), and a doc already taken in.
         let (m, chat, sha) = (mac.clone(), entry.chat.clone(), entry.sha256.clone());
-        let current = tokio::task::spawn_blocking(move || asides_current(&m, &chat, &sha))
-            .await
-            .map_err(|e| e.to_string())?;
-        if current {
+        let skip = tokio::task::spawn_blocking(move || {
+            mac_log(&m, &chat).is_none() || asides_current(&m, &chat, &sha)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if skip {
             continue;
         }
         let doc: crate::aside_store::AwayDoc =
