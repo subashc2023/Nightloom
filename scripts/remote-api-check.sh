@@ -103,12 +103,15 @@ for route in "GET /api/chats" "GET /api/projects" "GET /api/events" "POST /api/s
   "GET /api/notes/project/x.md" "PUT /api/notes/project/x.md" "DELETE /api/notes/project/x.md" \
   "GET /api/nightshift" "GET /api/nightshift/x/queue" "POST /api/nightshift/x/blockers/x/answer" \
   "POST /api/dream" "POST /api/capture" \
+  "GET /api/home/today" "GET /api/home/scan" "GET /api/home/feed" "GET /api/home/held" \
+  "POST /api/home/seen" "GET /api/push" "GET /api/push/feed" "GET /api/jobs" \
   "GET /api/not-a-route"; do
+  ROUTES=$((${ROUTES:-0} + 1))
   call ${route% *} "${route#* }" "" noauth
   if [ "$STATUS" = 401 ]; then OPEN_OK=$((${OPEN_OK:-0} + 1))
   else fail "$route without a token" "HTTP $STATUS, not 401"; fi
 done
-[ "${OPEN_OK:-0}" = 27 ] && pass "every route says 401 without a token (27 checked)"
+[ "${OPEN_OK:-0}" = "$ROUTES" ] && pass "every route says 401 without a token ($ROUTES checked)"
 
 call GET /api/not-a-route
 [ "$STATUS" = 404 ] && pass "an unknown route with the token is 404" || fail "unknown route" "HTTP $STATUS"
@@ -127,9 +130,34 @@ call GET /api/usage;   expect "GET /api/usage" usage '.plan | has("source")'
 call GET '/api/search?q=the&scope=all'; expect "GET /api/search" search 'has("matches") and has("groups")'
 call GET '/api/search'
 [ "$STATUS" = 400 ] || [ "$STATUS" = 501 ] && pass "a search with no query is refused" || fail "empty search" "HTTP $STATUS"
-call GET '/api/notes?scope=project'; expect "GET /api/notes" notes 'type == "array"'
+call GET '/api/notes?scope=project'
+# Item 1050: a host with no open project has no shared notes folder and says
+# so with a 409 (the away server between chats); that is an answer, not a fault.
+if [ "$STATUS" = 409 ] && [ -z "${ACTIVE:-}" ]; then
+  pass "GET /api/notes is 409 with no project open"
+else
+  expect "GET /api/notes" notes 'type == "array"'
+fi
 if [ -n "${ACTIVE:-}" ]; then
   call GET "/api/chats/$ACTIVE/context"; expect "GET the open chat's context" context '.view | has("messages") and has("totals")'
+fi
+
+# --- Home and what reaches the phone (item 1050), read only ---
+call GET /api/home/today; expect "GET /api/home/today" home 'has("points") and has("cap")'
+call GET /api/home/scan;  expect "GET /api/home/scan" home 'has("scan")'
+if [ "$STATUS" = 200 ]; then
+  echo "      scan page: $(jq -r 'if .scan == null then "none" else "\(.scan.date)\(if .scan.skipped then " (skipped)" else "" end)" end' "$BODY")"
+fi
+call GET /api/home/feed;  expect "GET /api/home/feed" home '(.rows | type == "array") and has("seen_at")'
+call GET /api/home/held;  expect "GET /api/home/held" home '.blockers | type == "array"'
+call GET /api/push/feed;  expect "GET /api/push/feed" push '.rows | type == "array"'
+call GET /api/jobs;       expect "GET /api/jobs" jobs '.jobs | type == "array"'
+if [ "$STATUS" = 200 ]; then
+  echo "      jobs: $(jq -r '[.jobs[] | .id] | if length == 0 then "none" else join(", ") end' "$BODY")"
+fi
+call GET /api/push;       expect "GET /api/push" push 'has("subscriptions")'
+if [ "$STATUS" = 200 ] && [ "$(jq -r '.subscriptions' "$BODY")" = 0 ]; then
+  echo "NOTE  no phone is subscribed to pushes on this host: nothing it sends reaches a phone"
 fi
 
 # --- wave 5: Nightshift, read only (blocker 669: the phone reads and answers;
