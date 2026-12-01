@@ -951,11 +951,24 @@ mod tests {
     #[test]
     fn the_end_is_the_last_saved_turn_at_or_after_the_rewind() {
         let d = repo("two");
+        // Item 1040: the three texts of kept.txt are one size, and on a clock
+        // that ticks coarsely (Linux CI) they were written within one tick
+        // of his index: racily clean, so only a snapshot that keeps the
+        // index's time re-reads them. Made the same on every machine: the
+        // file and the index carry one time, whatever the clock.
+        let t = std::time::SystemTime::now() - Duration::from_secs(100);
+        sh(&d, &["config", "core.checkStat", "minimal"]);
+        sh(&d, &["config", "core.trustCtime", "false"]);
+        set_mtime(&d.join("kept.txt"), t);
+        sh(&d, &["update-index", "--refresh"]);
+        set_mtime(&d.join(".git/index"), t);
         snapshot_turn(&d, "c", 2, Edge::Start).unwrap();
         std::fs::write(d.join("kept.txt"), "t1\n").unwrap();
+        set_mtime(&d.join("kept.txt"), t);
         snapshot_turn(&d, "c", 2, Edge::End).unwrap();
         snapshot_turn(&d, "c", 10, Edge::Start).unwrap();
         std::fs::write(d.join("kept.txt"), "t2\n").unwrap();
+        set_mtime(&d.join("kept.txt"), t);
         std::fs::write(d.join("b.txt"), "t2\n").unwrap();
         snapshot_turn(&d, "c", 10, Edge::End).unwrap();
         let p = plan(&d, "c", 2);
