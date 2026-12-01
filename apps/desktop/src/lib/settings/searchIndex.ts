@@ -26,6 +26,8 @@ export interface SettingEntry {
   help?: string;
   /** Extra words he might type looking for it. */
   terms?: string;
+  /** Item 1060: a fold the card sits in (e.g. Phone's Advanced), opened before the card is found. */
+  openFold?: string;
   /** Subscription's fold keys: the group to open, the row to find. */
   fold?: { group: string; row: string };
 }
@@ -44,7 +46,6 @@ export const PANE_TITLES: Record<string, string> = {
   appearance: "Palette",
   animations: "Animations",
   remote: "Phone",
-  away: "Away server",
   outside: "Outside control",
   "quick-entry": "Quick Entry",
   notifications: "Notifications",
@@ -56,7 +57,6 @@ const PANES: SettingEntry[] = [
   { pane: "appearance", section: "Palette", terms: "palette theme colours colors dark jarvis classic look" },
   { pane: "animations", section: "Animations", terms: "motion animation reduce motion" },
   { pane: "remote", section: "Phone", terms: "phone iphone remote mobile" },
-  { pane: "away", section: "Away server", terms: "away server lid closed vps" },
   { pane: USAGE_PANE, section: "Usage", terms: "usage plan limit refresh now" },
   { pane: COST_PANE, section: "Cost", terms: "cost spend dollars price money" },
   { pane: "claude-code", section: "Subscription", terms: "subscription claude code engine max plan" },
@@ -100,13 +100,16 @@ export const CARDS: SettingEntry[] = [
   { pane: "animations", section: "Thinking block", help: "How a reply's thinking block comes in when the model starts thinking." },
   { pane: "animations", section: "New-chat background", help: "What moves behind the wheel on the new-chat page. Reduce motion is on in macOS, so Horizon and Radar hold one still pose and Default keeps the still dots." },
   { pane: "remote", section: "Phones allowed to send", help: "A phone can read everything once it is paired. To send from a card it must also be allowed here: press \"Allow this phone to send\" on the phone, then Allow.", terms: "phone allow send reply forward rsvp key code remove revoke" },
-  { pane: "remote", section: "This Mac's listener", terms: "phone remote port listener tailscale" },
-  { pane: "remote", section: "This Mac's listener", label: "Port" },
-  { pane: "remote", section: "This Mac's listener", label: "Keep the Mac awake while remote is on (needs System → Sleep's first switch; a closed lid on battery still sleeps it)" },
-  { pane: "remote", section: "This Mac's own code", help: "The phone's key. Scan the code with the camera — Safari opens the page with the token in it, once — or paste the text into the page. Regenerate when a phone should stop having it; every phone then scans again, and asks again before it can send." },
-  { pane: "away", section: "Server", terms: "away server url address vps" },
-  { pane: "away", section: "Server", label: "Address" },
-  { pane: "away", section: "Projects available away", help: "A project that is not marked sends nothing; unmarking one removes its copies from the server at the next sync. Incognito chats are never sent." },
+  { pane: "remote", section: "How your phone reaches Nightloom", terms: "phone status on off works mac sleeps away server lid closed" },
+  { pane: "remote", section: "Add a phone", terms: "phone qr code scan pair new phone camera" },
+  { pane: "remote", section: "The phone's link", terms: "phone url link address", openFold: "remote/advanced" },
+  { pane: "remote", section: "This Mac's listener", terms: "phone remote port listener tailscale test self-test", openFold: "remote/advanced" },
+  { pane: "remote", section: "This Mac's listener", label: "Port", openFold: "remote/advanced" },
+  { pane: "remote", section: "This Mac's listener", label: "Keep the Mac awake while remote is on (needs System → Sleep's first switch; a closed lid on battery still sleeps it)", openFold: "remote/advanced" },
+  { pane: "remote", section: "This Mac's own code", help: "The phone's key. Scan the code with the camera — Safari opens the page with the token in it, once — or paste the text into the page. Regenerate when a phone should stop having it; every phone then scans again, and asks again before it can send.", terms: "token regenerate qr", openFold: "remote/advanced" },
+  { pane: "remote", section: "Away server", terms: "away server lid closed url address vps fly token sync", openFold: "remote/advanced" },
+  { pane: "remote", section: "Away server", label: "Address", openFold: "remote/advanced" },
+  { pane: "remote", section: "Projects available away", help: "A project that is not marked sends nothing; unmarking one removes its copies from the server at the next sync. Incognito chats are never sent." },
   { pane: "usage", section: "Plan", terms: "plan five hour week limit gauge" },
   { pane: "usage", section: "Surfaces", terms: "surfaces share weekly limit" },
   { pane: "usage", section: "The last 7 days, by where it was spent" },

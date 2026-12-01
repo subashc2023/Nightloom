@@ -33,6 +33,8 @@ export const USAGE_COST_GROUP = "Usage & Cost";
  * Kept as the one place a retired id would be mapped.
  */
 export function canonicalPane(pane: string): string {
+  // Item 1060: the Away server is part of the Phone page now.
+  if (pane === "away") return "remote";
   return pane;
 }
 
@@ -67,7 +69,8 @@ export function settingsGroups(providerKinds: string[], searchBackendNames: stri
     // Palette, then Animations (backlog 395): ⌘7 again steps between them.
     { title: "Appearance", panes: ["appearance", "animations"] },
     // Item 767: Outside control — what a script or another agent may do.
-    { title: "Remote", panes: ["remote", "away", "outside"] },
+    // Item 1060: the Away server folded into Phone — one page for how the phone reaches him.
+    { title: "Remote", panes: ["remote", "outside"] },
     // Item 848: last, so no other group's ⌘-digit moves.
     { title: "System", panes: ["quick-entry", "notifications", "sleep"] },
   ];
