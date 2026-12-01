@@ -3940,6 +3940,16 @@ mod tests {
             .unwrap();
         assert!(feed["rows"].as_array().unwrap().is_empty());
         assert!(feed["seen_at"].is_string(), "{feed}");
+        // Item 1050: the press is kept on disk as `home/seen.json`, the file
+        // "Done since you looked" reads (absent on his Mac on 2026-11-30),
+        // and the time it holds is the one the feed answers with.
+        let home_cfg = host.nightshift.join("home-config");
+        let seen_file = crate::home::dir_in(&home_cfg).join("seen.json");
+        assert!(seen_file.is_file(), "{}", seen_file.display());
+        assert_eq!(
+            crate::home::seen_at(&home_cfg).map(|t| t.to_rfc3339()),
+            feed["seen_at"].as_str().map(String::from)
+        );
 
         // Item 845: Home's stage on the phone — the tasks, a click Home reads at its next look, and the tab's ×.
         let cfg = host.nightshift.join("home-config");
