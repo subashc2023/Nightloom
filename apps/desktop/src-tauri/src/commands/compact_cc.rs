@@ -3,13 +3,17 @@
 //! session seeded with the ledger — `nightloom_service::compact_ledger` holds
 //! every rule; this is the window's half (locks, the CLI's file, events).
 //!
-//! Only his click calls [`compact_claude`] (the right panel, an aside's
-//! column, the phone's chat menu). Nothing is written until the ledger is
-//! back; a failure leaves the chat exactly as it was.
+//! His click calls [`compact_claude`] (the right panel, an aside's column,
+//! the phone's chat menu); since item 1063 the auto-compact clock
+//! (`crate::auto_compact`) calls [`compact_chat`] with the trigger
+//! `auto-cold`, which asks for the ledger at most twice and keeps it only
+//! with all five sections. Nothing is written until the ledger is back; a
+//! failure leaves the chat exactly as it was.
 
 #[allow(unused_imports)]
 use crate::*;
 use nightloom_core::CompactMark;
+use nightloom_service::auto_compact;
 use nightloom_service::compact_ledger::{self, Folder};
 use nightloom_service::compact_telemetry::{self as telemetry, CompactionLine, Line};
 use nightloom_service::{ClaudeCodeAgent, PassSpec};
@@ -27,17 +31,35 @@ struct CompactEvent {
     chat: String,
     stage: &'static str,
     message: String,
+    /// Item 1063: `click`, `auto-cold` or `fly` — the window reloads the
+    /// chat and shows its notice for an automatic one.
+    trigger: String,
 }
 
-fn tell(app: &AppHandle, chat: &str, stage: &'static str, message: impl Into<String>) {
+fn tell(
+    app: &AppHandle,
+    chat: &str,
+    trigger: &str,
+    stage: &'static str,
+    message: impl Into<String>,
+) {
     let _ = app.emit(
         "claude-compact",
         CompactEvent {
             chat: chat.to_string(),
             stage,
             message: message.into(),
+            trigger: trigger.to_string(),
         },
     );
+}
+
+/// Whether a compaction of `chat` is running (the auto-compact clock asks).
+pub(crate) fn running(chat: &str) -> bool {
+    RUNNING
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .contains(chat)
 }
 
 /// How far the chat has moved: its replies and his messages. A message
@@ -153,6 +175,20 @@ pub(crate) async fn compact_claude(
     trigger: Option<String>,
     surface: Option<String>,
 ) -> Result<CompactReply, String> {
+    compact_chat(&app, &state, chat, project, trigger, surface).await
+}
+
+/// [`compact_claude`] for a caller inside the app (item 1063: the
+/// auto-compact clock, with the trigger `auto-cold`).
+pub(crate) async fn compact_chat(
+    app: &AppHandle,
+    state: &AppState,
+    chat: String,
+    project: Option<String>,
+    trigger: Option<String>,
+    surface: Option<String>,
+) -> Result<CompactReply, String> {
+    let app = app.clone();
     {
         let mut running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
         if !running.insert(chat.clone()) {
@@ -166,7 +202,8 @@ pub(crate) async fn compact_claude(
     draft.line.engine = "claude-code".into();
     draft.line.trigger = trigger.unwrap_or_else(|| "click".into());
     draft.line.surface = surface.unwrap_or_else(|| "mac".into());
-    let out = run(&app, &state, &chat, project.as_deref(), &mut draft).await;
+    let trigger = draft.line.trigger.clone();
+    let out = run(&app, state, &chat, project.as_deref(), &mut draft).await;
     RUNNING
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -176,13 +213,14 @@ pub(crate) async fn compact_claude(
         Ok(r) => tell(
             &app,
             &chat,
+            &trigger,
             "done",
             format!(
                 "Compacted at {} · ledger {} characters",
                 r.turn, r.ledger_chars
             ),
         ),
-        Err(e) => tell(&app, &chat, "failed", e.clone()),
+        Err(e) => tell(&app, &chat, &trigger, "failed", e.clone()),
     }
     out
 }
@@ -194,6 +232,10 @@ async fn run(
     project: Option<&str>,
     draft: &mut Draft,
 ) -> Result<CompactReply, String> {
+    let trigger = draft.line.trigger.clone();
+    // Item 1063, fix A: an automatic compaction retries once and keeps the
+    // ledger only with all five sections.
+    let strict = auto_compact::is_auto(&trigger);
     let target = chat_target(state, chat, project).await?;
     // The chat's agent, only to read its spec; never waited on (a turn or
     // an aside holds it).
@@ -237,6 +279,7 @@ async fn run(
     tell(
         app,
         chat,
+        &trigger,
         "running",
         "Compacting — writing the record and the ledger",
     );
@@ -266,6 +309,15 @@ async fn run(
     draft.line.n = plan.state.compactions.len() + 1;
     draft.line.merge = plan.old_ledger.is_some();
     draft.line.span_turns = plan.span.next_turn.saturating_sub(plan.span.first_turn);
+    draft.line.working_set = plan.working.len();
+    draft.meta.insert(
+        "working_set".into(),
+        plan.working
+            .iter()
+            .map(|w| serde_json::json!({"path": w.path, "edited": w.edited}))
+            .collect::<Vec<_>>()
+            .into(),
+    );
     draft.span = Some(plan.span.text());
     draft.request = Some(plan.request.clone());
     let mut source = source;
@@ -305,28 +357,64 @@ async fn run(
     let mut pass = PassSpec::new(spec.binary.clone(), Vec::new());
     pass.safe_mode = spec.safe_mode;
     pass.use_subscription = spec.use_subscription;
-    let asked = Instant::now();
-    let outcome = ClaudeCodeAgent::new(compact_ledger::ledger_spec(&pass, &scratch))
-        .run_turn(
-            plan.request.as_str(),
-            &CancellationToken::new(),
-            &mut |_| {},
-        )
-        .await
-        .map_err(|e| format!("The ledger request failed: {e} — nothing changed"))?;
-    draft.line.request = telemetry::Request::from_usage(
-        outcome.model.clone(),
-        &outcome.usage,
-        outcome.cost_usd,
-        asked.elapsed().as_millis() as u64,
-    );
-    draft.reply = Some(outcome.text.clone());
-    if outcome.is_error {
-        return Err(format!(
-            "The ledger request failed: {} — nothing changed",
-            outcome.text.trim()
-        ));
+    let ledger_spec = compact_ledger::ledger_spec(&pass, &scratch);
+    let request = plan.request.clone();
+    let figures: Mutex<Vec<telemetry::Request>> = Mutex::default();
+    let asked = auto_compact::ask_ledger(strict, |_| {
+        let (spec, request, figures) = (ledger_spec.clone(), &request, &figures);
+        async move {
+            let sent = Instant::now();
+            let outcome = ClaudeCodeAgent::new(spec)
+                .run_turn(request.as_str(), &CancellationToken::new(), &mut |_| {})
+                .await
+                .map_err(|e| e.to_string())?;
+            figures
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(telemetry::Request::from_usage(
+                    outcome.model.clone(),
+                    &outcome.usage,
+                    outcome.cost_usd,
+                    sent.elapsed().as_millis() as u64,
+                ));
+            if outcome.is_error {
+                return Err(outcome.text.trim().to_string());
+            }
+            Ok(outcome.text)
+        }
+    })
+    .await;
+    let figures = figures.into_inner().unwrap_or_else(|p| p.into_inner());
+    if let Some(last) = figures.last() {
+        draft.line.request = last.clone();
     }
+    draft.line.retries = asked.retries();
+    draft.line.sections_ok = asked.sections_ok;
+    // Every request's answer is kept (item 1062's "full inputs and outputs"):
+    // a refused first reply with its reason, beside the one that was kept.
+    draft.meta.insert(
+        "attempts".into(),
+        asked
+            .attempts
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                serde_json::json!({
+                    "n": i + 1,
+                    "reply": a.reply.as_ref().ok(),
+                    "error": a.reply.as_ref().err(),
+                    "refused": a.refused,
+                    "request": figures.get(i),
+                })
+            })
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    draft.reply = asked
+        .attempts
+        .last()
+        .and_then(|a| a.reply.as_ref().ok().cloned());
+    let reply = asked.reply?;
     // The chat as it is now: unchanged since the click, or nothing is written.
     let mut open = target.lock().await;
     let session = open.as_mut().ok_or("the chat closed while compacting")?;
@@ -335,9 +423,12 @@ async fn run(
     {
         return Err("A message went in while compacting — nothing changed; compact again".into());
     }
-    let reply = outcome.text.clone();
     let (sid, cid) = (session_id.clone(), chat.to_string());
-    let done = blocking(move || plan.finish(&reply, &sid, &cid).map_err(|e| e.to_string())).await?;
+    let done = blocking(move || {
+        plan.finish_with(&reply, &sid, &cid, strict)
+            .map_err(|e| e.to_string())
+    })
+    .await?;
     let record = done.record.to_string_lossy().into_owned();
     // Item 1062: the files as this compaction left them.
     {
@@ -364,6 +455,7 @@ async fn run(
             from_session: session_id,
             record: record.clone(),
             turn: done.turn.clone(),
+            trigger: strict.then(|| trigger.clone()),
         },
     );
     drop(open);

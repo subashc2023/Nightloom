@@ -198,6 +198,7 @@ pub fn sent(app: &AppHandle, chat: &str, dir: Option<&Path>) {
         return;
     };
     holder.0.sent(chat, dir, now_ms());
+    crate::auto_compact::sent(app, chat);
     if dir.is_some() {
         emit(app, &holder.0.status(chat, dir, &policy(), now_ms()));
     }
@@ -209,6 +210,7 @@ pub fn replied(app: &AppHandle, session: &Session, spec: &AgentSpec, dir: Option
     let (Some(holder), Some(dir)) = (app.try_state::<Holder>(), dir) else {
         return;
     };
+    crate::auto_compact::replied(app, session, dir);
     let mut spec = spec.clone();
     if let Some(resume) = crate::resume_of(session) {
         spec.resume = Some(resume);

@@ -146,6 +146,9 @@ export type ChatAction =
   | { op: "fork"; upto: number; at?: string }
   | { op: "continue" }
   | { op: "compact" }
+  // Item 1063: Undo the live compaction; read (no `never`) or set "Never auto-compact this chat".
+  | { op: "uncompact" }
+  | { op: "auto_compact_never"; never?: boolean }
   | { op: "delete" }
   | { op: "undelete" }
   | { op: "kind"; kind: "build" | "chat" }
@@ -160,6 +163,8 @@ export type ChatAction =
 export interface ActReply {
   chat: string;
   events: SessionEvent[];
+  /** A sentence when the action did something other than change the log (`note` in `api.rs`); item 1063 reads "never"/"auto". */
+  note?: string;
 }
 
 /** A council seat on the rail (`RailCouncil` in `api.rs`). */

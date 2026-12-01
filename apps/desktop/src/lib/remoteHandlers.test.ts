@@ -97,6 +97,17 @@ vi.mock("./api", () => ({
   promptPending: async () => null,
   promptLayerFile: async (kind: string) => (kind === "user_memory" ? "# memory file" : null),
   newProject: async (name: string) => ({ id: "p9", name }),
+  // Item 1063: the per-chat "Never auto-compact" and the phone's Undo.
+  autoCompactChat: async (chat: string) => {
+    calls.push(`autoCompactChat ${chat}`);
+    return { never: false };
+  },
+  autoCompactChatSet: async (chat: string, _p: string | null, never: boolean) => {
+    calls.push(`autoCompactChatSet ${chat} ${never}`);
+    return { never };
+  },
+  uncompactClaude: async (chat: string) => calls.push(`uncompact ${chat}`),
+  transcript: async () => [],
 }));
 vi.mock("./asideHistory.svelte", () => ({
   pastOf: (chat: string) =>
@@ -726,5 +737,28 @@ describe("what the window tells remote.rs (palette 577, the pause 164)", () => {
     sendWindowState();
     expect(calls.filter((c) => c.startsWith("emit remote-window-state"))).toHaveLength(2);
     expect(calls.at(-1)).toBe('emit remote-window-state {"palette":"B","limit_pause":null}');
+  });
+});
+
+describe("automatic compaction from the phone (item 1063)", () => {
+  it("reads and sets Never auto-compact by id, without opening the chat", async () => {
+    fake.app.activeSessionId = "c1";
+    const read = await runAct("c2", null, { op: "auto_compact_never" });
+    expect(read).toMatchObject({ chat: "c2", events: [], note: "auto" });
+    const set = await runAct("c2", null, { op: "auto_compact_never", never: true });
+    expect(set.note).toBe("never");
+    expect(calls).toEqual(["autoCompactChat c2", "autoCompactChatSet c2 true"]);
+    expect(fake.app.activeSessionId).toBe("c1");
+  });
+
+  it("refuses Undo when no compaction is live, and undoes the live one", async () => {
+    await expect(runAct("c1", null, { op: "uncompact" })).rejects.toThrow("nothing to undo");
+    expect(calls).not.toContain("uncompact c1");
+    fake.app.events = [
+      { event: "agent_session", agent: "claude-code", id: "old", at: "2026-12-01T00:00:00Z" },
+      { event: "hand_off", brief: "", context: 200000, reason: "compact", compact: { from_session: "old", record: "r", turn: "T1", trigger: "auto-cold" }, at: "2026-12-01T01:00:00Z" },
+    ];
+    await runAct("c1", null, { op: "uncompact" });
+    expect(calls).toContain("uncompact c1");
   });
 });

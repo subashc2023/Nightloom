@@ -35,6 +35,12 @@
     compacting?: boolean;
     /** Item 1058: the Mac's engine, for the row's words ("claude-code": ledger + record). */
     engine?: string | null;
+    /** Item 1063: the live compaction's divider line ("Compacted automatically while idle · …"), or null. */
+    compactLine?: string | null;
+    onuncompact?: () => void;
+    /** Item 1063: "Never auto-compact this chat" — null while unread or on a host without it. */
+    autoNever?: boolean | null;
+    onautonever?: () => void;
     context: boolean;
     /** Item 799: how many chapters the chat has; a Contents row shows when it has any. */
     chapters?: number;
@@ -64,6 +70,13 @@
 
 <div class="cm">
   <div class="cm-menu">
+    {#if !p.readOnly && p.canAct && p.compact && p.compactLine && p.onuncompact}
+      <!-- Item 1063: the live compaction, said first, with its Undo (the Mac's "Continue from the full chat instead"). -->
+      <button data-act="uncompact" onclick={p.onuncompact} disabled={!!p.blocked}>
+        {@render p.icon("compact")}
+        <span class="cm-grow">Undo the compaction<small>{p.compactLine}</small></span>
+      </button>
+    {/if}
     {#if !p.readOnly}
       <button onclick={p.onrename}>{@render p.icon("pencil")} Rename</button>
     {/if}
@@ -105,6 +118,13 @@
             <small>{build ? "This chat can edit files and run commands; a plain chat only talks" : "This chat only talks; a build chat can edit files and run commands"}</small>
           </span>
         </button>
+        {#if p.compact && p.engine === "claude-code" && p.onautonever}
+          <button data-act="auto-compact-never" role="switch" aria-checked={p.autoNever === true} onclick={p.onautonever} disabled={p.autoNever == null}>
+            {@render p.icon("compact")}
+            <span class="cm-grow">Never auto-compact this chat<small>{p.autoNever == null ? "Reading this chat's choice…" : p.autoNever ? "On — this chat is never compacted while idle" : "Off — compacted just before its cache goes cold, over 150k"}</small></span>
+            <span class="cm-tag">{p.autoNever ? "on" : "off"}</span>
+          </button>
+        {/if}
         {#if p.compact}
           <button data-act="compact" onclick={p.oncompact} disabled={!!p.blocked || !!p.compacting} aria-busy={!!p.compacting}>
             {@render p.icon("compact")}

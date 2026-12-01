@@ -51,6 +51,22 @@ pub const LEDGER_PROMPT: &str = include_str!("compact_ledger/ledger-prompt.md");
 pub const HIS_HEAD: &str =
     "\n\n## 6. His messages, copied by code word for word (cut at 260 characters)\n";
 
+/// Item 1063 (fix B, 1064's eval): the rule that follows the header's four.
+/// The header file stays the lab's bytes; this line is added after it. The
+/// eval's continuation losses were exact file state, which the record cuts
+/// to [`RESULT_CHARS`] per tool result, so the chat is told to re-read.
+pub const WORK_RULE: &str = "5. Before you continue work (an edit, a build, a next step), Grep the record for the topic of his message and re-read the files it touches, starting with the ones under \"Working set\" below. The ledger and the record hold no file contents.\n\n";
+
+/// The heading code puts over the working set (item 1063, fix B).
+pub const WORK_HEAD: &str = "\n\n## 7. Working set, listed by code (the files this chat last read or edited, newest first)\n";
+
+/// The most files the working set lists.
+pub const WORKING_MAX: usize = 12;
+
+/// The ledger's model-written sections, by number (item 1063, fix A): an
+/// automatic compaction is kept only when its reply has every one.
+pub const MODEL_SECTIONS: [u32; 5] = [1, 2, 3, 4, 5];
+
 /// A tool result's cut in the record, in characters (the lab's default).
 pub const RESULT_CHARS: usize = 300;
 
@@ -374,6 +390,88 @@ where
     em.out
 }
 
+/// One file of the working set (item 1063, fix B).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkFile {
+    pub path: String,
+    /// An Edit, Write or NotebookEdit touched it (else it was only read).
+    pub edited: bool,
+}
+
+/// The files the chat's own tool calls last read or edited, newest first,
+/// at most [`WORKING_MAX`], each path once — read from the CLI session
+/// text by code, never by a model. A helper's (sidechain) calls and the
+/// compaction's own files (`…/.nightloom/compact/…`) are left out.
+pub fn working_set(jsonl: &str) -> Vec<WorkFile> {
+    let mut seen: Vec<WorkFile> = Vec::new();
+    for line in jsonl.lines() {
+        let Ok(o) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if o.get("isSidechain").and_then(Value::as_bool) == Some(true)
+            || o.get("type").and_then(Value::as_str) != Some("assistant")
+        {
+            continue;
+        }
+        let Some(blocks) = o
+            .get("message")
+            .and_then(|m| m.get("content"))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        for b in blocks {
+            if b.get("type").and_then(Value::as_str) != Some("tool_use") {
+                continue;
+            }
+            let edited = match b.get("name").and_then(Value::as_str) {
+                Some("Read") => false,
+                Some("Edit" | "Write" | "MultiEdit" | "NotebookEdit") => true,
+                _ => continue,
+            };
+            let input = b.get("input");
+            let Some(path) = input
+                .and_then(|i| i.get("file_path").or_else(|| i.get("notebook_path")))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|p| !p.is_empty() && !p.contains("/.nightloom/compact/"))
+            else {
+                continue;
+            };
+            // Newest last while reading; an edit anywhere marks the file.
+            let was = seen
+                .iter()
+                .position(|w| w.path == path)
+                .map(|i| seen.remove(i).edited)
+                .unwrap_or(false);
+            seen.push(WorkFile {
+                path: path.to_string(),
+                edited: edited || was,
+            });
+        }
+    }
+    seen.reverse();
+    seen.truncate(WORKING_MAX);
+    seen
+}
+
+/// The working set as the seed carries it, under [`WORK_HEAD`].
+pub fn working_text(files: &[WorkFile]) -> String {
+    if files.is_empty() {
+        return "none — this chat read and edited no files\n".to_string();
+    }
+    files
+        .iter()
+        .map(|w| {
+            format!(
+                "- `{}` — {}\n",
+                w.path,
+                if w.edited { "edited" } else { "read" }
+            )
+        })
+        .collect()
+}
+
 /// What the folder remembers between compactions.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct State {
@@ -455,6 +553,8 @@ pub struct Plan {
     pub old_ledger: Option<String>,
     /// The request's whole text, for the Sonnet turn.
     pub request: String,
+    /// Item 1063 (fix B): the files the chat last read or edited.
+    pub working: Vec<WorkFile>,
 }
 
 /// Why a compaction did not happen.
@@ -463,6 +563,9 @@ pub enum CompactError {
     NothingNew,
     EmptyLedger,
     NoSections,
+    /// Item 1063 (fix A): an automatic compaction's reply lacks these
+    /// numbered sections (a ledger cut short).
+    MissingSections(Vec<u32>),
     Io(String),
 }
 
@@ -477,6 +580,11 @@ impl Display for CompactError {
             Self::NoSections => write!(
                 f,
                 "The ledger came back without its sections (## 1. Now …); nothing changed"
+            ),
+            Self::MissingSections(m) => write!(
+                f,
+                "The ledger came back cut short (no section {}); nothing changed",
+                m.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
             ),
             Self::Io(e) => write!(f, "{e}"),
         }
@@ -520,6 +628,7 @@ where
         state,
         old_ledger,
         request,
+        working: working_set(jsonl),
     })
 }
 
@@ -546,6 +655,37 @@ fn sections(text: &str) -> Vec<(u32, String, String)> {
 
 fn has_sections(text: &str) -> bool {
     sections(text).iter().any(|(n, _, _)| *n == 1)
+}
+
+/// Item 1063 (fix A): which of the five model-written sections `reply`
+/// lacks; empty when it is whole. A refusal note or a ledger cut after
+/// section 1 passes [`has_sections`] and fails here.
+pub fn missing_sections(reply: &str) -> Vec<u32> {
+    let have: HashSet<u32> = sections(reply).iter().map(|(n, _, _)| *n).collect();
+    MODEL_SECTIONS
+        .iter()
+        .copied()
+        .filter(|n| !have.contains(n))
+        .collect()
+}
+
+/// Whether `reply` would be kept: non-empty with "## 1." — and, when
+/// `strict` (an automatic compaction), with all five sections.
+pub fn check_reply(reply: &str, strict: bool) -> Result<(), CompactError> {
+    let reply = reply.trim();
+    if reply.is_empty() {
+        return Err(CompactError::EmptyLedger);
+    }
+    if !has_sections(reply) {
+        return Err(CompactError::NoSections);
+    }
+    if strict {
+        let missing = missing_sections(reply);
+        if !missing.is_empty() {
+            return Err(CompactError::MissingSections(missing));
+        }
+    }
+    Ok(())
 }
 
 fn is_none(body: &str) -> bool {
@@ -599,13 +739,20 @@ impl Plan {
     /// Write the span and the ledger once the Sonnet reply is in. Fails,
     /// writing nothing, when the reply is empty or has no sections.
     pub fn finish(self, reply: &str, session: &str, chat_id: &str) -> Result<Done, CompactError> {
+        self.finish_with(reply, session, chat_id, false)
+    }
+
+    /// [`Self::finish`]; `strict` (item 1063, fix A: every automatic
+    /// compaction) also refuses a reply without all five sections.
+    pub fn finish_with(
+        self,
+        reply: &str,
+        session: &str,
+        chat_id: &str,
+        strict: bool,
+    ) -> Result<Done, CompactError> {
         let reply = reply.trim();
-        if reply.is_empty() {
-            return Err(CompactError::EmptyLedger);
-        }
-        if !has_sections(reply) {
-            return Err(CompactError::NoSections);
-        }
+        check_reply(reply, strict)?;
         let first = turn_id(self.span.first_turn);
         let last = turn_id(self.span.next_turn.saturating_sub(1));
         let n = self.state.compactions.len() + 1;
@@ -706,7 +853,7 @@ impl Plan {
         let his = std::fs::read_to_string(f.his()).unwrap_or_default();
         let record = f.record();
         Ok(Done {
-            seed: seed(&ledger, &his, &record, chat_id),
+            seed: seed(&ledger, &his, &record, chat_id, &self.working),
             record,
             turn: last,
             ledger_chars: ledger.chars().count(),
@@ -725,12 +872,16 @@ pub fn where_line(record: &Path, chat_id: &str) -> String {
 
 /// The continued session's first message, before his own words: the rule
 /// header, the line naming the record, the ledger, his messages (the lab's
-/// `N.txt`, its questions replaced by what he sends).
-pub fn seed(ledger: &str, his: &str, record: &Path, chat_id: &str) -> String {
+/// `N.txt`, its questions replaced by what he sends) — and, since item 1063
+/// (fix B), the re-read rule after the header's four and the working set
+/// after his messages, both by code.
+pub fn seed(ledger: &str, his: &str, record: &Path, chat_id: &str, working: &[WorkFile]) -> String {
     format!(
-        "{RULE_HEADER}{}{}{HIS_HEAD}{his}",
+        "{RULE_HEADER}{WORK_RULE}{}{}{HIS_HEAD}{}{WORK_HEAD}{}\n",
         where_line(record, chat_id),
-        ledger.trim_end()
+        ledger.trim_end(),
+        his.trim_end(),
+        working_text(working).trim_end()
     )
 }
 
@@ -989,6 +1140,7 @@ mod tests {
                 "- T0001 [x] \"hi\"\n",
                 Path::new("/p/record.txt"),
                 "c",
+                &[],
             ),
             "next step please",
         );
@@ -1033,14 +1185,16 @@ mod tests {
             "the header opens it, unchanged"
         );
         let rest = &done.seed[RULE_HEADER.len()..];
+        assert!(rest.starts_with(WORK_RULE), "then the re-read rule (1063)");
+        let rest = &rest[WORK_RULE.len()..];
         assert!(rest.starts_with(&where_line(&done.record, "chat-9")));
         let rest = &rest[where_line(&done.record, "chat-9").len()..];
         assert!(
             rest.starts_with(ledger_reply().trim_end()),
             "then the ledger"
         );
-        assert!(rest.ends_with(&format!(
-            "{HIS_HEAD}- T0001 [Nov 30 11:05 AM] \"Fix the build and check CI\"\n"
+        assert!(rest.contains(&format!(
+            "{HIS_HEAD}- T0001 [Nov 30 11:05 AM] \"Fix the build and check CI\"{WORK_HEAD}"
         )));
         assert!(
             done.seed.contains(&done.record.display().to_string()),
@@ -1065,5 +1219,85 @@ mod tests {
             compact_dir(Path::new("/p"), "abc/../d"),
             Path::new("/p/.nightloom/compact/abc____d")
         );
+    }
+
+    /// Item 1063, fix A: a refusal note or a ledger cut after section 1
+    /// passes the click's check and is refused on an automatic compaction.
+    #[test]
+    fn a_ledger_missing_a_section_is_rejected_when_strict() {
+        let cut = "## 1. Now\nstate\n\n## 2. His standing instructions from this chat\nnone\n\n## 3. Topics\n- cut off here";
+        assert_eq!(missing_sections(cut), vec![4, 5]);
+        assert!(
+            check_reply(cut, false).is_ok(),
+            "his click keeps today's check"
+        );
+        assert_eq!(
+            check_reply(cut, true),
+            Err(CompactError::MissingSections(vec![4, 5]))
+        );
+        let whole =
+            format!("{cut}\n\n## 4. Things said once\nnone\n\n## 5. Open questions\nnone\n");
+        assert!(missing_sections(&whole).is_empty());
+        assert!(check_reply(&whole, true).is_ok());
+        assert_eq!(check_reply("  ", true), Err(CompactError::EmptyLedger));
+        assert_eq!(
+            check_reply("I was cut off by a safety classifier.", true),
+            Err(CompactError::NoSections)
+        );
+    }
+
+    /// Item 1063, fix B: the working set is read from the chat's own tool
+    /// calls — newest first, each path once, an edit marks it, helpers'
+    /// calls and the compaction's files left out — and the seed carries it
+    /// under its heading, after his messages and before his next words.
+    #[test]
+    fn the_working_set_lists_the_files_last_read_or_edited() {
+        let call = |name: &str, key: &str, path: &str, side: bool| {
+            serde_json::json!({"type": "assistant", "isSidechain": side, "uuid": format!("{name}{path}"),
+                "message": {"role": "assistant", "content": [{"type": "tool_use", "name": name, "input": {key: path}}]}})
+            .to_string()
+        };
+        let jsonl = [
+            call("Read", "file_path", "/p/a.rs", false),
+            call("Edit", "file_path", "/p/b.rs", false),
+            call("Read", "file_path", "/p/helper-only.rs", true),
+            call("Bash", "command", "ls", false),
+            call(
+                "Read",
+                "file_path",
+                "/p/.nightloom/compact/c/record.txt",
+                false,
+            ),
+            call("NotebookEdit", "notebook_path", "/p/n.ipynb", false),
+            call("Read", "file_path", "/p/b.rs", false),
+        ]
+        .join("\n");
+        let set = working_set(&jsonl);
+        let got: Vec<(&str, bool)> = set.iter().map(|w| (w.path.as_str(), w.edited)).collect();
+        assert_eq!(
+            got,
+            vec![("/p/b.rs", true), ("/p/n.ipynb", true), ("/p/a.rs", false)]
+        );
+        let many: String = (0..40)
+            .map(|i| call("Read", "file_path", &format!("/p/f{i}.rs"), false) + "\n")
+            .collect();
+        let capped = working_set(&many);
+        assert_eq!(capped.len(), WORKING_MAX);
+        assert_eq!(capped[0].path, "/p/f39.rs", "newest first");
+        let s = seed(
+            "## 1. Now\nx",
+            "- T0001 [x] \"hi\"\n",
+            Path::new("/p/record.txt"),
+            "c",
+            &set,
+        );
+        assert!(s.starts_with(RULE_HEADER) && s.contains(WORK_RULE));
+        assert!(s.ends_with(&format!(
+            "{WORK_HEAD}- `/p/b.rs` — edited\n- `/p/n.ipynb` — edited\n- `/p/a.rs` — read\n"
+        )));
+        // A second compaction still records only his words: the working set
+        // sits before the separator `uncarried` cuts at.
+        let wired = crate::hand_off::wire_with(&s, "carry on");
+        assert_eq!(uncarried(&wired), "carry on");
     }
 }

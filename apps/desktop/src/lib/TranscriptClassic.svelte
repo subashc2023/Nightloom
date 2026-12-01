@@ -135,7 +135,7 @@
     <!-- Item 882: only the drawn window is walked (keyed by the item's index in the chat), as in Transcript.svelte. -->
     {#each T.items.slice(T.drawFrom) as item, k (k + T.drawFrom)}
       {@const i = k + T.drawFrom}
-      {#if i >= T.drawFrom && T.dividerPlaces.before.has(i)}<ChatDividers dividers={T.dividerPlaces.before.get(i) ?? []} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic />{/if}
+      {#if i >= T.drawFrom && T.dividerPlaces.before.has(i)}<ChatDividers dividers={T.dividerPlaces.before.get(i) ?? []} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} onundo={T.undoCompaction} />{/if}
       {#if i >= T.drawFrom && T.chapterPlaces.before.has(i)}<ChapterRule chapters={T.chapterPlaces.before.get(i) ?? []} chat={T.chapterScope} classic />{/if}
       {#if i >= T.drawFrom && T.cutPlaces.before.has(i)}<SessionCutNotice cuts={T.cutPlaces.before.get(i) ?? []} resumed />{/if}
       <!-- Item 482: only the render window is drawn. -->
@@ -700,7 +700,7 @@
          turn's end and the re-synced log (backlog 131), so the reply never
          leaves the DOM under a reader. -->
     {#if T.cutPlaces.tail.length > 0}<SessionCutNotice cuts={T.cutPlaces.tail} resumed={false} />{/if}
-    {#if T.dividerPlaces.tail.length > 0}<ChatDividers dividers={T.dividerPlaces.tail} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic />{/if}
+    {#if T.dividerPlaces.tail.length > 0}<ChatDividers dividers={T.dividerPlaces.tail} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} onundo={T.undoCompaction} />{/if}
     {#if T.chapterPlaces.tail.length > 0}<ChapterRule chapters={T.chapterPlaces.tail} chat={T.chapterScope} classic />{/if}
     {#if T.shown}
       <!-- Item 359: the live reply's anchor for its rib on the rail. One

@@ -227,6 +227,8 @@
     type GroupId as SubGroupId,
   } from "./settings/subscriptionPane";
   import { keepWarm, loadHold, loadKeepWarmDefault, rescoreHold, setHoldRule, setHoldSleep, setKeepWarmDefault } from "./keepWarm.svelte";
+  import { autoCompactDefaults, loadAutoCompactDefault, setAutoCompactDefault } from "./autoCompact.svelte";
+  import { AUTO_COMPACT_LABEL, autoCompactSubline } from "./autoCompact";
   import { boardWords, liveOvertake, nameIn, overtakeWords, ruleWords, sleepSource } from "./holdRule";
   import { hourWords, keeperRows } from "./keepWarm";
   import { paneFilter, setPaneFilter, setOpen } from "./settings/paneState.svelte";
@@ -1303,6 +1305,7 @@
   $effect(() => {
     void loadKeepWarmDefault();
     void loadHold(); // item 878: the hold rule and its scoreboard
+    void loadAutoCompactDefault(); // item 1063: automatic compaction's default and floor
   });
   // Item 878: the hold rule's controls.
   const hold = $derived(keepWarm.hold);
@@ -1319,6 +1322,11 @@
   async function flipKeepWarmDefault(on: boolean): Promise<void> {
     const refused = await setKeepWarmDefault(on);
     if (refused) addToast(`Keep warm: ${refused}`);
+  }
+  /** Item 1063: "Compact idle chats automatically". */
+  async function flipAutoCompactDefault(on: boolean): Promise<void> {
+    const refused = await setAutoCompactDefault(on);
+    if (refused) addToast(`Auto-compact: ${refused}`);
   }
 
   /** Turn a whole family on or off in one write rather than one per chip. */
@@ -3480,6 +3488,32 @@
             close the chat's tab or delete the chat. The ♨ switch under the
             message box turns one chat off, or on while this is off; that
             choice is kept for the chat.
+          {/snippet}
+        </SettingRow>
+        <!-- Item 1063: automatic compaction, on by default; beside keep-warm (it acts where keep-warm does not). -->
+        <SettingRow fold="subscription/cache-autocompact" shown={subShown("cache-autocompact")}>
+          {#snippet label()}
+            <label class="dream-auto cli-auto">
+              <input
+                type="checkbox"
+                aria-label={AUTO_COMPACT_LABEL}
+                data-auto-compact-default
+                checked={autoCompactDefaults.on ?? true}
+                disabled={autoCompactDefaults.on === null}
+                onchange={(e) => void flipAutoCompactDefault(e.currentTarget.checked)}
+              />
+              <span>{AUTO_COMPACT_LABEL}<small class="note small auto-compact-sub">{autoCompactSubline(autoCompactDefaults.floor)}</small></span>
+            </label>
+          {/snippet}
+          {#snippet help()}
+            On (the default): a Claude Code chat over the floor that is not
+            kept warm, not incognito, and idle is compacted just before its
+            cache goes cold — Sonnet writes a ledger and the next message
+            starts from it. Nothing is deleted: the chat shows a line where
+            it happened, with Undo, which goes back to the full chat. A
+            compaction that comes out incomplete is thrown away and the chat
+            stays as it was. Each chat's panel has "Never auto-compact this
+            chat".
           {/snippet}
         </SettingRow>
         <!-- Item 878: when pinging stops — the rule, his sleep, the scoreboard. -->
@@ -5711,6 +5745,12 @@
   }
   .cli-auto {
     margin-top: 8px;
+  }
+  /* Item 1063: the auto-compact switch's sub-line, under its label. */
+  .auto-compact-sub {
+    display: block;
+    margin-top: 2px;
+    color: var(--dim);
   }
   .usage-limits {
     display: flex;

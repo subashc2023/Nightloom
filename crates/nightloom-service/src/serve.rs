@@ -2070,6 +2070,8 @@ impl ServeHost {
             }
             ChatAction::Undelete => self.undelete(&id),
             ChatAction::Compact
+            | ChatAction::Uncompact
+            | ChatAction::AutoCompactNever { .. }
             | ChatAction::ResumeLimit
             | ChatAction::Budget { .. }
             | ChatAction::Checkpoint { .. }
@@ -2170,6 +2172,8 @@ const FORKING: &str = "(forking)";
 fn not_yet(action: &ChatAction) -> String {
     let what = match action {
         ChatAction::Compact => return context_ops::not_on_claude_code("compact"),
+        ChatAction::Uncompact => "undoing a compaction",
+        ChatAction::AutoCompactNever { .. } => "the auto-compact switch",
         ChatAction::ResumeLimit => "resuming after a usage limit",
         ChatAction::Budget { .. } => "answering a turn's budget",
         ChatAction::Checkpoint { .. } => "setting a checkpoint",
@@ -2632,6 +2636,8 @@ impl Host for ServeHost {
                 return self.budget(chat, decision, text.clone()).await;
             }
             ChatAction::Compact
+            | ChatAction::Uncompact
+            | ChatAction::AutoCompactNever { .. }
             | ChatAction::Checkpoint { .. }
             | ChatAction::DismissAsk { .. }
             | ChatAction::ReopenAsk => return Err(not_yet(&action)),

@@ -167,6 +167,8 @@
   import ChangesSheet from "./ChangesSheet.svelte";
   import { changesLine, turnChanges } from "./turnChanges";
   import ChatMenu from "./ChatMenu.svelte";
+  import { readNever, setNeverOn } from "./autoCompactPhone"; // item 1063
+  import { liveCompactLine } from "../lib/autoCompact"; // item 1063
   import RulesSheet from "./RulesSheet.svelte";
   import { asideKey, connectorWords, type RuleForm } from "./rules";
   import { chatSheetSub, escapeLayer, fitVisual } from "./sheetLayout";
@@ -2843,6 +2845,29 @@
     budgetBusy = false;
   }
 
+  // Item 1063: the live compaction's Undo and "Never auto-compact this chat", in the chat's ⋯ menu.
+  let autoNever = $state<boolean | null>(null);
+  const ccHost = $derived(remote.engine === "claude-code");
+  $effect(() => {
+    // Read once each time the menu opens on a chat (not on every state poll).
+    if (sheet !== "chat" || !chatId || !ccHost) return;
+    const c = chatId;
+    untrack(() => {
+      autoNever = null;
+      void readNever(chatRole ? clients[chatRole] : null, c, sendProject).then((n) => chatId === c && (autoNever = n));
+    });
+  });
+  async function flipAutoNever() {
+    const via = chatRole ? clients[chatRole] : null;
+    if (!chatId || !via || autoNever === null) return;
+    try {
+      autoNever = await setNeverOn(via, chatId, sendProject, !autoNever);
+    } catch (e) {
+      fail(e);
+    }
+  }
+  const uncompactChat = () => ((sheet = null), void act([{ op: "uncompact" }], `Back on the full chat on ${hostWord}`));
+
   // Item 1058: on a Claude Code chat the Mac runs his Compact (ledger + record, a minute or two).
   let compactBusy = $state(false);
   async function compactChat() {
@@ -4687,6 +4712,10 @@
             compact={opOk("compact")}
             compacting={compactBusy}
             engine={remote.engine}
+            compactLine={remote.engine === "claude-code" ? liveCompactLine(events) : null}
+            onuncompact={uncompactChat}
+            {autoNever}
+            onautonever={flipAutoNever}
             context={hasFeature(remote, "context")}
             chapters={chapterList.length}
             onchapters={openChapters}
