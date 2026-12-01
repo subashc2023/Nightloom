@@ -590,6 +590,8 @@
    *  so the page never says "the Mac" while it talks to Away. */
   const hostWord = $derived(hostName(chatRole ?? active ?? "mac"));
   const HostWord = $derived(hostWord === "the Mac" ? "The Mac" : hostWord);
+  /** The host the page talks to now (rail, running, search, projects): its words in a sentence's first place. */
+  const ActiveWord = $derived(active === "away" ? "Away" : "The Mac");
   const projectName = (pid: string | null) =>
     pid === null || pid === activePid ? (remote.project ?? projects.find((p) => p.active)?.name ?? "Unfiled") : (projects.find((p) => p.id === pid)?.name ?? (pid === NO_PROJECT ? "No project" : "project"));
   /** A wave-1 host takes actions and sends on any chat, opening it on the
@@ -2083,7 +2085,7 @@
     if ((link !== "online" || remote.busy) && images.length + documents.length > 0) {
       // A photo is too big to hold on the phone: the message stays in the
       // composer, photos and all, until the Mac can take it.
-      note(link !== "online" ? "The Mac is unreachable — your message and photos stay here" : "A turn is running — send the photos when it ends");
+      note(link !== "online" ? `${HostWord} is unreachable — your message and photos stay here` : "A turn is running — send the photos when it ends");
       return;
     }
     setDraft("");
@@ -2134,7 +2136,7 @@
       endSending(flying);
       if (e instanceof Unreachable && images.length + documents.length === 0) hold(text, attempt.nonce);
       else if (e instanceof Unreachable) {
-        note("The Mac is unreachable — your message and photos stay here");
+        note(`${HostWord} is unreachable — your message and photos stay here`);
         if (!draft) setDraft(text);
       } else {
         // A refusal (409, 401, a 5xx) is not a hold: the text goes back
@@ -2284,7 +2286,7 @@
    *  stays in the composer until the Mac can take it. */
   async function sendNew(text: string) {
     if (link !== "online") {
-      note("The Mac is unreachable — your message stays here");
+      note(`${HostWord} is unreachable — your message stays here`);
       return;
     }
     if (remote.busy) {
@@ -2912,7 +2914,7 @@
     try {
       rail = await client.rail();
     } catch (e) {
-      railProblem = e instanceof Unreachable ? "The Mac is unreachable." : String(e instanceof Error ? e.message : e);
+      railProblem = e instanceof Unreachable ? `${ActiveWord} is unreachable.` : String(e instanceof Error ? e.message : e);
     }
   }
 
@@ -2925,7 +2927,7 @@
       return true;
     } catch (e) {
       // The sheet says it: the error bar is under the scrim.
-      railProblem = e instanceof Unreachable ? "The Mac is unreachable." : String(e instanceof Error ? e.message : e);
+      railProblem = e instanceof Unreachable ? `${ActiveWord} is unreachable.` : String(e instanceof Error ? e.message : e);
       return false;
     }
   }
@@ -2956,7 +2958,7 @@
     try {
       running = await client.running();
     } catch (e) {
-      runningProblem = e instanceof Unreachable ? "The Mac is unreachable." : String(e instanceof Error ? e.message : e);
+      runningProblem = e instanceof Unreachable ? `${ActiveWord} is unreachable.` : String(e instanceof Error ? e.message : e);
     }
   }
 
@@ -3052,7 +3054,7 @@
   async function askAside(text: string): Promise<boolean> {
     if (!chatClient || !chatId) return false;
     if (link !== "online") {
-      asideProblem = "The Mac is unreachable — your question stays here.";
+      asideProblem = `${HostWord} is unreachable — your question stays here.`;
       return false;
     }
     const chat = chatId;
@@ -3070,7 +3072,7 @@
       asides = { ...asides, [chat]: a };
       return true;
     } catch (e) {
-      asideProblem = e instanceof Unreachable ? "The Mac is unreachable — your question stays here." : String(e instanceof Error ? e.message : e);
+      asideProblem = e instanceof Unreachable ? `${HostWord} is unreachable — your question stays here.` : String(e instanceof Error ? e.message : e);
       return false;
     }
   }
@@ -3081,7 +3083,7 @@
     try {
       await chatClient.stopAside(a.chat, a.seq);
     } catch (e) {
-      asideProblem = e instanceof ApiError && (e.status === 404 || e.status === 501) ? "Stop is not available on this Mac." : String(e instanceof Error ? e.message : e);
+      asideProblem = e instanceof ApiError && (e.status === 404 || e.status === 501) ? `Stop is not available on ${hostWord === "the Mac" ? "this Mac" : "Away"}.` : String(e instanceof Error ? e.message : e);
     }
   }
 
@@ -3127,7 +3129,7 @@
       note(`Asked ${council.seats.length} seats`);
       return true;
     } catch (e) {
-      councilProblem = e instanceof Unreachable ? "The Mac is unreachable — your message stays in the box." : String(e instanceof Error ? e.message : e);
+      councilProblem = e instanceof Unreachable ? `${HostWord} is unreachable — your message stays in the box.` : String(e instanceof Error ? e.message : e);
       return false;
     }
   }
@@ -3154,7 +3156,7 @@
       note(`“${row.name}” created on ${hostWord}`);
       startNew(row.id);
     } catch (e) {
-      projProblem = e instanceof Unreachable ? "The Mac is unreachable — what you typed stays here." : String(e instanceof Error ? e.message : e);
+      projProblem = e instanceof Unreachable ? `${ActiveWord} is unreachable — what you typed stays here.` : String(e instanceof Error ? e.message : e);
     } finally {
       projBusy = false;
     }
@@ -3189,7 +3191,7 @@
       const r = await client.search(q, searchScope, ctl.signal);
       if (searchAbort === ctl) found = r;
     } catch (e) {
-      if (searchAbort === ctl && !ctl.signal.aborted) searchProblem = e instanceof Unreachable ? "The Mac is unreachable." : String(e instanceof Error ? e.message : e);
+      if (searchAbort === ctl && !ctl.signal.aborted) searchProblem = e instanceof Unreachable ? `${ActiveWord} is unreachable.` : String(e instanceof Error ? e.message : e);
     } finally {
       if (searchAbort === ctl) searching = false;
     }
@@ -4836,7 +4838,7 @@
             host={remote.host}
             initial={rail?.council ?? null}
             text={draft}
-            blocked={link !== "online" ? "The Mac is unreachable." : busyHere ? "A turn is running in this chat — wait for it to end." : null}
+            blocked={link !== "online" ? `${HostWord} is unreachable.` : busyHere ? "A turn is running in this chat — wait for it to end." : null}
             problem={councilProblem}
             onsend={sendCouncil}
           />
