@@ -78,6 +78,8 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "stopped-here mark, error under an exchange": asideOnly,
   "quoted passage at the head, Fold into thread at the end": asideOnly,
   "header strip (item 673), tint and edge": asideOnly,
+  // Item 1056: the chat's Fork helpers from here, drawn disabled on an aside's messages until blocker 2392 is answered.
+  "fork helpers, shown disabled pending blocker 2392": asideOnly,
 };
 
 /** The pieces `Transcript.svelte` mounts: each classified. */
@@ -126,7 +128,8 @@ export const KIND_GUARDS = {
   inPane: 8,
   // 8 since item 799: the chapters' scope (an aside keys its renames by its fold name).
   // 9 since item 771: "left it?"'s Open at the newest reply, the chat's only.
-  inAside: 9,
+  // 10 since item 1056: the aside's disabled Fork helpers (blocker 2392).
+  inAside: 10,
   "src.chatActions": 10,
 } as const;
 

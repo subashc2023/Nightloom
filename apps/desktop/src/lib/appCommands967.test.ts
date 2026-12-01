@@ -74,14 +74,16 @@ describe("967: the table's second batch", () => {
   });
   it("asides: all but the chat's own (ASIDE_HIDDEN's words where listed)", () => {
     const inAside = names(commandsOn("aside")).filter((n) => BATCH2.includes(n as AppCommandName));
-    expect(inAside).toEqual(["keepwarm", "thinking", "tools", "project", "note", "terminal", "commands", "settings", "feedback"]);
+    // test-change: item 1056 — /fork, /schedule and /council are listed in an aside (fork and council say blocker 2392).
+    expect(inAside).toEqual(["fork", "schedule", "council", "keepwarm", "thinking", "tools", "project", "note", "terminal", "commands", "settings", "feedback"]);
     const row = (n: string) => APP_COMMANDS.find((c) => c.name === n)!;
-    expect(row("fork").notInAside).toBe(ASIDE_HIDDEN.fork);
-    expect(row("schedule").notInAside).toBe(ASIDE_HIDDEN.schedule);
-    expect(row("council").notInAside).toBe(ASIDE_HIDDEN.council);
+    expect(Object.keys(ASIDE_HIDDEN)).toEqual([]);
+    expect(row("fork").notInAside).toBeNull();
+    expect(row("schedule").notInAside).toBeNull();
+    expect(row("council").notInAside).toBeNull();
     expect(row("remember").notInAside).toBeTruthy();
     expect(row("makemain").notInAside).toBeTruthy();
-    expect(parseCommand("/fork", "aside")).toBeNull();
+    expect(parseCommand("/fork", "aside")?.cmd.name).toBe("fork");
     expect(parseCommand("/keepwarm on", "aside")?.cmd.name).toBe("keepwarm");
   });
   it("the phone: the ones its page runs (checkpoint, council sheet, projects page)", () => {

@@ -34,6 +34,9 @@ export interface TranscriptActions {
   /** Item 859: send his pick on a reply's question box as his next message here (an aside's follow-up).
    *  The open chat's transcript sends its own; absent: no option sends (a pane). */
   answer?: (text: string) => boolean | void | Promise<boolean | void>;
+  /** Item 1056: remove the exchange his message at `index` opens from what later questions carry (an aside's
+   *  trash: the chat's "remove from the chat history" on the aside's own thread). Absent: no trash (a pane). */
+  removeExchange?: (index: number) => boolean;
 }
 
 export interface TranscriptSource {

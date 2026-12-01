@@ -28,7 +28,20 @@
  */
 import { tick } from "svelte";
 import { listen } from "@tauri-apps/api/event";
-import { app, chatRuns, limitWakeDue, refreshPlanUsage, resumeAfterLimit, resumes, sendInChat } from "./state.svelte";
+import {
+  app,
+  asideAsking,
+  asideStash,
+  askAside,
+  chatRuns,
+  followUpAside,
+  limitWakeDue,
+  refreshPlanUsage,
+  resumeAfterLimit,
+  resumes,
+  sendInChat,
+} from "./state.svelte";
+import { ASIDE_DRAFT_PREFIX, asideDraftKey } from "./asides";
 import { enqueueMessage } from "./drafts.svelte";
 import { checkAwayHandoffs } from "./state/resumes.svelte";
 import * as api from "./api";
@@ -139,6 +152,34 @@ function start(s: Scheduled): void {
   );
 }
 
+/**
+ * Item 1056 (his "for what possible fucking reason should it be that you are not able to schedule a message in an
+ * aside"): an entry made in an aside's box is keyed by the aside's draft key and goes into that aside at its time —
+ * at once when the aside is idle in the open chat, else into the aside's own queue, which its answer's end sends
+ * (as the chat's scheduled message joins a running chat's queue). An aside answers from the open chat's context,
+ * so while its chat is not open it waits, saying so, and goes by itself once it is.
+ */
+export function isAsideKey(key: string): boolean {
+  return key.startsWith(ASIDE_DRAFT_PREFIX);
+}
+export async function deliverAside(s: Scheduled): Promise<Delivery> {
+  if (app.connection?.engine !== "claude-code") return { ok: false, why: "waiting — an aside is answered by Claude Code; connect it and it asks by itself" };
+  const a = app.asides.find((x) => asideDraftKey(x) === s.key);
+  if (!a) {
+    const stashed = [...asideStash.values()].some((list) => list.some((x) => asideDraftKey(x) === s.key));
+    return stashed
+      ? { ok: false, why: "waiting — open its chat and the aside asks it by itself" }
+      : { ok: false, why: "waiting — its aside is closed (Cancel puts the words back in the box)" };
+  }
+  const chips = (s.attachments ?? []).map((c) => ({ ...c }));
+  if (asideAsking(a)) {
+    enqueueMessage(s.key, s.text, chips);
+    return { ok: true };
+  }
+  void (a.draft ? askAside(s.text, a.quote, a, { attachments: chips }) : followUpAside(s.text, a, { attachments: chips }));
+  return { ok: true };
+}
+
 export const scheduleDeps: TickDeps = {
   now: () => Date.now(),
   async limited() {
@@ -147,7 +188,9 @@ export const scheduleDeps: TickDeps = {
     return isLimited(app.planUsage, Date.now());
   },
   deliver: (s) =>
-    deliverTo(s, {
+    isAsideKey(s.key)
+      ? deliverAside(s)
+      : deliverTo(s, {
       running: (key) => chatRuns(key),
       // With its files and images (backlog 531): the queue persists them
       // as it does a held message's, and the chat's own turn end sends them.

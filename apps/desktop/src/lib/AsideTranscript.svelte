@@ -112,6 +112,26 @@
     return rewindAsideWithUndo(aside, i);
   }
 
+  /** Item 1056: exchange `index` alone leaves the thread — later questions no longer carry it — with Undo; the only
+   *  exchange left is a rewind (the thread is a question box again). */
+  function removeExchange(index: number): boolean {
+    const i = ev.turnOf[index];
+    if (i === undefined || asking) return false;
+    if (aside.turns.length === 1) return rewindAsideWithUndo(aside, 0);
+    const [gone] = aside.turns.splice(i, 1);
+    if (!gone) return false;
+    scheduleAsideSave();
+    addToast("Exchange removed from the aside — later questions no longer carry it.", {
+      label: "Undo",
+      run: () => {
+        if (asideAsking(aside) || aside.turns.includes(gone)) return;
+        aside.turns.splice(Math.min(i, aside.turns.length), 0, gone);
+        scheduleAsideSave();
+      },
+    });
+    return true;
+  }
+
   /** Exchange `at` and the later ones replaced by `words` with `chips`. */
   async function askInPlace(at: number, words: string, how: string, chips: Attachment[]): Promise<boolean> {
     const t = aside.turns[at];
@@ -263,6 +283,7 @@
       askEdited,
       ...(open && onClaudeCode ? { retry: (index: number) => askAgain(ev.turnOf[index] ?? -1) } : {}),
       answer: answerPick,
+      removeExchange,
     },
     words: {
       rewindTip:

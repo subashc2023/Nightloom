@@ -17,6 +17,9 @@
  */
 import { noteFileName, onOff, pickRow, scheduleArg, SCHEDULE_HINT, type TypedCommand } from "./appCommands";
 
+/** Item 1056: a chat command an aside lists but cannot run yet — the blocker that asks him. */
+export const PENDING_IN_ASIDE = (what: string): string => `${what} in an aside is not built yet — waiting on your answer, blocker 2392`;
+
 export type ScheduleWhen = "five_hour" | "seven_day" | "time";
 
 export interface BoxActions {
@@ -76,7 +79,9 @@ export interface BoxActions {
 export async function runBatch2({ cmd, arg }: TypedCommand, a: BoxActions): Promise<boolean> {
   switch (cmd.name) {
     case "fork": {
-      if (a.engine() !== "claude-code") a.toast("Helpers fork on the Claude Code engine");
+      // Item 1056: listed in an aside's / menu as in the chat's; not built for an aside yet.
+      if (a.aside) a.toast(PENDING_IN_ASIDE("Fork helpers"));
+      else if (a.engine() !== "claude-code") a.toast("Helpers fork on the Claude Code engine");
       else if (!a.sessionId()) a.toast("Nothing to fork from yet — send a message first");
       else {
         const at = a.lastLiveUser();
@@ -113,7 +118,8 @@ export async function runBatch2({ cmd, arg }: TypedCommand, a: BoxActions): Prom
       return true;
     }
     case "council": {
-      if (a.engine() !== "claude-code") a.toast("The council runs on the Claude Code engine");
+      if (a.aside) a.toast(PENDING_IN_ASIDE("The council"));
+      else if (a.engine() !== "claude-code") a.toast("The council runs on the Claude Code engine");
       else if (!arg) {
         a.clear();
         a.openCouncil();

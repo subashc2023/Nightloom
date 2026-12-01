@@ -19,6 +19,7 @@
   import { atTime, clockText, dayClockText, dueAt, resetTime, type ScheduleKind } from "./schedule";
   import { scheduleSend, scheduledFor, sendScheduledNow, stashChips } from "./scheduled.svelte";
   import { scheduledHere } from "./scheduleRuntime";
+  import { ASIDE_DRAFT_PREFIX } from "./asides";
 
   let {
     key,
@@ -105,10 +106,12 @@
     // this project's chat whatever is open at its time. Only when that
     // chat is the one on screen is the open project surely its own; else
     // the first tick finds it from the chat's log.
-    const here = app.activeSessionId === to;
-    const project = here ? { id: app.project?.id ?? null, name: app.project?.name ?? null } : undefined;
+    // Item 1056: an aside's box schedules into the aside (its draft key); it lives in the open chat's project.
+    const inAside = to.startsWith(ASIDE_DRAFT_PREFIX);
+    const here = !inAside && app.activeSessionId === to;
+    const project = here || inAside ? { id: app.project?.id ?? null, name: app.project?.name ?? null } : undefined;
     if (scheduleSend(to, words, kind, at, persist, kept, project)) {
-      // The backend keeps this chat's agent spec for that send.
+      // The backend keeps this chat's agent spec for that send (an aside forks the chat's at its time).
       if (here) scheduledHere(to);
       open = false;
       onscheduled(to);
