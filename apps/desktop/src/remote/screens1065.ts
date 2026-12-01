@@ -93,8 +93,8 @@ export function cardRows(rail: Rail | null): CardRow[] {
  */
 /** Item 1065e: the pick's flight and the chip's swell (was 560 ms, then a 380 ms swell after it: ~940 ms a pick). */
 export const FLY_MS = 200;
-export const SWELL_AT = 110;
-export const SWELL_MS = 140;
+export const SWELL_AT = 90;
+export const SWELL_MS = 130;
 
 export function flyToChip(from: Element | null, to: Element | null, text: string): void {
   if (!from || !to || stillNow() || typeof document === "undefined") return;

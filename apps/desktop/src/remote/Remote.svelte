@@ -3333,6 +3333,8 @@
     onmove: (d: number, x0: number, dx: number, dy: number) => void;
     /** `v`: the finger's speed along `axis` as it let go, px/ms (item 300). */
     onend: (d: number, ms: number, x0: number, dx: number, dy: number, v?: number) => void;
+    /** Item 1065e: hold the pointer from the first touch (a layer with nothing to click inside, as the scrim). */
+    capture?: boolean;
   };
 
   /**
@@ -3356,12 +3358,28 @@
       t0 = performance.now();
       moved = false;
       trail = [{ t: t0, x: o.axis === "x" ? x0 : y0 }];
+      if (o.capture) {
+        try {
+          node.setPointerCapture?.(e.pointerId);
+        } catch {
+          // A pointer already gone: nothing to hold.
+        }
+      }
     };
     const move = (e: PointerEvent) => {
       if (id !== e.pointerId) return;
       const dx = e.clientX - x0;
       const dy = e.clientY - y0;
-      if (!moved && Math.hypot(dx, dy) > 8) moved = true;
+      if (!moved && Math.hypot(dx, dy) > 8) {
+        moved = true;
+        // Item 1065e: once it is a drag, the rest of it is this node's even where the finger crosses another layer
+        // (a swipe on the scrim runs over the drawer above it). A touch is captured this way already; a mouse is not.
+        try {
+          node.setPointerCapture?.(e.pointerId);
+        } catch {
+          // A pointer already gone: nothing to hold.
+        }
+      }
       trail.push({ t: performance.now(), x: o.axis === "x" ? e.clientX : e.clientY });
       if (trail.length > 12) trail.shift();
       if (moved) o.onmove(o.axis === "x" ? dx : dy, x0, dx, dy);
@@ -4682,7 +4700,7 @@
       class:still
       style:opacity={drawerOpenness}
       onclick={() => (drawer = false)}
-      use:drag={drawerDrag}
+      use:drag={{ ...drawerDrag, capture: true }}
       role="presentation"
     ></div>
     <nav
