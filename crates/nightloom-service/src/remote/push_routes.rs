@@ -174,6 +174,11 @@ mod tests {
 
     #[async_trait::async_trait]
     impl Host for PushHost {
+        /// Item 1050: never his live home — the default read his real
+        /// proposals, so the 947 sentence said "Ten things" on his Mac.
+        fn home_config(&self) -> Option<std::path::PathBuf> {
+            None
+        }
         async fn state(&self) -> RemoteState {
             RemoteState::default()
         }
