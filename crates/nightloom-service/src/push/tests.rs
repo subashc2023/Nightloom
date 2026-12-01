@@ -353,7 +353,8 @@ async fn a_subscription_the_service_says_is_gone_is_forgotten_others_kept() {
             sent: 1,
             dropped: 1,
             failed: 1,
-            skipped: None
+            skipped: None,
+            reason: Some("the push service answered 500".into()),
         }
     );
     assert_eq!(p.status().unwrap().subscriptions, 2);
@@ -406,6 +407,45 @@ fn the_contact_claim_is_generic_unless_a_file_names_one() {
     assert_eq!(p.subject(), "https://example.org/contact");
     std::fs::write(dir.join("subject"), "someone").unwrap();
     assert_eq!(p.subject(), DEFAULT_SUBJECT);
+    // Item 1065: a reserved or local domain is one Apple refuses (403
+    // BadJwtToken, measured 2026-12-01); the default is used instead.
+    for bad in [
+        "mailto:push@nightloom.invalid",
+        "mailto:me@localhost",
+        "https://box.local/x",
+    ] {
+        std::fs::write(dir.join("subject"), bad).unwrap();
+        assert_eq!(p.subject(), DEFAULT_SUBJECT, "{bad}");
+    }
+}
+
+/// Item 1065 (his bug: "No host could send one just now"): Apple answers
+/// 403 BadJwtToken to a contact claim on a reserved domain, so the default
+/// must be one it takes, and a refusal must say why.
+#[tokio::test]
+async fn the_default_contact_is_one_apple_takes_and_a_refusal_says_why() {
+    assert!(
+        !refused_contact(DEFAULT_SUBJECT),
+        "Apple refuses {DEFAULT_SUBJECT}"
+    );
+    assert!(refused_contact("mailto:push@nightloom.invalid"));
+    assert!(!refused_contact("mailto:someone@example.org"));
+    let (p, rec, _) = push("refusal-reason");
+    let key = p.public_key().unwrap();
+    p.subscribe(phone(APPLE, &key)).unwrap();
+    rec.answer(APPLE, Ok(403));
+    let sent = p.test().await;
+    assert_eq!(sent.sent, 0);
+    assert_eq!(sent.failed, 1);
+    assert_eq!(
+        sent.reason.as_deref(),
+        Some("the push service refused this host's signature (403)")
+    );
+    let json = serde_json::to_value(&sent).unwrap();
+    assert_eq!(
+        json["reason"],
+        "the push service refused this host's signature (403)"
+    );
 }
 
 /// A local listener for the two review tests below: `GET /api/push` names a

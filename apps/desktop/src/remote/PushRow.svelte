@@ -9,7 +9,7 @@
    * "Waiting for your approval") and nothing of the reply (blocker 2011).
    */
   import { onMount } from "svelte";
-  import { browserEnv, disablePush, enablePush, pushSummary, refreshPush, supportHere, supportWords, type HostPush, type PushEnv, type PushHost, type PushSupport } from "./push";
+  import { browserEnv, disablePush, enablePush, pushSummary, refreshPush, sendTestPush, supportHere, supportWords, type HostPush, type PushEnv, type PushHost, type PushSupport } from "./push";
   import type { HostRole } from "./hosts";
 
   interface Props {
@@ -99,9 +99,8 @@
     busy = true;
     tested = null;
     try {
-      const results = await Promise.all(hosts.filter((h) => standing[h.role] === "on").map((h) => h.test().catch(() => null)));
-      const sent = results.reduce((n, r) => n + (r?.sent ?? 0), 0);
-      tested = sent > 0 ? "Sent — it should arrive in a few seconds." : "No host could send one just now.";
+      // Item 1065: say why when nothing was sent (was "No host could send one just now.").
+      tested = await sendTestPush(hosts, standing);
     } finally {
       busy = false;
     }

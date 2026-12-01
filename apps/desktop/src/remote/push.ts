@@ -111,7 +111,16 @@ export interface PushHost {
   status(): Promise<PushStatus>;
   subscribe(body: { endpoint: string; keys: { p256dh: string; auth: string }; key: string }): Promise<PushStatus>;
   unsubscribe(endpoint: string): Promise<void>;
-  test(): Promise<{ sent: number; dropped: number; failed: number; skipped?: string }>;
+  test(): Promise<TestAnswer>;
+}
+
+/** A host's answer to `POST /api/push/test`; `reason` (item 1065) is why its first send failed. */
+export interface TestAnswer {
+  sent: number;
+  dropped: number;
+  failed: number;
+  skipped?: string;
+  reason?: string;
 }
 
 export class PushRefusal extends Error {
@@ -253,6 +262,41 @@ export function pushSummary(hosts: Partial<Record<HostRole, HostPush>>): string 
     else if (s === "refused") parts.push(`${r === "mac" ? "The Mac" : "Away"} refused the subscription.`);
   }
   return parts.join(" ");
+}
+
+/**
+ * Item 1065 (his bug, 2026-12-01: "it said no host could send one right now"): "Send a test" to every host
+ * that is on, and say what happened — sent, or, per host, why not (no host on, a host that did not answer or
+ * refused, Apple refusing the signature, a subscription Apple says is gone). One short sentence.
+ */
+export async function sendTestPush(hosts: PushHost[], on: Partial<Record<HostRole, HostPush>>): Promise<string> {
+  const name = (r: HostRole) => (r === "mac" ? "the Mac" : "Away");
+  const live = hosts.filter((h) => on[h.role] === "on");
+  if (live.length === 0) return "Nothing was sent — no host holds this phone's subscription. Turn the switch off and on with the Mac or Away reachable.";
+  const results = await Promise.all(
+    live.map(async (h) => {
+      try {
+        return { role: h.role, r: await h.test(), e: null };
+      } catch (e) {
+        return { role: h.role, r: null, e };
+      }
+    }),
+  );
+  if (results.some((x) => (x.r?.sent ?? 0) > 0)) return "Sent — it should arrive in a few seconds.";
+  const why = results.map(({ role, r, e }) => {
+    let w: string;
+    if (!r) {
+      const status = e instanceof PushRefusal ? e.status : -1;
+      const text = e instanceof Error ? e.message.trim().slice(0, 80) : "";
+      w = status === 0 ? "did not answer" : status > 0 ? `refused (${status}${text ? `: ${text}` : ""})` : "did not answer";
+    } else if (r.skipped) w = r.skipped === "no phone is subscribed" ? "has no subscription for this phone — turn the switch off and on" : r.skipped;
+    else if (r.dropped > 0) w = "Apple says this phone's subscription is gone — turn the switch off and on";
+    else if (r.failed > 0) w = r.reason ?? "the push service would not take it";
+    else w = "sent nothing";
+    return `${name(role)}: ${w}`;
+  });
+  const line = why.join("; ");
+  return `Nothing was sent — ${line.charAt(0).toUpperCase()}${line.slice(1)}.`;
 }
 
 /** A tapped notification's chat, as the service worker posts it. */
