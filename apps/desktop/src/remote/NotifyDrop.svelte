@@ -66,7 +66,7 @@
     });
     if (inner) ro.observe(inner);
     if (list) ro.observe(list);
-    setTimeout(() => (dealt = true), still ? 0 : 700);
+    setTimeout(() => (dealt = true), still ? 0 : 500); // 1065e: every row dealt by ~450 ms
     // Another door asked for push: the list opens at its last card.
     if (pushFirst) setTimeout(() => list?.scrollTo({ top: list.scrollHeight, behavior: still ? "auto" : "smooth" }), still ? 0 : 480);
     return () => ro.disconnect();
@@ -76,7 +76,7 @@
   function unroll(_n: Element, { out = false }: { out?: boolean } = {}) {
     const from = pullY;
     return {
-      duration: still ? 0 : out ? 240 : 420,
+      duration: still ? 0 : out ? 180 : 280, // 1065e: was 240 / 420
       easing: out ? (t: number) => t * t : (t: number) => 1 - Math.pow(1 - t, 3) + Math.sin(t * Math.PI) * 0.04,
       css: (t: number) =>
         out
@@ -139,12 +139,12 @@
   async function clear(key: string) {
     leaving = key;
     sx = null;
-    await new Promise((r) => setTimeout(r, still ? 0 : 220));
+    await new Promise((r) => setTimeout(r, still ? 0 : 140)); // 1065e: was 220
     const before = measure(inner ? inner.querySelectorAll("[data-b5-glide]") : []);
     onclear(key);
     leaving = null;
     await tick();
-    glideFrom(before, 360);
+    glideFrom(before, 220);
   }
 
   // ---- pull the grabber up to put it away ----

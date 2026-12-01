@@ -50,10 +50,12 @@
   let card = $state<HTMLElement | null>(null);
   let head = $state<HTMLElement | null>(null);
   let title = $state<HTMLElement | null>(null);
-  let saving = $state(false);
   /** Bumped to replay the lock-on (the brackets fly in, the scan sweeps, the veil lifts). */
   let lockN = $state(0);
   const still = stillNow();
+  /** Item 1065e: the card's motion, short enough that a pick settles in ≤ 250 ms (was 340 / 300). */
+  const GLIDE_MS = 200;
+  const UNCLIP_MS = 170;
 
   onMount(() => {
     if (head) decodeInto(head, "START A CHAT", 3);
@@ -70,7 +72,7 @@
     const before = measure(movers());
     open = k;
     await tick();
-    glideFrom(before);
+    glideFrom(before, GLIDE_MS);
   }
 
   // A chip door (Remote sets `open` from outside): lock the card on again, as the mock does.
@@ -88,33 +90,34 @@
     return mode ?? "Normal";
   }
 
-  async function landed(k: CardRow, word: string) {
-    await tick();
+  // Item 1065e: the row's value is drawn by Svelte (no decode written into it: that left Svelte's text node detached,
+  // so a later change or a refused pick never showed); the pick's motion is the flight into its chip.
+  function landed(k: CardRow, word: string) {
     const v = card?.querySelector<HTMLElement>(`[data-nc-row="${k}"] [data-val]`);
-    if (v) decodeInto(v, word, k.length);
     flyToChip(v ?? null, document.querySelector(`[data-nc-chip="${k}"]`), word);
   }
 
+  /** A pick registers at once (his 2:08 PM "i click home and have to wait for like 2s"): the row closes and the value
+   *  flies in the same frame; the host's answer comes after (Remote's patch takes the pick first, puts it back on a
+   *  refusal). */
   async function pick(k: CardRow, value: string) {
-    if (saving) return;
     if (k === "project") {
       onproject(value);
       await setOpen(null);
-      void landed(k, projects.find((p) => p.id === value)?.name ?? value);
+      landed(k, projects.find((p) => p.id === value)?.name ?? value);
       return;
     }
-    saving = true;
     const patch: RailPatch = k === "model" ? { model: value } : k === "effort" ? { effort: value } : modePatch(value as "Plan" | "Normal", rail);
-    const ok = await onpatch(patch);
-    saving = false;
+    const answer = onpatch(patch);
     await setOpen(null);
-    if (ok) void landed(k, k === "model" ? value || "default" : k === "effort" ? value || "default" : value);
+    landed(k, k === "model" ? value || "default" : k === "effort" ? value || "default" : value);
+    await answer;
   }
 
   /** The options panel opens downward by its clip (transform/opacity/clip-path only). */
   function unclip(_n: Element) {
     return {
-      duration: still ? 0 : 300,
+      duration: still ? 0 : UNCLIP_MS,
       easing: (t: number) => 1 - Math.pow(1 - t, 3),
       css: (t: number) => `clip-path: inset(0 0 ${((1 - t) * 100).toFixed(1)}% 0); opacity: ${Math.min(1, t * 1.8)};`,
     };
@@ -126,7 +129,7 @@
     <div class="nc5-title" bind:this={title}>What are we making?</div>
     <p class="nc5-read"><span class="dot" class:ok={tone === "ok"} class:run={tone === "run"} class:bad={tone === "bad"}></span>{readout}</p>
   </div>
-  <div class="nc5-card p2-g" bind:this={card} data-nc-glide data-nc-card>
+  <div class="nc5-card p2-g" class:relock={lockN > 0} bind:this={card} data-nc-glide data-nc-card>
     {#key lockN}
       <i class="nc5-br tl"></i><i class="nc5-br tr"></i><i class="nc5-br bl"></i><i class="nc5-br br"></i><i class="nc5-scan"></i><i class="nc5-veil"></i>
     {/key}
@@ -153,7 +156,7 @@
             {:else if k === "model"}
               {#each ["", ...models] as m, i (m)}
                 {@const on = (rail?.model ?? "") === m}
-                <button class="nc5-opt" class:cur={on} style:--i={i} disabled={saving} role="radio" aria-checked={on} onclick={() => void pick("model", m)}>
+                <button class="nc5-opt" class:cur={on} style:--i={i} role="radio" aria-checked={on} onclick={() => void pick("model", m)}>
                   <i class="nc5-mk"></i><span>{m || "default"}</span>{#if on}<em>now</em>{/if}
                 </button>
               {/each}
@@ -161,14 +164,14 @@
             {:else if k === "effort"}
               {#each EFFORTS as e, i (e)}
                 {@const on = (rail?.effort ?? "") === e}
-                <button class="nc5-opt" class:cur={on} style:--i={i} disabled={saving} role="radio" aria-checked={on} onclick={() => void pick("effort", e)}>
+                <button class="nc5-opt" class:cur={on} style:--i={i} role="radio" aria-checked={on} onclick={() => void pick("effort", e)}>
                   <i class="nc5-mk"></i><span>{e || "default"}</span>{#if on}<em>now</em>{/if}
                 </button>
               {/each}
             {:else}
               {#each ["Normal", "Plan"] as m, i (m)}
                 {@const on = (mode ?? "Normal") === m}
-                <button class="nc5-opt" class:cur={on} style:--i={i} disabled={saving} role="radio" aria-checked={on} onclick={() => void pick("mode", m)}>
+                <button class="nc5-opt" class:cur={on} style:--i={i} role="radio" aria-checked={on} onclick={() => void pick("mode", m)}>
                   <i class="nc5-mk"></i><span>{m}</span>{#if on}<em>now</em>{/if}
                 </button>
               {/each}

@@ -91,6 +91,11 @@ export function cardRows(rail: Rail | null): CardRow[] {
  * travels on a curve-less ease to the chip's middle and fades as it lands; the chip then swells once. Transform and
  * opacity only; reduced motion skips the flight and the chip just shows the new value.
  */
+/** Item 1065e: the pick's flight and the chip's swell (was 560 ms, then a 380 ms swell after it: ~940 ms a pick). */
+export const FLY_MS = 200;
+export const SWELL_AT = 110;
+export const SWELL_MS = 140;
+
 export function flyToChip(from: Element | null, to: Element | null, text: string): void {
   if (!from || !to || stillNow() || typeof document === "undefined") return;
   const a = from.getBoundingClientRect();
@@ -111,13 +116,12 @@ export function flyToChip(from: Element | null, to: Element | null, text: string
       { transform: `translate(${x1}px, ${y1}px) translate(-50%, -50%) scale(0.85)`, opacity: 1, offset: 0.78 },
       { transform: `translate(${x1}px, ${y1}px) translate(-50%, -50%) scale(0.8)`, opacity: 0 },
     ],
-    { duration: 560, easing: "cubic-bezier(0.5, 0, 0.2, 1)", fill: "forwards" },
+    { duration: FLY_MS, easing: "cubic-bezier(0.4, 0, 0.2, 1)", fill: "forwards" },
   );
-  const land = () => {
-    pill.remove();
-    if (to instanceof HTMLElement && typeof to.animate === "function")
-      to.animate([{ transform: "scale(1)" }, { transform: "scale(1.14)" }, { transform: "scale(1)" }], { duration: 380, easing: "cubic-bezier(0.2, 0.9, 0.25, 1.3)" });
-  };
+  // Item 1065e: the chip swells as the pill reaches it (not after it fades), so the whole pick ends at SWELL_AT + SWELL_MS.
+  if (to instanceof HTMLElement && typeof to.animate === "function")
+    to.animate([{ transform: "scale(1)" }, { transform: "scale(1.12)" }, { transform: "scale(1)" }], { duration: SWELL_MS, delay: SWELL_AT, easing: "cubic-bezier(0.2, 0.9, 0.25, 1.3)" });
+  const land = () => pill.remove();
   fly.onfinish = land;
   fly.oncancel = land;
 }
@@ -215,7 +219,8 @@ export function dropFrom(tile: Element | null, rows: Iterable<Element>): void {
         { opacity: 1, offset: 0.3 },
         { transform: "none", opacity: 1 },
       ],
-      { duration: 620, delay: i * 110, easing: "cubic-bezier(0.2, 0.9, 0.25, 1.12)", fill: "backwards" },
+      // 1065e: 300 ms, at most 150 ms of stagger (was 620 ms + 110 ms a row: ten hits took 1.6 s to land).
+      { duration: 300, delay: Math.min(i, 5) * 30, easing: "cubic-bezier(0.2, 0.9, 0.25, 1.12)", fill: "backwards" },
     );
     i++;
   }

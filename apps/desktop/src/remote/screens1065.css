@@ -6,7 +6,7 @@
 /* ---------------------------------------------------------------- New chat 1 ---------------------------------------------------------------- */
 .nc5-page { padding: 4px 2px 12px; }
 .nc5 { display: flex; flex-direction: column; }
-.nc5-hello { margin: 6px 6px 0; transition: opacity 240ms, transform 360ms var(--p2-ease, ease); transform-origin: 50% 0; }
+.nc5-hello { margin: 6px 6px 0; transition: opacity 160ms, transform 200ms var(--p2-ease, ease); transform-origin: 50% 0; }
 /* A row opens: the headline folds away for the card's room (out of the flow at once; the card glides up by FLIP). */
 .nc5-hello.folded { position: absolute; left: 0; right: 0; opacity: 0; transform: translateY(-14px) scale(0.96); pointer-events: none; }
 .nc5-title { font-size: 25px; font-weight: 600; letter-spacing: -0.02em; color: var(--ink); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
@@ -25,7 +25,7 @@
 .nc5-l { width: 74px; flex: none; font: 500 10.5px var(--mono); letter-spacing: 0.15em; text-transform: uppercase; color: var(--dim); }
 .nc5-v { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 15.5px; color: var(--ink); }
 .nc5-v b { font-weight: 500; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
-.nc5-c { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--dim); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 260ms var(--spring); }
+.nc5-c { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--dim); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 200ms var(--spring); }
 .nc5-row.open .nc5-c { transform: rotate(180deg); stroke: var(--accent); }
 .nc5-row.open .nc5-l { color: var(--accent-ink); }
 .nc5-opts { padding: 0 10px 6px; }
@@ -72,10 +72,18 @@
   .nc5-scan { display: block; position: absolute; left: 0; right: 0; top: 0; bottom: 0; z-index: 6; pointer-events: none;
     background: linear-gradient(90deg, transparent, var(--accent-ink) 20%, var(--accent-ink) 80%, transparent) 0 0 / 100% 2px no-repeat,
       linear-gradient(to bottom, color-mix(in srgb, var(--accent) 35%, transparent), transparent) 0 2px / 100% 8px no-repeat;
-    opacity: 0; animation: nc5-scan 720ms 180ms cubic-bezier(0.3, 0.6, 0.3, 1) backwards; }
+    opacity: 0; animation: nc5-scan 480ms 60ms cubic-bezier(0.3, 0.6, 0.3, 1) backwards; }
   .nc5-veil { display: block; position: absolute; inset: 0; z-index: 4; pointer-events: none; border-radius: inherit; background: var(--sheet);
-    clip-path: inset(100% 0 0 0); animation: nc5-veil 720ms 180ms cubic-bezier(0.3, 0.6, 0.3, 1) backwards; }
-  .nc5-opts > .nc5-opt { animation: nc5-optin 320ms var(--spring) both; animation-delay: calc(var(--i, 0) * 35ms); }
+    clip-path: inset(100% 0 0 0); animation: nc5-veil 480ms 60ms cubic-bezier(0.3, 0.6, 0.3, 1) backwards; }
+  .nc5-opts > .nc5-opt { animation: nc5-optin 170ms var(--spring) both; animation-delay: calc(var(--i, 0) * 12ms); }
+  /* Item 1065e: a row opened (or a chip door) re-locks in 200 ms — brackets and scan only, no veil over the options
+     (the veil held them hidden for 900 ms, his "have to wait"). The page's first lock-on keeps its sweep, shortened. */
+  .nc5-card.relock .nc5-br.tl { animation: nc5-tl 200ms cubic-bezier(0.2, 0.9, 0.25, 1.25) both, nc5-breathe 2.4s ease-in-out 600ms infinite; }
+  .nc5-card.relock .nc5-br.tr { animation: nc5-tr 200ms cubic-bezier(0.2, 0.9, 0.25, 1.25) both, nc5-breathe 2.4s ease-in-out 600ms infinite; }
+  .nc5-card.relock .nc5-br.bl { animation: nc5-bl 200ms cubic-bezier(0.2, 0.9, 0.25, 1.25) both, nc5-breathe 2.4s ease-in-out 600ms infinite; }
+  .nc5-card.relock .nc5-br.br { animation: nc5-brr 200ms cubic-bezier(0.2, 0.9, 0.25, 1.25) both, nc5-breathe 2.4s ease-in-out 600ms infinite; }
+  .nc5-card.relock .nc5-scan { animation: nc5-scan 220ms cubic-bezier(0.3, 0.6, 0.3, 1) backwards; }
+  .nc5-card.relock .nc5-veil { display: none; }
 }
 @keyframes nc5-tl { from { transform: translate(-18px, -18px); opacity: 0; } }
 @keyframes nc5-tr { from { transform: translate(18px, -18px); opacity: 0; } }
@@ -148,7 +156,7 @@
 .b5-hrow { position: relative; display: flex; align-items: center; background: var(--raised); transform: translateX(var(--sx, 0px)); transition: transform 260ms var(--p2-ease); touch-action: pan-y; }
 .b5-hrow.held { transition: none; }
 .b5-row.gone .b5-hrow { transform: translateX(-105%); }
-.b5-row.gone { opacity: 0; transition: opacity 200ms 120ms; }
+.b5-row.gone { opacity: 0; transition: opacity 120ms 40ms; }
 .b5-hrow .p2-r { flex: 1; min-width: 0; }
 .b5-hrow .p2-r::before { content: ""; position: absolute; left: 20.25px; top: 0; bottom: 0; width: 1.5px; background: color-mix(in srgb, var(--home) 30%, var(--line2)); }
 .b5-row:first-child .p2-r::before { top: 50%; } .b5-row:last-child .p2-r::before { bottom: 50%; } .b5-row:only-child .p2-r::before { display: none; }
@@ -187,7 +195,7 @@
 .b5-test { height: 34px; padding: 0 14px; border-radius: 17px; font-size: 13.5px; }
 .b5-push-s { font-size: 12px; color: var(--dim); line-height: 1.4; }
 @media (prefers-reduced-motion: no-preference) {
-  .b5-row.dealt .b5-hrow { animation: b5-deal 420ms var(--spring) backwards; animation-delay: calc(80ms + var(--i, 0) * 75ms); transform-origin: 50% 0; }
+  .b5-row.dealt .b5-hrow { animation: b5-deal 260ms var(--spring) backwards; animation-delay: calc(40ms + min(var(--i, 0), 6) * 25ms); transform-origin: 50% 0; }
   .b5-scrim { animation: b5-fade 220ms both; }
 }
 @keyframes b5-deal { 0% { transform: perspective(500px) rotateX(-70deg) translateY(-10px); opacity: 0; } 60% { opacity: 1; } 100% { transform: none; } }

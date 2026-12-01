@@ -2953,6 +2953,17 @@
     }
   }
 
+  /** Item 1065e: a New chat pick shows at once (his "i click home and have to wait for like 2s") — the rail takes the
+   *  pick before the host answers, and a refusal puts it back (the error says why, as for the sheet). */
+  async function patchRailNow(patch: RailPatch): Promise<boolean> {
+    const was = rail;
+    const { limits: _limits, ...flat } = patch;
+    rail = { ...(rail ?? {}), ...flat } as Rail;
+    const ok = await patchRail(patch);
+    if (!ok) rail = was;
+    return ok;
+  }
+
   async function openRunning() {
     drawer = false;
     sheet = "running";
@@ -4199,7 +4210,7 @@
             bind:open={ncOpen}
             onproject={chooseProject}
             onprojectsheet={() => (sheet = "project")}
-            onpatch={patchRail}
+            onpatch={patchRailNow}
           />
         </div>
         {/key}
@@ -4671,6 +4682,7 @@
       class:still
       style:opacity={drawerOpenness}
       onclick={() => (drawer = false)}
+      use:drag={drawerDrag}
       role="presentation"
     ></div>
     <nav
@@ -6402,6 +6414,8 @@
   /* Hidden (not only transparent) once faded: Safari tints its status bar
      from fixed layers at the top, an invisible scrim included (A38's band). */
   .drawer-scrim {
+    /* Item 1065e: a swipe left on the dimmed page beside the drawer closes it too (drawerDrag), so the page keeps it. */
+    touch-action: none;
     pointer-events: none;
     visibility: hidden;
     transition:
