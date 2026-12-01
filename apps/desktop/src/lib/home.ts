@@ -39,7 +39,9 @@ export type FeedKind =
   | "route_waiting"
   | "route_started"
   | "route_done"
-  | "route_failed";
+  | "route_failed"
+  /** Item 1050: the morning scan missed its time ("Home went quiet"). */
+  | "quiet";
 
 export interface FeedRow {
   /** RFC 3339. */
@@ -411,6 +413,7 @@ export const FEED_TAG: Record<FeedKind, string> = {
   job_done: "job ran",
   job_failed: "job failed",
   scan: "morning scan",
+  quiet: "went quiet",
   hand_off: "handed off",
   route_waiting: "start card",
   route_started: "Home started",

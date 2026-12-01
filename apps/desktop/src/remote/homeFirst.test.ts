@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   asOfWords,
+  doneMark,
   doneRows,
   emptyHomeKept,
   headerWords,
@@ -117,6 +118,11 @@ describe("Done since you looked", () => {
   it("keeps news newer than his last look, newest first", () => {
     expect(doneRows(rows, "2026-11-17T00:00:00Z").map((r) => r.kind)).toEqual(["done", "scan"]);
     expect(doneRows(rows, null).map((r) => r.kind)).toEqual(["done", "scan", "failed"]);
+  });
+  it("shows Home went quiet as news, marked bad (item 1050)", () => {
+    const quiet = { at: "2026-11-17T16:46:00Z", kind: "quiet", line: "Home went quiet — its 8:00 AM scan has not started" };
+    expect(doneRows([quiet], null)).toEqual([quiet]);
+    expect(doneMark("quiet")).toEqual({ mark: "Went quiet", tone: "bad" });
   });
 });
 

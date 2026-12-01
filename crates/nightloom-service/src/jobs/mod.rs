@@ -162,7 +162,7 @@ fn parse_time(s: &str) -> Option<u32> {
 }
 
 /// "8:00 AM" — 12-hour, as he reads times.
-fn clock_words(at_min: u32) -> String {
+pub(crate) fn clock_words(at_min: u32) -> String {
     let (h, m) = (at_min / 60 % 24, at_min % 60);
     let half = if h < 12 { "AM" } else { "PM" };
     let h12 = match h % 12 {
@@ -1148,7 +1148,7 @@ impl Jobs {
     }
 
     /// The Nightloom home this store lives under (`<home>/remote/jobs`).
-    fn config_dir(&self) -> Option<PathBuf> {
+    pub(crate) fn config_dir(&self) -> Option<PathBuf> {
         self.dir.parent()?.parent().map(Path::to_path_buf)
     }
 
@@ -1576,6 +1576,10 @@ impl Jobs {
                     }
                 }
             }
+        }
+        // Item 1050: a scan past its time with no page says so, once.
+        if start {
+            crate::home::quiet::look(self, host, now).await;
         }
     }
 

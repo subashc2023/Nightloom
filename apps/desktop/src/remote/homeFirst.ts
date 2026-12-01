@@ -137,7 +137,7 @@ export function needRows(
 // ---- Done since you looked ------------------------------------------------------
 
 /** Feed kinds that are "done" news, not something waiting. */
-const DONE_KINDS = new Set(["done", "failed", "limit", "job_done", "job_failed", "scan", "hand_off", "changes"]);
+const DONE_KINDS = new Set(["done", "failed", "limit", "job_done", "job_failed", "scan", "hand_off", "changes", "quiet"]);
 
 /** The feed rows newer than his last look that are news, newest first. */
 export function doneRows(rows: HomeFeedRowWire[], seenAt: string | null): HomeFeedRowWire[] {
@@ -157,6 +157,7 @@ export function newsRows(rows: HomeFeedRowWire[]): HomeFeedRowWire[] {
 export function doneMark(kind: string): { mark: string; tone: "ok" | "bad" | "plain" } {
   if (kind === "failed" || kind === "job_failed") return { mark: "Failed", tone: "bad" };
   if (kind === "limit") return { mark: "Paused", tone: "bad" };
+  if (kind === "quiet") return { mark: "Went quiet", tone: "bad" };
   if (kind === "scan") return { mark: "Scan", tone: "plain" };
   if (kind === "hand_off") return { mark: "Handed off", tone: "plain" };
   if (kind === "changes") return { mark: "Wants changes", tone: "plain" };
