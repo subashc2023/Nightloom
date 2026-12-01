@@ -313,19 +313,19 @@ pub fn today(
 ) -> Today {
     let s = spent(config, date);
     let cap = cap(config);
+    let (now, tz) = (Utc::now(), jiff::tz::TimeZone::system());
+    // Item 1050: the pace forecast no longer skips the morning scan, so a
+    // stop that is the forecast's alone says the scan still runs.
+    let stop = stop_reason(plan, None, s.points, cap, now, &tz).or_else(|| {
+        stop_reason(plan, pace, s.points, cap, now, &tz)
+            .map(|why| format!("{why} (the morning scan still runs)"))
+    });
     Today {
         points: s.points,
         cap,
         week: plan.and_then(|p| p.seven_day),
         five_hour: plan.and_then(|p| p.five_hour),
-        stop: stop_reason(
-            plan,
-            pace,
-            s.points,
-            cap,
-            Utc::now(),
-            &jiff::tz::TimeZone::system(),
-        ),
+        stop,
     }
 }
 

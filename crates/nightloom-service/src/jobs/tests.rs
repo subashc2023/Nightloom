@@ -1900,3 +1900,12 @@ async fn homes_scan_is_stopped_at_its_limit_and_other_jobs_are_not() {
     assert!(home_row(&h, &other).running.is_some());
     assert_eq!(h.cancels.lock().unwrap().len(), 1);
 }
+
+/// Item 1050 (blocker 2399's default): the pace forecast never skips the
+/// morning scan; Home's other jobs keep it. What still stops the scan —
+/// a window at 80%, the daily cap — is `homes_scan_stops_at_80_percent_or_the_daily_cap_and_says_why`.
+#[test]
+fn the_pace_never_skips_the_morning_scan_but_still_guards_homes_other_jobs() {
+    assert!(!super::pace_guards(crate::home::SCAN_JOB_ID));
+    assert!(super::pace_guards("a-job-in-home"));
+}

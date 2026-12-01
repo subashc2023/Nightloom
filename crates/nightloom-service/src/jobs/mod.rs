@@ -69,6 +69,13 @@ const RUN_MAX_SECS: i64 = 6 * 3600;
 /// unanswered cards and a sleeping Mac, which only kept today's page away.
 pub const HOME_SCAN_MAX_SECS: i64 = 30 * 60;
 
+/// Item 1050 (blocker 2399's default): whether the spend guard's pace
+/// forecast may skip a run of the Home job `id` — every one but the
+/// morning scan, which only the windows' 80% stop and the daily cap hold.
+pub(crate) fn pace_guards(id: &str) -> bool {
+    id != crate::home::SCAN_JOB_ID
+}
+
 /// How long a run of `job` may stay listed before it is ended.
 fn run_cap_secs(job: &Job) -> i64 {
     if job.id == crate::home::SCAN_JOB_ID {
@@ -1805,10 +1812,14 @@ impl Jobs {
         let date = local_date(now, &job.zone()).unwrap_or_else(|| now.date_naive());
         let spent = crate::home::guard::spent(&config, date).points;
         // The pace from this home's own usage log (not the process's).
-        let pace = crate::home::guard::pace_in(&config, now);
+        // Item 1050 (blocker 2399's default): never for the morning scan —
+        // the forecast skipped it six mornings running (Nov 19–25) for runs
+        // that moved the week by 0 points; the windows' 80% stop and the
+        // daily cap still hold it.
+        let pace = pace_guards(&job.id).then(|| crate::home::guard::pace_in(&config, now));
         crate::home::guard::stop_reason(
             plan,
-            Some(&pace),
+            pace.as_ref(),
             spent,
             crate::home::guard::cap(&config),
             now,
