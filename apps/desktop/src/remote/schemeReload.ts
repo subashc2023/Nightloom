@@ -99,6 +99,8 @@ export const RESUMABLE_SHEETS = [
   "jobs",
   // Item 805: the feedback sheet (its words are kept apart, `feedbackDraft.ts`).
   "feedback",
+  // Item 1050: the notifications sheet the drawer opens.
+  "push",
 ] as const;
 export type ResumableSheet = (typeof RESUMABLE_SHEETS)[number];
 

@@ -49,7 +49,7 @@ export function supportWords(s: PushSupport): string | null {
     case "ok":
       return null;
     case "needs-home-screen":
-      return "Notifications work from the Home Screen app: Share → Add to Home Screen, then open Nightloom from its icon.";
+      return "Add to Home Screen first: Share → Add to Home Screen, then open Nightloom from its icon. Notifications work only from there.";
     case "insecure":
       return "Notifications need the https:// link (Settings → Phone on the Mac shows it).";
     case "unsupported":
