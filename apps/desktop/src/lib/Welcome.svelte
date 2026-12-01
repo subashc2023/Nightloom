@@ -779,18 +779,24 @@
     position: relative;
     flex: 1;
     min-height: 0;
-    /* Item 1046: `scroll`, not `auto` — the bar's 10 px (app.css's
-       ::-webkit-scrollbar) are kept whether or not the page scrolls, and
-       its track is clear, so nothing shows until there is something to
-       scroll. With `auto` a long draft that made the page scroll took the
-       10 px off the column, a kind's line wrapped, and the dial lost 17 px
-       at 1000 × 748. (`scrollbar-gutter: stable` was not kept by WebKit
-       with the custom bar: measured 692 px wide unscrolled, 682 scrolled.) */
-    overflow-y: scroll;
+    overflow-y: auto;
     overflow-x: hidden;
+    /* Item 1046 (his pick, 2026-11-30): the page's own bar is hidden; the
+       trackpad and wheel still scroll it. A shown bar (app.css's 10 px
+       ::-webkit-scrollbar) took 10 px off the column when a long draft
+       made the page scroll, a kind's line wrapped, and the dial lost 17 px
+       at 1000 × 748; reserving the room always cost the empty page the
+       same 16 px. (`scrollbar-gutter: stable` was not kept by WebKit with
+       the custom bar: 692 px wide unscrolled, 682 scrolled.) */
+    scrollbar-width: none;
     display: flex;
     flex-direction: column;
     align-items: center;
+  }
+  .page::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
   }
   /* The page scrolls rather than squeezing what is in it. */
   .page > * {
