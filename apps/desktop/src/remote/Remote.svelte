@@ -6165,12 +6165,6 @@
     font-weight: 600;
     color: var(--dim);
   }
-  .chat-meta .tag {
-    max-width: 55%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .drawer-head {
     display: flex;
     align-items: center;
@@ -6191,15 +6185,6 @@
     border-radius: 12px;
     background: var(--well);
     color: var(--dim);
-  }
-  .search .ico {
-    width: 18px;
-    height: 18px;
-  }
-  .search input {
-    border: none;
-    background: transparent;
-    padding: 10px 0;
   }
   .new-row {
     all: unset;
@@ -6228,22 +6213,6 @@
     grid-template-columns: 1fr 1fr;
     gap: 2px 0;
     padding-bottom: 6px;
-  }
-  .drawer-menu .new-row {
-    min-height: 44px;
-    margin: 0 4px 0 8px;
-    padding: 0 8px;
-    gap: 10px;
-    font-size: 15px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .drawer-menu .new-row:nth-child(even) {
-    margin: 0 8px 0 4px;
-  }
-  .drawer-menu .new-row :global(.ico) {
-    flex: none;
   }
   .drawer-list {
     flex: 1;
@@ -6286,9 +6255,6 @@
   .chat-row.here {
     background: var(--sheet);
     box-shadow: inset 0 0 0 1px var(--line);
-  }
-  .chat-label .by-home {
-    color: var(--accent-ink);
   }
   .chat-label {
     overflow: hidden;
@@ -6739,20 +6705,6 @@
     gap: 6px;
     margin: 0 14px 6px;
   }
-  .scopes button {
-    all: unset;
-    cursor: pointer;
-    padding: 6px 12px;
-    border-radius: 999px;
-    border: 1px solid var(--line2);
-    font-size: 13px;
-    color: var(--ink2);
-  }
-  .scopes button.on {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-  }
   .found-sum {
     font-size: 12px;
     color: var(--dim);
@@ -6778,15 +6730,6 @@
     gap: 8px;
     min-width: 0;
   }
-  .hit-head .chat-label {
-    flex: 1;
-    min-width: 0;
-  }
-  .hit-head .ico {
-    width: 16px;
-    height: 16px;
-    flex: none;
-  }
   .hit-row {
     font-size: 13px;
     color: var(--dim);
@@ -6794,23 +6737,12 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .hit-row mark {
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-    border-radius: 3px;
-    padding: 0 1px;
-  }
   .hit-more {
     font-size: 11px;
     color: var(--dim);
   }
   .proj-inst {
     resize: none;
-  }
-  /* The field's own clear button would sit beside the page's. */
-  .search input::-webkit-search-cancel-button {
-    -webkit-appearance: none;
-    appearance: none;
   }
 
   .picker {

@@ -121,8 +121,7 @@
     /** The avatar's letters. */
     initials?: string;
   }
-  let { client, active, macPaired, remote, openLabel, fil, resume, tick: bump = 0, onopen, onjobs, ondrawer, onnew, onhold, queued = 0, recent = [], onchats, onsettings, onpush, ondock = false, initials = "" }: Props = $props();
-  void onnew;
+  let { client, active, macPaired, remote, openLabel, fil, resume, tick: bump = 0, onopen, onjobs, ondrawer, onhold, queued = 0, recent = [], onchats, onsettings, onpush, ondock = false, initials = "" }: Props = $props();
 
 
   // Home covers the page's dock, so its notes show here.
@@ -1426,30 +1425,10 @@
     gap: 8px;
     padding: 4px 2px 6px;
   }
-  .h-hhead .h-extra {
-    flex: 1;
-  }
   .h-hrow {
     display: flex;
     align-items: center;
     gap: 6px;
-  }
-  .h-handled.fil .h-hrow {
-    animation: h-hrow-in 240ms ease-out backwards;
-    animation-delay: calc(var(--i, 0) * 28ms + 80ms);
-  }
-  @keyframes h-hrow-in {
-    from {
-      opacity: 0;
-      transform: translateY(-6px);
-    }
-  }
-  .h-hrow > .h-row {
-    flex: 1;
-    min-width: 0;
-  }
-  .h-hrow.seen > .h-row {
-    opacity: 0.6;
   }
   .h-hseen {
     flex: none;
@@ -1462,8 +1441,7 @@
     font-size: 15px;
   }
   @media (prefers-reduced-motion: reduce) {
-    .h-handled,
-    .h-handled.fil .h-hrow {
+    .h-handled {
       animation: none;
     }
   }
