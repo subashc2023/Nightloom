@@ -3886,6 +3886,9 @@
   const face = $derived(chipFace(cache, cacheUnsure));
   /** Item 786: the share an aside's newest answer read, for its chip. */
   const asideHit = $derived(aside ? asideFigures(aside, now).cacheHit : null);
+  /** Item 1057: the aside's newest answer found the chat's cache cold and rebuilt it — the chip says so instead of
+   *  a low "N% cached" that reads like a failure (1052's audit, chat 2d3881f4). */
+  const asideRebuilt = $derived(aside ? asideFigures(aside, now).rebuilt : false);
   /**
    * Item 699: what the next send costs at API prices — the history read
    * back while warm, all of it written once cold — at the newest reply's
@@ -4104,7 +4107,8 @@
    */
   const cacheTitle = $derived.by(() => {
     const hit = aside ? asideHit : cached;
-    const share = hit != null ? `${Math.round(hit * 100)}% from cache` : null;
+    // Item 1057: a cold chat's aside rebuilt the cache; its low share is not a miss to worry about.
+    const share = aside && asideRebuilt ? "Cache was cold · this aside rebuilt it" : hit != null ? `${Math.round(hit * 100)}% from cache` : null;
     if (!cache) return `${share ?? "Cache"} · no timer: this chat's last turn predates cache timing`;
     // Item 786: what a stop or an aside left, in the chip's two lines.
     if (face === "unknown") return `Unknown until the next send (a stopped turn)\n${nextEst?.title ?? "Cold, the next send writes it again"}`;
@@ -5208,7 +5212,7 @@
         <!-- Item 786: `unknown` after a stop that logged no reply; an aside on its own model says so. -->
         <!-- Item 833 (merge round W): every part carries its separator in front (`.cache-sep`); a wrapped line's "·" is clipped (CSS below). -->
         <span class="cache-flow"><span class="cache-lines"
-            >{#if face === "unknown"}<span class="cache-part"><span class="cache-sep" aria-hidden="true"></span>cache <span class="bottom-cache-when" aria-label="cache unknown until the next send">unknown</span></span>{:else if cache && !cache.warm}<span class="cache-part"><span class="cache-sep" aria-hidden="true"></span>{#if aside && asideOwnModel}own model{:else}cache{/if} <span class="bottom-cache-when" aria-label={cacheLine(cache)}>cold</span></span>{:else}{@const hit = aside ? asideHit : cached}<span class="cache-part"><span class="cache-sep" aria-hidden="true"></span>{#if hit != null}{Math.round(hit * 100)}%<span class="bottom-cache-word">{" cached"}</span>{:else}cache{/if}</span>{#if cache}<span class="cache-part bottom-cache-when" aria-label={cacheLine(cache)}><span class="cache-sep">·</span>{remainingText(cache.remainingMs)}</span>{/if}{/if}{#if cache && nextEst}<span class="bottom-cache-next"
+            >{#if face === "unknown"}<span class="cache-part"><span class="cache-sep" aria-hidden="true"></span>cache <span class="bottom-cache-when" aria-label="cache unknown until the next send">unknown</span></span>{:else if cache && !cache.warm}<span class="cache-part"><span class="cache-sep" aria-hidden="true"></span>{#if aside && asideOwnModel}own model{:else}cache{/if} <span class="bottom-cache-when" aria-label={cacheLine(cache)}>cold</span></span>{:else}{@const hit = aside ? asideHit : cached}<span class="cache-part"><span class="cache-sep" aria-hidden="true"></span>{#if aside && asideRebuilt}cache was cold<span class="bottom-cache-word">{" · rebuilt"}</span>{:else if hit != null}{Math.round(hit * 100)}%<span class="bottom-cache-word">{" cached"}</span>{:else}cache{/if}</span>{#if cache}<span class="cache-part bottom-cache-when" aria-label={cacheLine(cache)}><span class="cache-sep">·</span>{remainingText(cache.remainingMs)}</span>{/if}{/if}{#if cache && nextEst}<span class="bottom-cache-next"
                 >{#each nextEst.line.split(" · ") as part}<span class="cache-part next-part"><span class="cache-sep">·</span>{part}</span>{/each}</span
               >{/if}</span
           ></span>

@@ -294,8 +294,9 @@
             <span>Exchanges</span><b>{T.af.exchanges}</b>
           </div>
           {#if T.af.cacheHit != null}
-            <div class="tile" use:tip={"The newest answer's input read back from the chat's prompt cache, of all its input"}>
-              <span>Cache hit</span><b>{Math.round(T.af.cacheHit * 100)}%</b>
+            <!-- Item 1057: a cold chat's aside rebuilt the cache; its low share is said as that, not as a miss. -->
+            <div class="tile" use:tip={T.af.rebuilt ? `Cache was cold · this aside rebuilt it (${Math.round(T.af.cacheHit * 100)}% read)` : "The newest answer's input read back from the chat's prompt cache, of all its input"}>
+              <span>Cache hit</span><b>{T.af.rebuilt ? "cold · rebuilt" : `${Math.round(T.af.cacheHit * 100)}%`}</b>
             </div>
           {/if}
         </div>
