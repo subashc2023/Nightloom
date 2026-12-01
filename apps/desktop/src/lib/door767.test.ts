@@ -24,7 +24,7 @@ describe("the door (item 767)", () => {
 
   it("has its pane under Remote and its mark in both sidebars", () => {
     const groups = settingsGroups([], []);
-    expect(groups.find((g) => g.title === "Remote")?.panes).toEqual(["remote", "away", "outside"]);
+    expect(groups.find((g) => g.title === "Remote")?.panes).toEqual(["remote", "outside"]);
     for (const src of [sidebar, sidebarClassic]) expect(src).toContain("data-by-door");
   });
 });

@@ -156,7 +156,16 @@
     type AwayStatus,
     type SelfTest,
   } from "./awaySettings";
-  import { maskedLink, phoneLine, phoneWanted } from "./phoneSettings";
+  import {
+    addPhoneLine,
+    awayPathLine,
+    awayPathOk,
+    macPathLine,
+    macPathOk,
+    maskedLink,
+    phoneWanted,
+    remoteNavLine,
+  } from "./phoneSettings";
   import PhoneKeys from "./PhoneKeys.svelte";
   import {
     MAX_SEATS as COUNCIL_MAX_SEATS,
@@ -1135,7 +1144,8 @@
   }
   onMount(loadRemoteOnOpen);
   $effect(() => {
-    if (selected !== "away") return;
+    // Item 1060: the away server's card is on the Phone page now.
+    if (selected !== "remote") return;
     untrack(awayRefresh);
     const timer = setInterval(() => {
       if (!awayBusy) void awayStatus().then((s) => (away = s)).catch(() => {});
@@ -1584,6 +1594,8 @@
       setPaneFilter("subscription", "");
       setOpen(e.fold.group, true);
     }
+    // Item 1060: a card under Phone's Advanced opens the fold (and it stays open, as his fold).
+    if (e.openFold) setOpen(e.openFold, true);
     if (selected !== e.pane) select(e.pane);
     await tick();
     // The pane may still be laying out what it shows: one frame more (or
@@ -1951,20 +1963,10 @@
       onclick={() => select("remote")}
     >
       <span class="nav-label">Phone</span>
+      <!-- Item 1060: one row for both paths (the Away server folded into this page). -->
       <span class="st">
-        <span class="dot" class:ok={!!remote?.on}></span>
-        {remote?.on ? "on" : phoneWanted(remote) ? "waiting" : "off"}
-      </span>
-    </button>
-    <button
-      class="nav-item"
-      class:active={selected === "away"}
-      onclick={() => select("away")}
-    >
-      <span class="nav-label">Away server</span>
-      <span class="st">
-        <span class="dot" class:ok={!!away?.url && !away?.last_error && !!away?.last_push}></span>
-        {away?.url ? "on" : "off"}
+        <span class="dot" class:ok={macPathOk(remote) || awayPathOk(away)}></span>
+        {remoteNavLine(remote, away)}
       </span>
     </button>
     <!-- Item 767: what a script or another agent on this Mac may do. -->
@@ -2757,23 +2759,27 @@
       <!-- End item 632. -->
     </div>
   {:else if selected === "remote"}
-    <!-- The phone page over the tailnet (nightshift backlog 091, Shape B):
-         a listener in this process, bound to the Mac's Tailscale address
-         and nothing else (blocker 105's default — no LAN, no 0.0.0.0, no
-         option), off by default. The token is the phone's key: shown as a
-         QR the camera opens and as text for a paste. -->
+    <!-- Item 1060 (his words, 2026-11-30: "the entire remote section of the
+         settings … is kind of confusing"): one page for how the phone
+         reaches Nightloom. On top, one sentence per path — this Mac (over
+         Tailscale, nightshift backlog 091: a listener bound to the Mac's
+         Tailscale address and nothing else, off by default) and the away
+         server (item 268) — then the one code that adds a phone (item 588:
+         it pairs both hosts when the away server is set), the phones
+         allowed to send, and the projects that go along. Tokens, addresses,
+         the Mac's self-test and the port sit under Advanced, which keeps
+         its fold. Every control of the old Phone and Away server pages is
+         here; none was removed. -->
     <div class="pane" use:tabPlace={"settings:" + selected}>
       <div class="pane-head">
         <h2 class="pane-title">Phone</h2>
-        <span class="slug">{remote?.on ? `on · ${remote.address}:${remote.port}` : phoneWanted(remote) ? "on · waiting for Tailscale" : "off"}</span>
+        <span class="slug">{remoteNavLine(remote, away)}</span>
         <span class="spacer"></span>
         <button class="close" use:tip={"Close"} aria-label="Close settings" onclick={close}><Icon name="x" size={14} /><span class="done4" aria-hidden="true">Done<kbd>esc</kbd></span></button>
       </div>
-      <!-- Item 588: one switch, one sentence, one code. The code opens the
-           away server's page with both hosts paired, so the phone uses
-           this Mac while it answers and the away server with the lid
-           closed; the switch stays on across relaunches. -->
+
       <section class="card">
+        <div class="ch"><span class="t">How your phone reaches Nightloom</span></div>
         <label class="dream-auto phone-switch">
           <input
             type="checkbox"
@@ -2781,22 +2787,30 @@
             disabled={remoteBusy}
             onchange={(e) => remoteToggle(e.currentTarget.checked)}
           />
-          <span>Phone Nightloom</span>
+          <span>Phone can reach Nightloom</span>
         </label>
-        <p class="note small">{phoneLine(remote)}</p>
+        <p class="path-line"><span class="dot" class:ok={macPathOk(remote)}></span><span>{macPathLine(remote)}</span></p>
+        <p class="path-line"><span class="dot" class:ok={awayPathOk(away)}></span><span>{awayPathLine(away)}</span></p>
         {#if remoteError}<p class="error">{remoteError}</p>{/if}
-        {#if phoneWanted(remote) && remote?.phone_qr_svg}
-          <div class="remote-qr">{@html remote.phone_qr_svg}</div>
-          <p class="note small remote-mono">{maskedLink(remote.phone_url)}</p>
+        {#if away?.last_error}<p class="error">{away.last_error}</p>{/if}
+        {#if awayError}<p class="error">{awayError}</p>{/if}
+        {#if away?.url}
+          <div class="remote-actions">
+            <button class="ns-btn" disabled={awayBusy || !away?.url} onclick={() => void awayRun(awaySyncNow)}>
+              {awayBusy || away?.running ? "Syncing…" : "Sync now"}
+            </button>
+            <span class="note small">Last sent up: {clock12(away?.last_push ?? null)} · Last brought down: {clock12(away?.last_pull ?? null)}</span>
+          </div>
         {/if}
       </section>
 
-      <p class="note">
-        Nightloom on your phone, over Tailscale: the open project's chats, a
-        chat's transcript as it streams, Send, Stop, and the approval cards.
-        Reachable only from devices on your tailnet — the listener binds the
-        Mac's Tailscale address and nothing else. The turn still runs here.
-      </p>
+      <section class="card">
+        <div class="ch"><span class="t">Add a phone</span></div>
+        <p class="note small">{addPhoneLine(remote)}</p>
+        {#if phoneWanted(remote) && remote?.phone_qr_svg}
+          <div class="remote-qr">{@html remote.phone_qr_svg}</div>
+        {/if}
+      </section>
 
       <!-- Item 993g: the phones allowed to send from a card; a phone's ask waits here for his Allow. -->
       <section class="card">
@@ -2804,125 +2818,7 @@
         <PhoneKeys />
       </section>
 
-      <section class="card">
-        <div class="ch"><span class="t">This Mac's listener</span></div>
-        <label class="handoff-row">
-          <span>Port</span>
-          <input
-            type="number"
-            min="1"
-            max="65535"
-            step="1"
-            bind:value={remotePort}
-            disabled={remoteBusy || !!remote?.on}
-            aria-label="The listener's port"
-          />
-          <span class="remote-mono">{remote?.address ? `bound to ${remote.address}` : "Tailscale is not up on this Mac"}</span>
-        </label>
-        <label class="dream-auto">
-          <input
-            type="checkbox"
-            checked={!!remote?.keep_awake}
-            disabled={remoteBusy}
-            onchange={(e) => void remoteRun(() => api.remoteSetKeepAwake(e.currentTarget.checked))}
-          />
-          <span>Keep the Mac awake while remote is on (needs System → Sleep's first switch; a closed lid on battery still sleeps it)</span>
-        </label>
-        <div class="remote-actions">
-          <button class="ns-btn" disabled={selfTesting || !remote?.on} onclick={() => void runSelfTest()}>
-            {selfTesting ? "Testing…" : "Test from this Mac"}
-          </button>
-        </div>
-        {#if selfTest}
-          <!-- The listener asked at its own address from this Mac: if this
-               fails, the phone cannot reach it either (backlog 154). -->
-          <p class="note small" class:error={!selfTest.ok}>{selfTestLine(selfTest)}</p>
-        {/if}
-      </section>
-
-      <section class="card">
-        <div class="ch"><span class="t">This Mac's own code</span></div>
-        <p class="note small">
-          The phone's key. Scan the code with the camera — Safari opens the
-          page with the token in it, once — or paste the text into the page.
-          Regenerate when a phone should stop having it; every phone then
-          scans again, and asks again before it can send.
-        </p>
-        {#if remote?.qr_svg}
-          <div class="remote-qr">{@html remote.qr_svg}</div>
-          <!-- The address without the token: the token is the QR's and the
-               Show button's to reveal, not the page's to print (review
-               2026-09-17 FA10, backlog 132). -->
-          <p class="note small remote-mono">{remoteRevealed ? remote.setup_url : (remote.setup_url ?? "").replace(/#token=.*$/, "#token=…")}</p>
-        {:else if remote?.has_token}
-          <p class="note small">The code needs the Tailscale address — open the Tailscale app and sign in.</p>
-        {:else}
-          <p class="note small">No token yet: one is made when the listener first goes on.</p>
-        {/if}
-        <div class="remote-actions">
-          {#if remote?.token}
-            <button class="ns-btn" onclick={() => (remoteRevealed = !remoteRevealed)}>{remoteRevealed ? "Hide" : "Show"} the token</button>
-            <CopyButton copied={tokenCopied} label="Copy the token" onclick={() => void copyToken()} />
-          {/if}
-          <button class="ns-btn" disabled={remoteBusy} onclick={() => void remoteRun(() => api.remoteToken(!!remote?.has_token))}>
-            {remote?.has_token ? "Regenerate" : "Make a token"}
-          </button>
-        </div>
-        {#if remoteRevealed && remote?.token}<p class="note small remote-mono">{remote.token}</p>{/if}
-      </section>
-    </div>
-  {:else if selected === "away"}
-    <!-- The away server (item 268 step 3): the phone keeps working when the
-         Mac sleeps. The Mac sends copies up — memory, the vault, and the
-         projects marked below — and takes the chats started there back
-         down. The token is read from a file by the app and never shown. -->
-    <div class="pane" use:tabPlace={"settings:" + selected}>
-      <div class="pane-head">
-        <h2 class="pane-title">Away server</h2>
-        <span class="slug">{awayHeadline(away)}</span>
-        <span class="spacer"></span>
-        <button class="close" use:tip={"Close"} aria-label="Close settings" onclick={close}><Icon name="x" size={14} /><span class="done4" aria-hidden="true">Done<kbd>esc</kbd></span></button>
-      </div>
-      <p class="note">
-        A copy of Nightloom on a server, for when the Mac is asleep. While
-        the app is open the Mac sends it your memory, the vault and the
-        projects marked "available away" every {away?.interval_minutes ?? 15} minutes
-        and at quit, and brings home the chats you started there. A Mac
-        chat continued from the phone comes back as a copy beside the
-        original; the original is never changed on the server.
-      </p>
-
-      <section class="card">
-        <div class="ch"><span class="t">Server</span></div>
-        <label class="handoff-row">
-          <span>Address</span>
-          <input
-            type="url"
-            placeholder="https://… (empty = off)"
-            bind:value={awayUrl}
-            oninput={() => (awayUrlTouched = true)}
-            onkeydown={(e) => {
-              if (e.key === "Enter") awaySaveUrl();
-            }}
-            disabled={awayBusy}
-            aria-label="The away server's address"
-          />
-          <button class="ns-btn" disabled={awayBusy || !awayUrlTouched} onclick={awaySaveUrl}>Save</button>
-        </label>
-        <p class="note small remote-mono">{tokenLine(away)}</p>
-        <div class="remote-actions">
-          <button class="ns-btn" disabled={awayBusy || !away?.url} onclick={() => void awayRun(awaySyncNow)}>
-            {awayBusy || away?.running ? "Syncing…" : "Sync now"}
-          </button>
-        </div>
-        <p class="note small">
-          Last sent up: {clock12(away?.last_push ?? null)} · Last brought down: {clock12(away?.last_pull ?? null)}
-        </p>
-        {#if away?.last_summary && !away?.last_error}<p class="note small">{away.last_summary}</p>{/if}
-        {#if away?.last_error}<p class="error">{away.last_error}</p>{/if}
-        {#if awayError}<p class="error">{awayError}</p>{/if}
-      </section>
-
+      <!-- Item 268 step 3 / 1045: which projects go along to the away server. Behaviour unchanged by 1060; only moved here. -->
       <section class="card">
         <div class="ch"><span class="t">Projects available away</span></div>
         <p class="note small">
@@ -2967,6 +2863,126 @@
           {/each}
         </div>
       </section>
+
+      <SettingsGroup fold="remote/advanced" title="Advanced" summary="tokens, addresses, the Mac's test, the port">
+        <div class="remote-adv">
+        <p class="note">
+          This Mac, over Tailscale: the open project's chats, a chat's
+          transcript as it streams, Send, Stop, and the approval cards.
+          Reachable only from devices on your tailnet — the listener binds the
+          Mac's Tailscale address and nothing else. The turn still runs here.
+        </p>
+        <p class="note">
+          The away server is a copy of Nightloom on a server, for when the Mac
+          is asleep. While the app is open the Mac sends it your memory, the
+          vault and the projects marked "available away" every {away?.interval_minutes ?? 15} minutes
+          and at quit, and brings home the chats you started there. A Mac
+          chat continued from the phone comes back as a copy beside the
+          original; the original is never changed on the server.
+        </p>
+
+        <section class="card">
+          <div class="ch"><span class="t">The phone's link</span></div>
+          <p class="note small">What the "Add a phone" code opens, its tokens hidden.</p>
+          {#if phoneWanted(remote) && remote?.phone_url}
+            <p class="note small remote-mono">{maskedLink(remote.phone_url)}</p>
+          {:else}
+            <p class="note small">No link while the switch is off.</p>
+          {/if}
+        </section>
+
+        <!-- The away server (item 268 step 3). The token is read from a file by the app and never shown. -->
+        <section class="card">
+          <div class="ch"><span class="t">Away server</span></div>
+          <p class="note small">{awayHeadline(away)}</p>
+          <label class="handoff-row">
+            <span>Address</span>
+            <input
+              type="url"
+              class="away-url"
+              placeholder="https://… (empty = off)"
+              bind:value={awayUrl}
+              oninput={() => (awayUrlTouched = true)}
+              onkeydown={(e) => {
+                if (e.key === "Enter") awaySaveUrl();
+              }}
+              disabled={awayBusy}
+              aria-label="The away server's address"
+            />
+            <button class="ns-btn" disabled={awayBusy || !awayUrlTouched} onclick={awaySaveUrl}>Save</button>
+          </label>
+          <p class="note small remote-mono">{tokenLine(away)}</p>
+          {#if away?.last_summary && !away?.last_error}<p class="note small">{away.last_summary}</p>{/if}
+        </section>
+
+        <section class="card">
+          <div class="ch"><span class="t">This Mac's listener</span></div>
+          <label class="handoff-row">
+            <span>Port</span>
+            <input
+              type="number"
+              min="1"
+              max="65535"
+              step="1"
+              bind:value={remotePort}
+              disabled={remoteBusy || !!remote?.on}
+              aria-label="The listener's port"
+            />
+            <span class="remote-mono">{remote?.address ? `bound to ${remote.address}` : "Tailscale is not up on this Mac"}</span>
+          </label>
+          <label class="dream-auto">
+            <input
+              type="checkbox"
+              checked={!!remote?.keep_awake}
+              disabled={remoteBusy}
+              onchange={(e) => void remoteRun(() => api.remoteSetKeepAwake(e.currentTarget.checked))}
+            />
+            <span>Keep the Mac awake while remote is on (needs System → Sleep's first switch; a closed lid on battery still sleeps it)</span>
+          </label>
+          <div class="remote-actions">
+            <button class="ns-btn" disabled={selfTesting || !remote?.on} onclick={() => void runSelfTest()}>
+              {selfTesting ? "Testing…" : "Test from this Mac"}
+            </button>
+          </div>
+          {#if selfTest}
+            <!-- The listener asked at its own address from this Mac: if this
+                 fails, the phone cannot reach it either (backlog 154). -->
+            <p class="note small" class:error={!selfTest.ok}>{selfTestLine(selfTest)}</p>
+          {/if}
+        </section>
+
+        <section class="card">
+          <div class="ch"><span class="t">This Mac's own code</span></div>
+          <p class="note small">
+            The phone's key. Scan the code with the camera — Safari opens the
+            page with the token in it, once — or paste the text into the page.
+            Regenerate when a phone should stop having it; every phone then
+            scans again, and asks again before it can send.
+          </p>
+          {#if remote?.qr_svg}
+            <div class="remote-qr">{@html remote.qr_svg}</div>
+            <!-- The address without the token: the token is the QR's and the
+                 Show button's to reveal, not the page's to print (review
+                 2026-09-17 FA10, backlog 132). -->
+            <p class="note small remote-mono">{remoteRevealed ? remote.setup_url : (remote.setup_url ?? "").replace(/#token=.*$/, "#token=…")}</p>
+          {:else if remote?.has_token}
+            <p class="note small">The code needs the Tailscale address — open the Tailscale app and sign in.</p>
+          {:else}
+            <p class="note small">No token yet: one is made when the listener first goes on.</p>
+          {/if}
+          <div class="remote-actions">
+            {#if remote?.token}
+              <button class="ns-btn" onclick={() => (remoteRevealed = !remoteRevealed)}>{remoteRevealed ? "Hide" : "Show"} the token</button>
+              <CopyButton copied={tokenCopied} label="Copy the token" onclick={() => void copyToken()} />
+            {/if}
+            <button class="ns-btn" disabled={remoteBusy} onclick={() => void remoteRun(() => api.remoteToken(!!remote?.has_token))}>
+              {remote?.has_token ? "Regenerate" : "Make a token"}
+            </button>
+          </div>
+          {#if remoteRevealed && remote?.token}<p class="note small remote-mono">{remote.token}</p>{/if}
+        </section>
+        </div>
+      </SettingsGroup>
     </div>
   {:else if selected === "claude-code"}
     <!-- The Claude Code engine's pane (nightshift backlog 086 pass 2,
@@ -5797,6 +5813,30 @@
     width: 100%;
     margin: 4px 0 6px;
     box-sizing: border-box;
+  }
+  /* Item 1060: Advanced's cards spaced as the page's own; the address wide enough to read. */
+  .remote-adv {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding-top: 10px;
+  }
+  .handoff-row input.away-url {
+    flex: 1 1 16rem;
+    min-width: 12rem;
+  }
+  /* Item 1060: the status card's one sentence per path, a dot before each. */
+  .path-line {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin: 6px 0 0;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .path-line > .dot {
+    flex: none;
+    transform: translateY(-1px);
   }
   .remote-mono {
     font-family: var(--mono, ui-monospace, monospace);
