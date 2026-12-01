@@ -138,6 +138,13 @@
   import ContextSheet from "./ContextSheet.svelte";
   import RunningSheet from "./RunningSheet.svelte";
   import JobsSheet from "./JobsSheet.svelte";
+  import Dock from "./Dock.svelte";
+  import HapticTap from "./HapticTap.svelte";
+  import HapticOver from "./HapticOver.svelte";
+  import P2Icon from "./P2Icon.svelte";
+  import HomeSources from "./HomeSources.svelte";
+  import { groupChats, loadShell, projectHue, relWhen, saveShell, treeGroups, type PhoneTab } from "./phoneShell";
+  import { hapticsOn, setHaptics } from "./haptics";
   // Item 800: saved prompts after a `/` in the chat's, an aside's and a job's box.
   import { promptBox, setPhonePrompts } from "./promptBox";
   // Item 763 H8: Home, the phone's first screen.
@@ -1744,8 +1751,10 @@
     requestAnimationFrame(() => box?.focus());
   }
 
-  /** Item 763 H8: show Home; the chat he was in stays one tap away. */
-  function openHome() {
+  /** Item 763 H8: show Home; the chat he was in stays one tap away. Item 1048: Home is the dock's layer — `tab`
+   *  picks which of its four places shows (none: the one he left it on). */
+  function openHome(tab?: PhoneTab) {
+    if (tab) shell = { ...shell, tab };
     const was = placeFromHash(location.hash);
     if (was?.chat && !was.home) homeResume = { chat: was.chat, project: was.project, label: chatLabel };
     chose = true;
@@ -1766,6 +1775,61 @@
     void loadDrawer();
   }
 
+  // ---- Item 1048: the round-2 shell — the dock's tabs, kept across switches and reloads ----
+  let shell = $state(loadShell());
+  /** Tabs he has opened this page load stay mounted (hidden) so each keeps its scroll, form and words. */
+  let visited = $state<Record<PhoneTab, boolean>>({ home: true, chats: false, jobs: false, search: false });
+  $effect(() => {
+    if (home) visited = visited[shell.tab] ? visited : { ...visited, [shell.tab]: true };
+  });
+  $effect(() => {
+    saveShell($state.snapshot(shell));
+  });
+  function pickTab(t: PhoneTab) {
+    if (t === "chats" || t === "search") void loadDrawer();
+    if (home && shell.tab === t) {
+      // A second tap on the tab on screen goes to its top, as the Claude and ChatGPT apps do.
+      document.querySelector<HTMLElement>(`[data-tab-page="${t}"]`)?.scrollTo({ top: 0, behavior: "smooth" });
+      if (t === "search") requestAnimationFrame(() => searchBox?.focus());
+      return;
+    }
+    openHome(t);
+    if (t === "search") requestAnimationFrame(() => searchBox?.focus());
+  }
+  let searchBox = $state<HTMLInputElement | null>(null);
+  // The Search tab's words come back after a reload (and run once the host is known).
+  let searchRestored = false;
+  $effect(() => {
+    if (searchRestored || !client || !remote.host) return;
+    searchRestored = true;
+    if (shell.searchText && !search) {
+      search = shell.searchText;
+      searchTyped();
+    }
+  });
+  $effect(() => {
+    const t = search;
+    if (searchRestored && shell.searchText !== t) shell = { ...shell, searchText: t };
+  });
+  function keepTabScroll(t: PhoneTab, e: Event) {
+    const top = (e.currentTarget as HTMLElement).scrollTop;
+    shell.scroll[t] = Math.round(top);
+  }
+  /** A tab page's scroll put back when it is first drawn. */
+  function keepScrollAt(el: HTMLElement, t: PhoneTab) {
+    const at = shell.scroll[t] ?? 0;
+    if (at > 0) requestAnimationFrame(() => (el.scrollTop = at));
+  }
+  let haptics = $state(hapticsOn());
+  function flipHaptics() {
+    haptics = !haptics;
+    setHaptics(haptics);
+  }
+  function openSettings() {
+    drawer = false;
+    void openRail();
+  }
+
   // ---- item 300 (wave 8B F1): the drawer, Recents and Projects -----------------------
   /** The drawer's left edge while a finger drags it (0 open, `-drawerW`
    *  closed); null when no finger is on it and it rests open or closed. */
@@ -1781,6 +1845,10 @@
   const drawerShown = $derived(drawer || dragX !== null);
   /** How far open the drawer is, 0 to 1, for the scrim. */
   const drawerOpenness = $derived(dragX !== null ? (dragX + drawerW) / drawerW : drawer ? 1 : 0);
+  // Item 1048: the drawer's tree, the Chats tab's groups, and when the dock shows.
+  const tree = $derived(treeGroups(projects, recents));
+  const chatGroups = $derived(groupChats(recents, shell.chatsFilter, Date.now()));
+  const showDock = $derived(home && !!client && !drawer && sheet === null && !projectsView);
 
   /** Everything the drawer lists, read fresh: every project's chats by its
    *  id (A28: no group waits on a read nobody started). */
@@ -3688,7 +3756,9 @@
     {/if}
 
     {#if home && client && active}
-      <!-- Item 763 H8: Home, the first screen, over the chat page. -->
+      <!-- Item 763 H8: Home, the first screen, over the chat page. Item 1048: kept mounted (hidden) under the other
+           tabs so its scroll, folds and half-typed boxes survive a tab switch. -->
+      <div class="p2-tabwrap" class:off={shell.tab !== "home"} class:pushed={drawerShown}>
       <HomeFirst
         {client}
         {active}
@@ -3698,12 +3768,151 @@
         {fil}
         resume={homeResume}
         queued={queue.length}
+        recent={recents}
+        ondock={true}
+        onchats={() => pickTab("chats")}
+        onsettings={openSettings}
+        onpush={openPush}
         onopen={(chat, project) => void openChat(chat, project, active)}
         onjobs={() => openJobs()}
         ondrawer={openDrawer}
         onnew={() => startNew(null)}
         onhold={holdFromHome}
       />
+      </div>
+      {#if visited.chats}
+        <!-- Item 1048 mock phone 6: the Chats tab — project chips, Today / Yesterday / This week. -->
+        <section class="p2-tab" class:off={shell.tab !== "chats"} class:pushed={drawerShown} data-tab-page="chats" onscroll={(e) => keepTabScroll("chats", e)} use:keepScrollAt={"chats"} aria-label="Chats">
+          <header class="p2-top p2-tabtop">
+            <button class="p2-gi p2-g" onclick={openDrawer} aria-label="Chats and projects"><P2Icon name="menu" /></button>
+            <h1 class="p2-t2">Chats</h1>
+            <button class="p2-gi p2-g" onclick={() => pickTab("search")} aria-label="Search"><P2Icon name="search" /></button>
+          </header>
+          <div class="p2-chips">
+            <button class="p2-chip p2-g" class:on={shell.chatsFilter === null} onclick={() => (shell = { ...shell, chatsFilter: null })}>All</button>
+            {#each tree as g (g.pid)}
+              <button class="p2-chip p2-g p2-h{g.hue}" class:on={shell.chatsFilter === g.pid} onclick={() => (shell = { ...shell, chatsFilter: g.pid })}><span class="p2-pdot"></span>{g.name}</button>
+            {/each}
+          </div>
+          {#each chatGroups as g (g.group)}
+            <div class="p2-eb">{g.group} <span class="n k-dim">{g.rows.length}</span></div>
+            <div class="p2-rc p2-g">
+              {#each g.rows as r (r.pid + "/" + r.chat.id)}
+                {@const live = (r.pid === activePid && r.chat.id === remote.active_chat && remote.busy) || runningIds.has(r.chat.id)}
+                <button class="p2-r" onclick={() => openChat(r.chat.id, r.pid || null)}>
+                  <span class="p2-pdot p2-h{projectHue(r.pid || UNFILED)}"></span>
+                  <span class="p2-rb"><b class={live ? "p2-shim" : ""}>{#if r.chat.started_by}<span class="by-home" title={`Started from outside Nightloom by ${r.chat.started_by}`} data-by-door>↗</span>{" "}{/if}{#if byHome.has(r.chat.id)}<span class="by-home" title={BY_HOME_TIP} data-by-home>⌂</span>{" "}{/if}{r.chat.label}</b><small>{r.project ?? "No project"}{r.chat.mode !== "normal" ? ` · ${r.chat.mode}` : ""}</small></span>
+                  <span class="p2-ts" class:k-live={live}>{live ? "running" : relWhen(chatWhen(r.chat), Date.now())}</span><P2Icon name="chev" cls="p2-chev" />
+                </button>
+              {/each}
+            </div>
+          {:else}
+            <p class="p2-empty">{recentsRead ? "No chats yet." : "Loading…"}</p>
+          {/each}
+        </section>
+      {/if}
+      {#if visited.search}
+        <!-- Item 1048 mock phone 7: the Search tab — the drawer's search, moved here, with its scopes and hits. -->
+        <section class="p2-tab" class:off={shell.tab !== "search"} class:pushed={drawerShown} data-tab-page="search" onscroll={(e) => keepTabScroll("search", e)} use:keepScrollAt={"search"} aria-label="Search">
+          <header class="p2-top p2-tabtop">
+            <label class="p2-sfield p2-g">
+              <P2Icon name="search" />
+              <input
+                bind:this={searchBox}
+                type="search"
+                placeholder={hasFeature(remote, "search") ? "Search chats and notes" : "Search chats"}
+                bind:value={search}
+                oninput={searchTyped}
+                autocomplete="off"
+              />
+              {#if search}<button class="p2-gi s30" onclick={clearSearch} aria-label="Clear the search"><P2Icon name="x" /></button>{/if}
+            </label>
+          </header>
+          {#if hasFeature(remote, "search")}
+            <div class="p2-chips" role="tablist" aria-label="Search in">
+              {#each [["this", "This project"], ["all", "All chats"], ["notes", "Notes"]] as [k, label] (k)}
+                <button role="tab" class="p2-chip p2-g" aria-selected={searchScope === k} class:on={searchScope === k} onclick={() => setSearchScope(k as SearchScope)}>{label}</button>
+              {/each}
+            </div>
+          {/if}
+          {#if searchOn}
+            {#if searchProblem}
+              <p class="p2-empty">{searchProblem}</p>
+            {:else if !found}
+              <p class="p2-empty">Searching…</p>
+            {:else}
+              <p class="p2-eb">{searchSummary(found)}{searchWhere ? ` · in ${searchWhere}` : ""}{searching ? " · searching…" : ""}</p>
+              {#each found.groups as g (g.id)}
+                <button class="p2-hit p2-g" onclick={() => void openChat(g.id, g.project?.id ?? null)}>
+                  <P2Icon name="chats" />
+                  <span class="p2-rb">
+                    <b>{searchGroupLabel(g)}{#if g.project && g.project.id !== UNFILED}<span class="p2-tagp">{g.project.name}</span>{/if}</b>
+                    {#each g.rows.slice(0, 2) as h (h.index)}
+                      {@const ph = plainHit(h.before, h.matched, h.after)}
+                      <small>{ph.before}<mark>{ph.matched}</mark>{ph.after}</small>
+                    {/each}
+                    {#if g.hits > 2}<small class="p2-tagp">{g.hits} matches</small>{/if}
+                  </span>
+                </button>
+              {/each}
+              {#each found.notes as n (`${n.scope}/${n.name}`)}
+                <button class="p2-hit p2-g" onclick={() => openNotes({ scope: n.scope as NoteScope, name: n.name })}>
+                  <P2Icon name="pencil" />
+                  <span class="p2-rb">
+                    <b>{n.name.replace(/\.md$/i, "")}<span class="p2-tagp">{n.scope === "knowledge" ? "vault" : "note"}</span></b>
+                    {#each n.rows.slice(0, 2) as h (h.line)}
+                      {@const ph = plainHit(h.before, h.matched, h.after)}
+                      <small>{ph.before}<mark>{ph.matched}</mark>{ph.after}</small>
+                    {/each}
+                  </span>
+                </button>
+              {/each}
+            {/if}
+          {:else if search.trim()}
+            <!-- A host without /api/search (or one letter typed): chat names that match. -->
+            <div class="p2-rc p2-g">
+              {#each recents.filter((r) => matches(r.chat)) as r (r.pid + "/" + r.chat.id)}
+                <button class="p2-r" onclick={() => openChat(r.chat.id, r.pid || null)}>
+                  <span class="p2-pdot p2-h{projectHue(r.pid || UNFILED)}"></span>
+                  <span class="p2-rb"><b>{r.chat.label}</b><small>{r.project ?? "No project"}</small></span>
+                  <span class="p2-ts">{relWhen(chatWhen(r.chat), Date.now())}</span>
+                </button>
+              {:else}
+                <p class="p2-empty">No chats match.</p>
+              {/each}
+            </div>
+          {:else}
+            <p class="p2-empty">Search every chat{hasFeature(remote, "search") ? " and note" : ""} on {hostName(active ?? "mac")}.</p>
+          {/if}
+        </section>
+      {/if}
+      {#if visited.jobs}
+        <!-- Item 1048 mock phone 8: the Jobs tab — the Jobs sheet's own view, as a page. -->
+        <section class="p2-tab" class:off={shell.tab !== "jobs"} class:pushed={drawerShown} data-tab-page="jobs" onscroll={(e) => keepTabScroll("jobs", e)} use:keepScrollAt={"jobs"} aria-label="Jobs">
+          <header class="p2-top p2-tabtop">
+            <button class="p2-gi p2-g" onclick={openDrawer} aria-label="Chats and projects"><P2Icon name="menu" /></button>
+            <h1 class="p2-t2">Jobs</h1>
+          </header>
+          {#if hasFeature(remote, "jobs")}
+            <div class="p2-jobs">
+              <JobsSheet
+                api={client}
+                prefill={null}
+                project={activePid || null}
+                projectName={projects.find((p) => p.id === (activePid || null))?.name ?? null}
+                fromChat={null}
+                where={hostName(active ?? "mac")}
+                onopen={(id, project) => void openChat(id, project ?? projectOf(id))}
+              />
+            </div>
+          {:else}
+            <p class="p2-empty">{missingSentence(remote.host, "This Mac's Nightloom is older than the phone page: update it to see jobs here.")}</p>
+          {/if}
+        </section>
+      {/if}
+      {#if showDock}
+        <Dock tab={shell.tab} onpick={pickTab} onnew={() => startNew(null)} />
+      {/if}
     {/if}
     {#if paired.length > 0 && !drawer && !sheet}
       <!-- Wave 2C: a swipe right from the left edge opens the drawer. -->
@@ -4191,11 +4400,12 @@
             <button class="aside-btn" onclick={openAside}>Aside</button>
           {/if}
           {#if busyHere && link === "online" && !draft.trim()}
-            <button class="send stop" onclick={stop} aria-label="Stop the turn">{@render icon("stop")}{#if fil}<span class="send-word">Stop</span>{/if}</button>
+            <!-- Item 1048: Send and Stop tick (HapticOver, Keepsake E + F). -->
+            <span class="p2-hwrap"><button class="send stop" onclick={stop} aria-label="Stop the turn">{@render icon("stop")}{#if fil}<span class="send-word">Stop</span>{/if}</button><HapticOver onpress={stop} label="Stop the turn" /></span>
           {:else}
-            <button class="send" disabled={!draft.trim()} onclick={sendNow} aria-label={link === "online" && !remote.busy ? "Send" : `Hold until ${hostWord} is free`}>
+            <span class="p2-hwrap"><button class="send" disabled={!draft.trim()} onclick={sendNow} aria-label={link === "online" && !remote.busy ? "Send" : `Hold until ${hostWord} is free`}>
               {@render icon("up")}{#if fil}<span class="send-word">{link === "online" && !remote.busy ? "Send" : "Hold"}</span>{/if}
-            </button>
+            </button><HapticOver onpress={sendNow} disabled={!draft.trim()} label="Send" /></span>
           {/if}
         </div>
       {/if}
@@ -4224,99 +4434,27 @@
       aria-hidden={!drawerShown}
       use:drag={drawerDrag}
     >
-        <div class="drawer-head">
+        <!-- Item 1048 mock phone 5 (C2's tree): the drawer is projects → chats only; Home, Chats, Jobs and Search
+             live in the dock. Every other place the old drawer listed is a chip here, so none is lost. -->
+        <div class="drawer-head p2-drhead">
           <span class="drawer-title">Nightloom</span>
-          <!-- Item 763 H8: back to Home, the first screen. -->
-          <button class="btn small drawer-home" class:on={home} onclick={openHome} data-act="home">Home</button>
-          <button class="icon-btn" onclick={() => (drawer = false)} aria-label="Close">{@render icon("x")}</button>
+          <!-- Item 763 H8's way back to Home from a chat (the dock hides in a chat). -->
+          <button class="p2-gi s36 p2-g drawer-home" class:on={home} onclick={() => openHome("home")} aria-label="Home" data-act="home"><P2Icon name="home" /></button>
+          <button class="p2-gi s36 p2-g" onclick={() => (drawer = false)} aria-label="Close"><P2Icon name="x" /></button>
         </div>
-        <label class="search">
-          {@render icon("search")}
-          <input
-            type="search"
-            placeholder={hasFeature(remote, "search") ? "Search chats and notes" : "Search chats"}
-            bind:value={search}
-            oninput={searchTyped}
-            autocomplete="off"
-          />
-          {#if search}<button class="icon-btn small" onclick={clearSearch} aria-label="Clear the search">{@render icon("x")}</button>{/if}
-        </label>
-        {#if searchOn}
-          <div class="scopes" role="tablist" aria-label="Search in">
-            {#each [["this", "This project"], ["all", "All chats"], ["notes", "Notes"]] as [k, label] (k)}
-              <button role="tab" aria-selected={searchScope === k} class:on={searchScope === k} onclick={() => setSearchScope(k as SearchScope)}>{label}</button>
-            {/each}
-          </div>
-        {:else}
-          <button class="new-row" onclick={() => startNew(null)}>{@render icon("new")} New chat</button>
-          <!-- Item 1012: on an iPhone (393 × 659) nine full-width rows left Recents 16 px; the
-               rest are two to a line, and this block shrinks (and scrolls) before Recents does. -->
-          <div class="drawer-menu" data-drawer-menu>
-          {#if projects.length > 0 || hasFeature(remote, "projects")}
-            <button class="new-row quiet" onclick={() => openProjects()}>{@render icon("folder")} Projects</button>
-          {/if}
-          {#if hasFeature(remote, "running")}
-            <button class="new-row quiet" onclick={openRunning}>{@render icon("pulse")} Running tasks</button>
-          {/if}
-          {#if hasFeature(remote, "jobs")}
-            <button class="new-row quiet" data-act="jobs" onclick={() => openJobs()}>{@render icon("pulse")} Jobs</button>
-          {/if}
-          {#if hasFeature(remote, "notes")}
-            <button class="new-row quiet" onclick={() => openNotes()}>{@render icon("note")} Notes</button>
-          {/if}
-          {#if hasFeature(remote, "nightshift")}
-            <button class="new-row quiet" onclick={openNightshift}>{@render icon("moon")} Nightshift</button>
-          {/if}
+        <div class="p2-chips wrap p2-drchips" data-drawer-menu>
+          {#if hasFeature(remote, "nightshift")}<button class="p2-chip p2-g k-ink" onclick={openNightshift}><span class="p2-pdot"></span>Nightshift</button>{/if}
+          {#if hasFeature(remote, "notes")}<button class="p2-chip p2-g p2-h0" onclick={() => openNotes()}><span class="p2-pdot"></span>Notes</button>{/if}
+          {#if hasFeature(remote, "dream")}<button class="p2-chip p2-g k-ink" onclick={() => startPass("dream")}><span class="p2-pdot"></span>Dream</button>{/if}
+          {#if hasFeature(remote, "capture")}<button class="p2-chip p2-g p2-h2" onclick={() => startPass("capture")}><span class="p2-pdot"></span>Capture</button>{/if}
+          {#if hasFeature(remote, "running")}<button class="p2-chip p2-g k-live" onclick={openRunning}><span class="p2-pdot"></span>Running</button>{/if}
+          {#if projects.length > 0 || hasFeature(remote, "projects")}<button class="p2-chip p2-g" onclick={() => openProjects()}>Projects</button>{/if}
           <!-- Item 805: always offered; the sheet says where it cannot be filed. -->
-          <button class="new-row quiet" onclick={openFeedback}>{@render icon("note")} Send feedback</button>
+          <button class="p2-chip p2-g" onclick={openFeedback}>Send feedback</button>
           <!-- Item 1050: always offered; on Safari the sheet says to add the page to the Home Screen first. -->
-          <button class="new-row quiet" data-act={NOTIFICATIONS_ROW.act} onclick={openPush}>{@render icon("flag")} {NOTIFICATIONS_ROW.label}</button>
-          {#if hasFeature(remote, "dream")}
-            <button class="new-row quiet" onclick={() => startPass("dream")}>{@render icon("pulse")} Dream</button>
-          {/if}
-          {#if hasFeature(remote, "capture")}
-            <button class="new-row quiet" onclick={() => startPass("capture")}>{@render icon("pulse")} Capture</button>
-          {/if}
-          </div>
-        {/if}
-        {#if searchOn}
-          <div class="drawer-list found">
-            {#if searchProblem}
-              <p class="empty">{searchProblem}</p>
-            {:else if !found}
-              <p class="empty">Searching…</p>
-            {:else}
-              <p class="found-sum">{searchSummary(found)}{searchWhere ? ` · in ${searchWhere}` : ""}{searching ? " · searching…" : ""}</p>
-              {#each found.groups as g (g.id)}
-                <button class="hit" onclick={() => ((search = ""), (found = null), void openChat(g.id, g.project?.id ?? null))}>
-                  <span class="hit-head">
-                    <span class="chat-label">{searchGroupLabel(g)}</span>
-                    {#if g.project && g.project.id !== UNFILED}<span class="tag">{g.project.name}</span>{/if}
-                  </span>
-                  {#each g.rows.slice(0, 2) as h (h.index)}
-                    {@const ph = plainHit(h.before, h.matched, h.after)}
-                    <span class="hit-row">{ph.before}<mark>{ph.matched}</mark>{ph.after}</span>
-                  {/each}
-                  {#if g.hits > 2}<span class="hit-more">{g.hits} matches</span>{/if}
-                </button>
-              {/each}
-              {#each found.notes as n (`${n.scope}/${n.name}`)}
-                <button class="hit" onclick={() => openNotes({ scope: n.scope as NoteScope, name: n.name })}>
-                  <span class="hit-head">
-                    {@render icon("note")}
-                    <span class="chat-label">{n.name.replace(/\.md$/i, "")}</span>
-                    <span class="tag">{n.scope === "knowledge" ? "vault" : "note"}</span>
-                  </span>
-                  {#each n.rows.slice(0, 2) as h (h.line)}
-                    {@const ph = plainHit(h.before, h.matched, h.after)}
-                    <span class="hit-row">{ph.before}<mark>{ph.matched}</mark>{ph.after}</span>
-                  {/each}
-                </button>
-              {/each}
-            {/if}
-          </div>
-        {:else}
-        <div class="drawer-list" use:pull={{ where: "drawer", fn: pullDrawer }}>
+          <button class="p2-chip p2-g" data-act={NOTIFICATIONS_ROW.act} onclick={openPush}>{NOTIFICATIONS_ROW.label}</button>
+        </div>
+        <div class="drawer-list p2-tree" use:pull={{ where: "drawer", fn: pullDrawer }}>
           {#if pullWhere === "drawer" && (pullBy > 0 || refreshing)}
             <div class="pull">
               <span class="pull-pill" class:ready={pullBy >= PULL_AT} class:spin={refreshing} style:transform="translateY({refreshing ? PULL_AT * 0.6 : pullBy * 0.6}px)">
@@ -4324,23 +4462,29 @@
               </span>
             </div>
           {/if}
-          <p class="recents-head">Recents</p>
-          {#each recents.filter((r) => matches(r.chat)) as r (r.pid + "/" + r.chat.id)}
-            {@const here = r.chat.id === chatId && (chatProject ?? activePid) === r.pid}
-            <button class="chat-row" class:here onclick={() => openChat(r.chat.id, r.pid || null)}>
-              <span class="chat-label">{#if r.chat.started_by}<span class="by-home" role="img" aria-label={`Started from outside Nightloom by ${r.chat.started_by}`} title={`Started from outside Nightloom by ${r.chat.started_by}`} data-by-door>↗</span>{" "}{/if}{#if byHome.has(r.chat.id)}<span class="by-home" role="img" aria-label={BY_HOME_TIP} title={BY_HOME_TIP} data-by-home>⌂</span>{" "}{/if}{r.chat.label}</span>
-              <span class="chat-meta">
-                <!-- Item 556: ~~only the desktop's open chat~~ — every chat whose turn runs. -->
-                {#if r.pid === activePid && r.chat.id === remote.active_chat}<span class="live-dot" class:run={remote.busy}></span>{:else if runningIds.has(r.chat.id)}<span class="live-dot run"></span>{/if}
-                <span>{shortWhen(chatWhen(r.chat))}{r.chat.mode !== "normal" ? ` · ${r.chat.mode}` : ""}</span>
-                {#if r.project}<span class="tag">{r.project}</span>{/if}
-              </span>
-            </button>
+          {#each tree as g, gi (g.pid)}
+            <div class="p2-tg" style:--d="{gi * 0.08}s">
+              <div class="p2-tg-h">
+                <button class="p2-tg-name p2-rv p2-h{g.hue}" onclick={() => openProjects(g.pid === UNFILED ? null : g.pid)}>{g.name}</button>
+                <span class="p2-cnt">{g.count}</span>
+                <button class="p2-tg-new" onclick={() => newChatIn(g.pid)} aria-label={`New chat in ${g.name}`}><P2Icon name="plus" /></button>
+              </div>
+              {#each g.chats as r (r.pid + "/" + r.chat.id)}
+                {@const here = r.chat.id === chatId && (chatProject ?? activePid) === r.pid}
+                {@const live = (r.pid === activePid && r.chat.id === remote.active_chat && remote.busy) || runningIds.has(r.chat.id)}
+                <button class="p2-tg-row" class:here onclick={() => openChat(r.chat.id, r.pid || null)}>
+                  <span class={live ? "p2-shim" : ""}>{#if r.chat.started_by}<span class="by-home" role="img" aria-label={`Started from outside Nightloom by ${r.chat.started_by}`} title={`Started from outside Nightloom by ${r.chat.started_by}`} data-by-door>↗</span>{" "}{/if}{#if byHome.has(r.chat.id)}<span class="by-home" role="img" aria-label={BY_HOME_TIP} title={BY_HOME_TIP} data-by-home>⌂</span>{" "}{/if}{r.chat.label}</span>
+                  {#if live}<span class="live-dot run"></span>{:else}<span class="p2-ts">{relWhen(chatWhen(r.chat), Date.now())}</span>{/if}
+                </button>
+              {/each}
+              {#if g.count > g.chats.length}
+                <button class="p2-tg-row p2-tg-more" onclick={() => openProjects(g.pid === UNFILED ? null : g.pid)}>{g.count - g.chats.length} more</button>
+              {/if}
+            </div>
           {:else}
-            <p class="empty">{recentsRead ? (search ? "No chats match." : "No chats yet.") : "Loading…"}</p>
+            <p class="empty">{recentsRead ? "No chats yet." : "Loading…"}</p>
           {/each}
         </div>
-        {/if}
         <UsageLine {usage} />
         <div class="drawer-foot">
           <span class="dot" class:ok={link === "online"} class:bad={link !== "online"}></span>
@@ -4523,6 +4667,17 @@
           <RailSheet {rail} problem={railProblem} busy={remote.busy} onpatch={patchRail} {look} onlook={setLook} />
           <!-- Item 739: this phone's notifications, under its look. -->
           <PushRow hosts={pushHosts} />
+          <!-- Item 1048 mock phone 12: this phone's Haptics, and Home's sources (moved here from Home). -->
+          <div class="p2-rc p2-g p2-set">
+            <HapticTap class="p2-r" label="Haptics" on={haptics} onpress={flipHaptics}>
+              <span class="p2-rb"><b>Haptics</b><small>A tick on Send, Stop, Allow, Deny, New chat and the dock · iPhone and Android</small></span>
+              <span class="p2-sw" class:on={haptics}><i></i></span>
+            </HapticTap>
+          </div>
+          {#if client}
+            <div class="p2-eb">Home on this Mac</div>
+            <HomeSources {client} />
+          {/if}
         {:else if sheet === PUSH_SHEET}
           <PushRow hosts={pushHosts} />
         {:else if sheet === "notes" && client}
@@ -6799,6 +6954,139 @@
     margin-right: 6px;
     opacity: 0.7;
   }
+  /* ==== Item 1048: the round-2 shell (mock 1048-phone-r2.html; shared recipe in phoneR2.css) ==== */
+  /* His 11:35 PM words: "the top of it is like blurred out" — no full-width blur on the top bar. */
+  .top {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--paper);
+  }
+  .p2-tabwrap,
+  .p2-tab {
+    transition:
+      transform 0.46s var(--spring),
+      border-radius 0.3s ease,
+      filter 0.3s ease;
+  }
+  .p2-tabwrap.off,
+  .p2-tab.off {
+    display: none;
+  }
+  /* "Fold into the tree" (mock phone 5): the drawer opens and the page slides right on a spring, rounded and dimmed. */
+  .p2-tabwrap.pushed,
+  .p2-tab.pushed {
+    transform: translate3d(min(86vw, 340px), 0, 0);
+    border-radius: 28px;
+    overflow: hidden;
+    filter: brightness(0.62);
+  }
+  .p2-tabwrap.pushed {
+    position: fixed;
+    inset: 0;
+    z-index: 6;
+  }
+  .p2-tab {
+    position: fixed;
+    inset: 0;
+    z-index: 6;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    background: var(--paper);
+    color: var(--ink);
+    padding: env(safe-area-inset-top, 0px) max(14px, env(safe-area-inset-right, 0px)) calc(120px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));
+    box-sizing: border-box;
+  }
+  .p2-tab > * {
+    max-width: 760px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .p2-tab .p2-rc {
+    margin-bottom: 2px;
+  }
+  .p2-tabtop {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding: 0;
+    margin-bottom: 6px;
+    background: linear-gradient(180deg, var(--paper) 70%, transparent);
+  }
+  .p2-tab .p2-chips {
+    margin: 4px auto 6px;
+  }
+  .p2-jobs {
+    padding-top: 4px;
+  }
+  .p2-sfield input {
+    flex: 1;
+    min-width: 0;
+    height: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    outline: none;
+    color: var(--ink);
+    font-size: 16px;
+  }
+  .p2-sfield input::-webkit-search-cancel-button {
+    display: none;
+  }
+  .p2-hwrap {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    border-radius: 999px;
+  }
+  .p2-set {
+    margin-top: 12px;
+  }
+  .p2-set :global(.p2-r) {
+    min-height: 54px;
+  }
+  /* the drawer: C2's tree */
+  .p2-drhead {
+    border-bottom: 0;
+    gap: 8px;
+    padding-right: 12px;
+  }
+  .p2-drchips {
+    padding: 0 12px 4px 16px;
+  }
+  .p2-drchips .p2-chip {
+    height: 30px;
+    font-size: 12.5px;
+    padding: 0 9px;
+  }
+  .p2-tree {
+    padding: 0 12px 24px 16px;
+  }
+  .p2-tg {
+    animation: p2-rise 300ms var(--p2-ease) var(--d, 0s) both;
+  }
+  .p2-tg-name {
+    all: unset;
+    cursor: pointer;
+    font: 500 10.5px var(--mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  .p2-tg-more {
+    color: var(--dim);
+    font-size: 12.5px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .p2-tabwrap,
+    .p2-tab,
+    .p2-tg {
+      transition: none;
+      animation: none;
+    }
+  }
+
   /* ==== Filament IV on the phone (item 572, stage 11; 521 report §2,
      mockups f4-phone-390, f4x-phone-390, f4-phonenew-390) ==============
      Every rule below is behind `:where(:root:not([data-layout="classic"]))`

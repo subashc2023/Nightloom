@@ -98,7 +98,7 @@ describe("947: Home never claims 'nothing needs you' from a read that did not ha
     Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
     document.dispatchEvent(new Event("visibilitychange"));
     await settle();
-    expect(text()).toContain("Nothing needs you");
+    expect(text().toLowerCase()).toContain("nothing needs you"); // item 1048: the header says it (no calm line)
     release({ rows: [row("c9", "Stale question")] });
     await settle();
     expect(text()).not.toContain("Stale question");

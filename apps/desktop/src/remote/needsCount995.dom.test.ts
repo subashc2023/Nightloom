@@ -78,7 +78,7 @@ describe("995: the phone counts what the Mac's pill counts", () => {
     open(fake({ push: async () => ({ rows: [] }), held: async () => ({ blockers: [], proposals: 0 }) }));
     await settle();
     expect(document.querySelector(".h-title")?.textContent).toContain("nothing needs you");
-    expect(text()).toContain("Nothing needs you");
+    expect(text().toLowerCase()).toContain("nothing needs you"); // item 1048: the header says it (no calm line)
     expect(document.querySelector(".h9-tab .cnt")).toBeNull();
   });
 });

@@ -28,6 +28,7 @@ describe("Watching's shape (item 944)", () => {
     for (const title of ['title="Sources"', 'title="Needs you"', `title="Home's steps"`]) expect(watchSrc).toContain(title);
     expect(watchSrc.match(/use:late/g)?.length).toBeGreaterThanOrEqual(4);
     for (const s of ["needs", "scan", "running", "sources"]) expect(phoneSrc).toContain(`data-home-section="${s}"`);
-    expect(phoneSrc).toContain('class="h-calm"');
+    // Item 1048 (his 11:35 PM words: "The text saying nothing needs you. Home is watching. All that is completely
+    // unnecessary"): the calm line is gone from the phone; the tiles say it.
   });
 });

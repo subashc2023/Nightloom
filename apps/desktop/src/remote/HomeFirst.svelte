@@ -45,12 +45,13 @@
     type PushFeedWire,
     type RemoteState,
     type Running,
+    type RunningChat,
   } from "./client";
   import { answerPatch, confirmPatch, type Answer, type Job } from "./jobs";
   import JobApproval from "./JobApproval.svelte";
   import JobRunConfirm from "./JobRunConfirm.svelte";
   import BlockerAnswer from "./BlockerAnswer.svelte";
-  import { handledRows, pruneMarked, unseenWords } from "../lib/homeStage/watch";
+  import { handledRows, pruneMarked } from "../lib/homeStage/watch";
   import { NightshiftClient, type NsBlocker } from "./nightshiftClient";
   import {
     asOfWords,
@@ -81,6 +82,10 @@
   } from "./homeFirst";
   import type { HostRole } from "./hosts";
   import HomeStage from "./HomeStage.svelte";
+  import HapticTap from "./HapticTap.svelte";
+  import P2Icon from "./P2Icon.svelte";
+  import { chatsToday, doneWindow, elapsedShort, inWindow, projectHue, relWhen } from "./phoneShell";
+  import { lastActive, type RecentRow } from "./recents";
 
   interface Props {
     client: Client;
@@ -105,8 +110,20 @@
     onhold: (chat: string, text: string, project: string | null, nonce: string) => void;
     /** Messages held in the page's queue (they go when their host answers). */
     queued?: number;
+    /** Item 1048: every chat newest first (the drawer's Recents), for Recent chats and the Chats-today tile. */
+    recent?: RecentRow[];
+    /** Item 1048: All chats (the Chats tab), Settings (the avatar), push setup (the bell's sheet). */
+    onchats?: () => void;
+    onsettings?: () => void;
+    onpush?: () => void;
+    /** Item 1048: the dock is shown, so Jobs lives there (no Jobs row here). */
+    ondock?: boolean;
+    /** The avatar's letters. */
+    initials?: string;
   }
-  let { client, active, macPaired, remote, openLabel, fil, resume, tick: bump = 0, onopen, onjobs, ondrawer, onnew, onhold, queued = 0 }: Props = $props();
+  let { client, active, macPaired, remote, openLabel, fil, resume, tick: bump = 0, onopen, onjobs, ondrawer, onnew, onhold, queued = 0, recent = [], onchats, onsettings, onpush, ondock = false, initials = "" }: Props = $props();
+  void onnew;
+
 
   // Home covers the page's dock, so its notes show here.
   let msg = $state<string | null>(null);
@@ -281,7 +298,6 @@
   // ---- the place kept: scroll and folds ----
   // Item 944: whether Needs you has anything to draw, and whether the whole of Home's own column is empty.
   const anyNeeds = $derived(total + heldRoutes.length > 0);
-  const bareHome = $derived(!anyNeeds && !scan && !(running?.chats.length));
   let kept = $state(loadHomeKept());
   // Item 946: the same feed as a notification list — every news row, the unseen ones marked.
   const handled = $derived(handledRows(newsRows(feed?.rows ?? []), feed?.seen_at ?? null, kept.marked));
@@ -293,6 +309,23 @@
     if (kept.marked[key]) return;
     kept = { ...kept, marked: { ...kept.marked, [key]: 1 } };
     saveHomeKept(kept);
+  }
+  // ---- Item 1048: the round-2 Home ----
+  let now = $state(Date.now());
+  const nowTimer = setInterval(() => (now = Date.now()), 30_000);
+  onDestroy(() => clearInterval(nowTimer));
+  const runCount = $derived(running?.chats.length ?? 0);
+  const doneWin = $derived(doneWindow(now));
+  const doneRows = $derived(handled.list.filter((h) => inWindow(h.row.at, doneWin.from)));
+  const todayCount = $derived(chatsToday(recent, now));
+  type Detail = { kind: "run"; c: RunningChat } | { kind: "need"; row: NeedRow } | { kind: "done"; h: (typeof handled.list)[number] };
+  let detail = $state<Detail | null>(null);
+  /** B4: the card that was just allowed shows "Allowed" a moment before it leaves. */
+  let allowedKey = $state<string | null>(null);
+  function jump(id: "needs" | "running" | "done" | "recent") {
+    if ((id === "running" && runCount === 0) || (id === "done" && doneRows.length === 0)) return;
+    const el = scroller?.querySelector(`#p2-${id}`);
+    el?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
   let scroller = $state<HTMLElement | null>(null);
   let restored = false;
@@ -351,6 +384,11 @@
     try {
       await client.approve({ id: req.id, name: req.name, decision });
       onnote(decision === "allow" ? "Allowed" : "Denied");
+      if (decision === "allow") {
+        allowedKey = row.key;
+        await new Promise((r) => setTimeout(r, 900));
+        allowedKey = null;
+      }
       await load();
     } catch (e) {
       onnote(e instanceof ApiError ? e.message : "Could not answer — open the chat to try again");
@@ -565,74 +603,46 @@
   </button>
 {/snippet}
 
-<section class="home" class:fil bind:this={scroller} onscroll={onScroll} data-home-first aria-label="Home">
-  <header class="h-top">
-    <button class="h-icon" onclick={ondrawer} aria-label="Chats and projects">☰</button>
-    <h1 class="h-title">
-      <span class="h-name">{headParts[0]}</span>
-      {#each headParts.slice(1) as part (part)}<span class="h-dot" aria-hidden="true">·</span><span class="h-part">{part}</span>{/each}
-    </h1>
-    <!-- Item 946: Handled — what was "Done since you looked", behind one button; it opens downward under the header. -->
-    <button class="h-icon h-hbtn" class:on={kept.handledOpen} class:has={handled.unseen > 0} onclick={toggleHandled} aria-expanded={kept.handledOpen} aria-label={handled.unseen ? `Handled — ${handled.unseen} not seen` : "Handled"} data-home-handled>
-      <span aria-hidden="true">✓</span>{#if handled.unseen > 0}<span class="h-hn" aria-hidden="true">{unseenWords(handled.unseen)}</span>{/if}
+<section class="home p2-home" class:fil class:detail-on={detail !== null} bind:this={scroller} onscroll={onScroll} data-home-first aria-label="Home">
+  <!-- Item 1048 (round-2 mock phones 1–4): the top bar — the drawer, Home, the bell (unseen count), Settings. No
+       full-width blur and no status sentence; the header's words stay for a screen reader. -->
+  <header class="p2-top h-top2">
+    <button class="p2-gi p2-g" onclick={ondrawer} aria-label="Chats and projects"><P2Icon name="menu" /></button>
+    <h1 class="p2-t2 h-title"><span>Home</span><span class="h-sr">{" · "}{headParts.join(" · ")}</span></h1>
+    <button class="p2-gi p2-g" class:on={kept.handledOpen} onclick={toggleHandled} aria-expanded={kept.handledOpen} aria-label={handled.unseen ? `Notifications — ${handled.unseen} not seen` : "Notifications"} data-home-handled>
+      <P2Icon name="bell" />{#if handled.unseen > 0}<i class="p2-badge" aria-hidden="true">{handled.unseen > 99 ? "99+" : handled.unseen}</i>{/if}
     </button>
-    <button class="h-icon" onclick={onnew} aria-label="New chat">＋</button>
+    {#if onsettings}<button class="p2-gi p2-g av" onclick={onsettings} aria-label="Settings" data-home-settings>{#if initials}{initials}{:else}<P2Icon name="gear" />{/if}</button>{/if}
   </header>
-  {#if kept.handledOpen}
-    <div class="h-handled" class:fil role="region" aria-label="Handled" data-home-section="done">
-      <div class="h-hhead">
-        <span class="h-label">Handled</span>
-        <span class="h-extra">{handled.unseen ? `${handled.unseen} not seen` : handled.list.length ? "all seen" : ""}</span>
-        {#if handled.unseen}<button class="h-btn quiet" onclick={markSeen}>Mark all seen</button>{/if}
-      </div>
-      {#if handled.list.length === 0}
-        <p class="h-empty">Nothing handled yet.</p>
-      {/if}
-      {#each handled.list as h, i (h.key)}
-        {@const r = h.row}
-        {@const m = doneMark(r.kind)}
-        <div class="h-hrow" class:seen={!h.unseen} style:--i={Math.min(i, 8)}>
-          <button class="h-row link" disabled={!r.chat} onclick={() => { markOne(h.key); if (r.chat) onopen(r.chat, r.project ?? null); }}>
-            <span class="h-row-top">
-              <span class="h-kind {m.tone}">{m.mark}</span>
-              <span class="h-row-title">{r.label ?? "A chat"}</span>
-              <span class="h-when">{shortWhen(r.at)}</span>
-            </span>
-            <span class="h-line">{plainLine(r.line)}</span>
-          </button>
-          {#if h.unseen}<button class="h-hseen" onclick={() => markOne(h.key)} aria-label={`Mark seen — ${r.label ?? r.line}`}>✓</button>{/if}
-        </div>
-      {/each}
-      {#if handled.more > 0}<p class="h-empty">{handled.more} older, seen — not shown.</p>{/if}
-    </div>
-  {/if}
+
   {#if stop}<p class="h-stop" role="status">{stop}</p>{/if}
   {#if noPhone}<p class="h-stop" role="status" data-no-phone>{noPhone}</p>{/if}
   {#if asOf}<p class="h-asof">{asOf}</p>{/if}
   {#if problem}<p class="h-asof">{problem}</p>{/if}
   {#if resume}
-    <button class="h-resume" onclick={() => onopen(resume.chat, resume.project)}>
-      <span class="h-dim">Back to</span> <span class="h-ellip">{resume.label ?? "the chat you were in"}</span>
+    <button class="h-resume p2-g" onclick={() => onopen(resume.chat, resume.project)}>
+      <span class="h-dim">Back to</span> <span class="h-ellip">{resume.label ?? "the chat you were in"}</span> <P2Icon name="chev" cls="p2-chev" />
     </button>
   {/if}
 
-  <!-- Item 845: Home's stage — the bar, the tab row (Watching, the brief, Home's tasks, Chat); a task's tab draws its
-       view here in place of Home's own sections. Tell Home stays under every tab. -->
-  <HomeStage {client} {home} {scan} needs={total} {fil} tick={bump} bind:watching bind:where={stageWhere} onopen={(c, p) => onopen(c, p)} {onnote} />
+  <!-- The split at the top (mock phone 1; phone 2 adds the amber Needs you tile). Each tile jumps to its section. -->
+  <div class="p2-tiles" data-home-tiles>
+    {#if anyNeeds}
+      <button class="p2-tile p2-g need k-need" onclick={() => jump("needs")}><span class="p2-tn">{total + heldRoutes.length}</span><span class="p2-tl">Need{total + heldRoutes.length === 1 ? "s" : ""} you</span><i class="p2-tdot need"></i></button>
+    {/if}
+    <button class="p2-tile p2-g k-live" onclick={() => jump("running")}><span class="p2-tn" class:p2-shim={runCount > 0}>{runCount}</span><span class="p2-tl">Running</span><i class="p2-tdot live" class:still={runCount === 0}></i></button>
+    <button class="p2-tile p2-g k-done" onclick={() => jump("done")}><span class="p2-tn">{doneRows.length}</span><span class="p2-tl">{doneWin.label}</span><i class="p2-tdot done"></i></button>
+    {#if !anyNeeds}
+      <button class="p2-tile p2-g k-you" onclick={() => jump("recent")}><span class="p2-tn">{todayCount}</span><span class="p2-tl">Chats today</span><i class="p2-tdot you"></i></button>
+    {/if}
+  </div>
 
   {#if watching}
-  <!-- Item 944: Home starts simple and grows — a section with nothing in it is not drawn; the first time it has
-       something it arrives. While nothing needs him, one calm line says so. -->
-  {#if !anyNeeds && (loading || needsRead)}
-    <p class="h-calm" class:fil>{loading ? "Reading…" : bareHome ? "Nothing needs you. Home is watching — what needs you, today's scan and what is running show up here as they happen." : "Nothing needs you — Home is watching."}</p>
-  {/if}
-  <!-- 1. Needs you -->
+  <!-- 1. Needs you: one card each, amber, C4's brackets; Allow turns into Allowed before the card leaves (B4). -->
   {#if anyNeeds}
-  <div class="h-sec arrive" class:fil data-home-section="needs">
-    {@render head("needs", "Needs you", total)}
-    {#if !folded("needs")}
-      {#each cards as route (route.id)}
-        <StartCard
+  <div class="h-sec p2-arrive" class:fil data-home-section="needs" id="p2-needs">
+    {#each cards as route (route.id)}
+      <div class="p2-need"><StartCard
           {route}
           phone
           text={routeText(route, routeDrafts)}
@@ -641,97 +651,144 @@
           ontext={(t) => (routeDrafts = withRouteDraft(routeDrafts, route.id, t))}
           onstart={(pick) => void startCard(route.id, pick)}
           ondismiss={() => void dismissCard(route.id)}
-        />
-      {/each}
-      {#each heldRoutes as route (route.id)}
-        <RouteHeld {route} />
-      {/each}
-      {#if total + heldRoutes.length === 0}
-        <p class="h-empty">{loading ? "Reading…" : "Nothing needs you."}</p>
-      {/if}
-      {#each needs as row (row.key)}
-        {@const req = pendingFor(row.chat)}
-        <div class="h-row need" data-need={row.kind}>
-          <div class="h-row-top">
-            <span class="h-kind {row.kind}">{row.kind === "approval" ? "Approval" : row.kind === "question" ? "Question" : row.kind === "stuck" ? "Stuck" : row.kind === "job" ? "Job" : "Blocker"}</span>
-            <span class="h-row-title">{row.title}</span>
-            {#if row.at}<span class="h-when">{ago(row.at)}</span>{/if}
+        /></div>
+    {/each}
+    {#each heldRoutes as route (route.id)}
+      <div class="p2-need"><RouteHeld {route} /></div>
+    {/each}
+    {#each needs as row, ni (row.key)}
+      {@const req = pendingFor(row.chat)}
+      <div class="p2-need h-row need" class:allowed={allowedKey === row.key} data-need={row.kind} style:--d="{ni * 0.08}s">
+        {#if ni === 0}<i class="p2-bk tl"></i><i class="p2-bk tr"></i><i class="p2-bk bl"></i><i class="p2-bk br"></i>{/if}
+        <button class="nd-who" onclick={() => (detail = { kind: "need", row })} aria-label={`Details — ${row.title}`}>
+          <i class="nd-dot"></i><span class="h-kind {row.kind}">{row.kind === "approval" ? "Approval" : row.kind === "question" ? "Question" : row.kind === "stuck" ? "Stuck" : row.kind === "job" ? "Job" : "Blocker"}</span>
+          <span class="nd-title">{row.title}</span>{#if row.at}<span class="p2-ts k-need">{ago(row.at)}</span>{/if}<P2Icon name="chev" cls="p2-chev" />
+        </button>
+        {#if row.kind === "approval" && req && cardKind(req) === "call"}
+          <p class="nd-q">{toolSummary(req.name, req.input)}</p>
+          <div class="nd-btns">
+            <HapticTap class="p2-a {busyKey === row.key ? 'off' : ''}" disabled={busyKey === row.key} onpress={() => decide(row, "allow")}><P2Icon name="check" />Allow</HapticTap>
+            <HapticTap class="p2-bg p2-g {busyKey === row.key ? 'off' : ''}" disabled={busyKey === row.key} onpress={() => decide(row, "deny")}>Deny</HapticTap>
+            {#if row.chat}<button class="p2-bt" onclick={() => onopen(row.chat!, row.project)}>Open <P2Icon name="chev" cls="p2-chev" /></button>{/if}
           </div>
-          {#if row.kind === "approval" && req && cardKind(req) === "call"}
-            <p class="h-line">{toolSummary(req.name, req.input)}</p>
-            <div class="h-acts">
-              <button class="h-btn primary" disabled={busyKey === row.key} onclick={() => decide(row, "allow")}>Allow</button>
-              <button class="h-btn" disabled={busyKey === row.key} onclick={() => decide(row, "deny")}>Deny</button>
-              {#if row.chat}<button class="h-btn quiet" onclick={() => onopen(row.chat!, row.project)}>Open</button>{/if}
+          {#if allowedKey === row.key}<div class="nd-ok" aria-live="polite"><span class="okmark"><P2Icon name="check" /></span><span><b>Allowed</b><small>{row.title}</small></span></div>{/if}
+        {:else if row.kind === "job" && row.job && row.confirm}
+          <JobRunConfirm job={row.job} busy={busyKey === row.key} onanswer={(run) => confirmJob(row.job!, run)} />
+        {:else if row.kind === "job" && row.job}
+          <JobApproval job={row.job} busy={busyKey === row.key} onanswer={(how) => answerJob(row.job!, how)} />
+        {:else if row.kind === "blocker" && row.blocker}
+          {@const b = row.blocker}
+          {@const k = `${b.project}:${b.id}`}
+          <p class="nd-sub">{plainLine(row.line)}</p>
+          {#if openBlocker === k && blockerViews[k]}
+            <BlockerAnswer {ns} project={b.project} blocker={blockerViews[k]!} live={false} onanswered={() => { openBlocker = null; void load(); }} />
+          {:else}
+            <div class="nd-btns"><button class="p2-a" onclick={() => showBlocker(b)}>Answer</button></div>
+          {/if}
+        {:else if row.kind === "question" && row.chat && !req}
+          <!-- A turn-end question: his reply is the next message, kept as the chat's own draft. -->
+          <p class="nd-sub">{plainLine(row.line)}</p>
+          <div class="h-reply">
+            <textarea
+              class="p2-g"
+              rows="2"
+              placeholder="Reply in {row.title}…"
+              value={replyText(row.chat)}
+              oninput={(e) => typedReply(row.chat!, (e.currentTarget as HTMLTextAreaElement).value)}
+            ></textarea>
+            <div class="nd-btns">
+              <HapticTap class="p2-a h-btn primary {busyKey === row.key || !replyText(row.chat).trim() ? 'off' : ''}" disabled={busyKey === row.key || !replyText(row.chat).trim()} onpress={() => sendReply(row)}>Send</HapticTap>
+              <button class="p2-bt" onclick={() => onopen(row.chat!, row.project)}>Open <P2Icon name="chev" cls="p2-chev" /></button>
             </div>
-          {:else if row.kind === "job" && row.job && row.confirm}
-            <JobRunConfirm job={row.job} busy={busyKey === row.key} onanswer={(run) => confirmJob(row.job!, run)} />
-          {:else if row.kind === "job" && row.job}
-            <JobApproval job={row.job} busy={busyKey === row.key} onanswer={(how) => answerJob(row.job!, how)} />
-          {:else if row.kind === "blocker" && row.blocker}
+          </div>
+        {:else}
+          <p class="nd-sub">{plainLine(row.line)}</p>
+          {#if row.chat}<div class="nd-btns"><button class="p2-a" onclick={() => onopen(row.chat!, row.project)}>Open to answer</button></div>{/if}
+        {/if}
+      </div>
+    {/each}
+    {#if proposals > 0}
+      <p class="h-else h-else-line" data-home-proposals><span class="h-else-t">{proposalWords(proposals)}</span></p>
+    {/if}
+    {#if heldRows.length}
+      <button class="h-else" onclick={() => fold("held")} aria-expanded={!folded("held")} data-home-head="held">
+        <span class="h-chev" class:shut={folded("held")} aria-hidden="true">›</span>
+        <span class="h-else-t">{heldWords(heldRows.length)}</span>
+        <span class="h-else-n">in the count above</span>
+      </button>
+      {#if !folded("held")}
+        {#each heldRows as row (row.key)}
+          {#if row.blocker}
             {@const b = row.blocker}
             {@const k = `${b.project}:${b.id}`}
-            <p class="h-line">{plainLine(row.line)}</p>
-            {#if openBlocker === k && blockerViews[k]}
-              <BlockerAnswer {ns} project={b.project} blocker={blockerViews[k]!} live={false} onanswered={() => { openBlocker = null; void load(); }} />
-            {:else}
-              <div class="h-acts"><button class="h-btn primary" onclick={() => showBlocker(b)}>Answer</button></div>
-            {/if}
-          {:else if row.kind === "question" && row.chat && !req}
-            <!-- A turn-end question: his reply is the next message, kept as the chat's own draft. -->
-            <p class="h-line">{plainLine(row.line)}</p>
-            <div class="h-reply">
-              <textarea
-                rows="2"
-                placeholder="Reply in {row.title}…"
-                value={replyText(row.chat)}
-                oninput={(e) => typedReply(row.chat!, (e.currentTarget as HTMLTextAreaElement).value)}
-              ></textarea>
-              <div class="h-acts">
-                <button class="h-btn primary" disabled={busyKey === row.key || !replyText(row.chat).trim()} onclick={() => sendReply(row)}>Send</button>
-                <button class="h-btn quiet" onclick={() => onopen(row.chat!, row.project)}>Open</button>
-              </div>
+            <div class="p2-need h-row need" data-need="blocker">
+              <div class="nd-who"><i class="nd-dot"></i><span class="h-kind blocker">Blocker</span><span class="nd-title">{row.title}</span></div>
+              <p class="nd-sub">{plainLine(row.line)}</p>
+              {#if openBlocker === k && blockerViews[k]}
+                <BlockerAnswer {ns} project={b.project} blocker={blockerViews[k]!} live={false} onanswered={() => { openBlocker = null; void load(); }} />
+              {:else}
+                <div class="nd-btns"><button class="p2-a" onclick={() => showBlocker(b)}>Answer</button></div>
+              {/if}
             </div>
-          {:else}
-            <p class="h-line">{plainLine(row.line)}</p>
-            {#if row.chat}<div class="h-acts"><button class="h-btn primary" onclick={() => onopen(row.chat!, row.project)}>Open to answer</button></div>{/if}
           {/if}
-        </div>
-      {/each}
-      {#if proposals > 0}
-        <p class="h-else h-else-line" data-home-proposals><span class="h-else-t">{proposalWords(proposals)}</span></p>
-      {/if}
-      {#if heldRows.length}
-        <button class="h-else" onclick={() => fold("held")} aria-expanded={!folded("held")} data-home-head="held">
-          <span class="h-chev" class:shut={folded("held")} aria-hidden="true">›</span>
-          <span class="h-else-t">{heldWords(heldRows.length)}</span>
-          <span class="h-else-n">in the count above</span>
-        </button>
-        {#if !folded("held")}
-          {#each heldRows as row (row.key)}
-            {#if row.blocker}
-              {@const b = row.blocker}
-              {@const k = `${b.project}:${b.id}`}
-              <div class="h-row need" data-need="blocker">
-                <div class="h-row-top"><span class="h-kind blocker">Blocker</span><span class="h-row-title">{row.title}</span></div>
-                <p class="h-line">{plainLine(row.line)}</p>
-                {#if openBlocker === k && blockerViews[k]}
-                  <BlockerAnswer {ns} project={b.project} blocker={blockerViews[k]!} live={false} onanswered={() => { openBlocker = null; void load(); }} />
-                {:else}
-                  <div class="h-acts"><button class="h-btn primary" onclick={() => showBlocker(b)}>Answer</button></div>
-                {/if}
-              </div>
-            {/if}
-          {/each}
-        {/if}
+        {/each}
       {/if}
     {/if}
   </div>
   {/if}
 
-  <!-- 2. Today's scan -->
+  <!-- 2. Running: C's rail in a glass card; a row opens its detail (mock phone 13). -->
+  {#if runCount > 0}
+  <div class="h-sec" data-home-section="running" id="p2-running">
+    <div class="p2-eb k-live">Running <span class="n">{runCount}</span></div>
+    <div class="p2-rc p2-g p2-rail">
+      {#each running?.chats ?? [] as c, i (c.chat ?? `new-${i}`)}
+        <button class="p2-r" onclick={() => (detail = { kind: "run", c })} style:--d="{i * 0.1}s">
+          <span class="p2-nd live"></span>
+          <span class="p2-rb"><b class="p2-rv k-live">{c.title || "A new chat"}</b><small>{runningLine(c, now, c.chat ? (running?.contexts?.[c.chat] ?? null) : null)}</small></span>
+          <span class="p2-ts k-live">{elapsedShort(c.since, now)}</span><P2Icon name="chev" cls="p2-chev" />
+        </button>
+      {/each}
+    </div>
+  </div>
+  {/if}
+
+  <!-- 3. Done tonight (946's Handled rows inside the window); See all opens the bell's sheet. -->
+  {#if doneRows.length > 0}
+  <div class="h-sec" data-home-section="done" id="p2-done">
+    <div class="p2-eb k-done">{doneWin.label} <span class="n">{doneRows.length}</span><button class="p2-bt" onclick={toggleHandled}>See all</button></div>
+    <div class="p2-rc p2-g p2-rail">
+      {#each doneRows.slice(0, 3) as h, i (h.key)}
+        {@const m = doneMark(h.row.kind)}
+        <button class="p2-r" onclick={() => (detail = { kind: "done", h })} style:--d="{i * 0.1}s">
+          <span class="p2-nd" class:done={m.tone !== "bad"} class:failed={m.tone === "bad"}>{#if m.tone !== "bad"}<P2Icon name="check" />{/if}</span>
+          <span class="p2-rb"><b class="p2-rv {m.tone === 'bad' ? 'k-failed' : 'k-done'}">{h.row.label ?? m.mark}</b><small>{plainLine(h.row.line)}</small></span>
+          <span class="p2-ts {m.tone === 'bad' ? 'k-failed' : 'k-done'}">{clock12(Date.parse(h.row.at))}</span><P2Icon name="chev" cls="p2-chev" />
+        </button>
+      {/each}
+    </div>
+  </div>
+  {/if}
+
+  <!-- 4. Recent chats (mock phone 1): the drawer's Recents, newest four; All chats is the Chats tab. -->
+  {#if recent.length > 0}
+  <div class="h-sec" data-home-section="recent" id="p2-recent">
+    <div class="p2-eb">Recent chats{#if onchats}<button class="p2-bt" onclick={onchats}>All chats</button>{/if}</div>
+    <div class="p2-rc p2-g">
+      {#each recent.slice(0, 4) as r, i (r.pid + "/" + r.chat.id)}
+        <button class="p2-r" onclick={() => onopen(r.chat.id, r.pid || null)} style:--d="{i * 0.08}s">
+          <span class="p2-pdot p2-h{projectHue(r.pid || 'unfiled')}"></span>
+          <span class="p2-rb"><b class="p2-rv k-you">{r.chat.label}</b><small>{r.project ?? "No project"}</small></span>
+          <span class="p2-ts">{relWhen(lastActive(r.chat), now)}</span><P2Icon name="chev" cls="p2-chev" />
+        </button>
+      {/each}
+    </div>
+  </div>
+  {/if}
+
+  <!-- 5. Today's scan, folded as before. -->
   {#if scan}
-  <div class="h-sec arrive" class:fil data-home-section="scan">
+  <div class="h-sec p2-arrive" class:fil data-home-section="scan">
     {@render head("scan", scan && !scan.today ? "Last scan" : "Today's scan", null, scan ? scanWhen(scan, (ms) => clock12(ms)) : null)}
     {#if !folded("scan")}
       {#if !scanLoaded}
@@ -748,43 +805,23 @@
     {/if}
   </div>
   {/if}
-
-  <!-- 3. Done since you looked: item 946 — the Handled button in the header's corner (above). -->
-
-  <!-- 4. Running -->
-  {#if running?.chats.length}
-  <div class="h-sec arrive" class:fil data-home-section="running">
-    {@render head("running", "Running", running?.chats.length ?? 0)}
-    {#if !folded("running")}
-      {#if !running || running.chats.length === 0}
-        <p class="h-empty">Nothing is running.</p>
-      {:else}
-        {#each running.chats as c, i (c.chat ?? `new-${i}`)}
-          <button class="h-row link" disabled={!c.chat} onclick={() => c.chat && onopen(c.chat, c.project ?? null)}>
-            <span class="h-row-top">
-              <span class="h-kind run">Running</span>
-              <span class="h-row-title">{c.title || "A new chat"}</span>
-            </span>
-            <span class="h-line">{runningLine(c, Date.now(), c.chat ? (running.contexts?.[c.chat] ?? null) : null)}</span>
-          </button>
-        {/each}
-      {/if}
-    {/if}
-  </div>
-  {/if}
   {/if}
 
-  <!-- 5. Tell Home, and the Jobs row -->
+  <!-- Item 845: Home's stage (Watching, the brief, Home's tasks, Chat) — kept, below the cards. -->
+  <div class="p2-eb">Home's desk</div>
+  <HomeStage {client} {home} {scan} needs={total} {fil} tick={bump} bind:watching bind:where={stageWhere} onopen={(c, p) => onopen(c, p)} {onnote} />
+
+  <!-- 5. Tell Home: the box stays, under everything (item 1048: under Home's stage). -->
   <div class="h-sec tell" data-home-section="tell">
     <label class="h-tell-label" for="h-tell">Tell Home…</label>
-    <textarea id="h-tell" rows="2" bind:value={tell} oninput={typedTell} placeholder="Check why CI is red in Nightloom" data-home-tell></textarea>
+    <textarea id="h-tell" class="p2-g" rows="2" bind:value={tell} oninput={typedTell} placeholder="Check why CI is red in Nightloom" data-home-tell></textarea>
     <div class="h-acts">
       <span class="h-dim h-ellip">{home.chat ? "Goes to today's Home chat" : home.project ? "Starts Home's chat" : feed === null && (loading || problem) ? (loading ? "Reading Home…" : "Home could not be read yet") : "Home is not set up on this host yet"}</span>
       <!-- Item 1050 (his 11:32 PM shot): no Send while Home has nowhere to go; the words stay in the box. -->
-      <button class="h-btn primary" disabled={tellBusy || !tell.trim() || !homeTarget(home)} onclick={sendTell}>Send</button>
+      <HapticTap class="p2-a {tellBusy || !tell.trim() || !homeTarget(home) ? 'off' : ''}" disabled={tellBusy || !tell.trim() || !homeTarget(home)} onpress={sendTell}>Send</HapticTap>
     </div>
   </div>
-  {#if watching}
+  {#if !ondock}
   <button class="h-row link jobs" onclick={onjobs} data-home-jobs>
     <span class="h-row-top">
       <span class="h-row-title">Jobs</span>
@@ -792,14 +829,13 @@
       <span class="h-chev" aria-hidden="true">›</span>
     </span>
   </button>
-
-  <!-- 6. Home on this Mac (808's HomeSources) -->
-  {#if HomeSources}
+  {/if}
+  <!-- 6. Home on this Mac (808's HomeSources): moved to Settings (mock phone 12); here only without a Settings door. -->
+  {#if HomeSources && !onsettings}
     <div class="h-sec" data-home-section="sources">
       {@render head("sources", "Home on this Mac", null)}
       {#if !folded("sources")}<HomeSources {client} />{/if}
     </div>
-  {/if}
   {/if}
   <div class="h-foot"></div>
   {#if msg || queued > 0}
@@ -807,7 +843,371 @@
   {/if}
 </section>
 
+<!-- Item 1048 mock phone 4: the bell's sheet — tonight's events on a rail, Mark all seen, Push to this iPhone. -->
+{#if kept.handledOpen}
+  <div class="p2-scrim" onclick={toggleHandled} role="presentation"></div>
+  <div class="p2-sheet" role="dialog" aria-label="Notifications" data-home-section="handled">
+    <span class="p2-grab"></span>
+    <div class="p2-sh-head">
+      <b>Notifications</b>
+      <span class="h-extra">{handled.unseen ? `${handled.unseen} not seen` : handled.list.length ? "all seen" : ""}</span>
+      {#if handled.unseen}<button class="p2-bt" onclick={markSeen}>Mark all seen</button>{/if}
+      <button class="p2-gi s36 p2-g" onclick={toggleHandled} aria-label="Close"><P2Icon name="x" /></button>
+    </div>
+    <div class="p2-sh-body">
+      {#if onpush}
+        <button class="p2-r p2-g pushrow" onclick={onpush}><span class="p2-rb"><b>Push to this phone</b><small>Needs-you and finished turns, on the lock screen</small></span><P2Icon name="chev" cls="p2-chev" /></button>
+      {/if}
+      {#if handled.list.length === 0}
+        <p class="p2-empty">Nothing handled yet.</p>
+      {:else}
+        <div class="p2-rc p2-g p2-rail">
+          {#each handled.list as h (h.key)}
+            {@const r = h.row}
+            {@const m = doneMark(r.kind)}
+            <div class="p2-hrow" class:seen={!h.unseen}>
+              <button class="p2-r" disabled={!r.chat} onclick={() => { markOne(h.key); if (r.chat) { kept = { ...kept, handledOpen: false }; saveHomeKept(kept); onopen(r.chat, r.project ?? null); } }}>
+                <span class="p2-nd" class:done={m.tone === "ok"} class:failed={m.tone === "bad"} class:need={h.unseen && m.tone !== "bad"}>{#if m.tone === "ok"}<P2Icon name="check" />{/if}</span>
+                <span class="p2-rb"><b>{r.label ?? "A chat"}</b><small>{m.mark} · {plainLine(r.line)}</small></span>
+                <span class="p2-ts {m.tone === 'bad' ? 'k-failed' : 'k-done'}">{shortWhen(r.at)}</span>
+              </button>
+              {#if h.unseen}<button class="h-hseen" onclick={() => markOne(h.key)} aria-label={`Mark seen — ${r.label ?? r.line}`}>✓</button>{/if}
+            </div>
+          {/each}
+        </div>
+        {#if handled.more > 0}<p class="p2-empty">{handled.more} older, seen — not shown.</p>{/if}
+      {/if}
+    </div>
+  </div>
+{/if}
+
+<!-- Item 1048 mock phones 13–15: what tapping a row opens, pushed from the right. -->
+{#if detail}
+  <section class="p2-detail p2-pushin" aria-label="Details" data-home-detail={detail.kind}>
+    <header class="p2-top">
+      <button class="p2-gi p2-g" onclick={() => (detail = null)} aria-label="Back"><P2Icon name="back" /></button>
+      <span class="p2-t2"></span>
+    </header>
+    <div class="p2-dpad">
+      {#if detail.kind === "run"}
+        {@const c = detail.c}
+        <span class="p2-chip3 k-live"><span class="p2-nd live"></span>Running · {elapsedShort(c.since, now) || "just started"}</span>
+        <h2 class="p2-dh2">{c.title || "A new chat"}</h2>
+        <div class="p2-stats p2-g">
+          <div><small>Started</small><b>{c.since ? clock12(c.since) : "—"}</b></div>
+          <div><small>Context</small><b>{c.chat && running?.contexts?.[c.chat] ? `${Math.round(running.contexts[c.chat] / 1000)}k` : "—"}</b></div>
+          <div><small>Waiting</small><b>{c.waiting ?? 0}</b></div>
+        </div>
+        <p class="p2-quote p2-g">{runningLine(c, now, c.chat ? (running?.contexts?.[c.chat] ?? null) : null)}{c.on_screen ? " · on the Mac's screen" : ""}</p>
+        <div class="p2-dact col">
+          {#if c.chat}<HapticTap class="p2-a wide" onpress={() => { const id = c.chat!; detail = null; onopen(id, c.project ?? null); }}>Open chat</HapticTap>{/if}
+        </div>
+      {:else if detail.kind === "need"}
+        {@const row = detail.row}
+        {@const req = pendingFor(row.chat)}
+        <span class="p2-chip3 k-need"><span class="p2-nd need"></span>Needs you{row.at ? ` · ${ago(row.at)}` : ""}</span>
+        <h2 class="p2-dh2">{row.title}</h2>
+        {#if req && cardKind(req) === "call"}
+          <div class="p2-term"><span class="pr">$</span>{toolSummary(req.name, req.input)}</div>
+        {/if}
+        <p class="p2-quote p2-g">{plainLine(row.line)}</p>
+        <div class="p2-dact col">
+          {#if row.kind === "approval" && req && cardKind(req) === "call"}
+            <HapticTap class="p2-a wide" onpress={() => { detail = null; void decide(row, "allow"); }}>Allow once</HapticTap>
+            <div class="p2-row2">
+              <HapticTap class="p2-bg p2-g danger" onpress={() => { detail = null; void decide(row, "deny"); }}>Deny</HapticTap>
+              {#if row.chat}<button class="p2-bg p2-g" onclick={() => { detail = null; onopen(row.chat!, row.project); }}>Open chat</button>{/if}
+            </div>
+          {:else if row.chat}
+            <button class="p2-a wide" onclick={() => { detail = null; onopen(row.chat!, row.project); }}>Open to answer</button>
+          {/if}
+        </div>
+      {:else}
+        {@const r = detail.h.row}
+        {@const m = doneMark(r.kind)}
+        <span class="p2-chip3 {m.tone === 'bad' ? 'k-failed' : 'k-done'}"><span class="p2-nd" class:done={m.tone !== "bad"} class:failed={m.tone === "bad"}></span>{m.mark} · {clock12(Date.parse(r.at))}</span>
+        <h2 class="p2-dh2">{r.label ?? m.mark}</h2>
+        <p class="p2-quote p2-g">{plainLine(r.line)}</p>
+        <div class="p2-dact col">
+          {#if r.chat}<button class="p2-a wide" onclick={() => { const h = detail?.kind === "done" ? detail.h : null; detail = null; if (h) markOne(h.key); onopen(r.chat!, r.project ?? null); }}>Open its chat</button>{/if}
+        </div>
+      {/if}
+    </div>
+  </section>
+{/if}
+
 <style>
+  /* ---- Item 1048: the round-2 Home (mock phones 1–4, 13–15); the shared recipe is phoneR2.css ---- */
+  .home.p2-home {
+    padding-left: max(14px, env(safe-area-inset-left, 0px));
+    padding-right: max(14px, env(safe-area-inset-right, 0px));
+    padding-bottom: calc(120px + env(safe-area-inset-bottom, 0px));
+  }
+  .home.p2-home > * {
+    max-width: 760px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .h-top2 {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding: 0;
+    margin-bottom: 4px;
+    background: linear-gradient(180deg, var(--paper) 70%, transparent);
+  }
+  .p2-t2.h-title {
+    flex: 1;
+    font-size: 24px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    margin: 0;
+  }
+  .h-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .p2-home .h-sec {
+    margin-top: 0;
+    border: 0;
+    padding: 0;
+  }
+  .p2-home .h-resume {
+    all: unset;
+    box-sizing: border-box;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    margin: 4px 0 10px;
+    padding: 10px 14px;
+    border-radius: 16px;
+    font-size: 14px;
+  }
+  .p2-home .h-resume .h-ellip {
+    flex: 1;
+  }
+  .p2-tdot.still {
+    animation: none;
+    opacity: 0.4;
+  }
+  .p2-need {
+    display: block;
+  }
+  .p2-need :global(.sc) {
+    background: none;
+    border: 0;
+  }
+  .nd-who {
+    all: unset;
+    box-sizing: border-box;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    font: 500 11px var(--mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+  .nd-who .h-kind {
+    font: inherit;
+    color: var(--accent-ink);
+    background: none;
+    border: 0;
+    padding: 0;
+  }
+  .nd-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-transform: none;
+    letter-spacing: 0;
+    font: 500 12.5px var(--sans);
+    color: var(--ink2);
+  }
+  .nd-dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
+    animation: p2-breathe 1.8s ease-in-out infinite;
+  }
+  .nd-q {
+    font-size: 16.5px;
+    font-weight: 500;
+    line-height: 1.4;
+    margin: 10px 0 4px;
+    word-break: break-word;
+  }
+  .nd-sub {
+    font-size: 13.5px;
+    color: var(--ink2);
+    margin: 8px 0 0;
+    line-height: 1.45;
+  }
+  .nd-btns {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .p2-need.allowed > :not(.nd-ok):not(.p2-bk) {
+    opacity: 0;
+    transition: opacity 180ms;
+  }
+  .p2-need.allowed {
+    border-color: color-mix(in srgb, var(--done) 55%, transparent);
+    transition: border-color 220ms;
+  }
+  .nd-ok {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 20px;
+    animation: p2-rise 260ms var(--spring) both;
+  }
+  .nd-ok b {
+    display: block;
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .nd-ok small {
+    font: 12.5px var(--mono);
+    color: var(--dim);
+  }
+  .okmark {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    color: var(--done);
+    background: var(--p2-done-soft);
+    border: 1px solid color-mix(in srgb, var(--done) 50%, transparent);
+    box-shadow: 0 0 14px color-mix(in srgb, var(--done) 30%, transparent);
+  }
+  .p2-need textarea,
+  .tell textarea {
+    width: 100%;
+    margin-top: 10px;
+    padding: 10px 14px;
+    border-radius: 16px;
+    color: var(--ink);
+    font: 15px var(--sans);
+    resize: none;
+  }
+  .p2-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: rgba(0, 0, 0, 0.35);
+    animation: p2-fade 200ms ease both;
+  }
+  .p2-sheet {
+    position: fixed;
+    left: 6px;
+    right: 6px;
+    bottom: 6px;
+    top: max(70px, calc(env(safe-area-inset-top, 0px) + 56px));
+    z-index: 51;
+    display: flex;
+    flex-direction: column;
+    border-radius: 30px 30px 40px 40px;
+    padding: 10px 12px 0;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.01) 30%), color-mix(in srgb, var(--sheet) 96%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 10%, rgba(255, 255, 255, 0.1));
+    box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.5);
+    animation: p2-sheetup 340ms var(--spring) both;
+    max-width: 760px;
+    margin: 0 auto;
+    box-sizing: border-box;
+  }
+  .p2-sh-head {
+    gap: 10px;
+  }
+  .p2-sh-head b {
+    flex: 1;
+  }
+  .p2-sh-head .p2-bt {
+    margin-left: 0;
+  }
+  .p2-sh-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 0 30px;
+  }
+  .pushrow {
+    border-radius: 18px;
+    margin-bottom: 12px;
+  }
+  .p2-hrow {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .p2-hrow + .p2-hrow {
+    border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  }
+  .p2-hrow .p2-r + .h-hseen {
+    margin-right: 8px;
+  }
+  .p2-hrow.seen .p2-rb b {
+    color: var(--ink2);
+    font-weight: 400;
+  }
+  .p2-detail {
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    overflow-y: auto;
+    background: var(--paper);
+    color: var(--ink);
+    padding: env(safe-area-inset-top, 0px) max(6px, env(safe-area-inset-right, 0px)) 40px max(6px, env(safe-area-inset-left, 0px));
+    box-sizing: border-box;
+  }
+  .p2-dpad {
+    padding: 8px 14px 0;
+    max-width: 760px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .p2-dpad > :not(.p2-chip3) {
+    align-self: stretch;
+  }
+  @keyframes p2-fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes p2-sheetup {
+    from {
+      transform: translateY(105%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .p2-sheet,
+    .p2-scrim,
+    .nd-ok {
+      animation: none;
+    }
+  }
   .home {
     position: fixed;
     inset: 0;

@@ -61,9 +61,12 @@ describe("845 batch 3: the phone's stage", () => {
 
   it("keeps Tell Home under every tab and Home's own sections under Watching", () => {
     expect(homeFirstSrc).toContain("<HomeStage {client} {home} {scan}");
+    // Item 1048: Home's own sections (under Watching), then the stage, then Tell Home under every tab.
     const tell = homeFirstSrc.indexOf("<!-- 5. Tell Home");
-    const before = homeFirstSrc.slice(homeFirstSrc.indexOf("{#if watching}"), tell);
-    expect(before.trimEnd().endsWith("{/if}")).toBe(true);
+    const stage = homeFirstSrc.indexOf("<HomeStage {client}");
+    const before = homeFirstSrc.slice(homeFirstSrc.indexOf("{#if watching}"), stage);
+    expect(before.slice(0, before.lastIndexOf("<!--")).trimEnd().endsWith("{/if}")).toBe(true);
+    expect(stage).toBeLessThan(tell);
     expect(homeStageSrc).toContain('if (home.chat) onopen(home.chat, home.project);');
   });
 });
