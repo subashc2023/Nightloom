@@ -234,13 +234,59 @@ fn the_headline_rule_takes_topics_and_refuses_findings_figures_quotes_and_hedges
 }
 
 #[test]
-fn subjects_are_read_one_line_per_asked_id() {
-    let reply = "Here they are:\nC-70 | whether anything was decided after the call\n- D-7 | the choice of episode length.\n`C-73 | what the paper says`\nC-999 | not asked\nnot a subject line\n";
-    let got = parse_subjects(reply, &["C-70", "D-7", "C-73"]);
+fn subjects_are_read_one_line_per_asked_thread_and_id() {
+    let reply = "Here they are:\np | C-70 | whether anything was decided after the call\n- p | D-7 | the choice of episode length.\n`p | C-73 | what the paper says`\np | C-999 | not asked\nq | C-70 | not due in q\nnot a subject line\nC-70 | no slug\n";
+    let got = parse_subjects(reply, &[("p", "C-70"), ("p", "D-7"), ("p", "C-73")]);
     assert_eq!(got.len(), 3, "{got:?}");
-    assert_eq!(got["C-70"], "whether anything was decided after the call");
-    assert_eq!(got["D-7"], "the choice of episode length");
-    assert_eq!(got["C-73"], "what the paper says");
+    assert_eq!(
+        got[&("p".into(), "C-70".into())],
+        "whether anything was decided after the call"
+    );
+    assert_eq!(
+        got[&("p".into(), "D-7".into())],
+        "the choice of episode length"
+    );
+    assert_eq!(got[&("p".into(), "C-73".into())], "what the paper says");
+}
+
+#[test]
+fn the_same_id_in_two_threads_keeps_two_subjects() {
+    let reply = "a | C-78 | his proposal to show the technology by animation\nb | C-78 | design lessons from neuroscience\n";
+    let got = parse_subjects(reply, &[("a", "C-78"), ("b", "C-78")]);
+    assert_eq!(got.len(), 2);
+    assert_eq!(
+        got[&("a".into(), "C-78".into())],
+        "his proposal to show the technology by animation"
+    );
+    assert_eq!(
+        got[&("b".into(), "C-78".into())],
+        "design lessons from neuroscience"
+    );
+}
+
+#[test]
+fn every_grep_hint_finds_its_row_in_the_thread_file() {
+    let t = "# Thread: G\n\n## Start here\nAs of 2026-11-30 — g.\n\n## Claims\n| id | Claim | Tag | Status | Pointer |\n|---|---|---|---|---|\n| C-1 | First one. | user_stated | decided | ev 1 |\n| C-1 | A repeat of the id. | user_stated | decided | ev 2 |\n\n## Tried and failed / rejected\n| What | Who rejected | Reason | Pointer |\n|---|---|---|---|\n| Deferral to a human as \"the answer\" for steps 2-3 (it's too late) | he | no | ev 3 |\n| Hand-picked library | he | leaks | ev 4 |\n";
+    let rows = rows_of(t);
+    let mut checked = 0;
+    for r in &rows {
+        let Some(g) = row_grep("g", r) else { continue };
+        // `grep -n 'a.*b' <file>` between the first pair of quotes.
+        let pat = g.split('\'').nth(1).unwrap();
+        assert!(!pat.contains('"') && !pat.contains('`'), "{pat}");
+        let re = regex::Regex::new(pat).unwrap();
+        let hits: Vec<&str> = t.lines().filter(|l| re.is_match(l)).collect();
+        assert!(
+            hits.iter().any(|l| *l == r.text),
+            "{g} misses {}: {hits:?}",
+            r.id
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 3, "two tried rows and the repeated id");
+    let dup = rows.iter().find(|r| r.id == "C-1#2").unwrap();
+    assert!(row_grep("g", dup).unwrap().contains("grep -n 'C-1' "));
+    assert!(row_grep("g", rows.iter().find(|r| r.id == "C-1").unwrap()).is_none());
 }
 
 /// A thread of `n` claims C-1..C-n (C-2 rejected) and two tried rows.
@@ -295,7 +341,7 @@ fn the_index_copies_status_and_tag_verbatim_and_names_the_grep() {
     // An untagged tried row carries no brackets.
     let tried = rows.iter().find(|r| r.kind == RowKind::Tried).unwrap();
     assert!(text.contains(&format!(
-        " — tried, rejected (thread proof-of-concept {})",
+        " — tried, rejected — find it: `grep -n 'Full.*simulation' .agents/threads/proof-of-concept/thread.md` (thread proof-of-concept {})",
         tried.id
     )));
     // Every headline is a subject the rule accepts.
@@ -392,7 +438,7 @@ async fn a_lift_lists_accepted_subjects_and_a_refused_subject_stays_due() {
         .id
         .clone();
     let reply = format!(
-        "D-7 | the choice of episode length\nC-70 | whether anything was decided after the call\nC-72 | the Opus 4.7 call he agreed to\nC-73 | what the paper says\n{tried} | why a full simulation was dropped\n"
+        "proof-of-concept | D-7 | the choice of episode length\nproof-of-concept | C-70 | whether anything was decided after the call\nproof-of-concept | C-72 | the Opus 4.7 call he agreed to\nproof-of-concept | C-73 | what the paper says\nproof-of-concept | {tried} | why a full simulation was dropped\n"
     );
     let (mut chat, seen) = chat_recording(vec![says(&reply)]);
     let cancel = CancellationToken::new();
@@ -439,7 +485,9 @@ async fn a_lift_lists_accepted_subjects_and_a_refused_subject_stays_due() {
     let again = plan(&config);
     assert_eq!(ids(&again[0].threads[0].rows), ["C-72"]);
     // Next run asks only C-72; an accepted answer settles it.
-    let (mut chat, seen) = chat_recording(vec![says("C-72 | the model's call he agreed to")]);
+    let (mut chat, seen) = chat_recording(vec![says(
+        "proof-of-concept | C-72 | the model's call he agreed to",
+    )]);
     let next = run(&mut chat, &config, Some(day), &cancel, &mut |_| {})
         .await
         .unwrap();
@@ -472,7 +520,7 @@ async fn a_struck_row_leaves_the_index_on_the_next_run_without_a_turn() {
     let reply: String = rows
         .iter()
         .filter(|r| r.needs_subject())
-        .map(|r| format!("{} | {}\n", r.id, words_for(&r.id)))
+        .map(|r| format!("proof-of-concept | {} | {}\n", r.id, words_for(&r.id)))
         .collect();
     let mut chat = chat_scripted(vec![says(&reply)]);
     let cancel = CancellationToken::new();
@@ -502,7 +550,9 @@ async fn a_struck_row_leaves_the_index_on_the_next_run_without_a_turn() {
 #[tokio::test]
 async fn an_interrupted_lift_leaves_the_ledger_where_it_was() {
     let (config, ws) = fixture("interrupt", "proof-of-concept", THREAD);
-    let mut chat = chat_scripted(vec![says("D-7 | the choice of episode length")]);
+    let mut chat = chat_scripted(vec![says(
+        "proof-of-concept | D-7 | the choice of episode length",
+    )]);
     let cancel = CancellationToken::new();
     cancel.cancel();
     let out = run(&mut chat, &config, None, &cancel, &mut |_| {})
@@ -531,7 +581,9 @@ async fn nothing_due_means_no_turn_and_no_spend() {
 #[tokio::test]
 async fn a_trashed_thread_gets_one_line_in_the_index_and_its_headlines_go() {
     let (config, ws) = fixture("trash", "proof-of-concept", THREAD);
-    let mut chat = chat_scripted(vec![says("D-7 | the choice of episode length")]);
+    let mut chat = chat_scripted(vec![says(
+        "proof-of-concept | D-7 | the choice of episode length",
+    )]);
     let cancel = CancellationToken::new();
     run(&mut chat, &config, None, &cancel, &mut |_| {})
         .await
@@ -600,8 +652,11 @@ fn rows_sharing_an_id_keep_their_own_ledger_slots_and_settle() {
     settle_all(&mut l, &rows, "2026-11-30");
     assert!(due(&rows_of(t), Some(&l)).is_empty(), "no row alternates");
     // A `#n` id parses back from a reply.
-    let got = parse_subjects("C-1#2 | the repeated entry", &["C-1", "C-1#2"]);
-    assert_eq!(got["C-1#2"], "the repeated entry");
+    let got = parse_subjects(
+        "t | C-1#2 | the repeated entry",
+        &[("t", "C-1"), ("t", "C-1#2")],
+    );
+    assert_eq!(got[&("t".into(), "C-1#2".into())], "the repeated entry");
 }
 
 #[test]
