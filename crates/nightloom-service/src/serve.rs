@@ -731,14 +731,17 @@ impl ServeHost {
             );
             spec.mcp_config = Some(serde_json::json!({ "mcpServers": servers }).to_string());
         }
-        rail.apply_ask(&mut spec);
+        // An incognito chat keeps its hook whatever the rail says (item
+        // 1059): `apply_incognito` puts it in the Ask position so each read
+        // shows the phone its card.
+        if !incognito {
+            rail.apply_ask(&mut spec);
+        }
         spec.apply_mode(session.mode());
+        // Item 1059: every read on its own card (the phone shows it), or
+        // none at all where no card can be shown.
         if incognito {
-            let projects = lock(&self.registry).projects();
-            spec.apply_incognito(crate::incognito::denied_roots(
-                Some(&self.cfg.home),
-                &projects,
-            ));
+            spec.apply_incognito();
         }
         spec.apply_kind(declared);
         spec.apply_kind_policy(session.kind(), declared);
@@ -3790,7 +3793,14 @@ esac
         );
         assert!(spec.add_dirs.is_empty(), "{:?}", spec.add_dirs);
         assert!(spec.incognito && !spec.auto_memory);
-        assert!(spec.denied_reads.contains(&root), "{:?}", spec.denied_reads);
+        // Item 1059: every read on its own card, or none where no card shows.
+        match &spec.ask {
+            Some(ask) => {
+                assert_eq!(ask.mode, crate::agent::AskMode::Ask);
+                assert!(spec.denied_reads.is_empty(), "{:?}", spec.denied_reads);
+            }
+            None => assert_eq!(spec.denied_reads, vec![PathBuf::from("/")]),
+        }
         let args = spec.args("what do you know about me?");
         assert!(!args.join(" ").contains("Basket"), "{args:?}");
 

@@ -54,6 +54,7 @@ import type { AsideAnchor } from "./asideCard";
 import { loadFold, loadFoldRecords, storedFold, type AsideFold, type FoldRecord } from "./asideFold";
 import type { Attachment } from "./types";
 import type { AsideMoved } from "./state/asides.svelte";
+import { cleanSize, type AsideSize } from "./asideFit";
 import { cleanMoved } from "./asideMove";
 import { cleanChanges, type AsideChange } from "./asideNotes";
 import { plainOneLine } from "./plainMd";
@@ -280,6 +281,8 @@ interface StoredAside {
   /** Item 734: where he moved the card, in the chat column's px
    *  (`asideMove.ts`), so a relaunch puts it back there. */
   moved?: AsideMoved;
+  /** Item 1055: the size he gave the card (`asideFit.ts`). */
+  size?: AsideSize;
   /** Item 735: minimized to one line, and an answer landed since. */
   minimized?: true;
   newReply?: true;
@@ -362,6 +365,8 @@ function storeAside(a: Aside): StoredAside | null {
   if (typeof a.effort === "string") out.effort = a.effort.trim().slice(0, 80);
   const moved = a.moved ? cleanMoved(a.moved) : null;
   if (moved) out.moved = moved;
+  const size = a.size ? cleanSize(a.size) : null;
+  if (size) out.size = size;
   if (a.minimized) {
     out.minimized = true;
     if (a.newReply) out.newReply = true;
@@ -504,6 +509,9 @@ function loadAside(v: unknown): Aside | null {
     // Item 734: where he moved the card; one kept from a passage needs it.
     const moved = cleanMoved(a.moved);
     if (moved && (moved.from === "column" || anchor)) x.moved = moved;
+    // Item 1055: the size he gave the card.
+    const size = cleanSize(a.size);
+    if (size) x.size = size;
     // Item 735: minimized, and its dot.
     if (a.minimized === true) {
       x.minimized = true;

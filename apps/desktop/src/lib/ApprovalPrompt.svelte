@@ -20,6 +20,7 @@
   import { isPlaywright } from "./playwright";
   // Item 784: the runaway guard's card.
   import StuckCard from "./StuckCard.svelte";
+  import { INCOGNITO_READ_NOTE, isIncognitoRead } from "./incognitoRead";
   import { isStuck } from "./stuck";
   import SecretCard from "./SecretCard.svelte";
   import { isSecretRequest } from "./secret";
@@ -138,6 +139,8 @@
   // Item 993d (blockers 2304, 2346): a send reaches other people and runs only on this card's answer, every time —
   // the service never reads a standing allow for one, so no "for this chat" or "always" is offered.
   const sends = $derived(kind === "call" && isSend(req.name));
+  // Item 1059: an incognito chat's read — this one item, once; no standing allow.
+  const oneRead = $derived(kind === "call" && isIncognitoRead(req.name));
   const folderScope = $derived(
     addsFolder && (req.input as { scope?: unknown } | undefined)?.scope === "project" ? "project" : "chat",
   );
@@ -721,6 +724,11 @@
           </div>
         </div>
       {/if}
+      {#if oneRead && !req.kind}
+        <div class="arg">
+          <div class="why open" data-card-note data-card-incognito>{INCOGNITO_READ_NOTE}</div>
+        </div>
+      {/if}
       {#if sends && !req.kind}
         <div class="arg">
           <div class="why open" data-card-note data-card-send>This reaches other people, so it asks every time: this one call, once.</div>
@@ -732,7 +740,7 @@
         >
         {#if req.kind === "connector"}
           <button class="ns-btn" data-act="always" data-pick use:tip={ALWAYS_READ_TIP} onclick={() => decide("always")}>Allow always</button>
-        {:else if !sends && req.aside === undefined && !addsFolder && req.kind !== "remember" && req.kind !== "home_write"}
+        {:else if !sends && !oneRead && req.aside === undefined && !addsFolder && req.kind !== "remember" && req.kind !== "home_write"}
           <button
             class="ns-btn"
             data-pick

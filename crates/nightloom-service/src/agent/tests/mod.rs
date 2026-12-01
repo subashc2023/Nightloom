@@ -1274,10 +1274,8 @@ fn apply_incognito_drops_his_files_and_denies_his_folders() {
     s.browser = true;
     s.claude_ai_connectors = true;
     s.apply_mode(ChatMode::Incognito);
-    s.apply_incognito(vec![
-        PathBuf::from("/Users/x/.nightloom"),
-        PathBuf::from("/Users/x/.claude"),
-    ]);
+    // No card to show (no hook): item 1059's fallback refuses every read.
+    s.apply_incognito();
     let a = s.args("hi");
     let joined = a.join(" ");
     assert!(!a.iter().any(|x| x == "--add-dir"), "{a:?}");
@@ -1296,19 +1294,80 @@ fn apply_incognito_drops_his_files_and_denies_his_folders() {
         .iter()
         .map(|r| r.as_str().unwrap())
         .collect();
-    for want in [
-        "Read(//Users/x/.nightloom/**)",
-        "Read(//Users/x/.nightloom)",
-        "Read(//Users/x/.claude/**)",
-    ] {
-        assert!(deny.contains(&want), "{want} not in {deny:?}");
-    }
+    assert_eq!(deny, vec!["Read(//**)"]);
+    // No account email (item 1059).
+    assert!(
+        s.env_set()
+            .contains(&("CLAUDE_CODE_SESSION_ORIGIN", "claude_ai_chat".to_string())),
+        "{:?}",
+        s.env_set()
+    );
+    assert!(
+        !spec()
+            .env_set()
+            .iter()
+            .any(|(k, _)| *k == "CLAUDE_CODE_SESSION_ORIGIN")
+    );
     // Only one `--settings` (the CLI keeps the last).
     assert_eq!(a.iter().filter(|x| *x == "--settings").count(), 1);
     // A normal chat is untouched.
     let normal = spec().args("hi");
     assert!(!normal.iter().any(|x| x == "--setting-sources"));
     assert!(!normal.join(" ").contains("permissions"));
+}
+
+/// Item 1059: an incognito chat with a card pauses every read on it — the
+/// Ask position (`default`, never `auto`, whatever the rail said), the
+/// hook's matcher led by `Read|Glob|Grep`, `--every-call` on its command —
+/// and no deny list, so he can approve any one item.
+#[test]
+fn an_incognito_chat_asks_for_every_read() {
+    let mut s = spec();
+    s.permission_mode = Some("auto".into());
+    s.ask = Some(AskSpec {
+        hook: vec!["/bin/nightloom".into(), "--permission-hook".into()],
+        dir: PathBuf::from("/tmp/ask-1059"),
+        mode: AskMode::Auto,
+        subagents_auto: true,
+    });
+    s.apply_mode(ChatMode::Incognito);
+    s.apply_incognito();
+    let a = s.args("hi");
+    let i = a.iter().position(|x| x == "--permission-mode").unwrap();
+    assert_eq!(a[i + 1], "default");
+    let i = a.iter().position(|x| x == "--settings").unwrap();
+    let v: serde_json::Value = serde_json::from_str(&a[i + 1]).unwrap();
+    assert!(v.get("permissions").is_none(), "{v}");
+    let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
+    let ask = pre
+        .iter()
+        .find(|e| {
+            e["hooks"][0]["command"]
+                .as_str()
+                .unwrap()
+                .contains("ask-1059")
+        })
+        .expect("the Ask hook");
+    assert!(
+        ask["matcher"]
+            .as_str()
+            .unwrap()
+            .starts_with("Read|Glob|Grep|"),
+        "{ask}"
+    );
+    assert!(
+        ask["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains("'--every-call'"),
+        "{ask}"
+    );
+    // A normal chat's hook has neither.
+    let mut n = spec();
+    n.ask = s.ask.clone();
+    let joined = n.args("hi").join(" ");
+    assert!(!joined.contains("--every-call"), "{joined}");
+    assert!(!joined.contains("Read|Glob|Grep"), "{joined}");
 }
 
 #[test]

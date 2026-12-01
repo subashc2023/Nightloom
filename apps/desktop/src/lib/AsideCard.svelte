@@ -24,7 +24,8 @@
   import { tick } from "svelte";
   import { asideCardScrollKey } from "./scroll.svelte";
   import type { Aside } from "./state.svelte";
-  import { footCardMax, type Placement } from "./asideCard";
+  import { EDGE_MARGIN, footCardMax, type Placement } from "./asideCard";
+  import { EDGES, asideFitRows, edgeCursor, fitSize, resizeRect, type Edge, type Rect } from "./asideFit";
   import MoveZone from "./MoveZone.svelte";
   import AsideFoldPanel from "./AsideFoldPanel.svelte";
   import CopyButton from "./CopyButton.svelte";
@@ -246,6 +247,101 @@
   );
   /** Whatever may change the card's room, so the box measures again. */
 
+  /*
+   * Item 1055 (his "I cannot expand or change the size of the aside box by dragging at the corners … or like on the
+   * edges"): every edge and corner resizes the floating card (not the side panel, which is the column's furniture,
+   * nor the minimized line). While a handle is held the card is drawn `fixed` at the live rect (as a held move is);
+   * let go, the size is kept on the thread (`aside.size`, saved with it) and a card whose top or left moved is kept
+   * where it now is (`aside.moved`, item 734's column px). A double-click on a handle gives the card back its own
+   * size.
+   */
+  const resizable = $derived(movable && !minimized && !folded);
+  let rz = $state<Rect | null>(null);
+  /** The card's width as drawn, and the transcript viewport's height: the room a kept size is drawn in. */
+  let cardWidth = $state(0);
+  let viewH = $state(0);
+  $effect(() => {
+    const v = viewport;
+    if (!v || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => (viewH = v.clientHeight));
+    ro.observe(v);
+    viewH = v.clientHeight;
+    return () => ro.disconnect();
+  });
+  const kept = $derived(
+    panel || minimized || !aside.size
+      ? null
+      : fitSize(aside.size, { width: frameWidth > 0 ? frameWidth : 0, height: viewH > 0 ? viewH - 2 * EDGE_MARGIN : 0 }),
+  );
+  function rzDown(e: PointerEvent, edge: Edge): void {
+    if (!resizable || !root || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const r = root.getBoundingClientRect();
+    const start: Rect = { left: r.left, top: r.top, width: r.width, height: r.height };
+    const f = frame?.getBoundingClientRect();
+    const v = viewport?.getBoundingClientRect();
+    // Never off-screen: across, the chat column (the window when it is not measured); down, the viewport.
+    const bounds = {
+      left: Math.max(0, f ? f.left : 0),
+      right: Math.min(window.innerWidth, f ? f.right : window.innerWidth),
+      top: Math.max(0, v ? v.top : 0),
+      bottom: Math.min(window.innerHeight, v ? v.bottom : window.innerHeight),
+    };
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture?.(e.pointerId);
+    rz = start;
+    const move = (m: PointerEvent) => (rz = resizeRect(start, edge, m.clientX - x0, m.clientY - y0, bounds));
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      const done = rz;
+      rz = null;
+      if (done) keepResize(start, done);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  }
+  function keepResize(start: Rect, done: Rect): void {
+    const a = aside;
+    if (done.width === start.width && done.height === start.height) return;
+    a.size = { width: Math.round(done.width), height: Math.round(done.height) };
+    const shifted = Math.round(done.left) !== Math.round(start.left) || Math.round(done.top) !== Math.round(start.top);
+    const f = frame?.getBoundingClientRect();
+    if (shifted && f) {
+      // Its top or left moved: kept there, in the column's px, as a moved card is (item 734).
+      const v = viewport?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
+      a.moved = landMoved(
+        { left: done.left, top: done.top },
+        done.width,
+        { left: f.left, top: f.top, width: f.width, height: f.height },
+        { top: v.top, bottom: v.bottom },
+        a.anchor ? passageTop : null,
+      );
+    } else if (a.moved) a.moved = { ...a.moved, width: Math.round(done.width) };
+  }
+  /** Item 1055: how many control rows the card's box may take — by the card's width and the height it may grow to. */
+  const fitRows = $derived.by(() => {
+    if (panel) return 2;
+    const h = rz
+      ? rz.height
+      : kept
+        ? kept.height
+        : placement
+          ? placement.maxHeight
+          : footMax !== null
+            ? footMax
+            : typeof window === "undefined"
+              ? 0
+              : Math.round(window.innerHeight * 0.5);
+    const w = rz ? rz.width : cardWidth;
+    return asideFitRows({ width: w, height: h });
+  });
+
   function headDown(e: PointerEvent): void {
     if (!movable || !root || folded) return;
     if ((e.target as HTMLElement | null)?.closest("button, a, input, textarea")) return;
@@ -409,14 +505,20 @@
   class:moved={pos !== null}
   class:holding={dragPos !== null}
   class:over-zone={zone !== null}
+  class:sized={kept !== null || rz !== null}
+  class:resizing={rz !== null}
   role="note"
   aria-label="aside, not part of the chat"
   bind:this={root}
-  style:top={pos ? `${pos.top}px` : placement ? `${placement.top}px` : undefined}
-  style:left={pos ? `${pos.left}px` : placement ? `${placement.left}px` : undefined}
-  style:width={minimized ? undefined : moved ? `${moved.width}px` : placement ? `${placement.width}px` : undefined}
+  bind:clientWidth={cardWidth}
+  style:top={rz ? `${rz.top}px` : pos ? `${pos.top}px` : placement ? `${placement.top}px` : undefined}
+  style:left={rz ? `${rz.left}px` : pos ? `${pos.left}px` : placement ? `${placement.left}px` : undefined}
+  style:width={minimized ? undefined : rz ? `${rz.width}px` : kept ? `${kept.width}px` : moved ? `${moved.width}px` : placement ? `${placement.width}px` : undefined}
+  style:height={minimized ? undefined : rz ? `${rz.height}px` : kept ? `${kept.height}px` : undefined}
   style:max-height={minimized
     ? undefined
+    : rz || kept
+    ? "none"
     : dragPos
     ? `min(${placement ? `${placement.maxHeight}px` : "50vh"}, calc(100vh - ${dragPos.top + 8}px))`
     : moved
@@ -430,7 +532,7 @@
         : !panel && footCount > 1
           ? `max(200px, calc(60vh / ${footCount}))`
           : undefined}
-  style:position={position}
+  style:position={rz ? "fixed" : position}
   onkeydown={cardKeys}
 >
   {#if minimized}
@@ -600,9 +702,22 @@
   <!-- Item 763 H5 (asides mirror the main chat): Home's Start cards over an aside's box too. -->
   {#if isHome(app.project)}<div class="aside-start-cards"><StartCards /></div>{/if}
   <div class="aside-card-foot" class:draft={aside.draft && !panel}>
-    <Composer {aside} asideChat={owner} compact={!panel} />
+    <Composer {aside} asideChat={owner} compact={!panel} {fitRows} />
   </div>
   {/if}
+  {/if}
+  {#if resizable}
+    <!-- Item 1055: the edges and corners that resize the card; a double-click gives it back its own size. -->
+    {#each EDGES as edge (edge)}
+      <div
+        class="aside-rz rz-{edge}"
+        aria-hidden="true"
+        data-aside-resize={edge}
+        style:cursor={edgeCursor(edge)}
+        onpointerdown={(e) => rzDown(e, edge)}
+        ondblclick={() => (aside.size = null)}
+      ></div>
+    {/each}
   {/if}
 </div>
 
@@ -822,6 +937,72 @@
   }
   .aside-card.holding .aside-card-head {
     cursor: grabbing;
+  }
+  /* Item 1055: the resize edges (6 px, astride the border) and corners (14 px); the cursor is set inline per edge. */
+  .aside-rz {
+    position: absolute;
+    z-index: 3;
+    touch-action: none;
+  }
+  .aside-rz.rz-n,
+  .aside-rz.rz-s {
+    left: 10px;
+    right: 10px;
+    height: 6px;
+  }
+  .aside-rz.rz-n {
+    top: -3px;
+  }
+  .aside-rz.rz-s {
+    bottom: -3px;
+  }
+  .aside-rz.rz-e,
+  .aside-rz.rz-w {
+    top: 10px;
+    bottom: 10px;
+    width: 6px;
+  }
+  .aside-rz.rz-e {
+    right: -3px;
+  }
+  .aside-rz.rz-w {
+    left: -3px;
+  }
+  .aside-rz.rz-ne,
+  .aside-rz.rz-nw,
+  .aside-rz.rz-se,
+  .aside-rz.rz-sw {
+    width: 14px;
+    height: 14px;
+  }
+  .aside-rz.rz-ne {
+    top: -4px;
+    right: -4px;
+  }
+  .aside-rz.rz-nw {
+    top: -4px;
+    left: -4px;
+  }
+  .aside-rz.rz-se {
+    bottom: -4px;
+    right: -4px;
+  }
+  .aside-rz.rz-sw {
+    bottom: -4px;
+    left: -4px;
+  }
+  /* A kept size: the thread takes the room the box leaves (as in the side panel). */
+  .aside-card.sized .aside-card-body.shared,
+  .aside-card.sized .aside-card-body.shared :global(.transcript.compact) {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .aside-card.resizing {
+    z-index: 15;
+    animation: none;
+    user-select: none;
+    -webkit-user-select: none;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4);
   }
   /* Over a zone the card thins, so the lit zone under it reads. */
   .aside-card.over-zone {

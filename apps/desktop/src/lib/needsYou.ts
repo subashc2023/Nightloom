@@ -110,6 +110,21 @@ export interface NeedRow {
   item?: string;
   /** Item 968: a proposal row's id, which its Review opens. */
   proposal?: string;
+  /** Item 1055 (1054's leftover): an aside's question — the thread's uid; the answer goes as its next question. */
+  aside?: string;
+}
+
+/** Item 1055: an aside whose last answer ended on a question for him (not running, not dismissed). */
+export interface AsideAskSource {
+  chat: string;
+  /** The chat's name. */
+  name: string;
+  project: string | null;
+  projectName: string | null;
+  uid: string;
+  /** The aside's own few words (its name, else its first question). */
+  label: string;
+  ask: Ask;
 }
 
 export interface NeedSources {
@@ -122,6 +137,8 @@ export interface NeedSources {
   shipped: readonly ShippedItem[];
   /** Item 968: proposals still pending; absent reads as none. */
   proposals?: readonly PendingProposal[];
+  /** Item 1055: asides' open questions, open chat's and stashed chats' alike; absent reads as none. */
+  asides?: readonly AsideAskSource[];
   /** Chats with a turn running now: their kept rows are stale and not shown. */
   running: (chat: string) => boolean;
 }
@@ -175,6 +192,26 @@ export function needRows(s: NeedSources): NeedRow[] {
     if (!e.ask || asked.has(e.chat)) continue;
     asked.add(e.chat);
     rows.push(askRow(e.chat, e.name, e.project, e.projectName, e.ask, e.at));
+  }
+  // -- waiting: an aside's open question (item 1055) — the chat's own question card has its row above; an aside's
+  //    is its own row, answered into the aside
+  for (const x of s.asides ?? []) {
+    rows.push({
+      id: `ask:aside:${x.uid}`,
+      state: "waiting",
+      kind: "ask",
+      tag: "aside question",
+      title: `${x.label} · aside of ${x.name}`,
+      detail: x.ask.question,
+      where: x.projectName ?? UNFILED,
+      project: x.project,
+      chat: x.chat,
+      at: null,
+      reply: "answer-ask",
+      replyHint: x.ask.options.length ? "Or type another answer" : "Type your answer",
+      ask: x.ask,
+      aside: x.uid,
+    });
   }
   // -- waiting: proposals still pending (item 968)
   for (const p of [...(s.proposals ?? [])].sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || a.id.localeCompare(b.id))) {

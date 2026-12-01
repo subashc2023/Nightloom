@@ -1141,6 +1141,40 @@ pub fn decide_under(dir: &Path, home: Option<&Path>, stdin_json: &str, side: boo
             HookReply::deny(SUBAGENT_DENIED.into())
         };
     }
+    this_calls_answer(dir, &input)
+}
+
+/// The hook's flag on an incognito chat (item 1059): a read
+/// ([`crate::incognito::READS`]) runs only on this very call's answer —
+/// no standing allow, his or the chat's, answers it, and a subagent's or a
+/// side process's (no card waits on either) is refused.
+pub const EVERY_CALL_ARG: &str = "--every-call";
+
+/// What a read is told when no card can wait on it (item 1059).
+pub const EVERY_CALL_NO_CARD: &str = "This chat is incognito: each read needs the user's approval on its own card, and only the main conversation can show one. Ask for it from there.";
+
+/// [`decide_under`] for an incognito chat's hook (`--every-call`).
+pub fn decide_every_call(
+    dir: &Path,
+    home: Option<&Path>,
+    stdin_json: &str,
+    side: bool,
+) -> HookReply {
+    let Ok(input) = serde_json::from_str::<HookInput>(stdin_json) else {
+        return HookReply::new("ask");
+    };
+    if !crate::incognito::READS.contains(&input.tool_name.as_str()) {
+        return decide_under(dir, home, stdin_json, side);
+    }
+    if side || input.agent_id.as_deref().is_some_and(|id| !id.is_empty()) {
+        return HookReply::deny(EVERY_CALL_NO_CARD.into());
+    }
+    this_calls_answer(dir, &input)
+}
+
+/// This call's own answer from `decision.json`, consumed as it is read, or
+/// `defer` (the card).
+fn this_calls_answer(dir: &Path, input: &HookInput) -> HookReply {
     let path = dir.join(DECISION_FILE);
     let decision: Option<Decision> = std::fs::read(&path)
         .ok()
@@ -1529,6 +1563,21 @@ pub fn decide_waiting(
     give_up: std::time::Duration,
     alive: &dyn Fn() -> bool,
 ) -> HookReply {
+    decide_waiting_with(dir, home, stdin_json, poll, give_up, alive, false)
+}
+
+/// [`decide_waiting`] for an incognito chat's aside when `every_call`
+/// (item 1059): a read is decided by [`decide_every_call`], so only the
+/// aside card's answer to this very call runs it.
+pub fn decide_waiting_with(
+    dir: &Path,
+    home: Option<&Path>,
+    stdin_json: &str,
+    poll: std::time::Duration,
+    give_up: std::time::Duration,
+    alive: &dyn Fn() -> bool,
+    every_call: bool,
+) -> HookReply {
     let Ok(input) = serde_json::from_str::<HookInput>(stdin_json) else {
         return HookReply::new("ask");
     };
@@ -1549,7 +1598,11 @@ pub fn decide_waiting(
     if matches!(input.tool_name.as_str(), EXIT_PLAN_TOOL | "EnterPlanMode") {
         return HookReply::deny(ASIDE_QUESTION_DENIED.into());
     }
-    let first = decide_under(dir, home, stdin_json, false);
+    let first = if every_call {
+        decide_every_call(dir, home, stdin_json, false)
+    } else {
+        decide_under(dir, home, stdin_json, false)
+    };
     if first.decision() != "defer" {
         return first;
     }
@@ -1618,6 +1671,8 @@ pub fn run_hook(args: &[String]) -> std::io::Result<()> {
     let mut input = String::new();
     std::io::stdin().read_to_string(&mut input)?;
     let home = crate::project::config_dir();
+    // An incognito chat's hook (item 1059): each read on its own answer.
+    let every_call = args.iter().skip(1).any(|a| a == EVERY_CALL_ARG);
     let reply = if args.iter().skip(1).any(|a| a == WAIT_ARG) {
         // An aside's card (item 919): wait here while the CLI that ran
         // this hook lives — orphaned, the parent id changes.
@@ -1627,13 +1682,14 @@ pub fn run_hook(args: &[String]) -> std::io::Result<()> {
         let alive = move || unsafe { libc::getppid() } == parent;
         #[cfg(not(unix))]
         let alive = || true;
-        decide_waiting(
+        decide_waiting_with(
             &dir,
             home.as_deref(),
             &input,
             std::time::Duration::from_millis(250),
             std::time::Duration::from_secs(WAIT_TIMEOUT_SECS),
             &alive,
+            every_call,
         )
     } else if args
         .iter()
@@ -1645,6 +1701,8 @@ pub fn run_hook(args: &[String]) -> std::io::Result<()> {
         crate::ref_action::decide(&dir, &input, chrono::Utc::now())
     } else if args.iter().skip(1).any(|a| a == READ_ONLY_ARG) {
         decide_read_only(&dir, home.as_deref(), &input, side)
+    } else if every_call {
+        decide_every_call(&dir, home.as_deref(), &input, side)
     } else {
         decide_under(&dir, home.as_deref(), &input, side)
     };
@@ -1910,6 +1968,78 @@ mod tests {
             plan_then: None,
             grant: None,
         }
+    }
+
+    /// Item 1059: an incognito chat's read runs only on this very call's
+    /// answer. "Allow for this chat" on Read does not answer the next one,
+    /// a subagent's or a side process's read is refused, and a tool that
+    /// is not a read falls to the ordinary rules.
+    #[test]
+    fn an_incognito_read_runs_only_on_its_own_answer() {
+        let dir = scratch();
+        let ask = AskDir::new(&dir);
+        ask.allow_tool("Read").unwrap();
+        let read = |id: &str, agent: Option<&str>| {
+            let mut v = json!({
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Read",
+                "tool_input": {"file_path": "/Users/someone/notes.txt"},
+                "tool_use_id": id,
+                "permission_mode": "default",
+            });
+            if let Some(a) = agent {
+                v["agent_id"] = json!(a);
+            }
+            v.to_string()
+        };
+        assert_eq!(
+            decide_every_call(&dir, None, &read("r1", None), false).decision(),
+            "defer"
+        );
+        // Without the flag the chat's standing allow would have run it.
+        assert_eq!(
+            decide_under(&dir, None, &read("r1", None), false).decision(),
+            "allow"
+        );
+        let call = DeferredCall {
+            id: "r1".into(),
+            name: "Read".into(),
+            input: json!({"file_path": "/Users/someone/notes.txt"}),
+        };
+        ask.write(&call, &allow_once()).unwrap();
+        assert_eq!(
+            decide_every_call(&dir, None, &read("r2", None), false).decision(),
+            "defer"
+        );
+        assert_eq!(
+            decide_every_call(&dir, None, &read("r1", None), false).decision(),
+            "allow"
+        );
+        // Consumed: the same id asks again.
+        assert_eq!(
+            decide_every_call(&dir, None, &read("r1", None), false).decision(),
+            "defer"
+        );
+        assert_eq!(
+            decide_every_call(&dir, None, &read("r3", Some("sub")), false).decision(),
+            "deny"
+        );
+        assert_eq!(
+            decide_every_call(&dir, None, &read("r4", None), true).decision(),
+            "deny"
+        );
+        let other = json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "WebFetch",
+            "tool_input": {"url": "https://example.com"},
+            "tool_use_id": "w1",
+            "permission_mode": "default",
+        })
+        .to_string();
+        assert_eq!(
+            decide_every_call(&dir, None, &other, false).decision(),
+            decide_under(&dir, None, &other, false).decision()
+        );
     }
 
     /// Item 823: the image tool that is not built yet never asks — for the
