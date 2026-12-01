@@ -2190,7 +2190,7 @@ export interface LiftReport {
   line: string | null;
   projects: {
     project: string;
-    threads: { slug: string; sent: number; waiting: number; cited: number; over_cap: boolean }[];
+    threads: { slug: string; sent: number; waiting: number; listed: number; older: number }[];
     gone: string[];
     skipped: string[];
     refused: number;

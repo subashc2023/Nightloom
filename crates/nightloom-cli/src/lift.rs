@@ -34,14 +34,14 @@ pub async fn run(args: LiftArgs) -> Result<()> {
         for p in lift::plan(&config) {
             println!("{}:", p.project);
             for t in &p.threads {
+                let asks = t.rows.iter().filter(|r| r.needs_subject()).count();
                 println!(
-                    "  {} — {} row{} due, {} waiting, {} memory line{} cite it",
+                    "  {} — {} row{} due ({} need a subject), {} waiting",
                     t.slug,
                     t.rows.len(),
                     if t.rows.len() == 1 { "" } else { "s" },
-                    t.waiting,
-                    t.cited,
-                    if t.cited == 1 { "" } else { "s" }
+                    asks,
+                    t.waiting
                 );
                 for r in &t.rows {
                     let mark = if r.struck { " (struck)" } else { "" };
@@ -86,18 +86,13 @@ pub async fn run(args: LiftArgs) -> Result<()> {
     for p in &out.projects {
         for t in &p.threads {
             println!(
-                "  {} · {}: sent {}, waiting {}, {} memory lines cite it{}",
-                p.project,
-                t.slug,
-                t.sent,
-                t.waiting,
-                t.cited,
-                if t.over_cap { " (over the cap)" } else { "" }
+                "  {} · {}: settled {}, waiting {}, {} listed in threads.md, {} older not listed",
+                p.project, t.slug, t.sent, t.waiting, t.listed, t.older
             );
         }
         if p.refused > 0 {
             println!(
-                "  {}: {} line(s) taken back out by the pointer check",
+                "  {}: {} subject(s) refused by the headline rule (rows stay due)",
                 p.project, p.refused
             );
         }

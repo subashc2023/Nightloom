@@ -1841,8 +1841,8 @@ pub fn screen_notes(
 
 /// [`screen_notes`] with the check on one line supplied: `Err((cited,
 /// missing))` refuses it. The walk, the run-level revert and the removal of
-/// a created note left with no claims are the same for every check; the
-/// thread lift (item 1038, `crate::lift`) checks its pointers this way.
+/// a created note left with no claims are the same for every check (the
+/// thread lift used it until item 1047 took its memory writes away).
 /// One line's verdict for [`screen_notes_with`]: `Err((cited, missing))`
 /// refuses it.
 pub(crate) type LineVerdict = Result<(), (String, Vec<String>)>;
@@ -1852,26 +1852,16 @@ pub(crate) fn screen_notes_with(
     before: &std::collections::BTreeMap<PathBuf, String>,
     check: &mut dyn FnMut(&str) -> LineVerdict,
 ) -> Vec<NoteRefused> {
-    screen_notes_mode(dir, before, check, false)
+    screen_notes_mode(dir, before, check)
 }
 
-/// [`screen_notes_with`] taking out only the refused lines themselves: the
-/// good lines of the same changed run stay (item 1038: one bad pointer must
-/// not take its neighbours with it). When a refused line replaced an old
-/// one, the old line comes back. The dream keeps the whole-run revert.
-pub(crate) fn screen_notes_per_line(
-    dir: &Path,
-    before: &std::collections::BTreeMap<PathBuf, String>,
-    check: &mut dyn FnMut(&str) -> LineVerdict,
-) -> Vec<NoteRefused> {
-    screen_notes_mode(dir, before, check, true)
-}
-
+// The lift's per-line mode (item 1038 fix 3) went with item 1047: the lift
+// writes no memory lines any more (its turn has no tools; code renders
+// threads.md), so nothing but the dream screens notes.
 fn screen_notes_mode(
     dir: &Path,
     before: &std::collections::BTreeMap<PathBuf, String>,
     check: &mut dyn FnMut(&str) -> LineVerdict,
-    per_line: bool,
 ) -> Vec<NoteRefused> {
     let known: std::collections::HashSet<&str> = before
         .values()
@@ -1901,13 +1891,11 @@ fn screen_notes_mode(
                 continue;
             }
             let mut bad = false;
-            let mut bad_lines: Vec<&str> = Vec::new();
             for line in &now {
                 if !claim_set.contains(&(*line as *const str)) || known.contains(line.trim()) {
                     continue;
                 }
                 if let Err((chat, missing)) = check(line) {
-                    bad_lines.push(line);
                     refused.push(NoteRefused {
                         file: rel.clone(),
                         line: line.trim().to_string(),
@@ -1917,22 +1905,7 @@ fn screen_notes_mode(
                     bad = true;
                 }
             }
-            if bad && per_line {
-                changed = true;
-                let good: Vec<&str> = now
-                    .iter()
-                    .copied()
-                    .filter(|l| !bad_lines.iter().any(|b| std::ptr::eq(*b, *l)))
-                    .collect();
-                if old.is_some() {
-                    for w in &was {
-                        if !good.iter().any(|g| g.trim() == w.trim()) {
-                            out.push(w);
-                        }
-                    }
-                }
-                out.extend(good);
-            } else if bad {
+            if bad {
                 changed = true;
                 if old.is_some() {
                     out.extend(was);
