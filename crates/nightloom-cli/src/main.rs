@@ -97,6 +97,11 @@ enum Command {
         /// An aside's or a fork's Playwright gate: never defer (backlog 367).
         #[arg(long)]
         side: bool,
+        /// An incognito chat's hook (item 1059): each read runs only on its
+        /// own card's answer. Without it here the CLI refused the flag and
+        /// every call of an incognito chat on a non-Mac runner failed.
+        #[arg(long)]
+        every_call: bool,
     },
 }
 
@@ -123,10 +128,17 @@ async fn main() -> Result<()> {
         }
         Some(Command::Serve(args)) => serve::run(args).await,
         Some(Command::JobsKnock(args)) => serve::knock(args),
-        Some(Command::PermissionHook { dir, side }) => {
+        Some(Command::PermissionHook {
+            dir,
+            side,
+            every_call,
+        }) => {
             let mut args = vec![dir];
             if side {
                 args.push(nightloom_service::agent::own_browser::SIDE_ARG.into());
+            }
+            if every_call {
+                args.push(nightloom_service::agent::ask::EVERY_CALL_ARG.into());
             }
             nightloom_service::agent::ask::run_hook(&args).map_err(Into::into)
         }

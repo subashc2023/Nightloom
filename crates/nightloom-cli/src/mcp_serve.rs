@@ -27,6 +27,10 @@ pub struct McpServeArgs {
     /// that read his chats, memory or Notion; implies `--no-remember`.
     #[arg(long)]
     incognito: bool,
+    /// With `--incognito`, keep `search_chats` and `read_chat` for a chat
+    /// whose hook pauses each call on its own card (item 1059, phase 3).
+    #[arg(long)]
+    chats_on_ask: bool,
     /// A dream's server (2026-09-16): the JSON `dream::run_on_agent` builds,
     /// and `propose_instructions` is the one tool served. Needs no config
     /// dir.
@@ -67,6 +71,7 @@ pub async fn run(args: McpServeArgs) -> Result<()> {
             ask: args.ask,
             root: None,
             incognito: args.incognito,
+            chats_on_ask: args.incognito && args.chats_on_ask,
             preview: None,
             preview_chat: None,
             rename: None,

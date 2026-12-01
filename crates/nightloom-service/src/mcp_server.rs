@@ -1213,8 +1213,15 @@ pub async fn serve(
     };
     // An incognito chat's server (backlog 405): nothing that reads his
     // chats, his memory or his Notion.
+    // A chat with a card keeps the past-chat readers (item 1059, phase 3):
+    // its hook pauses each call for his answer on that one query or chat.
     if args.incognito {
-        tools.retain(|t| !crate::incognito::SERVER_DROPS.contains(&t.def().name.as_str()));
+        tools.retain(|t| {
+            let name = t.def().name;
+            !crate::incognito::SERVER_DROPS.contains(&name.as_str())
+                || (args.chats_on_ask
+                    && crate::incognito::ASKED_SERVER_TOOLS.contains(&name.as_str()))
+        });
     }
     if args.ask {
         tools.push(Box::new(crate::agent::ask::PromptTool));
@@ -1366,6 +1373,11 @@ pub struct ServeArgs {
     /// none of [`crate::incognito::SERVER_DROPS`] — the other chats, where
     /// in memory a belief lives, his Notion. Implies `--no-remember`.
     pub incognito: bool,
+    /// With `incognito`, keep `search_chats` and `read_chat`
+    /// ([`crate::incognito::CHATS_ON_ASK_ARG`], item 1059 phase 3): the
+    /// chat's hook pauses each call on its own card. Off for a chat that
+    /// cannot show one.
+    pub chats_on_ask: bool,
     /// The desktop's preview socket and the chat (`--preview <socket>`,
     /// `--preview-chat <id>`, nightshift item 430): with both and a
     /// `--root`, `preview` is served. The chat is rewritten into the
@@ -1400,6 +1412,7 @@ impl ServeArgs {
             ask: false,
             root: None,
             incognito: false,
+            chats_on_ask: false,
             preview: None,
             preview_chat: None,
             rename: None,
@@ -1418,6 +1431,7 @@ impl ServeArgs {
             ask: false,
             root: None,
             incognito: false,
+            chats_on_ask: false,
             preview: None,
             preview_chat: None,
             rename: None,
@@ -1654,6 +1668,8 @@ pub fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
         } else if arg == "--incognito" {
             out.incognito = true;
             out.remember = false;
+        } else if arg == crate::incognito::CHATS_ON_ASK_ARG {
+            out.chats_on_ask = true;
         } else if arg == "--ask" {
             out.ask = true;
         } else if arg == "--outside" {
@@ -2678,6 +2694,58 @@ mod tests {
             assert!(!init.contains(gone), "{gone} named in {init}");
         }
         assert!(list.contains("\"fetch_page\""), "{list}");
+    }
+
+    /// Item 1059, phase 3: `--chats-on-ask` keeps the two past-chat
+    /// readers on an incognito server (the hook cards each call) and
+    /// nothing else it drops; without `--incognito` the flag changes
+    /// nothing.
+    #[tokio::test]
+    async fn an_incognito_server_with_a_card_keeps_the_chat_readers() {
+        let parsed = parse_args(&[
+            "--incognito".to_string(),
+            crate::incognito::CHATS_ON_ASK_ARG.to_string(),
+        ])
+        .unwrap();
+        assert!(parsed.incognito && parsed.chats_on_ask && !parsed.remember);
+        let (config, _id) = fixture("incognito-chats-on-ask");
+        let (client_side, server_side) = tokio::io::duplex(1 << 16);
+        let (sr, sw) = tokio::io::split(server_side);
+        let root = config.join("chat-folder");
+        std::fs::create_dir_all(&root).unwrap();
+        let args = ServeArgs {
+            root: Some(root),
+            ..parsed
+        };
+        let cfg = config.clone();
+        tokio::spawn(async move { serve(cfg, args, sr, sw).await.unwrap() });
+        let (r, mut w) = tokio::io::split(client_side);
+        let mut lines = BufReader::new(r).lines();
+        send(
+            &mut w,
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        )
+        .await;
+        let _init = lines.next_line().await.unwrap().unwrap();
+        send(
+            &mut w,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
+        )
+        .await;
+        let list = lines.next_line().await.unwrap().unwrap();
+        for kept in crate::incognito::ASKED_SERVER_TOOLS {
+            assert!(
+                list.contains(&format!("\"{kept}\"")),
+                "{kept} not in {list}"
+            );
+        }
+        for gone in crate::incognito::SERVER_DROPS
+            .iter()
+            .filter(|t| !crate::incognito::ASKED_SERVER_TOOLS.contains(t))
+            .chain(&["remember", "mark_file"])
+        {
+            assert!(!list.contains(&format!("\"{gone}\"")), "{gone} in {list}");
+        }
     }
 
     /// Item 430: `--preview <socket> --preview-chat <id>` parse, and with
