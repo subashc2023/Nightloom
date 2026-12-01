@@ -487,6 +487,14 @@ async fn turn_body(
     if let Some(note) = wire_note {
         input.text = format!("{}\n\n{note}", input.text);
     }
+    // Item 1058: a chat living on his Compact is told on every later
+    // message where its earlier turns are (the first carries the header).
+    if hand_off_brief.is_none()
+        && let Some(mark) = session.active_compact()
+    {
+        let line = crate::compact_ledger::reminder(&mark.turn, &mark.record);
+        input.text = format!("{}\n\n{line}", input.text);
+    }
     // Item 789: when to call `log_run`, after his words, on the wire only.
     // Only where the tool is served: Nightloom's server gets the chat's
     // `--budget-dir` (and so `log_run`) only beside a brief

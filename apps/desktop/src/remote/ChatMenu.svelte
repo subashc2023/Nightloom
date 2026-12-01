@@ -31,6 +31,10 @@
     council: boolean;
     kind: string | undefined;
     compact: boolean;
+    /** Item 1058: a Compact from this phone is running (the ledger takes a minute or two). */
+    compacting?: boolean;
+    /** Item 1058: the Mac's engine, for the row's words ("claude-code": ledger + record). */
+    engine?: string | null;
     context: boolean;
     /** Item 799: how many chapters the chat has; a Contents row shows when it has any. */
     chapters?: number;
@@ -102,9 +106,9 @@
           </span>
         </button>
         {#if p.compact}
-          <button data-act="compact" onclick={p.oncompact} disabled={!!p.blocked}>
+          <button data-act="compact" onclick={p.oncompact} disabled={!!p.blocked || !!p.compacting} aria-busy={!!p.compacting}>
             {@render p.icon("compact")}
-            <span class="cm-grow">Compact<small>Summarise earlier turns to free up room</small></span>
+            <span class="cm-grow">{p.compacting ? "Compacting…" : "Compact"}<small>{p.engine === "claude-code" ? "Sonnet writes a ledger; the next message starts from it" : "Summarise earlier turns to free up room"}</small></span>
           </button>
         {/if}
       {/if}

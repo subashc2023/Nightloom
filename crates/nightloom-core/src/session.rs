@@ -89,6 +89,17 @@ pub enum TitleBy {
     Model,
 }
 
+/// Item 1058: what a `compact` [`SessionEvent::HandOff`] came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompactMark {
+    /// The CLI session the chat left; resuming it undoes the compaction.
+    pub from_session: String,
+    /// `record.txt`, absolute: the whole chat as searchable lines.
+    pub record: String,
+    /// The record's last turn id (`T0515`).
+    pub turn: String,
+}
+
 /// What a chat was started as, decided at its birth and never changed.
 ///
 /// One field with three values rather than two booleans, because the two
@@ -707,9 +718,16 @@ pub enum SessionEvent {
         /// The context (tokens) the chat had when it handed off.
         #[serde(default)]
         context: u64,
-        /// `soft` (past the soft mark, at an idle moment) or `hard`.
+        /// `soft` (past the soft mark, at an idle moment) or `hard`; or
+        /// `compact`, his click on Compact (nightshift item 1058).
         #[serde(default)]
         reason: String,
+        /// Item 1058: what a `compact` hand-off came from — the CLI session
+        /// it left (for "Continue from the full chat instead"), the record
+        /// the chat searches, and the record's last turn id. Absent on
+        /// every other hand-off.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compact: Option<CompactMark>,
         at: DateTime<Utc>,
     },
     /// This chat hands off in place by itself (item 763): past `soft`
@@ -2991,8 +3009,57 @@ impl Session {
             brief,
             context,
             reason: reason.to_string(),
+            compact: None,
             at: Utc::now(),
         });
+    }
+
+    /// Item 1058: record his Compact — an in-place hand-off whose brief is
+    /// the ledger's opening text, marked with the session it left.
+    pub fn record_compact(&mut self, brief: String, context: u64, mark: CompactMark) {
+        self.record(SessionEvent::HandOff {
+            brief,
+            context,
+            reason: "compact".to_string(),
+            compact: Some(mark),
+            at: Utc::now(),
+        });
+    }
+
+    /// Item 1058: the compaction this chat is living on — the newest live
+    /// `compact` hand-off, unless a later hand-off replaced it or "Continue
+    /// from the full chat instead" took the chat back to the session it
+    /// left (an [`SessionEvent::AgentSession`] naming that session after
+    /// it). `None` on a chat never compacted.
+    pub fn active_compact(&self) -> Option<&CompactMark> {
+        let live = self.live_events();
+        let at = live
+            .iter()
+            .rposition(|(_, e)| matches!(e, SessionEvent::HandOff { .. }))?;
+        let SessionEvent::HandOff {
+            compact: Some(mark),
+            ..
+        } = live[at].1
+        else {
+            return None;
+        };
+        let undone = live[at + 1..].iter().any(|(_, e)| {
+            matches!(e, SessionEvent::AgentSession { id, .. } if *id == mark.from_session)
+        });
+        (!undone).then_some(mark)
+    }
+
+    /// Item 1058: "Continue from the full chat instead" — the chat goes back
+    /// to the CLI session the compaction left. Nothing is deleted; the
+    /// divider stays. `None` when no compaction is live.
+    pub fn undo_compact(&mut self) -> Option<String> {
+        let from = self.active_compact()?.from_session.clone();
+        self.record(SessionEvent::AgentSession {
+            agent: "claude-code".to_string(),
+            id: from.clone(),
+            at: Utc::now(),
+        });
+        Some(from)
     }
 
     /// Item 842: record his edit of one chapter (see
@@ -5445,6 +5512,46 @@ mod tests {
         assert_eq!(r.thread(), Some("t"));
         r.rewind(1).unwrap();
         assert_eq!(r.thread(), None, "{:?}", r.events());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Item 1058: his Compact is an in-place hand-off that names the
+    /// session it left — the next turn starts fresh with the brief; "Continue
+    /// from the full chat instead" resumes the old session, the divider
+    /// stays, and nothing is deleted; it survives a reload.
+    #[test]
+    fn a_compact_hands_off_in_place_and_its_undo_resumes_the_old_session() {
+        let dir = std::env::temp_dir().join(format!("nightloom-compact-{}", uuid::Uuid::new_v4()));
+        let mut s = Session::start(&dir, ChatMode::Normal, ChatKind::Build).unwrap();
+        s.record_user("one");
+        s.record_agent_session("claude-code", "old-session");
+        assert!(s.active_compact().is_none());
+        let mark = CompactMark {
+            from_session: "old-session".into(),
+            record: "/p/.nightloom/compact/c/record.txt".into(),
+            turn: "T0042".into(),
+        };
+        s.record_compact("header + ledger".into(), 300_000, mark.clone());
+        assert_eq!(s.agent_session(), None, "the next turn starts a fresh session");
+        assert_eq!(s.pending_hand_off(), Some("header + ledger"));
+        assert_eq!(s.active_compact(), Some(&mark));
+        s.record_agent_session("claude-code", "new-session");
+        assert_eq!(s.pending_hand_off(), None);
+        assert_eq!(s.active_compact(), Some(&mark), "still living on the ledger");
+        let back = Session::load(dir.join(format!("{}.jsonl", s.id))).unwrap();
+        assert_eq!(back.active_compact(), Some(&mark));
+        assert_eq!(s.undo_compact().as_deref(), Some("old-session"));
+        assert_eq!(s.agent_session(), Some(("claude-code", "old-session")));
+        assert!(s.active_compact().is_none());
+        assert!(s.undo_compact().is_none(), "nothing left to undo");
+        assert_eq!(
+            s.events().iter().filter(|e| matches!(e, SessionEvent::HandOff { .. })).count(),
+            1,
+            "the divider stays"
+        );
+        // A plain hand-off carries no mark and is not a compaction.
+        s.record_hand_off("brief".into(), 10, "soft");
+        assert!(s.active_compact().is_none());
         fs::remove_dir_all(&dir).ok();
     }
 

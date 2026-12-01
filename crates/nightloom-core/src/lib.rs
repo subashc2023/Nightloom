@@ -27,7 +27,7 @@ pub use provider::{
     Usage,
 };
 pub use session::{
-    CacheKey, ChatKind, ChatMode, Checkpoint, EditedAttachments, ForkedFrom, LoadReport,
+    CacheKey, ChatKind, ChatMode, Checkpoint, CompactMark, EditedAttachments, ForkedFrom, LoadReport,
     NO_REPLY_PREFIX, SIGNED_OUT_REASON, STOPPED_BEFORE_REPLY, Session, SessionCost, SessionEvent,
     SourcedBlock, SourcedMessage, TitleBy, elision_marker, is_unanswered_stand_in, orphan_marker,
 };

@@ -840,6 +840,24 @@ export function compact(): Promise<CompactResult> {
   return invoke("compact");
 }
 
+/** Item 1058: what his Compact on a Claude Code chat wrote. */
+export interface ClaudeCompactResult {
+  record: string;
+  ledger: string;
+  turn: string;
+  ledger_chars: number;
+}
+
+/** Item 1058: compact Claude Code chat `chat` — record by code, ledger by one Sonnet request. */
+export function compactClaude(chat: string, project: string | null): Promise<ClaudeCompactResult> {
+  return invoke("compact_claude", { chat, project });
+}
+
+/** Item 1058: "Continue from the full chat instead" — back to the session the compaction left. */
+export function uncompactClaude(chat: string, project: string | null): Promise<void> {
+  return invoke("uncompact_claude", { chat, project });
+}
+
 /** Delete a session log; returns the deleted session's full id. */
 export function deleteSession(id: string, active: string | null = null): Promise<string> {
   return invoke("delete_session", { id, active });

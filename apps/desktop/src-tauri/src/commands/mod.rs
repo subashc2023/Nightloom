@@ -7,6 +7,7 @@ pub(crate) mod agent;
 pub(crate) mod aside;
 pub(crate) mod attachments;
 pub(crate) mod chat;
+pub(crate) mod compact_cc;
 pub(crate) mod cli;
 pub(crate) mod connect;
 pub(crate) mod context;

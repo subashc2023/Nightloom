@@ -159,7 +159,7 @@ export function chaptersOf(evs: readonly SessionEvent[], live: readonly boolean[
       }
     } else if (e.event === "hand_off") {
       closeTurn();
-      out.push({ key: `hand_off:${i}`, kind: "hand_off", index: i, anchor: i + 1, title: "Handed off", at: e.at, drawn: false });
+      out.push({ key: `hand_off:${i}`, kind: "hand_off", index: i, anchor: i + 1, title: e.reason === "compact" ? "Compacted" : "Handed off", at: e.at, drawn: false });
     } else if (e.event === "assistant_message") {
       const calls = e.blocks.flatMap((b) => (b.type === "tool_use" ? [{ id: b.id, name: b.name, input: rec(b.input) }] : []));
       turn.msgs.push({ index: i, at: e.at, calls });

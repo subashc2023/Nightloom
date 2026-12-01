@@ -264,7 +264,7 @@ export interface HandOff {
   index: number;
   brief: string;
   context: number;
-  reason: "soft" | "hard";
+  reason: "soft" | "hard" | "compact";
   at: string;
 }
 
@@ -273,14 +273,17 @@ export type Divider =
   | ({ kind: "hand_off" } & HandOff);
 
 /** "Handed off in place · 212k → fresh · 4:12 AM". */
-export function handOffLine(h: Pick<HandOff, "context" | "at">): string {
+export function handOffLine(h: Pick<HandOff, "context" | "at"> & { reason?: HandOff["reason"] }): string {
   const t = clock(h.at);
+  // Item 1058: his Compact says so, and what the fresh start got.
+  if (h.reason === "compact") return `Compacted · ${kTokens(h.context)} → ledger${t ? ` · ${t}` : ""}`;
   return `Handed off in place · ${kTokens(h.context)} → fresh${t ? ` · ${t}` : ""}`;
 }
 
 /** The divider's tooltip: two short lines, numbers first. A soft hand-off happens only once the
  *  chat's cache has gone cold (item 792), so its line says that. */
 export function handOffTip(h: Pick<HandOff, "context" | "reason">): string {
+  if (h.reason === "compact") return `${kTokens(h.context)} of context → ledger + record\nYour Compact · click for what it starts with`;
   return `${kTokens(h.context)} of context → a fresh start\n${h.reason === "hard" ? "At the hard limit" : "After the cache went cold"} · click for the brief`;
 }
 
@@ -337,7 +340,7 @@ export function handOffsOf(evs: readonly SessionEvent[]): HandOff[] {
   const out: HandOff[] = [];
   evs.forEach((e, index) => {
     if (e.event === "hand_off") {
-      out.push({ index, brief: e.brief ?? "", context: e.context ?? 0, reason: e.reason === "hard" ? "hard" : "soft", at: e.at });
+      out.push({ index, brief: e.brief ?? "", context: e.context ?? 0, reason: e.reason === "hard" ? "hard" : e.reason === "compact" ? "compact" : "soft", at: e.at });
     }
   });
   return out;

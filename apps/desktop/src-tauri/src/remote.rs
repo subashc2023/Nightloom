@@ -1184,7 +1184,7 @@ impl Host for DesktopHost {
 const ACT_WAIT: Duration = Duration::from_secs(20);
 
 /// A compaction is a model call; the phone waits for the summary.
-const COMPACT_WAIT: Duration = Duration::from_secs(180);
+const COMPACT_WAIT: Duration = Duration::from_secs(420);
 
 /// A read the window answers from its own state.
 const READ_WAIT: Duration = Duration::from_secs(5);

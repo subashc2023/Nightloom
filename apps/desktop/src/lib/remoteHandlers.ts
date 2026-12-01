@@ -21,6 +21,7 @@
  * call that changed no log and raised a toast is a refusal, and the
  * toast's words are the phone's sentence.
  */
+import { compactBlock, compactNow, compactShown, compacting, hasAgentSession } from "./compactCc.svelte";
 import { contextOf as usageContext } from "./warmWrap";
 import { invoke } from "@tauri-apps/api/core";
 import { briefHere } from "./listenHere";
@@ -39,6 +40,7 @@ import {
   type AsideTurn,
   cancelTurn,
   chatKind,
+  chatMode,
   chooseLayerVersion,
   compactSession,
   continueChat,
@@ -395,6 +397,23 @@ export async function runAct(chat: string, project: string | null, action: ChatA
     }
     case "compact":
       if (!app.connection) throw new Error("no engine is connected on the Mac — connect one there first");
+      // Item 1058: a Claude Code chat gets his Compact (ledger + record); the API engine its own.
+      if (app.connection.engine === "claude-code") {
+        const why = compactBlock(
+          { chat, engine: app.connection.engine, mode: chatMode(app.events), busy: app.busy, hasSession: hasAgentSession(app.events) },
+          compacting[chat],
+        );
+        if (!compactShown({ chat, engine: app.connection.engine, mode: chatMode(app.events) })) {
+          throw new Error("Compact is off in incognito chats and in chats that keep no log");
+        }
+        if (why) throw new Error(why.replace("\n", " "));
+        let failed: string | null = null;
+        await compactNow(chat, project, (t) => (failed = t.startsWith("Compact did not happen") ? t : null), async () => {
+          if (app.activeSessionId === chat) app.events = await api.transcript();
+        });
+        if (failed) throw new Error(failed);
+        return reply();
+      }
       await attempt("compact the chat", () => compactSession());
       return reply();
     case "kind": {

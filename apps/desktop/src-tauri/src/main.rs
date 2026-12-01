@@ -1688,6 +1688,8 @@ fn main() {
             inbox_sort::inbox_sort_apply,
             commands::turns::cancel,
             commands::turns::compact,
+            commands::compact_cc::compact_claude,
+            commands::compact_cc::uncompact_claude,
             commands::edits::rewind,
             commands::edits::unrewind,
             commands::edits::set_aside_files,

@@ -2,12 +2,13 @@
 // `RightRailClassic.svelte` mount this and keep only their markup and CSS; `logic.test.ts` beside it fails when
 // one look binds to something the other does not. Moved verbatim from RightRail.svelte's script.
 import { ContextDrive } from "../contextDrive.svelte";
-import { app, asideReads, asidesOf, chatAgentSession, contextUsed, currentTodos, type Aside } from "../state.svelte";
+import { addToast, app, asideReads, chatMode, asidesOf, chatAgentSession, contextUsed, currentTodos, type Aside } from "../state.svelte";
 import * as api from "../api";
 import { figuresOf, trackOpenChatFigures } from "../chatFigures.svelte";
 import { modelName, spenderName, stackParts, type ScopedLimits, type SessionFigures } from "../usageFigures";
 import { mark as handoffMark } from "../handoff.svelte";
 import { handOffNow } from "../manualHandoff.svelte";
+import { activeCompact, compactBlock, compactLabel, compactNow, compactShown, compacting, hasAgentSession, listenCompact, undoCompact, COMPACT_TIP, UNDO_TIP } from "../compactCc.svelte";
 import { touchedUntil } from "../keepWarm";
 import { keepWarm } from "../keepWarm.svelte";
 import { cacheState, chipFace, newestReplySentAt, nextTickMs, ownModelCache, remainingText, sideCacheFor, stoppedUnsure } from "../cache";
@@ -342,8 +343,61 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
     void handOffNow(undefined, from).finally(() => (handing = false));
   }
 
+  // Item 1058: his Compact, for the chat this column reads — the open chat,
+  // or an aside's chat while it is the open one (an aside keeps no CLI
+  // history of its own, so its column compacts its chat).
+  void listenCompact();
+  const ccChat = $derived(column ? railChat : null);
+  const ccFacts = $derived({
+    chat: ccChat,
+    engine: app.connection?.engine,
+    mode: chatMode(app.events),
+    busy: app.busy,
+    hasSession: hasAgentSession(app.events),
+  });
+  const ccShown = $derived(compactShown(ccFacts));
+  const ccState = $derived(ccChat ? compacting[ccChat] : undefined);
+  const ccBlock = $derived(compactBlock(ccFacts, ccState));
+  const ccLive = $derived(ccShown ? activeCompact(app.events) : null);
+  const reloadIfOpen = (chat: string) => async () => {
+    if (app.activeSessionId === chat) app.events = await api.transcript();
+  };
+  function compact(): void {
+    const chat = ccChat;
+    if (!chat || ccBlock) return;
+    void compactNow(chat, app.project?.id ?? null, (t) => addToast(t), reloadIfOpen(chat));
+  }
+  function uncompact(): void {
+    const chat = ccChat;
+    if (!chat || app.busy) return;
+    void undoCompact(chat, app.project?.id ?? null, (t) => addToast(t), reloadIfOpen(chat));
+  }
+
   return {
     handOff,
+    compact,
+    uncompact,
+    get ccShown() {
+      return ccShown;
+    },
+    get ccBlock() {
+      return ccBlock;
+    },
+    get ccRunning() {
+      return ccState?.stage === "running";
+    },
+    get ccLabel() {
+      return compactLabel(ccState);
+    },
+    get ccTip() {
+      return ccBlock ?? COMPACT_TIP;
+    },
+    get ccLive() {
+      return ccLive;
+    },
+    get ccUndoTip() {
+      return app.busy ? "A reply is running.\nUndo when it ends." : UNDO_TIP;
+    },
     get handing() {
       return handing;
     },
