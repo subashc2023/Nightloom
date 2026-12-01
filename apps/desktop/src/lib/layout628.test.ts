@@ -8,8 +8,11 @@ describe("item 628: the layout is named Jarvis", () => {
     expect(LAYOUTS.map((l) => l.name)).toEqual(["Jarvis", "Classic"]);
     expect(LAYOUTS.map((l) => l.note).join(" ")).not.toContain("Filament IV");
   });
-  it("the phone's layout switch says Jarvis", () => {
-    expect(rail).toContain(">Jarvis</button>");
+  // ~~the phone's layout switch says Jarvis~~ (struck 2026-12-01, item 1066): the phone has no switch now — its look
+  // follows the Mac's Settings → Layout (`/api/state.look`), so no Filament IV or Classic button is drawn there.
+  it("the phone draws no layout switch of its own (item 1066)", () => {
     expect(rail).not.toContain(">Filament IV</button>");
+    expect(rail).not.toContain(">Classic</button>");
+    expect(rail).not.toContain("Look on this phone");
   });
 });
