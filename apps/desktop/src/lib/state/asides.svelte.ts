@@ -115,6 +115,10 @@ export interface AsideTurn {
    *  chat has heard yet. Written with the thread. */
   changes?: AsideChange[];
   noteId?: string;
+  /** Item 1056 (blocker 2392): asked with Council — the seats' blocks and the council's record (`<council-seat …>`,
+   *  `<council>`), drawn after the chair's answer as a chat's council turn draws them; written with the thread. The
+   *  chair's answer alone stays `answer`, which is what a follow-up carries. */
+  council?: string[];
 }
 
 /** A moved card's place (item 734), in the chat column's px — `asideMove.ts`. */
@@ -196,6 +200,14 @@ export interface Aside {
    *  composer; absent or null is the chat's own. */
   model?: string | null;
   effort?: string | null;
+  /** Item 1056 (blocker 2392): "Fork helpers from here" on this aside — the exchange (index into `turns`) a
+   *  checkpoint helper it starts forks from: the chat, then this thread up to the end of that exchange. Absent or
+   *  null: from its newest exchange (the whole thread, as the question carries it). Written with the thread. */
+  forkAt?: number | null;
+  /** Item 1056 (blocker 2392): the aside's own predicted next prompt — its box's ghost line, from its newest
+   *  answer (`ask_aside`'s `suggestion`), as the chat's box shows the chat's. In memory only, as the chat's is;
+   *  cleared by a send in the aside, Tab (taken) or Esc. */
+  suggestion?: string | null;
 }
 
 /** The aside's live exchange — the last turn while it is still asking. */
@@ -285,6 +297,9 @@ let asideSeq = 0;
  */
 export interface AsideAsk {
   attachments?: Attachment[];
+  /** Item 1056 (blocker 2392): ask it of a council — the seats answer it from the chat's cache plus this thread's
+   *  exchanges (the words sent), the aside's fork chairs. */
+  council?: CouncilPrefs | null;
   /** Where a new card about `quote` opens (item 694): the message box's
    *  held passage brings the anchor the pill's Ask aside would have. */
   anchor?: AsideAnchor | null;
@@ -332,7 +347,38 @@ export async function askAside(
   } else {
     thread = openAsideThread({ id: nextAsideId(), quote, draft: false, turns: [turn], anchor: quote ? (ask.anchor ?? null) : null });
   }
-  await runAside(turn, sent, thread, chips);
+  await runAside(turn, sent, thread, chips, ask.council ?? null);
+}
+
+/**
+ * Item 1056 (blocker 2392): "Fork helpers from here" on an aside — exchange `i` is where the helpers it starts fork
+ * from. An unanswered exchange is no point to fork from (false). Kept with the thread; the next question carries it.
+ */
+export function forkAsideAt(a: Aside, i: number): boolean {
+  const t = a.turns[i];
+  if (!t || !t.partial.trim() || (t.answer === null && !t.cancelled && t.error === null)) return false;
+  a.forkAt = i;
+  scheduleAsideSave();
+  addToast("Helpers this aside starts fork from here: the chat, then this aside up to this exchange.");
+  return true;
+}
+
+/** Item 1056: what a checkpoint helper an aside starts carries in front of its task — the thread up to its fork
+ *  point (`forkAt`, clamped to what is there; absent, the whole thread), framed as `asideFollowUp` frames a
+ *  follow-up. Null with nothing answered yet. Pure; exported for the suite. */
+export function asideForkCarry(a: Pick<Aside, "turns" | "quote" | "forkAt">): string | null {
+  const last = a.turns.length - 1;
+  const at = a.forkAt == null ? last : Math.min(a.forkAt, last);
+  const prior = a.turns
+    .slice(0, at + 1)
+    .filter((t) => t.partial.trim())
+    .map((t) => ({ question: t.question || ATTACHMENTS_ONLY, answer: t.partial }));
+  if (prior.length === 0) return null;
+  const head =
+    "Before your task: you start from the chat above and a side conversation (an aside) held beside it, up to the point the user picked. The aside so far:";
+  const passage = a.quote ? `\n\nThe aside is about this passage of the chat:\n\n> ${a.quote.text.split("\n").join("\n> ")}` : "";
+  const turns = prior.map((p, i) => `Question ${i + 1}: ${p.question}\n\nAnswer ${i + 1}: ${p.answer}`).join("\n\n");
+  return `${head}${passage}\n\n${turns}\n\nYour task follows.`;
 }
 
 /** The words sent for a question that is chips alone (backlog 283): the
@@ -428,15 +474,32 @@ export function asideWaiting(a: Aside | null): boolean {
  * shows the whole answer even where a delta was lost. A turn cancelled
  * from the card keeps its partial text and ignores the late result.
  */
-async function runAside(turn: AsideTurn, sent: string, thread: Aside | null = null, chips: Attachment[] = []): Promise<void> {
+async function runAside(
+  turn: AsideTurn,
+  sent: string,
+  thread: Aside | null = null,
+  chips: Attachment[] = [],
+  council: CouncilPrefs | null = null,
+): Promise<void> {
   const live = () => findAsideTurn(turn.seq);
+  // Item 1056: a new question retires the thread's old prediction, as a send does the chat's.
+  if (thread) thread.suggestion = null;
   // Item 699: the context the aside resumes — it forks the chat's session,
   // so the newest live reply's prompt; 0 (no toast) before the first.
   const resumed = lastPrompt(app.events);
   // Item 775: the chat it forks, whose next message hears what it changed.
   const chat = app.activeSessionId;
   try {
-    const res = await api.askAside(sent, turn.seq, asideWire(thread, chips));
+    const wire = asideWire(thread, chips);
+    // Item 1056 (blocker 2392): the fork point he picked on this aside rides with the question, for the helpers it
+    // starts (only when he picked one: otherwise a helper forks from the chat's checkpoint, as before).
+    if (thread && thread.forkAt != null) {
+      const carry = asideForkCarry(thread);
+      if (carry) wire.fork = carry;
+    }
+    // Item 1056 (blocker 2392): the council's roster and mode for this question, as the chat's send carries them.
+    if (council) wire.council = { seats: council.seats, mode: council.mode, areas: [] };
+    const res = await api.askAside(sent, turn.seq, wire);
     // Item 775: changed files wait for the main chat even when the card was
     // dismissed meanwhile — the files changed all the same.
     const changes = cleanChanges(res.changes);
@@ -452,6 +515,8 @@ async function runAside(turn: AsideTurn, sent: string, thread: Aside | null = nu
       return;
     }
     settleAsideSegments(t, res.answer);
+    // Item 1056: a council exchange's seat blocks and record, drawn after the chair's answer.
+    if (Array.isArray(res.council_blocks) && res.council_blocks.length > 0) t.council = [...res.council_blocks];
     t.answer = res.answer;
     t.partial = res.answer;
     t.error = res.is_error ? (res.notices.join("; ") || "the aside failed") : null;
@@ -479,6 +544,8 @@ async function runAside(turn: AsideTurn, sent: string, thread: Aside | null = nu
       t.noteId = noteId;
     }
     t.at = new Date().toISOString();
+    // Item 1056 (blocker 2392): the aside's own next-prompt prediction, for its box's ghost line.
+    if (thread && !t.error && typeof res.suggestion === "string" && res.suggestion.trim()) thread.suggestion = res.suggestion;
     noteAsideReply(turn.seq);
     // Item 1055 (1054's leftover): an answer that ends on a question for him is a question on the phone too — the
     // chat's own push, named as its aside (the backend sends nothing while he is at the Mac).
@@ -598,7 +665,7 @@ export async function followUpAside(question: string, thread: Aside | null = nul
   const turn: AsideTurn = { seq: ++asideSeq, question: q, partial: "", answer: null, error: null, cancelled: false, cacheRead: 0, startedAt: Date.now() };
   if (chips.length > 0) turn.attachments = chips.map((c) => ({ ...c }));
   a.turns.push(turn);
-  await runAside(turn, sent, a, [...earlier, ...chips]);
+  await runAside(turn, sent, a, [...earlier, ...chips], ask.council ?? null);
 }
 
 /**

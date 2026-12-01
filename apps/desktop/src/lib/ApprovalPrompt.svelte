@@ -37,6 +37,9 @@
   import { saveAnswerFiles } from "./api";
   import { answerFilesKey, filesToSave, withFilesNote } from "./answerFiles";
   import { isSend } from "./sendGuard";
+  // Item 1056 (blocker 2407): the question form's X — folded, then the call answered "dismissed" after Undo's window.
+  import { FORM_DISMISSED_REASON } from "./askFormDismiss";
+  import { formDismissed, formDismisser } from "./askFormDismiss.svelte";
 
   let { req }: { req: ApprovalRequest } = $props();
 
@@ -429,6 +432,26 @@
       denyButton?.focus();
     }
   }
+  // Item 1056 (blocker 2407): the X folds the form; once Undo's window passes the call is answered with the
+  // "dismissed" reason (the Skip's deny, in words that say so), so the turn — or the aside's answer — goes on and its
+  // hook never sits on the card. Show / Undo first: the card is back with what was typed, nothing sent.
+  function dismissForm(): void {
+    const id = req.id;
+    formDismisser.dismiss(id, () => {
+      questions.forEach((_, i) => setDraftAttachments(answerFilesKey(id, i), []));
+      decide("deny", undefined, undefined, FORM_DISMISSED_REASON);
+    });
+    addToast(`Question dismissed — Claude is told${req.aside !== undefined ? " in this aside" : ""} in a few seconds and carries on.`, {
+      label: "Undo",
+      run: () => {
+        if (!formDismisser.undo(id)) addToast("Too late — Claude was already told you dismissed it.");
+      },
+    });
+  }
+  function showForm(): void {
+    // The answer already went and the call is still drawn (its resolve failed): bring the card back regardless.
+    if (!formDismisser.undo(req.id)) delete formDismissed.ids[req.id];
+  }
 </script>
 
 {#snippet foldButton()}
@@ -442,6 +465,13 @@
   >
     <span class="chev" class:up={folded}><Icon name="chev" size={14} /></span>
   </button>
+{/snippet}
+
+{#snippet dismissX()}
+  <!-- Item 1056 (blocker 2407): the turn-end card's X (1032) on the running turn's question form. -->
+  <button type="button" class="qx" data-form-x aria-label="Dismiss this question without answering" use:tip={"Dismiss — Claude carries on without an answer\nShow or Undo brings it back first"} onclick={dismissForm}
+    ><Icon name="x" size={12} /></button
+  >
 {/snippet}
 
 {#snippet noteField()}
@@ -483,6 +513,14 @@
 {:else if deferred && isPlaywright(req.name)}
   <!-- Playwright, Claude's own browser (backlog 367): its own card. -->
   <PlaywrightCard {req} />
+{:else if kind === "question" && formDismissed.ids[req.id]}
+  <!-- Item 1056 (blocker 2407): the dismissed form's line, 1032's look; Show brings the card back while its answer
+       has not gone (Undo's window), half-typed answers kept. -->
+  <div class="q-dismissed" data-form-dismissed={req.id}>
+    <span>1 question dismissed</span>
+    <span aria-hidden="true">·</span>
+    <button type="button" class="q-d-show" use:tip={"Show the question again\nNothing was sent"} onclick={showForm}>show</button>
+  </div>
 {:else if kind === "question"}
   <!-- The question card (backlog 314; redesigned by 354, his pick): the tabs on top, every question inline below
        them in the card's one scroll, a Next after each, the lit tab following the scroll (AskQuestions). The
@@ -522,6 +560,7 @@
       {#snippet tail()}
         {#if folded}<span class="st">{questionStatus} · waits until you answer</span>{/if}
         {@render foldButton()}
+        {@render dismissX()}
       {/snippet}
     </AskQuestions>
 
@@ -811,6 +850,81 @@
 {/if}
 
 <style>
+  /* Item 1056 (blocker 2407): the form's X and its dismissed line — the turn-end card's (1032) look. */
+  .qx {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--dim);
+    cursor: pointer;
+    transition:
+      background 120ms ease,
+      border-color 120ms ease,
+      color 120ms ease;
+  }
+  .qx:hover {
+    color: var(--ink);
+    background: var(--well2, var(--well));
+    border-color: var(--line2);
+  }
+  .qx:active {
+    transform: translateY(1px);
+    background: var(--well);
+  }
+  .qx:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .qx:hover {
+    color: var(--accent-ink);
+    border-color: color-mix(in srgb, var(--accent) 50%, var(--line2));
+    box-shadow: var(--glow-main, none);
+  }
+  .q-dismissed {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 10px 0 4px;
+    font-size: 12px;
+    color: var(--dim);
+  }
+  .q-d-show {
+    font: inherit;
+    padding: 2px 8px;
+    border: 1px solid var(--line2);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ink2);
+    cursor: pointer;
+    transition:
+      background 120ms ease,
+      border-color 120ms ease,
+      color 120ms ease;
+  }
+  .q-d-show:hover {
+    background: var(--well);
+    color: var(--ink);
+  }
+  .q-d-show:active {
+    transform: translateY(1px);
+  }
+  .q-d-show:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .q-dismissed {
+    font: 11px var(--mono);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .q-d-show:hover {
+    color: var(--accent-ink);
+    border-color: color-mix(in srgb, var(--accent) 50%, var(--line2));
+  }
   .approval {
     display: flex;
     flex-direction: column;

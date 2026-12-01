@@ -55,6 +55,16 @@ pub(crate) struct AsideResult {
     /// that model reads it back (933b run C2, 96.3%). The window prices
     /// such a switch warm while the aside's hour lasts.
     marks_chat: bool,
+    /// Item 1056 (blocker 2392): the aside's own predicted next prompt — the
+    /// CLI's `prompt_suggestion` line from the aside's fork (its spec keeps
+    /// the chat's `prompt_suggestions`, `aside_parity`), so the aside's box
+    /// shows its own ghost line, not the chat's. `None` when none came.
+    suggestion: Option<String>,
+    /// Item 1056 (blocker 2392): asked with Council — the seats' blocks and
+    /// the council's record, in order, as a chat's council turn records them
+    /// after the chair's text (`agent_turn.rs`). Empty otherwise.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    council_blocks: Vec<String>,
 }
 
 /// A piece of an aside's answer as it streams (nightshift backlog 128):
@@ -160,6 +170,8 @@ pub(crate) async fn ask_aside(
     model: Option<String>,
     effort: Option<String>,
     aside: Option<String>,
+    council: Option<nightloom_service::council::CouncilRequest>,
+    fork: Option<String>,
 ) -> Result<AsideResult, String> {
     // Its own token, by `seq` (backlog 176): the entry goes when this ends.
     let registered = state.aside_cancel.begin(seq);
@@ -240,9 +252,15 @@ pub(crate) async fn ask_aside(
         nightloom_service::agent::own_browser::ReasonTracker::default(),
     ));
     let tracked = reasons.clone();
+    // Item 1056: the aside's own predicted next prompt (its ghost line).
+    let mut suggestion: Option<String> = None;
     let mut on_event = |e: TurnEvent| {
         collector.on_event(&e);
         tracked.lock().unwrap().push(&e);
+        if let TurnEvent::PromptSuggestion { text } = &e {
+            suggestion = Some(text.clone());
+            return;
+        }
         if let TurnEvent::TextDelta { text } = &e {
             answer.push_str(text);
             let _ = app.emit(
@@ -269,7 +287,7 @@ pub(crate) async fn ask_aside(
             format!("{text}\n\n{note}")
         };
     }
-    let input = TurnInput {
+    let mut input = TurnInput {
         text,
         images: images.unwrap_or_default(),
         documents: documents.unwrap_or_default(),
@@ -287,6 +305,102 @@ pub(crate) async fn ask_aside(
     let watch = seat
         .as_ref()
         .map(|s| watch_pending(app.clone(), seq, s.dir.clone(), reasons.clone()));
+    // Item 1056 (blocker 2392): "Fork helpers from here" on this aside — the
+    // exchanges up to the point he picked, in the aside's own place, where
+    // `seat_aside` finds them and names them to the process for the brief
+    // hook; none picked, the file goes (a helper forks from the chat's
+    // checkpoint, as before).
+    if let Some(s) = &seat {
+        let carry = s.dir.join(nightloom_service::agent::fork::ASIDE_FORK_FILE);
+        match fork.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            Some(text) => {
+                let _ = std::fs::write(&carry, text);
+            }
+            None => {
+                let _ = std::fs::remove_file(&carry);
+            }
+        }
+    }
+    // Item 1056 (blocker 2392): Council on an aside's question — the chat's
+    // council (`agent_turn.rs`) with the aside's fork as the chair. The
+    // seats fork the chat's session (its warm cache) as a chat turn's do,
+    // on the words the aside sends (its exchanges and the question); their
+    // streams go to the aside as a chat's seats go to the chat, as
+    // subagents. The chat's message budget is not touched: the seats run
+    // on a copy of the chat's spec without its brief, so its turn ledger
+    // (`brief::begin_turn`) is left as the chat's last turn left it.
+    let mut council_run: Option<(
+        nightloom_service::council::CouncilRequest,
+        Vec<nightloom_service::council::SeatResult>,
+    )> = None;
+    let mut council_notices: Vec<String> = Vec::new();
+    if let Some(request) = council {
+        use nightloom_service::council;
+        if let Err(e) = request.validate() {
+            if let Some(w) = &watch {
+                w.abort();
+            }
+            if let Some(s) = &seat {
+                release_pending(&app, seq, &s.dir);
+            }
+            return Err(e.to_string());
+        }
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(1);
+        let mut seat_chat = agent.spec().clone();
+        seat_chat.brief = None;
+        let typed = input.text.clone();
+        let seats_app = app.clone();
+        let mut on_seat = |i: usize, e: TurnEvent| {
+            let e = if matches!(e, TurnEvent::SubagentStatus { .. }) {
+                e
+            } else {
+                TurnEvent::Subagent {
+                    parent_tool_use_id: council::seat_key(seed, i),
+                    event: Box::new(e),
+                }
+            };
+            let _ = seats_app.emit("aside-turn-event", AsideTurnEvent { seq, event: e });
+        };
+        let results = council::run_seats(
+            agent,
+            &seat_chat,
+            None,
+            &request,
+            &typed,
+            seed,
+            &cancel,
+            &mut on_seat,
+        )
+        .await;
+        if cancel.is_cancelled() {
+            if let Some(w) = &watch {
+                w.abort();
+            }
+            if let Some(s) = &seat {
+                release_pending(&app, seq, &s.dir);
+            }
+            ended("stopped");
+            return Err("the aside was cancelled".to_string());
+        }
+        for r in results.iter().filter(|r| r.error.is_some()) {
+            council_notices.push(format!(
+                "council seat {} ({}) did not answer: {}",
+                r.index + 1,
+                r.seat.model,
+                r.error.as_deref().unwrap_or("")
+            ));
+        }
+        if results.iter().all(|r| r.error.is_some()) {
+            council_notices.push("no council seat answered; answered as an ordinary aside".into());
+        } else {
+            let answers = council::anonymised(&results);
+            input.text = council::chair_prompt(request.mode, &typed, &answers, &request.areas);
+            council_run = Some((request, results));
+        }
+    }
     let outcome = agent
         .ask_aside_at(
             input,
@@ -316,12 +430,27 @@ pub(crate) async fn ask_aside(
         _ => None,
     };
     let changes = collector.finish(&workspace, before.as_ref().zip(after.as_ref()));
-    let outcome = outcome
+    let mut outcome = outcome
         .ok_or_else(|| {
             "this chat has no Claude Code session to ask beside yet — send a message first"
                 .to_string()
         })?
         .map_err(|e| e.to_string())?;
+    // Item 1056: the council's blocks after the chair's answer, whichever
+    // way the chair ended (`agent_turn.rs`'s order), and its seats' misses.
+    let mut council_blocks: Vec<String> = Vec::new();
+    if let Some((request, results)) = &council_run {
+        use nightloom_service::council;
+        let chair_text = if answer.trim().is_empty() {
+            outcome.text.as_str()
+        } else {
+            answer.as_str()
+        };
+        council_blocks.extend(results.iter().map(council::seat_block));
+        let record = council::CouncilRecord::new(request.mode, results, &request.areas, chair_text);
+        council_blocks.push(council::council_block(&record));
+    }
+    outcome.notices.extend(council_notices);
     ended(if cancel.is_cancelled() {
         "stopped"
     } else if outcome.is_error {
@@ -449,6 +578,8 @@ pub(crate) async fn ask_aside(
             .map(|u| u.cache_write_tokens.unwrap_or(0)),
         changes,
         marks_chat,
+        suggestion,
+        council_blocks,
     })
 }
 

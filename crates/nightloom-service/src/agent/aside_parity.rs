@@ -105,6 +105,10 @@ const FIELDS: &[(&str, &str)] = &[
     ("folder_side", "on: add_folder is refused in words"),
     ("side_cache_mark", "on: marks the chat's prefix"),
     ("aside_cards", "on when seated (919)"),
+    (
+        "aside_fork",
+        "aside only: its fork point's file when he picked one (1056), an env var",
+    ),
     ("incognito", "same"),
     ("denied_reads", "same"),
     ("extra_args", "same"),

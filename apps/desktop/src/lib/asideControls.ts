@@ -20,13 +20,17 @@
  * - ~~schedule: "a scheduled send waits under a chat's id for a turn; an aside answers now, from the open chat"~~ —
  *   built: Send ▾ schedules into the aside (scheduleRuntime `deliverAside`).
  * - ~~council: "a council turn is a chat turn the chat's model chairs; an aside is one answer off the cache"~~ —
- *   drawn disabled, blocker 2392.
+ *   ~~drawn disabled, blocker 2392.~~ Built 2026-12-01 (blocker 2392's default): the seats answer the aside's
+ *   question off the chat's cache with its exchanges, the aside's fork chairs (`ask_aside`'s `council`).
  * - ~~askAside: "the box is already an aside's: its Send asks"~~ — built: Ask aside in an aside's box asks a new
  *   aside off the same chat, beside it.
- * - ~~ghost: "the CLI's predicted next prompt is the chat's"~~ — drawn: the chat's prediction, as in the chat's box
- *   (blocker 2392 asks whether an aside should predict its own).
- * - ~~fork: "Fork helpers from here checkpoints the chat's session; an aside has no session of its own"~~ — drawn
- *   disabled on an aside's messages, blocker 2392.
+ * - ~~ghost: "the CLI's predicted next prompt is the chat's"~~ — ~~drawn: the chat's prediction, as in the chat's box
+ *   (blocker 2392 asks whether an aside should predict its own).~~ Built 2026-12-01 (blocker 2392's default): the
+ *   aside's box shows the aside's own prediction, its fork's `prompt_suggestion` (`Aside.suggestion`).
+ * - ~~fork: "Fork helpers from here checkpoints the chat's session; an aside has no session of its own"~~ — ~~drawn
+ *   disabled on an aside's messages, blocker 2392.~~ Built 2026-12-01 (blocker 2392's default): a checkpoint helper
+ *   the aside starts forks from the chat with the aside up to the picked exchange in front of its task
+ *   (`Aside.forkAt`, `ask_aside`'s `fork`, the brief hook's `NIGHTLOOM_ASIDE_FORK`).
  * - ~~removeFromContext: "an aside keeps no context to remove from …"~~ — built: an aside message's trash drops that
  *   exchange from what later questions carry, with Undo.
  */
@@ -36,8 +40,9 @@ export const ASIDE_HIDDEN: Record<string, string> = {};
 /** For each key of ASIDE_HIDDEN: the id of an answered blocker in which he approved hiding it. */
 export const APPROVED_BY: Record<string, number> = {};
 
-/** Shown in an aside but not working there yet, each with the blocker that asks him (default: build it). */
-export const ASIDE_PENDING: Record<string, number> = { council: 2392, fork: 2392 };
+/** Shown in an aside but not working there yet, each with the blocker that asks him (default: build it).
+ *  ~~{ council: 2392, fork: 2392 }~~ — both built 2026-12-01 (item 1056, blocker 2392's default). */
+export const ASIDE_PENDING: Record<string, number> = {};
 
 export type ChatOnlyControl = "handoff" | "schedule" | "council" | "askAside" | "ghost" | "fork" | "removeFromContext";
 
@@ -127,6 +132,8 @@ export const ASIDE_BEHAVIOURS: Record<string, { tab: Parity; card: Parity; where
  * behaviour wired to the chat's box alone must say why here first.
  */
 export const COMPOSER_ASIDE_GATES: { match: string; behaviour: string; why: string }[] = [
+  { match: "if (aside) await submitAsideCouncil(", behaviour: "council", why: "both: /council sends to this box's council — the aside's own (item 1056, blocker 2392), the chat's" },
+  { match: "aside.suggestion = null;", behaviour: "ghost", why: "both: each box drops its own prediction — the aside's own (item 1056, blocker 2392), the chat's" },
   { match: "return () => dropHeld(k);", behaviour: "heldPassage", why: "chat-only: ASIDE_BEHAVIOURS.heldPassage" },
   { match: "untrack(() => dropHeld(key));", behaviour: "heldPassage", why: "chat-only: ASIDE_BEHAVIOURS.heldPassage" },
   { match: "takeCommentFocus(key)", behaviour: "passageComments", why: "chat-only: ASIDE_BEHAVIOURS.passageComments" },

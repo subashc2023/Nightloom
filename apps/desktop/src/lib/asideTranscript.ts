@@ -117,6 +117,9 @@ export function asideEvents(aside: Pick<Aside, "turns">, waiting: (noteId: strin
     const segs = segsOfTurn(t);
     const blocks: ContentBlock[] = [];
     const results: SessionEvent[] = [];
+    // Item 1056: a council exchange's seat blocks and record follow the chair's answer, as a chat's council turn
+    // records them (agent_turn.rs) — the shared AssistantMessage draws them as CouncilBlocks.
+    const council = (t.council ?? []).map((text): ContentBlock => ({ type: "text", text }));
     for (const s of segs) {
       if (s.kind === "thinking") blocks.push({ type: "thinking", text: s.text });
       else if (s.kind === "redacted") blocks.push({ type: "redacted_thinking", data: "" });
@@ -135,6 +138,7 @@ export function asideEvents(aside: Pick<Aside, "turns">, waiting: (noteId: strin
       }
       // Notices, retry lines and the like are the live turn's alone.
     }
+    blocks.push(...council);
     if (blocks.length > 0) {
       last = put({
         event: "assistant_message",

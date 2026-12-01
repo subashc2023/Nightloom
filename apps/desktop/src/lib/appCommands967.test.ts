@@ -24,6 +24,7 @@ function fake(over: Partial<BoxActions> = {}): BoxActions & { calls: string[] } 
     sessionId: () => "s1",
     lastLiveUser: () => 4,
     setCheckpoint: rec("setCheckpoint"),
+    forkAsideHere: () => (calls.push("forkAsideHere"), true),
     scheduleBlocked: () => null,
     scheduleTime: (kind, hhmm) => (kind === "time" ? (hhmm === "21:30" ? 2130 : 1) : kind === "five_hour" ? 5 : 7),
     schedule: rec("schedule"),
@@ -74,7 +75,8 @@ describe("967: the table's second batch", () => {
   });
   it("asides: all but the chat's own (ASIDE_HIDDEN's words where listed)", () => {
     const inAside = names(commandsOn("aside")).filter((n) => BATCH2.includes(n as AppCommandName));
-    // test-change: item 1056 — /fork, /schedule and /council are listed in an aside (fork and council say blocker 2392).
+    // test-change: item 1056 — /fork, /schedule and /council are listed in an aside (~~fork and council say blocker
+    // 2392~~ — both run there since 2026-12-01, 2392's default).
     expect(inAside).toEqual(["fork", "schedule", "council", "keepwarm", "thinking", "tools", "project", "note", "terminal", "commands", "settings", "feedback"]);
     const row = (n: string) => APP_COMMANDS.find((c) => c.name === n)!;
     expect(Object.keys(ASIDE_HIDDEN)).toEqual([]);
@@ -156,6 +158,13 @@ describe("967: each command calls its control's action", () => {
     expect(await run("/council why?")).toEqual(['sendCouncil("why?")']);
     expect(await run("/council")).toEqual(["clear", "openCouncil"]);
     expect((await run("/council why?", { busy: () => true }))[0]).toMatch(/reply is running/);
+  });
+  // Item 1056 (blocker 2392): /fork and /council run in an aside too.
+  it("/fork and /council in an aside: the aside's fork point and the aside's council", async () => {
+    expect(await run("/fork", {}, "aside")).toEqual(["forkAsideHere", "clear"]);
+    expect((await run("/fork", { forkAsideHere: () => false }, "aside"))[0]).toMatch(/^toast\(Nothing to fork from yet/);
+    expect(await run("/council why?", {}, "aside")).toEqual(['sendCouncil("why?")']);
+    expect(await run("/council", {}, "aside")).toEqual(["clear", "openCouncil"]);
   });
   it("/keepwarm → the switch", async () => {
     expect(await run("/keepwarm")).toEqual(["clear", 'setKeepWarm("on")']);

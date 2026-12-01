@@ -3584,6 +3584,26 @@ fn decide_holding_unheld(
     // missing — no spec, no uuid yet, a binary that will not start — and
     // the spawn goes on as a fresh helper under the roster's own prompt,
     // briefed like any other.
+    // Item 1056 (blocker 2392): asked from an aside where he picked "Fork
+    // helpers from here", the fork starts from the chat's whole session (the
+    // aside's own base) with the aside's exchanges up to that point in front
+    // of the task (`fork::ASIDE_FORK_ENV`, set on the aside's process only).
+    if super::fork::is_checkpoint_spawn(&fields)
+        && let Some(Value::String(task)) = fields.get("prompt")
+        && let Some(carry) = super::fork::aside_fork_carry(
+            std::env::var(super::fork::ASIDE_FORK_ENV).ok().as_deref(),
+        )
+        && let Some(fs) = super::fork::read_fork_spec(dir)
+        && let Ok(out) = super::fork::run_fork_at(
+            dir,
+            &fs,
+            None,
+            &super::fork::aside_fork_prompt(&carry, task),
+            super::fork::FORK_WALL_MS,
+        )
+    {
+        return HookReply::deny(super::fork::report(&out));
+    }
     if super::fork::is_checkpoint_spawn(&fields)
         && let Some(Value::String(task)) = fields.get("prompt")
         && let Some(fs) = super::fork::read_fork_spec(dir)

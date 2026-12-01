@@ -37,6 +37,9 @@ export interface TranscriptActions {
   /** Item 1056: remove the exchange his message at `index` opens from what later questions carry (an aside's
    *  trash: the chat's "remove from the chat history" on the aside's own thread). Absent: no trash (a pane). */
   removeExchange?: (index: number) => boolean;
+  /** Item 1056 (blocker 2392): "Fork helpers from here" on an aside's message — a checkpoint helper the aside
+   *  starts later forks from the chat with this aside up to the end of that exchange. Absent: not drawn. */
+  forkFrom?: (index: number) => boolean;
 }
 
 export interface TranscriptSource {
@@ -83,6 +86,8 @@ export interface TranscriptSource {
    *  helpers, versions, attachments as tabs) — the open chat's alone. */
   chatActions: boolean;
   actions: TranscriptActions;
+  /** Item 1056: an aside's message whose exchange its helpers fork from now (event index), or null — none picked. */
+  forkOwner?: number | null;
   /** An aside's words for the shared editor and tools. */
   words?: {
     rewindTip: string;

@@ -423,6 +423,9 @@ export function askAside(text: string, seq: number, opts: AsideSendOptions = {})
   if (opts.model != null) extra.model = opts.model;
   if (opts.effort != null) extra.effort = opts.effort;
   if (opts.aside) extra.aside = opts.aside;
+  // Item 1056 (blocker 2392): Council and Fork helpers from here, in an aside.
+  if (opts.council) extra.council = opts.council;
+  if (opts.fork) extra.fork = opts.fork;
   return invoke("ask_aside", { text, seq, ...extra });
 }
 

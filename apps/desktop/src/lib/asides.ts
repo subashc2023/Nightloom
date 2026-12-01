@@ -219,6 +219,8 @@ interface StoredTurn {
   /** Item 775: the files the answer changed, and its note's name. */
   changes?: AsideChange[];
   noteId?: string;
+  /** Item 1056: a council exchange's seat blocks and record (`AsideTurn.council`). */
+  council?: string[];
 }
 
 // ---- Backlog 283 (2026-10-02): the aside's composer is the chat's ----
@@ -283,6 +285,8 @@ interface StoredAside {
   moved?: AsideMoved;
   /** Item 1055: the size he gave the card (`asideFit.ts`). */
   size?: AsideSize;
+  /** Item 1056: the exchange its helpers fork from (`Aside.forkAt`). */
+  forkAt?: number;
   /** Item 735: minimized to one line, and an answer landed since. */
   minimized?: true;
   newReply?: true;
@@ -316,6 +320,8 @@ function storeTurn(t: AsideTurn): StoredTurn | null {
   else if (typeof t.tookMs === "number") out.ms = t.tookMs;
   const segs = storeSegs(t.segments, answer);
   if (segs && segs.length > 0) out.segs = segs;
+  // Item 1056: the council's blocks, so its seats survive a relaunch as a chat's council turn does.
+  if (t.council && t.council.length > 0) out.council = [...t.council];
   return out;
 }
 
@@ -363,6 +369,8 @@ function storeAside(a: Aside): StoredAside | null {
   const model = cleanPick(a.model);
   if (model !== null) out.model = model;
   if (typeof a.effort === "string") out.effort = a.effort.trim().slice(0, 80);
+  // Item 1056: "Fork helpers from here" on the aside.
+  if (typeof a.forkAt === "number" && Number.isInteger(a.forkAt) && a.forkAt >= 0) out.forkAt = a.forkAt;
   const moved = a.moved ? cleanMoved(a.moved) : null;
   if (moved) out.moved = moved;
   const size = a.size ? cleanSize(a.size) : null;
@@ -495,6 +503,11 @@ function loadAside(v: unknown): Aside | null {
     // and reads as its text.
     const segs = loadSegs(m.segs, turn.partial);
     if (segs) turn.segments = segs;
+    // Item 1056: a council exchange's seat blocks and record.
+    if (Array.isArray(m.council)) {
+      const blocks = m.council.filter((b): b is string => typeof b === "string" && b.length > 0);
+      if (blocks.length > 0) turn.council = blocks;
+    }
     turns.push(turn);
   }
   const anchor = isAnchor(a.anchor) ? a.anchor : null;
@@ -506,6 +519,8 @@ function loadAside(v: unknown): Aside | null {
     const m = cleanPick(a.model);
     if (m !== null) x.model = m;
     if (typeof a.effort === "string") x.effort = a.effort.trim().slice(0, 80);
+    // Item 1056: the exchange its helpers fork from.
+    if (typeof a.forkAt === "number" && Number.isInteger(a.forkAt) && a.forkAt >= 0) x.forkAt = a.forkAt;
     // Item 734: where he moved the card; one kept from a passage needs it.
     const moved = cleanMoved(a.moved);
     if (moved && (moved.from === "column" || anchor)) x.moved = moved;
