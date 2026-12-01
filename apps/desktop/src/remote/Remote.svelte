@@ -2637,7 +2637,8 @@
   // Item 1048 (finish): the New chat sheet's model, effort and mode chips read the rail once, quietly.
   let railTried = false;
   $effect(() => {
-    if (!fil || chatId !== null || rail || railTried || !client || !hasFeature(remote, "rail")) return;
+    // Item 1061: a chat's composer shows the effort chip too (mock phone 9/10), so the rail is read in a chat as well.
+    if (!fil || rail || railTried || !client || !hasFeature(remote, "rail")) return;
     railTried = true;
     const c = client;
     c.rail().then(
@@ -3789,7 +3790,10 @@
       {:else}
         <button class="icon-btn" onclick={openRail} aria-label="Model and settings">{@render icon("sliders")}</button>
       {/if}
-      <button class="icon-btn" onclick={() => startNew(chatProject ?? newProject)} aria-label="New chat">{@render icon("new")}</button>
+      {#if !(fil && chatId === null && rows.length === 0 && !liveHere)}
+        <!-- Item 1061: hidden on the New chat page itself in Jarvis (mock 11), where it would open the page he is on. -->
+        <button class="icon-btn" onclick={() => startNew(chatProject ?? newProject)} aria-label="New chat">{@render icon("new")}</button>
+      {/if}
     </header>
     {#if chatId && (ctxLine.used !== null || fiveHour !== null || chip)}
       <!-- Item 572 (f4-phone-390): the chat's context, the cache's time
@@ -4455,9 +4459,12 @@
           {#if canPhoto}
             <button class="attach" onclick={() => picker?.click()} aria-label="Attach a photo">{@render icon("plus")}</button>
           {/if}
-          {#if fil}
-            <!-- Item 572: the model, as the desktop's composer shows it; opens Model and settings. -->
+          {#if fil && !(chatId === null && rows.length === 0 && !liveHere)}
+            <!-- Item 572: the model, as the desktop's composer shows it; opens Model and settings.
+                 Item 1061: on the New chat page the STARTS WITH chips carry model and effort (mock 11). -->
             <button class="model-btn" onclick={openRail} aria-label="Model and settings — {pillFull}" title={pillFull}><span class="dot" class:ok={link === "online"} class:bad={link !== "online"}></span>{pillModel}<span class="caret" aria-hidden="true">▾</span></button>
+            <!-- Item 1061: effort beside the model, as the mock's composer has it (it opens Model and settings, where effort is set). -->
+            {#if rail?.effort}<button class="model-btn effort-btn" onclick={openRail} aria-label="Effort {rail.effort} — Model and settings">{rail.effort}</button>{/if}
           {/if}
           <textarea
             data-kept
@@ -4489,6 +4496,7 @@
             {draft}
             {box}
             {still}
+            keep={fil}
             send={() => void sendNow()}
             onkeep={(t) => setDraft(draft.trim() ? `${draft}\n${t}` : t)}
             reply={lastReply}
@@ -4543,7 +4551,7 @@
           <button class="p2-gi s36 p2-g drawer-home" class:on={home} onclick={() => openHome("home")} aria-label="Home" data-act="home"><P2Icon name="home" /></button>
           <button class="p2-gi s36 p2-g" onclick={() => (drawer = false)} aria-label="Close"><P2Icon name="x" /></button>
         </div>
-        <div class="p2-chips wrap p2-drchips" data-drawer-menu>
+        <div class="p2-chips p2-drchips" data-drawer-menu>
           {#if hasFeature(remote, "nightshift")}<button class="p2-chip p2-g k-ink" onclick={openNightshift}><span class="p2-pdot"></span>Nightshift</button>{/if}
           {#if hasFeature(remote, "notes")}<button class="p2-chip p2-g p2-h0" onclick={() => openNotes()}><span class="p2-pdot"></span>Notes</button>{/if}
           {#if hasFeature(remote, "dream")}<button class="p2-chip p2-g k-ink" onclick={() => startPass("dream")}><span class="p2-pdot"></span>Dream</button>{/if}
@@ -4566,6 +4574,7 @@
           {#each tree as g, gi (g.pid)}
             <div class="p2-tg" style:--d="{gi * 0.08}s">
               <div class="p2-tg-h">
+                <span class="p2-pdot p2-tg-dot {g.pid === UNFILED ? 'k-dim' : `p2-h${g.hue}`}" aria-hidden="true"></span>
                 <button class="p2-tg-name p2-rv p2-h{g.hue}" onclick={() => openProjects(g.pid === UNFILED ? null : g.pid)}>{g.name}</button>
                 <span class="p2-cnt">{g.count}</span>
                 <button class="p2-tg-new" onclick={() => newChatIn(g.pid)} aria-label={`New chat in ${g.name}`}><P2Icon name="plus" /></button>
@@ -4589,7 +4598,7 @@
         <UsageLine {usage} />
         <div class="drawer-foot">
           <span class="dot" class:ok={link === "online"} class:bad={link !== "online"}></span>
-          {link === "online" ? `${whereLine(active, true, tried, hosts)}${remote.engine ? ` · ${remote.engine === "claude-code" ? "Claude Code" : remote.engine}` : ""}` : status}
+          {link === "online" && fil && active === "mac" ? `Mac online${remote.engine ? ` · ${remote.engine === "claude-code" ? "Claude Code" : remote.engine}` : ""}` : link === "online" ? `${whereLine(active, true, tried, hosts)}${remote.engine ? ` · ${remote.engine === "claude-code" ? "Claude Code" : remote.engine}` : ""}` : status}
         </div>
       </nav>
 
@@ -7099,6 +7108,59 @@
   .p2-tree {
     padding: 0 12px 24px 16px;
   }
+  /* Item 1061: the drawer as mock phone 5 draws it — a big title, one row of chips, no rule under them, a coloured
+     dot on each project, roomier rows, a one-line foot. Jarvis only. */
+  :global(:where(:root:not([data-layout="classic"]))) .p2-drhead {
+    min-height: 64px;
+    padding-left: 20px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .p2-drhead .drawer-title {
+    font-size: 27px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .p2-drchips {
+    padding: 2px 12px 10px 18px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .p2-drchips .p2-chip {
+    height: 32px;
+    font-size: 13.5px;
+    padding: 0 12px 0 9px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .p2-tree {
+    border-top: 0;
+    padding: 0 14px 24px 18px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .p2-tree .p2-tg + .p2-tg {
+    margin-top: 10px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .p2-tg-dot {
+    margin: 0 2px 0 0;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .p2-tg-name {
+    color: var(--ink);
+    letter-spacing: 0.18em;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .p2-tree .p2-tg-row {
+    height: 40px;
+    font-size: 15.5px;
+    margin-left: 3px;
+    width: calc(100% - 3px);
+    padding-left: 16px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .p2-tree .p2-tg-row.here {
+    border-left-width: 2.5px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .p2-tree .p2-tg-row .p2-ts {
+    font-size: 11.5px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .drawer .drawer-foot {
+    padding: 10px 20px 14px;
+    border-top: 0;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    letter-spacing: 0.02em;
+  }
   .p2-tg {
     animation: p2-rise 300ms var(--p2-ease) var(--d, 0s) both;
   }
@@ -7519,6 +7581,15 @@
     font-size: 10px;
     color: var(--dim);
   }
+  /* Item 1061: the effort chip sits beside the model and takes the push to the right in its place. */
+  .model-btn:has(+ .effort-btn) {
+    margin-right: 0;
+  }
+  .model-btn.effort-btn {
+    flex: none;
+    max-width: none;
+    margin-right: auto;
+  }
   :global(:where(:root:not([data-layout="classic"]))) .send {
     width: auto;
     min-width: 40px;
@@ -7766,6 +7837,19 @@
   }
   :global(:where(:root:not([data-layout="classic"]))) .p2nc .p2-chips {
     gap: 8px;
+  }
+  /* Item 1061: the New chat chips at the mock's size (11), the same as the drawer's. */
+  :global(:where(:root:not([data-layout="classic"]))) .p2nc .p2-chip {
+    height: 34px;
+    font-size: 13.5px;
+    padding: 0 13px 0 10px;
+  }
+  /* Item 1061: with no model chip (the New chat page), the mic and Send keep to the right. */
+  :global(:where(:root:not([data-layout="classic"]))) .composer:not(:has(.model-btn)) :global(.mic-wrap) {
+    margin-left: auto;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .composer:not(:has(.model-btn)):not(:has(:global(.mic-wrap))) .p2-hwrap {
+    margin-left: auto;
   }
   :global(:where(:root:not([data-layout="classic"]))) .p2nc-read {
     display: flex;
