@@ -63,6 +63,20 @@ const LIMIT_RETRY_SECS: i64 = 600;
 const RUN_GRACE_SECS: i64 = 20;
 /// A run still listed after this is recorded as not finished.
 const RUN_MAX_SECS: i64 = 6 * 3600;
+/// Item 1050: Home's morning scan is stopped past this. A scan's own work
+/// takes a minute or two (Nov 30: its model turns took under a minute);
+/// the 67-minute and 3-hour runs measured on Nov 27–30 were waits on
+/// unanswered cards and a sleeping Mac, which only kept today's page away.
+pub const HOME_SCAN_MAX_SECS: i64 = 30 * 60;
+
+/// How long a run of `job` may stay listed before it is ended.
+fn run_cap_secs(job: &Job) -> i64 {
+    if job.id == crate::home::SCAN_JOB_ID {
+        HOME_SCAN_MAX_SECS
+    } else {
+        RUN_MAX_SECS
+    }
+}
 /// The most of a reply the list keeps.
 const SUMMARY_MAX: usize = 240;
 /// The time of day a schedule with none named runs at: 8:00 AM.
@@ -387,7 +401,8 @@ pub enum Outcome {
     Done,
     /// The turn ended with no reply, or its log could not be read.
     Failed,
-    /// Still listed as running after [`RUN_MAX_SECS`]; no longer watched.
+    /// Still listed as running after [`RUN_MAX_SECS`] (Home's scan:
+    /// [`HOME_SCAN_MAX_SECS`], and stopped); no longer watched.
     Unfinished,
     /// The runaway guard paused it and he chose Stop (item 784).
     Stopped,
@@ -1882,14 +1897,32 @@ impl Jobs {
             // The host did not answer: ask again next tick.
             Err(_) => true,
         };
-        if listed && age < RUN_MAX_SECS {
+        let cap = run_cap_secs(job);
+        if listed && age < cap {
             return;
         }
         let mut refused = Vec::new();
         let mut calls = None;
         let mut full_reply: Option<String> = None;
         let mut opened: Vec<String> = Vec::new();
-        let (outcome, mut summary) = if listed {
+        let (outcome, mut summary) = if listed && cap < RUN_MAX_SECS {
+            // Item 1050: the scan is stopped, as Stop stops a turn, so the
+            // feed and the quiet-Home alarm see it ended without a page.
+            let stopped = host.cancel(Some(chat)).await;
+            (
+                Outcome::Unfinished,
+                match stopped {
+                    Ok(()) => format!(
+                        "stopped after {} minutes, the scan's limit — open its chat",
+                        cap / 60
+                    ),
+                    Err(e) => format!(
+                        "still running after {} minutes, the scan's limit, and could not be stopped ({e}) — open its chat",
+                        cap / 60
+                    ),
+                },
+            )
+        } else if listed {
             (
                 Outcome::Unfinished,
                 "still running after six hours — open its chat".to_string(),

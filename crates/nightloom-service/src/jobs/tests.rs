@@ -219,6 +219,8 @@ struct FakeHost {
     fresh: Mutex<Option<Result<PlanUsage, String>>>,
     /// Item 951: how many times the guard asked for a fresh reading.
     fresh_asks: Mutex<u32>,
+    /// Item 1050: the chats `cancel` was asked to stop.
+    cancels: Mutex<Vec<Option<String>>>,
 }
 
 fn host() -> Arc<FakeHost> {
@@ -236,6 +238,7 @@ fn host() -> Arc<FakeHost> {
         log: Mutex::default(),
         fresh: Mutex::default(),
         fresh_asks: Mutex::default(),
+        cancels: Mutex::default(),
     })
 }
 
@@ -280,8 +283,10 @@ impl Host for FakeHost {
     async fn approve(&self, _: ApproveRequest) -> Result<(), String> {
         Err("no".into())
     }
-    async fn cancel(&self, _: Option<&str>) -> Result<(), String> {
-        Err("no".into())
+    async fn cancel(&self, chat: Option<&str>) -> Result<(), String> {
+        self.cancels.lock().unwrap().push(chat.map(String::from));
+        *self.running.lock().unwrap() = None;
+        Ok(())
     }
     fn events(&self) -> broadcast::Receiver<Event> {
         self.tx.subscribe()
@@ -1068,6 +1073,7 @@ fn home_host() -> (Arc<FakeHost>, PathBuf) {
         log: Mutex::default(),
         fresh: Mutex::default(),
         fresh_asks: Mutex::default(),
+        cancels: Mutex::default(),
     });
     (h, cfg)
 }
@@ -1528,6 +1534,7 @@ fn host_with_home() -> (Arc<FakeHost>, std::path::PathBuf) {
         log: Mutex::default(),
         fresh: Mutex::default(),
         fresh_asks: Mutex::default(),
+        cancels: Mutex::default(),
     });
     (h, home)
 }
@@ -1849,4 +1856,47 @@ async fn a_scheduled_skip_asks_and_his_answer_holds_for_the_day() {
     h.jobs.tick(h.as_ref(), t2 + Duration::minutes(1)).await;
     assert_eq!(h.preps.lock().unwrap().len(), 1, "the answered run started");
     let _ = std::fs::remove_dir_all(&cfg);
+}
+
+/// Item 1050: Home's scan still listed past [`super::HOME_SCAN_MAX_SECS`]
+/// is stopped and recorded as not finished (Nov 27: 3 h 18 min waiting on
+/// cards and a sleeping Mac); another job keeps the six-hour watch.
+#[tokio::test]
+async fn homes_scan_is_stopped_at_its_limit_and_other_jobs_are_not() {
+    let (h, _cfg) = home_host();
+    let t0 = at(2026, 11, 17, 15, 0);
+    let scan = crate::home::SCAN_JOB_ID;
+    assert!(h.jobs.ensure_home_scan("home-p", t0));
+    h.jobs.run_now(scan).unwrap();
+    let t1 = at(2026, 11, 17, 16, 0);
+    h.jobs.tick(h.as_ref(), t1).await;
+    assert!(home_row(&h, scan).running.is_some(), "the run started");
+    let chat = home_row(&h, scan).chat.clone();
+
+    // 29 minutes in: still listed, left alone.
+    h.jobs.tick(h.as_ref(), t1 + Duration::minutes(29)).await;
+    assert!(home_row(&h, scan).running.is_some());
+    assert!(h.cancels.lock().unwrap().is_empty());
+
+    // 31 minutes in: stopped, and the row says so.
+    h.jobs.tick(h.as_ref(), t1 + Duration::minutes(31)).await;
+    let j = home_row(&h, scan);
+    assert!(j.running.is_none(), "no longer watched");
+    let last = j.last.unwrap();
+    assert_eq!(last.outcome, Outcome::Unfinished);
+    assert!(
+        last.summary.starts_with("stopped after 30 minutes"),
+        "{}",
+        last.summary
+    );
+    assert_eq!(*h.cancels.lock().unwrap(), vec![chat]);
+
+    // A job outside Home, 2 hours in: still watched, never stopped.
+    let other = h.jobs.create(new_job("every hour"), t1).unwrap().job.id;
+    h.jobs.run_now(&other).unwrap();
+    let t2 = at(2026, 11, 17, 18, 0);
+    h.jobs.tick(h.as_ref(), t2).await;
+    h.jobs.tick(h.as_ref(), t2 + Duration::hours(2)).await;
+    assert!(home_row(&h, &other).running.is_some());
+    assert_eq!(h.cancels.lock().unwrap().len(), 1);
 }
