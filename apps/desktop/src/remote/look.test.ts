@@ -98,13 +98,15 @@ describe("item 1066: the phone follows the Mac's look", () => {
 });
 
 describe("item 1065: the drawer motion (dev switch)", () => {
-  it("defaults to morph (his pick, 12:49 PM) and reads only the known motions", async () => {
+  it("defaults to lockon (his pick, 1:15 PM) and reads only the known motions", async () => {
     const { loadDrawerMotion, DRAWER_MOTION_KEY } = await import("./look");
     const st = (v: string | null) => ({ getItem: (k: string) => (k === DRAWER_MOTION_KEY ? v : null) });
-    expect(loadDrawerMotion(st(null))).toBe("morph");
+    expect(loadDrawerMotion(st(null))).toBe("lockon");
     expect(loadDrawerMotion(st("sink"))).toBe("sink");
+    expect(loadDrawerMotion(st("ride"))).toBe("ride");
     expect(loadDrawerMotion(st("morph"))).toBe("morph");
-    expect(loadDrawerMotion(st("spin"))).toBe("morph");
-    expect(loadDrawerMotion(null)).toBe("morph");
+    expect(loadDrawerMotion(st("lockon"))).toBe("lockon");
+    expect(loadDrawerMotion(st("spin"))).toBe("lockon");
+    expect(loadDrawerMotion(null)).toBe("lockon");
   });
 });

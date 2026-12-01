@@ -56,15 +56,16 @@ export function applyLook(l: Look): void {
 }
 
 /** Item 1065: how the dock leaves as the drawer opens — a dev-only switch (no control on the page), read from the
- *  phone's storage and stamped on <html> for phoneR2.css. "morph" is the default (his pick 2026-12-01); "ride" stamps nothing. */
-export type DrawerMotion = "ride" | "sink" | "morph";
+ *  phone's storage and stamped on <html> for phoneR2.css. "lockon" is the default (his pick 2026-12-01 1:15 PM, after
+ *  "morph" at 12:49 PM); "ride" stamps nothing; ride, sink and morph stay on the switch. */
+export type DrawerMotion = "ride" | "sink" | "morph" | "lockon";
 export const DRAWER_MOTION_KEY = "nightloom.remote.drawerMotion";
 export function loadDrawerMotion(store: Pick<Storage, "getItem"> | null = safeStore()): DrawerMotion {
   try {
     const v = store?.getItem(DRAWER_MOTION_KEY);
-    return v === "sink" || v === "ride" ? v : "morph";
+    return v === "sink" || v === "ride" || v === "morph" ? v : "lockon";
   } catch {
-    return "morph";
+    return "lockon";
   }
 }
 export function applyDrawerMotion(m: DrawerMotion = loadDrawerMotion()): void {
