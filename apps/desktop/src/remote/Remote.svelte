@@ -134,6 +134,7 @@
   import RailSheet from "./RailSheet.svelte";
   import PushRow from "./PushRow.svelte";
   import { browserEnv, pushHost, refreshPush, supportHere, syncBadge, watchPushTaps } from "./push";
+  import { NOTIFICATIONS_ROW, PUSH_SHEET, pushOpened } from "./pushSheet";
   import ContextSheet from "./ContextSheet.svelte";
   import RunningSheet from "./RunningSheet.svelte";
   import JobsSheet from "./JobsSheet.svelte";
@@ -2816,9 +2817,7 @@
   /** Item 1050 (his bug, 11:39 PM Nov 30): the notifications switch has its own drawer row and sheet; it stays in the
    *  settings sheet too. */
   function openPush() {
-    drawer = false;
-    sheetTall = false;
-    sheet = "push";
+    ({ drawer, sheetTall, sheet } = pushOpened());
   }
 
   // ---- wave 3 B1: the Nightshift sheet, the Mac's dream and capture passes ----
@@ -4242,7 +4241,7 @@
           <!-- Item 805: always offered; the sheet says where it cannot be filed. -->
           <button class="new-row quiet" onclick={openFeedback}>{@render icon("note")} Send feedback</button>
           <!-- Item 1050: always offered; on Safari the sheet says to add the page to the Home Screen first. -->
-          <button class="new-row quiet" data-act="notifications" onclick={openPush}>{@render icon("flag")} Notifications</button>
+          <button class="new-row quiet" data-act={NOTIFICATIONS_ROW.act} onclick={openPush}>{@render icon("flag")} {NOTIFICATIONS_ROW.label}</button>
           {#if hasFeature(remote, "dream")}
             <button class="new-row quiet" onclick={() => startPass("dream")}>{@render icon("pulse")} Dream</button>
           {/if}
@@ -4495,7 +4494,7 @@
           <RailSheet {rail} problem={railProblem} busy={remote.busy} onpatch={patchRail} {look} onlook={setLook} />
           <!-- Item 739: this phone's notifications, under its look. -->
           <PushRow hosts={pushHosts} />
-        {:else if sheet === "push"}
+        {:else if sheet === PUSH_SHEET}
           <PushRow hosts={pushHosts} />
         {:else if sheet === "notes" && client}
           <NotesSheet {client} where={hostName(active ?? "mac")} host={remote.host} available={hasFeature(remote, "notes")} start={notesStart} onnote={note} ontall={(t) => (sheetTall = t)} project={notesPid} projectLabel={notesPid === null ? null : notesPid === NO_PROJECT ? "No project" : (projects.find((x) => x.id === notesPid)?.name ?? null)} resume={notesResume} onview={(v) => (notesPlace = v)} />
