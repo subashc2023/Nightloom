@@ -142,22 +142,32 @@ if [ -n "${ACTIVE:-}" ]; then
   call GET "/api/chats/$ACTIVE/context"; expect "GET the open chat's context" context '.view | has("messages") and has("totals")'
 fi
 
-# --- Home and what reaches the phone (item 1050), read only ---
-call GET /api/home/today; expect "GET /api/home/today" home 'has("points") and has("cap")'
-call GET /api/home/scan;  expect "GET /api/home/scan" home 'has("scan")'
-if [ "$STATUS" = 200 ]; then
-  echo "      scan page: $(jq -r 'if .scan == null then "none" else "\(.scan.date)\(if .scan.skipped then " (skipped)" else "" end)" end' "$BODY")"
+# --- Home and what reaches the phone (item 1050), read only. A host with no
+# Home (501) or without push/jobs in `features` is skipped, not counted. ---
+call GET /api/home/today
+if [ "$STATUS" = 501 ]; then
+  echo "      Home: not on this host"
+else
+  expect "GET /api/home/today" home 'has("points") and has("cap")'
+  call GET /api/home/scan;  expect "GET /api/home/scan" home 'has("scan")'
+  if [ "$STATUS" = 200 ]; then
+    echo "      scan page: $(jq -r 'if .scan == null then "none" else "\(.scan.date)\(if .scan.skipped then " (skipped)" else "" end)" end' "$BODY")"
+  fi
+  call GET /api/home/feed;  expect "GET /api/home/feed" home '(.rows | type == "array") and has("seen_at")'
+  call GET /api/home/held;  expect "GET /api/home/held" home '.blockers | type == "array"'
 fi
-call GET /api/home/feed;  expect "GET /api/home/feed" home '(.rows | type == "array") and has("seen_at")'
-call GET /api/home/held;  expect "GET /api/home/held" home '.blockers | type == "array"'
-call GET /api/push/feed;  expect "GET /api/push/feed" push '.rows | type == "array"'
-call GET /api/jobs;       expect "GET /api/jobs" jobs '.jobs | type == "array"'
-if [ "$STATUS" = 200 ]; then
-  echo "      jobs: $(jq -r '[.jobs[] | .id] | if length == 0 then "none" else join(", ") end' "$BODY")"
+if printf '%s\n' "$FEATURES" | grep -qx push; then
+  call GET /api/push/feed;  expect "GET /api/push/feed" push '.rows | type == "array"'
+  call GET /api/push;       expect "GET /api/push" push 'has("subscriptions")'
+  if [ "$STATUS" = 200 ] && [ "$(jq -r '.subscriptions' "$BODY")" = 0 ]; then
+    echo "NOTE  no phone is subscribed to pushes on this host: nothing it sends reaches a phone"
+  fi
 fi
-call GET /api/push;       expect "GET /api/push" push 'has("subscriptions")'
-if [ "$STATUS" = 200 ] && [ "$(jq -r '.subscriptions' "$BODY")" = 0 ]; then
-  echo "NOTE  no phone is subscribed to pushes on this host: nothing it sends reaches a phone"
+if printf '%s\n' "$FEATURES" | grep -qx jobs; then
+  call GET /api/jobs;       expect "GET /api/jobs" jobs '.jobs | type == "array"'
+  if [ "$STATUS" = 200 ]; then
+    echo "      jobs: $(jq -r '[.jobs[] | .id] | if length == 0 then "none" else join(", ") end' "$BODY")"
+  fi
 fi
 
 # --- wave 5: Nightshift, read only (blocker 669: the phone reads and answers;
