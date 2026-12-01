@@ -154,6 +154,11 @@ pub struct StateReply {
     /// away server, and from a Mac whose window has not said yet.
     #[serde(default)]
     pub palette: Option<String>,
+    /// The desktop's look (item 1066): `filament` (Jarvis) or `classic`,
+    /// Settings → Appearance → Layout; the phone follows it. `None` on the
+    /// away server, and from a Mac whose window has not said yet.
+    #[serde(default)]
+    pub look: Option<String>,
     /// A turn paused by the plan's usage limit (backlog 164), the same
     /// shape from both hosts; `None` when nothing is paused.
     #[serde(default)]
@@ -814,6 +819,7 @@ mod tests {
             features: vec![feature::ACT.into()],
             host: "serve".into(),
             palette: Some("B".into()),
+            look: Some("classic".into()),
             limit_pause: Some(LimitPause {
                 chat: Some("c1".into()),
                 resets_at: Some(1_789_714_200),
@@ -826,6 +832,7 @@ mod tests {
         assert_eq!(v["features"], json!(["act"]));
         assert_eq!(v["host"], "serve");
         assert_eq!(v["palette"], "B");
+        assert_eq!(v["look"], "classic");
         assert_eq!(v["limit_pause"]["chat"], "c1");
         assert_eq!(v["limit_pause"]["resets_at"], 1_789_714_200);
         assert_eq!(v["limit_pause"]["window"], "five_hour");
@@ -839,7 +846,7 @@ mod tests {
         assert!(old.features.is_empty());
         // A host from before `host` was there is the Mac's.
         assert_eq!(old.host, "mac");
-        assert!(old.palette.is_none() && old.limit_pause.is_none());
+        assert!(old.palette.is_none() && old.look.is_none() && old.limit_pause.is_none());
     }
 
     #[test]

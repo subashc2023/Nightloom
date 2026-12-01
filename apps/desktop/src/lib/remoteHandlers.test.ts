@@ -708,12 +708,13 @@ describe("Dream and Capture from the phone (wave 5)", () => {
 
 describe("what the window tells remote.rs (palette 577, the pause 164)", () => {
   it("maps the pause to Unix seconds and the scheduled resume beside it", () => {
-    expect(windowState()).toEqual({ palette: "A", limit_pause: null });
+    expect(windowState()).toEqual({ palette: "A", look: "filament", limit_pause: null });
     fake.app.palette = "C";
     fake.app.limitPause = { session: "c1", resetsAtMs: 1_789_714_200_000, window: "five_hour", text: "t", subagents: ["toolu_a"], hitAtMs: 0 };
     fake.app.limitResumeAt = 1_789_714_230_000;
     expect(windowState()).toEqual({
       palette: "C",
+      look: "filament",
       limit_pause: { chat: "c1", resets_at: 1_789_714_200, window: "five_hour", text: "t", subagents: ["toolu_a"], resume_at: 1_789_714_230 },
     });
   });
@@ -725,6 +726,21 @@ describe("what the window tells remote.rs (palette 577, the pause 164)", () => {
     fake.app.palette = "B";
     sendWindowState();
     expect(calls.filter((c) => c.startsWith("emit remote-window-state"))).toHaveLength(2);
-    expect(calls.at(-1)).toBe('emit remote-window-state {"palette":"B","limit_pause":null}');
+    expect(calls.at(-1)).toBe('emit remote-window-state {"palette":"B","look":"filament","limit_pause":null}');
+  });
+
+  it("carries the Mac's look, and a change of it is sent (item 1066)", async () => {
+    const { layout } = await import("./layout.svelte");
+    sendWindowState();
+    const n = calls.filter((c) => c.startsWith("emit remote-window-state")).length;
+    layout.value = "classic";
+    try {
+      expect(windowState().look).toBe("classic");
+      sendWindowState();
+      expect(calls.filter((c) => c.startsWith("emit remote-window-state"))).toHaveLength(n + 1);
+      expect(calls.at(-1)).toContain('"look":"classic"');
+    } finally {
+      layout.value = "filament";
+    }
   });
 });

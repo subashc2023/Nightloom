@@ -26,6 +26,7 @@ import { contextOf as usageContext } from "./warmWrap";
 import { invoke } from "@tauri-apps/api/core";
 import { briefHere } from "./listenHere";
 import { emit, listen } from "@tauri-apps/api/event";
+import { layout } from "./layout.svelte";
 import * as api from "./api";
 import { pastOf } from "./asideHistory.svelte";
 import {
@@ -652,11 +653,13 @@ export interface LimitPauseWire {
 }
 
 /** The window's palette and pause as `remote.rs` keeps them. */
-export function windowState(): { palette: string | null; limit_pause: LimitPauseWire | null } {
+export function windowState(): { palette: string | null; look: "filament" | "classic"; limit_pause: LimitPauseWire | null } {
   const p = app.limitPause;
   const secs = (ms: number | null | undefined) => (ms == null ? null : Math.floor(ms / 1000));
   return {
     palette: app.palette ?? null,
+    // Item 1066: the Mac's look (Settings → Appearance → Layout) — the phone follows it.
+    look: layout.value === "classic" ? "classic" : "filament",
     limit_pause: p
       ? {
           chat: p.session,
@@ -673,7 +676,7 @@ export function windowState(): { palette: string | null; limit_pause: LimitPause
 let lastWindowState = "";
 let windowFeed: ReturnType<typeof setInterval> | null = null;
 
-/** Tell `remote.rs` the palette and the pause when either changed. */
+/** Tell `remote.rs` the palette, the look (1066) and the pause when any changed. */
 export function sendWindowState(): void {
   const now = JSON.stringify(windowState());
   if (now === lastWindowState) return;

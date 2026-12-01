@@ -708,6 +708,11 @@ pub trait Host: Send + Sync + 'static {
     async fn palette(&self) -> Option<String> {
         None
     }
+    /// The desktop's chosen look (item 1066): `filament` (Jarvis) or
+    /// `classic`, for `/api/state`; the phone follows it.
+    async fn look(&self) -> Option<String> {
+        None
+    }
     /// A turn the plan's usage limit paused (backlog 164), for
     /// `/api/state`.
     async fn limit_pause(&self) -> Option<LimitPause> {
@@ -1203,6 +1208,7 @@ async fn state(State(shared): State<Arc<Shared>>) -> Json<StateReply> {
         features,
         host: shared.host.kind().to_string(),
         palette: shared.host.palette().await,
+        look: shared.host.look().await,
         limit_pause: shared.host.limit_pause().await,
     })
 }
@@ -2362,6 +2368,9 @@ mod tests {
         }
         async fn palette(&self) -> Option<String> {
             Some("C".into())
+        }
+        async fn look(&self) -> Option<String> {
+            Some("classic".into())
         }
         async fn limit_pause(&self) -> Option<LimitPause> {
             Some(LimitPause {
@@ -5488,6 +5497,7 @@ mod tests {
         let features: Vec<String> = serde_json::from_value(st["features"].clone()).unwrap();
         assert_eq!(features.iter().filter(|f| *f == "nightshift").count(), 1);
         assert_eq!(st["palette"], "C");
+        assert_eq!(st["look"], "classic");
         assert_eq!(st["limit_pause"]["chat"], "abc");
         assert_eq!(st["limit_pause"]["window"], "five_hour");
 
@@ -5680,6 +5690,7 @@ mod tests {
                 .any(|f| f == "nightshift")
         );
         assert_eq!(st["palette"], serde_json::Value::Null);
+        assert_eq!(st["look"], serde_json::Value::Null);
         assert_eq!(st["limit_pause"], serde_json::Value::Null);
         for path in [
             "/api/nightshift",

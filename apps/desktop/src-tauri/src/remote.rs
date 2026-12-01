@@ -144,6 +144,9 @@ const AT_THE_MAC: Duration = Duration::from_secs(120);
 struct WindowState {
     #[serde(default)]
     palette: Option<String>,
+    /// The window's look (item 1066): `filament` (Jarvis) or `classic`.
+    #[serde(default)]
+    look: Option<String>,
     #[serde(default)]
     limit_pause: Option<api::LimitPause>,
 }
@@ -1144,6 +1147,14 @@ impl Host for DesktopHost {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .palette
+            .clone()
+    }
+
+    async fn look(&self) -> Option<String> {
+        self.window
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .look
             .clone()
     }
 

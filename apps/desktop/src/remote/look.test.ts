@@ -85,3 +85,14 @@ describe("Classic is untouched (item 542's rule)", () => {
     expect(block).toContain(':global(:root:not([data-layout="classic"]):not([data-scheme="light"]):not([data-palette]))');
   });
 });
+
+describe("item 1066: the phone follows the Mac's look", () => {
+  it("reads the host's look and ignores what it does not know", async () => {
+    const { hostLook } = await import("./look");
+    expect(hostLook("classic")).toBe("classic");
+    expect(hostLook("filament")).toBe("filament");
+    expect(hostLook(null)).toBeNull();
+    expect(hostLook(undefined)).toBeNull();
+    expect(hostLook("jarvis")).toBeNull();
+  });
+});

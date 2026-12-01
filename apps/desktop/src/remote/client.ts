@@ -85,6 +85,10 @@ export interface RemoteState {
   /** The desktop's chosen palette id (wave 3 B1, blocker 577): "A"–"D";
    *  absent or null on serve and on a Mac from before the field. */
   palette?: string | null;
+  /** The desktop's look (item 1066): "filament" (Jarvis) or "classic", from
+   *  Settings → Appearance → Layout on the Mac; the phone follows it. Absent
+   *  on serve and on a Mac from before the field (the phone keeps the last one). */
+  look?: string | null;
   /** A turn the plan's usage limit paused (wave 3 B1, item 164): the
    *  chat, when the window resets and which window. Absent or null when
    *  nothing is paused. */

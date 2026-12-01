@@ -185,7 +185,7 @@
   import { UNFILED, lastActive as chatWhen, projectSummaries, recentRows } from "./recents";
   import ProjectsSheet from "./ProjectsSheet.svelte";
   // Item 572 (Filament IV stage 11): the phone's own look, the context dial.
-  import { applyLook, cacheLeft, contextLine, kTokens, loadLook, saveLook, type Look } from "./look";
+  import { applyLook, cacheLeft, contextLine, hostLook, kTokens, loadLook, saveLook, type Look } from "./look";
   // Wave O: the cache chip's price and tooltip, as the Mac's.
   import { newestReply, phoneCache } from "./cacheChip";
   import { draftSendTokens } from "../lib/draftCost";
@@ -661,14 +661,17 @@
   let budgetBusy = $state(false);
   const sizes = $derived(replySizes(events));
   // ---- item 572: Filament IV on the phone ----------------------------------
-  /** This phone's look (look.ts); main.ts stamped it before the first paint. */
+  /** This phone's look (look.ts); main.ts stamped it before the first paint. Item 1066: the Mac's Settings →
+   *  Appearance → Layout picks it (`/api/state.look`); the phone keeps the last one it heard for its next first paint. */
   let look = $state<Look>(loadLook());
   const fil = $derived(look === "filament");
-  function setLook(l: Look) {
+  $effect(() => {
+    const l = hostLook(remote.look);
+    if (l === null || l === look) return;
     look = l;
     saveLook(l);
     applyLook(l);
-  }
+  });
   /** The header's context line: the newest reply's prompt size and the
    *  cache's time left, from the chat's own log. */
   const ctxLine = $derived(chatId ? contextLine(events, liveFlags(events)) : { used: null, warmUntil: null });
@@ -4776,7 +4779,7 @@
               : null}
           />
         {:else if sheet === "rail"}
-          <RailSheet {rail} problem={railProblem} busy={remote.busy} onpatch={patchRail} {look} onlook={setLook} />
+          <RailSheet {rail} problem={railProblem} busy={remote.busy} onpatch={patchRail} />
           <!-- Item 739: this phone's notifications, under its look. -->
           <PushRow hosts={pushHosts} />
           <!-- Item 1048 mock phone 12: this phone's Haptics, and Home's sources (moved here from Home). -->

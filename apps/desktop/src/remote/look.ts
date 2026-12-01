@@ -4,9 +4,11 @@
  * never blocks his work (item 542's rule, his words 2026-11-09).
  *
  * The desktop's choice (`lib/layout.svelte.ts`, `nightloom.look`) lives in
- * the Mac's webview; the phone cannot read it (`/api/state` does not carry
- * it), so the page has its own, chosen in Model and settings and kept in the
- * phone's localStorage beside its other keys (`nightloom.remote.*`).
+ * the Mac's webview. ~~The phone cannot read it, so the page has its own,
+ * chosen in Model and settings~~ (struck 2026-12-01, item 1066): the window
+ * sends it to `remote.rs` and `/api/state.look` carries it; the page follows
+ * it and keeps the last one heard in the phone's localStorage
+ * (`nightloom.remote.look`) so the first paint matches before the host answers.
  * Classic stamps `data-layout="classic"` on <html>, the same attribute the
  * desktop uses, so every Filament IV rule sits behind
  * `:where(:root:not([data-layout="classic"]))`.
@@ -35,6 +37,12 @@ export function saveLook(l: Look, store: Pick<Storage, "setItem" | "removeItem">
   } catch {
     // No storage (a private window): the choice holds for this visit.
   }
+}
+
+/** Item 1066: the look the Mac's window sent (`/api/state.look`), or null when the host said none (serve, an older
+ *  Mac) — then the phone keeps the one it has. */
+export function hostLook(v: unknown): Look | null {
+  return v === "classic" ? "classic" : v === "filament" ? "filament" : null;
 }
 
 /** Stamp the look on <html>, and the dark bar colour Safari draws with. */
