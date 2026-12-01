@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import settingsSrc from "./SettingsModal.svelte?raw";
 import searchIndexSrc from "./settings/searchIndex.ts?raw";
-import { canAsk, isRead, sourceButton, sourceStatusWords, sourcesSummary, type HomeSource } from "./homeSources";
+import { canAsk, isRead, macOnlyLine, sourceButton, sourceStatusWords, sourcesSummary, type HomeSource } from "./homeSources";
 
 const row = (id: HomeSource["id"], status: HomeSource["status"], on = true): HomeSource => ({
   id,
@@ -60,5 +60,14 @@ describe("Settings' Home words match what Home can change (item 872)", () => {
       expect(text).not.toContain("it cannot send, change or delete anything");
     }
     expect(settingsSrc).toContain("it adds a reminder or marks one done when you tap Allow on that one change");
+  });
+});
+
+describe("the phone's Mac-only sources (item 1050)", () => {
+  it("fold to one line on a host that reads none of them, and only then", () => {
+    const all = (["messages", "contacts", "reminders", "calendar"] as const).map((id) => row(id, "not_on_this_mac"));
+    expect(macOnlyLine(all)).toBe("Messages, Contacts, Reminders, Calendar: read on the Mac");
+    expect(macOnlyLine([...all.slice(1), row("messages", "allowed")])).toBeNull();
+    expect(macOnlyLine([])).toBeNull();
   });
 });

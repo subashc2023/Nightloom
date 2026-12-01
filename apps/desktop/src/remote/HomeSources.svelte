@@ -11,7 +11,7 @@
    * palettes, so it reads in Jarvis and Classic, light and dark.
    */
   import { onMount } from "svelte";
-  import { canAsk, isRead, sourceStatusWords, sourcesSummary, type HomeSource, type SourceId } from "../lib/homeSources";
+  import { canAsk, isRead, macOnlyLine, sourceStatusWords, sourcesSummary, type HomeSource, type SourceId } from "../lib/homeSources";
   import { ApiError, Unreachable, type Client } from "./client";
   import Icon from "../lib/Icon.svelte";
   import { macLook } from "../lib/homeStage/sourceLook";
@@ -76,6 +76,8 @@
     <p class="hs-note">This Mac's Nightloom does not list these yet.</p>
   {:else if rows === null}
     <p class="hs-note">{problem ?? "Reading…"}</p>
+  {:else if macOnlyLine(rows)}
+    <p class="hs-note" data-mac-only>{macOnlyLine(rows)}</p>
   {:else}
     <p class="hs-note">{sourcesSummary(rows)}</p>
     {#if problem}<p class="hs-note hs-bad">{problem}</p>{/if}

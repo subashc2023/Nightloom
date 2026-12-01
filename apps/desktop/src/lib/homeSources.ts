@@ -60,6 +60,13 @@ export function isRead(r: HomeSource): boolean {
 }
 
 /** The group's one-line summary. */
+/** Item 1050 (his 11:32 PM shot): on a host that reads none of them (the away server), the phone folds the rows to
+ *  one line — "Messages, Contacts, Reminders, Calendar: read on the Mac". Null when any row is this host's. Pure. */
+export function macOnlyLine(rows: HomeSource[]): string | null {
+  if (rows.length === 0 || !rows.every((r) => r.status === "not_on_this_mac")) return null;
+  return `${rows.map((r) => r.name.replace(/ app$/, "")).join(", ")}: read on the Mac`;
+}
+
 export function sourcesSummary(rows: HomeSource[]): string {
   if (rows.length === 0) return "";
   if (rows.every((r) => r.status === "not_on_this_mac")) return "Only the Nightloom app on your Mac reads these.";
