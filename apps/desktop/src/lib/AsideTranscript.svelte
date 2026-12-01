@@ -20,7 +20,10 @@
   import { rewindAsideWithUndo } from "./asideRewind.svelte";
   import { RESUME_MARGIN_MS, pauseLabel, resetLabel, resumeDelayMs } from "./limit";
   import { asideEvents, asideLive } from "./asideTranscript";
-  import type { LimitCard, TranscriptSource } from "./transcriptSource.svelte";
+  import type { LimitCard, TranscriptSource, TurnAskSource } from "./transcriptSource.svelte";
+  // Item 1054: the thread's turn-end question, as the chat's card with its X.
+  import { pendingAsk } from "./askTag";
+  import { asideAskKey } from "./askDismiss";
   import Transcript from "./Transcript.svelte";
   // Item 856: Classic draws an aside through its own transcript too, now
   // that both looks share one logic (supersedes blocker 1989's default).
@@ -135,7 +138,7 @@
     return true;
   }
   /** Item 859: an option clicked on a question box in this aside goes as its follow-up, as typed would. */
-  async function answerPick(text: string): Promise<boolean> {
+  async function answerPick(text: string, chips: Attachment[] = []): Promise<boolean> {
     const words = text.trim();
     if (!words || aside.draft) return false;
     if (!open) {
@@ -150,10 +153,20 @@
       addToast("This aside is still answering — send your pick when it is done");
       return false;
     }
-    await followUpAside(words, aside, { attachments: [] });
+    await followUpAside(words, aside, { attachments: chips });
     scheduleAsideSave();
     return true;
   }
+
+  // Item 1054: the question the thread's last answer ended on, drawn as the chat's own card (TurnAskHost) with
+  // its X — while nothing runs in the aside and he has not written after it, as the chat's card is drawn.
+  const askKey = $derived(asideAskKey(owner, aside));
+  const turnAsk = $derived<TurnAskSource>({
+    key: askKey,
+    pending: asking || aside.draft ? null : pendingAsk(ev.events),
+    send: (answer, files) => answerPick(answer, files),
+    note: "Your answer is sent as this aside's next question.",
+  });
   const chipsOfTurn = (at: number): Attachment[] =>
     (aside.turns[at]?.attachments ?? []).filter((c) => c.data).map((c) => ({ ...c }));
 
@@ -276,6 +289,7 @@
       aside: { busy: asking !== null, blocked: !onClaudeCode ? ("engine" as const) : !open ? ("not-open" as const) : null },
     },
     waitNote,
+    turnAsk,
   });
   const View = $derived(classic() ? TranscriptClassic : Transcript);
   $effect(() => {

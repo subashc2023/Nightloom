@@ -720,7 +720,8 @@
       <ApprovalPrompt {req} />
     {/each}
     <!-- Item 753: the question the last turn ended on, as a card, until he answers. -->
-    {#if T.isChat}<TurnAskHost />{/if}
+    <!-- Item 1054: an aside's too — the same card, X and "dismissed · show", keyed to the aside. -->
+    {#if T.isChat}<TurnAskHost />{:else if T.src.turnAsk}<TurnAskHost of={T.src.turnAsk} />{/if}
     <!-- A call held at the 85% stop line for his answer (nightshift
          backlog 189): ~~only in the chat the turn runs in~~ — since 192 in
          the chat on screen whichever it is, naming the running chat when

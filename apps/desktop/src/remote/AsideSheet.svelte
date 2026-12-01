@@ -22,6 +22,8 @@
   import { COPIED_MS, copyIconSvg } from "../lib/copyIcon";
   import { loadDraft, saveDraft, type Aside, type PastAside } from "./client";
   import { missingSentence } from "./hosts";
+  // Item 1054: the X on the answer's question box, as on the chat's newest reply (1032's phone box).
+  import { loadPhoneDismissed, phoneAskX, savePhoneDismissed, toggled } from "./askDismissPhone";
 
   interface Props {
     chat: string;
@@ -78,6 +80,16 @@
   }
 
   const asking = $derived(aside?.state === "asking");
+
+  // Item 1054: a question this aside's answer ends on folds to "1 question dismissed · show" with its X, kept in
+  // this page's store under `aside:<chat>` + the exchange. A phone aside is one exchange — the next Ask is a new
+  // aside — so no model waits to be told; the fold is his view alone.
+  const store = () => (typeof localStorage === "undefined" ? null : localStorage);
+  let dismissedKeys = $state<string[]>(loadPhoneDismissed(store()));
+  function setDismissed(key: string, on: boolean) {
+    dismissedKeys = toggled(dismissedKeys, key, on);
+    savePhoneDismissed(dismissedKeys, store());
+  }
 </script>
 
 <div class="as-title">Ask aside</div>
@@ -91,7 +103,12 @@
     <div class="as-card">
       <div class="as-q"><MathText text={aside.question} /></div>
       {#if aside.answer}
-        <div class="as-md" use:replyPages={asking ? { off: true } : { copy: oncopy }} use:replyMediaInline={{ chat, off: !media }}>{@html renderMarkdown(aside.answer, { localImagesAsText: true })}</div>
+        <div
+          class="as-md"
+          use:replyPages={asking ? { off: true } : { copy: oncopy }}
+          use:replyMediaInline={{ chat, off: !media }}
+          use:phoneAskX={{ chat: `aside:${chat}`, at: String(aside.seq), last: !asking, keys: dismissedKeys, set: setDismissed }}
+        >{@html renderMarkdown(aside.answer, { localImagesAsText: true })}</div>
         {#if media && !asking}<ReplyMedia items={stripMedia(aside.answer, [])} {chat} />{/if}
       {:else if asking}
         <span class="as-thinking"><i></i><i></i><i></i></span>

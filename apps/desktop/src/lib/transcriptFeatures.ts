@@ -62,6 +62,7 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "fork helpers from here, checkpoint line": mainOnly("an aside has no session of its own"),
   "ask aside on a selection, aside cards": mainOnly("an aside of an aside has no context to fork from"),
   "comment on a selection (item 754): chips over the chat's box": mainOnly("comments collect in the chat's message box; an aside's thread has Reply for its own box"),
+  "turn-end question card with its X (items 753, 1032, 1054)": shared,
   "approval prompts, answer hand-back": mainOnly("an aside runs without prompts"),
   "budget stop card": mainOnly("the 85% hold is on the chat's turn"),
   "rewound-writes card": mainOnly("an aside writes nothing"),
@@ -98,8 +99,8 @@ export const TRANSCRIPT_PIECES: Record<string, Where> = {
   AsideLayer: TRANSCRIPT_FEATURES["ask aside on a selection, aside cards"]!,
   ApprovalPrompt: TRANSCRIPT_FEATURES["approval prompts, answer hand-back"]!,
   AskHandBack: TRANSCRIPT_FEATURES["approval prompts, answer hand-back"]!,
-  // Item 753: the turn-end question's card sits with the waiting calls' cards, in the chat only.
-  TurnAskHost: TRANSCRIPT_FEATURES["approval prompts, answer hand-back"]!,
+  // Item 753: the turn-end question's card sits with the waiting calls' cards; item 1054: an aside's too.
+  TurnAskHost: TRANSCRIPT_FEATURES["turn-end question card with its X (items 753, 1032, 1054)"]!,
   BudgetStopCard: TRANSCRIPT_FEATURES["budget stop card"]!,
   SessionCutNotice: TRANSCRIPT_FEATURES["session-cut notice (item 703), resumed"]!,
   // Item 763 (H3): the date and hand-off dividers and the scan card are drawn from the events, so an
