@@ -1,0 +1,95 @@
+/* Item 1051: the hand-off elbows over a list of rows (handoffLinks.svelte.ts). Jarvis only: Classic keeps its
+   "from <parent>" line. */
+.ho-host {
+  position: relative;
+}
+.ho-links {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 2;
+}
+.ho-elbow .ln {
+  fill: none;
+  stroke: var(--ink2);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.55;
+  transition: opacity 0.15s, stroke 0.15s;
+}
+.ho-elbow .hd {
+  fill: var(--ink2);
+  opacity: 0.55;
+  transition: opacity 0.15s, fill 0.15s;
+}
+.ho-elbow .org {
+  fill: var(--sheet);
+  stroke: var(--ink2);
+  stroke-width: 1.5;
+  opacity: 0.7;
+}
+/* A stub: its parent is not in this list, so its short tail is dashed. */
+.ho-stub .ln {
+  stroke-dasharray: 2 2;
+}
+/* The hover target: a wide invisible stroke over the line. */
+.ho-elbow .hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 9;
+  pointer-events: stroke;
+  cursor: default;
+}
+.ho-elbow:hover .ln {
+  stroke: var(--accent);
+  opacity: 1;
+}
+.ho-elbow:hover .hd {
+  fill: var(--accent);
+  opacity: 1;
+}
+.ho-elbow .pulse {
+  fill: none;
+  stroke: var(--accent-ink);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 12 200;
+  stroke-dashoffset: 12;
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ho-elbow.fresh .pulse {
+    filter: drop-shadow(0 0 3px var(--accent));
+    animation: ho-pulse 0.9s linear 0.15s 1 both;
+  }
+  .ho-elbow.fresh .ln,
+  .ho-elbow.fresh .hd {
+    animation: ho-glow 1.4s ease 1;
+  }
+}
+@keyframes ho-pulse {
+  0% {
+    stroke-dashoffset: 12;
+    opacity: 1;
+  }
+  90% {
+    stroke-dashoffset: -100;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: -110;
+    opacity: 0;
+  }
+}
+@keyframes ho-glow {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  30% {
+    opacity: 1;
+  }
+}
