@@ -113,7 +113,8 @@ describe("the transcript toggles reach an aside (605)", () => {
     expect(ASIDE_KEPT).toContain("thinkingToggle");
     expect(ASIDE_KEPT).toContain("toolsToggle");
     expect("thinkingToggle" in ASIDE_HIDDEN).toBe(false);
-    expect(composerShows("handoff", true)).toBe(false);
+    // test-change: item 1056 — the hand-off card shows in an aside's box too.
+    expect(composerShows("handoff", true)).toBe(true);
   });
 });
 

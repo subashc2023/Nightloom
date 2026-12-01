@@ -18,7 +18,6 @@
  * `Remote.svelte` on the phone — each through the function a click there
  * already runs.
  */
-import { ASIDE_HIDDEN } from "./asideControls";
 
 export type AppCommandName =
   | "handoff"
@@ -64,8 +63,8 @@ export interface AppCommand {
 
 /** The table, in the menu's order. */
 export const APP_COMMANDS: readonly AppCommand[] = [
-  { name: "handoff", args: "", what: "send the hand-off message now", notInAside: ASIDE_HIDDEN.handoff, phone: false },
-  { name: "aside", args: "<question>", what: "ask aside — off the warm cache, recorded nowhere", notInAside: ASIDE_HIDDEN.askAside, phone: true },
+  { name: "handoff", args: "", what: "send the hand-off message now", notInAside: null, phone: false },
+  { name: "aside", args: "<question>", what: "ask aside — off the warm cache, recorded nowhere", notInAside: null, phone: true },
   { name: "model", args: "<name>", what: "switch the model (alone: open the model menu)", notInAside: null, phone: true },
   { name: "effort", args: "<level>", what: "set the effort (alone: open its menu)", notInAside: null, phone: true },
   { name: "rename", args: "<title>", what: "rename this chat (in an aside: the aside)", notInAside: null, phone: true },
@@ -78,9 +77,9 @@ export const APP_COMMANDS: readonly AppCommand[] = [
   // there, else the reason in the same voice. The phone has those its page
   // can already run: the message menu's checkpoint, the council sheet, the
   // projects page.
-  { name: "fork", args: "", what: "helpers fork from the end of the last exchange", notInAside: ASIDE_HIDDEN.fork, phone: true },
-  { name: "schedule", args: "<time> <message>", what: "send the message later — a time (9:30pm, 21:30), reset or week", notInAside: ASIDE_HIDDEN.schedule, phone: false },
-  { name: "council", args: "<message>", what: "send the message to the council (alone: open its roster)", notInAside: ASIDE_HIDDEN.council, phone: true },
+  { name: "fork", args: "", what: "helpers fork from the end of the last exchange", notInAside: null, phone: true },
+  { name: "schedule", args: "<time> <message>", what: "send the message later — a time (9:30pm, 21:30), reset or week", notInAside: null, phone: false },
+  { name: "council", args: "<message>", what: "send the message to the council (alone: open its roster)", notInAside: null, phone: true },
   { name: "keepwarm", args: "[on|off]", what: "the keep-warm switch (alone: flip it)", notInAside: null, phone: false },
   { name: "thinking", args: "[on|off]", what: "show or fold thinking in every reply", notInAside: null, phone: false },
   { name: "tools", args: "[on|off]", what: "show or fold tool calls in every reply", notInAside: null, phone: false },

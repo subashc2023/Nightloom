@@ -7,25 +7,39 @@
  * One list, so the report, the suite and the markup cannot disagree.
  */
 
-/** Drawn in the chat's composer and not in an aside's, each with why. */
-export const ASIDE_HIDDEN = {
-  handoff: "the hand-off notice is about the chat's context filling; an aside adds nothing to it",
-  schedule: "a scheduled send waits under a chat's id for a turn; an aside answers now, from the open chat",
-  council: "a council turn is a chat turn the chat's model chairs; an aside is one answer off the cache",
-  askAside: "the box is already an aside's: its Send asks",
-  ghost: "the CLI's predicted next prompt is the chat's",
-  // ~~thinkingToggle / toolsToggle: "an aside's answer streams its text
-  // only"~~ — item 403 gave an aside's answer the chat's thinking and tool
-  // rows, so since item 605 (2026-11-11) the two toggles are in its row.
-  // ~~cacheChip: "the chip times the chat's cache; the aside's head says
-  // what it read from it"~~ — item 786 (2026-11-17, his "we have none of
-  // the cash information on this"): the aside reads the chat's cache, so
-  // its box draws the chat's chip and keep-warm switch (ASIDE_KEPT).
-  fork: "Fork helpers from here checkpoints the chat's session; an aside has no session of its own",
-  removeFromContext: "an aside keeps no context to remove from: its exchanges travel as text, and Rewind drops them",
-} as const;
+/*
+ * AGENTS MAY NOT ADD ENTRIES TO ASIDE_HIDDEN (item 1056, his "this is maybe the thirtieth fucking time that I've
+ * asked you to match the functionality of asides and main chats"). Every entry below was hidden on an agent's own
+ * reasoning, never his approval, and the suite passed whatever was listed — so no test protected him. Now a key
+ * here needs an ANSWERED blocker of his in APPROVED_BY (`aside1056parity.test.ts` fails otherwise). A control that
+ * cannot work in an aside yet is drawn there disabled, its tooltip naming the blocker that asks him.
+ *
+ * Struck 2026-11-30 (item 1056), each with what replaced it:
+ * - ~~handoff: "the hand-off notice is about the chat's context filling; an aside adds nothing to it"~~ — drawn: the
+ *   aside answers from that same context, so the chat's card shows in its box too.
+ * - ~~schedule: "a scheduled send waits under a chat's id for a turn; an aside answers now, from the open chat"~~ —
+ *   built: Send ▾ schedules into the aside (scheduleRuntime `deliverAside`).
+ * - ~~council: "a council turn is a chat turn the chat's model chairs; an aside is one answer off the cache"~~ —
+ *   drawn disabled, blocker 2392.
+ * - ~~askAside: "the box is already an aside's: its Send asks"~~ — built: Ask aside in an aside's box asks a new
+ *   aside off the same chat, beside it.
+ * - ~~ghost: "the CLI's predicted next prompt is the chat's"~~ — drawn: the chat's prediction, as in the chat's box
+ *   (blocker 2392 asks whether an aside should predict its own).
+ * - ~~fork: "Fork helpers from here checkpoints the chat's session; an aside has no session of its own"~~ — drawn
+ *   disabled on an aside's messages, blocker 2392.
+ * - ~~removeFromContext: "an aside keeps no context to remove from …"~~ — built: an aside message's trash drops that
+ *   exchange from what later questions carry, with Undo.
+ */
+/** Drawn in the chat's composer and not in an aside's. Empty unless each key is in APPROVED_BY. */
+export const ASIDE_HIDDEN: Record<string, string> = {};
 
-export type ChatOnlyControl = keyof typeof ASIDE_HIDDEN;
+/** For each key of ASIDE_HIDDEN: the id of an answered blocker in which he approved hiding it. */
+export const APPROVED_BY: Record<string, number> = {};
+
+/** Shown in an aside but not working there yet, each with the blocker that asks him (default: build it). */
+export const ASIDE_PENDING: Record<string, number> = { council: 2392, fork: 2392 };
+
+export type ChatOnlyControl = "handoff" | "schedule" | "council" | "askAside" | "ghost" | "fork" | "removeFromContext";
 
 /** The chat's controls an aside keeps, for the report and the suite. */
 export const ASIDE_KEPT = [
@@ -98,9 +112,9 @@ export const ASIDE_BEHAVIOURS: Record<string, { tab: Parity; card: Parity; where
   replyQuote: { tab: "same", card: "same", where: "Composer takeReply(key) (item 481)" },
   rewindEditFocus: { tab: "same", card: "same", where: "Composer composerFocus.key (item 674)" },
   lockFocusBack: { tab: "same", card: "same", where: "Composer FocusThroughLock" },
-  sendLater: { tab: "n/a: ASIDE_HIDDEN.schedule", card: "n/a: ASIDE_HIDDEN.schedule", where: "asideControls ASIDE_HIDDEN" },
+  sendLater: { tab: "fixed-853", card: "fixed-853", where: "item 1056: Composer aside Send ▾ ScheduleMenu → scheduleRuntime deliverAside" },
   palette: { tab: "same", card: "same", where: "App.svelte ⌘K/⌘P: the window's, not a box's" },
-  ghost: { tab: "n/a: ASIDE_HIDDEN.ghost", card: "n/a: ASIDE_HIDDEN.ghost", where: "asideControls ASIDE_HIDDEN" },
+  ghost: { tab: "fixed-853", card: "fixed-853", where: "item 1056: Composer ghost — the chat's prediction (blocker 2392)" },
   heldPassage: { tab: "n/a: the held passage is taken by Ask aside, which an aside's box is", card: "n/a: as tab", where: "Composer held (item 694)" },
   passageComments: { tab: "n/a: comments go with a chat message; an aside's question travels as text", card: "n/a: as tab", where: "Composer comments (item 754)" },
   prewarm: { tab: "n/a: prewarms the chat's next CLI process; an aside answers off the chat's cache", card: "n/a: as tab", where: "prewarm.ts wantsWarm" },
@@ -116,17 +130,17 @@ export const COMPOSER_ASIDE_GATES: { match: string; behaviour: string; why: stri
   { match: "return () => dropHeld(k);", behaviour: "heldPassage", why: "chat-only: ASIDE_BEHAVIOURS.heldPassage" },
   { match: "untrack(() => dropHeld(key));", behaviour: "heldPassage", why: "chat-only: ASIDE_BEHAVIOURS.heldPassage" },
   { match: "takeCommentFocus(key)", behaviour: "passageComments", why: "chat-only: ASIDE_BEHAVIOURS.passageComments" },
-  { match: "noteThread(chat, slug)", behaviour: "handoff", why: "chat-only: ASIDE_HIDDEN.handoff" },
-  { match: "refreshThreadFlags(boundThread)", behaviour: "handoff", why: "chat-only: ASIDE_HIDDEN.handoff" },
-  { match: "probeCodeProject(chat, root)", behaviour: "handoff", why: "chat-only: ASIDE_HIDDEN.handoff" },
-  { match: 'if (handoff.stage === "due") untrack(() => probeCodeProject', behaviour: "handoff", why: "chat-only: ASIDE_HIDDEN.handoff" },
+  { match: "noteThread(chat, slug)", behaviour: "handoff", why: "chat-only: the hand-off tracking runs once, in the chat's box; an aside's box shows its card (item 1056)" },
+  { match: "refreshThreadFlags(boundThread)", behaviour: "handoff", why: "chat-only: the hand-off tracking runs once, in the chat's box; an aside's box shows its card (item 1056)" },
+  { match: "probeCodeProject(chat, root)", behaviour: "handoff", why: "chat-only: the hand-off tracking runs once, in the chat's box; an aside's box shows its card (item 1056)" },
+  { match: 'if (handoff.stage === "due") untrack(() => probeCodeProject', behaviour: "handoff", why: "chat-only: the hand-off tracking runs once, in the chat's box; an aside's box shows its card (item 1056)" },
   { match: "const used = contextUsed();", behaviour: "handoff", why: "chat-only: the context fill is the chat's" },
   { match: "if (handoff.chat === app.activeSessionId) return;", behaviour: "handoff", why: "chat-only: the open chat takes its card back (item 914)" },
   { match: "void handoffCardUp;", behaviour: "handoff", why: "chat-only: the away check while the card waits (item 912)" },
-  { match: "const fams = familyRows(AGENT_PILLS, newestIds, modelSeen.byAlias, cliNow, \"\")", behaviour: "handoff", why: "chat-only: ASIDE_HIDDEN.handoff — the next chat's model rows (item 705)" },
+  { match: "const fams = familyRows(AGENT_PILLS, newestIds, modelSeen.byAlias, cliNow, \"\")", behaviour: "handoff", why: "chat-only: the next chat's model rows are the chat's hand-off card (item 705); the aside shows the same card" },
   { match: "return asideDrain();", behaviour: "queue", why: "the aside's own drain: same behaviour" },
   { match: "stopSendFor(key)", behaviour: "queue", why: "chat-only: Send now interrupts a chat turn (item 536)" },
-  { match: "registerScheduleDrain", behaviour: "sendLater", why: "chat-only: ASIDE_HIDDEN.schedule" },
+  { match: "registerScheduleDrain", behaviour: "sendLater", why: "the API-key engine's drain; an aside runs on Claude Code, whose scheduled entries go by deliverAside (item 1056)" },
   { match: "registerProviderDrain", behaviour: "queue", why: "chat-only: a provider turn off screen holds the chat's engine" },
   { match: "registerRunDrain", behaviour: "queue", why: "chat-only: a ran block's output is the chat's next turn (item 503)" },
   { match: "registerSendHeld", behaviour: "queue", why: "chat-only: Send now on a transcript bubble is the chat's (item 548)" },

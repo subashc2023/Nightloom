@@ -21,6 +21,7 @@ import { modelSeen } from "./modelSeen.svelte";
 import type { ApprovalRequest, Attachment, SessionEvent } from "./types";
 import type { TurnSize } from "./tokens";
 import type { ReplyUsageView } from "./replyUsage";
+import type { Ask } from "./askTag";
 
 export interface TranscriptActions {
   /** Rewind to the user turn at `index`. False: nothing was rewound. */
@@ -33,6 +34,9 @@ export interface TranscriptActions {
   /** Item 859: send his pick on a reply's question box as his next message here (an aside's follow-up).
    *  The open chat's transcript sends its own; absent: no option sends (a pane). */
   answer?: (text: string) => boolean | void | Promise<boolean | void>;
+  /** Item 1056: remove the exchange his message at `index` opens from what later questions carry (an aside's
+   *  trash: the chat's "remove from the chat history" on the aside's own thread). Absent: no trash (a pane). */
+  removeExchange?: (index: number) => boolean;
 }
 
 export interface TranscriptSource {
@@ -121,6 +125,22 @@ export interface TranscriptSource {
   dropKey?: string;
   /** A note beside the waiting moon (an aside queued behind a turn). */
   waitNote?: string | null;
+  /** Item 1054: the turn-end question card (TurnAskHost) for a source that is not the open chat — an
+   *  aside's. The open chat's card reads the app's own state; absent here: no card. */
+  turnAsk?: TurnAskSource;
+}
+
+/** Item 1054 (his words: "why … isnt there an x on the question as soon as it's an Aside"): what an aside
+ *  hands the chat's own question card, so the card, its X, "dismissed · show" and Undo are the chat's. */
+export interface TurnAskSource {
+  /** The key its dismissal is kept under (`asideAskKey`) and its half-typed answer is drawn from. */
+  key: string;
+  /** The question the thread's last answer ended on, while nothing runs and he has not replied; else null. */
+  pending: { ask: Ask; index: number } | null;
+  /** Send his answer (and files) as the thread's next message; true when it went. */
+  send: (answer: string, files: Attachment[]) => Promise<boolean>;
+  /** The line under the card. */
+  note: string;
 }
 
 export interface LimitCard {

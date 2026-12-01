@@ -16,21 +16,29 @@
   import { dismissAsk, isDismissed, reopenAsk } from "./askDismiss.svelte";
   import { tip } from "./tip";
 
+  import type { TurnAskSource } from "./transcriptSource.svelte";
+
+  // Item 1054: an aside hands its own question here (`of`), so its card is this one — the X, "dismissed · show",
+  // Undo and the kept half-typed answer — keyed to the aside; without `of`, the open chat's (the app's state).
+  let { of = undefined }: { of?: TurnAskSource } = $props();
+
   // Item 922: an answer queued while the chat runs keeps its card (the pick shown, "queued") until the row goes.
-  const queued = $derived(queuedAnswerOf(app.activeSessionId));
-  const pending = $derived(hereAsk() ?? (queued ? { ask: queued.ask, index: queued.index } : null));
+  const queued = $derived(of ? null : queuedAnswerOf(app.activeSessionId));
+  const pending = $derived(of ? of.pending : (hereAsk() ?? (queued ? { ask: queued.ask, index: queued.index } : null)));
+  /** Whose question it is: the chat's id, or the aside's key. */
+  const whose = $derived(of ? of.key : app.activeSessionId);
   let sending = $state(false);
-  const idBase = $derived(pending && app.activeSessionId ? `ta-${app.activeSessionId}-${pending.index}` : "");
+  const idBase = $derived(pending && whose ? `ta-${whose}-${pending.index}` : "");
   const filesKey = $derived(turnAskFilesKey(idBase));
   const chips = $derived(idBase ? readDraft(filesKey).attachments : []);
-  const dismissed = $derived(!!pending && !queued && isDismissed(app.activeSessionId, pending.ask));
+  const dismissed = $derived(!!pending && !queued && isDismissed(whose, pending.ask));
   function dismiss() {
-    const chat = app.activeSessionId;
+    const chat = whose;
     if (!chat || !pending) return;
     const ask = pending.ask;
     dismissAsk(chat, ask, pending.index);
     // Item 923's stay for a toast with an action (12 s; hovering holds it), not a shorter one.
-    addToast("Question dismissed — your next message tells Claude you skipped it.", {
+    addToast(`Question dismissed — your next message tells Claude${of ? " in this aside" : ""} you skipped it.`, {
       label: "Undo",
       run: () => {
         if (isDismissed(chat, ask)) reopenAsk(chat);
@@ -38,20 +46,44 @@
     });
   }
   const note = $derived(
-    app.project ? "Your answer is sent as your next message, and filed as an answered blocker where this project keeps them." : "Your answer is sent as your next message.",
+    of
+      ? of.note
+      : app.project
+        ? "Your answer is sent as your next message, and filed as an answered blocker where this project keeps them."
+        : "Your answer is sent as your next message.",
   );
+  async function send(answer: string): Promise<void> {
+    if (!pending) return;
+    const ask = pending.ask;
+    const key = filesKey;
+    const files = readDraft(key).attachments;
+    if (!chipsReady(files)) {
+      addToast("A file is still converting — answer when it is ready");
+      return;
+    }
+    sending = true;
+    try {
+      if (of) {
+        // An answer to a question he had dismissed is an answer: its message carries no "dismissed" note.
+        if (isDismissed(of.key, ask)) reopenAsk(of.key);
+        if (await of.send(answer, [...files])) setDraftAttachments(key, []);
+      } else if (await answerAsk(hereTarget(), ask, answer, [...files])) setDraftAttachments(key, []);
+    } finally {
+      sending = false;
+    }
+  }
 </script>
 
-{#if pending && app.activeSessionId && dismissed}
+{#if pending && whose && dismissed}
   <!-- Item 1032: in the card's place, one quiet line that brings it back (with any half-typed answer). It
        carries data-turn-ask so the reply's own <ask> box stays hidden (askSettled's "live"), never shown again. -->
   <div class="ta-dismissed" data-turn-ask={idBase} data-dismissed="1">
     <span class="ta-d-words">1 question dismissed</span>
     <span class="ta-d-dot" aria-hidden="true">·</span>
-    <button type="button" class="ta-d-show" use:tip={"Show the question again\nNothing was sent"} onclick={() => reopenAsk(app.activeSessionId)}>show</button>
+    <button type="button" class="ta-d-show" use:tip={"Show the question again\nNothing was sent"} onclick={() => reopenAsk(whose)}>show</button>
   </div>
-{:else if pending && app.activeSessionId}
-  {#key `${app.activeSessionId}:${pending.index}`}
+{:else if pending && whose}
+  {#key `${whose}:${pending.index}`}
     <TurnAsk
       ask={pending.ask}
       {idBase}
@@ -62,21 +94,7 @@
       onfiles={(list) => void acceptFiles(filesKey, list)}
       onunfile={(id) => removeAttachment(filesKey, id)}
       ondismiss={dismiss}
-      onsend={async (answer) => {
-        const ask = pending.ask;
-        const key = filesKey;
-        const files = readDraft(key).attachments;
-        if (!chipsReady(files)) {
-          addToast("A file is still converting — answer when it is ready");
-          return;
-        }
-        sending = true;
-        try {
-          if (await answerAsk(hereTarget(), ask, answer, [...files])) setDraftAttachments(key, []);
-        } finally {
-          sending = false;
-        }
-      }}
+      onsend={(answer) => void send(answer)}
     />
   {/key}
 {/if}

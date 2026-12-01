@@ -69,8 +69,8 @@ const DECISIONS: Record<string, string> = {
     "n/a: a checkpoint fork starts from the chat's own messages; an aside's exchanges are not the chat's log (104)",
   "T.isChat": "n/a: see each component below",
   "T.isChat > AskHandBack": "counterpart: lib/asideAsk.svelte.ts :: resolveAsideApproval",
-  "T.isChat > TurnAskHost":
-    "n/a: the turn-end question card (753) answers the chat's last reply; an aside's question tools are refused in words (ASIDE_QUESTION_DENIED) and it asks in its answer",
+  // ~~n/a: "an aside … asks in its answer"~~ (struck 2026-11-30, item 1054: its answer's <ask> showed with no X).
+  "T.isChat > TurnAskHost": "counterpart: lib/Transcript.svelte :: <TurnAskHost of={T.src.turnAsk} />",
   "T.isChat && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms":
     "n/a: the 85% stop line holds the chat's turn (189); an aside runs only while the chat's turn does not (the agent lock)",
   "T.isChat && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms > BudgetStopCard": "n/a: as its branch",
