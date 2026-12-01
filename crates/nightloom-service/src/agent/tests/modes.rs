@@ -812,3 +812,104 @@ fn under_the_chat_policy_the_auto_position_adds_no_hook() {
     assert!(!entries.iter().any(|(m, _)| m == ask::PLAN_TOOLS_MATCHER));
     assert!(entries.iter().any(|(m, _)| m == CHAT_POLICY_MATCHER));
 }
+
+/// The matchers of `pre` that `tool` meets, as the CLI runs them (`node`);
+/// `None` when node cannot run here.
+fn met_by(pre: &[serde_json::Value], tool: &str) -> Option<Vec<String>> {
+    let matchers: Vec<String> = pre
+        .iter()
+        .map(|e| e["matcher"].as_str().unwrap_or(".*").to_string())
+        .collect();
+    let script = format!(
+        "const m={m};console.log(JSON.stringify(m.map(x=>new RegExp('^(?:'+x+')$').test({t})||new RegExp(x).test({t}))));",
+        m = serde_json::to_string(&matchers).unwrap(),
+        t = serde_json::to_string(tool).unwrap(),
+    );
+    let out = std::process::Command::new("node")
+        .arg("-e")
+        .arg(&script)
+        .output()
+        .ok()?;
+    assert!(
+        out.status.success(),
+        "node failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let hit: Vec<bool> = serde_json::from_slice(&out.stdout).unwrap();
+    Some(
+        matchers
+            .into_iter()
+            .zip(hit)
+            .filter(|(_, h)| *h)
+            .map(|(m, _)| m)
+            .collect(),
+    )
+}
+
+/// Item 1050 (blocker 2394's default): in Home's held read-only chat a
+/// Gmail or Calendar read meets one entry — the allow — and no card; a
+/// write still meets its refusal or its card and never the allow; a read
+/// in any other read-only chat still meets the Ask hook as before.
+#[test]
+fn homes_mail_and_calendar_reads_run_without_a_card_in_its_held_chat_only() {
+    let mut held = asking(AskMode::Ask);
+    held.chat_policy = true;
+    held.home_chat = true;
+    held.home_gated_writes = true;
+    let pre = pre_entries(&held);
+    let allow = pre
+        .iter()
+        .find(|e| e["matcher"] == connector_writes::HOME_READS_MATCHER)
+        .expect("Home's reads have their entry");
+    let command = allow["hooks"][0]["command"].as_str().unwrap();
+    assert!(
+        command.contains("\"permissionDecision\":\"allow\""),
+        "{command}"
+    );
+    let reason = connector_writes::HOME_READS_REASON;
+    assert!(
+        !reason.contains(['&', '|', '<', '>', '^', '%', '\'']),
+        "{reason}"
+    );
+
+    for tool in [
+        "mcp__claude_ai_Gmail__search_threads",
+        "mcp__claude_ai_Gmail_2117773e__get_thread",
+        "mcp__claude_ai_Google_Calendar_974e51a6__list_events",
+    ] {
+        let Some(met) = met_by(&pre, tool) else {
+            eprintln!("SKIPPED: node not runnable here");
+            return;
+        };
+        assert_eq!(met, [connector_writes::HOME_READS_MATCHER], "{tool}");
+    }
+    for tool in [
+        "mcp__claude_ai_Gmail__send_message",
+        "mcp__claude_ai_Google_Calendar__create_event",
+        "mcp__claude_ai_Google_Drive__search_files",
+    ] {
+        let met = met_by(&pre, tool).unwrap();
+        assert!(
+            !met.iter()
+                .any(|m| m == connector_writes::HOME_READS_MATCHER),
+            "{tool}: {met:?}"
+        );
+        assert!(
+            !met.is_empty(),
+            "{tool} is still decided by someone: {met:?}"
+        );
+    }
+
+    let mut other = asking(AskMode::Ask);
+    other.chat_policy = true;
+    let pre = pre_entries(&other);
+    assert!(
+        !pre.iter()
+            .any(|e| e["matcher"] == connector_writes::HOME_READS_MATCHER)
+    );
+    let met = met_by(&pre, "mcp__claude_ai_Gmail__search_threads").unwrap();
+    assert!(
+        !met.is_empty(),
+        "another read-only chat still asks: {met:?}"
+    );
+}

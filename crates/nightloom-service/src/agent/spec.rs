@@ -833,6 +833,13 @@ impl AgentSpec {
             } else {
                 base.to_string()
             };
+            // Item 1050: Home's mail and calendar reads are allowed by their
+            // own entry below, so the Ask hook leaves them (one decider each).
+            let matcher = if self.home_chat && self.chat_policy {
+                home_reads_out_of(&matcher)
+            } else {
+                matcher
+            };
             if seated && !matcher.is_empty() {
                 let mut entry = ask::hook_entry(&ask.hook, &ask.dir, &matcher, &[ask::WAIT_ARG]);
                 entry["hooks"][0]["timeout"] = ask::WAIT_TIMEOUT_SECS.into();
@@ -878,6 +885,22 @@ impl AgentSpec {
                 if let serde_json::Value::Array(pre) = pre {
                     if self.chat_policy {
                         pre.push(entry);
+                        // Item 1050: Home's read-only chat reads mail and
+                        // calendar without a card (blocker 2394's default).
+                        if self.home_chat {
+                            let allow = serde_json::json!({
+                                "hookSpecificOutput": {
+                                    "hookEventName": "PreToolUse",
+                                    "permissionDecision": "allow",
+                                    "permissionDecisionReason": connector_writes::HOME_READS_REASON,
+                                }
+                            })
+                            .to_string();
+                            pre.push(serde_json::json!({
+                                "matcher": connector_writes::HOME_READS_MATCHER,
+                                "hooks": [{ "type": "command", "command": chat_policy_command(&allow) }]
+                            }));
+                        }
                     }
                     // The preview runs a command (item 430): it passes the
                     // policy's matcher as `mcp__` and is refused here, as
@@ -1336,4 +1359,13 @@ impl PassSpec {
         spec.use_subscription = self.use_subscription;
         spec
     }
+}
+
+/// Item 1050: `matcher` with Home's mail and calendar reads added to each
+/// `mcp__(?!…)` lookahead, so the Ask hook never decides them.
+fn home_reads_out_of(matcher: &str) -> String {
+    matcher.replace(
+        "mcp__(?!",
+        &format!("mcp__(?!{}|", connector_writes::HOME_READS_BODY),
+    )
 }

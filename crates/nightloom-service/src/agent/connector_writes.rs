@@ -214,6 +214,33 @@ pub const KNOWN_WRITES_MATCHER: &str = concat!("^mcp__(?:", known_write_body!(),
 /// call never meets two deciders.
 pub const ASK_EXCLUSION_WITH_CARD: &str = concat!("nightloom__remember$|", write_body!());
 
+/// What follows `mcp__` in one of Home's mail and calendar reads (item
+/// 1050, blocker 2394's default): a claude.ai Gmail or Google Calendar
+/// account's tool under a read verb — `search_threads`, `list_events`.
+macro_rules! home_reads_body {
+    () => {
+        concat!(
+            "claude_ai_(?:Gmail|Google_Calendar)(?:_[0-9a-f]+)?__(?:",
+            read_verbs!(),
+            ")(?:[_A-Z-]|$)"
+        )
+    };
+}
+
+/// Item 1050: Home's mail and calendar reads, run without a card in Home's
+/// read-only chat only. Measured 2026-11-30: every scan since Nov 26 set
+/// its reads aside on a card nobody answers at 8 AM, so no scan had read
+/// his mail since Nov 25. Writes stay refused or gated as before; this
+/// names reads alone.
+pub const HOME_READS_MATCHER: &str = concat!("^mcp__", home_reads_body!());
+
+/// The same, for a negative lookahead after `mcp__` in the Ask matcher.
+pub const HOME_READS_BODY: &str = home_reads_body!();
+
+/// Why the call ran without a card (the model reads it on the hook's line).
+pub const HOME_READS_REASON: &str =
+    "Home read-only chat reads mail and calendar without a card (his setting, item 1050)";
+
 /// The write verbs, as words.
 pub const WRITE_VERBS: &str = write_verbs!();
 
