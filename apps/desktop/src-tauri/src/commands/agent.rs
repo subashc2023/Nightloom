@@ -617,6 +617,12 @@ pub(crate) async fn connect_agent_body(
             // chats, memory or Notion either; the fetch stays.
             if incognito {
                 args.push("--incognito".into());
+                // Item 1059, phase 3: a chat with a card (incognito, not
+                // ephemeral) keeps `search_chats` and `read_chat`; its hook
+                // pauses each call for his answer on that one query or chat.
+                if mode == ChatMode::Incognito {
+                    args.push(nightloom_service::incognito::CHATS_ON_ASK_ARG.into());
+                }
             }
             // The vault this chat was granted, for the note organisers
             // (item 472); none for an incognito chat, which has no vault.

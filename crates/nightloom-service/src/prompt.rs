@@ -1161,7 +1161,8 @@ pub const INCOGNITO_NOTE: &str = "This chat is incognito: the user started it so
      names an email address or an account, do not use it, repeat it or infer anything from it. \
      Every Read, Glob and Grep pauses until the user approves that one call in the window: ask \
      for exactly the file, folder or pattern you need, one at a time, and if they decline, say so \
-     and go on without it.";
+     and go on without it. Searching or reading the user's past chats, where offered, pauses the \
+     same way: one search or one chat per approval.";
 
 /// The engine note of an incognito chat (nightshift backlog 405): the file
 /// tools' mapping, the one Nightloom tool its server serves, and the cite
