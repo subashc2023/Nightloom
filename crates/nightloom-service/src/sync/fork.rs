@@ -137,6 +137,84 @@ pub enum Placement {
     AlreadyThere,
 }
 
+/// An aside's copy of a mirrored chat's Claude Code session file (item
+/// 1044, phase 2).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AsideCopy {
+    /// The copy's session id: what the aside's fork resumes.
+    pub session: String,
+    /// The copy, under the server's CLI folder for `cwd`.
+    pub file: PathBuf,
+    /// What it was copied from, and for which folder: the copy is reused
+    /// while these hold.
+    pub source_sha256: String,
+    pub source_size: u64,
+    pub cwd: PathBuf,
+}
+
+/// The copy of `source` (a mirrored chat's CLI session file) an aside on
+/// the away server forks: the file under a fresh session id with its
+/// folder rewritten to `cwd` ([`rewrite_cli`]), in `dest_claude`'s folder
+/// for `cwd`, where `--resume` finds it. An aside's fork keeps no session
+/// of its own (`AgentSpec::aside`), so the copy is read and never grows.
+///
+/// One copy per chat, named in `<state>/aside-cli/<chat>.json`: reused
+/// while the Mac's file is the one it was made from, remade when the Mac
+/// has sent a newer one (the older copy, which this function wrote, is
+/// then removed). The mirrored file is opened for reading only.
+pub fn aside_copy(
+    state: &Path,
+    chat: &str,
+    source: &Path,
+    dest_claude: &Path,
+    cwd: &Path,
+) -> Result<AsideCopy, String> {
+    let (source_size, source_sha256) =
+        super::manifest::hash_file(source).map_err(|e| format!("{}: {e}", source.display()))?;
+    let note = state.join("aside-cli").join(format!("{chat}.json"));
+    let old: Option<AsideCopy> = fs::read(&note)
+        .ok()
+        .and_then(|raw| serde_json::from_slice(&raw).ok());
+    if let Some(c) = &old
+        && c.source_sha256 == source_sha256
+        && c.source_size == source_size
+        && c.cwd == cwd
+        && c.file.is_file()
+    {
+        return Ok(c.clone());
+    }
+    let text = fs::read_to_string(source).map_err(|e| format!("{}: {e}", source.display()))?;
+    let session = uuid::Uuid::new_v4().to_string();
+    let moved = rewrite_cli(&text, cwd, Some(&session)).map_err(|e| e.to_string())?;
+    let file = dest_claude
+        .join(cli_session::project_folder(cwd))
+        .join(format!("{session}.jsonl"));
+    place_new(&file, moved.as_bytes()).map_err(|e| e.to_string())?;
+    let copy = AsideCopy {
+        session,
+        file,
+        source_sha256,
+        source_size,
+        cwd: cwd.to_path_buf(),
+    };
+    if let Some(dir) = note.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let body = serde_json::to_vec(&copy).map_err(|e| e.to_string())?;
+    let tmp = note.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
+    fs::write(&tmp, body).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    fs::rename(&tmp, &note).map_err(|e| format!("{}: {e}", note.display()))?;
+    // The copy this replaces: one this function made, under the server's
+    // own CLI folder, and nothing else.
+    if let Some(c) = old
+        && c.file != copy.file
+        && c.file.starts_with(dest_claude)
+    {
+        let _ = fs::remove_file(&c.file);
+    }
+    Ok(copy)
+}
+
 /// What a fork is made from and where it goes.
 #[derive(Debug, Clone)]
 pub struct ForkPlan {

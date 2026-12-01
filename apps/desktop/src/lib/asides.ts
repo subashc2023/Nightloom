@@ -224,6 +224,8 @@ interface StoredTurn {
   noteId?: string;
   /** Item 1056: a council exchange's seat blocks and record (`AsideTurn.council`). */
   council?: string[];
+  /** Item 1044, phase 2: the away server's id for an exchange asked there. */
+  awayId?: string;
 }
 
 // ---- Backlog 283 (2026-10-02): the aside's composer is the chat's ----
@@ -293,6 +295,8 @@ interface StoredAside {
   /** Item 735: minimized to one line, and an answer landed since. */
   minimized?: true;
   newReply?: true;
+  /** Item 1044, phase 2: the away server's key for the thread (`Aside.away`). */
+  away?: string;
 }
 
 function storeTurn(t: AsideTurn): StoredTurn | null {
@@ -329,6 +333,8 @@ function storeTurn(t: AsideTurn): StoredTurn | null {
   if (segs && segs.length > 0) out.segs = segs;
   // Item 1056: the council's blocks, so its seats survive a relaunch as a chat's council turn does.
   if (t.council && t.council.length > 0) out.council = [...t.council];
+  // Item 1044, phase 2: asked on the away server.
+  if (cleanUid(t.awayId) !== null) out.awayId = t.awayId;
   return out;
 }
 
@@ -386,6 +392,8 @@ function storeAside(a: Aside): StoredAside | null {
     out.minimized = true;
     if (a.newReply) out.newReply = true;
   }
+  // Item 1044, phase 2: the away server's key, kept with a closed thread too.
+  if (cleanUid(a.away) !== null) out.away = a.away;
   return out;
 }
 
@@ -520,6 +528,9 @@ function loadAside(v: unknown): Aside | null {
       const blocks = m.council.filter((b): b is string => typeof b === "string" && b.length > 0);
       if (blocks.length > 0) turn.council = blocks;
     }
+    // Item 1044, phase 2: the away server's id for it.
+    const awayId = cleanUid(m.awayId);
+    if (awayId !== null) turn.awayId = awayId;
     turns.push(turn);
   }
   const anchor = isAnchor(a.anchor) ? a.anchor : null;
@@ -544,6 +555,9 @@ function loadAside(v: unknown): Aside | null {
       x.minimized = true;
       if (a.newReply === true) x.newReply = true;
     }
+    // Item 1044, phase 2: the away server's key for the thread.
+    const away = cleanUid(a.away);
+    if (away !== null) x.away = away;
     return x;
   };
   if (a.draft === true) {

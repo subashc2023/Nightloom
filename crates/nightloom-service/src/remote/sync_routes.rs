@@ -60,6 +60,9 @@ where
         .route("/sync/outbox/{chat}/log", get(outbox_log))
         .route("/sync/outbox/{chat}/cli", get(outbox_cli))
         .route("/sync/ack", post(ack))
+        // Item 1044, phase 2: the asides asked on this server.
+        .route("/sync/asides", get(aside_outbox))
+        .route("/sync/asides/{chat}", get(aside_doc))
         .route("/sync/lease", post(lease))
         .route(
             "/sync/jobs",
@@ -201,6 +204,20 @@ async fn outbox_log(State(sync): State<Arc<SyncServer>>, Path(chat): Path<String
 async fn outbox_cli(State(sync): State<Arc<SyncServer>>, Path(chat): Path<String>) -> Response {
     match blocking(move || sync.outbox_cli(&chat).map_err(io_failure)).await {
         Ok(bytes) => bytes.into_response(),
+        Err(r) => *r,
+    }
+}
+
+async fn aside_outbox(State(sync): State<Arc<SyncServer>>) -> Response {
+    match blocking(move || sync.aside_outbox().map_err(io_failure)).await {
+        Ok(rows) => Json(rows).into_response(),
+        Err(r) => *r,
+    }
+}
+
+async fn aside_doc(State(sync): State<Arc<SyncServer>>, Path(chat): Path<String>) -> Response {
+    match blocking(move || sync.aside_doc(&chat).map_err(io_failure)).await {
+        Ok(doc) => Json(doc).into_response(),
         Err(r) => *r,
     }
 }

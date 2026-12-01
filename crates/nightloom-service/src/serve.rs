@@ -79,8 +79,8 @@ use crate::context_ops::{self, PromptLayersInfo};
 use crate::project::{self, Project, Registry};
 use crate::rail_store;
 use crate::remote::api::{
-    ActReply, ChatAction, ContextReply, EditMode, LayerChange, NewProjectRequest, Rail, RailPatch,
-    Running, SearchScope, UsageReply, feature,
+    ActReply, AsideRequest, AsideStarted, ChatAction, ContextReply, EditMode, LayerChange,
+    NewProjectRequest, Rail, RailPatch, Running, SearchScope, UsageReply, feature,
 };
 use crate::remote::{
     ApproveRequest, Asset, ChatRow, Event, Handed, Host, ProjectRow, RemoteState, SendRequest,
@@ -385,6 +385,42 @@ struct Turn {
     cancel: CancellationToken,
 }
 
+/// An aside exchange answering now (item 1044, phase 2).
+struct LiveAside {
+    chat: String,
+    /// The exchange's id in the server's thread file.
+    turn: String,
+    /// The thread's number, as the phone's rows count it.
+    thread: u64,
+    question: String,
+    cancel: CancellationToken,
+}
+
+/// The asides asked on this host (item 1044, phase 2): the exchanges
+/// answering now by their number, and the two locks that keep one writer
+/// on a thread file and one aside's process at a time.
+#[derive(Default)]
+struct Asides {
+    next: std::sync::atomic::AtomicU64,
+    live: Mutex<HashMap<u64, LiveAside>>,
+    /// Held across each read-change-write of a thread file.
+    file: Mutex<()>,
+    /// One aside answers at a time (the Mac's rule, blocker 317).
+    run: tokio::sync::Mutex<()>,
+    /// A private chat's threads: memory only, as on the Mac (blocker 217).
+    private: Mutex<HashMap<String, crate::aside_store::AwayDoc>>,
+}
+
+/// How an aside exchange ended, for its record.
+#[derive(Default)]
+struct AsideEnd {
+    answer: String,
+    error: Option<String>,
+    cancelled: bool,
+    ms: i64,
+    outcome: Option<crate::agent::AgentOutcome>,
+}
+
 /// The windowless host.
 pub struct ServeHost {
     me: Weak<ServeHost>,
@@ -422,6 +458,8 @@ pub struct ServeHost {
     mac_runner: bool,
     /// The recurring jobs (item 746), kept under the home like the push state.
     jobs: Arc<crate::jobs::Jobs>,
+    /// The asides asked here (item 1044, phase 2).
+    asides: Asides,
 }
 
 /// How long the voice programs stay up with no one talking.
@@ -429,7 +467,7 @@ const VOICE_IDLE: std::time::Duration = std::time::Duration::from_secs(600);
 
 impl ServeHost {
     pub fn new(cfg: ServeConfig, registry: Registry) -> Arc<Self> {
-        Self::build(cfg, registry, false)
+        Self::build(cfg, registry, false, None)
     }
 
     /// Item 781: the windowless host as the Mac's background jobs runner
@@ -437,10 +475,26 @@ impl ServeHost {
     /// the desktop binary's flag names for its hooks, and the away
     /// server's lease asked before each run of an away job.
     pub fn new_mac_runner(cfg: ServeConfig, registry: Registry) -> Arc<Self> {
-        Self::build(cfg, registry, true)
+        Self::build(cfg, registry, true, None)
     }
 
-    fn build(cfg: ServeConfig, registry: Registry, mac_runner: bool) -> Arc<Self> {
+    /// [`Self::new`] with the CLI's projects folder named (a test's
+    /// scratch one, so an aside's copy of a session file never lands in
+    /// the real `~/.claude`).
+    pub fn new_with_claude(
+        cfg: ServeConfig,
+        registry: Registry,
+        claude_projects: PathBuf,
+    ) -> Arc<Self> {
+        Self::build(cfg, registry, false, Some(claude_projects))
+    }
+
+    fn build(
+        cfg: ServeConfig,
+        registry: Registry,
+        mac_runner: bool,
+        claude_projects: Option<PathBuf>,
+    ) -> Arc<Self> {
         let (tx, _) = broadcast::channel(1024);
         Arc::new_cyclic(|me| {
             let weak: Weak<ServeHost> = me.clone();
@@ -448,7 +502,8 @@ impl ServeHost {
             let sync = Arc::new(
                 crate::sync::SyncServer::new(
                     cfg.home.clone(),
-                    crate::agent::cli_session::projects_dir()
+                    claude_projects
+                        .or_else(crate::agent::cli_session::projects_dir)
                         .unwrap_or_else(|| cfg.home.join("claude")),
                 )
                 .with_busy(Arc::new(move |chat: &str| {
@@ -491,6 +546,7 @@ impl ServeHost {
                     crate::jobs::Jobs::open_in(crate::jobs::Jobs::dir_under(&cfg.home), None)
                 },
                 mac_runner,
+                asides: Asides::default(),
                 cfg,
             }
         })
@@ -1015,6 +1071,409 @@ impl ServeHost {
     }
 
     /// Take the one turn slot for `chat`, or say what holds it.
+    // ---- Item 1044, phase 2: asides asked on this host ----
+
+    /// The threads asked of `chat` here: the server's own file, or memory
+    /// for a private chat.
+    fn aside_doc(&self, chat: &str, persist: bool) -> crate::aside_store::AwayDoc {
+        use crate::aside_store;
+        if persist {
+            let path = aside_store::away_path(&self.sync.layout().state(), chat);
+            aside_store::read_away(&path, chat)
+        } else {
+            lock(&self.asides.private)
+                .get(chat)
+                .cloned()
+                .unwrap_or_else(|| aside_store::AwayDoc::new(chat))
+        }
+    }
+
+    fn keep_aside_doc(
+        &self,
+        chat: &str,
+        persist: bool,
+        doc: &crate::aside_store::AwayDoc,
+    ) -> Result<(), String> {
+        use crate::aside_store;
+        if persist {
+            let path = aside_store::away_path(&self.sync.layout().state(), chat);
+            aside_store::write_away(&path, doc)
+        } else {
+            lock(&self.asides.private).insert(chat.to_string(), doc.clone());
+            Ok(())
+        }
+    }
+
+    /// The Mac's threads for the chat whose log is `log`, as it last sent
+    /// them: beside the log when the log is the mirror's, else beside the
+    /// mirror's copy of the same chat (a server chat the Mac took down and
+    /// now sends back). `None`: the Mac has sent none.
+    fn mac_asides(
+        &self,
+        project: Option<&Project>,
+        chat: &str,
+        log: &Path,
+    ) -> Option<serde_json::Value> {
+        use crate::aside_store::read_asides;
+        crate::approval_rules::ask_dir_of_log(log)
+            .ok()
+            .and_then(|dir| read_asides(&dir))
+            .or_else(|| read_asides(&self.mirror_dir(project).join("ask").join(chat)))
+    }
+
+    /// Ask an aside of `chat` from the phone (the Mac's `runAsideOp`): a
+    /// named thread is followed up; no thread follows up the newest
+    /// answered composer thread, else opens one. The exchange is written
+    /// to the server's own thread file before anything runs, so a question
+    /// the phone was told is taken is on disk; its answer streams as
+    /// `aside-event`s and the file gets it when it ends.
+    async fn ask_aside(&self, chat: &str, req: AsideRequest) -> Result<AsideStarted, String> {
+        use crate::aside_store::{self, AwayThread, AwayTurn};
+        req.check()?;
+        let me = self.me.upgrade().ok_or("the host is shutting down")?;
+        let (project, path) = self.locate(chat)?;
+        let load = path.clone();
+        let session = tokio::task::spawn_blocking(move || Session::load(load))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        match session.agent_session() {
+            Some((agent, _)) if agent == AGENT => {}
+            _ => {
+                return Err(
+                    "this chat has no Claude Code session to ask beside yet — send a message first"
+                        .into(),
+                );
+            }
+        }
+        let chat_id = session.id.clone();
+        // Blocker 217: a private chat's asides are written nowhere.
+        let persist = session.mode() == ChatMode::Normal;
+        let mac = self.mac_asides(project.as_ref(), &chat_id, &path);
+        let question = req.text.trim().to_string();
+        let seq = self
+            .asides
+            .next
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let cancel = CancellationToken::new();
+        let (text, turn_id, thread) = {
+            let _file = lock(&self.asides.file);
+            let mut doc = self.aside_doc(&chat_id, persist);
+            let view = aside_store::open_view(mac.as_ref(), &doc);
+            let target = match req.thread {
+                Some(n) => Some(
+                    view.iter()
+                        .find(|t| t.number == n)
+                        .ok_or("that aside is not open here")?,
+                ),
+                None => aside_store::composer_thread(&view),
+            };
+            if target.is_some_and(|t| t.asking()) {
+                return Err("that aside is still answering — wait for it, or stop it".into());
+            }
+            let prior = target.map(|t| t.prior()).unwrap_or_default();
+            let quote = target.and_then(|t| t.quote.clone());
+            let text = aside_store::question_text(quote.as_ref(), &prior, &question);
+            let key = match target.and_then(|t| t.away_key.clone()) {
+                Some(key) => key,
+                None => {
+                    let key = uuid::Uuid::new_v4().simple().to_string()[..16].to_string();
+                    doc.threads.push(AwayThread {
+                        key: key.clone(),
+                        continues: target.and_then(|t| t.mac_uid.clone()),
+                        quote,
+                        name: target.and_then(|t| t.name.clone()),
+                        created_ms: chrono::Utc::now().timestamp_millis(),
+                        turns: Vec::new(),
+                    });
+                    key
+                }
+            };
+            let turn_id = uuid::Uuid::new_v4().simple().to_string();
+            let slot = doc
+                .threads
+                .iter_mut()
+                .find(|t| t.key == key)
+                .ok_or("that aside's thread is gone")?;
+            slot.turns.push(AwayTurn {
+                id: turn_id.clone(),
+                question: question.clone(),
+                asking: Some(aside_store::boot_id().to_string()),
+                ..AwayTurn::default()
+            });
+            doc.v = aside_store::AWAY_VERSION;
+            self.keep_aside_doc(&chat_id, persist, &doc)?;
+            let thread = aside_store::open_view(mac.as_ref(), &doc)
+                .iter()
+                .find(|t| t.away_key.as_deref() == Some(key.as_str()))
+                .map_or(0, |t| t.number);
+            (text, turn_id, thread)
+        };
+        lock(&self.asides.live).insert(
+            seq,
+            LiveAside {
+                chat: chat_id.clone(),
+                turn: turn_id.clone(),
+                thread,
+                question,
+                cancel: cancel.clone(),
+            },
+        );
+        let started = AsideStarted {
+            chat: chat_id.clone(),
+            thread,
+            seq: Some(seq),
+        };
+        tokio::spawn(async move {
+            let began = std::time::Instant::now();
+            let mut end = me
+                .run_aside(project.as_ref(), &session, &path, text, seq, &cancel)
+                .await;
+            end.ms = began.elapsed().as_millis() as i64;
+            me.end_aside(&chat_id, persist, seq, thread, &turn_id, end);
+        });
+        Ok(started)
+    }
+
+    /// Run one aside: wait out a turn in its chat (the Mac's agent lock:
+    /// an aside never races the turn that is writing the session it
+    /// forks) and any aside before it, then fork the chat's CLI session
+    /// with no session of its own ([`ClaudeCodeAgent::ask_aside_at`]). A
+    /// mirrored chat's session is the Mac's, under the Mac's folder: the
+    /// fork resumes a copy rewritten for this server
+    /// ([`crate::sync::SyncServer::aside_session`]).
+    async fn run_aside(
+        &self,
+        project: Option<&Project>,
+        session: &Session,
+        log: &Path,
+        text: String,
+        seq: u64,
+        cancel: &CancellationToken,
+    ) -> AsideEnd {
+        let stopped = || AsideEnd {
+            cancelled: true,
+            error: Some("the aside was cancelled".into()),
+            ..AsideEnd::default()
+        };
+        let failed = |e: String| AsideEnd {
+            error: Some(e),
+            ..AsideEnd::default()
+        };
+        let chat = session.id.clone();
+        loop {
+            if cancel.is_cancelled() {
+                return stopped();
+            }
+            if !lock(&self.turn).as_ref().is_some_and(|t| t.chat == chat) {
+                break;
+            }
+            tokio::select! {
+                _ = cancel.cancelled() => return stopped(),
+                _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
+            }
+        }
+        let _one = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return stopped(),
+            guard = self.asides.run.lock() => guard,
+        };
+        let mut spec = self.spec_for(project, session);
+        if log.starts_with(self.sync.layout().root()) {
+            let Some(sid) = spec.resume.clone() else {
+                return failed(
+                    "this chat has no Claude Code session to ask beside yet — send a message first"
+                        .into(),
+                );
+            };
+            // The folder the fork runs in: the chat's own here, or — when
+            // the log names a folder of the Mac's — where a send to it
+            // would run (`send_with`'s fork).
+            let cwd = if spec.workspace.is_dir() {
+                spec.workspace.clone()
+            } else {
+                project
+                    .map(Project::workspace_dir)
+                    .unwrap_or_else(|| self.cfg.unfiled_workspace.clone())
+            };
+            let _ = std::fs::create_dir_all(&cwd);
+            let sync = self.sync.clone();
+            let (c, w) = (chat.clone(), cwd.clone());
+            let copy = tokio::task::spawn_blocking(move || sync.aside_session(&c, &sid, &w)).await;
+            match copy {
+                Ok(Ok(copy)) => {
+                    spec.resume = Some(copy.session);
+                    spec.workspace = cwd;
+                }
+                Ok(Err(e)) => {
+                    return failed(format!(
+                        "Claude Code's own history of this chat is not on the away server ({e}) — \
+                         sync from the Mac, then ask again"
+                    ));
+                }
+                Err(e) => return failed(e.to_string()),
+            }
+        }
+        let mut agent = ClaudeCodeAgent::new(spec);
+        if let Some(stem) = log.file_stem() {
+            agent.set_ask_dir(self.log_dir(project).join("ask").join(stem));
+        }
+        agent.learn_secrets(&chat);
+        let mut answer = String::new();
+        let host = self;
+        let mut on_event = |e: TurnEvent| {
+            if let TurnEvent::TextDelta { text } = &e {
+                answer.push_str(text);
+                host.emit(
+                    "aside-event",
+                    serde_json::json!({ "kind": "delta", "seq": seq, "text": text }).to_string(),
+                );
+            }
+        };
+        let outcome = agent
+            .ask_aside_at(
+                TurnInput {
+                    text,
+                    images: Vec::new(),
+                    documents: Vec::new(),
+                },
+                None,
+                None,
+                None,
+                None,
+                cancel,
+                &mut on_event,
+            )
+            .await;
+        match outcome {
+            None => failed(
+                "this chat has no Claude Code session to ask beside yet — send a message first"
+                    .into(),
+            ),
+            Some(Err(e)) => AsideEnd {
+                answer,
+                cancelled: cancel.is_cancelled(),
+                error: Some(e.to_string()),
+                ..AsideEnd::default()
+            },
+            Some(Ok(outcome)) => {
+                let answer = if answer.trim().is_empty() {
+                    outcome.text.clone()
+                } else {
+                    answer
+                };
+                let cancelled = cancel.is_cancelled();
+                let error = if cancelled {
+                    Some("the aside was cancelled".to_string())
+                } else if outcome.is_error {
+                    Some(if answer.trim().is_empty() {
+                        "the aside failed".to_string()
+                    } else {
+                        answer.clone()
+                    })
+                } else {
+                    None
+                };
+                AsideEnd {
+                    answer,
+                    error,
+                    cancelled,
+                    ms: 0,
+                    outcome: Some(outcome),
+                }
+            }
+        }
+    }
+
+    /// An aside ended: its exchange gets its answer in the thread file,
+    /// its request a record beside it (item 1057's, kept on the server),
+    /// and the phone its `done` or `error` event.
+    fn end_aside(
+        &self,
+        chat: &str,
+        persist: bool,
+        seq: u64,
+        thread: u64,
+        turn_id: &str,
+        end: AsideEnd,
+    ) {
+        use crate::aside_store;
+        let now = chrono::Utc::now();
+        {
+            let _file = lock(&self.asides.file);
+            let mut doc = self.aside_doc(chat, persist);
+            if let Some(t) = doc
+                .threads
+                .iter_mut()
+                .flat_map(|t| t.turns.iter_mut())
+                .find(|t| t.id == turn_id)
+            {
+                t.answer = end.answer.clone();
+                // A stop is its own mark; the card shows what had arrived.
+                t.error = end.error.clone().filter(|_| !end.cancelled);
+                t.cancelled = end.cancelled;
+                t.asking = None;
+                t.at = Some(now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+                t.ms = Some(end.ms);
+                if let Some(o) = &end.outcome {
+                    t.model = o.model.clone();
+                    t.usage = Some(aside_store::AwayUsage {
+                        input_tokens: o.usage.input_tokens,
+                        output_tokens: o.usage.output_tokens,
+                        cache_read_tokens: o.usage.cache_read_tokens,
+                    });
+                    t.added = o.cost_usd;
+                    t.context = o.last_round.map(|u| u.input_tokens + u.output_tokens);
+                    t.first_read = o.first_round.map(|u| u.cache_read_tokens.unwrap_or(0));
+                    t.first_write = o.first_round.map(|u| u.cache_write_tokens.unwrap_or(0));
+                }
+            }
+            if let Err(e) = self.keep_aside_doc(chat, persist, &doc) {
+                eprintln!("aside: the answer was not written for chat {chat}: {e}");
+            }
+        }
+        if persist && let Some(o) = &end.outcome {
+            let dir = aside_store::away_dir(&self.sync.layout().state()).join(chat);
+            aside_store::append_request_quiet(
+                &dir,
+                &aside_store::RequestRecord {
+                    at_ms: now.timestamp_millis() - end.ms,
+                    took_ms: end.ms,
+                    seq,
+                    model: o.model.clone(),
+                    same_model: true,
+                    input_tokens: o.usage.input_tokens,
+                    cache_read: o.usage.cache_read_tokens.unwrap_or(0),
+                    cache_write: o.usage.cache_write_tokens.unwrap_or(0),
+                    output_tokens: o.usage.output_tokens,
+                    first_read: o.first_round.map(|u| u.cache_read_tokens.unwrap_or(0)),
+                    first_write: o.first_round.map(|u| u.cache_write_tokens.unwrap_or(0)),
+                    first_input: o.first_round.map(|u| u.input_tokens),
+                    context_tokens: o.last_round.map(|u| u.input_tokens + u.output_tokens),
+                    rounds: o.rounds,
+                    thinking_dropped: o.thinking_dropped,
+                    cost_usd: o.cost_usd,
+                    is_error: o.is_error,
+                    cancelled: end.cancelled,
+                    ..aside_store::RequestRecord::default()
+                },
+            );
+        }
+        lock(&self.asides.live).remove(&seq);
+        let event = match &end.error {
+            None => serde_json::json!({
+                "kind": "done", "chat": chat, "thread": thread, "seq": seq,
+                "answer": end.answer, "is_error": false, "cost_usd": null,
+            }),
+            Some(e) => serde_json::json!({
+                "kind": "error", "chat": chat, "thread": thread, "seq": seq,
+                "error": e, "answer": end.answer, "cancelled": end.cancelled,
+            }),
+        };
+        self.emit("aside-event", event.to_string());
+    }
+
     fn claim(&self, chat: &str) -> Result<CancellationToken, String> {
         let mut turn = lock(&self.turn);
         if let Some(t) = turn.as_ref() {
@@ -2245,16 +2704,44 @@ impl Host for ServeHost {
         Ok(saved.to_rail(self.cfg.model.as_deref(), self.busy()))
     }
 
-    /// Item 1044: the chat's aside threads as the Mac last sent them
-    /// (`aside_store`, mirrored beside the chat's log), in the phone's row
-    /// shape; none when the chat has none on disk. Read-only: asking an
-    /// aside here is not on the away server yet (the trait's refusal).
+    /// Item 1044: the chat's aside threads in the phone's row shape — the
+    /// Mac's as it last sent them (`aside_store`, mirrored beside the
+    /// chat's log) with the exchanges asked on this server folded in
+    /// (phase 2, `aside_store::rows_with_away`); none when there are none.
     async fn asides(&self, chat: &str) -> Result<Vec<serde_json::Value>, String> {
-        let (_, path) = self.locate(chat)?;
-        let dir = crate::approval_rules::ask_dir_of_log(&path)?;
-        Ok(crate::aside_store::read_asides(&dir)
-            .map(|d| crate::aside_store::rows(&d))
-            .unwrap_or_default())
+        let (project, path) = self.locate(chat)?;
+        let id = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mac = self.mac_asides(project.as_ref(), &id, &path);
+        let persist = store::mode_of_log(&path) == Some(ChatMode::Normal);
+        let away = self.aside_doc(&id, persist);
+        let live: HashMap<String, u64> = lock(&self.asides.live)
+            .iter()
+            .map(|(seq, a)| (a.turn.clone(), *seq))
+            .collect();
+        Ok(crate::aside_store::rows_with_away(
+            mac.as_ref(),
+            &away,
+            &live,
+        ))
+    }
+
+    /// Item 1044, phase 2: an aside asked on this server.
+    async fn aside(&self, chat: &str, req: AsideRequest) -> Result<AsideStarted, String> {
+        self.ask_aside(chat, req).await
+    }
+
+    /// Stop exchange `seq` while it answers — or while it waits its turn.
+    async fn aside_cancel(&self, chat: &str, seq: u64) -> Result<(), String> {
+        match lock(&self.asides.live).get(&seq) {
+            Some(a) if a.chat.starts_with(chat) || chat.starts_with(&a.chat) => {
+                a.cancel.cancel();
+                Ok(())
+            }
+            _ => Err("that aside is not answering".into()),
+        }
     }
 
     async fn running(&self) -> Result<Running, String> {
@@ -2264,7 +2751,22 @@ impl Host for ServeHost {
             .map(|chat| serve_reads::Busy { chat, waiting })
             .into_iter()
             .collect();
-        serve_reads::running(self.read_places()?, busy).await
+        let mut running = serve_reads::running(self.read_places()?, busy).await?;
+        // Item 1044, phase 2: the asides answering here, in the Mac's shape.
+        let mut asking: Vec<(u64, serde_json::Value)> = lock(&self.asides.live)
+            .iter()
+            .map(|(seq, a)| {
+                (
+                    *seq,
+                    serde_json::json!({
+                        "chat": a.chat, "thread": a.thread, "seq": seq, "question": a.question,
+                    }),
+                )
+            })
+            .collect();
+        asking.sort_by_key(|(seq, _)| *seq);
+        running.asides = asking.into_iter().map(|(_, v)| v).collect();
+        Ok(running)
     }
 
     async fn usage(&self) -> Result<UsageReply, String> {
@@ -2579,6 +3081,8 @@ impl Host for ServeHost {
             feature::PROJECTS,
             feature::NOTES,
             feature::NOTES_PROJECT,
+            // Item 1044, phase 2: ask, stop and list asides.
+            feature::ASIDE,
             // Wave 5 (wave 3 B1): not compact, checkpoint, dream or
             // capture; `nightshift` the listener names itself.
             feature::BUDGET,
@@ -4685,6 +5189,309 @@ esac
 }
 
 /// Item 746's review: the away server's half of a read-only job's hold.
+/// Item 1044, phase 2: an aside asked on the away server and brought home.
+#[cfg(all(test, unix))]
+mod aside_away_tests {
+    use super::tests::stand_in;
+    use super::*;
+    use crate::aside_store::{self, AWAY_FILE};
+    use crate::remote::Server;
+    use crate::sync::pull::{self, MacSide};
+    use std::time::{Duration, Instant};
+
+    /// The aside's `done` (or `error`) event for `seq`, and its deltas.
+    async fn ended(rx: &mut broadcast::Receiver<Event>, seq: u64) -> (serde_json::Value, String) {
+        let start = Instant::now();
+        let mut deltas = String::new();
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(15), "the aside ends");
+            let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await
+            else {
+                continue;
+            };
+            if ev.name != "aside-event" {
+                continue;
+            }
+            let v: serde_json::Value = serde_json::from_str(&ev.payload).unwrap();
+            if v["seq"] != seq {
+                continue;
+            }
+            match v["kind"].as_str() {
+                Some("delta") => deltas.push_str(v["text"].as_str().unwrap_or("")),
+                _ => return (v, deltas),
+            }
+        }
+    }
+
+    /// The spec's check: an aside asked on the server of a chat the Mac
+    /// mirrored — its CLI session copied and rewritten, never the Mac's
+    /// files touched — streams, is kept in the server's own thread file,
+    /// comes down to the Mac in a pull and is merged once; a second pull
+    /// adds nothing. A follow-up continues the thread; once the Mac's doc
+    /// tells the exchanges the server lists each once.
+    #[tokio::test]
+    async fn an_aside_asked_on_the_server_comes_home_once() {
+        crate::project::set_config_dir(
+            std::env::temp_dir().join(format!("nightloom-home-{}", std::process::id())),
+        );
+        let home = crate::project::config_dir().unwrap();
+        let root = std::env::temp_dir().join(format!("nightloom-aside-{}", uuid::Uuid::new_v4()));
+        let unfiled = root.join("unfiled").join("sessions");
+        let workspace = root.join("ws");
+        let claude = root.join("claude-projects");
+        std::fs::create_dir_all(&unfiled).unwrap();
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(root.join("mode"), "reply").unwrap();
+
+        // What a push from the Mac leaves: a no-project chat, the CLI
+        // session its log names (under the Mac's folder), and its asides.
+        let layout = crate::sync::Layout::new(&home);
+        let sid = uuid::Uuid::new_v4().to_string();
+        let mut mac_chat =
+            Session::start(layout.unfiled_sessions(), ChatMode::Normal, ChatKind::Build).unwrap();
+        mac_chat.record_user("asked on the mac");
+        mac_chat.record_agent_session(AGENT, sid.clone());
+        let chat = mac_chat.id.clone();
+        drop(mac_chat);
+        let mirrored_log = store::find_by_prefix(&layout.unfiled_sessions(), &chat).unwrap();
+        let mac_cwd = "/Users/mac/code";
+        let node = |uuid: &str, parent: Option<&str>, kind: &str, text: &str| {
+            serde_json::json!({
+                "parentUuid": parent, "isSidechain": false, "type": kind, "uuid": uuid,
+                "timestamp": "2026-12-01T10:00:00.000Z", "userType": "external",
+                "cwd": mac_cwd, "sessionId": sid,
+                "version": crate::agent::cli_session::MEASURED_VERSION,
+                "message": { "role": kind, "content": text },
+            })
+            .to_string()
+        };
+        let cli_text = format!(
+            "{}\n{}\n",
+            node("u1", None, "user", "asked on the mac"),
+            node("a1", Some("u1"), "assistant", "answered on the mac")
+        );
+        let mirrored_cli = layout
+            .claude()
+            .join("-Users-mac-code")
+            .join(format!("{sid}.jsonl"));
+        std::fs::create_dir_all(mirrored_cli.parent().unwrap()).unwrap();
+        std::fs::write(&mirrored_cli, &cli_text).unwrap();
+        let mirror_ask = layout.unfiled_sessions().join("ask").join(&chat);
+        let mac_doc = serde_json::json!({"v": 1, "past": [], "open": [
+            {"quote": null, "uid": "macthread0001", "turns": [
+                {"question": "first, on the mac", "answer": "the mac's answer", "error": null,
+                 "cancelled": false, "at": "2026-12-01T10:00:00.000Z"}
+            ]}
+        ]});
+        aside_store::write_asides(&mirror_ask, &mac_doc).unwrap();
+        let log_before = std::fs::read(&mirrored_log).unwrap();
+
+        let cfg = ServeConfig {
+            binary: stand_in(&root),
+            model: None,
+            hook_exe: None,
+            assets: None,
+            unfiled_dir: unfiled.clone(),
+            home: home.clone(),
+            unfiled_workspace: workspace.clone(),
+            nightshift_root: None,
+        };
+        let host = ServeHost::new_with_claude(
+            cfg,
+            Registry::load_from(root.join("projects.json")),
+            claude.clone(),
+        );
+        assert!(host.features().iter().any(|f| f == feature::ASIDE));
+        let mut rx = host.events();
+
+        // Asked: the 202 names the chat, the thread and the exchange.
+        let started = host
+            .aside(
+                &chat,
+                AsideRequest {
+                    text: "and on the server?".into(),
+                    thread: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(started.chat, chat);
+        assert_eq!(started.thread, 1, "it continues the Mac's composer thread");
+        let seq = started.seq.unwrap();
+        let (end, deltas) = ended(&mut rx, seq).await;
+        assert_eq!(end["kind"], "done", "{end}");
+        assert_eq!(end["answer"], "hi from the stand-in");
+        assert_eq!(deltas, "hi from the stand-in");
+
+        // It forked a copy of the Mac's session, rewritten for this
+        // server's folder, with no session of its own; the Mac's files
+        // are byte for byte what they were.
+        let args = std::fs::read_to_string(root.join("last-args")).unwrap();
+        let state = layout.state();
+        let copy: crate::sync::fork::AsideCopy = serde_json::from_slice(
+            &std::fs::read(state.join("aside-cli").join(format!("{chat}.json"))).unwrap(),
+        )
+        .unwrap();
+        assert!(copy.file.starts_with(&claude), "{}", copy.file.display());
+        assert_ne!(copy.session, sid);
+        for word in [
+            "--resume",
+            copy.session.as_str(),
+            "--fork-session",
+            "--no-session-persistence",
+        ] {
+            assert!(args.lines().any(|l| l == word), "{word} in {args}");
+        }
+        let copied = std::fs::read_to_string(&copy.file).unwrap();
+        assert!(copied.contains(&workspace.to_string_lossy().into_owned()));
+        assert!(!copied.contains(mac_cwd) && !copied.contains(&sid));
+        assert_eq!(std::fs::read(&mirrored_log).unwrap(), log_before);
+        assert_eq!(std::fs::read_to_string(&mirrored_cli).unwrap(), cli_text);
+        assert_eq!(aside_store::read_asides(&mirror_ask), Some(mac_doc.clone()));
+
+        // Listed to the phone after the Mac's exchange, in its thread.
+        let rows = host.asides(&chat).await.unwrap();
+        let told: Vec<(&str, &str)> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r["question"].as_str().unwrap(),
+                    r["answer"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("first, on the mac", "the mac's answer"),
+                ("and on the server?", "hi from the stand-in"),
+            ]
+        );
+        assert!(
+            rows.iter()
+                .all(|r| r["thread"] == 1 && r["asking"] == false)
+        );
+        assert!(host.running().await.unwrap().asides.is_empty());
+        assert_eq!(
+            host.aside_cancel(&chat, seq).await.unwrap_err(),
+            "that aside is not answering"
+        );
+
+        // Down to the Mac: merged once, and a second pull adds nothing.
+        let token = "t0k3n".to_string();
+        let server = Server::start_for_test(
+            "127.0.0.1:0".parse().unwrap(),
+            token.clone(),
+            host.clone() as Arc<dyn Host>,
+        )
+        .await
+        .unwrap();
+        let client =
+            crate::sync::Client::new(&format!("http://{}", server.addr()), &token).unwrap();
+        let mac_sessions = root.join("mac").join("unfiled").join("sessions");
+        std::fs::create_dir_all(&mac_sessions).unwrap();
+        let mac_log = mac_sessions.join(format!("{chat}.jsonl"));
+        std::fs::write(&mac_log, &log_before).unwrap();
+        let mac = MacSide {
+            projects: Vec::new(),
+            unfiled_sessions: mac_sessions.clone(),
+            claude_projects: root.join("mac").join("claude"),
+            chat_dir: None,
+            unfiled_cwd: root.join("mac"),
+        };
+        let away_file = mac_sessions.join("ask").join(&chat).join(AWAY_FILE);
+        let mine =
+            |pulled: &pull::AsidesPulled| pulled.chats.iter().filter(|c| **c == chat).count();
+        let first = pull::asides(&client, &mac).await.unwrap();
+        assert_eq!(mine(&first), 1, "{first:?}");
+        let doc = aside_store::read_away(&away_file, &chat);
+        assert_eq!(doc.threads.len(), 1);
+        assert_eq!(doc.threads[0].continues.as_deref(), Some("macthread0001"));
+        assert_eq!(doc.turn_count(), 1);
+        let turn = doc.threads[0].turns[0].clone();
+        assert_eq!(turn.question, "and on the server?");
+        assert_eq!(turn.answer, "hi from the stand-in");
+        assert!(turn.asking.is_none() && !turn.cancelled && turn.error.is_none());
+        let bytes = std::fs::read(&away_file).unwrap();
+        let second = pull::asides(&client, &mac).await.unwrap();
+        assert_eq!(mine(&second), 0, "a second pull adds nothing: {second:?}");
+        assert_eq!(std::fs::read(&away_file).unwrap(), bytes);
+        assert_eq!(std::fs::read(&mac_log).unwrap(), log_before);
+
+        // A follow-up from the phone continues the same thread, reusing
+        // the copy; the next pull brings just that exchange.
+        let again = host
+            .aside(
+                &chat,
+                AsideRequest {
+                    text: "one more".into(),
+                    thread: Some(1),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(again.thread, 1);
+        let (end, _) = ended(&mut rx, again.seq.unwrap()).await;
+        assert_eq!(end["kind"], "done", "{end}");
+        let args = std::fs::read_to_string(root.join("last-args")).unwrap();
+        assert!(
+            args.lines().any(|l| l == copy.session),
+            "the copy is reused"
+        );
+        assert_eq!(host.asides(&chat).await.unwrap().len(), 3);
+        let third = pull::asides(&client, &mac).await.unwrap();
+        assert_eq!(mine(&third), 1);
+        let doc = aside_store::read_away(&away_file, &chat);
+        assert_eq!((doc.threads.len(), doc.turn_count()), (1, 2));
+        assert_eq!(doc.threads[0].turns[0], turn, "the first is as it was");
+        assert_eq!(mine(&pull::asides(&client, &mac).await.unwrap()), 0);
+
+        // The Mac folded them into its thread and sent its doc back: the
+        // phone is told each exchange once, by the Mac's doc.
+        let ids: Vec<String> = doc.threads[0].turns.iter().map(|t| t.id.clone()).collect();
+        let folded = serde_json::json!({"v": 1, "past": [], "awaySeen": ids, "open": [
+            {"quote": null, "uid": "macthread0001", "away": doc.threads[0].key, "turns": [
+                {"question": "first, on the mac", "answer": "the mac's answer", "error": null, "cancelled": false},
+                {"question": "and on the server?", "answer": "hi from the stand-in", "error": null, "cancelled": false, "awayId": ids[0]},
+                {"question": "one more", "answer": "hi from the stand-in", "error": null, "cancelled": false, "awayId": ids[1]}
+            ]}
+        ]});
+        aside_store::write_asides(&mirror_ask, &folded).unwrap();
+        let rows = host.asides(&chat).await.unwrap();
+        let qs: Vec<&str> = rows
+            .iter()
+            .map(|r| r["question"].as_str().unwrap())
+            .collect();
+        assert_eq!(qs, ["first, on the mac", "and on the server?", "one more"]);
+
+        // A chat with no CLI session has nothing to ask beside.
+        let mut bare = Session::start(&unfiled, ChatMode::Normal, ChatKind::Build).unwrap();
+        bare.record_user("no session yet");
+        let bare_id = bare.id.clone();
+        drop(bare);
+        let err = host
+            .aside(
+                &bare_id,
+                AsideRequest {
+                    text: "anything".into(),
+                    thread: None,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(err.contains("send a message first"), "{err}");
+
+        drop(server);
+        let _ = std::fs::remove_file(&mirrored_log);
+        let _ = std::fs::remove_dir_all(&mirror_ask);
+        let _ = std::fs::remove_file(&mirrored_cli);
+        let _ = std::fs::remove_file(aside_store::away_path(&state, &chat));
+        let _ = std::fs::remove_dir_all(aside_store::away_dir(&state).join(&chat));
+        let _ = std::fs::remove_file(state.join("aside-cli").join(format!("{chat}.json")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 #[cfg(all(test, unix))]
 mod job_hold_tests {
     use super::*;

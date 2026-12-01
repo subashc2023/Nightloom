@@ -26,15 +26,22 @@ export interface ChatAsidesDoc {
   v: number;
   open: StoredAsideForm[];
   past: PastAside[];
+  /** Item 1044, phase 2: the away server's exchange ids this window has taken into its threads
+   *  (`asideAway.ts`), whatever became of them since — so the server stops listing its own copy, and
+   *  a thread he deleted does not come back. Absent when none. */
+  awaySeen?: string[];
 }
 
-/** A chat's doc from its open threads and its closed ones. */
-export function chatAsidesDoc(open: readonly Aside[], past: readonly PastAside[]): ChatAsidesDoc {
-  return {
+/** A chat's doc from its open threads and its closed ones (and the away
+ *  server's exchange ids already taken, when there are any). */
+export function chatAsidesDoc(open: readonly Aside[], past: readonly PastAside[], awaySeen: readonly string[] = []): ChatAsidesDoc {
+  const doc: ChatAsidesDoc = {
     v: ASIDES_DOC_VERSION,
     open: open.map(storedOpenAside).filter((a): a is StoredAsideForm => a !== null),
     past: past.map((p) => JSON.parse(JSON.stringify(p)) as PastAside),
   };
+  if (awaySeen.length > 0) doc.awaySeen = [...awaySeen].sort();
+  return doc;
 }
 
 /** Whether a doc holds anything. */
@@ -61,7 +68,10 @@ export function parseDoc(v: unknown): ChatAsidesDoc | null {
   if (v === null || typeof v !== "object") return null;
   const d = v as Record<string, unknown>;
   if (!Array.isArray(d.open) || !Array.isArray(d.past)) return null;
-  return { v: typeof d.v === "number" ? d.v : ASIDES_DOC_VERSION, open: d.open as StoredAsideForm[], past: d.past as PastAside[] };
+  const doc: ChatAsidesDoc = { v: typeof d.v === "number" ? d.v : ASIDES_DOC_VERSION, open: d.open as StoredAsideForm[], past: d.past as PastAside[] };
+  const seen = Array.isArray(d.awaySeen) ? d.awaySeen.filter((x): x is string => typeof x === "string") : [];
+  if (seen.length > 0) doc.awaySeen = seen;
+  return doc;
 }
 
 /** A doc's open threads as live ones, and its closed ones as kept. */

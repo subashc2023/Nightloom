@@ -20,7 +20,8 @@ import { drafts } from "./drafts.svelte";
 import { setNoteSkip } from "./asideNotes.svelte";
 import { setDismissSkip } from "./askDismiss.svelte";
 import { chatOfDismissKey } from "./askDismiss";
-import { loadAsidesFromDisk, migrateAsidesToDisk, scheduleAsideDiskSave } from "./asideServer.svelte";
+import { foldAwayAsides, loadAsidesFromDisk, migrateAsidesToDisk, scheduleAsideDiskSave, setAwayFoldedHook } from "./asideServer.svelte";
+import { listen } from "@tauri-apps/api/event";
 
 // Item 775: a private chat's pending aside notes are kept for the window only.
 setNoteSkip((chat) => isPrivateChat(chat, app.sessions));
@@ -147,7 +148,20 @@ if (typeof window !== "undefined") {
     // A chat opened with no threads here: its threads from disk, if any.
     $effect(() => {
       const id = app.activeSessionId;
-      if (id !== null && app.sessions.length > 0) untrack(() => void migrateAsidesToDisk().then(() => loadAsidesFromDisk(id)));
+      // Item 1044, phase 2: then what the phone asked of it on the away server, if the sync brought any.
+      if (id !== null && app.sessions.length > 0)
+        untrack(
+          () =>
+            void migrateAsidesToDisk()
+              .then(() => loadAsidesFromDisk(id))
+              .then(() => foldAwayAsides([id], false)),
+        );
     });
   });
+  // Item 1044, phase 2: a sync pass brought aside exchanges down for these chats.
+  setAwayFoldedHook(schedule);
+  void listen<{ chats: string[] }>("away-asides", (e) => {
+    const chats = Array.isArray(e.payload?.chats) ? e.payload.chats.filter((c): c is string => typeof c === "string") : [];
+    if (chats.length > 0) void foldAwayAsides(chats);
+  }).catch(() => {});
 }

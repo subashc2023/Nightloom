@@ -1673,6 +1673,7 @@ fn main() {
             commands::aside::cancel_aside,
             commands::aside::save_chat_asides,
             commands::aside::load_chat_asides,
+            commands::aside::load_away_asides,
             commands::aside::prompt_changed_since_reply,
             commands::aside::answer_aside_ask,
             note_edit::edit_note_by_prompt,

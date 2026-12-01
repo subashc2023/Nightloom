@@ -29,7 +29,7 @@ use nightloom_service::project;
 use nightloom_service::serve::{NO_PROJECT_ID, NO_PROJECT_NAME};
 use nightloom_service::sync::{self, Client, pull, push};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::AppState;
 
@@ -526,6 +526,22 @@ async fn pass(app: &AppHandle, away: &Away, url: &str, pull_too: bool) -> Result
         "; {n} chat{} came down from the server",
         if n == 1 { "" } else { "s" }
     ));
+    // Item 1044, phase 2: the asides the phone asked on the server, merged
+    // beside their chats by exchange id; the window folds them into its
+    // threads. Best effort, like the key — a server from before this, or
+    // one that does not answer, fails no pass; they come on the next.
+    match pull::asides(&client, &mac).await {
+        Ok(got) if got.added > 0 => {
+            summary.push_str(&format!(
+                ", {} aside answer{} came down",
+                got.added,
+                if got.added == 1 { "" } else { "s" }
+            ));
+            let _ = app.emit("away-asides", serde_json::json!({ "chats": got.chats }));
+        }
+        Ok(_) => {}
+        Err(_) => summary.push_str(", asides not brought down this time"),
+    }
     if let Some(first) = pulled.skipped.first() {
         return Err(format!(
             "{summary}; {} left on the server: {first}",

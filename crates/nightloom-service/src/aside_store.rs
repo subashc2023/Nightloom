@@ -21,6 +21,20 @@
 //!
 //! Both are best-effort for the caller: a failure is logged, never the
 //! aside's error.
+//!
+//! Item 1044, phase 2 (2026-12-01) — an aside asked on the away server.
+//! One writer per file, so two more files, never the two above:
+//!
+//! - `<home>/sync/asides/<chat>.json` on the server ([`away_path`]): the
+//!   threads asked there ([`AwayDoc`]), each thread under a key, each
+//!   exchange under an id. Written only by the server.
+//! - [`AWAY_FILE`] beside the chat on the Mac: the server's exchanges as
+//!   the Mac's pull brought them down, merged by exchange id
+//!   ([`merge_away`]) — a second pull adds nothing. Written only by the
+//!   pull. The window folds it into its own threads and names the ids it
+//!   has taken in [`ASIDES_FILE`] (`awaySeen`, and `awayId` on each
+//!   exchange), so the server stops listing its own copy of an exchange
+//!   the Mac's doc already tells ([`open_view`]).
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -172,19 +186,33 @@ fn check_doc(doc: &serde_json::Value) -> Result<(), String> {
 /// number is its place, from 1 — the window's ids are per launch and are
 /// not stored.
 pub fn rows(doc: &serde_json::Value) -> Vec<serde_json::Value> {
+    rows_with_away(Some(doc), &AwayDoc::default(), &Default::default())
+}
+
+fn str_of(v: Option<&serde_json::Value>) -> Option<String> {
+    v.and_then(serde_json::Value::as_str).map(str::to_string)
+}
+
+fn turns_of(t: &serde_json::Value) -> Vec<&serde_json::Value> {
+    t.get("turns")
+        .and_then(serde_json::Value::as_array)
+        .map(|a| a.iter().collect())
+        .unwrap_or_default()
+}
+
+/// [`rows`] with the away server's own exchanges folded in (item 1044,
+/// phase 2): the Mac's closed threads, then the open ones as
+/// [`open_view`] merges them. `live` is the exchanges answering now, by
+/// exchange id, with the number their `aside-event`s carry.
+pub fn rows_with_away(
+    mac: Option<&serde_json::Value>,
+    away: &AwayDoc,
+    live: &std::collections::HashMap<String, u64>,
+) -> Vec<serde_json::Value> {
     use serde_json::{Value, json};
-    fn s(v: Option<&Value>) -> Option<String> {
-        v.and_then(Value::as_str).map(str::to_string)
-    }
-    fn turns(t: &Value) -> Vec<&Value> {
-        t.get("turns")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().collect())
-            .unwrap_or_default()
-    }
     let mut out = Vec::new();
-    let mut past: Vec<&Value> = doc
-        .get("past")
+    let mut past: Vec<&Value> = mac
+        .and_then(|d| d.get("past"))
         .and_then(Value::as_array)
         .map(|a| a.iter().collect())
         .unwrap_or_default();
@@ -198,25 +226,411 @@ pub fn rows(doc: &serde_json::Value) -> Vec<serde_json::Value> {
             .and_then(Value::as_i64)
             .and_then(chrono::DateTime::from_timestamp_millis)
             .map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
-        for t in turns(thread) {
+        for t in turns_of(thread) {
             out.push(json!({
                 "thread": null,
-                "key": s(p.get("key")),
+                "key": str_of(p.get("key")),
                 "open": false,
-                "name": s(thread.get("name")),
-                "quote": s(thread.get("quote").and_then(|q| q.get("text"))),
+                "name": str_of(thread.get("name")),
+                "quote": str_of(thread.get("quote").and_then(|q| q.get("text"))),
                 "seq": null,
-                "question": s(t.get("question")).unwrap_or_default(),
-                "answer": s(t.get("answer")).unwrap_or_default(),
-                "error": s(t.get("error")),
+                "question": str_of(t.get("question")).unwrap_or_default(),
+                "answer": str_of(t.get("answer")).unwrap_or_default(),
+                "error": str_of(t.get("error")),
                 "cancelled": t.get("cancelled").and_then(Value::as_bool).unwrap_or(false),
                 "asking": false,
                 "at": at,
             }));
         }
     }
-    let open = doc
-        .get("open")
+    for thread in open_view(mac, away) {
+        for t in thread.turns.iter().filter(|t| t.listed) {
+            let seq = t.away_id.as_ref().and_then(|id| live.get(id)).copied();
+            let asking = t.asking && seq.is_some();
+            out.push(json!({
+                "thread": thread.number,
+                "key": null,
+                "open": true,
+                "name": thread.name,
+                "quote": thread.quote.as_ref().and_then(|q| str_of(q.get("text"))),
+                "seq": seq,
+                "question": t.question,
+                "answer": t.answer,
+                "error": t.error,
+                // An exchange left asking by a server that has since
+                // restarted reads as stopped, with what had arrived.
+                "cancelled": t.cancelled || (t.asking && !asking),
+                "asking": asking,
+                "at": null,
+            }));
+        }
+    }
+    out
+}
+
+// ---- Item 1044, phase 2: the away server's own threads ----
+
+/// `<chat ask dir>/away-asides.json` on the Mac: the away server's
+/// exchanges, as the pull brought them down.
+pub const AWAY_FILE: &str = "away-asides.json";
+/// [`AwayDoc`]'s shape version.
+pub const AWAY_VERSION: u64 = 1;
+/// The words sent for a question that was attachments alone
+/// (`asides.svelte.ts` `ATTACHMENTS_ONLY`).
+pub const ATTACHMENTS_ONLY: &str = "(The user sent only the attachments above.)";
+
+/// The threads asked of one chat on the away server.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct AwayDoc {
+    #[serde(default)]
+    pub v: u64,
+    /// The chat's id (its log's file stem).
+    #[serde(default)]
+    pub chat: String,
+    #[serde(default)]
+    pub threads: Vec<AwayThread>,
+    /// On the Mac's copy only: the hash of the server's doc this one last
+    /// took in, so an unchanged doc is not fetched again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pulled_sha256: Option<String>,
+}
+
+/// One thread asked on the away server.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct AwayThread {
+    /// The thread's stable name, made on the server.
+    pub key: String,
+    /// The Mac's open thread it continues (that thread's `uid`), when the
+    /// phone followed up a thread the Mac had sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continues: Option<String>,
+    /// The passage and the name of the thread it continues, as the Mac
+    /// stored them, so a copy that cannot be attached still reads whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub created_ms: i64,
+    #[serde(default)]
+    pub turns: Vec<AwayTurn>,
+}
+
+/// One exchange. The field names are the window's stored turn's
+/// (`asides.ts` `StoredTurn`), so the window reads one as its own.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AwayTurn {
+    pub id: String,
+    pub question: String,
+    #[serde(default)]
+    pub answer: String,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub cancelled: bool,
+    /// Answering now: the id of the server process that runs it
+    /// ([`boot_id`]). One left by a process that has since ended reads as
+    /// stopped ([`AwayTurn::is_asking`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asking: Option<String>,
+    /// When the answer ended (ISO), and how long it took.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<AwayUsage>,
+    /// What the answer itself cost (the CLI's estimate), and the context
+    /// it left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<u64>,
+    /// The first round's cache read and write. (Not the window's `readAt`
+    /// / `roundRead`: this read was of the server's cache, and must not
+    /// paint the Mac's chat warm.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_read: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_write: Option<u64>,
+}
+
+/// An answer's tokens, in the window's own names.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct AwayUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<u64>,
+}
+
+/// This process's id, for [`AwayTurn::asking`].
+pub fn boot_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| uuid::Uuid::new_v4().simple().to_string())
+}
+
+impl AwayTurn {
+    /// Whether this process is answering it now.
+    pub fn is_asking(&self) -> bool {
+        self.asking.as_deref() == Some(boot_id())
+    }
+
+    /// Whether it has ended — answered, failed or stopped — and so may go
+    /// down to the Mac.
+    pub fn ended(&self) -> bool {
+        !self.is_asking()
+    }
+}
+
+impl AwayDoc {
+    pub fn new(chat: &str) -> Self {
+        Self {
+            v: AWAY_VERSION,
+            chat: chat.to_string(),
+            ..Self::default()
+        }
+    }
+
+    /// The doc as the Mac may take it: ended exchanges only (one left
+    /// asking by a dead process as stopped), threads with none left out.
+    pub fn ended(&self) -> AwayDoc {
+        let threads = self
+            .threads
+            .iter()
+            .map(|t| AwayThread {
+                turns: t
+                    .turns
+                    .iter()
+                    .filter(|x| x.ended())
+                    .cloned()
+                    .map(|mut x| {
+                        if x.asking.take().is_some() {
+                            x.cancelled = true;
+                        }
+                        x
+                    })
+                    .collect(),
+                ..t.clone()
+            })
+            .filter(|t| !t.turns.is_empty())
+            .collect();
+        AwayDoc {
+            v: AWAY_VERSION,
+            chat: self.chat.clone(),
+            threads,
+            pulled_sha256: None,
+        }
+    }
+
+    pub fn turn_count(&self) -> usize {
+        self.threads.iter().map(|t| t.turns.len()).sum()
+    }
+
+    fn has_turn(&self, id: &str) -> bool {
+        self.threads
+            .iter()
+            .any(|t| t.turns.iter().any(|x| x.id == id))
+    }
+}
+
+/// `<state>/asides`: the away server's own threads, one file per chat
+/// (`state` is `sync::Layout::state`).
+pub fn away_dir(state: &Path) -> std::path::PathBuf {
+    state.join("asides")
+}
+
+/// `<state>/asides/<chat>.json`.
+pub fn away_path(state: &Path, chat: &str) -> std::path::PathBuf {
+    away_dir(state).join(format!("{chat}.json"))
+}
+
+/// The doc at `path`; an empty one for `chat` when there is none (or it
+/// does not parse).
+pub fn read_away(path: &Path, chat: &str) -> AwayDoc {
+    std::fs::read(path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<AwayDoc>(&raw).ok())
+        .map(|mut d| {
+            if d.chat.is_empty() {
+                d.chat = chat.to_string();
+            }
+            d
+        })
+        .unwrap_or_else(|| AwayDoc::new(chat))
+}
+
+/// Write the doc whole: a temporary file beside it, then a rename.
+pub fn write_away(path: &Path, doc: &AwayDoc) -> Result<(), String> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| "an aside file with no folder".to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
+    let raw = serde_json::to_vec(doc).map_err(|e| e.to_string())?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&tmp, &raw).map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("could not keep {}: {e}", path.display())
+    })
+}
+
+/// Take `from`'s ended exchanges into `into`, by exchange id: one `into`
+/// already holds (in any thread) is left as it is, a new one is appended
+/// to its thread (made when missing). Returns how many were added — none
+/// the second time. Nothing in `into` is ever removed or rewritten.
+pub fn merge_away(into: &mut AwayDoc, from: &AwayDoc) -> usize {
+    let mut added = 0;
+    for thread in &from.threads {
+        for turn in thread.turns.iter().filter(|t| t.ended()) {
+            if turn.id.is_empty() || into.has_turn(&turn.id) {
+                continue;
+            }
+            let mut turn = turn.clone();
+            if turn.asking.take().is_some() {
+                turn.cancelled = true;
+            }
+            match into.threads.iter_mut().find(|t| t.key == thread.key) {
+                Some(t) => t.turns.push(turn),
+                None => into.threads.push(AwayThread {
+                    turns: vec![turn],
+                    ..thread.clone()
+                }),
+            }
+            added += 1;
+        }
+    }
+    added
+}
+
+/// One open thread as the phone on the away server sees it: the Mac's (as
+/// its mirrored doc tells it) with the server's own exchanges after.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewThread {
+    /// Its place among the open threads, from 1: the Mac's first (a draft
+    /// keeps its number and is not listed), then the server's own.
+    pub number: u64,
+    /// The Mac's name for it (`uid`), and the server's (`key`).
+    pub mac_uid: Option<String>,
+    pub away_key: Option<String>,
+    pub quote: Option<serde_json::Value>,
+    pub name: Option<String>,
+    pub turns: Vec<ViewTurn>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewTurn {
+    pub question: String,
+    pub answer: String,
+    pub error: Option<String>,
+    pub cancelled: bool,
+    pub asking: bool,
+    /// The server's id for it, when it was asked there.
+    pub away_id: Option<String>,
+    /// When it ended, unix ms, when known.
+    pub at_ms: Option<i64>,
+    /// Shown in the list. False for a server exchange the Mac's doc
+    /// already tells elsewhere (a thread he closed) or dropped (one he
+    /// deleted): still part of the thread for a follow-up's wording.
+    pub listed: bool,
+}
+
+impl ViewThread {
+    /// Whether an exchange in it is answering now.
+    pub fn asking(&self) -> bool {
+        self.turns.iter().any(|t| t.asking)
+    }
+
+    /// Whether it has an answer to follow up.
+    pub fn answered(&self) -> bool {
+        self.turns.iter().any(|t| !t.answer.trim().is_empty())
+    }
+
+    /// The earlier exchanges a follow-up carries: each question and the
+    /// answer as he saw it (`followUpAside`'s `prior`).
+    pub fn prior(&self) -> Vec<(String, String)> {
+        self.turns
+            .iter()
+            .filter(|t| !t.answer.trim().is_empty())
+            .map(|t| {
+                let q = if t.question.trim().is_empty() {
+                    ATTACHMENTS_ONLY.to_string()
+                } else {
+                    t.question.clone()
+                };
+                (q, t.answer.clone())
+            })
+            .collect()
+    }
+
+    fn newest_ms(&self) -> i64 {
+        self.turns.iter().filter_map(|t| t.at_ms).max().unwrap_or(0)
+    }
+}
+
+fn iso_ms(v: Option<&str>) -> Option<i64> {
+    v.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|d| d.timestamp_millis())
+}
+
+/// Every server exchange id the Mac's doc already accounts for: the
+/// `awayId` on an exchange of any thread, open or closed, and the ids in
+/// `awaySeen` (taken once, whatever became of the thread since).
+pub fn mac_seen(mac: Option<&serde_json::Value>) -> std::collections::HashSet<String> {
+    use serde_json::Value;
+    let mut seen = std::collections::HashSet::new();
+    let Some(doc) = mac else {
+        return seen;
+    };
+    if let Some(list) = doc.get("awaySeen").and_then(Value::as_array) {
+        seen.extend(list.iter().filter_map(Value::as_str).map(str::to_string));
+    }
+    let open = doc.get("open").and_then(Value::as_array);
+    let past = doc.get("past").and_then(Value::as_array);
+    let threads = open
+        .into_iter()
+        .flatten()
+        .chain(past.into_iter().flatten().filter_map(|p| p.get("thread")));
+    for thread in threads {
+        for t in turns_of(thread) {
+            if let Some(id) = t.get("awayId").and_then(Value::as_str) {
+                seen.insert(id.to_string());
+            }
+        }
+    }
+    seen
+}
+
+/// The chat's open threads on the away server: the Mac's open threads in
+/// their order, each with the server's exchanges that continue it and
+/// that the Mac's doc does not tell yet; then the server's threads that
+/// continue none of them. A server exchange is never listed twice: once
+/// the Mac's doc names its id ([`mac_seen`]) the Mac's telling stands.
+pub fn open_view(mac: Option<&serde_json::Value>, away: &AwayDoc) -> Vec<ViewThread> {
+    use serde_json::Value;
+    let seen = mac_seen(mac);
+    let of_away = |t: &AwayTurn, listed: bool| ViewTurn {
+        question: t.question.clone(),
+        answer: t.answer.clone(),
+        error: t.error.clone(),
+        // One left asking by a process that has since ended is stopped.
+        cancelled: t.cancelled || (t.asking.is_some() && !t.is_asking()),
+        asking: t.is_asking(),
+        away_id: Some(t.id.clone()),
+        at_ms: iso_ms(t.at.as_deref()),
+        listed,
+    };
+    let mut out: Vec<ViewThread> = Vec::new();
+    let mut attached: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let open = mac
+        .and_then(|d| d.get("open"))
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
@@ -224,24 +638,178 @@ pub fn rows(doc: &serde_json::Value) -> Vec<serde_json::Value> {
         if thread.get("draft").and_then(Value::as_bool) == Some(true) {
             continue;
         }
-        for t in turns(thread) {
-            out.push(json!({
-                "thread": i + 1,
-                "key": null,
-                "open": true,
-                "name": s(thread.get("name")),
-                "quote": s(thread.get("quote").and_then(|q| q.get("text"))),
-                "seq": null,
-                "question": s(t.get("question")).unwrap_or_default(),
-                "answer": s(t.get("answer")).unwrap_or_default(),
-                "error": s(t.get("error")),
-                "cancelled": t.get("cancelled").and_then(Value::as_bool).unwrap_or(false),
-                "asking": false,
-                "at": null,
-            }));
+        let uid = str_of(thread.get("uid"));
+        let key = str_of(thread.get("away"));
+        let mut turns: Vec<ViewTurn> = turns_of(thread)
+            .into_iter()
+            .map(|t| ViewTurn {
+                question: str_of(t.get("question")).unwrap_or_default(),
+                answer: str_of(t.get("answer")).unwrap_or_default(),
+                error: str_of(t.get("error")),
+                cancelled: t.get("cancelled").and_then(Value::as_bool).unwrap_or(false),
+                asking: false,
+                away_id: str_of(t.get("awayId")),
+                at_ms: iso_ms(t.get("at").and_then(Value::as_str)),
+                listed: true,
+            })
+            .collect();
+        let mut away_key = key.clone();
+        for t in &away.threads {
+            let continues = t.continues.is_some() && t.continues == uid;
+            if !(continues || key.as_deref() == Some(t.key.as_str())) {
+                continue;
+            }
+            attached.insert(t.key.as_str());
+            away_key.get_or_insert_with(|| t.key.clone());
+            turns.extend(
+                t.turns
+                    .iter()
+                    .filter(|x| !seen.contains(&x.id))
+                    .map(|x| of_away(x, true)),
+            );
         }
+        out.push(ViewThread {
+            number: i as u64 + 1,
+            mac_uid: uid,
+            away_key,
+            quote: thread.get("quote").filter(|q| !q.is_null()).cloned(),
+            name: str_of(thread.get("name")),
+            turns,
+        });
+    }
+    let mut number = open.len() as u64;
+    for t in &away.threads {
+        if attached.contains(t.key.as_str()) {
+            continue;
+        }
+        let turns: Vec<ViewTurn> = t
+            .turns
+            .iter()
+            .map(|x| of_away(x, !seen.contains(&x.id)))
+            .collect();
+        // All of it is the Mac's to tell now (closed there, or deleted).
+        if !turns.iter().any(|x| x.listed) {
+            continue;
+        }
+        number += 1;
+        out.push(ViewThread {
+            number,
+            mac_uid: None,
+            away_key: Some(t.key.clone()),
+            quote: t.quote.clone(),
+            name: t.name.clone(),
+            turns,
+        });
     }
     out
+}
+
+/// The thread a question with no thread named continues — what the Mac's
+/// composer does (`askAside`): the newest answered thread that is about
+/// no passage and is not answering now. Newest by its last answer's time;
+/// a tie (or no times) goes to the later in the list.
+pub fn composer_thread(view: &[ViewThread]) -> Option<&ViewThread> {
+    view.iter()
+        .filter(|t| t.quote.is_none() && t.answered() && !t.asking())
+        .max_by_key(|t| (t.newest_ms(), t.number))
+}
+
+/// Where a passage came from, for the model (`asideQuote.ts`
+/// `quoteLabel`).
+fn quote_label(quote: &serde_json::Value) -> String {
+    let n = quote
+        .get("ordinal")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(1);
+    let suffix = match (n % 100, n % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    if quote.get("role").and_then(serde_json::Value::as_str) == Some("user") {
+        format!("the user's {n}{suffix} message")
+    } else {
+        format!("your {n}{suffix} reply")
+    }
+}
+
+/// The one string an aside's question goes as (`asideQuote.ts`): his
+/// words alone for a first question about no passage; a first question
+/// about a passage framed as `asideQuestion` frames it; a follow-up
+/// carrying the thread so far as `asideFollowUp` does — the CLI's aside
+/// is a fresh fork each time, with no memory of the last one.
+pub fn question_text(
+    quote: Option<&serde_json::Value>,
+    prior: &[(String, String)],
+    typed: &str,
+) -> String {
+    const FENCE: &str = "\"\"\"";
+    let passage = quote
+        .and_then(|q| q.get("text"))
+        .and_then(serde_json::Value::as_str)
+        .map(|t| t.trim_end().trim_start_matches('\n').to_string());
+    let typed = typed.trim();
+    if prior.is_empty() {
+        return match (quote, passage) {
+            (Some(q), Some(p)) => [
+                format!(
+                    "The user selected this passage in the transcript, from {}, quoted exactly:",
+                    quote_label(q)
+                ),
+                String::new(),
+                FENCE.into(),
+                p,
+                FENCE.into(),
+                String::new(),
+                if typed.is_empty() {
+                    "Explain this.".into()
+                } else {
+                    typed.to_string()
+                },
+            ]
+            .join("\n"),
+            _ => typed.to_string(),
+        };
+    }
+    let fenced = |text: &str| [FENCE, text.trim_end().trim_start_matches('\n'), FENCE].join("\n");
+    let mut out: Vec<String> =
+        vec!["This is a side conversation beside the chat, not part of it.".into()];
+    if let (Some(q), Some(p)) = (quote, &passage) {
+        out.push(format!(
+            "It is about this passage the user selected in the transcript, from {}, quoted exactly:",
+            quote_label(q)
+        ));
+        out.push(String::new());
+        out.push(fenced(p));
+        out.push(String::new());
+    }
+    for (i, (question, answer)) in prior.iter().enumerate() {
+        out.push(
+            if i == 0 {
+                "Earlier in the side conversation, the user asked:"
+            } else {
+                "Then the user asked:"
+            }
+            .into(),
+        );
+        out.push(String::new());
+        out.push(fenced(question));
+        out.push(String::new());
+        out.push("and you answered:".into());
+        out.push(String::new());
+        out.push(fenced(answer));
+        out.push(String::new());
+    }
+    out.push("Now the user asks:".into());
+    out.push(String::new());
+    out.push(if typed.is_empty() {
+        "Go on.".into()
+    } else {
+        typed.to_string()
+    });
+    out.join("\n")
 }
 
 /// Item 1057 (1052's fix 2): the prefix parts that changed since the chat's
@@ -365,6 +933,181 @@ mod tests {
         assert_eq!(read_asides(&dir), Some(doc));
         assert!(write_asides(&dir, &json!({"open": []})).is_err());
         assert!(!dir.join(format!(".{ASIDES_FILE}.tmp")).exists());
+    }
+
+    fn away_turn(id: &str, q: &str, a: &str) -> AwayTurn {
+        AwayTurn {
+            id: id.into(),
+            question: q.into(),
+            answer: a.into(),
+            at: Some("2026-12-01T12:00:00.000Z".into()),
+            ..AwayTurn::default()
+        }
+    }
+
+    /// Item 1044, phase 2: the pull's merge is by exchange id — nothing
+    /// twice, nothing lost, nothing of the Mac's copy rewritten.
+    #[test]
+    fn a_server_doc_merges_once_and_never_rewrites() {
+        let mut server = AwayDoc::new("chat");
+        server.threads.push(AwayThread {
+            key: "k1".into(),
+            turns: vec![away_turn("t1", "q1", "a1")],
+            ..AwayThread::default()
+        });
+        let mut mac = AwayDoc::new("chat");
+        assert_eq!(merge_away(&mut mac, &server), 1);
+        assert_eq!(
+            merge_away(&mut mac, &server),
+            0,
+            "a second pull adds nothing"
+        );
+        // The server's thread grows, a second thread appears, and one
+        // exchange is still answering (it waits for the next pass).
+        server.threads[0].turns.push(away_turn("t2", "q2", "a2"));
+        server.threads.push(AwayThread {
+            key: "k2".into(),
+            turns: vec![
+                away_turn("t3", "q3", "a3"),
+                AwayTurn {
+                    asking: Some(boot_id().to_string()),
+                    ..away_turn("t4", "q4", "")
+                },
+            ],
+            ..AwayThread::default()
+        });
+        // The Mac's copy of t1 is never rewritten, whatever the server says.
+        server.threads[0].turns[0].answer = "changed on the server".into();
+        assert_eq!(merge_away(&mut mac, &server), 2);
+        assert_eq!(merge_away(&mut mac, &server), 0);
+        let ids: Vec<&str> = mac
+            .threads
+            .iter()
+            .flat_map(|t| t.turns.iter().map(|x| x.id.as_str()))
+            .collect();
+        assert_eq!(ids, ["t1", "t2", "t3"]);
+        assert_eq!(mac.threads[0].turns[0].answer, "a1");
+        // What the server hands the Mac leaves the answering one out; one
+        // left asking by a dead process goes as stopped.
+        assert_eq!(server.ended().turn_count(), 3);
+        server.threads[1].turns[1].asking = Some("a-process-that-ended".into());
+        let ended = server.ended();
+        assert_eq!(ended.turn_count(), 4);
+        assert!(ended.threads[1].turns[1].cancelled && ended.threads[1].turns[1].asking.is_none());
+        assert_eq!(merge_away(&mut mac, &server), 1);
+        // Written whole and read back equal.
+        let path = scratch().join("ask").join("chat").join(AWAY_FILE);
+        write_away(&path, &mac).unwrap();
+        assert_eq!(read_away(&path, "chat"), mac);
+        assert_eq!(
+            read_away(&path.with_file_name("none.json"), "chat"),
+            AwayDoc::new("chat")
+        );
+    }
+
+    /// The phone's view on the away server: the Mac's threads with the
+    /// server's exchanges after, each told once.
+    #[test]
+    fn the_view_tells_each_exchange_once() {
+        let mac = json!({"v": 1, "past": [
+            {"key": "p1", "closedAt": 5, "thread": {"quote": null, "turns": [
+                {"question": "closed", "answer": "x", "error": null, "cancelled": false, "awayId": "t9"}]}}
+        ], "open": [
+            {"quote": {"text": "a passage", "role": "assistant", "ordinal": 2}, "uid": "u-passage",
+             "turns": [{"question": "about it", "answer": "yes", "error": null, "cancelled": false}]},
+            {"quote": null, "uid": "u-composer", "turns": [
+                {"question": "m1", "answer": "ma1", "error": null, "cancelled": false, "at": "2026-12-01T10:00:00.000Z"},
+                {"question": "s1", "answer": "sa1", "error": null, "cancelled": false, "awayId": "t1"}]},
+            {"quote": null, "turns": [], "draft": true, "unsent": "half"}
+        ]});
+        let mut away = AwayDoc::new("chat");
+        away.threads.push(AwayThread {
+            key: "k1".into(),
+            continues: Some("u-composer".into()),
+            turns: vec![away_turn("t1", "s1", "sa1"), away_turn("t2", "s2", "sa2")],
+            ..AwayThread::default()
+        });
+        // Its Mac thread was closed there: the Mac's doc tells it (t9).
+        away.threads.push(AwayThread {
+            key: "k9".into(),
+            turns: vec![away_turn("t9", "closed", "x")],
+            ..AwayThread::default()
+        });
+        away.threads.push(AwayThread {
+            key: "k3".into(),
+            turns: vec![away_turn("t3", "own", "oa")],
+            ..AwayThread::default()
+        });
+        let view = open_view(Some(&mac), &away);
+        let shape: Vec<(u64, Vec<&str>)> = view
+            .iter()
+            .map(|t| {
+                (
+                    t.number,
+                    t.turns.iter().map(|x| x.question.as_str()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                (1, vec!["about it"]),
+                (2, vec!["m1", "s1", "s2"]),
+                (4, vec!["own"]),
+            ]
+        );
+        assert_eq!(view[1].away_key.as_deref(), Some("k1"));
+        assert_eq!(view[1].prior().len(), 3);
+        // No thread named: the newest answered composer thread — the
+        // server's own (its answers are the latest), never the passage's.
+        assert_eq!(composer_thread(&view).map(|t| t.number), Some(4));
+        assert_eq!(composer_thread(&view[..2]).map(|t| t.number), Some(2));
+        let rows = rows_with_away(Some(&mac), &away, &Default::default());
+        let qs: Vec<&str> = rows
+            .iter()
+            .map(|r| r["question"].as_str().unwrap())
+            .collect();
+        assert_eq!(qs, ["closed", "about it", "m1", "s1", "s2", "own"]);
+        // With no doc from the Mac the server's threads stand alone.
+        let alone = open_view(None, &away);
+        assert_eq!(alone.len(), 3);
+        assert_eq!(alone[0].number, 1);
+        // An exchange answering now is asking in the rows, under its number.
+        away.threads[2].turns.push(AwayTurn {
+            asking: Some(boot_id().to_string()),
+            ..away_turn("t5", "live", "so far")
+        });
+        let live = [("t5".to_string(), 7u64)].into_iter().collect();
+        let rows = rows_with_away(Some(&mac), &away, &live);
+        let last = rows.last().unwrap();
+        assert_eq!(
+            (last["asking"].clone(), last["seq"].clone()),
+            (json!(true), json!(7))
+        );
+        assert!(composer_thread(&open_view(Some(&mac), &away)).is_some_and(|t| t.number == 2));
+    }
+
+    /// The words sent are the window's (`asideQuote.ts`), line for line.
+    #[test]
+    fn a_follow_up_carries_the_thread_as_the_window_words_it() {
+        assert_eq!(question_text(None, &[], "  why?  "), "why?");
+        let quote = json!({"text": "\nthe passage  \n", "role": "assistant", "ordinal": 3});
+        assert_eq!(
+            question_text(Some(&quote), &[], ""),
+            "The user selected this passage in the transcript, from your 3rd reply, quoted exactly:\n\n\"\"\"\nthe passage\n\"\"\"\n\nExplain this."
+        );
+        let prior = vec![
+            ("q1".to_string(), "a1\n".to_string()),
+            ("q2".to_string(), "a2".to_string()),
+        ];
+        assert_eq!(
+            question_text(None, &prior, "q3"),
+            "This is a side conversation beside the chat, not part of it.\nEarlier in the side conversation, the user asked:\n\n\"\"\"\nq1\n\"\"\"\n\nand you answered:\n\n\"\"\"\na1\n\"\"\"\n\nThen the user asked:\n\n\"\"\"\nq2\n\"\"\"\n\nand you answered:\n\n\"\"\"\na2\n\"\"\"\n\nNow the user asks:\n\nq3"
+        );
+        let user = json!({"text": "his words", "role": "user", "ordinal": 12});
+        let with = question_text(Some(&user), &prior[..1], "");
+        assert!(with.starts_with("This is a side conversation beside the chat, not part of it.\nIt is about this passage the user selected in the transcript, from the user's 12th message, quoted exactly:\n\n\"\"\"\nhis words\n\"\"\"\n\nEarlier"), "{with}");
+        assert!(with.ends_with("Now the user asks:\n\nGo on."));
     }
 
     #[test]

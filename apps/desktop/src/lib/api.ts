@@ -464,6 +464,12 @@ export function loadChatAsides(chat: string): Promise<unknown> {
   return invoke("load_chat_asides", { chat });
 }
 
+/** Item 1044, phase 2: the away server's aside exchanges for `chat`, as the sync's pull brought them down
+ *  (`aside_store::AWAY_FILE`); null when none came. */
+export function loadAwayAsides(chat: string): Promise<unknown> {
+  return invoke("load_away_asides", { chat });
+}
+
 /** Item 1057: the open chat's prefix parts changed since its newest turn
  *  (non-empty: its context figure is from before a prompt change). */
 export function promptChangedSinceReply(chat: string): Promise<string[]> {

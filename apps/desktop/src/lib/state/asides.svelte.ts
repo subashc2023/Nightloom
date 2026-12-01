@@ -125,6 +125,9 @@ export interface AsideTurn {
    *  `<council>`), drawn after the chair's answer as a chat's council turn draws them; written with the thread. The
    *  chair's answer alone stays `answer`, which is what a follow-up carries. */
   council?: string[];
+  /** Item 1044, phase 2: asked on the away server — that exchange's id there, so the pull's fold
+   *  (`asideAway.ts`) takes it once. */
+  awayId?: string;
 }
 
 /** A moved card's place (item 734), in the chat column's px — `asideMove.ts`. */
@@ -210,6 +213,8 @@ export interface Aside {
    *  checkpoint helper it starts forks from: the chat, then this thread up to the end of that exchange. Absent or
    *  null: from its newest exchange (the whole thread, as the question carries it). Written with the thread. */
   forkAt?: number | null;
+  /** Item 1044, phase 2: the away server's key for this thread, when the phone asked in it there. */
+  away?: string;
   /** Item 1056 (blocker 2392): the aside's own predicted next prompt — its box's ghost line, from its newest
    *  answer (`ask_aside`'s `suggestion`), as the chat's box shows the chat's. In memory only, as the chat's is;
    *  cleared by a send in the aside, Tab (taken) or Esc. */

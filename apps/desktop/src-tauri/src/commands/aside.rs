@@ -971,6 +971,29 @@ pub(crate) async fn load_chat_asides(
         .await
 }
 
+/// Item 1044, phase 2: the away server's aside exchanges for a chat, as the
+/// sync's pull brought them down beside it (`aside_store::AWAY_FILE`, which
+/// only the pull writes); `None` when none came. The window folds them
+/// into its own threads (`asideAway.ts`).
+#[tauri::command]
+pub(crate) async fn load_away_asides(
+    state: State<'_, AppState>,
+    chat: String,
+) -> Result<Option<serde_json::Value>, String> {
+    let dir = chat_ask_dir(&state, &chat).await?;
+    blocking(move || -> Result<_, String> {
+        let path = dir.join(nightloom_service::aside_store::AWAY_FILE);
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let doc = nightloom_service::aside_store::read_away(&path, &chat);
+        serde_json::to_value(doc)
+            .map(Some)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
 /// Item 1057 (1052's fix 2): the open chat's prefix parts that changed
 /// since its newest turn — non-empty when the context figure is a reading
 /// from before a prompt change (a Nightloom update drops earlier thinking,

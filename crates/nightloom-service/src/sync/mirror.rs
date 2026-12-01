@@ -71,6 +71,17 @@ pub struct AckRequest {
     pub chats: Vec<String>,
 }
 
+/// One chat with aside exchanges asked on the server (item 1044, phase
+/// 2): the hash of its doc as the Mac would take it, so an unchanged one
+/// is not fetched again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsideOutboxEntry {
+    pub chat: String,
+    pub sha256: String,
+    /// How many ended exchanges it holds.
+    pub turns: usize,
+}
+
 /// Why a file was refused.
 #[derive(Debug, thiserror::Error)]
 pub enum PutError {
@@ -353,6 +364,80 @@ impl SyncServer {
         let body = serde_json::to_vec_pretty(&acked).map_err(io::Error::other)?;
         write_whole(&state.join(ACKED_FILE), &body, false)?;
         Ok(n)
+    }
+
+    /// The chats with aside exchanges asked on this server, each ended
+    /// exchange counted (item 1044, phase 2). Read from the server's own
+    /// thread files ([`crate::aside_store::away_dir`]); nothing is ever
+    /// acknowledged or removed — the Mac merges by exchange id.
+    pub fn aside_outbox(&self) -> io::Result<Vec<AsideOutboxEntry>> {
+        let dir = crate::aside_store::away_dir(&self.layout.state());
+        let Ok(entries) = fs::read_dir(&dir) else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        for e in entries.flatten() {
+            let path = e.path();
+            let Some(chat) = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix(".json"))
+                .filter(|c| crate::store::is_log_id(c))
+            else {
+                continue;
+            };
+            let doc = crate::aside_store::read_away(&path, chat).ended();
+            let turns = doc.turn_count();
+            if turns == 0 {
+                continue;
+            }
+            let body = serde_json::to_vec(&doc).map_err(io::Error::other)?;
+            out.push(AsideOutboxEntry {
+                chat: chat.to_string(),
+                sha256: manifest::sha256_hex(&body),
+                turns,
+            });
+        }
+        out.sort_by(|a, b| a.chat.cmp(&b.chat));
+        Ok(out)
+    }
+
+    /// One chat's ended aside exchanges, as the Mac takes them.
+    pub fn aside_doc(&self, chat: &str) -> io::Result<crate::aside_store::AwayDoc> {
+        if !crate::store::is_log_id(chat) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{chat:?} is not a chat id"),
+            ));
+        }
+        let path = crate::aside_store::away_path(&self.layout.state(), chat);
+        if !path.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no asides were asked of chat {chat} here"),
+            ));
+        }
+        Ok(crate::aside_store::read_away(&path, chat).ended())
+    }
+
+    /// The session an aside on the mirrored chat `chat` forks: a copy of
+    /// the Mac's CLI session file `sid`, rewritten for `cwd`
+    /// ([`fork::aside_copy`]).
+    pub fn aside_session(
+        &self,
+        chat: &str,
+        sid: &str,
+        cwd: &Path,
+    ) -> Result<fork::AsideCopy, String> {
+        let source =
+            cli_session::find(&self.layout.claude(), cwd, sid).map_err(|e| e.to_string())?;
+        fork::aside_copy(
+            &self.layout.state(),
+            chat,
+            &source,
+            &self.claude_projects,
+            cwd,
+        )
     }
 
     /// Fork a mirrored chat (or a server chat the Mac already took down)

@@ -7,11 +7,12 @@
  * private chat's are never sent, and the service refuses them too.
  */
 import * as api from "./api";
-import { app, asideStash } from "./state.svelte";
+import { addToast, app, asideStash } from "./state.svelte";
 import type { Aside } from "./state.svelte";
 import { isPrivateChat } from "./asides";
 import type { PastAside, PastMap } from "./asideHistory";
 import { canonical, chatAsidesDoc, docHolds, loadMigrated, migrateAsides, parseDoc, saveMigrated, threadsOf } from "./asideServer";
+import { foldAway, loadAwaySeen, parseAwayDoc, saveAwaySeen } from "./asideAway";
 
 /** The closed threads' store (`asideHistory.svelte.ts` registers it, so
  *  this file does not import that one, which imports the state). */
@@ -30,6 +31,12 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let writing: Promise<void> = Promise.resolve();
 
 const skip = (chat: string): boolean => isPrivateChat(chat, app.sessions);
+
+/** Item 1044, phase 2: the away server's exchange ids taken into each chat's threads (`asideAway.ts`). */
+const awaySeen = typeof localStorage === "undefined" ? new Map<string, Set<string>>() : loadAwaySeen(localStorage);
+const seenOf = (chat: string): string[] => [...(awaySeen.get(chat) ?? [])];
+/** A chat's doc as it stands, the ids taken with it. */
+const docOf = (chat: string, open: readonly Aside[], past: readonly PastAside[]) => chatAsidesDoc(open, past, seenOf(chat));
 
 /** Every chat's open threads as they stand: the stash, with the open
  *  chat's cards over its entry (as `flushAsides` builds it). */
@@ -50,7 +57,7 @@ async function writeChanged(): Promise<void> {
   const chats = new Set<string>([...open.keys(), ...Object.keys(past), ...written.keys()]);
   for (const chat of chats) {
     if (skip(chat)) continue;
-    const doc = chatAsidesDoc(open.get(chat) ?? [], past[chat] ?? []);
+    const doc = docOf(chat, open.get(chat) ?? [], past[chat] ?? []);
     const c = canonical(doc);
     if (written.get(chat) === c) continue;
     // A chat never written with nothing in it has nothing to say on disk.
@@ -93,7 +100,7 @@ export function migrateAsidesToDisk(): Promise<void> {
     );
     for (const chat of report.migrated) {
       done.add(chat);
-      written.set(chat, canonical(chatAsidesDoc(openMap().get(chat) ?? [], pastSource()[chat] ?? [])));
+      written.set(chat, canonical(docOf(chat, openMap().get(chat) ?? [], pastSource()[chat] ?? [])));
     }
     if (report.migrated.length > 0) saveMigrated(done, localStorage);
   })().catch(() => {});
@@ -119,6 +126,13 @@ export async function loadAsidesFromDisk(chat: string): Promise<void> {
   if (!doc || !docHolds(doc)) return;
   if (hasOpen() || (pastSource()[chat]?.length ?? 0) > 0) return;
   const { open, past } = threadsOf(doc);
+  // Item 1044, phase 2: a fresh window learns which away exchanges were taken before it.
+  if (doc.awaySeen && doc.awaySeen.length > 0) {
+    const seen = awaySeen.get(chat) ?? new Set<string>();
+    for (const id of doc.awaySeen) seen.add(id);
+    awaySeen.set(chat, seen);
+    saveAwaySeen(awaySeen, localStorage);
+  }
   written.set(chat, canonical(raw));
   if (open.length > 0) {
     if (app.activeSessionId === chat) {
@@ -127,4 +141,60 @@ export async function loadAsidesFromDisk(chat: string): Promise<void> {
     } else asideStash.set(chat, open);
   }
   if (past.length > 0) pastSink(chat, past);
+}
+
+// ---- Item 1044, phase 2: asides asked on the away server, folded in ----
+
+let onFolded: () => void = () => {};
+/** The window store's save, registered by `asides.svelte.ts` (which imports this file). */
+export function setAwayFoldedHook(fn: () => void): void {
+  onFolded = fn;
+}
+
+let folding: Promise<unknown> = Promise.resolve();
+
+async function foldOne(chat: string): Promise<number> {
+  if (skip(chat)) return 0;
+  let raw: unknown;
+  try {
+    raw = await api.loadAwayAsides(chat);
+  } catch {
+    return 0;
+  }
+  const doc = parseAwayDoc(raw);
+  if (!doc || doc.threads.length === 0) return 0;
+  const active = app.activeSessionId === chat;
+  // The live list: the open chat's cards, else the chat's stashed threads.
+  const list = active ? app.asides : (asideStash.get(chat) ?? []);
+  const seen = awaySeen.get(chat) ?? new Set<string>();
+  const before = seen.size;
+  const got = foldAway(list, pastSource()[chat] ?? [], seen, doc);
+  if (seen.size !== before) {
+    awaySeen.set(chat, seen);
+    saveAwaySeen(awaySeen, localStorage);
+  }
+  if (got.added === 0) return 0;
+  if (active) app.aside = app.asides[app.asides.length - 1] ?? null;
+  else asideStash.set(chat, list);
+  onFolded();
+  return got.added;
+}
+
+/**
+ * Fold the away server's aside exchanges for `chats` into this window's
+ * threads (`asideAway.ts`), one chat at a time; the window's own save and
+ * the disk copy follow. Says so once when any came. Returns how many
+ * exchanges were added.
+ */
+export function foldAwayAsides(chats: readonly string[], say = true): Promise<number> {
+  const run = async (): Promise<number> => {
+    if (migration) await migration;
+    let n = 0;
+    for (const chat of new Set(chats)) n += await foldOne(chat);
+    if (n > 0 && say) addToast(n === 1 ? "An aside asked on the away server came down — it is with this Mac's asides now." : `${n} aside answers asked on the away server came down — they are with this Mac's asides now.`);
+    return n;
+  };
+  const next = folding.then(run, run);
+  folding = next.catch(() => 0);
+  return next;
 }

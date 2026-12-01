@@ -212,6 +212,125 @@ pub async fn run(client: &Client, mac: &MacSide) -> Result<PullReport, String> {
     Ok(report)
 }
 
+/// What a pull of the server's asides did (item 1044, phase 2).
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct AsidesPulled {
+    /// The chats that gained exchanges, and how many came in all.
+    pub chats: Vec<String>,
+    pub added: usize,
+    /// Chats left for a later pass, in words.
+    pub skipped: Vec<String>,
+}
+
+/// The log of `chat` on the Mac: in a project's sessions, else unfiled.
+fn mac_log(mac: &MacSide, chat: &str) -> Option<PathBuf> {
+    if !crate::store::is_log_id(chat) {
+        return None;
+    }
+    let name = format!("{chat}.jsonl");
+    mac.projects
+        .iter()
+        .map(Project::session_dir)
+        .chain(std::iter::once(mac.unfiled_sessions.clone()))
+        .map(|dir| dir.join(&name))
+        .find(|p| p.is_file())
+}
+
+/// Whether the Mac's copy of `chat`'s asides already took in the server
+/// doc with this hash (so it need not be fetched).
+fn asides_current(mac: &MacSide, chat: &str, sha256: &str) -> bool {
+    mac_log(mac, chat)
+        .and_then(|log| crate::approval_rules::ask_dir_of_log(&log).ok())
+        .map(|dir| crate::aside_store::read_away(&dir.join(crate::aside_store::AWAY_FILE), chat))
+        .is_some_and(|d| d.pulled_sha256.as_deref() == Some(sha256))
+}
+
+/// Merge one chat's server asides into the Mac's copy beside the chat
+/// ([`crate::aside_store::AWAY_FILE`], written only here), by exchange id:
+/// what the copy holds is left as it is and a new exchange is appended, so
+/// taking the same doc twice adds nothing. `Ok(None)` when the chat is not
+/// on this Mac (it has not come down yet, or was deleted here); a private
+/// chat's asides are written nowhere (blocker 217). Returns how many
+/// exchanges were added.
+pub fn place_asides(
+    mac: &MacSide,
+    doc: &crate::aside_store::AwayDoc,
+    sha256: &str,
+) -> Result<Option<usize>, String> {
+    use crate::aside_store;
+    let Some(log) = mac_log(mac, &doc.chat) else {
+        return Ok(None);
+    };
+    if crate::store::mode_of_log(&log) != Some(nightloom_core::ChatMode::Normal) {
+        return Ok(None);
+    }
+    let path = crate::approval_rules::ask_dir_of_log(&log)?.join(aside_store::AWAY_FILE);
+    let mut mine = aside_store::read_away(&path, &doc.chat);
+    let added = aside_store::merge_away(&mut mine, doc);
+    if added == 0 && mine.pulled_sha256.as_deref() == Some(sha256) {
+        return Ok(Some(0));
+    }
+    mine.v = aside_store::AWAY_VERSION;
+    mine.pulled_sha256 = Some(sha256.to_string());
+    aside_store::write_away(&path, &mine)?;
+    Ok(Some(added))
+}
+
+/// Bring down the asides asked on the server (item 1044, phase 2): for
+/// each chat whose doc changed since the last pass, fetch it and merge it
+/// in ([`place_asides`]). Nothing is acknowledged — the server keeps its
+/// threads, and the merge is by exchange id.
+pub async fn asides(client: &Client, mac: &MacSide) -> Result<AsidesPulled, String> {
+    use super::mirror::AsideOutboxEntry;
+    let outbox: Vec<AsideOutboxEntry> = client.get_json("asides").await?;
+    let mut report = AsidesPulled::default();
+    for entry in outbox {
+        if !crate::store::is_log_id(&entry.chat) {
+            continue;
+        }
+        let (m, chat, sha) = (mac.clone(), entry.chat.clone(), entry.sha256.clone());
+        let current = tokio::task::spawn_blocking(move || asides_current(&m, &chat, &sha))
+            .await
+            .map_err(|e| e.to_string())?;
+        if current {
+            continue;
+        }
+        let doc: crate::aside_store::AwayDoc =
+            match client.get_json(&format!("asides/{}", entry.chat)).await {
+                Ok(d) => d,
+                Err(e) => {
+                    report.skipped.push(format!("chat {}: {e}", entry.chat));
+                    continue;
+                }
+            };
+        if doc.chat != entry.chat {
+            report.skipped.push(format!(
+                "chat {}: the server sent another chat's asides",
+                entry.chat
+            ));
+            continue;
+        }
+        // The hash of what was fetched, not of what the list promised: an
+        // exchange that ended in between is then fetched once, not twice.
+        let sha = serde_json::to_vec(&doc)
+            .map(|b| manifest::sha256_hex(&b))
+            .unwrap_or_default();
+        let m = mac.clone();
+        let placed = tokio::task::spawn_blocking(move || place_asides(&m, &doc, &sha))
+            .await
+            .map_err(|e| e.to_string())?;
+        match placed {
+            Ok(Some(n)) if n > 0 => {
+                report.added += n;
+                report.chats.push(entry.chat);
+            }
+            Ok(_) => {}
+            Err(e) => report.skipped.push(format!("chat {}: {e}", entry.chat)),
+        }
+    }
+    Ok(report)
+}
+
 /// The Mac's [`MacSide`] for a config dir and its projects.
 pub fn mac_side(config: &Path, projects: Vec<Project>) -> MacSide {
     MacSide {
