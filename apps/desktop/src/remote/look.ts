@@ -55,6 +55,24 @@ export function applyLook(l: Look): void {
   if (bar) bar.content = l === "classic" ? "#1b1916" : "#0b0d10";
 }
 
+/** Item 1065: how the dock leaves as the drawer opens — a dev-only switch (no control on the page), read from the
+ *  phone's storage and stamped on <html> for phoneR2.css. "ride" is the default and stamps nothing. */
+export type DrawerMotion = "ride" | "sink" | "morph";
+export const DRAWER_MOTION_KEY = "nightloom.remote.drawerMotion";
+export function loadDrawerMotion(store: Pick<Storage, "getItem"> | null = safeStore()): DrawerMotion {
+  try {
+    const v = store?.getItem(DRAWER_MOTION_KEY);
+    return v === "sink" || v === "morph" ? v : "ride";
+  } catch {
+    return "ride";
+  }
+}
+export function applyDrawerMotion(m: DrawerMotion = loadDrawerMotion()): void {
+  if (typeof document === "undefined") return;
+  if (m === "ride") delete document.documentElement.dataset.drawerMotion;
+  else document.documentElement.dataset.drawerMotion = m;
+}
+
 function safeStore(): Storage | null {
   try {
     return globalThis.localStorage ?? null;

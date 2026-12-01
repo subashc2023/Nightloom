@@ -9,13 +9,15 @@
     tab: PhoneTab;
     /** Badges: needs-you on Home, failed or waiting jobs on Jobs. */
     badges?: Partial<Record<PhoneTab, number>>;
+    /** Item 1065: the drawer is open — the dock leaves with the page (the drawer motion: ride, sink or morph). */
+    away?: boolean;
     onpick: (t: PhoneTab) => void;
     onnew: () => void;
   }
-  let { tab, badges = {}, onpick, onnew }: Props = $props();
+  let { tab, badges = {}, away = false, onpick, onnew }: Props = $props();
 </script>
 
-<div class="p2-dockw" data-dock>
+<div class="p2-dockw" class:away data-dock inert={away} aria-hidden={away ? "true" : undefined}>
   <nav class="p2-dock p2-g" aria-label="Places">
     {#each PHONE_TABS as t (t.id)}
       <HapticTap class="p2-dk {tab === t.id ? 'on' : ''}" on={tab === t.id} label={(badges[t.id] ?? 0) > 0 ? `${t.label}, ${badges[t.id]} ${t.id === "home" ? "need you" : "running"}` : t.label} act={`tab-${t.id}`} onpress={() => onpick(t.id)}>

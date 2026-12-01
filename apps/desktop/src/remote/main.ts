@@ -5,7 +5,7 @@ import { mount } from "svelte";
 import Remote from "./Remote.svelte";
 import { installMathCopy } from "../lib/mathCopy";
 import { installDiagrams } from "../lib/diagrams";
-import { applyLook, loadLook } from "./look";
+import { applyDrawerMotion, applyLook, loadLook } from "./look";
 import { hostsAtLoad, manifestHref, setManifest } from "./homeScreen";
 import { loadHosts, pair } from "./hosts";
 // The desktop's type (item 246): IBM Plex Sans and Mono, bundled so the
@@ -25,6 +25,7 @@ installDiagrams();
 
 // Item 572: the phone's own look on <html> before the first paint.
 applyLook(loadLook());
+applyDrawerMotion();
 
 // Item 604: the manifest link before anything else can ask for it — the
 // Home Screen icon's own manifest once paired (`homeScreen.ts`); WebKit

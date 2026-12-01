@@ -144,7 +144,7 @@
   import HapticOver from "./HapticOver.svelte";
   import P2Icon from "./P2Icon.svelte";
   import HomeSources from "./HomeSources.svelte";
-  import { dockBadges, flyPlan, groupChats, loadShell, projectHue, relWhen, saveShell, treeGroups, type PhoneTab } from "./phoneShell";
+  import { dockBadges, groupChats, loadShell, projectHue, relWhen, saveShell, treeGroups, type PhoneTab } from "./phoneShell";
   import { hapticsOn, setHaptics } from "./haptics";
   // Item 800: saved prompts after a `/` in the chat's, an aside's and a job's box.
   import { promptBox, setPhonePrompts } from "./promptBox";
@@ -1761,6 +1761,8 @@
    *  picks which of its four places shows (none: the one he left it on). */
   function openHome(tab?: PhoneTab) {
     if (tab) shell = { ...shell, tab };
+    // Item 1065: Home stays mounted while away (no rebuild on the way back); it re-reads its rows as it shows.
+    if (!home) homeTick++;
     const was = placeFromHash(location.hash);
     if (was?.chat && !was.home) homeResume = { chat: was.chat, project: was.project, label: chatLabel };
     chose = true;
@@ -1777,64 +1779,30 @@
   }
 
   function openDrawer() {
-    const from = foldFrom();
     drawer = true;
     void loadDrawer();
-    if (from.length > 0) requestAnimationFrame(() => requestAnimationFrame(() => foldFly(from)));
   }
-
-  /** Item 1048 (finish), mock phone 5 "fold into the tree": as the drawer opens over Home, Home's running and recent
-   *  rows fly to their places in the project tree (at most three, both ends on screen). Measured before the page
-   *  moves; none under reduced motion. */
-  let drawerNav = $state<HTMLElement | null>(null);
-  function foldFrom(): { id: string; text: string; tone: "live" | "rec"; at: { left: number; top: number } }[] {
-    if (still || reducedMotion() || !home || shell.tab !== "home" || drawer) return [];
-    return [...document.querySelectorAll<HTMLElement>("[data-home-first] [data-fly]")].map((el) => {
-      const b = el.querySelector("b") ?? el;
-      const r = b.getBoundingClientRect();
-      return { id: el.dataset.fly ?? "", text: (b.textContent ?? "").trim(), tone: el.dataset.flyTone === "live" ? ("live" as const) : ("rec" as const), at: { left: r.left, top: r.top } };
-    });
-  }
-  function foldFly(from: ReturnType<typeof foldFrom>) {
-    const nav = drawerNav;
-    if (!nav || !drawer) return;
-    // The drawer is sliding in: a row's resting place is its place now less the drawer's offset (it rests at 0).
-    const off = nav.getBoundingClientRect().left;
-    const rows = [...nav.querySelectorAll<HTMLElement>("[data-fly]")];
-    const tree = rows.map((el) => {
-      const r = (el.firstElementChild ?? el).getBoundingClientRect();
-      return { id: el.dataset.fly ?? "", at: { left: r.left - off, top: r.top } };
-    });
-    const plan = flyPlan(from, tree, window.innerHeight);
-    plan.forEach((f, i) => {
-      const g = document.createElement("span");
-      g.className = `p2-ghost ${f.tone}`;
-      g.textContent = f.text;
-      g.setAttribute("aria-hidden", "true");
-      g.style.left = `${f.from.left}px`;
-      g.style.top = `${f.from.top}px`;
-      document.body.appendChild(g);
-      const to = `translate3d(${f.to.left - f.from.left}px, ${f.to.top - f.from.top}px, 0)`;
-      const a = g.animate(
-        [
-          { transform: "none", opacity: 0 },
-          { transform: "none", opacity: 1, offset: 0.12 },
-          { transform: to, opacity: 1, offset: 0.78 },
-          { transform: to, opacity: 0 },
-        ],
-        { duration: 560, delay: i * 50, easing: "cubic-bezier(0.2, 0.9, 0.25, 1.08)", fill: "both" },
-      );
-      const done = () => g.remove();
-      a.onfinish = done;
-      a.oncancel = done;
-      // The tree's own row shows as the ghost lands on it.
-      const target = rows.find((el) => el.dataset.fly === f.id)?.firstElementChild as HTMLElement | null;
-      target?.animate([{ opacity: 0 }, { opacity: 0, offset: 0.7 }, { opacity: 1 }], { duration: 560, delay: i * 50, fill: "backwards" });
-    });
-  }
+  /** ~~Item 1048 (finish), mock phone 5 "fold into the tree": Home's
+   *  rows flew into the tree as copies~~ (struck 2026-12-01): the copies were drawn at 15 px / 500 over tree rows of
+   *  15.5 px / 400 that were hidden and then faded in, so the letters doubled and jumped as the drawer opened — the
+   *  "letters glitch" of his demo review. The tree's groups rise in a stagger instead (CSS, `.drawer:not(.closed) .p2-tg`). */
 
   // ---- Item 1048: the round-2 shell — the dock's tabs, kept across switches and reloads ----
   let shell = $state(loadShell());
+  /** Item 1065 (the X jump): Home and the tabs, once shown, stay mounted and are hidden while a chat or New chat is
+   *  up — rebuilding them on the way back drew a half-built Home over the page for a few frames. */
+  let homeKept = $state(false);
+  let homeTick = $state(0);
+  $effect(() => {
+    if (home && !homeKept) homeKept = true;
+  });
+  // Item 1065: the drawer's tree read once at the start, so it is whole before the first ☰ (it grew mid-slide).
+  let drawerPrimed = false;
+  $effect(() => {
+    if (drawerPrimed || !client || !active) return;
+    drawerPrimed = true;
+    void loadDrawer();
+  });
   /** Home's Needs-you and running counts, for the dock's badges (item 1048 finish). */
   let homeCounts = $state({ needs: 0, running: 0 });
   /** Tabs he has opened this page load stay mounted (hidden) so each keeps its scroll, form and words. */
@@ -1908,7 +1876,8 @@
   // Item 1048: the drawer's tree, the Chats tab's groups, and when the dock shows.
   const tree = $derived(treeGroups(projects, recents));
   const chatGroups = $derived(groupChats(recents, shell.chatsFilter, Date.now()));
-  const showDock = $derived(home && !!client && !drawer && sheet === null && !projectsView);
+  // Item 1065: the dock stays while the drawer opens and leaves with it (`away`, the drawer motion); his 1048 mock.
+  const showDock = $derived(home && !!client && sheet === null && !projectsView);
 
   /** Everything the drawer lists, read fresh: every project's chats by its
    *  id (A28: no group waits on a read nobody started). */
@@ -3409,8 +3378,12 @@
     axis: "y",
     onmove: (d) => (sheetDy = Math.max(0, d)),
     onend: (d, ms) => {
-      sheetDy = 0;
-      if (dismissVerdict(d, ms)) closeSheet();
+      // Item 1065: a swipe that dismisses leaves the sheet where the finger let go and it slides on down from there
+      // (it jumped back to the top first, then fell); a short one springs back (`.sheet`'s transform transition).
+      if (dismissVerdict(d, ms)) {
+        closeSheet();
+        setTimeout(() => (sheetDy = 0), motion(320));
+      } else sheetDy = 0;
     },
   };
 
@@ -3617,6 +3590,23 @@
 
   const matches = (c: ChatRow) => !search.trim() || c.label.toLowerCase().includes(search.trim().toLowerCase());
   const motion = (ms: number) => (reducedMotion() ? 0 : ms);
+  /** Item 1065: the New chat page grows out of the round New chat button (bottom right) on a spring, as the Home
+   *  above it fades back; the lift ends with the same small overshoot as the question card's lock-on. */
+  /** Item 1065: a full-screen page (Projects, a project, Context) pushes in from the right and slides back out. */
+  function pagePush(_node: Element, { out = false }: { out?: boolean } = {}) {
+    return {
+      duration: motion(out ? 240 : 360),
+      easing: out ? (t: number) => t * t : (t: number) => 1 - Math.pow(1 - t, 3) + Math.sin(t * Math.PI) * 0.04,
+      css: (t: number) => `transform: translate3d(${((1 - t) * 100).toFixed(2)}%, 0, 0); opacity: ${Math.min(1, 0.4 + t)};`,
+    };
+  }
+  function riseFromFab(_node: Element, { duration = 380 }: { duration?: number } = {}) {
+    return {
+      duration,
+      easing: (t: number) => 1 - Math.pow(1 - t, 3) + Math.sin(t * Math.PI) * 0.06,
+      css: (t: number) => `opacity: ${Math.min(1, t * 1.6)}; transform: translate3d(0, ${(1 - t) * 44}px, 0) scale(${0.93 + 0.07 * t}); transform-origin: 88% 100%;`,
+    };
+  }
   /** Reduced motion, read once: no rise on arriving rows either. */
   const still = reducedMotion();
   const toolCount = (tools: ToolRow[]): number => tools.reduce((n, t) => n + 1 + toolCount(t.children), 0);
@@ -3860,10 +3850,12 @@
       </div>
     {/if}
 
-    {#if home && client && active}
+    {#if (home || homeKept) && client && active}
       <!-- Item 763 H8: Home, the first screen, over the chat page. Item 1048: kept mounted (hidden) under the other
            tabs so its scroll, folds and half-typed boxes survive a tab switch. -->
-      <div class="p2-tabwrap" class:off={shell.tab !== "home"} class:pushed={drawerShown}>
+      <!-- Item 1065: behind the page as it slides and sinks back for the drawer (the chat under Home showed round it). -->
+      <div class="p2-under" class:shown={drawerShown && home} aria-hidden="true"></div>
+      <div class="p2-tabwrap" class:off={shell.tab !== "home"} class:away={!home} inert={!home} class:pushed={drawerShown}>
       <HomeFirst
         {client}
         {active}
@@ -3881,6 +3873,7 @@
         onopen={(chat, project) => void openChat(chat, project, active)}
         onjobs={() => openJobs()}
         ondrawer={openDrawer}
+        tick={homeTick}
         onnew={() => startNew(null)}
         onhold={holdFromHome}
         oncounts={(n, r) => {
@@ -3890,7 +3883,7 @@
       </div>
       {#if visited.chats}
         <!-- Item 1048 mock phone 6: the Chats tab — project chips, Today / Yesterday / This week. -->
-        <section class="p2-tab" class:off={shell.tab !== "chats"} class:pushed={drawerShown} data-tab-page="chats" onscroll={(e) => keepTabScroll("chats", e)} use:keepScrollAt={"chats"} aria-label="Chats">
+        <section class="p2-tab" class:off={shell.tab !== "chats"} class:away={!home} inert={!home} class:pushed={drawerShown} data-tab-page="chats" onscroll={(e) => keepTabScroll("chats", e)} use:keepScrollAt={"chats"} aria-label="Chats">
           <header class="p2-top p2-tabtop">
             <button class="p2-gi p2-g" onclick={openDrawer} aria-label="Chats and projects"><P2Icon name="menu" /></button>
             <h1 class="p2-t2">Chats</h1>
@@ -3921,7 +3914,7 @@
       {/if}
       {#if visited.search}
         <!-- Item 1048 mock phone 7: the Search tab — the drawer's search, moved here, with its scopes and hits. -->
-        <section class="p2-tab" class:off={shell.tab !== "search"} class:pushed={drawerShown} data-tab-page="search" onscroll={(e) => keepTabScroll("search", e)} use:keepScrollAt={"search"} aria-label="Search">
+        <section class="p2-tab" class:off={shell.tab !== "search"} class:away={!home} inert={!home} class:pushed={drawerShown} data-tab-page="search" onscroll={(e) => keepTabScroll("search", e)} use:keepScrollAt={"search"} aria-label="Search">
           <header class="p2-top p2-tabtop">
             <label class="p2-sfield p2-g">
               <P2Icon name="search" />
@@ -3996,7 +3989,7 @@
       {/if}
       {#if visited.jobs}
         <!-- Item 1048 mock phone 8: the Jobs tab — the Jobs sheet's own view, as a page. -->
-        <section class="p2-tab" class:off={shell.tab !== "jobs"} class:pushed={drawerShown} data-tab-page="jobs" onscroll={(e) => keepTabScroll("jobs", e)} use:keepScrollAt={"jobs"} aria-label="Jobs">
+        <section class="p2-tab" class:off={shell.tab !== "jobs"} class:away={!home} inert={!home} class:pushed={drawerShown} data-tab-page="jobs" onscroll={(e) => keepTabScroll("jobs", e)} use:keepScrollAt={"jobs"} aria-label="Jobs">
           <header class="p2-top p2-tabtop">
             <button class="p2-gi p2-g" onclick={openDrawer} aria-label="Chats and projects"><P2Icon name="menu" /></button>
             <h1 class="p2-t2">Jobs</h1>
@@ -4019,7 +4012,7 @@
         </section>
       {/if}
       {#if showDock}
-        <Dock tab={shell.tab} badges={dockBadges(homeCounts.needs, homeCounts.running)} onpick={pickTab} onnew={() => startNew(null)} />
+        <Dock tab={shell.tab} badges={dockBadges(homeCounts.needs, homeCounts.running)} away={drawerShown} onpick={pickTab} onnew={() => startNew(null)} />
       {/if}
     {/if}
     {#if paired.length > 0 && !drawer && !sheet}
@@ -4055,7 +4048,7 @@
              readings (engine, host, plan use) stay as one line; its project cell is the chips. -->
         {@const here = newProject ?? activePid}
         {@const ready = link === "online" && remote.connected && !remote.busy}
-        <div class="p2nc" in:fly={{ y: 28, duration: motion(260), easing: cubicOut }} data-new-chat>
+        <div class="p2nc" in:riseFromFab={{ duration: motion(380) }} data-new-chat>
           <div class="p2-eb">Project</div>
           <div class="p2-chips wrap">
             {#each projects as p (p.id)}
@@ -4540,7 +4533,6 @@
       class:still
       style:transform={dragX !== null ? `translate3d(${dragX}px, 0, 0)` : drawer ? "translate3d(0, 0, 0)" : null}
       bind:offsetWidth={drawerW}
-      bind:this={drawerNav}
       inert={!drawerShown}
       aria-label="Chats"
       aria-hidden={!drawerShown}
@@ -4607,6 +4599,8 @@
 
     {#if projectsView}
       {#if projectsView.page === null}
+        <!-- Item 1065: the full-screen pages push in from the right on a spring and slide back out. -->
+        <div class="p2-pagefx" style:z-index="20" in:pagePush|global out:pagePush|global={{ out: true }}>
         <ProjectsSheet
           projects={projectSummaries(projects, chatsBy)}
           canNew={hasFeature(remote, "projects")}
@@ -4614,10 +4608,12 @@
           onnew={() => ((projectsView = null), openNewProject())}
           onclose={() => (projectsView = null)}
         />
+        </div>
       {:else}
         {@const pid = projectsView.page}
         {@const p = projects.find((x) => x.id === pid)}
         {#key pid}
+          <div class="p2-pagefx" style:z-index="21" in:pagePush|global out:pagePush|global={{ out: true }}>
           <ProjectPage
             id={pid}
             name={p?.name ?? "Project"}
@@ -4636,12 +4632,14 @@
             onnew={() => newChatIn(pid)}
             onback={() => (projectsView = { page: null })}
           />
+          </div>
         {/key}
       {/if}
     {/if}
 
     {#if contextOn && chatId && chatClient}
       {#key chatId}
+        <div class="p2-pagefx" style:z-index="20" in:pagePush|global out:pagePush|global={{ out: true }}>
         <ContextSheet
           api={chatClient}
           chat={chatId}
@@ -4654,6 +4652,7 @@
           onclose={() => (contextOn = false)}
           onlimit={(n) => (ctxLimits = { ...ctxLimits, [chatId!]: n })}
         />
+        </div>
       {/key}
     {/if}
 
@@ -6429,6 +6428,13 @@
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
     box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.3);
+    /* Item 1065: a short swipe springs back instead of jumping. */
+    transition: transform 0.28s cubic-bezier(0.2, 0.9, 0.25, 1.08);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sheet {
+      transition: none;
+    }
   }
   .grabber {
     width: 36px;
@@ -7010,27 +7016,70 @@
   }
   .p2-tabwrap,
   .p2-tab {
+    transform-origin: 0 50%;
     transition:
       transform 0.46s var(--spring),
       border-radius 0.3s ease,
-      filter 0.3s ease;
+      opacity 0.22s ease,
+      visibility 0s;
   }
   .p2-tabwrap.off,
   .p2-tab.off {
     display: none;
   }
-  /* "Fold into the tree" (mock phone 5): the drawer opens and the page slides right on a spring, rounded and dimmed. */
-  .p2-tabwrap.pushed,
-  .p2-tab.pushed {
-    transform: translate3d(min(86vw, 340px), 0, 0);
-    border-radius: 28px;
-    overflow: hidden;
-    filter: brightness(0.62);
-  }
-  .p2-tabwrap.pushed {
+  /* Item 1065: one fixed layer always (it was static and turned fixed only as the drawer opened, so the page's box,
+     its layer and every line of text were rebuilt in the first frame of the slide — the ☰ glitch with the copies). */
+  .p2-tabwrap {
     position: fixed;
     inset: 0;
     z-index: 6;
+  }
+  /* "Fold into the tree" (mock phone 5): the drawer opens and the page slides right and sinks back on a spring,
+     rounded. Item 1065: dimmed by the drawer's scrim alone — the old `filter: brightness()` re-drew every glyph each
+     frame (and the gradient-clipped names), which read as letters flickering. */
+  .p2-tabwrap.pushed,
+  .p2-tab.pushed {
+    transform: translate3d(min(86vw, 340px), 0, 0) scale(0.92);
+    border-radius: 28px;
+    overflow: hidden;
+  }
+  .p2-pagefx {
+    position: fixed;
+    inset: 0;
+  }
+  .p2-under {
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+    background: color-mix(in srgb, var(--sheet, var(--paper)) 55%, #000);
+    visibility: hidden;
+    transition: visibility 0s linear 0.46s;
+  }
+  .p2-under.shown {
+    visibility: visible;
+    transition: none;
+  }
+  /* Item 1065: away (a chat or New chat is up) — kept mounted, faded and shrunk a touch; it comes back the same way. */
+  .p2-tabwrap.away,
+  .p2-tab.away {
+    visibility: hidden;
+    opacity: 0;
+    transform: scale(0.97);
+    pointer-events: none;
+    transition:
+      transform 0.24s var(--p2-ease),
+      opacity 0.18s ease,
+      visibility 0s linear 0.24s;
+  }
+  /* The tree's groups rise in a stagger each time the drawer opens (the animation is set as `.closed` goes). */
+  .drawer:not(.closed) .p2-tg {
+    animation: p2-tg-in 380ms var(--spring) calc(60ms + var(--d, 0s)) both;
+  }
+  @keyframes p2-tg-in {
+    from {
+      opacity: 0;
+      transform: translate3d(-18px, 0, 0);
+    }
   }
   .p2-tab {
     position: fixed;
@@ -7181,7 +7230,10 @@
   @media (prefers-reduced-motion: reduce) {
     .p2-tabwrap,
     .p2-tab,
-    .p2-tg {
+    .p2-tabwrap.away,
+    .p2-tab.away,
+    .p2-tg,
+    .drawer:not(.closed) .p2-tg {
       transition: none;
       animation: none;
     }

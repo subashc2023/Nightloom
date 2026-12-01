@@ -84,6 +84,7 @@
   import HomeStage from "./HomeStage.svelte";
   import HapticTap from "./HapticTap.svelte";
   import P2Icon from "./P2Icon.svelte";
+  import { fade, fly } from "svelte/transition";
   import { chatsToday, doneWindow, elapsedShort, inWindow, loadDetailRef, projectHue, relWhen, saveDetailRef, standingAllow, type DetailRef } from "./phoneShell";
   import { isSend } from "../lib/sendGuard";
   import { isIncognitoRead } from "../lib/incognitoRead";
@@ -307,6 +308,60 @@
   function toggleHandled() {
     kept = { ...kept, handledOpen: !kept.handledOpen };
     saveHomeKept(kept);
+  }
+  // ---- Item 1065: the bell's sheet opens on a spring, closes by sliding down, and follows a finger down ----
+  const still = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const ms = (n: number) => (still ? 0 : n);
+  /** How far a finger has pulled the sheet down (px); kept through the close so it slides on from there. */
+  let sheetDy = $state(0);
+  let sheetDragging = $state(false);
+  function sheetSlide(_n: Element, { out = false }: { out?: boolean } = {}) {
+    const from = sheetDy;
+    return {
+      duration: ms(out ? 240 : 380),
+      easing: out ? (t: number) => t * t : (t: number) => 1 - Math.pow(1 - t, 3) + Math.sin(t * Math.PI) * 0.05,
+      css: (t: number) => `transform: translate3d(0, calc(${from}px + ${((1 - t) * 105).toFixed(2)}%), 0);`,
+    };
+  }
+  /** Swipe the sheet down by its grabber or its head: it follows 1:1, a long or quick pull closes it. */
+  function swipeDown(node: HTMLElement) {
+    let y0 = 0;
+    let t0 = 0;
+    let id: number | null = null;
+    const down = (e: PointerEvent) => {
+      if ((e.target as Element | null)?.closest?.("button")) return;
+      id = e.pointerId;
+      y0 = e.clientY;
+      t0 = performance.now();
+      sheetDragging = true;
+      node.setPointerCapture?.(e.pointerId);
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== id) return;
+      sheetDy = Math.max(0, e.clientY - y0);
+    };
+    const up = (e: PointerEvent) => {
+      if (e.pointerId !== id) return;
+      id = null;
+      sheetDragging = false;
+      const dt = performance.now() - t0;
+      if (sheetDy > 110 || (sheetDy > 30 && sheetDy / Math.max(dt, 1) > 0.6)) {
+        toggleHandled();
+        setTimeout(() => (sheetDy = 0), ms(260));
+      } else sheetDy = 0;
+    };
+    node.addEventListener("pointerdown", down);
+    node.addEventListener("pointermove", move);
+    node.addEventListener("pointerup", up);
+    node.addEventListener("pointercancel", up);
+    return {
+      destroy() {
+        node.removeEventListener("pointerdown", down);
+        node.removeEventListener("pointermove", move);
+        node.removeEventListener("pointerup", up);
+        node.removeEventListener("pointercancel", up);
+      },
+    };
   }
   function markOne(key: string) {
     if (kept.marked[key]) return;
@@ -899,10 +954,19 @@
 
 <!-- Item 1048 mock phone 4: the bell's sheet — tonight's events on a rail, Mark all seen, Push to this iPhone. -->
 {#if kept.handledOpen}
-  <div class="p2-scrim" onclick={toggleHandled} role="presentation"></div>
-  <div class="p2-sheet" role="dialog" aria-label="Notifications" data-home-section="handled">
-    <span class="p2-grab"></span>
-    <div class="p2-sh-head">
+  <div class="p2-scrim" onclick={toggleHandled} role="presentation" transition:fade={{ duration: ms(220) }} style:opacity={sheetDy ? Math.max(0.2, 1 - sheetDy / 400) : null}></div>
+  <div
+    class="p2-sheet"
+    class:dragging={sheetDragging}
+    style:transform={sheetDy ? `translate3d(0, ${sheetDy}px, 0)` : null}
+    in:sheetSlide
+    out:sheetSlide={{ out: true }}
+    role="dialog"
+    aria-label="Notifications"
+    data-home-section="handled"
+  >
+    <span class="p2-grab" use:swipeDown></span>
+    <div class="p2-sh-head" use:swipeDown>
       <b>Notifications</b>
       <span class="h-extra">{handled.unseen ? `${handled.unseen} not seen` : handled.list.length ? "all seen" : ""}</span>
       {#if handled.unseen}<button class="p2-bt" onclick={markSeen}>Mark all seen</button>{/if}
@@ -937,7 +1001,7 @@
 
 <!-- Item 1048 mock phones 13–15: what tapping a row opens, pushed from the right. -->
 {#if detail}
-  <section class="p2-detail p2-pushin" aria-label="Details" data-home-detail={detail.kind}>
+  <section class="p2-detail p2-pushin" aria-label="Details" data-home-detail={detail.kind} out:fly={{ x: 48, duration: ms(220), opacity: 0 }}>
     <header class="p2-top">
       <button class="p2-gi p2-g" onclick={() => (detail = null)} aria-label="Back"><P2Icon name="back" /></button>
       <span class="p2-t2"></span>
@@ -1175,7 +1239,6 @@
     inset: 0;
     z-index: 50;
     background: rgba(0, 0, 0, 0.35);
-    animation: p2-fade 200ms ease both;
   }
   .p2-sheet {
     position: fixed;
@@ -1191,13 +1254,24 @@
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.01) 30%), color-mix(in srgb, var(--sheet) 96%, transparent);
     border: 1px solid color-mix(in srgb, var(--accent) 10%, rgba(255, 255, 255, 0.1));
     box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.5);
-    animation: p2-sheetup 340ms var(--spring) both;
+    /* Item 1065: opens and closes by Svelte transitions (sheetSlide); a short pull springs back. */
+    transition: transform 280ms var(--spring);
     max-width: 760px;
     margin: 0 auto;
     box-sizing: border-box;
   }
+  .p2-sheet.dragging {
+    transition: none;
+  }
   .p2-sh-head {
     gap: 10px;
+    touch-action: none;
+  }
+  .p2-grab {
+    touch-action: none;
+    padding: 6px 0;
+    box-sizing: content-box;
+    background-clip: content-box;
   }
   .p2-sh-head b {
     flex: 1;
@@ -1250,16 +1324,6 @@
   }
   .p2-dpad > :not(.p2-chip3) {
     align-self: stretch;
-  }
-  @keyframes p2-fade {
-    from {
-      opacity: 0;
-    }
-  }
-  @keyframes p2-sheetup {
-    from {
-      transform: translateY(105%);
-    }
   }
   @media (prefers-reduced-motion: reduce) {
     .p2-sheet,
