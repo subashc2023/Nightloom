@@ -2736,7 +2736,10 @@ impl Host for ServeHost {
     /// Stop exchange `seq` while it answers — or while it waits its turn.
     async fn aside_cancel(&self, chat: &str, seq: u64) -> Result<(), String> {
         match lock(&self.asides.live).get(&seq) {
-            Some(a) if a.chat.starts_with(chat) || chat.starts_with(&a.chat) => {
+            // An empty chat names no chat (it would prefix-match every one).
+            Some(a)
+                if !chat.is_empty() && (a.chat.starts_with(chat) || chat.starts_with(&a.chat)) =>
+            {
                 a.cancel.cancel();
                 Ok(())
             }

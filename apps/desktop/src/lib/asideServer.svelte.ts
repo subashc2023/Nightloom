@@ -155,6 +155,10 @@ let folding: Promise<unknown> = Promise.resolve();
 
 async function foldOne(chat: string): Promise<number> {
   if (skip(chat)) return 0;
+  // The chat's own threads from disk first, when this window holds none for it (a fresh store, or a pull
+  // that lands before the chat-open read): a fold into an empty list would otherwise be written over the
+  // disk doc and drop the threads it holds. A no-op when the window has the chat's threads.
+  await loadAsidesFromDisk(chat);
   let raw: unknown;
   try {
     raw = await api.loadAwayAsides(chat);
