@@ -3033,20 +3033,31 @@ impl Session {
     /// it). `None` on a chat never compacted.
     pub fn active_compact(&self) -> Option<&CompactMark> {
         let live = self.live_events();
-        let at = live
-            .iter()
-            .rposition(|(_, e)| matches!(e, SessionEvent::HandOff { .. }))?;
-        let SessionEvent::HandOff {
-            compact: Some(mark),
-            ..
-        } = live[at].1
-        else {
-            return None;
-        };
-        let undone = live[at + 1..].iter().any(
-            |(_, e)| matches!(e, SessionEvent::AgentSession { id, .. } if *id == mark.from_session),
-        );
-        (!undone).then_some(mark)
+        let mut end = live.len();
+        // Newest hand-off first. An undone compaction took the chat back to
+        // the session it left, which after a second compaction is the
+        // session the first one started: the first is live again (review
+        // 2026-12-01: undoing the second left the chat on the first ledger
+        // with no reminder line and no way to undo the first).
+        loop {
+            let at = live[..end]
+                .iter()
+                .rposition(|(_, e)| matches!(e, SessionEvent::HandOff { .. }))?;
+            let SessionEvent::HandOff {
+                compact: Some(mark),
+                ..
+            } = live[at].1
+            else {
+                return None;
+            };
+            let undone = live[at + 1..].iter().any(
+                |(_, e)| matches!(e, SessionEvent::AgentSession { id, .. } if *id == mark.from_session),
+            );
+            if !undone {
+                return Some(mark);
+            }
+            end = at;
+        }
     }
 
     /// Item 1058: "Continue from the full chat instead" — the chat goes back
@@ -5562,6 +5573,39 @@ mod tests {
         );
         // A plain hand-off carries no mark and is not a compaction.
         s.record_hand_off("brief".into(), 10, "soft");
+        assert!(s.active_compact().is_none());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Review 2026-12-01: undoing a second compaction puts the chat back on
+    /// the session the first one started — the first is live again, so the
+    /// reminder still rides and its own undo still works.
+    #[test]
+    fn undoing_a_second_compact_leaves_the_first_live() {
+        let dir = std::env::temp_dir().join(format!("nightloom-compact2-{}", uuid::Uuid::new_v4()));
+        let mut s = Session::start(&dir, ChatMode::Normal, ChatKind::Build).unwrap();
+        s.record_user("one");
+        s.record_agent_session("claude-code", "s0");
+        let mark = |from: &str, turn: &str| CompactMark {
+            from_session: from.into(),
+            record: "/p/record.txt".into(),
+            turn: turn.into(),
+        };
+        s.record_compact("ledger 1".into(), 300_000, mark("s0", "T0010"));
+        s.record_agent_session("claude-code", "s1");
+        s.record_compact("ledger 2".into(), 200_000, mark("s1", "T0020"));
+        s.record_agent_session("claude-code", "s2");
+        assert_eq!(s.active_compact(), Some(&mark("s1", "T0020")));
+        assert_eq!(s.undo_compact().as_deref(), Some("s1"));
+        assert_eq!(s.agent_session(), Some(("claude-code", "s1")));
+        assert_eq!(s.active_compact(), Some(&mark("s0", "T0010")));
+        assert_eq!(s.undo_compact().as_deref(), Some("s0"));
+        assert!(s.active_compact().is_none());
+        assert!(s.undo_compact().is_none());
+        // A compaction made after an undo, then undone: nothing is live.
+        s.record_compact("ledger 3".into(), 300_000, mark("s0", "T0030"));
+        s.record_agent_session("claude-code", "s3");
+        assert_eq!(s.undo_compact().as_deref(), Some("s0"));
         assert!(s.active_compact().is_none());
         fs::remove_dir_all(&dir).ok();
     }

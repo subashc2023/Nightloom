@@ -38,6 +38,18 @@ fn tell(app: &AppHandle, chat: &str, stage: &'static str, message: impl Into<Str
     );
 }
 
+/// How far the chat has moved: its replies and his messages. A message
+/// that went in during the compaction changes it even when its turn failed
+/// before a reply (review 2026-12-01: replies alone missed that case).
+fn moved(session: &Session) -> (usize, usize) {
+    let his = session
+        .events()
+        .iter()
+        .filter(|e| matches!(e, nightloom_core::SessionEvent::UserMessage { .. }))
+        .count();
+    (nightloom_service::cache_miss::assistant_count(session), his)
+}
+
 const BUSY: &str = "A reply is running in this chat — compact when it ends";
 
 /// What a finished compaction reports.
@@ -125,7 +137,7 @@ async fn run(
             .ok_or("Nothing to compact yet — this chat has no Claude Code session")?;
         (
             id,
-            nightloom_service::cache_miss::assistant_count(session),
+            moved(session),
             session.last_reply_context().map(|(c, _)| c).unwrap_or(0),
         )
     };
@@ -171,7 +183,7 @@ async fn run(
     let mut open = target.lock().await;
     let session = open.as_mut().ok_or("the chat closed while compacting")?;
     if resume_of(session).as_deref() != Some(session_id.as_str())
-        || nightloom_service::cache_miss::assistant_count(session) != replies_before
+        || moved(session) != replies_before
     {
         return Err("A message went in while compacting — nothing changed; compact again".into());
     }

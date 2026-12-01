@@ -64,22 +64,29 @@ export function hasAgentSession(events: readonly SessionEvent[]): boolean {
 /** The compaction the chat lives on (mirrors `Session::active_compact`): the newest hand-off when it is
  *  a compact and no later session record took the chat back to the session it left. */
 export function activeCompact(events: readonly SessionEvent[]): { from_session: string; record: string; turn: string; index: number } | null {
-  let at = -1;
-  for (let i = events.length - 1; i >= 0; i--) {
-    if (events[i].event === "hand_off") {
-      at = i;
-      break;
+  // Newest hand-off first; an undone compaction passes the question to the one before it (undoing a
+  // second compaction puts the chat back on the session the first one started — review 2026-12-01).
+  let end = events.length;
+  for (;;) {
+    let at = -1;
+    for (let i = end - 1; i >= 0; i--) {
+      if (events[i].event === "hand_off") {
+        at = i;
+        break;
+      }
     }
+    if (at < 0) return null;
+    const h = events[at];
+    if (h.event !== "hand_off" || h.reason !== "compact" || !h.compact) return null;
+    const from = h.compact.from_session;
+    let undone = false;
+    for (let i = at + 1; i < events.length; i++) {
+      const e = events[i];
+      if (e.event === "agent_session" && e.id === from) undone = true;
+    }
+    if (!undone) return { ...h.compact, index: at };
+    end = at;
   }
-  if (at < 0) return null;
-  const h = events[at];
-  if (h.event !== "hand_off" || h.reason !== "compact" || !h.compact) return null;
-  const from = h.compact.from_session;
-  for (let i = at + 1; i < events.length; i++) {
-    const e = events[i];
-    if (e.event === "agent_session" && e.id === from) return null;
-  }
-  return { ...h.compact, index: at };
 }
 
 /** The button's face: the busy word while it runs. */

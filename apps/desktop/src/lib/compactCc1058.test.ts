@@ -75,6 +75,14 @@ describe("item 1058: the log after a compaction", () => {
     expect(chatSessionOf(undone)).toBe("old");
   });
 
+  it("after undoing a second compaction, the first is live again (review 2026-12-01)", () => {
+    const evs = [user("hi"), sess("s0"), compactEv("s0"), sess("s1"), compactEv("s1"), sess("s2")];
+    expect(activeCompact(evs)).toMatchObject({ from_session: "s1", index: 4 });
+    const back = [...evs, sess("s1")];
+    expect(activeCompact(back)).toMatchObject({ from_session: "s0", index: 2 });
+    expect(activeCompact([...back, sess("s0")])).toBeNull();
+  });
+
   it("does not read a plain hand-off as a compaction", () => {
     const plain: SessionEvent = { event: "hand_off", brief: "b", context: 10, reason: "soft", at };
     expect(activeCompact([sess("a"), plain])).toBeNull();

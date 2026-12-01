@@ -184,6 +184,41 @@ fn clean(s: &str) -> String {
     out.trim().to_string()
 }
 
+/// The opening of [`reminder`] and its last words.
+const REMINDER_OPEN: &str = "(Nightloom: this chat was compacted at ";
+const REMINDER_CLOSE: &str = " before then.)";
+
+/// A user message as he typed it, without what a compaction put on the wire
+/// (review 2026-12-01): a continued session's first message starts with the
+/// [`seed`] (rule header … his messages, then `\n---\n` and his words, the
+/// shape of `hand_off::wire_with`), and later ones carry [`reminder`].
+/// Without this a second compaction recorded the whole ledger as a HIM turn
+/// and listed it, cut, among his messages.
+fn uncarried(txt: &str) -> String {
+    let mut t = txt;
+    let head = RULE_HEADER.lines().next().unwrap_or("");
+    if !head.is_empty()
+        && t.starts_with(head)
+        && let Some(h) = t.find(HIS_HEAD.trim())
+        && let Some(sep) = t[h..].find("\n---\n")
+    {
+        t = &t[h + sep + "\n---\n".len()..];
+    }
+    let mut out = String::with_capacity(t.len());
+    let mut rest = t;
+    while let Some(i) = rest.find(REMINDER_OPEN) {
+        match rest[i..].find(REMINDER_CLOSE) {
+            Some(j) => {
+                out.push_str(&rest[..i]);
+                rest = &rest[i + j + REMINDER_CLOSE.len()..];
+            }
+            None => break,
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
 fn clock<Tz: TimeZone>(ts: &str, tz: &Tz) -> String
 where
     Tz::Offset: Display,
@@ -277,8 +312,9 @@ where
             }
             match b.get("type").and_then(Value::as_str) {
                 Some("text") => {
-                    let txt = clean(b.get("text").and_then(Value::as_str).unwrap_or(""));
+                    let mut txt = clean(b.get("text").and_then(Value::as_str).unwrap_or(""));
                     if role == "user" {
+                        txt = uncarried(&txt);
                         let tid = em.emit("HIM", &txt, &ts);
                         if let Some(tid) = tid
                             && !txt.starts_with('<')
@@ -601,13 +637,6 @@ impl Plan {
                 .map_err(io)?;
             file.write_all(text.as_bytes()).map_err(io)
         };
-        append(f.record(), &self.span.text())?;
-        if !self.span.his.is_empty() {
-            append(f.his(), &format!("{}\n", self.span.his.join("\n")))?;
-        }
-        if !self.span.ids.is_empty() {
-            append(f.ids(), &format!("{}\n", self.span.ids.join("\n")))?;
-        }
         let mut state = self.state;
         state.next_turn = self.span.next_turn;
         state.compactions.push(Compaction {
@@ -625,8 +654,55 @@ impl Plan {
         });
         let json =
             serde_json::to_string_pretty(&state).map_err(|e| CompactError::Io(e.to_string()))?;
-        std::fs::write(f.state_path(), json).map_err(io)?;
-        std::fs::write(f.ledger(), &ledger).map_err(io)?;
+        // Review 2026-12-01: a write that fails part way puts every file
+        // back as it was (appended files to their old lengths, the state and
+        // the ledger to their old text), so a failed compaction leaves no
+        // half span that the next one would append again with repeated ids.
+        let grown = [f.record(), f.his(), f.ids()];
+        let lengths: Vec<Option<u64>> = grown
+            .iter()
+            .map(|p| std::fs::metadata(p).ok().map(|m| m.len()))
+            .collect();
+        let replaced = [f.state_path(), f.ledger()];
+        let texts: Vec<Option<Vec<u8>>> = replaced.iter().map(|p| std::fs::read(p).ok()).collect();
+        let written = (|| -> Result<(), CompactError> {
+            append(f.record(), &self.span.text())?;
+            if !self.span.his.is_empty() {
+                append(f.his(), &format!("{}\n", self.span.his.join("\n")))?;
+            }
+            if !self.span.ids.is_empty() {
+                append(f.ids(), &format!("{}\n", self.span.ids.join("\n")))?;
+            }
+            std::fs::write(f.state_path(), &json).map_err(io)?;
+            std::fs::write(f.ledger(), &ledger).map_err(io)
+        })();
+        if let Err(e) = written {
+            for (p, len) in grown.iter().zip(&lengths) {
+                match len {
+                    Some(len) => {
+                        if let Ok(file) = std::fs::OpenOptions::new().write(true).open(p) {
+                            let _ = file.set_len(*len);
+                        }
+                    }
+                    None => {
+                        let _ = std::fs::remove_file(p);
+                    }
+                }
+            }
+            for (p, text) in replaced.iter().zip(&texts) {
+                match text {
+                    Some(text) => {
+                        let _ = std::fs::write(p, text);
+                    }
+                    None => {
+                        if p.is_file() {
+                            let _ = std::fs::remove_file(p);
+                        }
+                    }
+                }
+            }
+            return Err(e);
+        }
         let his = std::fs::read_to_string(f.his()).unwrap_or_default();
         let record = f.record();
         Ok(Done {
@@ -661,7 +737,7 @@ pub fn seed(ledger: &str, his: &str, record: &Path, chat_id: &str) -> String {
 /// The one line every later message carries on the wire (lab §5d).
 pub fn reminder(turn: &str, record: &str) -> String {
     format!(
-        "(Nightloom: this chat was compacted at {turn}. Earlier turns are in {record} — search it before you state any specific from before then.)"
+        "{REMINDER_OPEN}{turn}. Earlier turns are in {record} — search it before you state any specific from{REMINDER_CLOSE}"
     )
 }
 
@@ -868,6 +944,79 @@ mod tests {
         );
         assert!(!dir.join("c").exists());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Review 2026-12-01: a write failing part way (here the ledger, made a
+    /// folder so it cannot be written) puts every file back as it was.
+    #[test]
+    fn a_write_failing_part_way_puts_the_files_back() {
+        let dir = scratch();
+        let folder = dir.join("c");
+        let first = plan(Folder::new(&folder), &fixture(), &pst()).unwrap();
+        first.finish("## 1. Now\nfirst", "s", "c").unwrap();
+        let read = |n: &str| std::fs::read(folder.join(n)).unwrap();
+        let (record, ids, state) = (
+            read("record.txt"),
+            read("record-ids.txt"),
+            read("compact.json"),
+        );
+        let more = format!(
+            "{}\n{}",
+            fixture(),
+            serde_json::json!({"type":"user","uuid":"u9","timestamp":"2026-11-30T20:00:00Z",
+                "message":{"role":"user","content":"one more thing"}})
+        );
+        let second = plan(Folder::new(&folder), &more, &pst()).unwrap();
+        std::fs::remove_file(folder.join("ledger.md")).unwrap();
+        std::fs::create_dir(folder.join("ledger.md")).unwrap();
+        assert!(matches!(
+            second.finish("## 1. Now\nsecond", "s", "c"),
+            Err(CompactError::Io(_))
+        ));
+        assert_eq!(read("record.txt"), record);
+        assert_eq!(read("record-ids.txt"), ids);
+        assert_eq!(read("compact.json"), state);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Review 2026-12-01: a second compaction records his words, not the
+    /// seed the continued session opened with nor the reminder line.
+    #[test]
+    fn a_continued_session_records_his_words_without_the_seed_or_reminder() {
+        let seeded = crate::hand_off::wire_with(
+            &seed(
+                "## 1. Now\nLEDGER-NOW",
+                "- T0001 [x] \"hi\"\n",
+                Path::new("/p/record.txt"),
+                "c",
+            ),
+            "next step please",
+        );
+        let later = format!("and then this\n\n{}", reminder("T0042", "/p/record.txt"));
+        let jsonl = [
+            serde_json::json!({"type":"user","uuid":"v1","timestamp":"2026-12-01T12:00:00Z",
+                "message":{"role":"user","content": seeded}})
+            .to_string(),
+            serde_json::json!({"type":"user","uuid":"v2","timestamp":"2026-12-01T12:01:00Z",
+                "message":{"role":"user","content": later}})
+            .to_string(),
+        ]
+        .join("\n");
+        let r = render(&jsonl, 43, &HashSet::new(), &pst());
+        assert_eq!(
+            r.lines,
+            [
+                "T0043 HIM [Dec 1 4:00 AM]| next step please",
+                "T0044 HIM [Dec 1 4:01 AM]| and then this",
+            ]
+        );
+        assert_eq!(
+            r.his,
+            [
+                "- T0043 [Dec 1 4:00 AM] \"next step please\"",
+                "- T0044 [Dec 1 4:01 AM] \"and then this\"",
+            ]
+        );
     }
 
     #[test]
