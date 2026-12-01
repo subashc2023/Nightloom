@@ -221,6 +221,12 @@ pub(crate) async fn ask_aside(
     // read of the chat's cache restarts the cache's hour (a little early:
     // the CLI starts first, so the hour is never overstated).
     let sent_ms = keep_warm::now();
+    // Item 1057: the chat's folder, where this request's record goes —
+    // found now, while the chat is quiet, in case a turn holds it at the end.
+    let record_dir = target.try_lock().ok().and_then(|open| {
+        open.as_ref()
+            .and_then(nightloom_service::cache_miss::ask_dir_of)
+    });
     let _ = app.emit(
         "aside-phase",
         AsidePhase {
@@ -552,6 +558,52 @@ pub(crate) async fn ask_aside(
             crate::commands::cli::check_request(&app, req);
         }
     }
+    // Item 1057 (his "saving more data in general seems preferred"): every
+    // aside request's record, on disk beside the chat — its tokens, the
+    // first round's read and write, the thinking the API dropped, and a
+    // hash of its prefix parts. Never only in the window's localStorage.
+    if let Some(dir) = record_dir.or_else(|| {
+        target.try_lock().ok().and_then(|open| {
+            open.as_ref()
+                .and_then(nightloom_service::cache_miss::ask_dir_of)
+        })
+    }) {
+        use nightloom_service::{aside_store, cache_miss};
+        let print = agent
+            .spec()
+            .aside_with(model.as_deref(), effort.as_deref())
+            .map(|f| cache_miss::print_of(&cache_miss::parts_of(&f)))
+            .unwrap_or_default();
+        let rec = aside_store::RequestRecord {
+            at_ms: sent_ms,
+            took_ms: keep_warm::now() - sent_ms,
+            seq,
+            model: outcome.model.clone(),
+            picked_model: model.clone(),
+            effort: effort.clone(),
+            same_model,
+            input_tokens: outcome.usage.input_tokens,
+            cache_read: outcome.usage.cache_read_tokens.unwrap_or(0),
+            cache_write: outcome.usage.cache_write_tokens.unwrap_or(0),
+            output_tokens: outcome.usage.output_tokens,
+            first_read: outcome
+                .first_round
+                .map(|u| u.cache_read_tokens.unwrap_or(0)),
+            first_write: outcome
+                .first_round
+                .map(|u| u.cache_write_tokens.unwrap_or(0)),
+            first_input: outcome.first_round.map(|u| u.input_tokens),
+            context_tokens: outcome.last_round.map(|u| u.input_tokens + u.output_tokens),
+            rounds: outcome.rounds,
+            thinking_dropped: outcome.thinking_dropped,
+            prefix_hash: (!print.is_empty()).then(|| aside_store::prefix_hash(&print)),
+            prefix: print,
+            cost_usd: outcome.cost_usd,
+            is_error: outcome.is_error,
+            cancelled: cancel.is_cancelled(),
+        };
+        tokio::task::spawn_blocking(move || aside_store::append_request_quiet(&dir, &rec));
+    }
     Ok(AsideResult {
         answer: if answer.trim().is_empty() {
             outcome.text
@@ -846,4 +898,108 @@ pub(crate) fn answer_aside_ask(
     AskDir::new(&dir)
         .write(&call, &answer)
         .map_err(|e| e.to_string())
+}
+
+// ---- items 1044 + 1057: the chat's asides and records on disk ----
+
+/// A chat's folder (`<log dir>/ask/<log stem>`), by its id, wherever its
+/// log lives on the Mac: the open project's sessions, no project's, then
+/// every registered project's.
+async fn chat_ask_dir(state: &AppState, chat: &str) -> Result<PathBuf, String> {
+    chat_log_and_ask_dir(state, chat).await.map(|(_, dir)| dir)
+}
+
+/// [`chat_ask_dir`] and the chat's log.
+async fn chat_log_and_ask_dir(state: &AppState, chat: &str) -> Result<(PathBuf, PathBuf), String> {
+    if !nightloom_service::store::is_log_id(chat) {
+        return Err(format!("no chat {chat}"));
+    }
+    let mut dirs = vec![state.log_dir().await, state.default_log_dir.clone()];
+    dirs.extend(
+        state
+            .workspaces
+            .lock()
+            .await
+            .registry
+            .projects()
+            .into_iter()
+            .map(|p| p.session_dir()),
+    );
+    let id = chat.to_string();
+    blocking(move || -> Result<(PathBuf, PathBuf), String> {
+        let path = dirs
+            .iter()
+            .find_map(|dir| store::find_by_prefix(dir, &id).ok())
+            .ok_or_else(|| format!("no chat {id}"))?;
+        let dir = nightloom_service::approval_rules::ask_dir_of_log(&path)?;
+        Ok((path, dir))
+    })
+    .await
+}
+
+/// Item 1044: write a chat's aside threads whole, beside the chat
+/// (`aside_store::ASIDES_FILE`), in the window's stored form — the copy the
+/// away server mirrors with the chat. The window never sends a private
+/// chat's.
+#[tauri::command]
+pub(crate) async fn save_chat_asides(
+    state: State<'_, AppState>,
+    chat: String,
+    doc: serde_json::Value,
+) -> Result<(), String> {
+    let (log, dir) = chat_log_and_ask_dir(&state, &chat).await?;
+    blocking(move || {
+        // Blocker 217's rule, kept on disk too: an incognito chat's asides
+        // are written nowhere, whatever the window sends.
+        if store::mode_of_log(&log) != Some(nightloom_core::ChatMode::Normal) {
+            return Err("a private chat's asides are not written".to_string());
+        }
+        nightloom_service::aside_store::write_asides(&dir, &doc)
+    })
+    .await
+}
+
+/// Item 1044: a chat's aside threads as written beside it; `None` when it
+/// has none on disk.
+#[tauri::command]
+pub(crate) async fn load_chat_asides(
+    state: State<'_, AppState>,
+    chat: String,
+) -> Result<Option<serde_json::Value>, String> {
+    let dir = chat_ask_dir(&state, &chat).await?;
+    blocking(move || -> Result<_, String> { Ok(nightloom_service::aside_store::read_asides(&dir)) })
+        .await
+}
+
+/// Item 1057 (1052's fix 2): the open chat's prefix parts that changed
+/// since its newest turn — non-empty when the context figure is a reading
+/// from before a prompt change (a Nightloom update drops earlier thinking,
+/// so the next send comes in lower). Empty when unchanged, unknown (its
+/// turn holds the agent, no spec yet) or with no turn recorded.
+#[tauri::command]
+pub(crate) async fn prompt_changed_since_reply(
+    state: State<'_, AppState>,
+    chat: String,
+) -> Result<Vec<String>, String> {
+    let target = state.chats.target();
+    if target.id() != Some(chat.as_str()) {
+        return Ok(Vec::new());
+    }
+    let Some(dir) = target.try_lock().ok().and_then(|open| {
+        open.as_ref()
+            .and_then(nightloom_service::cache_miss::ask_dir_of)
+    }) else {
+        return Ok(Vec::new());
+    };
+    let Some(spec) = state.agents.spec_of(&chat, true) else {
+        return Ok(Vec::new());
+    };
+    blocking(move || -> Result<Vec<String>, String> {
+        use nightloom_service::cache_miss;
+        let now = cache_miss::print_of(&cache_miss::parts_of(&spec));
+        Ok(nightloom_service::aside_store::turn_prefix_changed(
+            &dir, &now,
+        ))
+    })
+    .await
 }

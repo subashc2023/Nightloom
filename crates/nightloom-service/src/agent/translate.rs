@@ -104,6 +104,11 @@ pub struct AgentOutcome {
     /// line, with no `message_start` for them (item 723), and so were
     /// emitted from it.
     pub whole_rounds: u32,
+    /// Item 1057: the main thread's `thinking_dropped` input
+    /// transformations, once per API message — `None` when no main-thread
+    /// line reported the field at all (so "none dropped" is told from "not
+    /// reported").
+    pub thinking_dropped: Option<u32>,
 }
 
 /// The usage limit that stopped a turn (nightshift backlog 164).
@@ -212,6 +217,9 @@ pub struct Translator {
     /// The whole rounds counted in `whole_rounds`, once per id: the CLI
     /// writes one `assistant` line per block, each with the round's id.
     whole_ids: HashSet<String>,
+    /// Item 1057: the main-thread messages whose input transformations
+    /// were counted, once per id.
+    transformed_ids: HashSet<String>,
 }
 
 /// The context a reply has built so far, as the stream lets it be known
@@ -505,6 +513,7 @@ impl Translator {
                 }
                 if t.parent_tool_use_id.is_none() {
                     self.events_since_line = 0;
+                    self.note_transformations(&t.message);
                 }
                 self.blocks(t.message, t.parent_tool_use_id, whole)
             }
@@ -598,6 +607,23 @@ impl Translator {
     /// The session the CLI named on its init line, once seen.
     pub(super) fn session_id(&self) -> Option<&str> {
         self.outcome.session_id.as_deref()
+    }
+
+    /// Item 1057: count a main-thread message's `thinking_dropped` entries,
+    /// once per message id (every block of a round repeats the line).
+    fn note_transformations(&mut self, m: &ApiMessage) {
+        let Some(list) = &m.input_transformations else {
+            return;
+        };
+        let id = m.id.clone().unwrap_or_default();
+        if !self.transformed_ids.insert(id) {
+            return;
+        }
+        let n = list
+            .iter()
+            .filter(|v| v.get("type").and_then(|t| t.as_str()) == Some("thinking_dropped"))
+            .count() as u32;
+        *self.outcome.thinking_dropped.get_or_insert(0) += n;
     }
 
     pub fn limited(&self) -> bool {
@@ -1707,6 +1733,22 @@ mod tests {
     /// Item 675: the outcome's usage sums the turn's rounds, each of which
     /// sends the prefix again; the newest round's own reading is the
     /// context the next request carries (an aside's dial reads it).
+    /// Item 1057: the main thread's `thinking_dropped` entries are counted
+    /// once per message; a line without the field leaves it unreported.
+    #[test]
+    fn thinking_drops_are_counted_once_per_message() {
+        const DROP: &str = r#"{"type":"assistant","message":{"id":"msg_a","content":[{"type":"text","text":"hi"}],"input_transformations":[{"type":"thinking_dropped","reason":"prefix_binding_mismatch"},{"type":"other"}]},"parent_tool_use_id":null,"session_id":"s"}"#;
+        const DROP_AGAIN: &str = r#"{"type":"assistant","message":{"id":"msg_a","content":[{"type":"text","text":" there"}],"input_transformations":[{"type":"thinking_dropped","reason":"prefix_binding_mismatch"}]},"parent_tool_use_id":null,"session_id":"s"}"#;
+        const CHILD: &str = r#"{"type":"assistant","message":{"id":"msg_c","content":[],"input_transformations":[{"type":"thinking_dropped"}]},"parent_tool_use_id":"toolu_x","session_id":"s"}"#;
+        const NONE: &str = r#"{"type":"assistant","message":{"id":"msg_b","content":[],"input_transformations":[]},"parent_tool_use_id":null,"session_id":"s"}"#;
+        let (_, out) = drive(&[DROP, DROP_AGAIN, CHILD]);
+        assert_eq!(out.thinking_dropped, Some(1));
+        let (_, out) = drive(&[NONE]);
+        assert_eq!(out.thinking_dropped, Some(0));
+        let (_, out) = drive(&[MSG_DELTA]);
+        assert_eq!(out.thinking_dropped, None);
+    }
+
     #[test]
     fn the_last_round_is_kept_beside_the_sum() {
         let (_, outcome) = drive(&[MSG_DELTA, MSG_DELTA_263]);

@@ -20,6 +20,7 @@ import { drafts } from "./drafts.svelte";
 import { setNoteSkip } from "./asideNotes.svelte";
 import { setDismissSkip } from "./askDismiss.svelte";
 import { chatOfDismissKey } from "./askDismiss";
+import { loadAsidesFromDisk, migrateAsidesToDisk, scheduleAsideDiskSave } from "./asideServer.svelte";
 
 // Item 775: a private chat's pending aside notes are kept for the window only.
 setNoteSkip((chat) => isPrivateChat(chat, app.sessions));
@@ -57,6 +58,8 @@ export function flushAsides(): void {
     else map.delete(id);
   }
   saveAsides(map, localStorage, (chat) => isPrivateChat(chat, app.sessions));
+  // Item 1044: and beside each chat on disk, for the away server.
+  scheduleAsideDiskSave();
 }
 
 function schedule(): void {
@@ -134,4 +137,17 @@ if (typeof window !== "undefined") {
     });
   });
   window.addEventListener("pagehide", flushAsides);
+  // Item 1044: once the chat list is in (a private chat is known by its
+  // row), the window's stored threads go to disk once, read back equal.
+  $effect.root(() => {
+    $effect(() => {
+      if (app.sessions.length === 0) return;
+      untrack(() => void migrateAsidesToDisk());
+    });
+    // A chat opened with no threads here: its threads from disk, if any.
+    $effect(() => {
+      const id = app.activeSessionId;
+      if (id !== null && app.sessions.length > 0) untrack(() => void migrateAsidesToDisk().then(() => loadAsidesFromDisk(id)));
+    });
+  });
 }

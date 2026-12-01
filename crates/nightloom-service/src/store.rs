@@ -419,6 +419,20 @@ fn peek_created_closed(line: &str) -> Option<Peek> {
     })
 }
 
+/// Item 1044: a log's mode from its creation line alone, read closed as
+/// the listing reads it (an unknown mode is incognito). `None` when the
+/// file cannot be read or does not open with a creation line.
+pub fn mode_of_log(log: &Path) -> Option<ChatMode> {
+    use std::io::BufRead;
+    let f = fs::File::open(log).ok()?;
+    let mut first = String::new();
+    io::BufReader::new(f).read_line(&mut first).ok()?;
+    match peek_created_closed(first.trim_end())? {
+        Peek::SessionCreated { mode, .. } => Some(mode),
+        _ => None,
+    }
+}
+
 /// The listing fields, accumulated over a log's events in order.
 ///
 /// Shared by both readers rather than written twice: `list` folds [`Peek`]s

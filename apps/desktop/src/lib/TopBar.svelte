@@ -164,7 +164,7 @@
                   label={`Context ${Math.round(T.gauge.ratio * 100)}%`}
                 />
               {/if}
-              <span class="figure" class:dimmed={T.liveEst} class:landed={T.landFlash}>{T.af?.estimated || T.liveEst ? "~" : ""}{T.tokens(T.gauge.used)}</span>
+              <span class="figure" class:dimmed={T.liveEst} class:landed={T.landFlash}>{T.af?.estimated || T.liveEst ? "~" : ""}{T.tokens(T.gauge.used)}</span>{#if T.staleCtx}<span class="of asof">as of last reply</span>{/if}
             </span>
           {/if}
           {#if T.plan}
@@ -558,8 +558,14 @@
       transition: color 80ms ease;
     }
   }
-  .gauge .plan-age {
+  .gauge .plan-age,
+  .gauge .asof {
     font-size: 11px;
+  }
+  /* Item 1057: the context figure is a reading from before a prompt change. */
+  .gauge .asof {
+    font-style: italic;
+    white-space: nowrap;
   }
   .gauge.stale .plan-age {
     font-style: italic;

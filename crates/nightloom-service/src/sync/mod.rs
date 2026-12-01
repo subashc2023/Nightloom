@@ -73,6 +73,8 @@ pub const FORK_REASON: &str = "away";
 /// <home>/mirror/projects/<id>/AGENTS.md           a project's memory
 /// <home>/mirror/projects/<id>/sessions/<c>.jsonl  its chat logs
 /// <home>/mirror/unfiled/sessions/<c>.jsonl        no-project chat logs
+/// <home>/mirror/…/sessions/ask/<c>/asides.json    a chat's asides (1044)
+/// <home>/mirror/…/sessions/ask/<c>/aside-requests.jsonl  their records (1057)
 /// <home>/mirror/claude/<cwd-slug>/<sid>.jsonl     the CLI session files
 /// ```
 #[derive(Debug, Clone)]
@@ -168,6 +170,15 @@ impl Layout {
                 name.ends_with(".jsonl") && crate::store::is_log_id(name.trim_end_matches(".jsonl"))
             }
             ["claude", _, name] => name.ends_with(".jsonl"),
+            // Items 1044 + 1057: a chat's asides and its aside request
+            // records, beside its log (`aside_store`), so the phone on the
+            // away server lists them.
+            ["projects", _, "sessions", "ask", stem, file]
+            | ["unfiled", "sessions", "ask", stem, file] => {
+                crate::store::is_log_id(stem)
+                    && (*file == crate::aside_store::ASIDES_FILE
+                        || *file == crate::aside_store::REQUESTS_FILE)
+            }
             _ => false,
         }
     }

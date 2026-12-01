@@ -18,7 +18,8 @@
  *   $12 chat added $12 and change. `complete` is false when some answered
  *   turn carried no `added` (none came, or it was answered before 675),
  *   so the sum is a floor.
- * - **Cache hit** is the newest answer's input read back from the cache.
+ * - **Cache hit** is the newest answer's input read back from the cache;
+ *   **rebuilt** (item 1057) says its first round found the cache cold.
  * - **This turn** is the newest exchange: its fresh input, output, clock.
  *
  * Item 639 (2026-11-11, his "why does an aside not get context info?"):
@@ -41,6 +42,15 @@ export interface AsideFigures {
   cost: { usd: number; complete: boolean } | null;
   /** The newest answer's share of input read from cache; null if unknown. */
   cacheHit: number | null;
+  /**
+   * Item 1057 (1052's fix 1): the newest answer found the chat's cache
+   * cold and wrote it again — its first round read under half its prompt
+   * (`REBUILT_BELOW`). The bar then says "cache was cold · rebuilt", not
+   * "11% cached", which read like a failure on a chat that had simply gone
+   * cold (2d3881f4, Nov 30: 48 h idle, keep-warm stops at 6 h). A turn
+   * kept before 1057 has no first round; its summed share stands in.
+   */
+  rebuilt: boolean;
   /** The newest exchange, live or ended; null before the first question. */
   turn: {
     usage: { input_tokens: number; output_tokens: number; cache_read_tokens?: number } | null;
@@ -78,8 +88,23 @@ export function threadTokens(a: Aside): number {
   return estimateTokens(asideFollowUp(a.quote, prior, asking?.question ?? "")) + (asking ? estimateTokens(asking.partial) : 0);
 }
 
+/** Item 1057: below this share of its prompt read from cache, an aside's
+ *  first round rebuilt the cache rather than reading it (1052's line). */
+export const REBUILT_BELOW = 0.5;
+
+/** Item 1057: whether this turn's first round found the cache cold and
+ *  wrote it again — by its first round's read and write when kept, else by
+ *  `hit`, the summed share (a turn kept before 1057). Pure. */
+export function rebuiltCache(t: Pick<AsideTurn, "firstRead" | "firstWrite">, hit: number | null): boolean {
+  if (typeof t.firstRead === "number" && typeof t.firstWrite === "number") {
+    const seen = t.firstRead + t.firstWrite;
+    return t.firstWrite > 0 && seen > 0 && t.firstRead / seen < REBUILT_BELOW;
+  }
+  return hit != null && hit < REBUILT_BELOW;
+}
+
 export function asideFigures(a: Aside | null, now: number = Date.now(), chatBase: number | null = null): AsideFigures {
-  const out: AsideFigures = { used: null, cost: null, cacheHit: null, turn: null, model: null, estimated: null, exchanges: 0 };
+  const out: AsideFigures = { used: null, cost: null, cacheHit: null, rebuilt: false, turn: null, model: null, estimated: null, exchanges: 0 };
   if (!a) return out;
   out.exchanges = a.turns.length;
   if (a.turns.length === 0) {
@@ -98,6 +123,7 @@ export function asideFigures(a: Aside | null, now: number = Date.now(), chatBase
       // `usage` sums the answer's rounds, each carrying the prefix again.
       out.used = a.turns[i]!.context ?? u.input_tokens + u.output_tokens;
       out.cacheHit = u.cache_read_tokens != null && u.input_tokens > 0 ? Math.min(1, u.cache_read_tokens / u.input_tokens) : null;
+      out.rebuilt = rebuiltCache(a.turns[i]!, out.cacheHit);
       break;
     }
   }

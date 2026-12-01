@@ -32,6 +32,8 @@ import { asideFigures, asideSpendText } from "../asideFigures";
 import { openChatSpend, trackOpenChatFigures } from "../chatFigures.svelte";
 import { contextOf } from "../chatContext.svelte";
 import { chatLabel } from "../chatLabel";
+import { refreshPromptStale, staleParts } from "../promptStale.svelte";
+import { staleGaugeTip } from "../promptStale";
 
 export type TopBarLogicProps = Props;
 
@@ -203,6 +205,16 @@ export function topBarLogic(props: () => TopBarLogicProps) {
     return { used, limit, ratio };
   });
 
+  /** Item 1057: the main chat's prompt changed since the reply its figure
+   *  is from — asked again on a chat switch, a reconnect and each reply. */
+  const replies = $derived(app.events.reduce((n, e) => (e.event === "assistant_message" ? n + 1 : n), 0));
+  $effect(() => {
+    if (aside) return;
+    void app.connection;
+    void replies;
+    refreshPromptStale(app.activeSessionId);
+  });
+
   const level = $derived(
     gauge?.ratio == null ? "" : gauge.ratio >= 0.9 ? "hot" : gauge.ratio >= 0.7 ? "warm" : "",
   );
@@ -310,6 +322,8 @@ export function topBarLogic(props: () => TopBarLogicProps) {
     return contextOf(asideChat)?.used ?? null;
   });
   const af = $derived(aside ? asideFigures(aside, now, asideBase) : null);
+  /** Item 1057: the parts changed since the main chat's newest reply (its figure's reading). */
+  const stale = $derived(!aside && !liveCtx ? staleParts(app.activeSessionId) : []);
   /** The aside's chat by name (item 605), for the chip's and card's words. */
   const asideChatName = $derived.by(() => {
     if (!asideChat) return "the chat";
@@ -370,6 +384,8 @@ export function topBarLogic(props: () => TopBarLogicProps) {
       ? `Context ${tokens(gauge.used)} of ${tokens(gauge.limit)} (${Math.round((gauge.ratio ?? 0) * 100)}%)`
       : `Context ${tokens(gauge.used)} — window size unknown for this model`;
     // Item 639: an aside that kept no token counts reads an estimate, and says so.
+    // Item 1057: a reading from before a prompt change says so.
+    if (stale.length > 0) return staleGaugeTip(head, stale);
     return `${af?.estimated ? "About: " : ""}${head}${af?.estimated ? " (estimated: this aside kept no token counts)" : ""} — click for the figures`;
   });
   /** Post-install 16c8e01: the plan reading's hover, one short line per
@@ -703,6 +719,10 @@ export function topBarLogic(props: () => TopBarLogicProps) {
     },
     get gaugeTip() {
       return gaugeTip;
+    },
+    /** Item 1057: the figure is a reading from before a prompt change. */
+    get staleCtx() {
+      return stale.length > 0;
     },
     itemise,
     itemiseChat,

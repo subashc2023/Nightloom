@@ -293,6 +293,12 @@ pub(super) struct ApiMessage {
     pub model: Option<String>,
     #[serde(default)]
     pub usage: Option<RawUsage>,
+    /// Item 1057: what the API changed in the request before it ran — a
+    /// `thinking_dropped` entry each time it stripped earlier thinking whose
+    /// signature was bound to another prefix or model. `None` when the line
+    /// carried no such field (an older CLI); an empty list when it did.
+    #[serde(default)]
+    pub input_transformations: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Debug, Deserialize)]

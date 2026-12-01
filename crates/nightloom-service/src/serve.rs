@@ -2245,6 +2245,18 @@ impl Host for ServeHost {
         Ok(saved.to_rail(self.cfg.model.as_deref(), self.busy()))
     }
 
+    /// Item 1044: the chat's aside threads as the Mac last sent them
+    /// (`aside_store`, mirrored beside the chat's log), in the phone's row
+    /// shape; none when the chat has none on disk. Read-only: asking an
+    /// aside here is not on the away server yet (the trait's refusal).
+    async fn asides(&self, chat: &str) -> Result<Vec<serde_json::Value>, String> {
+        let (_, path) = self.locate(chat)?;
+        let dir = crate::approval_rules::ask_dir_of_log(&path)?;
+        Ok(crate::aside_store::read_asides(&dir)
+            .map(|d| crate::aside_store::rows(&d))
+            .unwrap_or_default())
+    }
+
     async fn running(&self) -> Result<Running, String> {
         let chat = lock(&self.turn).as_ref().map(|t| t.chat.clone());
         let waiting = lock(&self.pending).len();

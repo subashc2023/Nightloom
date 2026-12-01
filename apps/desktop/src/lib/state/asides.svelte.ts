@@ -85,6 +85,12 @@ export interface AsideTurn {
    *  answered before 677, which then moves nothing. */
   readAt?: number;
   roundRead?: number;
+  /** Item 1057 (1052's fix 3): the first round's own cache read and write.
+   *  A later round reads back what the first wrote, so only the first says
+   *  whether the aside found the chat's cache warm or rebuilt it. Absent on
+   *  a turn answered before 1057, and when no round reported. */
+  firstRead?: number;
+  firstWrite?: number;
   /** Item 959: the backend's `marks_chat` — this answer wrote the chat's
    *  prefix on its own model, so a switch of the chat to it is warm. */
   marksChat?: boolean;
@@ -538,6 +544,10 @@ async function runAside(
       t.readAt = res.sent_ms;
       t.roundRead = res.round_read;
       if (res.marks_chat) t.marksChat = true;
+    }
+    if (typeof res.first_read === "number" && typeof res.first_write === "number") {
+      t.firstRead = res.first_read;
+      t.firstWrite = res.first_write;
     }
     if (noteId) {
       t.changes = changes;

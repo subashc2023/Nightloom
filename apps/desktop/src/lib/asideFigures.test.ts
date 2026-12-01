@@ -14,7 +14,7 @@ function aside(turns: AsideTurn[]): Aside {
 
 describe("asideFigures (605)", () => {
   it("is empty for no aside or no turns", () => {
-    expect(asideFigures(null)).toEqual({ used: null, cost: null, cacheHit: null, turn: null, model: null, estimated: null, exchanges: 0 });
+    expect(asideFigures(null)).toEqual({ used: null, cost: null, cacheHit: null, rebuilt: false, turn: null, model: null, estimated: null, exchanges: 0 });
     expect(asideFigures(aside([])).used).toBeNull();
   });
 
