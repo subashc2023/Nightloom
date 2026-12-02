@@ -115,6 +115,8 @@ pub(crate) fn aside_drawn(e: &TurnEvent) -> bool {
             | TurnEvent::ToolDenied { .. }
             // Item 649: an aside's running command passes its output too.
             | TurnEvent::ToolOutput { .. }
+            // Item 1091: a message reaching it mid-answer ends its text.
+            | TurnEvent::TextBoundary
     )
 }
 

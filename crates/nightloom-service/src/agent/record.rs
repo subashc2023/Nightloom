@@ -257,6 +257,9 @@ impl<'a> Recorder<'a> {
         match event {
             TurnEvent::TextDelta { text } => self.text.push_str(text),
             TurnEvent::ThinkingDelta { text } => self.thinking.push_str(text),
+            // Item 1091: a message reached the model mid-turn; what it says
+            // next is a block of its own, not more of the text before.
+            TurnEvent::TextBoundary => self.flush_prose(),
             TurnEvent::RedactedThinking => {
                 self.flush_prose();
                 // Kept for the transcript's sake and deliberately empty: the
@@ -741,6 +744,59 @@ mod tests {
         assert!(s.events().iter().any(
             |e| matches!(e, SessionEvent::UserMessage { text, .. } if text == "also echo PINEAPPLE")
         ));
+    }
+
+    /// Item 1091: his 1080 turn replayed through the translator — the reply
+    /// ends on `</ask>`, a subagent's hand-back is handed in mid-turn, the
+    /// model thinks (empty) and answers. The log holds two text blocks,
+    /// not "…</ask>The researcher…" as one.
+    #[test]
+    fn a_message_injected_mid_turn_is_logged_as_a_new_text_block() {
+        use crate::agent::translate::Translator;
+        let delta = |text: &str| {
+            serde_json::json!({"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}}).to_string()
+        };
+        let start_text = r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}"#.to_string();
+        let thought = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":""}}}"#.to_string();
+        let handback = r#"{"type":"user","origin":{"kind":"peer","handback":true},"message":{"role":"user","content":"Another Claude session sent a message: <agent-message>report</agent-message>"},"parent_tool_use_id":null}"#.to_string();
+        let lines = [
+            start_text.clone(),
+            delta("Should I?\n- Yes\n- No\n</ask>"),
+            handback,
+            thought,
+            start_text,
+            delta("The researcher has reviewed it."),
+        ];
+        let mut s = Session::new();
+        s.record_user("ask the researcher");
+        let mut t = Translator::new();
+        let mut r = Recorder::new(&mut s, "claude-opus-5-5");
+        for line in &lines {
+            for e in t.push(line) {
+                r.push(&e);
+            }
+        }
+        assert!(r.finish(Some("end_turn")));
+        let texts: Vec<String> = s
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::AssistantMessage { blocks, .. } => Some(blocks),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|b| match b {
+                ContentBlock::Text { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "Should I?\n- Yes\n- No\n</ask>",
+                "\n\nThe researcher has reviewed it."
+            ]
+        );
     }
 
     /// Backlog 339: a mid-turn message with files is logged with them.

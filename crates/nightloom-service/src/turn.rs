@@ -120,6 +120,12 @@ pub enum TurnEvent {
     PromptSuggestion {
         text: String,
     },
+    /// A message reached the model mid-turn that is not a tool's result —
+    /// a subagent's hand-back, a task's notification, a held message, a note
+    /// on stdin (item 1091): the model's next words are a new message, so
+    /// the text before it ends here and the text after starts a block of
+    /// its own. Claude Code engine only.
+    TextBoundary,
     /// A message he sent while the turn ran reached it (nightshift backlog
     /// 328): the CLI took it at its next step. `id` is the window's id for
     /// the queued message; `after` says where, in words ("after Bash",
