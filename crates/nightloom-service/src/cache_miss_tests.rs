@@ -705,3 +705,120 @@ fn a_ping_sends_the_append_its_chats_last_turn_sent_or_waits() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&ws);
 }
+
+/// Writes `api-request-shape` lines (`(ms, version, bash description,
+/// system block 2)`) to a scratch CLI session file.
+fn shape_file(tag: &str, lines: &[(i64, &str, &str, &str)]) -> PathBuf {
+    let f = scratch(tag).join("cli.jsonl");
+    let body: Vec<String> = lines
+        .iter()
+        .map(|(at, version, bash, block)| {
+            serde_json::json!({
+                "type": "api-request-shape",
+                "timestamp": Utc.timestamp_millis_opt(*at).unwrap().to_rfc3339(),
+                "shapeHash": format!("{at}"),
+                "version": version,
+                "shape": {
+                    "system": [{"text": "a"}, {"text": "b"}, {"text": block}],
+                    "tools": [{"name": "Bash", "description": bash}],
+                },
+            })
+            .to_string()
+        })
+        .collect();
+    std::fs::write(&f, body.join("\n")).unwrap();
+    f
+}
+
+/// Items 1088/1089 (2026-12-02): the Dec 1 4:07 PM turn on chat 2d3881f4
+/// went out on CLI 2.1.334, its turn before on 2.1.332 — Bash's description
+/// changed with the update (and his folder grant added `<extra-folders>`).
+/// Tools lead the prefix, so the read was 0 whatever the grant did; the
+/// record files it as a CLI update, not as a Nightloom part.
+#[test]
+fn a_cli_update_between_turns_is_named() {
+    let at = ms("2026-12-02T00:07:24.244Z");
+    let file = shape_file(
+        "cli-update",
+        &[
+            (at - 600_000, "2.1.332", "Run a command.", "prompt"),
+            (
+                at + 2_000,
+                "2.1.334",
+                "Run a command. find skips Containers.",
+                "prompt\n<extra-folders>\n/x\n</extra-folders>",
+            ),
+        ],
+    );
+    let req = Request {
+        kind: Kind::Turn,
+        chat: "2d3881f4-6197-4e63-8982-23ab6f85c0ca".into(),
+        project: None,
+        at_ms: at,
+        read: 0,
+        context: 159_966,
+        last_ms: Some(at - 600_000),
+        one_hour: true,
+        cost_usd: Some(2.21),
+        chosen: None,
+        cli_file: Some(file.clone()),
+        ask_dir: None,
+    };
+    let rec = examine(&req).expect("an unexplained miss");
+    assert_eq!(rec.part, CLI_UPDATE);
+    assert!(
+        rec.how
+            .starts_with("the CLI updated 2.1.332 → 2.1.334 between these requests"),
+        "{}",
+        rec.how
+    );
+    assert!(rec.changed.contains(&"tools".to_string()), "{rec:?}");
+    // The same two shapes on one version keep the part that changed.
+    let same = shape_file(
+        "cli-same",
+        &[
+            (at - 600_000, "2.1.334", "Run a command.", "prompt"),
+            (at + 2_000, "2.1.334", "Run a command.", "prompt\nmore"),
+        ],
+    );
+    let rec = examine(&Request {
+        cli_file: Some(same),
+        ..req.clone()
+    })
+    .expect("an unexplained miss");
+    assert_eq!(rec.part, "system block 2");
+    assert_eq!(cli_update_words("", "2.1.334"), None);
+}
+
+/// Item 1090 (2026-12-02): a ping whose read stopped right after the system
+/// blocks is put down to the first message, which lists the CLI's deferred
+/// tools — in all three logged cases a user MCP server (`openalex`) had
+/// not connected when the request went out.
+#[test]
+fn a_read_that_stops_at_the_first_message_names_the_deferred_tool_list() {
+    let at = ms("2026-11-27T22:10:46.822Z");
+    let block = "p".repeat(40_000);
+    let file = shape_file(
+        "first-message",
+        &[(at - 3_300_000, "2.1.332", "Run.", &block)],
+    );
+    // The whole prefix is ~40 KB: a read of ~12k tokens ends at its end.
+    let req = Request {
+        kind: Kind::Ping,
+        chat: "8aa62fa4".into(),
+        project: None,
+        at_ms: at,
+        read: 12_000,
+        context: 119_118,
+        last_ms: Some(at - 3_300_000),
+        one_hour: true,
+        cost_usd: Some(0.36),
+        chosen: None,
+        cli_file: Some(file),
+        ask_dir: None,
+    };
+    let rec = examine(&req).expect("an unexplained miss");
+    assert_eq!(rec.part, "messages");
+    assert!(rec.how.ends_with("(item 1090)"), "{}", rec.how);
+    assert!(rec.how.contains("deferred tools"), "{}", rec.how);
+}

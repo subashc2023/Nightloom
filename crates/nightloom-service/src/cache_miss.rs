@@ -513,6 +513,8 @@ pub struct Shape {
 pub struct Stamped {
     pub at_ms: i64,
     pub hash: String,
+    /// The CLI's version on the line (`2.1.334`); empty when absent.
+    pub version: String,
     pub shape: Shape,
 }
 
@@ -523,6 +525,8 @@ struct ShapeLine {
     timestamp: String,
     #[serde(rename = "shapeHash", default)]
     shape_hash: String,
+    #[serde(default)]
+    version: String,
     shape: Shape,
 }
 
@@ -543,6 +547,7 @@ pub fn read_shapes(file: &Path) -> Vec<Stamped> {
             Some(Stamped {
                 at_ms: at.timestamp_millis(),
                 hash: s.shape_hash,
+                version: s.version,
                 shape: s.shape,
             })
         })
@@ -912,6 +917,31 @@ fn mcp_words(d: &Diff) -> String {
     )
 }
 
+/// The part a miss is filed under when the CLI's version changed between
+/// the two requests: its own texts moved, not Nightloom's.
+pub const CLI_UPDATE: &str = "CLI update";
+
+/// Said of a read that stopped right after the system blocks (item 1090,
+/// 2026-12-02): the first message carries the CLI's list of deferred tools,
+/// which names every MCP server connected when the request went out. All
+/// three such misses logged (Nov 16, Nov 27) were requests sent before his
+/// user server `openalex` had connected, after a first request that had it
+/// (its MCP logs, `~/Library/Caches/claude-cli-nodejs/*/mcp-logs-openalex`).
+pub const FIRST_MESSAGE_WORDS: &str = " — the read stopped at the first message, which lists the \
+     CLI's deferred tools: an MCP server that connected for one request and not the other \
+     changes it (item 1090)";
+
+/// "the CLI updated A → B between these requests" when both versions are
+/// known and differ.
+pub fn cli_update_words(was: &str, now: &str) -> Option<String> {
+    (!was.is_empty() && !now.is_empty() && was != now).then(|| {
+        format!(
+            "the CLI updated {was} → {now} between these requests, so its own tool and \
+             prompt texts changed (expected; nothing Nightloom sends)"
+        )
+    })
+}
+
 /// Judge `req` and, for an unexplained miss, the record to log. Reads the
 /// CLI session file and the chat's prints; writes nothing.
 pub fn examine(req: &Request) -> Option<Record> {
@@ -943,6 +973,15 @@ pub fn examine(req: &Request) -> Option<Record> {
             && let Some(mut d) = diff_shapes(&base.shape, &now.shape)
         {
             d.how = format!("the CLI's request shapes{}", mcp_words(&d));
+            // Items 1088/1089 (2026-12-02): the CLI updated between the two
+            // requests (2.1.326 → 2.1.327 on Nov 17, 2.1.332 → 2.1.334 on
+            // Dec 1), so its own tool and prompt texts changed — nothing
+            // Nightloom sends; named so the digest does not file it as a
+            // Nightloom cause.
+            if let Some(words) = cli_update_words(&base.version, &now.version) {
+                d.part = CLI_UPDATE.into();
+                d.how = format!("{words}; {}", d.how);
+            }
             diff = Some(d);
         }
     }
@@ -981,15 +1020,20 @@ pub fn examine(req: &Request) -> Option<Record> {
                 diff = Some(match located {
                     Some(part) => Diff {
                         changed: vec![part.clone()],
-                        part,
                         how: format!(
-                            "where the read stopped in the last request shape (estimate{})",
+                            "where the read stopped in the last request shape (estimate{}){}",
                             if unchanged {
                                 "; Nightloom's own parts unchanged, so the CLI's side"
                             } else {
                                 "; no prefix print to compare"
+                            },
+                            if part == "messages" {
+                                FIRST_MESSAGE_WORDS
+                            } else {
+                                ""
                             }
                         ),
+                        part,
                         ..Diff::default()
                     },
                     None => Diff {
