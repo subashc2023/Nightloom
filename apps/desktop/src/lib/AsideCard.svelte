@@ -257,6 +257,10 @@
    */
   const resizable = $derived(movable && !minimized && !folded);
   let rz = $state<Rect | null>(null);
+  /** Item 1069 (his "every time i let go of the resizing thing it like glitches out for a sec"): the entrance
+   *  (`aside-card-in`, from opacity 0) plays once. `.resizing` set `animation: none`, and letting go took it off,
+   *  which started the entrance again — the card blinked out and back on every release. */
+  let entered = $state(false);
   /** The card's width as drawn, and the transcript viewport's height: the room a kept size is drawn in. */
   let cardWidth = $state(0);
   let viewH = $state(0);
@@ -292,7 +296,9 @@
     const y0 = e.clientY;
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture?.(e.pointerId);
-    rz = start;
+    entered = true;
+    // Item 1069: ~~`rz = start` here~~ — the card is held (fixed, its rows by the live size) only once the pointer
+    // moves, so a press alone changes nothing (it moved the ⋯ the first time he touched an edge).
     const move = (m: PointerEvent) => (rz = resizeRect(start, edge, m.clientX - x0, m.clientY - y0, bounds));
     const up = () => {
       el.removeEventListener("pointermove", move);
@@ -311,8 +317,12 @@
     if (done.width === start.width && done.height === start.height) return;
     a.size = { width: Math.round(done.width), height: Math.round(done.height) };
     const shifted = Math.round(done.left) !== Math.round(start.left) || Math.round(done.top) !== Math.round(start.top);
+    // Item 1069: a card not placed by its own top/left — one in the foot stack (right-aligned in the column's flow,
+    // so a wider card grew leftward on release), or one drawn above its passage (its top follows its height) — is
+    // kept where it was let go, as a card whose top or left moved is; else it jumped on release.
+    const unpinned = moved === null && (placement === null || placement.side === "above");
     const f = frame?.getBoundingClientRect();
-    if (shifted && f) {
+    if ((shifted || unpinned) && f) {
       // Its top or left moved: kept there, in the column's px, as a moved card is (item 734).
       const v = viewport?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
       a.moved = landMoved(
@@ -507,6 +517,7 @@
   class:over-zone={zone !== null}
   class:sized={kept !== null || rz !== null}
   class:resizing={rz !== null}
+  class:entered
   role="note"
   aria-label="aside, not part of the chat"
   bind:this={root}
@@ -534,6 +545,9 @@
           : undefined}
   style:position={rz ? "fixed" : position}
   onkeydown={cardKeys}
+  onanimationend={(e) => {
+    if (e.target === root) entered = true;
+  }}
 >
   {#if minimized}
   <!-- Item 735 (blocker 2008): minimized, the card is this one line — its
@@ -996,6 +1010,10 @@
   .aside-card.sized .aside-card-body.shared :global(.transcript.compact) {
     flex: 1 1 auto;
     min-height: 0;
+  }
+  /* Item 1069: the entrance has played; it never starts again (a class coming off must not restart it). */
+  .aside-card.entered {
+    animation: none;
   }
   .aside-card.resizing {
     z-index: 15;

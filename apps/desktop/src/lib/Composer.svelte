@@ -4138,6 +4138,7 @@
   class:compact
   class:fit-1={fit === 1}
   class:fit-0={fit === 0}
+  class:fit-inline={fit < 2}
   data-aside-fit={aside ? fit : undefined}
   class:dropping={dragDepth > 0}
   class:hc-grip={handoffCardUp}
@@ -4834,7 +4835,9 @@
         {/if}
       {/if}
       {#if busy}
-        {#if fit > 0}
+        <!-- Item 1069: ~~`fit > 0`~~ — a small aside's box keeps only ⋯ and Send / Stop in its line at fit 1 too; Queue is
+             in the ⋯ menu there. -->
+        {#if fit === 2}
           <button
             class="ns-btn ghost small act"
             use:tip={aside ? "Hold this message; it goes when this answer ends" : "Hold this message; it goes when the turn ends"}
@@ -4956,7 +4959,7 @@
        the chat's bottom row and an aside's draw the same pair, as an
        aside's answer has thinking and tool rows since item 403. -->
   <!-- Item 1055: the row's left controls as one snippet — drawn in the row at full size, in the ⋯ menu when small. -->
-  {#snippet boxPicks()}
+  {#snippet attachBtn()}
       <!-- Item 607 (his "remove the word attach on the button so that it's
            just like the plus icon thing"): under Filament the plus alone,
            named by its tooltip and label; Classic keeps its word. -->
@@ -4969,6 +4972,10 @@
       >
         <Icon name="plus" /><span class="fold-word">Attach</span>
       </button>
+  {/snippet}
+  <!-- Item 1069: `withAttach` false in a small aside's ⋯ menu, where Attach sits with the other actions. -->
+  {#snippet boxPicks(withAttach = true)}
+      {#if withAttach}{@render attachBtn()}{/if}
       <!-- The model and effort buttons (backlog 112, board 10's A): each
            opens its menu above; the top bar's chip no longer names the
            model (blocker 141). ~~Disabled while a turn runs or a connect
@@ -5097,7 +5104,7 @@
       data-composer-row={composerRow.value}
       data-model-family={family}
       bind:this={moreEl}
-      use:floatMenu={{ anchor: moreBtn, align: "left" }}
+      use:floatMenu={{ anchor: moreBtn, align: "right" }}
       in:hudIn|global={{ anchor: moreBtn }}
       out:hudOut|global
       onkeydown={(e) => {
@@ -5108,31 +5115,48 @@
         moreBtn?.focus();
       }}
     >
+      <!-- Item 1069 (his "looks like you jus stuffed all of the buttons in a thing in a random order"): ~~four wrapped
+           groups in the order the full box draws them~~ — four labelled sections, most used first, each laid on its
+           own grid so nothing wraps at random: the model and effort (one per line, full width), what the transcript
+           shows (three equal switches), the actions (attach, Queue, Ask aside, Council, Hand off), and the cache
+           (keep warm, the cache line; hidden when there is neither). The token estimate is the menu's foot. -->
       {#if asideBlock}<div class="more-line" role="status">{@render asideLine()}</div>{/if}
-      <div class="more-group">{@render boxPicks()}</div>
-      {#if aside && !busy && app.connection?.engine === "claude-code"}
-        <div class="more-group">
-              <button
-                class="ns-btn ghost small act fil-btn fil-ghost"
-                data-aside-ask-aside
-                use:tip={"Ask aside: a new aside off the same chat, beside this one — answered from the chat's context, recorded nowhere"}
-                disabled={boxEmpty || asideBlock !== null}
-                onclick={() => void submitAside()}
-              >
-                <FilamentMark kind="aside" /><span class="fold-word">Ask aside</span><span class="short-word">Aside</span>
-              </button>
-              {@render asideCouncil()}
+      <section class="more-sec more-model" aria-label="Model">
+        <div class="more-k" aria-hidden="true">model</div>
+        <div class="more-picks">{@render boxPicks(false)}</div>
+      </section>
+      {#if fit !== 1}
+      <section class="more-sec more-show" aria-label="Show">
+        <div class="more-k" aria-hidden="true">show</div>
+        <div class="more-toggles" class:two={classic()}>
+          {#if !classic()}{@render transcriptToggles()}{/if}
+          {@render formatChip()}
         </div>
+      </section>
       {/if}
-      {#if (fit === 0 && busy) || handoffStayed || shown}
-        <div class="more-group">
-          {#if fit === 0 && busy}
+      <section class="more-sec more-act" aria-label="Actions">
+        <div class="more-k" aria-hidden="true">actions</div>
+        <div class="more-acts">
+          {@render attachBtn()}
+          {#if fit < 2 && busy}
             <button
               class="ns-btn ghost small act"
               use:tip={aside ? "Hold this message; it goes when this answer ends" : "Hold this message; it goes when the turn ends"}
               onclick={enqueue}
               disabled={boxEmpty}>Queue</button
             >
+          {/if}
+          {#if aside && !busy && app.connection?.engine === "claude-code"}
+            <button
+              class="ns-btn ghost small act fil-btn fil-ghost"
+              data-aside-ask-aside
+              use:tip={"Ask aside: a new aside off the same chat, beside this one — answered from the chat's context, recorded nowhere"}
+              disabled={boxEmpty || asideBlock !== null}
+              onclick={() => void submitAside()}
+            >
+              <FilamentMark kind="aside" /><span class="fold-word">Ask aside</span><span class="short-word">Aside</span>
+            </button>
+            {@render asideCouncil()}
           {/if}
           {#if handoffStayed}
             <button
@@ -5141,18 +5165,19 @@
               onclick={() => reopenHandoff()}
             ><Icon name="branch" size={12} /> Hand off</button>
           {/if}
-          {#if shown}
-            <span class="draft-tokens mono act" data-fold-step="tokens" use:tip={shown.title}
-              ><span class="fold-word">{shown.long}</span><span class="short-word">{shown.short}</span></span
-            >
-          {/if}
+        </div>
+      </section>
+      <section class="more-sec more-cache" aria-label="Cache">
+        <div class="more-k" aria-hidden="true">cache</div>
+        <div class="more-chips">{@render cacheChips()}</div>
+      </section>
+      {#if shown}
+        <div class="more-foot">
+          <span class="draft-tokens mono act" data-fold-step="tokens" use:tip={shown.title}
+            ><span class="fold-word">{shown.long}</span><span class="short-word">{shown.short}</span></span
+          >
         </div>
       {/if}
-      <div class="more-group more-chips">
-        {#if !classic()}{@render transcriptToggles()}{/if}
-        {@render formatChip()}
-        {@render cacheChips()}
-      </div>
     </div>
   {/snippet}
   {#snippet transcriptToggles()}
@@ -5271,6 +5296,15 @@
       {#if !classic()}{@render transcriptToggles()}{/if}
       {@render formatChip()}
       {@render cacheChips()}
+    </div>
+  {:else if aside && fit === 1}
+    <!-- Item 1069: one row as the aside grows (his 1055 "at most one line … showing as you expand") — ~~⋯ and Send
+         ▾ in a row under the text, which moved them into the box's line the first time a resize took the card under
+         240 px~~ — ⋯ and Send stay in the box's line at fit 1 and 0 alike, so a resize never moves them; fit 1 adds
+         this one line of the transcript switches (they leave the ⋯ menu while it shows). -->
+    <div class="bottom-row aside-strip">
+      {#if !classic()}{@render transcriptToggles()}{/if}
+      {@render formatChip()}
     </div>
   {:else if aside}
     <!-- Item 1055: a small aside — no bottom row; its chips are in the ⋯ menu. -->
@@ -5880,17 +5914,27 @@
     flex-wrap: nowrap;
     min-height: 0;
   }
-  .composer.aside.fit-0 .row {
+  /* Item 1069: ~~fit 0 only~~ — fit 1 and 0 alike (`fit-inline`), so ⋯ and Send never move when a resize crosses
+     between them. */
+  .composer.aside.fit-inline .row {
     position: absolute;
     right: 6px;
     bottom: 6px;
     gap: 6px;
   }
-  .composer.aside.fit-0 .ta-wrap {
+  .composer.aside.fit-inline .ta-wrap {
     padding-right: 128px;
   }
-  .composer.aside.fit-0 .card {
+  .composer.aside.fit-inline .card {
     min-height: 44px;
+  }
+  /* Item 1069: fit 1's one line — the transcript switches, one row that never wraps (clipped at its right if the
+     card is narrower than the three). */
+  .composer.aside .bottom-row.aside-strip {
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    overflow: hidden;
+    gap: 6px;
   }
   .more-btn {
     min-width: 30px;
@@ -5926,15 +5970,97 @@
     border-radius: 10px;
     box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
   }
-  .more-group {
+  /* Item 1069: the ⋯ menu's sections — a small mono label over each, a hairline between, every control on a grid
+     (no random wrap): pickers one per line at full width, the switches three equal columns, actions two columns. */
+  .composer.aside.more-menu {
+    width: 288px;
+    gap: 0;
+    padding: 6px 10px 8px;
+  }
+  .more-sec {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 0;
+  }
+  .more-sec + .more-sec {
+    border-top: 1px solid var(--line);
+  }
+  .more-cache:not(:has(.ns-chip)) {
+    display: none;
+  }
+  .more-k {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+  .more-picks,
+  .more-chips {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
     gap: 6px;
   }
-  .more-group + .more-group {
-    padding-top: 8px;
+  .more-menu .more-picks :global(.pick-wrap),
+  .more-menu .more-picks :global(.pick-btn),
+  .more-menu .more-chips :global(.ns-chip) {
+    width: 100%;
+    max-width: none;
+    box-sizing: border-box;
+  }
+  .more-menu .more-picks :global(.pick-btn) {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+  }
+  .more-menu .more-picks :global(.pick-chev) {
+    margin-left: auto;
+  }
+  .more-menu .more-chips :global(.ns-chip) {
+    justify-content: flex-start;
+    white-space: normal;
+    text-align: left;
+  }
+  .more-toggles {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .more-toggles.two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .more-menu .more-toggles :global(.ns-chip) {
+    justify-content: center;
+    min-width: 0;
+  }
+  .more-acts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .more-acts > :global(*) {
+    min-width: 0;
+  }
+  .more-menu .more-acts :global(.ns-btn) {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .more-acts :global(.council-wrap) {
+    display: flex;
+  }
+  /* Attach says its word here (the plus alone is the full box's look, item 607). */
+  .more-acts :global(.attach .fold-word) {
+    display: inline;
+  }
+  .more-foot {
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 6px;
     border-top: 1px solid var(--line);
+    color: var(--dim);
+    font-size: 11.5px;
   }
   .more-line {
     color: var(--dim);
