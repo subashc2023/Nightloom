@@ -829,6 +829,9 @@
   function note(text: string, open: string | null = null) {
     toast = text;
     toastChat = open;
+    // Item 1075: every toast here is written to the host's toast log too, so one that went before he read it can
+    // be read back on the Mac. Best effort: an older host answers 404, a lost host nothing.
+    void client?.toastLog(text).catch(() => {});
     setTimeout(() => {
       if (toast === text) toast = null;
     }, 4000);

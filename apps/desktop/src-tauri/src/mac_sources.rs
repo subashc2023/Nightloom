@@ -308,12 +308,10 @@ pub(crate) fn ask_from_phone(app: &AppHandle, source: Source) -> Result<String, 
     app.emit(ASKED, source.id()).map_err(|e| e.to_string())?;
     {
         use tauri_plugin_notification::NotificationExt;
-        let _ = app
-            .notification()
-            .builder()
-            .title("Home asks to read ".to_string() + source.name())
-            .body("From your phone. Settings → Home is open at it: press Allow there.")
-            .show();
+        let title = "Home asks to read ".to_string() + source.name();
+        let body = "From your phone. Settings → Home is open at it: press Allow there.";
+        nightloom_service::toast_log::log(body, None, "banner", Some(&title));
+        let _ = app.notification().builder().title(title).body(body).show();
     }
     Ok(format!(
         "Settings → Home is open on the Mac at {}. Press Allow there.",

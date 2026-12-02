@@ -2056,6 +2056,30 @@ export function openUrl(url: string): Promise<null> {
   return invoke("open_url", { url });
 }
 
+/** Item 1075: one toast, banner or push as the log keeps it
+ *  (`~/.nightloom/logs/toasts-errors.jsonl` / `toasts-info.jsonl`). */
+export interface ToastLogEntry {
+  /** Local wall time, 12-hour. */
+  time: string;
+  at_ms: number;
+  text: string;
+  kind: "error" | "info";
+  /** `window`, an aside's window label, `banner`, `phone` or `push`. */
+  source: string;
+  /** A banner's title, or a toast's button. */
+  title?: string | null;
+}
+
+/** Item 1075: write one toast to the toast log. Best effort. */
+export function toastLog(text: string, kind: "error" | "info", source: string, action: string | null): Promise<null> {
+  return invoke("toast_log", { text, kind, source, action });
+}
+
+/** Item 1075: the notification history, newest first. */
+export function toastHistory(limit = 300): Promise<ToastLogEntry[]> {
+  return invoke("toast_history", { limit });
+}
+
 /** Post a banner through the OS notification centre (nightshift backlog
  *  079). Whether to — the window's focus, the setting — is decided here in
  *  `notify.ts`; the backend only posts. */

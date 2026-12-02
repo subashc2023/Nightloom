@@ -832,15 +832,18 @@ impl Host for DesktopHost {
     fn phone_key_asked(&self, ask: &nightloom_service::phone_keys::Asked) {
         let _ = self.app.emit(PHONE_KEY_ASKED, &ask.id);
         use tauri_plugin_notification::NotificationExt;
+        let title = "A phone asks to send from Nightloom";
+        let body = format!(
+            "{} asks. Settings → Phone is open at it: type the code your phone shows to allow it. If you did not just ask on your phone, press Don't allow.",
+            ask.name
+        );
+        nightloom_service::toast_log::log(&body, None, "banner", Some(title));
         let _ = self
             .app
             .notification()
             .builder()
-            .title("A phone asks to send from Nightloom")
-            .body(format!(
-                "{} asks. Settings → Phone is open at it: type the code your phone shows to allow it. If you did not just ask on your phone, press Don't allow.",
-                ask.name
-            ))
+            .title(title)
+            .body(body)
             .show();
     }
 
@@ -2185,15 +2188,39 @@ pub fn push_note(
     };
     let at_the_mac = crate::wake::idle_seconds().is_some_and(|s| s < AT_THE_MAC.as_secs_f64());
     tauri::async_runtime::spawn(async move {
-        push.notify(nightloom_service::push::Note {
-            what,
-            chat,
-            label,
-            project,
-            at_the_mac,
-            detail,
-        })
-        .await;
+        // Item 1075: each push, and what became of it, in the toast log.
+        let about = format!(
+            "{}{}{}",
+            what.words(),
+            label
+                .as_deref()
+                .map(|l| format!(" — {l}"))
+                .unwrap_or_default(),
+            detail
+                .as_deref()
+                .map(|d| format!(": {d}"))
+                .unwrap_or_default()
+        );
+        let sent = push
+            .notify(nightloom_service::push::Note {
+                what,
+                chat,
+                label,
+                project,
+                at_the_mac,
+                detail,
+            })
+            .await;
+        let outcome = match (sent.skipped, sent.failed) {
+            (Some(why), _) => format!("not pushed ({why})"),
+            (None, 0) => format!("pushed to {} phone(s)", sent.sent),
+            (None, n) => format!("push failed on {n} phone(s), sent to {}", sent.sent),
+        };
+        // A delivery that failed is an error; else the words decide (a turn
+        // that failed files as one, a finished turn as routine).
+        let kind = (sent.skipped.is_none() && sent.failed > 0)
+            .then_some(nightloom_service::toast_log::Kind::Error);
+        nightloom_service::toast_log::log(&format!("{about} — {outcome}"), kind, "push", None);
     });
 }
 

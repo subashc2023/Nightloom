@@ -44,6 +44,7 @@ mod saved_prompt_routes;
 mod shortcut_routes;
 pub mod sync_routes;
 pub mod tailnet;
+mod toast_routes;
 pub mod token;
 mod voice_ws;
 
@@ -1014,6 +1015,8 @@ fn router(shared: Arc<Shared>) -> Router {
         .merge(job_routes::router())
         // Item 744: Siri / Action Button Shortcuts (plain-text answers).
         .merge(shortcut_routes::router())
+        // Item 1075: the phone page's toasts, into the Mac's toast log.
+        .merge(toast_routes::router())
         // Item 763 H8: the phone's Home screen and `GET /shortcut/needs`.
         .merge(home_phone_routes::router())
         .merge(sync_routes::router(shared.host.sync()))

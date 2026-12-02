@@ -6,7 +6,7 @@ import { CURATED, thinkingString, type ConnectionDraft } from "../catalog";
 import { refreshWithin } from "../afterWrite";
 import { cli } from "../cliUpdate.svelte";
 import { autoPassAllowedHere, deferredRecheckAt, handoffPassDue, nightlyReady, usageGate } from "../autoPass";
-import { buildNotices, dailyDue, saveCentreSeen, saveDailyPrefs, saveDismissed, saveLastDaily, saveSeenStamp, withSeen, type DailyPrefs, type Notice } from "../centre";
+import { buildNotices, canaryToastsNow, loadCanaryToasted, saveCanaryToasted, dailyDue, saveCentreSeen, saveDailyPrefs, saveDismissed, saveLastDaily, saveSeenStamp, withSeen, type DailyPrefs, type Notice } from "../centre";
 import type { NightshiftRow } from "../types";
 import { showNightshift } from "./nightshift.svelte";
 import { showNote, AGENTS_MD, reviewProposal } from "./notes.svelte";
@@ -455,9 +455,10 @@ export async function stopDream(): Promise<void> {
  * the first refresh of a window, which would announce the whole backlog.
  */
 let centreSeen: Set<string> | null = null;
-/** Item 758's canary: the alarms this window has already toasted (each one
- *  toasts once, and stays in the bell until dismissed). */
-const canaryToasted = new Set<string>();
+/** Item 758's canary: the alarms already toasted (each one toasts once, and
+ *  stays in the bell until dismissed). ~~This window's alone~~ — item 1075:
+ *  kept across relaunches, so a notice no longer re-toasts at every launch. */
+let canaryToasted: Set<string> | null = null;
 let canaryListening = false;
 
 /** The backend's `flat-canary` (a new chat's second request read under 95%
@@ -503,11 +504,14 @@ export async function refreshCentre(): Promise<void> {
     curated: CURATED.anthropic ?? [],
     canary,
   });
+  canaryToasted ??= loadCanaryToasted();
   for (const n of app.centre.notices) {
-    if (n.kind === "canary" && !canaryToasted.has(n.id)) {
-      canaryToasted.add(n.id);
-      addToast(n.title);
-    }
+    if (n.kind !== "canary" || canaryToasted.has(n.id)) continue;
+    // Item 1075: a stale notice (logged over a day ago) is marked toasted without a toast; it stays in the bell.
+    const toast = canaryToastsNow(n, canaryToasted, Date.now());
+    canaryToasted.add(n.id);
+    saveCanaryToasted(canaryToasted);
+    if (toast) addToast(n.title);
   }
   // A first run has no stamp on record: the one seen now becomes it, so
   // the next roll is the first release the bell announces.

@@ -1730,6 +1730,8 @@ fn main() {
             commands::chat::arm_wake,
             commands::chat::schedule_log,
             commands::system::frontend_error_log,
+            commands::system::toast_log,
+            commands::system::toast_history,
             commands::chat::schedule_probe,
             commands::chat::set_chat_kind,
             commands::chat::set_chat_folders,

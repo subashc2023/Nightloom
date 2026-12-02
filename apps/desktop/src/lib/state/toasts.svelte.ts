@@ -1,5 +1,6 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
 import { app } from "../state.svelte";
+import * as api from "../api";
 
 let toastSeq = 0;
 
@@ -25,6 +26,37 @@ export function toastMs(text: string, action?: unknown): number {
   return action ? ACTION_TOAST_MS : TOAST_MS;
 }
 
+/**
+ * Item 1075: every toast this window shows, as it shows (a new one, a settled result), is written to the toast
+ * log — `~/.nightloom/logs/toasts-errors.jsonl` when `isImportantToast` holds, else `toasts-info.jsonl` — and
+ * kept here for the bell's Toasts tab while the backend cannot be read (the suite, a dev page). A progress
+ * toast's step-by-step words (`updateToast`) are not logged; its start and its result are.
+ */
+export const TOAST_KEEP = 200;
+export const toastHistory: { text: string; kind: "error" | "info"; at: number; action?: string }[] = $state([]);
+
+/** This window's name in the log: `window` for the main one, else its label (an aside's own window). */
+function windowSource(): string {
+  try {
+    const label = (globalThis as { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } }).__TAURI_INTERNALS__?.metadata
+      ?.currentWindow?.label;
+    return !label || label === "main" ? "window" : label;
+  } catch {
+    return "window";
+  }
+}
+
+export function logToast(text: string, action?: { label: string }): void {
+  const kind = isImportantToast(text) ? "error" : "info";
+  toastHistory.unshift(action ? { text, kind, at: Date.now(), action: action.label } : { text, kind, at: Date.now() });
+  if (toastHistory.length > TOAST_KEEP) toastHistory.length = TOAST_KEEP;
+  try {
+    void api.toastLog(text, kind, windowSource(), action?.label ?? null).catch(() => {});
+  } catch {
+    // No backend (the suite's mocked api, a plain page): the in-window list still has it.
+  }
+}
+
 const timers = new Map<number, { timer: ReturnType<typeof setTimeout>; left: number; since: number }>();
 
 function arm(id: number, ms: number): void {
@@ -36,6 +68,7 @@ export function addToast(text: string, action?: { label: string; run: () => void
   const id = ++toastSeq;
   app.toasts.push(action ? { id, text, action } : { id, text });
   arm(id, ms ?? toastMs(text, action));
+  logToast(text, action);
 }
 
 /**
@@ -47,6 +80,7 @@ export function progressToast(text: string, action?: { label: string; run: () =>
   const id = ++toastSeq;
   const since = Date.now();
   app.toasts.push(action ? { id, text, action, since } : { id, text, since });
+  logToast(text, action);
   return id;
 }
 
@@ -75,9 +109,11 @@ export function settleToast(
     }
     const fresh = ++toastSeq;
     app.toasts.push(action ? { id: fresh, text, action } : { id: fresh, text });
+    logToast(text, action);
     return fresh;
   }
   app.toasts[i] = action ? { id, text, action } : { id, text };
+  logToast(text, action);
   if (!opts.stay) arm(id, toastMs(text, action));
   return id;
 }

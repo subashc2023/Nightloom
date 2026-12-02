@@ -18,7 +18,8 @@ function safeSet(k: string, v: string): void {
   }
 }
 
-export type CentreMode = "needs" | "digest";
+// Item 1075: "toasts", the notification history.
+export type CentreMode = "needs" | "digest" | "toasts";
 
 /** The badge's words (`badgeWords` in needsYou.ts). */
 export type BadgeWords = { n: number; word: string; waiting: boolean } | null;
@@ -43,7 +44,8 @@ const MODE_KEY = "nightloom.centreMode";
 const SEEN_KEY = "nightloom.needsSeen";
 
 export function loadCentreMode(): CentreMode {
-  return safeGet(MODE_KEY) === "digest" ? "digest" : "needs";
+  const m = safeGet(MODE_KEY);
+  return m === "digest" || m === "toasts" ? m : "needs";
 }
 export function saveCentreMode(m: CentreMode): void {
   safeSet(MODE_KEY, m);
