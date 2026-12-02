@@ -8,9 +8,10 @@
 //! compacted [`LEAD_MS`] before its 1-hour cache runs out — by the same
 //! "ledger + record" compact his click runs ([`crate::compact_ledger`]).
 //! His next message then starts from the ledger instead of paying to write
-//! the whole context again. A Mac that slept through the moment compacts
-//! when it wakes: the saving is the same, since the cold price is paid at
-//! his next message either way.
+//! the whole context again. **Never a chat already cold** (item 1099, his
+//! rule 2026-12-02: "unless i approve it myself"): a Mac that slept through
+//! the moment, or a chat cold at launch, is left alone — a cold chat
+//! compacts only by his Compact click or his explicit yes.
 //!
 //! **Never a surprise** ([`decide`]): never while a turn or an aside runs,
 //! never with a message queued or scheduled for the chat, never a chat on
@@ -204,9 +205,8 @@ pub enum Why {
     Queued,
     /// Tried once for this reply (done, failed or undone).
     Tried,
-    /// Item 1063b: the cache is already cold. Only the away server says
-    /// it (`fly_compact::decide`): a cold chat is the Mac's to compact when
-    /// it wakes; [`decide`] itself never returns it.
+    /// The cache is already cold (item 1099): never compacted
+    /// automatically, on the Mac or the away server; only his own click.
     Cold,
 }
 
@@ -254,9 +254,15 @@ pub fn decide(f: &Facts, now: i64) -> Decision {
     if f.kept_warm {
         return Decision::No(Why::KeptWarm);
     }
-    let at = cold_at(&reply, f.touched_ms) - LEAD_MS;
+    let cold = cold_at(&reply, f.touched_ms);
+    let at = cold - LEAD_MS;
     if now < at {
         return Decision::Wait(at);
+    }
+    // Item 1099: already cold (the Mac slept through it, or the app just
+    // launched) — the cold price is paid; compacting now only surprises him.
+    if now >= cold {
+        return Decision::No(Why::Cold);
     }
     if f.queued {
         return Decision::No(Why::Queued);
@@ -385,8 +391,11 @@ mod tests {
         assert_eq!(decide(&f, 0), Decision::Wait(at));
         assert_eq!(decide(&f, at - 1), Decision::Wait(at));
         assert_eq!(decide(&f, at), Decision::Compact);
-        // A Mac that slept through it compacts when it wakes.
-        assert_eq!(decide(&f, 9 * TTL_MS), Decision::Compact);
+        assert_eq!(decide(&f, TTL_MS - 1), Decision::Compact);
+        // Item 1099: a chat already cold (a Mac that slept through it, or
+        // one cold at launch) is never compacted automatically.
+        assert_eq!(decide(&f, TTL_MS), Decision::No(Why::Cold));
+        assert_eq!(decide(&f, 9 * TTL_MS), Decision::No(Why::Cold));
         // A ping or an aside that read the cache moves the hour.
         let touched = Facts {
             touched_ms: Some(30 * 60_000),
@@ -397,7 +406,8 @@ mod tests {
 
     #[test]
     fn every_guard_holds_it_back() {
-        let at = TTL_MS;
+        // Inside the window: past the lead, before the cache is cold.
+        let at = TTL_MS - LEAD_MS;
         let no = |f: Facts| match decide(&f, at) {
             Decision::No(w) => Some(w),
             _ => None,
