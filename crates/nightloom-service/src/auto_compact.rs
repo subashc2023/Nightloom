@@ -1,0 +1,655 @@
+//! Auto-compact when a chat's cache is about to go cold (nightshift item
+//! 1063; his go-ahead is blocker 2417, the evidence items 1058 and 1064).
+//!
+//! **The rule.** A Claude Code chat whose last reply left more than
+//! [`FLOOR`] tokens of context, that nothing is keeping warm any more (the
+//! keep-warm schedule has no ping left: switched off, past its cap, cut by
+//! his sleep), that is not incognito or ephemeral, and that is idle, is
+//! compacted [`LEAD_MS`] before its 1-hour cache runs out — by the same
+//! "ledger + record" compact his click runs ([`crate::compact_ledger`]).
+//! His next message then starts from the ledger instead of paying to write
+//! the whole context again. A Mac that slept through the moment compacts
+//! when it wakes: the saving is the same, since the cold price is paid at
+//! his next message either way.
+//!
+//! **Never a surprise** ([`decide`]): never while a turn or an aside runs,
+//! never with a message queued or scheduled for the chat, never a chat on
+//! the 5-minute cache (it would compact five minutes after every reply),
+//! once per reply (a failure, or his Undo, is not tried again until the
+//! chat has a new reply), never a chat he marked "never auto-compact", and
+//! not at all with his Settings switch off.
+//!
+//! **Safe by 1064's two fixes.** A: an automatic compaction asks for the
+//! ledger at most twice and keeps a reply only when it has all five
+//! sections ([`ask_ledger`]); otherwise nothing is written and the chat is
+//! as it was. B: the seed carries a code-written working set and a re-read
+//! rule ([`crate::compact_ledger::working_set`]).
+//!
+//! **The way back.** The compaction is an in-place hand-off marked with the
+//! CLI session it left; Undo records that session as the chat's own again
+//! (`Session::undo_compact`). The CLI session file is never written by a
+//! compaction, so the full chat is byte for byte what it was (tested below).
+//!
+//! This module is the rule, his two switches on disk, and the retry; the
+//! shell (the desktop's `auto_compact.rs`, the Away server on Fly) owns the
+//! clock and says what is busy.
+
+use crate::compact_ledger::{self, CompactError};
+use crate::keep_warm::{Reply, TTL_MS};
+use serde::{Deserialize, Serialize};
+use std::future::Future;
+use std::path::Path;
+
+/// Only a chat whose last reply left more context than this is compacted
+/// (1064 fix C: under it the ledger is about as long as the chat, and
+/// recall was lowest on the 62k chat).
+pub const FLOOR: u64 = 150_000;
+
+/// How long before the cache goes cold the compaction starts: the ledger
+/// takes one to two minutes (1064: 105 s for a 375k chat), and an Undo
+/// inside what is left still reads the full chat's cache.
+pub const LEAD_MS: i64 = 5 * 60_000;
+
+/// His Settings switch, `<config dir>/auto-compact.json`; on with no file.
+pub const DEFAULT_FILE: &str = "auto-compact.json";
+
+/// The chat's own file, beside its keep-warm files (`<log dir>/ask/<chat>/`).
+pub const CHAT_FILE: &str = "auto-compact.json";
+
+/// The trigger an automatic compaction on the Mac records.
+pub const TRIGGER_MAC: &str = "auto-cold";
+/// The trigger a compaction made by the Away server records.
+pub const TRIGGER_FLY: &str = "fly";
+
+/// Whether `trigger` names an automatic compaction (fix A applies).
+pub fn is_auto(trigger: &str) -> bool {
+    trigger == TRIGGER_MAC || trigger == TRIGGER_FLY
+}
+
+/// His Settings switch; on with no file or an unreadable one.
+pub fn load_default(config_dir: Option<&Path>) -> bool {
+    #[derive(Deserialize)]
+    struct DefaultFile {
+        on: bool,
+    }
+    config_dir
+        .and_then(|d| std::fs::read_to_string(d.join(DEFAULT_FILE)).ok())
+        .and_then(|t| serde_json::from_str::<DefaultFile>(&t).ok())
+        .map(|f| f.on)
+        .unwrap_or(true)
+}
+
+/// Write his Settings switch.
+pub fn save_default(config_dir: &Path, on: bool) -> Result<(), String> {
+    std::fs::create_dir_all(config_dir).map_err(|e| e.to_string())?;
+    write_json(&config_dir.join(DEFAULT_FILE), &format!("{{\"on\":{on}}}"))
+}
+
+fn write_json(path: &Path, text: &str) -> Result<(), String> {
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+/// How the last automatic attempt on a chat ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Last {
+    pub at_ms: i64,
+    pub ok: bool,
+    /// Why it did not happen, when it did not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// `auto-cold` or `fly`.
+    #[serde(default)]
+    pub trigger: String,
+}
+
+/// A chat's own auto-compact file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatFile {
+    /// His "never auto-compact this chat".
+    #[serde(default)]
+    pub never: bool,
+    /// The send time of the reply an automatic compaction was last tried
+    /// for: one try per reply, so a failure or his Undo is not retried
+    /// every tick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tried_reply_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<Last>,
+}
+
+impl ChatFile {
+    /// The chat's file in `dir`; the default with none or an unreadable one.
+    pub fn load(dir: &Path) -> Self {
+        std::fs::read_to_string(dir.join(CHAT_FILE))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, dir: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string(self).map_err(|e| e.to_string())?;
+        write_json(&dir.join(CHAT_FILE), &text)
+    }
+}
+
+/// Set his "never auto-compact this chat", keeping the rest of the file.
+pub fn set_never(dir: &Path, never: bool) -> Result<ChatFile, String> {
+    let mut f = ChatFile::load(dir);
+    f.never = never;
+    f.save(dir)?;
+    Ok(f)
+}
+
+/// Mark that an automatic compaction is being tried for the reply sent at
+/// `reply_ms` (written before the attempt, so a crash is not a loop).
+pub fn mark_tried(dir: &Path, reply_ms: i64) -> Result<(), String> {
+    let mut f = ChatFile::load(dir);
+    f.tried_reply_ms = Some(reply_ms);
+    f.save(dir)
+}
+
+/// Record how the attempt ended.
+pub fn mark_outcome(dir: &Path, last: Last) -> Result<(), String> {
+    let mut f = ChatFile::load(dir);
+    f.last = Some(last);
+    f.save(dir)
+}
+
+/// What the shell knows about a chat at one tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Facts {
+    /// His Settings switch.
+    pub on: bool,
+    /// His "never auto-compact this chat".
+    pub never: bool,
+    /// The chat runs on Claude Code with a session to compact (Codex and
+    /// the API engine have none).
+    pub claude_code: bool,
+    /// An ordinary chat: not incognito, not ephemeral.
+    pub ordinary: bool,
+    /// The chat's newest reply; `None` while a message is out or before one.
+    pub reply: Option<Reply>,
+    /// When the cache was last read (a keep-warm ping or an aside), if
+    /// after the reply.
+    pub touched_ms: Option<i64>,
+    /// Keep-warm still has a ping scheduled or running for the chat.
+    pub kept_warm: bool,
+    /// A turn, an aside or a compaction is running in the chat.
+    pub busy: bool,
+    /// A message is queued, held or scheduled to send in the chat.
+    pub queued: bool,
+    /// An automatic compaction was already tried for this reply.
+    pub tried: bool,
+}
+
+/// Why nothing is compacted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Why {
+    Off,
+    Never,
+    NotClaudeCode,
+    NotOrdinary,
+    NoReply,
+    /// At or under [`FLOOR`].
+    Small,
+    /// The reply's cache is the 5-minute kind.
+    NotOneHour,
+    /// Keep-warm is still holding the cache.
+    KeptWarm,
+    Busy,
+    Queued,
+    /// Tried once for this reply (done, failed or undone).
+    Tried,
+}
+
+/// What the rule says at `now`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    Compact,
+    /// Compact at this time (unix ms) if nothing changes.
+    Wait(i64),
+    No(Why),
+}
+
+/// When the chat's cache goes cold with nothing more keeping it: an hour
+/// after its last read.
+pub fn cold_at(reply: &Reply, touched_ms: Option<i64>) -> i64 {
+    touched_ms.unwrap_or(reply.sent_ms).max(reply.sent_ms) + TTL_MS
+}
+
+/// The rule, whole (the module docs give the why of each line).
+pub fn decide(f: &Facts, now: i64) -> Decision {
+    if !f.on {
+        return Decision::No(Why::Off);
+    }
+    if f.never {
+        return Decision::No(Why::Never);
+    }
+    if !f.claude_code {
+        return Decision::No(Why::NotClaudeCode);
+    }
+    if !f.ordinary {
+        return Decision::No(Why::NotOrdinary);
+    }
+    let Some(reply) = f.reply else {
+        return Decision::No(Why::NoReply);
+    };
+    if reply.context <= FLOOR {
+        return Decision::No(Why::Small);
+    }
+    if !reply.one_hour {
+        return Decision::No(Why::NotOneHour);
+    }
+    if f.tried {
+        return Decision::No(Why::Tried);
+    }
+    if f.kept_warm {
+        return Decision::No(Why::KeptWarm);
+    }
+    let at = cold_at(&reply, f.touched_ms) - LEAD_MS;
+    if now < at {
+        return Decision::Wait(at);
+    }
+    if f.queued {
+        return Decision::No(Why::Queued);
+    }
+    if f.busy {
+        return Decision::No(Why::Busy);
+    }
+    Decision::Compact
+}
+
+/// One ledger request's answer, as [`ask_ledger`] saw it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attempt {
+    /// The reply's text, or the request's error.
+    pub reply: Result<String, String>,
+    /// Why it was refused; `None` for the one kept.
+    pub refused: Option<String>,
+}
+
+/// What asking for the ledger gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    /// The reply to finish with, or why there is none (nothing changes).
+    pub reply: Result<String, String>,
+    /// Every request made, in order (one, or two on a retry).
+    pub attempts: Vec<Attempt>,
+    /// The kept reply has all five sections (always checked, even for his
+    /// click, so telemetry can say).
+    pub sections_ok: bool,
+}
+
+impl Asked {
+    /// Requests after the first.
+    pub fn retries(&self) -> u32 {
+        self.attempts.len().saturating_sub(1) as u32
+    }
+}
+
+/// Ask for the ledger. His click (`strict` false) asks once and keeps
+/// today's check. An automatic compaction (`strict`, fix A) keeps a reply
+/// only when it has all five sections, and asks once more when the first
+/// request fails or its reply is refused (1064: a retry of the same request
+/// succeeded both times Sonnet's first reply was a classifier's refusal).
+/// `ask` runs one request; it gets the attempt's number from 1.
+pub async fn ask_ledger<F, Fut>(strict: bool, mut ask: F) -> Asked
+where
+    F: FnMut(u32) -> Fut,
+    Fut: Future<Output = Result<String, String>>,
+{
+    let tries = if strict { 2 } else { 1 };
+    let mut attempts = Vec::new();
+    let mut why = String::new();
+    for n in 1..=tries {
+        let reply = ask(n).await;
+        let refused = match &reply {
+            Ok(text) => compact_ledger::check_reply(text, strict)
+                .err()
+                .map(|e: CompactError| e.to_string()),
+            Err(e) => Some(format!(
+                "The ledger request failed: {} — nothing changed",
+                e.trim()
+            )),
+        };
+        let kept = refused.is_none();
+        attempts.push(Attempt {
+            reply: reply.clone(),
+            refused: refused.clone(),
+        });
+        if kept {
+            let text = reply.unwrap_or_default();
+            let sections_ok = compact_ledger::missing_sections(&text).is_empty();
+            return Asked {
+                reply: Ok(text),
+                attempts,
+                sections_ok,
+            };
+        }
+        why = refused.unwrap_or_default();
+    }
+    if strict {
+        why = format!("{why} (asked twice)");
+    }
+    Asked {
+        reply: Err(why),
+        attempts,
+        sections_ok: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compact_ledger::{Folder, plan};
+    use nightloom_core::{ChatKind, ChatMode, CompactMark, Session};
+
+    fn reply(context: u64, sent_ms: i64) -> Reply {
+        Reply {
+            sent_ms,
+            context,
+            one_hour: true,
+        }
+    }
+
+    fn facts(context: u64) -> Facts {
+        Facts {
+            on: true,
+            never: false,
+            claude_code: true,
+            ordinary: true,
+            reply: Some(reply(context, 0)),
+            touched_ms: None,
+            kept_warm: false,
+            busy: false,
+            queued: false,
+            tried: false,
+        }
+    }
+
+    const WHOLE: &str = "## 1. Now\nstate\n\n## 2. His standing instructions from this chat\nnone\n\n## 3. Topics\n- **a: b**\n\n## 4. Things said once\nnone\n\n## 5. Open questions\nnone\n";
+    const CUT: &str = "## 1. Now\nstate\n\n## 2. His standing instructions from this chat\nnone\n\n## 3. Topics\n- cut off by a safety classi";
+
+    #[test]
+    fn it_compacts_five_minutes_before_the_cache_goes_cold_and_not_before() {
+        let f = facts(200_000);
+        let at = TTL_MS - LEAD_MS;
+        assert_eq!(decide(&f, 0), Decision::Wait(at));
+        assert_eq!(decide(&f, at - 1), Decision::Wait(at));
+        assert_eq!(decide(&f, at), Decision::Compact);
+        // A Mac that slept through it compacts when it wakes.
+        assert_eq!(decide(&f, 9 * TTL_MS), Decision::Compact);
+        // A ping or an aside that read the cache moves the hour.
+        let touched = Facts {
+            touched_ms: Some(30 * 60_000),
+            ..f
+        };
+        assert_eq!(decide(&touched, at), Decision::Wait(at + 30 * 60_000));
+    }
+
+    #[test]
+    fn every_guard_holds_it_back() {
+        let at = TTL_MS;
+        let no = |f: Facts| match decide(&f, at) {
+            Decision::No(w) => Some(w),
+            _ => None,
+        };
+        let f = facts(200_000);
+        assert_eq!(no(Facts { on: false, ..f }), Some(Why::Off));
+        assert_eq!(no(Facts { never: true, ..f }), Some(Why::Never));
+        assert_eq!(
+            no(Facts {
+                claude_code: false,
+                ..f
+            }),
+            Some(Why::NotClaudeCode),
+            "Codex and the API engine"
+        );
+        assert_eq!(
+            no(Facts {
+                ordinary: false,
+                ..f
+            }),
+            Some(Why::NotOrdinary),
+            "incognito and ephemeral"
+        );
+        assert_eq!(no(Facts { reply: None, ..f }), Some(Why::NoReply));
+        assert_eq!(
+            no(facts(FLOOR)),
+            Some(Why::Small),
+            "over the floor, not at it"
+        );
+        assert_eq!(decide(&facts(FLOOR + 1), at), Decision::Compact);
+        let five_min = Facts {
+            reply: Some(Reply {
+                one_hour: false,
+                ..reply(200_000, 0)
+            }),
+            ..f
+        };
+        assert_eq!(no(five_min), Some(Why::NotOneHour));
+        assert_eq!(
+            no(Facts {
+                kept_warm: true,
+                ..f
+            }),
+            Some(Why::KeptWarm)
+        );
+        assert_eq!(no(Facts { busy: true, ..f }), Some(Why::Busy));
+        assert_eq!(no(Facts { queued: true, ..f }), Some(Why::Queued));
+        assert_eq!(no(Facts { tried: true, ..f }), Some(Why::Tried));
+    }
+
+    #[test]
+    fn his_switches_are_kept_on_disk_and_default_to_on_and_not_never() {
+        let dir = std::env::temp_dir().join(format!("nightloom-auto-{}", uuid::Uuid::new_v4()));
+        assert!(load_default(Some(&dir)), "on with no file");
+        save_default(&dir, false).unwrap();
+        assert!(!load_default(Some(&dir)));
+        let chat = dir.join("ask").join("c");
+        assert_eq!(ChatFile::load(&chat), ChatFile::default());
+        mark_tried(&chat, 42).unwrap();
+        assert!(set_never(&chat, true).unwrap().never);
+        mark_outcome(
+            &chat,
+            Last {
+                at_ms: 50,
+                ok: false,
+                reason: Some("cut short".into()),
+                trigger: TRIGGER_MAC.into(),
+            },
+        )
+        .unwrap();
+        let f = ChatFile::load(&chat);
+        assert!(f.never && f.tried_reply_ms == Some(42));
+        assert_eq!(f.last.unwrap().reason.as_deref(), Some("cut short"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A CLI session with his message, a read, an edit and a reply.
+    fn cli_session() -> String {
+        let line = |kind: &str, uuid: &str, content: serde_json::Value| {
+            serde_json::json!({"type": kind, "uuid": uuid, "timestamp": "2026-12-01T20:00:00Z",
+                "message": {"role": kind, "content": content}})
+            .to_string()
+        };
+        [
+            line("user", "u1", serde_json::json!("Fix the parser and tell me what changed")),
+            line("assistant", "a1", serde_json::json!([{"type": "tool_use", "name": "Read", "input": {"file_path": "/p/src/parser.rs"}}])),
+            line("assistant", "a2", serde_json::json!([{"type": "tool_use", "name": "Edit", "input": {"file_path": "/p/src/parser.rs"}}])),
+            line("assistant", "a3", serde_json::json!([{"type": "text", "text": "Fixed: the parser now accepts a trailing comma."}])),
+        ]
+        .join("\n")
+            + "\n"
+    }
+
+    /// The spec's check (fix A): on an automatic compaction a ledger
+    /// missing a section is rejected and the request retried once; the
+    /// second, whole reply is kept.
+    #[tokio::test]
+    async fn a_cut_ledger_is_rejected_on_auto_and_retried_once() {
+        let mut calls = Vec::new();
+        let asked = ask_ledger(true, |n| {
+            calls.push(n);
+            async move { Ok(if n == 1 { CUT } else { WHOLE }.to_string()) }
+        })
+        .await;
+        assert_eq!(calls, vec![1, 2], "asked again once");
+        assert_eq!(asked.retries(), 1);
+        assert!(asked.sections_ok);
+        assert_eq!(asked.reply.as_deref(), Ok(WHOLE));
+        assert!(
+            asked.attempts[0]
+                .refused
+                .as_deref()
+                .is_some_and(|r| r.contains("no section 4, 5")),
+            "{:?}",
+            asked.attempts[0].refused
+        );
+        assert!(asked.attempts[1].refused.is_none());
+
+        // Cut twice: no third request, no reply, and the reason says so.
+        let mut n_calls = 0;
+        let twice = ask_ledger(true, |_| {
+            n_calls += 1;
+            async { Ok(CUT.to_string()) }
+        })
+        .await;
+        assert_eq!(n_calls, 2);
+        assert!(
+            twice
+                .reply
+                .as_ref()
+                .is_err_and(|e| e.contains("asked twice"))
+        );
+        assert!(!twice.sections_ok);
+
+        // A request that fails is retried once too.
+        let failed = ask_ledger(true, |n| async move {
+            if n == 1 {
+                Err("overloaded".to_string())
+            } else {
+                Ok(WHOLE.to_string())
+            }
+        })
+        .await;
+        assert_eq!(failed.retries(), 1);
+        assert!(failed.reply.is_ok());
+
+        // His click asks once and keeps today's check: the cut reply passes,
+        // and telemetry is told its sections are not whole.
+        let mut clicks = 0;
+        let click = ask_ledger(false, |_| {
+            clicks += 1;
+            async { Ok(CUT.to_string()) }
+        })
+        .await;
+        assert_eq!(clicks, 1);
+        assert!(click.reply.is_ok() && !click.sections_ok);
+    }
+
+    /// Fix A, the other half: a ledger refused twice leaves the chat and
+    /// the disk exactly as they were.
+    #[tokio::test]
+    async fn a_refused_automatic_compaction_writes_nothing() {
+        let dir = std::env::temp_dir().join(format!("nightloom-auto-{}", uuid::Uuid::new_v4()));
+        let folder = dir.join(".nightloom").join("compact").join("c");
+        let text = cli_session();
+        let p = plan(Folder::new(&folder), &text, &chrono::Utc).unwrap();
+        let asked = ask_ledger(true, |_| async { Ok(CUT.to_string()) }).await;
+        assert!(asked.reply.is_err());
+        // Even handed the cut reply directly, the strict finish refuses it.
+        assert!(matches!(
+            p.finish_with(CUT, "old", "c", true),
+            Err(CompactError::MissingSections(_))
+        ));
+        assert!(!folder.exists(), "no record, no ledger, no state");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The spec's check: Undo after an automatic compaction restores the
+    /// session byte for byte. The compaction (record, ledger, the chat's
+    /// hand-off) and the Undo never write the CLI session file, and the
+    /// chat is back on that session's id — so the next message resumes
+    /// exactly the conversation that was there before.
+    #[tokio::test]
+    async fn undo_after_an_automatic_compaction_restores_the_session_byte_for_byte() {
+        let dir = std::env::temp_dir().join(format!("nightloom-auto-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cli = dir.join("old-session.jsonl");
+        std::fs::write(&cli, cli_session()).unwrap();
+        let before = std::fs::read(&cli).unwrap();
+
+        let mut s = Session::start(dir.join("log"), ChatMode::Normal, ChatKind::Build).unwrap();
+        s.record_user_message(
+            "Fix the parser and tell me what changed",
+            vec![],
+            vec![],
+            false,
+        );
+        s.record_agent_session("claude-code", "old-session");
+        assert_eq!(s.agent_session().map(|(_, id)| id), Some("old-session"));
+
+        // The automatic compaction: plan, ask (first reply cut, retried), finish strictly.
+        let text = std::fs::read_to_string(&cli).unwrap();
+        let folder = dir.join("ws").join(".nightloom").join("compact").join("c");
+        let p = plan(Folder::new(&folder), &text, &chrono::Utc).unwrap();
+        assert_eq!(p.working.len(), 1, "fix B: the file it read and edited");
+        let asked = ask_ledger(true, |n| async move {
+            Ok(if n == 1 { CUT } else { WHOLE }.to_string())
+        })
+        .await;
+        let done = p
+            .finish_with(&asked.reply.unwrap(), "old-session", "c", true)
+            .unwrap();
+        assert!(done.seed.contains("- `/p/src/parser.rs` — edited"));
+        s.record_compact(
+            done.seed.clone(),
+            200_000,
+            CompactMark {
+                from_session: "old-session".into(),
+                record: done.record.to_string_lossy().into_owned(),
+                turn: done.turn.clone(),
+                trigger: Some(TRIGGER_MAC.into()),
+            },
+        );
+        assert_eq!(
+            s.agent_session(),
+            None,
+            "the next message starts from the ledger"
+        );
+        assert_eq!(
+            s.active_compact().and_then(|m| m.trigger.as_deref()),
+            Some(TRIGGER_MAC),
+            "the chat's notice knows it was automatic"
+        );
+        assert_eq!(
+            std::fs::read(&cli).unwrap(),
+            before,
+            "compacting wrote nothing to it"
+        );
+
+        // Turns sent on the ledger, then his Undo.
+        s.record_agent_session("claude-code", "ledger-session");
+        s.record_user_message("one more thing", vec![], vec![], false);
+        assert_eq!(s.undo_compact().as_deref(), Some("old-session"));
+        assert_eq!(
+            s.agent_session().map(|(_, id)| id),
+            Some("old-session"),
+            "back on the full chat's session"
+        );
+        assert!(s.active_compact().is_none());
+        assert_eq!(
+            std::fs::read(&cli).unwrap(),
+            before,
+            "the full chat's session is byte for byte what it was"
+        );
+        // Nothing was deleted: the record and the ledger stay for a later look.
+        assert!(done.record.exists() && done.record.with_file_name("ledger.md").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

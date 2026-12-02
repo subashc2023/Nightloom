@@ -367,6 +367,76 @@ fn tonights_turn_miss_is_unexplained_in_system_block_2() {
     assert!(examine(&hit).is_none());
 }
 
+/// The 1063 vet's miss (2026-12-02, 4:00:06 AM): the first turn after an
+/// Undo read 0 and wrote 14,917, 111 s after the session's last request.
+/// The two request shapes (redacted: system blocks hashed, tools by name)
+/// differ only in the tools — `openalex`'s five came, because the Undo
+/// turn took a process started ahead while the turn before started cold
+/// and went out before the server connected. The previous turn's shape was
+/// written 3.6 s after its own send, which left the old window with no
+/// base and the miss logged as an estimate.
+#[test]
+fn the_undo_turns_miss_is_an_mcp_server_that_connected_late() {
+    let req = Request {
+        kind: Kind::Turn,
+        chat: "f3e9b72a-1e0f-474c-8570-10ee6b51f72c".into(),
+        project: None,
+        at_ms: 1_796_212_806_531,
+        read: 0,
+        context: 12_402,
+        last_ms: Some(1_796_212_806_531 - 111_051),
+        one_hour: true,
+        cost_usd: Some(0.06),
+        chosen: None,
+        cli_file: Some(fixture("undo-turn-32ff255a.jsonl")),
+        ask_dir: None,
+    };
+    let rec = examine(&req).expect("an unexplained miss");
+    assert_eq!(rec.part, "tools");
+    assert_eq!(rec.changed, vec!["tools".to_string()]);
+    assert!(rec.was.is_empty(), "{rec:?}");
+    assert_eq!(rec.now.len(), 5);
+    assert!(
+        rec.how.starts_with("the CLI's request shapes; MCP server openalex connected for this request, not the one before"),
+        "{}",
+        rec.how
+    );
+    assert!(rec.how.ends_with("(the CLI's side)"), "{}", rec.how);
+    // The other way round (a server there before, gone now) is named too.
+    let shapes = read_shapes(&fixture("undo-turn-32ff255a.jsonl"));
+    let mut d = diff_shapes(&shapes[1].shape, &shapes[0].shape).unwrap();
+    d.how = String::new();
+    assert_eq!(d.was.len(), 5);
+    assert!(d.now.is_empty());
+}
+
+/// A system block that changed is never put down to an MCP server.
+#[test]
+fn a_system_change_names_no_mcp_server() {
+    let shapes = read_shapes(&fixture("turn-53146e33.jsonl"));
+    let d = diff_shapes(&shapes[1].shape, &shapes[2].shape).unwrap();
+    assert_eq!(d.part, "system block 2");
+    assert_eq!(super::mcp_words(&d), "");
+    // Built-in tools that changed are not one either.
+    let tools = Diff {
+        part: "tools".into(),
+        changed: vec!["tools".into()],
+        how: String::new(),
+        was: vec!["Read".into()],
+        now: vec!["mcp__openalex__get_work".into()],
+    };
+    assert_eq!(super::mcp_words(&tools), "");
+    let gone = Diff {
+        was: vec!["mcp__a__x".into(), "mcp__a__y".into()],
+        now: Vec::new(),
+        ..tools
+    };
+    assert!(
+        super::mcp_words(&gone)
+            .starts_with("; MCP server a connected for the request before, not this one")
+    );
+}
+
 /// Tonight's ping miss: chat e1f2156b, its keep-warm ping at 11:54:43 PM
 /// read 12,779 of 316,953, 55 min after its last request (inside the
 /// hour). A ping keeps no session file, so the shape is its parent's

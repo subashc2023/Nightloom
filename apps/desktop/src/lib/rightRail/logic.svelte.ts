@@ -8,7 +8,9 @@ import { figuresOf, trackOpenChatFigures } from "../chatFigures.svelte";
 import { modelName, spenderName, stackParts, type ScopedLimits, type SessionFigures } from "../usageFigures";
 import { mark as handoffMark } from "../handoff.svelte";
 import { handOffNow } from "../manualHandoff.svelte";
-import { activeCompact, compactBlock, compactLabel, compactNow, compactShown, compacting, hasAgentSession, listenCompact, undoCompact, COMPACT_TIP, UNDO_TIP } from "../compactCc.svelte";
+import { activeCompact, compactBlock, compactLabel, compactNow, compactShown, compacting, hasAgentSession, undoCompact, COMPACT_TIP, UNDO_TIP } from "../compactCc.svelte";
+import { autoCompactDefaults, autoCompactNever, loadAutoCompactDefault, loadNever, setNever, startAutoCompactNotices } from "../autoCompact.svelte";
+import { NEVER_LABEL, neverTip, undoGoesTo, undoLabel, undoTip } from "../autoCompact";
 import { touchedUntil } from "../keepWarm";
 import { keepWarm } from "../keepWarm.svelte";
 import { cacheState, chipFace, newestReplySentAt, nextTickMs, ownModelCache, remainingText, sideCacheFor, stoppedUnsure } from "../cache";
@@ -346,7 +348,8 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
   // Item 1058: his Compact, for the chat this column reads — the open chat,
   // or an aside's chat while it is the open one (an aside keeps no CLI
   // history of its own, so its column compacts its chat).
-  void listenCompact();
+  // Item 1063: the one listener also reloads and toasts an automatic compaction (once for the window).
+  startAutoCompactNotices();
   const ccChat = $derived(column ? railChat : null);
   const ccFacts = $derived({
     chat: ccChat,
@@ -357,6 +360,7 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
   });
   const ccShown = $derived(compactShown(ccFacts));
   const ccState = $derived(ccChat ? compacting[ccChat] : undefined);
+  const ccUndoEarlier = $derived(!!ccChat && ccChat === app.activeSessionId && undoGoesTo(app.events) === "earlier");
   const ccBlock = $derived(compactBlock(ccFacts, ccState));
   const ccLive = $derived(ccShown ? activeCompact(app.events) : null);
   const reloadIfOpen = (chat: string) => async () => {
@@ -367,16 +371,41 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
     if (!chat || ccBlock) return;
     void compactNow(chat, app.project?.id ?? null, (t) => addToast(t), reloadIfOpen(chat), aside ? "aside" : "mac");
   }
+  // Item 1063: "Never auto-compact this chat", read from Rust each time the column shows a chat.
+  const ccNever = $derived(ccChat ? (autoCompactNever[ccChat] ?? null) : null);
+  $effect(() => {
+    const chat = ccChat;
+    if (chat && ccShown) void loadNever(chat, app.project?.id ?? null);
+  });
+  // The floor the tooltip names, read from Rust once (150k only when the call fails).
+  $effect(() => {
+    if (ccShown && autoCompactDefaults.floor === null) void loadAutoCompactDefault();
+  });
+  function toggleNever(): void {
+    const chat = ccChat;
+    if (!chat || ccNever === null) return;
+    void setNever(chat, app.project?.id ?? null, !ccNever);
+  }
   function uncompact(): void {
     const chat = ccChat;
     if (!chat || app.busy) return;
-    void undoCompact(chat, app.project?.id ?? null, (t) => addToast(t), reloadIfOpen(chat));
+    void undoCompact(chat, app.project?.id ?? null, (t) => addToast(t), reloadIfOpen(chat), chat === app.activeSessionId ? app.events : null);
   }
 
   return {
     handOff,
     compact,
     uncompact,
+    toggleNever,
+    get ccNever() {
+      return ccNever;
+    },
+    get ccNeverTip() {
+      return neverTip(ccNever, autoCompactDefaults.floor, autoCompactDefaults.on);
+    },
+    get NEVER_LABEL() {
+      return NEVER_LABEL;
+    },
     get ccShown() {
       return ccShown;
     },
@@ -396,7 +425,11 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
       return ccLive;
     },
     get ccUndoTip() {
-      return app.busy ? "A reply is running.\nUndo when it ends." : UNDO_TIP;
+      return app.busy ? "A reply is running.\nUndo when it ends." : ccUndoEarlier ? undoTip(false, true) : UNDO_TIP;
+    },
+    /** Vet row 17 i: under a second compaction the rail's Undo goes to the earlier one, and says so. */
+    get ccUndoLabel() {
+      return undoLabel(ccUndoEarlier);
     },
     get handing() {
       return handing;

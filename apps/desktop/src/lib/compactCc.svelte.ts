@@ -3,13 +3,15 @@
  * the right panel beside the chat, the same panel beside an aside (which compacts the aside's chat:
  * an aside keeps no CLI history of its own), and the phone's chat menu (`remoteHandlers.ts`).
  *
- * Only his click calls `compactNow`; nothing here watches a size or offers anything. The work is in
+ * Only his click calls `compactNow`; nothing here watches a size or offers anything (item 1063's automatic
+ * compaction runs in Rust and reaches the window only as `claude-compact` events with a `trigger`). The work is in
  * Rust (`compact_claude`): the record by code, the ledger by one Sonnet request, the next message on a
  * fresh session. `claude-compact` events keep every surface's busy state the same, whichever started it.
  */
 import { listen } from "@tauri-apps/api/event";
 import * as api from "./api";
 import type { SessionEvent } from "./types";
+import { undoGoesTo, undoneToast } from "./autoCompact";
 
 /** Per chat: running, or the last outcome's sentence until the next click. */
 export interface CompactState {
@@ -127,16 +129,19 @@ export async function compactNow(
   }
 }
 
-/** "Continue from the full chat instead". */
+/** "Continue from the full chat instead". `events`, the chat's log before the Undo, says where it goes:
+ *  under a second compaction it is the earlier one, not the full chat (vet 2026-12-02, row 17 i). */
 export async function undoCompact(
   chat: string,
   project: string | null,
   toast: (text: string) => void,
   after: () => Promise<void> | void,
+  events?: readonly SessionEvent[] | null,
 ): Promise<boolean> {
+  const goesTo = undoGoesTo(events);
   try {
     await api.uncompactClaude(chat, project);
-    toast("Back on the full chat — the next message resumes its session");
+    toast(undoneToast(goesTo));
     await after();
     return true;
   } catch (e) {
@@ -147,11 +152,26 @@ export async function undoCompact(
 
 let listening = false;
 
+/** One `claude-compact` event. Item 1063: `trigger` names an automatic one; an older payload has none (his click). */
+export interface CompactEvent {
+  chat: string;
+  stage: CompactState["stage"];
+  message: string;
+  trigger?: api.CompactTrigger;
+}
+
+/** Item 1063: the window's one extra reader of every event (`autoCompact.svelte.ts`: reload + toast). */
+let onEvent: ((e: CompactEvent) => void) | null = null;
+export function onCompactEvent(fn: (e: CompactEvent) => void): void {
+  onEvent = fn;
+}
+
 /** Keep `compacting` in step with Rust's `claude-compact` events (a phone's Compact included). */
 export async function listenCompact(): Promise<void> {
   if (listening) return;
   listening = true;
-  await listen<{ chat: string; stage: CompactState["stage"]; message: string }>("claude-compact", (e) => {
+  await listen<CompactEvent>("claude-compact", (e) => {
     noteCompact(e.payload.chat, e.payload.stage, e.payload.message);
+    onEvent?.(e.payload);
   });
 }

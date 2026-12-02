@@ -88,6 +88,7 @@ mod jobs_runner;
 /// Item 808: Messages, Contacts, Reminders and the Calendar app for Home.
 mod mac_sources;
 // The keep-warm clock (backlog 582).
+mod auto_compact;
 mod keep_warm;
 /// A `.tex` tab's rendered PDF (nightshift backlog 381).
 mod latex;
@@ -1598,6 +1599,8 @@ fn main() {
             // Keep-warm (backlog 582): each switched-on chat's pings.
             app.manage(keep_warm::Holder::load());
             keep_warm::watch(app.handle().clone());
+            app.manage(auto_compact::Auto::default());
+            auto_compact::watch(app.handle().clone());
             wake::mark_launch();
             wake::watch(app.handle().clone());
             // A debug build's measurement of item 324's refit, only with
@@ -1694,6 +1697,11 @@ fn main() {
             commands::turns::compact,
             commands::compact_cc::compact_claude,
             commands::compact_cc::uncompact_claude,
+            auto_compact::auto_compact_default,
+            auto_compact::auto_compact_set_default,
+            auto_compact::auto_compact_chat,
+            auto_compact::auto_compact_chat_set,
+            auto_compact::auto_compact_queued,
             commands::edits::rewind,
             commands::edits::unrewind,
             commands::edits::set_aside_files,

@@ -266,6 +266,10 @@ export interface HandOff {
   context: number;
   reason: "soft" | "hard" | "compact";
   at: string;
+  /** Item 1063: a compaction's trigger — "click" (his), "auto-cold" (idle, on the Mac), "fly" (Mac closed). */
+  trigger?: "click" | "auto-cold" | "fly";
+  /** Item 1063: a compaction a later Undo took back (the chat resumed the session it left). */
+  undone?: boolean;
 }
 
 export type Divider =
@@ -273,17 +277,34 @@ export type Divider =
   | ({ kind: "hand_off" } & HandOff);
 
 /** "Handed off in place · 212k → fresh · 4:12 AM". */
-export function handOffLine(h: Pick<HandOff, "context" | "at"> & { reason?: HandOff["reason"] }): string {
+export function handOffLine(
+  h: Pick<HandOff, "context" | "at"> & { reason?: HandOff["reason"]; trigger?: HandOff["trigger"]; undone?: boolean },
+): string {
   const t = clock(h.at);
-  // Item 1058: his Compact says so, and what the fresh start got.
-  if (h.reason === "compact") return `Compacted · ${kTokens(h.context)} → ledger${t ? ` · ${t}` : ""}`;
+  // Item 1058: his Compact says so, and what the fresh start got. Item 1063: an automatic one says
+  // why it happened; an undone one says so instead of what it carried.
+  if (h.reason === "compact") {
+    const head = compactHead(h.trigger);
+    if (h.undone) return `${head} · undone`;
+    return `${head} · ${kTokens(h.context)} → ledger${t ? ` · ${t}` : ""}`;
+  }
   return `Handed off in place · ${kTokens(h.context)} → fresh${t ? ` · ${t}` : ""}`;
+}
+
+/** Item 1063: the start of a compaction's divider line, by what triggered it. */
+export function compactHead(trigger: HandOff["trigger"]): string {
+  if (trigger === "auto-cold") return "Compacted automatically while idle";
+  if (trigger === "fly") return "Compacted automatically while your Mac was closed";
+  return "Compacted";
 }
 
 /** The divider's tooltip: two short lines, numbers first. A soft hand-off happens only once the
  *  chat's cache has gone cold (item 792), so its line says that. */
-export function handOffTip(h: Pick<HandOff, "context" | "reason">): string {
-  if (h.reason === "compact") return `${kTokens(h.context)} of context → ledger + record\nYour Compact · click for what it starts with`;
+export function handOffTip(h: Pick<HandOff, "context" | "reason"> & { trigger?: HandOff["trigger"] }): string {
+  if (h.reason === "compact") {
+    const who = h.trigger === "auto-cold" ? "Automatic, just before the cache went cold" : h.trigger === "fly" ? "Automatic, on Fly while your Mac was closed" : "Your Compact";
+    return `${kTokens(h.context)} of context → ledger + record\n${who} · click for what it starts with`;
+  }
   return `${kTokens(h.context)} of context → a fresh start\n${h.reason === "hard" ? "At the hard limit" : "After the cache went cold"} · click for the brief`;
 }
 
@@ -340,7 +361,15 @@ export function handOffsOf(evs: readonly SessionEvent[]): HandOff[] {
   const out: HandOff[] = [];
   evs.forEach((e, index) => {
     if (e.event === "hand_off") {
-      out.push({ index, brief: e.brief ?? "", context: e.context ?? 0, reason: e.reason === "hard" ? "hard" : e.reason === "compact" ? "compact" : "soft", at: e.at });
+      const h: HandOff = { index, brief: e.brief ?? "", context: e.context ?? 0, reason: e.reason === "hard" ? "hard" : e.reason === "compact" ? "compact" : "soft", at: e.at };
+      // Item 1063: a compaction's trigger, and whether an Undo took it back — a later session record
+      // naming the session it left (as `activeCompact` reads it).
+      if (h.reason === "compact" && e.compact) {
+        const from = e.compact.from_session;
+        h.trigger = e.compact.trigger === "auto-cold" || e.compact.trigger === "fly" ? e.compact.trigger : "click";
+        h.undone = evs.some((x, i) => i > index && x.event === "agent_session" && x.id === from);
+      }
+      out.push(h);
     }
   });
   return out;

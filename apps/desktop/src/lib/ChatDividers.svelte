@@ -8,16 +8,29 @@
   import { tip } from "./tip";
   import { keptOpen } from "./keptFolds.svelte";
   import { carriedLabel, handOffLine, handOffTip, lastCarried, type Divider } from "./home";
+  import { undoOffered, undoTip } from "./autoCompact";
 
   let {
     dividers,
     foldKey,
     classic = false,
+    liveCompact = null,
+    undoBusy = false,
+    undoEarlier = false,
+    onundo,
   }: {
     dividers: readonly Divider[];
     /** Where a hand-off's fold is kept, by its log index; null keeps nothing. */
     foldKey: (index: number) => string | null;
     classic?: boolean;
+    /** Item 1063: the log index of the live compaction — its divider carries Undo. */
+    liveCompact?: number | null;
+    /** A reply is running in this chat: Undo waits. */
+    undoBusy?: boolean;
+    /** Vet row 17 i: the live compaction is a second one, so Undo goes to the earlier compaction. */
+    undoEarlier?: boolean;
+    /** Undo the live compaction (the rail's "Continue from the full chat instead"). */
+    onundo?: () => void;
   } = $props();
 </script>
 
@@ -36,6 +49,21 @@
           <span class="ho-line"></span>
           <span class="ho-label">{handOffLine(d)}</span>
           <span class="ho-chev" aria-hidden="true">▾</span>
+          {#if onundo && undoOffered(d, liveCompact)}
+            <!-- Item 1063: Undo on the row, never toggling the fold (the click stops at the button). -->
+            <button
+              class="ho-undo"
+              type="button"
+              data-undo-compact
+              disabled={undoBusy}
+              use:tip={undoTip(undoBusy, undoEarlier)}
+              onclick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onundo?.();
+              }}>Undo</button
+            >
+          {/if}
           <span class="ho-line"></span>
         </span>
         {#if entry}
@@ -117,6 +145,45 @@
   }
   .hand-off[open] .ho-chev {
     transform: none;
+  }
+  .ho-undo {
+    flex: none;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: var(--accent-ink);
+    background: transparent;
+    border: 1px solid color-mix(in srgb, var(--accent-ink) 45%, transparent);
+    border-radius: 6px;
+    padding: 2px 9px;
+    cursor: pointer;
+    transition:
+      background 0.12s,
+      border-color 0.12s,
+      transform 0.08s;
+  }
+  .ho-undo:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-ink) 14%, transparent);
+    border-color: var(--accent-ink);
+  }
+  .ho-undo:active:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-ink) 24%, transparent);
+    transform: scale(0.96);
+  }
+  .ho-undo:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .classic .ho-undo {
+    font-family: var(--sans);
+    font-size: 12px;
+    letter-spacing: 0;
+    color: var(--ink2);
+    border-color: var(--line2);
+  }
+  .classic .ho-undo:hover:not(:disabled) {
+    background: var(--line2);
+    border-color: var(--line2);
   }
   .hand-off summary:hover .ho-label {
     text-decoration: underline;

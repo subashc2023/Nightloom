@@ -285,6 +285,15 @@ pub enum ChatAction {
     },
     Continue,
     Compact,
+    /// Item 1063: the phone's Undo of the live compaction (the Mac's
+    /// "Continue from the full chat instead").
+    Uncompact,
+    /// Item 1063: "Never auto-compact this chat" — set with `never`, read
+    /// without it (the reply's note is `never` or `auto`).
+    AutoCompactNever {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        never: Option<bool>,
+    },
     /// Moves the chat to the trash; `Undelete` brings it back.
     Delete,
     Undelete,
@@ -717,6 +726,22 @@ mod tests {
             ),
             (json!({"op": "continue"}), ChatAction::Continue),
             (json!({"op": "resume_limit"}), ChatAction::ResumeLimit),
+            (json!({"op": "compact"}), ChatAction::Compact),
+            // Item 1063: the phone's Undo and its per-chat switch, read
+            // (no `never`) and set.
+            (json!({"op": "uncompact"}), ChatAction::Uncompact),
+            (
+                json!({"op": "auto_compact_never"}),
+                ChatAction::AutoCompactNever { never: None },
+            ),
+            (
+                json!({"op": "auto_compact_never", "never": true}),
+                ChatAction::AutoCompactNever { never: Some(true) },
+            ),
+            (
+                json!({"op": "auto_compact_never", "never": false}),
+                ChatAction::AutoCompactNever { never: Some(false) },
+            ),
             (json!({"op": "delete"}), ChatAction::Delete),
             (
                 json!({"op": "budget", "decision": "raise"}),

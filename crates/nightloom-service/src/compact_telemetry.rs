@@ -147,6 +147,17 @@ pub struct CompactionLine {
     pub total_ms: u64,
     /// The compaction's archive folder, when one was written.
     pub archive: Option<String>,
+    /// Item 1063: ledger requests after the first (an automatic compaction
+    /// asks once more when the first reply is refused or fails).
+    #[serde(default)]
+    pub retries: u32,
+    /// Item 1063: the kept reply had all five sections (fix A's check; on
+    /// his click it is recorded but not enforced).
+    #[serde(default)]
+    pub sections_ok: bool,
+    /// Item 1063: files in the code-written working set (fix B).
+    #[serde(default)]
+    pub working_set: usize,
 }
 
 /// One "Continue from the full chat instead".
@@ -552,8 +563,35 @@ pub fn parse_since<Tz: TimeZone>(
         .ok_or_else(|| format!("no local midnight on {t}"))
 }
 
+/// One trigger's compactions (item 1063): `click`, `auto-cold`, `fly`.
+#[derive(Default)]
+struct Kind {
+    ok: usize,
+    failed: usize,
+    retries: u32,
+    /// Kept replies with all five sections.
+    sections_ok: usize,
+    /// Working-set sizes of the kept ones.
+    working: Vec<usize>,
+    /// Undos of a compaction this trigger made.
+    undos: usize,
+}
+
+/// Whether `trigger` names an automatic compaction (an older line's empty
+/// trigger reads as his click).
+fn automatic(trigger: &str) -> bool {
+    crate::auto_compact::is_auto(trigger)
+}
+
+fn trigger_name(trigger: &str) -> &str {
+    if trigger.is_empty() { "click" } else { trigger }
+}
+
 #[derive(Default)]
 struct Tally {
+    /// The newest compaction's context, until the first turn after it
+    /// (for "tokens saved").
+    waiting: Option<u64>,
     compactions: usize,
     failures: usize,
     failure_reasons: Vec<String>,
@@ -573,13 +611,98 @@ struct Tally {
     ledger_cost: f64,
     archives: Vec<String>,
     undo_turns: Vec<usize>,
+    /// Item 1063, filled by [`Tally::add`] only: each trigger's figures,
+    /// the turns after manual and after automatic compactions counted
+    /// apart, and the first three turns after an automatic one.
+    kinds: BTreeMap<String, Kind>,
+    manual: Option<Box<Tally>>,
+    auto: Option<Box<Tally>>,
+    auto_first: usize,
+    auto_first_flagged: usize,
 }
 
 impl Tally {
-    fn add(&mut self, lines: &[&Line]) {
-        // The first turn after each compaction, for "tokens saved".
-        let mut waiting: Option<u64> = None;
+    /// One chat's lines, oldest first — all of them, so a turn in the
+    /// window knows the compaction it lives on even when that came
+    /// before; only lines at or after `since` are counted.
+    fn add(&mut self, lines: &[&Line], since: Option<DateTime<Utc>>) {
+        self.waiting = None;
+        for side in [&mut self.manual, &mut self.auto].into_iter().flatten() {
+            side.waiting = None;
+        }
+        // The trigger of the compaction the chat lives on (None before the
+        // first, or after an undo).
+        let mut living: Option<String> = None;
         for line in lines {
+            let counted = since.is_none_or(|s| line.at() >= s);
+            let trigger = match line {
+                Line::Compaction(c) => Some(trigger_name(&c.trigger).to_string()),
+                _ => living.clone(),
+            };
+            if counted {
+                self.count(line);
+                if let Some(t) = &trigger {
+                    let side = if automatic(t) {
+                        &mut self.auto
+                    } else {
+                        &mut self.manual
+                    };
+                    side.get_or_insert_with(Box::default).count(line);
+                    let kind = self.kinds.entry(t.clone()).or_default();
+                    match line {
+                        Line::Compaction(c) => {
+                            kind.retries += c.retries;
+                            if c.ok {
+                                kind.ok += 1;
+                                kind.sections_ok += usize::from(c.sections_ok);
+                                kind.working.push(c.working_set);
+                            } else {
+                                kind.failed += 1;
+                            }
+                        }
+                        Line::Undo(_) => kind.undos += 1,
+                        Line::Turn(turn) => {
+                            if automatic(t) && turn.nth <= 3 {
+                                self.auto_first += 1;
+                                self.auto_first_flagged += usize::from(!turn.flags.is_empty());
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Outside the window: only the state a later line needs.
+                self.pass(line);
+                if let Some(t) = &trigger {
+                    let side = if automatic(t) {
+                        &mut self.auto
+                    } else {
+                        &mut self.manual
+                    };
+                    side.get_or_insert_with(Box::default).pass(line);
+                }
+            }
+            match line {
+                Line::Compaction(c) if c.ok => living = trigger,
+                Line::Undo(_) => living = None,
+                _ => {}
+            }
+        }
+    }
+
+    /// A line before the window: counted nowhere, but a compaction there
+    /// is what the window's first turn saved against.
+    fn pass(&mut self, line: &Line) {
+        match line {
+            Line::Compaction(c) if c.ok => self.waiting = Some(c.context_before),
+            Line::Compaction(_) => {}
+            Line::Undo(_) | Line::Turn(_) => self.waiting = None,
+        }
+    }
+
+    /// Count one line (the figures the report always gave).
+    fn count(&mut self, line: &Line) {
+        let waiting = &mut self.waiting;
+        {
             match line {
                 Line::Compaction(c) if c.ok => {
                     self.compactions += 1;
@@ -589,7 +712,7 @@ impl Tally {
                     if let Some(a) = &c.archive {
                         self.archives.push(a.clone());
                     }
-                    waiting = Some(c.context_before);
+                    *waiting = Some(c.context_before);
                 }
                 Line::Compaction(c) => {
                     self.failures += 1;
@@ -603,7 +726,7 @@ impl Tally {
                 Line::Undo(u) => {
                     self.undos += 1;
                     self.undo_turns.push(u.turns_while_compacted);
-                    waiting = None;
+                    *waiting = None;
                 }
                 Line::Turn(t) => {
                     self.turns += 1;
@@ -697,11 +820,62 @@ impl Tally {
                 }
             ));
         }
+        out.extend(self.split_lines(indent));
         for r in &self.failure_reasons {
             out.push(format!("{indent}failed: {r}"));
         }
         for a in &self.archives {
             out.push(format!("{indent}archive: {a}"));
+        }
+        out
+    }
+
+    fn is_empty(&self) -> bool {
+        self.compactions + self.failures + self.undos + self.turns == 0
+    }
+
+    /// Item 1063: each trigger's figures, then the turns after manual and
+    /// after automatic compactions apart. Nothing when no line names a
+    /// compaction (an older report reads as before).
+    fn split_lines(&self, indent: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.kinds.is_empty() {
+            return out;
+        }
+        out.push(format!("{indent}by trigger:"));
+        for (trigger, k) in &self.kinds {
+            let working = if k.working.is_empty() {
+                "-".to_string()
+            } else {
+                format!(
+                    "{:.1} files avg",
+                    k.working.iter().sum::<usize>() as f64 / k.working.len() as f64
+                )
+            };
+            let rate = (k.undos * 100).checked_div(k.ok).unwrap_or(0);
+            out.push(format!(
+                "{indent}  {trigger}: {} ok, {} failed; retries {}; all five sections {}/{}; working set {working}; undos {} ({rate}%)",
+                k.ok, k.failed, k.retries, k.sections_ok, k.ok, k.undos
+            ));
+        }
+        let deeper = format!("{indent}    ");
+        let mut side = |name: &str, t: &Option<Box<Tally>>| {
+            if let Some(t) = t.as_deref().filter(|t| !t.is_empty()) {
+                out.push(format!("{indent}  {name}:"));
+                out.extend(
+                    t.lines(&deeper)
+                        .into_iter()
+                        .filter(|l| !l.contains("archive: ") && !l.contains("failed: ")),
+                );
+            }
+        };
+        side("manual (click)", &self.manual);
+        side("automatic (auto-cold, fly)", &self.auto);
+        if self.auto.as_deref().is_some_and(|t| !t.is_empty()) {
+            out.push(format!(
+                "{indent}  first 3 turns after an automatic compaction: {} flagged of {}",
+                self.auto_first_flagged, self.auto_first
+            ));
         }
         out
     }
@@ -729,10 +903,13 @@ pub fn report(dir: &Path, since: Option<DateTime<Utc>>) -> String {
         out.push_str("Nothing recorded yet: no compaction in this window.\n");
         return out;
     }
+    // Each chat with a line in the window, with all its lines: a turn in
+    // the window knows the compaction it lives on (item 1063).
     let mut by_chat: BTreeMap<&str, Vec<&Line>> = BTreeMap::new();
-    for l in &lines {
+    for l in &all {
         by_chat.entry(l.chat()).or_default().push(l);
     }
+    by_chat.retain(|_, ls| ls.iter().any(|l| since.is_none_or(|s| l.at() >= s)));
     let mut total = Tally::default();
     for (chat, ls) in &by_chat {
         let workspace = ls.iter().find_map(|l| match l {
@@ -744,12 +921,12 @@ pub fn report(dir: &Path, since: Option<DateTime<Utc>>) -> String {
             workspace.map(|w| format!("  ({w})")).unwrap_or_default()
         ));
         let mut t = Tally::default();
-        t.add(ls);
+        t.add(ls, since);
         for l in t.lines("  ") {
             out.push_str(&l);
             out.push('\n');
         }
-        total.add(ls);
+        total.add(ls, since);
     }
     out.push_str("\nOverall\n");
     for l in total
@@ -782,8 +959,23 @@ pub fn report(dir: &Path, since: Option<DateTime<Utc>>) -> String {
             total.turns
         )
     };
+    let auto = total
+        .kinds
+        .iter()
+        .filter(|(t, _)| automatic(t))
+        .fold((0, 0, 0), |(o, f, u), (_, k)| {
+            (o + k.ok, f + k.failed, u + k.undos)
+        });
+    let auto = if auto == (0, 0, 0) {
+        String::new()
+    } else {
+        format!(
+            "; automatic: {} done, {} failed, {} undone, first 3 turns after them {} flagged of {}",
+            auto.0, auto.1, auto.2, total.auto_first_flagged, total.auto_first
+        )
+    };
     out.push_str(&format!(
-        "\nIn short: {} compaction{} in {} chat{}, {} failed, {} undone; {saved}{search}.\n",
+        "\nIn short: {} compaction{} in {} chat{}, {} failed, {} undone; {saved}{search}{auto}.\n",
         total.compactions,
         if total.compactions == 1 { "" } else { "s" },
         by_chat.len(),
@@ -869,6 +1061,7 @@ mod tests {
             from_session: "cli-old".into(),
             record: "/p/.nightloom/compact/chat-1062/record.txt".into(),
             turn: "T0042".into(),
+            trigger: None,
         };
         session.record_compact("seed".into(), 312_000, mark.clone());
         let t0 = Utc::now();
@@ -1007,6 +1200,143 @@ mod tests {
         // A window after everything shows nothing.
         let later = report(&dir, Some(Utc::now() + Duration::hours(1)));
         assert!(later.contains("Nothing recorded yet"), "{later}");
+    }
+
+    /// Item 1063: automatic and manual compactions are reported apart —
+    /// per trigger, the turns after each kind, and the first three turns
+    /// after an automatic one; a line from before 1063 still reads.
+    #[test]
+    fn automatic_and_manual_compactions_are_reported_apart() {
+        let dir = scratch().join("telemetry");
+        let t0 = Utc::now() - Duration::hours(2);
+        let at = |m: i64| t0 + Duration::minutes(m);
+        let compaction = |m: i64, chat: &str, trigger: &str, ok: bool, n: usize| {
+            Line::Compaction(Box::new(CompactionLine {
+                at: at(m),
+                chat: chat.into(),
+                engine: "claude-code".into(),
+                trigger: trigger.into(),
+                surface: "mac".into(),
+                context_before: 200_000,
+                ok,
+                reason: (!ok).then(|| "a section was missing".into()),
+                n,
+                retries: if trigger == "click" { 0 } else { 1 },
+                sections_ok: ok,
+                working_set: if ok { 6 } else { 0 },
+                ..Default::default()
+            }))
+        };
+        let turn = |m: i64, chat: &str, n: usize, nth: usize, flagged: bool| {
+            Line::Turn(TurnLine {
+                at: at(m),
+                chat: chat.into(),
+                n,
+                nth,
+                input_tokens: 50_000,
+                cache_read_tokens: 25_000,
+                context: 50_000,
+                record_searches: 1,
+                flags: if flagged { vec!["no,".into()] } else { vec![] },
+                outcome: "ok".into(),
+                ..Default::default()
+            })
+        };
+        // Chat a: his click, one turn after; then an automatic compaction
+        // (one retry), four turns after (the 2nd flagged, the 4th flagged
+        // but past the first three), undone.
+        // Chat b: an automatic attempt that failed, then a fly compaction.
+        for l in [
+            compaction(0, "a", "click", true, 1),
+            turn(1, "a", 1, 1, false),
+            compaction(10, "a", "auto-cold", true, 2),
+            turn(11, "a", 2, 1, false),
+            turn(12, "a", 2, 2, true),
+            turn(13, "a", 2, 3, false),
+            turn(14, "a", 2, 4, true),
+            Line::Undo(UndoLine {
+                at: at(15),
+                chat: "a".into(),
+                n: 2,
+                turns_while_compacted: 4,
+                ..Default::default()
+            }),
+            compaction(20, "b", "auto-cold", false, 1),
+            compaction(30, "b", "fly", true, 1),
+            turn(31, "b", 1, 1, true),
+        ] {
+            append(&dir, &l).unwrap();
+        }
+        // A compaction line written before 1063: no retries, sections_ok,
+        // working_set — it reads, with the three at their defaults.
+        let old = r#"{"kind":"compaction","at":"2026-11-30T10:00:00Z","chat":"c","model":null,"engine":"claude-code","trigger":"click","surface":"mac","context_before":180000,"record_bytes":0,"record_turns":0,"span_turns":0,"ledger_chars":0,"ledger_bytes":0,"ledger_sections":[],"his_carried":0,"seed_chars":0,"request":{"model":null,"input_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"output_tokens":0,"cost_usd":null,"latency_ms":0},"ok":true,"reason":null,"n":1,"merge":false,"from_session":"s","turn":null,"total_ms":0,"archive":null}"#;
+        let parsed: Line = serde_json::from_str(old).unwrap();
+        match parsed {
+            Line::Compaction(c) => assert_eq!(
+                (c.retries, c.sections_ok, c.working_set, c.ok),
+                (0, false, 0, true)
+            ),
+            other => panic!("{other:?}"),
+        }
+
+        let text = report(&dir, None);
+        eprintln!("{text}");
+        // Overall, per trigger.
+        assert!(
+            text.contains("    auto-cold: 1 ok, 1 failed; retries 2; all five sections 1/1; working set 6.0 files avg; undos 1 (100%)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("    click: 1 ok, 0 failed; retries 0; all five sections 1/1; working set 6.0 files avg; undos 0 (0%)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("    fly: 1 ok, 0 failed; retries 1; all five sections 1/1; working set 6.0 files avg; undos 0 (0%)"),
+            "{text}"
+        );
+        // The turns after each kind, apart.
+        assert!(text.contains("  manual (click):"), "{text}");
+        assert!(text.contains("  automatic (auto-cold, fly):"), "{text}");
+        assert!(
+            text.contains("      compactions 2 (failed 1), undos 1 after 4 turns"),
+            "automatic, overall: {text}"
+        );
+        assert!(
+            text.contains("      dissatisfaction flags: 3 of 5 messages"),
+            "automatic, overall: {text}"
+        );
+        assert!(
+            text.contains("      dissatisfaction flags: 0 of 1 messages"),
+            "manual, overall: {text}"
+        );
+        assert!(
+            text.contains("first 3 turns after an automatic compaction: 2 flagged of 4"),
+            "{text}"
+        );
+        // Per chat too: chat a's automatic turns.
+        assert!(
+            text.contains("first 3 turns after an automatic compaction: 1 flagged of 3"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "automatic: 2 done, 1 failed, 1 undone, first 3 turns after them 2 flagged of 4"
+            ),
+            "{text}"
+        );
+        // A window that starts after chat b's fly compaction still knows
+        // its turn lives on an automatic one.
+        let late = report(&dir, Some(at(31)));
+        eprintln!("{late}");
+        assert!(late.contains("automatic (auto-cold, fly):"), "{late}");
+        assert!(
+            late.contains("first 3 turns after an automatic compaction: 1 flagged of 1"),
+            "{late}"
+        );
+        assert!(
+            !late.contains("\na\n"),
+            "chat a has nothing in the window: {late}"
+        );
     }
 
     #[test]

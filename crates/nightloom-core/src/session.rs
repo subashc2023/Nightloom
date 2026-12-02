@@ -98,6 +98,12 @@ pub struct CompactMark {
     pub record: String,
     /// The record's last turn id (`T0515`).
     pub turn: String,
+    /// Item 1063: what started it when it was not his click — `auto-cold`
+    /// (the Mac, just before the chat's cache went cold) or `fly` (the
+    /// Away server, while the Mac was closed). Absent on his click, so
+    /// every older log reads as his.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<String>,
 }
 
 /// What a chat was started as, decided at its birth and never changed.
@@ -5541,6 +5547,7 @@ mod tests {
             from_session: "old-session".into(),
             record: "/p/.nightloom/compact/c/record.txt".into(),
             turn: "T0042".into(),
+            trigger: None,
         };
         s.record_compact("header + ledger".into(), 300_000, mark.clone());
         assert_eq!(
@@ -5590,6 +5597,7 @@ mod tests {
             from_session: from.into(),
             record: "/p/record.txt".into(),
             turn: turn.into(),
+            trigger: None,
         };
         s.record_compact("ledger 1".into(), 300_000, mark("s0", "T0010"));
         s.record_agent_session("claude-code", "s1");

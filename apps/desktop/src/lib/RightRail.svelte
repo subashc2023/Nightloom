@@ -176,9 +176,14 @@
                 type="button"
                 disabled={app.busy}
                 use:tip={T.ccUndoTip}
-                onclick={() => T.uncompact()}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>Continue from the full chat instead</button
+                onclick={() => T.uncompact()}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{T.ccUndoLabel}</button
               >
             {/if}
+            <!-- Item 1063: per chat, kept in Rust; beside an aside it acts on the aside's chat, as Compact does. -->
+            <label class="cc-never" use:tip={T.ccNeverTip}>
+              <input type="checkbox" data-auto-compact-never checked={T.ccNever === true} disabled={T.ccNever === null} onchange={() => T.toggleNever()} />
+              <span>{T.NEVER_LABEL}</span>
+            </label>
           {/if}
         </div>
       {/if}
@@ -645,6 +650,30 @@
   .hand:disabled {
     opacity: 0.45;
     cursor: default;
+  }
+  .cc-never {
+    /* In 1078's actions row it takes a line of its own, under the buttons. */
+    flex-basis: 100%;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 4px 0 2px;
+    font-size: 11.5px;
+    color: var(--ink2, var(--ink));
+    cursor: pointer;
+    border-radius: 6px;
+    padding: 2px 4px;
+    transition: background 0.12s;
+  }
+  .cc-never:hover {
+    background: color-mix(in srgb, var(--accent-ink) 10%, transparent);
+  }
+  .cc-never:active {
+    background: color-mix(in srgb, var(--accent-ink) 18%, transparent);
+  }
+  .cc-never input {
+    accent-color: var(--accent-ink);
+    margin: 0;
   }
   .dk b {
     font: 11px var(--mono);
