@@ -1750,6 +1750,27 @@ fn the_brief_hook_rides_every_position_but_the_chat_policy_and_asides() {
     assert_eq!(prompt.len(), 1, "{prompt:?}");
     assert!(prompt[0].get("matcher").is_none(), "{prompt:?}");
     assert_eq!(prompt[0]["hooks"][0]["command"], cmd);
+    // Item 1027: an incognito chat's message hook carries the no-history
+    // flag after the directory (no recall line there); its tool-call
+    // entry does not.
+    let mut s = spec();
+    s.permission_mode = Some("auto".into());
+    s.brief = Some(brief.clone());
+    s.incognito = true;
+    let mut agent = ClaudeCodeAgent::new(s);
+    agent.set_ask_dir(dir.clone());
+    let a = agent.spec().args("hi");
+    let i = a.iter().position(|x| x == "--settings").unwrap();
+    let v: serde_json::Value = serde_json::from_str(&a[i + 1]).unwrap();
+    assert_eq!(
+        v["hooks"][brief::PROMPT_EVENT][0]["hooks"][0]["command"],
+        format!(
+            "'hook' '--subagent-hook' '{}' '{}'",
+            dir.display(),
+            crate::agent::recall::NO_HISTORY_ARG
+        )
+    );
+    assert_eq!(entries(&a)[0]["hooks"][0]["command"], cmd);
     // Ask position: beside the Ask hook's entry, the Ask one first.
     let mut s = asking(AskMode::Ask);
     s.brief = Some(brief.clone());

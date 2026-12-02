@@ -2925,6 +2925,18 @@ pub fn prompt_hook_entry(hook: &[String], dir: &Path) -> Value {
     entry
 }
 
+/// [`prompt_hook_entry`] for a chat that cannot read his history (item
+/// 1027: an incognito chat): [`super::recall::NO_HISTORY_ARG`] after the
+/// directory, so the hook adds no recall line.
+pub fn prompt_hook_entry_without_history(hook: &[String], dir: &Path) -> Value {
+    let mut entry = prompt_hook_entry(hook, dir);
+    if let Some(Value::String(cmd)) = entry.pointer_mut("/hooks/0/command") {
+        cmd.push(' ');
+        cmd.push_str(&shell_quote(super::recall::NO_HISTORY_ARG));
+    }
+    entry
+}
+
 /// Write the brief into `dir`, only when it differs from what is there —
 /// the hook may be reading at the same moment, and an unchanged file is
 /// not rewritten under it.
@@ -3724,7 +3736,11 @@ pub fn run_hook(args: &[String]) -> std::io::Result<()> {
     })?;
     let mut input = String::new();
     std::io::stdin().read_to_string(&mut input)?;
-    let reply = decide(&dir, &input);
+    // Item 1027: a message of his that points at earlier talk gets the
+    // recall line, unless the chat cannot read its history (the flag
+    // after the directory, [`super::recall::NO_HISTORY_ARG`]).
+    let history = !args[1..].iter().any(|a| a == super::recall::NO_HISTORY_ARG);
+    let reply = super::recall::with_note(decide(&dir, &input), &input, history);
     let mut out = std::io::stdout().lock();
     out.write_all(serde_json::to_string(&reply)?.as_bytes())?;
     out.write_all(b"\n")?;

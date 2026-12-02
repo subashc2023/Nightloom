@@ -1209,7 +1209,13 @@ impl AgentSpec {
                     .entry(brief::PROMPT_EVENT)
                     .or_insert_with(|| serde_json::Value::Array(Vec::new()));
                 if let serde_json::Value::Array(prompt) = prompt {
-                    prompt.push(brief::prompt_hook_entry(&brief.hook, &brief.dir));
+                    // Item 1027: an incognito chat has no history to
+                    // search, so its hook adds no recall line.
+                    prompt.push(if self.incognito {
+                        brief::prompt_hook_entry_without_history(&brief.hook, &brief.dir)
+                    } else {
+                        brief::prompt_hook_entry(&brief.hook, &brief.dir)
+                    });
                 }
             }
         }
