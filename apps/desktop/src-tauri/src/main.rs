@@ -89,6 +89,9 @@ mod jobs_runner;
 mod mac_sources;
 // The keep-warm clock (backlog 582).
 mod auto_compact;
+// Item 1063b: a compaction the away server made, applied here.
+#[allow(dead_code)]
+mod fly_compact;
 mod keep_warm;
 /// A `.tex` tab's rendered PDF (nightshift backlog 381).
 mod latex;
