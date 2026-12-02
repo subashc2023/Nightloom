@@ -69,7 +69,8 @@ async function openMore(host: HTMLElement): Promise<Element> {
 /** The control rows the box draws under its text: the toolbar row (when not laid in the box's line) and chip rows. */
 function rowsOf(host: HTMLElement): number {
   const c = host.querySelector<HTMLElement>(".composer")!;
-  const toolbar = c.classList.contains("fit-0") ? 0 : c.querySelectorAll(".card > .row").length;
+  // test-change: item 1069 — ~~`fit-0`~~ `fit-inline`: at fit 1 too the toolbar sits in the box's own line.
+  const toolbar = c.classList.contains("fit-inline") ? 0 : c.querySelectorAll(".card > .row").length;
   return toolbar + c.querySelectorAll(":scope > .bottom-row").length;
 }
 
@@ -99,17 +100,25 @@ describe("1055: an aside's control rows by its size", () => {
     for (const [name, find] of Object.entries({ ...MAIN_CONTROLS, ...MORE })) expect(find(host), name).toBeTruthy();
   });
 
-  it("medium (fit 1): one row — ⋯ and Send ▾ only; the rest in the ⋯ menu", async () => {
+  // test-change: item 1069 — ~~"one row — ⋯ and Send ▾ only"~~: ⋯ and Send ▾ sit in the box's line as at fit 0 (so a
+  // resize between the two never moves them); the one row is the transcript switches, which leave the ⋯ menu.
+  it("medium (fit 1): ⋯ and Send ▾ in the box's line, one strip of switches; the rest in the ⋯ menu", async () => {
     const host = await box(1);
     expect(rowsOf(host)).toBe(1);
+    expect(host.querySelector(".composer")!.classList.contains("fit-inline")).toBe(true);
     const row = host.querySelector(".card > .row")!;
     expect(row.querySelector("button.fil-send")).toBeTruthy();
     expect(row.querySelector(".sched-caret")).toBeTruthy();
+    expect(row.querySelector("[data-aside-more]")).toBeTruthy();
     expect(MAIN_CONTROLS.attach!(row)).toBeFalsy();
     expect(MORE.model!(row)).toBeFalsy();
+    const strip = host.querySelector(".composer > .bottom-row.aside-strip")!;
+    expect(strip, "the one strip").toBeTruthy();
+    for (const name of ["thinkingToggle", "toolsToggle", "format"]) expect(MORE[name]!(strip), `${name} in the strip`).toBeTruthy();
     const menu = await openMore(host);
     for (const name of ["askAside", "council", "attach"]) expect(MAIN_CONTROLS[name]!(menu), `${name} in the ⋯ menu`).toBeTruthy();
-    for (const [name, find] of Object.entries(MORE)) expect(find(menu), `${name} in the ⋯ menu`).toBeTruthy();
+    expect(MORE.model!(menu), "model in the ⋯ menu").toBeTruthy();
+    expect(menu.querySelector(".more-show"), "the switches are not drawn twice").toBeNull();
   });
 
   it("small (fit 0): no row — ⋯ and Send ▾ sit in the box's line; every control still reachable", async () => {
