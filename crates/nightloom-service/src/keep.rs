@@ -1022,7 +1022,10 @@ mod tests {
             notes_dir: docs.clone(),
         });
         let text = format!("{seg:?}");
-        assert!(text.contains("files/1.3-assembly.pdf (PDF, "), "{text}");
+        assert!(
+            text.contains("files/1.3-assembly.pdf (PDF) — not text"),
+            "{text}"
+        );
         assert!(text.contains("page range"), "{text}");
         // The path to type, said outright (a live Haiku turn missed `.agents/`).
         assert!(

@@ -1539,6 +1539,29 @@ pub fn count_notes(dir: &Path) -> usize {
     out.len().min(NOTE_LIMIT)
 }
 
+/// The `n` most recently edited notes, newest first, edited at or after
+/// `since` (item 1076). Stats only, like [`count_notes`]: the system
+/// prompt's index no longer carries recency (it busted the cache on every
+/// edit), so the per-turn note says what moved, and a turn must not open
+/// every note to say it. Ties break by name, so the answer is stable.
+pub fn recently_edited(dir: &Path, n: usize, since: DateTime<Utc>) -> Vec<Note> {
+    let mut out = Vec::new();
+    let bounds = Walk {
+        depth: NOTE_DEPTH,
+        limit: NOTE_LIMIT,
+        read: false,
+    };
+    walk_notes(dir, dir, 0, bounds, &mut out, &mut None);
+    out.retain(|note| note.modified >= since);
+    out.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    out.truncate(n);
+    out
+}
+
 /// Notes the Notes panel lists at most (item 457). The panel is a file
 /// manager, not an index read into a prompt, so every note should be
 /// reachable from it; this is a guard against a folder that is really a

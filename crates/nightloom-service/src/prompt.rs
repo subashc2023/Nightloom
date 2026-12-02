@@ -1696,14 +1696,16 @@ The notes directory is currently empty.
 ",
         );
     } else {
-        // Backlog 217: most recently edited first, and capped — past
-        // `LIST_NAME_CAP` names or `LIST_TOKEN_CAP` tokens of listing the
-        // rest is one line with an exact count, and the tools list it.
-        notes.sort_by(|a, b| {
-            b.modified
-                .cmp(&a.modified)
-                .then_with(|| a.name.cmp(&b.name))
-        });
+        // Backlog 217: capped — past `LIST_NAME_CAP` names or
+        // `LIST_TOKEN_CAP` tokens of listing the rest is one line with an
+        // exact count, and the tools list it. Item 1076: by name, with no
+        // sizes, so the listing changes only when a note is added, removed
+        // or retitled — never on an edit. Recency order and sizes moved
+        // every byte of this block on each note edit, and a changed block
+        // here is a whole-history cache miss (7 misses, $9.04, 2026-11-19 to
+        // 2026-12-01). What was edited lately rides in the turn instead
+        // (`layer_note::recent_line`).
+        notes.sort_by(|a, b| a.name.cmp(&b.name));
         let total = crate::project::note_counts(&project.notes_dir)
             .0
             .values()
@@ -1711,7 +1713,7 @@ The notes directory is currently empty.
             .max(notes.len());
         let lines: Vec<String> = notes.iter().map(|note| note_entry("", note)).collect();
         let shown = capped_count(&lines);
-        text.push_str("\nNotes now, most recently edited first:\n");
+        text.push_str("\nNotes now, by name:\n");
         for line in &lines[..shown] {
             text.push_str(line);
         }
@@ -1788,7 +1790,11 @@ fn more_line(more: usize) -> String {
 ///   the model will write to whichever it saw last — at which point neither is
 ///   trustworthy, because neither is reliably about what it claims.
 ///
-/// **Grouped by folder, most recently edited first within each**, with an
+/// **Grouped by folder, by name within each** (item 1076, 2026-12-02; it
+/// was most recently edited first within each until then, and the recency
+/// argument below is kept as history — recency now rides in the turn,
+/// `layer_note::recent_line`, because an order that moves with every edit
+/// rewrote this cached block on each one), with an
 /// exact count beside every folder — and this is the shape rather than one
 /// flat recency list because a flat list stops being true at scale while a
 /// map does not. Run the arithmetic: an entry is ~55 bytes, so 4 KiB lists
@@ -1836,12 +1842,9 @@ fn more_line(more: usize) -> String {
 /// the one chat that needs it beats a per-chat prompt cost paid by every chat
 /// that does not.
 pub fn knowledge_segment(knowledge: &KnowledgeContext) -> Segment {
+    // Item 1076: by name, never by recency — see `project_notes_segment`.
     let mut notes = crate::project::list_notes(&knowledge.dir);
-    notes.sort_by(|a, b| {
-        b.modified
-            .cmp(&a.modified)
-            .then_with(|| a.name.cmp(&b.name))
-    });
+    notes.sort_by(|a, b| a.name.cmp(&b.name));
     let dir = knowledge.dir.display();
     let alias = crate::tools::VAULT_ALIAS;
 
@@ -1961,7 +1964,7 @@ pub fn knowledge_segment(knowledge: &KnowledgeContext) -> Segment {
                  something.\n\n"
             ));
         } else {
-            text.push_str("\nNotes, by folder, most recently edited first within each:\n");
+            text.push_str("\nNotes, by folder, by name within each:\n");
         }
         // Said rather than left to convention. The folder prefix is factored
         // out of the lines beneath it, which is where the grouping pays for
@@ -2014,15 +2017,18 @@ fn folder_header(prefix: &str, total: usize, shown: usize) -> String {
 /// One note, with its folder factored out — `people/rowan-vasquez.md` under
 /// `people/` is listed as `rowan-vasquez.md`. The saving is why grouping costs
 /// less than the flat list it replaces rather than more.
+///
+/// No size (item 1076): a size moves with every edit, and this line sits in
+/// the cached system prompt, so one appended sentence in one note made the
+/// next request re-write the chat's whole history at full price.
 fn note_entry(prefix: &str, note: &crate::project::Note) -> String {
     let base = &note.name[prefix.len()..];
-    let size = human_bytes(note.bytes);
     let indent = if prefix.is_empty() { "  " } else { "    " };
     match (&note.kind, &note.summary) {
-        // Not text (backlog 307): name, kind and size, never its bytes.
-        (Some(kind), _) => format!("{indent}{base} ({kind}, {size}) — not text\n"),
-        (None, Some(summary)) => format!("{indent}{base} ({size}) — {summary}\n"),
-        (None, None) => format!("{indent}{base} ({size})\n"),
+        // Not text (backlog 307): name and kind, never its bytes.
+        (Some(kind), _) => format!("{indent}{base} ({kind}) — not text\n"),
+        (None, Some(summary)) => format!("{indent}{base} — {summary}\n"),
+        (None, None) => format!("{indent}{base}\n"),
     }
 }
 
@@ -2049,16 +2055,6 @@ fn not_text_note(notes: &[crate::project::Note], dir: Option<&str>) -> String {
          Read one with a tool that takes its kind if you have one (a PDF by page range), \
          look for a text copy beside it, or ask the user.{path}\n"
     )
-}
-
-fn human_bytes(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    } else if bytes >= 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{bytes} B")
-    }
 }
 
 /// A missing, unreadable, or non-UTF-8 instruction file is the normal case,
@@ -2704,7 +2700,8 @@ the body text",
     /// `files/` folder made every chat in the project fail to start ("nul
     /// byte found in provided data"), because the listing read each file's
     /// first bytes as its summary and the CLI takes the prompt on argv.
-    /// Listed by name, kind and size now; no NUL reaches the spawn.
+    /// Listed by name and kind now (no size since item 1076); no NUL
+    /// reaches the spawn.
     #[test]
     fn binary_project_files_list_by_kind_and_put_no_nul_on_argv() {
         let dir = temp_dir("binary-files");
@@ -2737,22 +2734,22 @@ the body text",
         assert!(!text.contains("PK"), "{text}");
         assert!(!text.contains("%PDF"), "{text}");
         assert!(
-            text.contains("files/slides/1.3-assembly.pdf (PDF, "),
+            text.contains("files/slides/1.3-assembly.pdf (PDF) — not text"),
             "{text}"
         );
         assert!(
-            text.contains("files/slides/1.3-assembly.pptx (slide deck, "),
+            text.contains("files/slides/1.3-assembly.pptx (slide deck) — not text"),
             "{text}"
         );
         assert!(
-            text.contains("files/slides/blob.bin (binary file, "),
+            text.contains("files/slides/blob.bin (binary file) — not text"),
             "{text}"
         );
         assert!(text.contains("— not text"), "{text}");
         assert!(text.contains("a PDF by page range"), "{text}");
         // Text is listed as it always was.
         assert!(
-            text.contains("files/slides/1.3-assembly.txt (") && text.contains("— === slide 1 ==="),
+            text.contains("files/slides/1.3-assembly.txt — === slide 1 ==="),
             "{text}"
         );
 
@@ -2772,7 +2769,7 @@ the body text",
             name: "p".into(),
             notes_dir: notes,
         });
-        assert!(seg.text.contains("plan.md (7 B) — Plan\n"), "{}", seg.text);
+        assert!(seg.text.contains("plan.md — Plan\n"), "{}", seg.text);
         assert!(!seg.text.contains("not text"), "{}", seg.text);
     }
 
