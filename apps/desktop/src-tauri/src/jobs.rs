@@ -101,6 +101,7 @@ async fn prepare_as(state: &AppState, prep: Prep, any_project: bool) -> Result<S
         .chat
         .clone()
         .filter(|c| is_id(c) && dir.join(format!("{c}.jsonl")).is_file());
+    let continued = existing.is_some();
     let id = match existing {
         Some(chat) => {
             if let Some((_, log)) = state.chats.find(&chat) {
@@ -137,7 +138,15 @@ async fn prepare_as(state: &AppState, prep: Prep, any_project: bool) -> Result<S
         && state
             .agents
             .borrows_tools_off(&id, project_open, workspace.as_deref());
-    let build = if tools_off {
+    // Item 1095: a job continuing a chat that has no spec here (its agent
+    // went at a later connect) would run on the newest connection's — the
+    // chat on screen's thread and held prompt, none of this chat's cache.
+    // Its own is built here instead, as for 1094.
+    let borrows_other = continued
+        && project_open
+        && !state.agents.has_spec_for(&id)
+        && !state.agents.newest_is_for(&id);
+    let build = if tools_off || borrows_other {
         filed
     } else {
         home.filter(|_| !project_open && !state.agents.has_spec_for(&id))

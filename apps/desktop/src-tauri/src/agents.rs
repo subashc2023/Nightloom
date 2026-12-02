@@ -283,6 +283,12 @@ impl Agents {
         }
     }
 
+    /// Whether the newest connection was built for `chat` (item 1095): only
+    /// then is its spec the chat's own — its thread, its held prompt.
+    pub fn newest_is_for(&self, chat: &str) -> bool {
+        self.inner().spec_chat.as_deref() == Some(chat)
+    }
+
     /// Whether `chat` has a spec here: its own agent's, or one kept for it.
     pub fn has_spec_for(&self, chat: &str) -> bool {
         let inner = self.inner();
@@ -307,11 +313,11 @@ impl Agents {
     /// Keep for a job's chat the spec its next run goes on (item 746),
     /// held to the job's own policy: `read_only` sets the Chat policy (the
     /// hook that refuses the shell, the file-editing tools and subagents),
-    /// whatever the chat on screen may do. The spec is the newest
-    /// connection's when the job's project is the open one and that
-    /// connection runs in the project's folder (`workspace`; `None` — the
-    /// unfiled chats — is not checked), else the one the chat already has
-    /// (its own idle agent's, or one kept before). An idle agent it has
+    /// whatever the chat on screen may do. The spec is the one the chat
+    /// already has (its own idle agent's, or one kept before; item 1095),
+    /// else the newest connection's when the job's project is the open one
+    /// and that connection runs in the project's folder (`workspace`;
+    /// `None` — the unfiled chats — is not checked). An idle agent it has
     /// under the other policy, or of an older connection, is dropped so
     /// the run makes a new one from what is kept here. `Err` is why the
     /// run must wait.
@@ -352,7 +358,13 @@ impl Agents {
             .spec
             .clone()
             .filter(|s| project_open && workspace.is_none_or(|w| s.workspace == w) && fits(s));
-        let mut spec = match newest.or(had) {
+        // Item 1095: the chat's own spec first — the one its last turn ran
+        // on, its thread and held prompt in it, so the job's turn reads the
+        // chat's cache. The newest connection's is another chat's (or New
+        // chat's) whenever the window shows another chat: taken only for a
+        // chat with no spec of its own (a new job chat, or one this run of
+        // the app never connected).
+        let mut spec = match had.or(newest) {
             Some(spec) => spec,
             None if inner.spec.is_none() => {
                 return Err("Claude Code is not connected on the Mac".into());
@@ -923,6 +935,46 @@ mod tests {
         agents.reserve_for_job("job", true, true, None).unwrap();
         let made = agents.make_reserved("job", None).unwrap();
         assert!(denies(&made));
+    }
+
+    /// Item 1095: a job into a chat that has a spec of its own runs on it,
+    /// not on the newest connection's, which was built for the chat on
+    /// screen (its thread, its held prompt): the run would read none of
+    /// the job's chat's cache. A chat with no spec of its own still takes
+    /// the newest.
+    #[tokio::test]
+    async fn a_jobs_turn_runs_on_its_chats_own_spec_not_the_newest() {
+        let agents = Agents::default();
+        agents.connect(agent("own"), Some("job"));
+        assert!(agents.newest_is_for("job"));
+        agents.connect(agent("shown"), Some("other"));
+        assert!(!agents.newest_is_for("job"));
+        // The connect let the off-screen chat's agent go: nothing of its own,
+        // so `prepare_as` builds and keeps one (here, a kept spec).
+        assert!(!agents.has_spec_for("job"));
+        let mut own = AgentSpec::new(PathBuf::from("/tmp"));
+        own.model = Some("own".into());
+        agents.keep_for_job("job", own);
+        agents.reserve_for_job("job", false, true, None).unwrap();
+        let made = agents.make_reserved("job", None).expect("a kept spec");
+        assert_eq!(
+            made.try_lock().unwrap().spec().model.as_deref(),
+            Some("own"),
+            "the chat's own spec, not the newest connection's"
+        );
+        // Read-only: the same spec, under the Chat policy.
+        agents.reserve_for_job("job", true, true, None).unwrap();
+        let made = agents.make_reserved("job", None).expect("a kept spec");
+        let spec = made.try_lock().unwrap().spec().clone();
+        assert_eq!(spec.model.as_deref(), Some("own"));
+        assert!(spec.chat_policy);
+        // No spec of its own (a new job chat): the newest connection's.
+        agents.reserve_for_job("fresh", false, true, None).unwrap();
+        let made = agents.make_reserved("fresh", None).expect("a kept spec");
+        assert_eq!(
+            made.try_lock().unwrap().spec().model.as_deref(),
+            Some("shown")
+        );
     }
 
     /// Item 746's review: the job's chat is the one on screen, its idle
