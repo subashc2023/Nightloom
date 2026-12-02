@@ -799,6 +799,83 @@ fn print_diff(dir: &Path, req: &Request, shape: Option<&Shape>) -> Option<Diff> 
     })
 }
 
+/// A turn's shape and the one before it: the first written after the turn
+/// was sent (its first round, the one whose read is judged; a later round
+/// may carry the CLI's deferred tools), else the newest written since the
+/// previous request; and the newest written before that one.
+fn turn_shapes(
+    shapes: &[Stamped],
+    at_ms: i64,
+    last_ms: i64,
+) -> (Option<&Stamped>, Option<&Stamped>) {
+    let now = shapes
+        .iter()
+        .find(|s| s.at_ms > at_ms && s.at_ms <= at_ms + SHAPE_GRACE_MS)
+        .or_else(|| {
+            shapes
+                .iter()
+                .rev()
+                .find(|s| s.at_ms > last_ms && s.at_ms <= at_ms + SHAPE_GRACE_MS)
+        });
+    let base = now.and_then(|n| {
+        shapes
+            .iter()
+            .rev()
+            .find(|s| s.at_ms < n.at_ms && s.at_ms <= at_ms)
+    });
+    (now, base)
+}
+
+/// The MCP servers whose tools came or went, in words, when every tool
+/// that changed is one (`mcp__<server>__<tool>`): a server that connects
+/// slowly can miss a turn whose process started cold and be there for one
+/// whose process was started ahead (`agent::warm`) — the tools lead the
+/// prefix, so the whole cache is written again (1063 vet, 2026-12-02:
+/// `openalex`, on the first turn after an Undo, which took a warm process).
+fn mcp_words(d: &Diff) -> String {
+    if d.part != "tools" {
+        return String::new();
+    }
+    let server = |n: &String| -> Option<String> {
+        n.strip_prefix("mcp__")
+            .and_then(|r| r.split_once("__"))
+            .map(|(s, _)| s.to_string())
+    };
+    let names = |v: &[String]| -> Option<Vec<String>> {
+        let mut out: Vec<String> = Vec::new();
+        for n in v {
+            let s = server(n)?;
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        }
+        Some(out)
+    };
+    let (Some(went), Some(came)) = (names(&d.was), names(&d.now)) else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    if !came.is_empty() {
+        parts.push(format!(
+            "MCP server {} connected for this request, not the one before",
+            came.join(", ")
+        ));
+    }
+    if !went.is_empty() {
+        parts.push(format!(
+            "MCP server {} connected for the request before, not this one",
+            went.join(", ")
+        ));
+    }
+    if parts.is_empty() {
+        return String::new();
+    }
+    format!(
+        "; {} — a slow-starting server is in a process started ahead and can miss a cold one (the CLI's side)",
+        parts.join("; ")
+    )
+}
+
 /// Judge `req` and, for an unexplained miss, the record to log. Reads the
 /// CLI session file and the chat's prints; writes nothing.
 pub fn examine(req: &Request) -> Option<Record> {
@@ -817,17 +894,19 @@ pub fn examine(req: &Request) -> Option<Record> {
     let last = req.last_ms.unwrap_or(i64::MIN);
     let mut diff = None;
     if matches!(req.kind, Kind::Turn | Kind::Rewind) {
-        // The shape this request went out with, written since the
-        // previous request, against the one in force before it.
-        let window: Vec<&Stamped> = shapes
-            .iter()
-            .filter(|s| s.at_ms > last && s.at_ms <= req.at_ms + SHAPE_GRACE_MS)
-            .collect();
-        if let (Some(now), Some(base)) =
-            (window.last(), shapes.iter().rev().find(|s| s.at_ms <= last))
+        // The shape this request went out with, against the one in force
+        // before it. The CLI writes a shape only when it changes, and
+        // writes it when its request goes out — seconds after Nightloom
+        // sent the turn when the process started cold. So the base is the
+        // newest shape written before this request was sent, not before
+        // the previous one was (1063 vet, 2026-12-02: the previous turn's
+        // shape landed 3.6 s after its own send, inside the window, and
+        // the Undo turn's miss found no base and was logged as a guess).
+        let (now, base) = turn_shapes(&shapes, req.at_ms, last);
+        if let (Some(now), Some(base)) = (now, base)
             && let Some(mut d) = diff_shapes(&base.shape, &now.shape)
         {
-            d.how = "the CLI's request shapes".into();
+            d.how = format!("the CLI's request shapes{}", mcp_words(&d));
             diff = Some(d);
         }
     }
