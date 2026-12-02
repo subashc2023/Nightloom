@@ -203,6 +203,8 @@ export const BASELINE: readonly string[] = [
 /** Test files added after 2026-11-25 allowed to read `.svelte` source because
  * what they check is the markup itself: path relative to `src/`, and why. */
 export const MARKUP_TESTS: Readonly<Record<string, string>> = {
+  // Item 1084: one case checks MidTurnBubble's wiring (the waiting bubble notes on leaving, the delivered one runs landMid unless a Send now flight lands); the logic itself is tested through midBrighten.ts.
+  "lib/midBrighten.test.ts": "MidTurnBubble's wiring of noteLeft/landMid is markup (item 1084)",
   // Item 1039: the spec's check is the rendered button set itself (Send now / Edit / Cancel, no stop or check icon) in both looks and the aside.
   "lib/midturn1039.test.ts": "the pending bubble's exact button set and icons are markup (item 1039's Check)",
   // Item 993e (review T1): the hold toast's Undo must be App.svelte's real X, so the test asserts the toast loop draws <ToastX>.
