@@ -301,7 +301,9 @@ fn recent_note(
 }
 
 pub fn file_for(log_dir: &Path, session: &str) -> PathBuf {
-    log_dir.join("prompt-held").join(format!("{session}.json"))
+    log_dir
+        .join(nightloom_service::chat_ops::PROMPT_HELD_DIR)
+        .join(format!("{session}.json"))
 }
 
 pub fn load(path: &Path) -> Option<Hold> {
@@ -494,6 +496,13 @@ pub fn resolve(fresh: &SystemPrompt, hold: Option<&Hold>, has_cli: bool, ask: &A
 /// cold under a 1-hour cache 16 minutes old) — is passed over for the one
 /// before it, which is a lower bound: whatever the cut request did to the
 /// cache only kept it warmer.
+///
+/// Rewound replies count (item 1088, 2026-12-02): the cache the hold
+/// protects is the system prompt and tools, which every request refreshed,
+/// rewound away or not. Read from the live projection, a rewind to a turn
+/// over an hour old made a warm chat look cold: on Nov 19 the ICS 51 chat
+/// rewound at 5:55 PM, 1 s after a reply, to one sent at 4:47 PM, and the
+/// 6:05 PM turn read 13,136 of 195,485.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CachedReply {
     pub sent_ms: i64,
@@ -502,23 +511,19 @@ pub struct CachedReply {
 }
 
 pub fn cached_reply(session: &nightloom_core::Session) -> Option<CachedReply> {
-    session
-        .live_events()
-        .iter()
-        .rev()
-        .find_map(|(_, e)| match e {
-            nightloom_core::SessionEvent::AssistantMessage {
-                sent_at: Some(sent),
-                cache_ttl: Some(ttl),
-                usage,
-                ..
-            } if usage.input_tokens + usage.output_tokens > 0 => Some(CachedReply {
-                sent_ms: sent.timestamp_millis(),
-                ttl_ms: i64::try_from(ttl.duration().as_millis()).unwrap_or(i64::MAX),
-                context: usage.input_tokens + usage.output_tokens,
-            }),
-            _ => None,
-        })
+    session.events().iter().rev().find_map(|e| match e {
+        nightloom_core::SessionEvent::AssistantMessage {
+            sent_at: Some(sent),
+            cache_ttl: Some(ttl),
+            usage,
+            ..
+        } if usage.input_tokens + usage.output_tokens > 0 => Some(CachedReply {
+            sent_ms: sent.timestamp_millis(),
+            ttl_ms: i64::try_from(ttl.duration().as_millis()).unwrap_or(i64::MAX),
+            context: usage.input_tokens + usage.output_tokens,
+        }),
+        _ => None,
+    })
 }
 
 /// Whether `session`'s own log says its cache is still warm at `now_ms`
@@ -1160,6 +1165,47 @@ mod tests {
         let ms = now.timestamp_millis();
         assert!(log_warm(&s, ms));
         assert!(!log_warm(&s, ms + 45 * 60_000));
+    }
+
+    /// Item 1088, the Nov 19 6:05 PM miss: the chat rewound at 5:55 PM to a
+    /// turn whose reply was 68 minutes old, one second after a reply that
+    /// refreshed the cache. The rewound reply still counts: the chat is warm.
+    #[test]
+    fn a_rewind_to_an_old_turn_keeps_a_warm_chat_warm() {
+        use nightloom_core::{CacheTtl, Session, Usage};
+        let usage = Usage {
+            input_tokens: 190_000,
+            output_tokens: 500,
+            cache_read_tokens: Some(180_000),
+            ..Usage::default()
+        };
+        let now = chrono::Utc::now();
+        let mut s = Session::new();
+        s.record_user("old");
+        s.record_assistant_timed(
+            "m",
+            Vec::new(),
+            None,
+            usage,
+            None,
+            now - chrono::Duration::minutes(68),
+            Some(CacheTtl::OneHour),
+        );
+        s.record_user("new");
+        let cut = s.events().len() - 1;
+        s.record_assistant_timed(
+            "m",
+            Vec::new(),
+            None,
+            usage,
+            None,
+            now - chrono::Duration::seconds(1),
+            Some(CacheTtl::OneHour),
+        );
+        s.rewind(cut).unwrap();
+        let ms = now.timestamp_millis();
+        assert!(log_warm(&s, ms), "the newest request refreshed the cache");
+        assert!(!log_warm(&s, ms + 61 * 60_000));
     }
 
     /// Item 893, the 2:46 PM miss: the last reply was 65 minutes old, but
