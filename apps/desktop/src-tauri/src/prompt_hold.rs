@@ -77,6 +77,11 @@ pub struct Hold {
     /// when the layer is taken or the file is back to the held text.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub noted: BTreeMap<SegmentKind, String>,
+    /// The recently-edited line a message last carried (item 1076), by its
+    /// key (names and edit times): the line rides again only when a note
+    /// was edited since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recent_noted: Option<String>,
 }
 
 /// What a pending layer's mark offers, as the Context page shows it.
@@ -202,18 +207,25 @@ impl Pending {
                     held.insert(kind, text_of(&g));
                 }
             }
-            let before = hold.noted.clone();
+            let before = (hold.noted.clone(), hold.recent_noted.clone());
             let note = nightloom_service::layer_note::update_note(
                 &held,
                 &mut hold.noted,
                 &sources.fresh(),
             );
-            if hold.noted != before
+            // Item 1076: what was edited lately, once per edit — the
+            // indexes above no longer move on an edit, so this line is
+            // where recency reaches the model.
+            let recent = recent_note(&mut hold, sources.recent(chrono::Utc::now()));
+            if (hold.noted.clone(), hold.recent_noted.clone()) != before
                 && let Err(e) = save(&file, &hold)
             {
                 eprintln!("prompt hold not saved at {}: {e}", file.display());
             }
-            note
+            match (note, recent) {
+                (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")),
+                (a, b) => a.or(b),
+            }
         })
         .await
         .ok()
@@ -273,6 +285,21 @@ pub struct Resolved {
 }
 
 /// Where a chat's hold lives.
+/// The recently-edited line for a message, when it differs from the one the
+/// chat last carried (item 1076); recorded in `hold` so the next message
+/// does not repeat it.
+fn recent_note(
+    hold: &mut Hold,
+    recent: Option<nightloom_service::layer_note::Recent>,
+) -> Option<String> {
+    let recent = recent?;
+    if hold.recent_noted.as_deref() == Some(recent.key.as_str()) {
+        return None;
+    }
+    hold.recent_noted = Some(recent.key);
+    Some(recent.text)
+}
+
 pub fn file_for(log_dir: &Path, session: &str) -> PathBuf {
     log_dir.join("prompt-held").join(format!("{session}.json"))
 }
@@ -375,6 +402,9 @@ pub fn resolve(fresh: &SystemPrompt, hold: Option<&Hold>, has_cli: bool, ask: &A
         snapshot_off: hold.snapshot_off,
         rules_noted: None,
         noted: BTreeMap::new(),
+        // What the model was told of recent edits is in its history,
+        // whatever the connect did to the layers (item 1076).
+        recent_noted: hold.recent_noted.clone(),
     };
     let mut pending = Vec::new();
     let mut rules_note = None;
@@ -794,6 +824,30 @@ mod tests {
         save(&path, &hold).unwrap();
         assert_eq!(json(&load(&path).unwrap()), json(&hold));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Item 1076: the recently-edited line rides once per edit, survives a
+    /// reconnect's resolve, and goes out again only when a note moved.
+    #[test]
+    fn the_recently_edited_line_rides_once_per_edit() {
+        use nightloom_service::layer_note::Recent;
+        let r = |key: &str| Recent {
+            key: key.into(),
+            text: format!("<recently-edited>{key}</recently-edited>"),
+        };
+        let mut hold = held("memory");
+        assert_eq!(recent_note(&mut hold, None), None);
+        assert!(recent_note(&mut hold, Some(r("a.md@1"))).is_some());
+        assert_eq!(recent_note(&mut hold, Some(r("a.md@1"))), None);
+        let ask = Ask {
+            cold: true,
+            auto: true,
+            ..Ask::default()
+        };
+        let next = resolve(&prompt("memory"), Some(&hold), true, &ask).hold;
+        assert_eq!(next.recent_noted.as_deref(), Some("a.md@1"));
+        let mut hold = next;
+        assert!(recent_note(&mut hold, Some(r("a.md@2"))).is_some());
     }
 
     fn scratch(name: &str) -> PathBuf {

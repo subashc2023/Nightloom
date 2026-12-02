@@ -437,6 +437,21 @@ pub(crate) fn build_chat(
             chat.tools.retain(|t| reads_only(t.as_ref()));
         }
     }
+    // Item 1076: the notes indexes in the system prompt list by name only,
+    // so what was edited lately rides in the per-turn sidecar — on the
+    // preamble, like the indexes it stands beside.
+    let recent_project = spec
+        .preamble
+        .then(|| spec.project.as_ref().map(|p| p.notes_dir.clone()))
+        .flatten();
+    let recent_vault = spec.preamble.then(|| spec.knowledge.clone()).flatten();
+    if recent_project.is_some() || recent_vault.is_some() {
+        chat.sidecar
+            .push(Box::new(nightloom_service::layer_note::RecentNotes {
+                project: recent_project,
+                vault: recent_vault,
+            }));
+    }
     if !spec.sidecar {
         chat.sidecar = Vec::new();
     }
