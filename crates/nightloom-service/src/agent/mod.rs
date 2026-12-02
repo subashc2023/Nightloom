@@ -131,6 +131,26 @@ pub const NIGHTLOOM_MARKER_ENV: &str = "NIGHTLOOM";
 /// account (server flag `tengu_curious_tower`) and this switch past it.
 pub const TETHER_OFF_ENV: &str = "CLAUDE_CODE_TETHER_LIVE";
 
+/// Claude Code's MCP wait (nightshift item 1089, blocker 2432): one value
+/// is both each MCP server's connect timeout and how long a `--mcp-config`
+/// run holds its first request for servers still connecting (CLI 2.1.334,
+/// `Lf()`; 30 s when unset). His openalex server missed 30 s 67 times
+/// since Nov 16 under load, and the request then went without its tools —
+/// a changed prefix, the chat's cache rebuilt. Measured on a local stub:
+/// 60 s took a 33 s server from 10/10 such requests to 0/10, with no wait
+/// added while servers are healthy; a hung server holds a cold request
+/// 60 s instead of 30 s.
+pub const MCP_TIMEOUT_ENV: &str = "MCP_TIMEOUT";
+
+/// [`MCP_TIMEOUT_ENV`]'s value for a spawn: his own when he set one
+/// (`inherited`, non-empty), else 60 000 ms.
+pub fn mcp_timeout_value(inherited: Option<&str>) -> String {
+    match inherited.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(v) => v.to_string(),
+        None => "60000".to_string(),
+    }
+}
+
 /// The last [`STDERR_TAIL`] bytes of `text`, cut on a character boundary:
 /// a byte offset that lands inside a multi-byte character would panic the
 /// reader task and lose the tail exactly when it is the only diagnosis

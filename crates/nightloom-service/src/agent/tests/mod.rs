@@ -1541,6 +1541,41 @@ fn every_process_carries_the_nightloom_marker() {
     assert!(!spec().env_removed().contains(&NIGHTLOOM_MARKER_ENV));
 }
 
+/// Item 1089 (blocker 2432): every process Nightloom starts gives MCP
+/// servers 60 s — a chat turn and its warm process, a pass, the
+/// checkpoint fork and the keep-warm ping's command (the away server runs
+/// the same one) — and his own `MCP_TIMEOUT` wins when he set one.
+#[test]
+fn every_process_gives_mcp_servers_sixty_seconds() {
+    assert_eq!(mcp_timeout_value(None), "60000");
+    assert_eq!(mcp_timeout_value(Some("")), "60000");
+    assert_eq!(mcp_timeout_value(Some("  ")), "60000");
+    assert_eq!(mcp_timeout_value(Some("90000")), "90000");
+    // What this test process would hand on (normally unset → 60 s).
+    let want = mcp_timeout_value(std::env::var(MCP_TIMEOUT_ENV).ok().as_deref());
+    let carries = |env: &[(String, String)]| {
+        env.iter()
+            .filter(|(k, _)| k == MCP_TIMEOUT_ENV)
+            .map(|(_, v)| v.clone())
+            .collect::<Vec<_>>()
+            == vec![want.clone()]
+    };
+    let env_of = |s: &AgentSpec| -> Vec<(String, String)> {
+        s.env_set()
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect()
+    };
+    assert!(carries(&env_of(&spec())));
+    let pass = PassSpec::new("claude", Vec::new()).spec_in("/w");
+    assert!(carries(&env_of(&pass)));
+    let mut resumed = spec();
+    resumed.resume = Some("s-1".into());
+    assert!(carries(&resumed.fork_spec().unwrap().env));
+    assert!(carries(&resumed.ping_command("ping").unwrap().env));
+    assert!(!spec().env_removed().contains(&MCP_TIMEOUT_ENV));
+}
+
 /// Fork mode (backlog 104, pass 3): on by default, it puts
 /// `CLAUDE_CODE_FORK_SUBAGENT=1` in the one `--settings` JSON's `env`
 /// and in the process environment, and the `checkpoint` roster entry

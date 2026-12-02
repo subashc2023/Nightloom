@@ -709,6 +709,12 @@ impl AgentSpec {
         // `~/.claude/hooks/notify.sh` exits quietly when it is set, since
         // Nightloom raises its own banner. Inherited by the CLI's hooks.
         env.push((NIGHTLOOM_MARKER_ENV, "1".into()));
+        // Item 1089: a slow MCP server gets 60 s, not the CLI's 30, before
+        // the first request goes without its tools ([`MCP_TIMEOUT_ENV`]).
+        env.push((
+            MCP_TIMEOUT_ENV,
+            mcp_timeout_value(std::env::var(MCP_TIMEOUT_ENV).ok().as_deref()),
+        ));
         env
     }
 
