@@ -731,7 +731,9 @@ fn holds_secret(s: &str) -> bool {
 /// `env` entry dropped when its name says credential (unless its value is
 /// a plain number or switch, as `…_MAX_OUTPUT_TOKENS` is) or its value
 /// holds one; any string holding a credential dropped at any depth (a
-/// permission rule with a token in it); then [`scrub`].
+/// permission rule with a token in it); `hooks` dropped and
+/// `disableAllHooks` set, so none of his hooks runs on the server; then
+/// [`scrub`].
 pub fn sanitize_settings(bytes: &[u8]) -> Result<Vec<u8>, String> {
     fn plain(v: &str) -> bool {
         let v = v.trim();
@@ -754,12 +756,20 @@ pub fn sanitize_settings(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let OJson::Obj(top) = &mut v else {
         return Err("is not an object".into());
     };
+    // Review nit: no hook of his runs on the server (a hook's output comes
+    // after the cached prefix, so the request still matches).
     top.retain(|(k, _)| {
         !matches!(
             k.as_str(),
-            "apiKeyHelper" | "awsAuthRefresh" | "awsCredentialExport" | "otelHeadersHelper"
+            "apiKeyHelper"
+                | "awsAuthRefresh"
+                | "awsCredentialExport"
+                | "otelHeadersHelper"
+                | "hooks"
+                | "disableAllHooks"
         )
     });
+    top.push(("disableAllHooks".into(), OJson::Bool(true)));
     if let Some((_, OJson::Obj(env))) = top.iter_mut().find(|(k, _)| k == "env") {
         env.retain(|(k, x)| match x.as_str() {
             Some(s) => !holds_secret(s) && !(secret_key(k) && !plain(s)),
@@ -1733,6 +1743,18 @@ pub fn prepare_at(
         let bytes = std::fs::read(&src).map_err(|e| format!("{rel} could not be read: {e}"))?;
         let clean = sanitize_settings(&bytes).map_err(|e| format!("{rel}: {e}"))?;
         c.generated(kind, &rel, &clean, scratch)?;
+    }
+    if !c
+        .names
+        .contains(&(FileKind::Home, ".claude/settings.json".to_string()))
+    {
+        // Hooks off even with no user settings (a plugin's hooks).
+        c.generated(
+            FileKind::Home,
+            ".claude/settings.json",
+            b"{\"disableAllHooks\":true}\n",
+            scratch,
+        )?;
     }
 
     c.cache.save(scratch, &c.seen);

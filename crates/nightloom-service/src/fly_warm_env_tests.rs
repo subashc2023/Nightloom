@@ -611,6 +611,12 @@ fn settings_lose_env_secrets_key_helpers_and_rules_holding_a_token() {
         assert!(out.contains(kept), "{kept} in {out}");
     }
     assert!(sanitize_settings(b"not json").is_err());
+    let hooked = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"notify"}]}]},"disableAllHooks":false}"#;
+    let out = String::from_utf8(sanitize_settings(hooked.as_bytes()).unwrap()).unwrap();
+    assert_eq!(
+        out, "{\"disableAllHooks\":true}\n",
+        "no hook runs on the server"
+    );
 }
 
 /// Review fix 2: the CLI's own state and key files are never config; a
