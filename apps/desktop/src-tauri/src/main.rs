@@ -1805,6 +1805,7 @@ fn main() {
             commands::usage::plan_pace,
             commands::usage::plan_scoped_limits,
             commands::usage::session_figures,
+            commands::usage::helper_figures,
             commands::retro::retro_digest,
             commands::retro::retro_save,
             commands::cli::cli_version_check,

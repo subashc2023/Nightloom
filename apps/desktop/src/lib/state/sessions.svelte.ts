@@ -8,6 +8,7 @@ import { settlePlan } from "../browse";
 import * as tabs from "../tabs";
 import { chipsFromInputs } from "../midTurn";
 import { adoptPending, mergeRows, rowsFromLog } from "../subagentRows";
+import { fillHelperFigures } from "../helperFigures.svelte";
 import { releaseStop } from "../stopState";
 import { inViewLane } from "../viewLane";
 import { UNFILED_TABS, carryTabsTo } from "../tabsStore";
@@ -69,6 +70,7 @@ async function peekSession(id: string): Promise<void> {
       app.events = events;
       // Its recorded agents, as `openSession` (backlog 160).
       app.subagents = mergeRows(app.subagents, rowsFromLog(events, id));
+      void fillHelperFigures(id, events); // Item 1077: their figures, from their transcripts.
       app.error = null;
       app.suggestion = null;
       leaveNote();
@@ -262,6 +264,7 @@ async function openNow(id: string): Promise<void> {
     // ~~`app.subagents = []`~~ (backlog 160): the rows stay, keyed by
     // chat, and this chat's recorded agents join them from its log.
     app.subagents = mergeRows(app.subagents, rowsFromLog(app.events, id));
+    void fillHelperFigures(id, app.events); // Item 1077: their figures, from their transcripts.
     app.suggestion = null;
     leaveNote();
     // Backlog 297: in front as the open chat, but maybe behind a tab that

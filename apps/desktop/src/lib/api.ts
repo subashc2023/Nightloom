@@ -1504,6 +1504,11 @@ export function planScopedLimits(): Promise<import("./usageFigures").ScopedLimit
   return invoke("plan_scoped_limits");
 }
 
+/** Item 1077: a chat's helpers' figures from their transcripts, by agent id (`helper_figures`). */
+export function helperFigures(sessions: string[], agents: string[]): Promise<Record<string, import("./subagentRows").HelperFigures>> {
+  return invoke("helper_figures", { sessions, agents });
+}
+
 /** Item 569: a Claude Code chat's /usage "This session" figures, by its
  *  Claude Code session id. `found: false` before its first turn ends.
  *  `earlier` (item 675): the sessions the chat ran on before this one —

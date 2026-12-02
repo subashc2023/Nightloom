@@ -138,20 +138,80 @@ export function closeRunningRows(rows: SubagentRow[], session: string | null, no
  */
 export const LOG_TURN_BASE = -1_000_000;
 
-/** The figures the CLI appends to an `Agent` result, when it did. */
-function figuresOf(result: string): { tokens: number; tool_uses: number; duration_ms: number } {
+/** The figures the CLI appends to an `Agent` result, when it did. Item 1077: ~~`total_tokens:`~~ — the CLI says
+ *  `subagent_tokens:` since 2.1.33x (measured 2026-12-02); either is read. */
+export function figuresOf(result: string): { tokens: number; tool_uses: number; duration_ms: number } {
   const n = (re: RegExp) => {
     const m = re.exec(result);
     return m ? Number(m[1]) : 0;
   };
   return {
-    tokens: n(/total_tokens:\s*(\d+)/),
+    tokens: n(/(?:total_tokens|subagent_tokens):\s*(\d+)/),
     tool_uses: n(/tool_uses:\s*(\d+)/),
     duration_ms: n(/duration_ms:\s*(\d+)/),
   };
 }
 
 const NO_USAGE: Usage = { input_tokens: 0, output_tokens: 0 };
+
+/** Item 1077: the helper's agent id an `Agent` result names (`agentId: a6262…`), what its transcript and
+ *  SendMessage are keyed by; "" when it names none. */
+export function agentIdOf(result: string): string {
+  return /agentId:\s*([A-Za-z0-9_-]+)/.exec(result)?.[1] ?? "";
+}
+
+/** Item 1077: the calls a recorded narrative shows (`▸` lines), the hand-back not counted — a floor for a row
+ *  whose figures were never recorded, until its transcript is read. */
+function narrativeCalls(body: string): number {
+  return body.split("\n").filter((l) => l.startsWith("▸ ") && !l.startsWith("▸ SubagentHandback")).length;
+}
+
+/** One run of a helper (item 1077): the first, then one per time a message woke it after it finished. */
+export interface HelperRun {
+  /** Its size at the run's end: the last request's whole context. */
+  tokens: number;
+  tool_uses: number;
+  duration_ms: number;
+}
+
+/** A helper's figures read from its transcript (`helper_figures` in Rust). */
+export interface HelperFigures {
+  runs: HelperRun[];
+  tokens: number;
+  tool_uses: number;
+  duration_ms: number;
+  model?: string | null;
+}
+
+/** Item 1077: a row's figures from its transcript — size now, calls and time over every run, each run kept. */
+export function applyHelperFigures(r: SubagentRow, f: HelperFigures): void {
+  if (f.runs.length === 0) return;
+  r.tokens = f.tokens;
+  r.tool_uses = f.tool_uses;
+  r.duration_ms = f.duration_ms;
+  r.runs = f.runs.map(({ tokens, tool_uses, duration_ms }) => ({ tokens, tool_uses, duration_ms }));
+  r.fromTranscript = true;
+  if (!r.model && f.model) r.model = f.model;
+}
+
+/**
+ * Item 1077, a live row: a run ended (running → done). The CLI's figures count over the helper's runs while one
+ * process hosts it, so the run's own calls and time are what grew since the runs before; a figure below that sum
+ * (the CLI restarted and counts afresh) is the run's own. Its size is the CLI's figure as it stands.
+ */
+export function closeRun(r: Pick<SubagentRow, "tokens" | "tool_uses" | "duration_ms" | "runs">): void {
+  const before = r.runs ?? [];
+  const sum = (k: "tool_uses" | "duration_ms") => before.reduce((n, x) => n + x[k], 0);
+  const own = (k: "tool_uses" | "duration_ms") => (r[k] >= sum(k) ? r[k] - sum(k) : r[k]);
+  r.runs = [...before, { tokens: r.tokens, tool_uses: own("tool_uses"), duration_ms: own("duration_ms") }];
+}
+
+/** Item 1077: the hover of a helper's runs, numbers first. */
+export function runsLine(runs: readonly HelperRun[], fmt: (ms: number) => string): string {
+  return runs
+    .map((x, i) => `Run ${i + 1}: ${fmtTokens(x.tokens)} at its end · ${x.tool_uses} call${x.tool_uses === 1 ? "" : "s"} · ${fmt(x.duration_ms)}`)
+    .join("\n");
+}
 
 /**
  * A chat's subagents as its log records them (backlog 160, the 152
@@ -192,10 +252,14 @@ export function rowsFromLog(events: SessionEvent[], session: string): SubagentRo
       const weight = errorWeight(result);
       const status = !result ? "no result" : weight === "soft" ? "not run" : weight === "hard" ? "failed" : launched ? "launched" : "completed";
       const figures = result ? figuresOf(result.content) : { tokens: 0, tool_uses: 0, duration_ms: 0 };
+      // Item 1077: a background helper's result carries no figures; its recorded calls are a floor until the
+      // transcript is read (`helperFigures.svelte.ts`).
+      if (figures.tool_uses === 0 && story) figures.tool_uses = narrativeCalls(story);
       const segments: Segment[] = story ? [{ kind: "text", text: story }] : [];
       out.push({
         tool_use_id: b.id,
-        task_id: "",
+        // Item 1077: the agent id, so its transcript (and a SendMessage to it) can find it.
+        task_id: result ? agentIdOf(result.content) : "",
         ...task,
         status,
         background: launched,

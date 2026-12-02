@@ -369,6 +369,20 @@ pub(crate) async fn plan_scoped_limits()
         .map_err(|e| format!("reading the scoped limits failed: {e}"))
 }
 
+/// Item 1077: the figures of a chat's helpers read from their own
+/// transcripts (`<session>/subagents/agent-<id>.jsonl`, under any of the
+/// chat's CLI `sessions`), by agent id; one with no transcript is left out.
+/// For rows rebuilt from the log, whose `Agent` result carried none.
+#[tauri::command]
+pub(crate) async fn helper_figures(
+    sessions: Vec<String>,
+    agents: Vec<String>,
+) -> Result<std::collections::HashMap<String, nightloom_service::helper_figures::Figures>, String> {
+    tokio::task::spawn_blocking(move || nightloom_service::helper_figures::read(&sessions, &agents))
+        .await
+        .map_err(|e| format!("reading the helpers' figures failed: {e}"))
+}
+
 /// A Claude Code chat's /usage "This session" figures (item 569): the
 /// newest `cost-state` of its transcript and the split by subagent type.
 /// `agent_session` is the chat's Claude Code session id; `earlier` the

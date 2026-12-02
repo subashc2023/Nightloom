@@ -40,6 +40,7 @@ pub mod feedback;
 pub mod flat_canary;
 pub mod grounding;
 pub mod hand_off;
+pub mod helper_figures;
 pub mod history;
 pub mod hold_policy;
 pub mod home;
