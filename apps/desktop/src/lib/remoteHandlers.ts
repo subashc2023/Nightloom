@@ -21,7 +21,7 @@
  * call that changed no log and raised a toast is a refusal, and the
  * toast's words are the phone's sentence.
  */
-import { compactBlock, compactNow, compactShown, compacting, hasAgentSession } from "./compactCc.svelte";
+import { activeCompact, compactBlock, compactNow, compactShown, compacting, hasAgentSession, undoCompact } from "./compactCc.svelte";
 import { contextOf as usageContext } from "./warmWrap";
 import { invoke } from "@tauri-apps/api/core";
 import { briefHere } from "./listenHere";
@@ -111,6 +111,11 @@ export type ChatAction =
   | { op: "fork"; upto: number; at?: string | null }
   | { op: "continue" }
   | { op: "compact" }
+  // Item 1063: Undo the live compaction (the Mac's "Continue from the full chat instead").
+  | { op: "uncompact" }
+  // Item 1063: "Never auto-compact this chat" — set with `never`, read without it (the reply's note is
+  // "never" or "auto", then the floor in tokens when Rust gives it: "auto 150000").
+  | { op: "auto_compact_never"; never?: boolean | null }
   | { op: "delete" }
   | { op: "undelete" }
   | { op: "kind"; kind: string }
@@ -336,6 +341,13 @@ export async function runAct(chat: string, project: string | null, action: ChatA
     case "reopen_ask":
       reopenAsk(chat);
       return { chat, events: [] };
+    // Item 1063: by id, no open — a per-chat setting kept in Rust; the log is not changed.
+    case "auto_compact_never": {
+      const r = action.never == null ? await api.autoCompactChat(chat, project) : await api.autoCompactChatSet(chat, project, action.never);
+      // The floor rides along for the phone's words ("never 150000"); left off when Rust cannot say.
+      const floor = await api.autoCompactDefault().then((d) => d.floor, () => null);
+      return { chat, events: [], note: `${r.never ? "never" : "auto"}${floor ? ` ${floor}` : ""}` };
+    }
   }
   await ensureChat(chat, project);
   // Everything below is refused mid-turn on the Mac (the running turn
@@ -423,6 +435,21 @@ export async function runAct(chat: string, project: string | null, action: ChatA
       }
       await attempt("compact the chat", () => compactSession());
       return reply();
+    case "uncompact": {
+      // Item 1063: the phone's Undo — the Mac's own path; refused when no compaction is live.
+      if (!activeCompact(app.events)) throw new Error("this chat is not on a compaction — nothing to undo");
+      let refused: string | null = null;
+      const ok = await undoCompact(
+        chat,
+        project,
+        (t) => (refused = t.startsWith("Not undone") ? t : null),
+        async () => {
+          if (app.activeSessionId === chat) app.events = await api.transcript();
+        },
+      );
+      if (!ok) throw new Error(refused ?? "the Mac did not undo the compaction");
+      return reply();
+    }
     case "kind": {
       const kind = action.kind as ChatKind;
       if (kind !== "build" && kind !== "chat") throw new Error(`no chat kind ${action.kind}`);

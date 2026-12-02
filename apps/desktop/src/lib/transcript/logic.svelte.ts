@@ -7,6 +7,8 @@ import { CONTENTS_CLEAR, chaptersOf, placeChapters } from "../chapters";
 import { editsFor, syncChapterEdits, withEdits, type ShownChapter } from "../chapterEdits.svelte";
 import { peekChapterJump, takeChapterJump } from "../chapterJump.svelte";
 import { handOffsOf, placeDividers } from "../home";
+import { liveCompaction } from "../autoCompact";
+import { undoFromDivider } from "../autoCompact.svelte";
 import { placeCuts } from "../sessionCut";
 import { cutsFor } from "../sessionCut.svelte";
 import { rewoundRuns } from "../rewindDraft.svelte";
@@ -443,6 +445,14 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
       handOffsOf(evs),
     ),
   );
+  // Item 1063: the live compaction's divider carries Undo — in the open chat and a pane's chat. An aside
+  // has no `chatId` and its own log no hand-offs; its rail's "Continue from the full chat instead" undoes its chat's.
+  const liveCompactIndex = $derived(chatId ? (liveCompaction(evs)?.index ?? null) : null);
+  const undoBusy = $derived(app.busy && chatId === app.activeSessionId);
+  function undoCompaction(): void {
+    if (!chatId || undoBusy) return;
+    void undoFromDivider(chatId, app.project?.id ?? null);
+  }
   // Item 799: chapters — dividers at the phase changes code can see (a
   // plan approved, a helper wave, a turn's commits; hand-offs have their own
   // line above) and the contents list at the top right that jumps to them.
@@ -2714,6 +2724,13 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     get dividerPlaces() {
       return dividerPlaces;
     },
+    get liveCompactIndex() {
+      return liveCompactIndex;
+    },
+    get undoBusy() {
+      return undoBusy;
+    },
+    undoCompaction,
     get dotCanvas() {
       return dotCanvas;
     },

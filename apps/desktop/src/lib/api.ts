@@ -890,6 +890,35 @@ export function uncompactClaude(chat: string, project: string | null): Promise<v
   return invoke("uncompact_claude", { chat, project });
 }
 
+/** Item 1063: his Settings default for automatic compaction, and the size floor (tokens) it acts above. */
+export interface AutoCompactDefault {
+  on: boolean;
+  floor: number;
+}
+
+export function autoCompactDefault(): Promise<AutoCompactDefault> {
+  return invoke("auto_compact_default");
+}
+
+export function autoCompactSetDefault(on: boolean): Promise<AutoCompactDefault> {
+  return invoke("auto_compact_set_default", { on });
+}
+
+/** Item 1063: "Never auto-compact this chat", read and set per chat. */
+export function autoCompactChat(chat: string, project: string | null): Promise<{ never: boolean }> {
+  return invoke("auto_compact_chat", { chat, project });
+}
+
+export function autoCompactChatSet(chat: string, project: string | null, never: boolean): Promise<{ never: boolean }> {
+  return invoke("auto_compact_chat_set", { chat, project, never });
+}
+
+/** Item 1063: every chat with a message of his waiting to go (the whole set each call; empty clears it) —
+ *  automatic compaction holds back for those. */
+export function autoCompactQueued(chats: string[]): Promise<void> {
+  return invoke("auto_compact_queued", { chats });
+}
+
 /** Delete a session log; returns the deleted session's full id. */
 export function deleteSession(id: string, active: string | null = null): Promise<string> {
   return invoke("delete_session", { id, active });

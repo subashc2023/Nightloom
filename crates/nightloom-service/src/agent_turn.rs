@@ -1587,12 +1587,14 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns"
             from_session: "old-session".into(),
             record: "/p/.nightloom/compact/c/record.txt".into(),
             turn: "T0042".into(),
+            trigger: None,
         };
         let seed = crate::compact_ledger::seed(
             "## 1. Now\nLEDGER-NOW",
             "- T0001 [x] \"hi\"\n",
             Path::new(&mark.record),
             &session.id,
+            &[],
         );
         session.record_compact(seed, 300_000, mark);
         let mut spec = AgentSpec::new(&dir);
