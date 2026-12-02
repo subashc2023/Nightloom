@@ -87,7 +87,7 @@
   // prose). Nothing arms (blocker 041).
   let note = $state("");
   const NOTE_TIP = {
-    call: "Deny — the note is the reason; the model reads it before its next step. Allow, Allow for this chat — the call runs, and the note is sent as your next message when this turn ends (it joins the queue).",
+    call: "Deny — the note is the reason; the model reads it before its next step. Allow, Always — the call runs, and the note is sent as your next message when this turn ends (it joins the queue).",
     question:
       "Skip — the note is the reason the model reads instead of answers. Answer — the answers go back now; the note is sent as your next message when this turn ends.",
     plan: "Keep planning — the note is why; the model reads it and plans again. Approve — the plan starts; the note is sent as your next message when that turn ends.",
@@ -97,7 +97,7 @@
   // too, with the phone's note as its hover text.
   // Item 783: the read-only chat's connector card.
   const ALWAYS_READ_TIP = "Runs without asking in every read-only chat, Mac and Away.\nTake it back in Approval rules on the phone.";
-  const LATER_TIP = "Not now: Claude does the rest of the task without this, then asks you again at the end.";
+  const LATER_TIP = "Later: Claude does the rest of the task without this, then asks you again at the end.";
 
   function decide(
     decision: "allow" | "always" | "deny" | "later",
@@ -674,8 +674,11 @@
     {/if}
   </div>
 {:else if deferred}
+  <!-- Item 1073: the permission card is a gate, not a question — a lock-marked band on top, an accent rail down
+       its left edge, no glow and no dots (the question card's), so the two are told apart at a glance; answers are
+       one or two words, their meaning in the hover. -->
   <div
-    class="ask"
+    class="ask gate"
     class:folded
     bind:this={box}
     use:trackCard={req.id}
@@ -685,7 +688,7 @@
     aria-label="permission required to run {req.name}"
   >
     <div class="head">
-      <span class="mark" aria-hidden="true">⚠</span>
+      <span class="kick"><Icon name="lock" size={11} />Permission</span>
       {#if addsFolder}
         <span
           >Let {folderScope === "project" ? "the project" : "this chat"} see <code>{outsideLeaf || req.name}</code
@@ -703,7 +706,7 @@
       {:else}
         <span>Run <code>{req.name}</code>?</span>
       {/if}
-      <span class="effect">{req.back ? "set aside earlier · waiting for you" : "paused · waiting for you"}</span>
+      <span class="effect" use:tip={req.back ? "Set aside earlier with Later — the turn paused here for your answer" : "The turn paused here for your answer"}>{req.back ? "back · waiting" : "waiting"}</span>
       <span class="sp"></span>
       {@render foldButton()}
     </div>
@@ -713,7 +716,7 @@
            reason as model text, the note as the one input. -->
       <div class="args">
         {#each codeFields as f, i (i)}
-          <div class="arg">
+          <div class="arg" data-key={f.key}>
             {#if f.key}<div class="key">{f.key}</div>{/if}
             <pre class="val">{f.value}</pre>
           </div>
@@ -721,7 +724,7 @@
       </div>
       {#if why !== null}
         <div class="arg">
-          <div class="key">why the model wants it</div>
+          <div class="key">why</div>
           <div class="why" class:open={whyOpen} bind:this={whyEl}>{why}</div>
           {#if whyLong || whyOpen}
             <button class="more" type="button" onclick={() => (whyOpen = !whyOpen)}>
@@ -734,19 +737,19 @@
       {#if req.aside === undefined}{@render noteField()}{/if}
       {#if outside}
         <div class="arg outside">
-          <div class="key">outside the folders this chat can see</div>
+          <div class="key">outside this chat's folders</div>
           <div class="outside-line">
             <span class="outside-path" use:tip={outside}>{outside}</span>
             <button
               class="ns-btn"
               use:tip={`Allow this call, and let this chat read and edit ${outside} from now on (recorded on the chat's log)`}
-              onclick={() => allowAndGrant("chat")}>Allow, and let this chat see {outsideLeaf}</button
+              onclick={() => allowAndGrant("chat")}>Allow + keep access</button
             >
             {#if app.project}
               <button
                 class="ns-btn"
                 use:tip={`Allow this call, and let every chat in the project ${app.project.name} read and edit ${outside}`}
-                onclick={() => allowAndGrant("project")}>…let the project see it</button
+                onclick={() => allowAndGrant("project")}>Allow + whole project</button
               >
             {/if}
           </div>
@@ -778,19 +781,20 @@
           >{req.kind === "remember" ? "Remember it" : req.kind === "connector" || req.kind === "home_write" ? "Allow once" : sends ? "Allow once" : "Allow"}</button
         >
         {#if req.kind === "connector"}
-          <button class="ns-btn" data-act="always" data-pick use:tip={ALWAYS_READ_TIP} onclick={() => decide("always")}>Allow always</button>
+          <button class="ns-btn" data-act="always" data-pick use:tip={ALWAYS_READ_TIP} onclick={() => decide("always")}>Always</button>
         {:else if !sends && !oneRead && req.aside === undefined && !addsFolder && req.kind !== "remember" && req.kind !== "home_write"}
           <button
             class="ns-btn"
+            data-act="always"
             data-pick
-            use:tip={`every later ${req.name} in this chat runs unasked`}
-            onclick={() => decide("always")}>Allow for this chat</button
+            use:tip={`Always, in this chat: every later ${req.name} here runs unasked`}
+            onclick={() => decide("always")}>Always</button
           >
         {/if}
         <button class="ns-btn danger" data-pick bind:this={denyButton} onclick={() => decide("deny")}>Deny</button>
-        <!-- Item 743: the phone card's "Not now — carry on", same words, the `later` reply the window takes. -->
-        {#if req.aside === undefined}<button class="ns-btn" data-act="later" data-pick use:tip={LATER_TIP} onclick={() => decide("later")}>Not now — carry on</button>{/if}
-        <span class="keys">1–9 pick a button, ⏎ presses it · in the note ⏎ allow, esc deny</span>
+        <!-- Item 743: the phone card's set-aside, same word (item 1073: "Later", was "Not now — carry on"), the `later` reply the window takes. -->
+        {#if req.aside === undefined}<button class="ns-btn ghost" data-act="later" data-pick use:tip={LATER_TIP} onclick={() => decide("later")}>Later</button>{/if}
+        <span class="keys">1–9 pick · ⏎ press{req.aside === undefined ? " · in the note ⏎ allow, esc deny" : ""}</span>
       </div>
     {/if}
   </div>
@@ -829,7 +833,7 @@
     <button class="btn deny" data-pick bind:this={denyButton} onclick={onDeny}>
       {denying ? "Deny" : "Deny…"}
     </button>
-    <button class="btn" data-act="later" data-pick use:tip={LATER_TIP} onclick={() => decide("later")}>Not now — carry on</button>
+    <button class="btn" data-act="later" data-pick use:tip={LATER_TIP} onclick={() => decide("later")}>Later</button>
   </div>
 
   {#if denying}
@@ -1395,5 +1399,115 @@
   .seg:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
+  }
+  /* ---- item 1073: the permission card, a gate (Jarvis; Classic takes the same shape on its own tokens).
+     Told from the question card (713: lit accent border, glow, the chat's dots) at a glance: a quiet edge,
+     an accent rail down the left, a band on top with a lock-marked PERMISSION tag, the command in the
+     terminal's well behind a `$`, and one- or two-word answers. It rises in like the composer's cards. ---- */
+  .ask.gate {
+    border: 1px solid var(--line2);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--r2, 8px);
+    background: var(--sheet);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+    padding: 10px 14px 12px 13px;
+    gap: 9px;
+  }
+  .ask.gate.folded {
+    padding: 8px 14px 8px 13px;
+  }
+  .ask.gate .head {
+    margin: -10px -14px 2px -13px;
+    padding: 7px 10px 7px 13px;
+    background: color-mix(in srgb, var(--accent) 7%, var(--sheet));
+    border-bottom: 1px solid var(--line);
+    border-top-right-radius: calc(var(--r2, 8px) - 1px);
+    font-size: 13.5px;
+    font-weight: 500;
+    min-height: 26px;
+  }
+  .ask.gate.folded .head {
+    margin: -8px -14px -8px -13px;
+    border-bottom: none;
+    border-bottom-right-radius: calc(var(--r2, 8px) - 1px);
+  }
+  .kick {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: none;
+    padding: 2px 7px 2px 6px;
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line2));
+    border-radius: 4px;
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    line-height: 1.4;
+  }
+  .ask.gate .head code {
+    color: var(--accent-ink);
+  }
+  .ask.gate .effect {
+    border: none;
+    padding: 0;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--dim);
+    cursor: default;
+  }
+  .ask.gate .effect::before {
+    content: "";
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    vertical-align: 1px;
+  }
+  .ask.gate .key {
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
+  }
+  .ask.gate .val {
+    background: var(--term);
+    border-color: var(--line);
+    border-radius: 6px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    padding: 7px 10px;
+  }
+  .ask.gate .arg[data-key="command"] .val::before {
+    content: "$ ";
+    color: var(--accent);
+  }
+  .ask.gate .why {
+    font-size: calc(var(--transcript-size, 16px) - 2px);
+  }
+  .ask.gate .outside-path {
+    color: var(--ink2, var(--ink));
+  }
+  .ask.gate .actions {
+    padding-top: 9px;
+    border-top: 1px solid var(--line);
+    gap: 6px;
+  }
+  .ask.gate .actions .keys {
+    font-size: 10.5px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .ask.gate {
+      animation: gate-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    }
+  }
+  @keyframes gate-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
   }
 </style>

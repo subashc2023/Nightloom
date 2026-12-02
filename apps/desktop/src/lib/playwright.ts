@@ -23,9 +23,9 @@ export function isPlaywright(name: string): boolean {
 export const PLAYWRIGHT_BUTTONS: { label: string; decision: ApprovalDecision; tip: string }[] = [
   { label: "Allow once", decision: "allow", tip: "this call, and every Playwright call until this reply ends" },
   {
-    label: "Allow for this chat",
+    label: "Always",
     decision: "always",
-    tip: "every Playwright call in this chat runs unasked — the chat's Playwright switch on the rail turns it off",
+    tip: "Always, in this chat: every Playwright call in this chat runs unasked — the chat's Playwright switch on the rail turns it off",
   },
   { label: "Deny", decision: "deny", tip: "refused for this reply; the model reads the note, or that you declined" },
 ];

@@ -10,7 +10,7 @@ describe("Playwright's card (backlog 367)", () => {
   });
 
   it("has his three buttons, in his order, each its own decision", () => {
-    expect(PLAYWRIGHT_BUTTONS.map((b) => b.label)).toEqual(["Allow once", "Allow for this chat", "Deny"]);
+    expect(PLAYWRIGHT_BUTTONS.map((b) => b.label)).toEqual(["Allow once", "Always", "Deny"]);
     expect(PLAYWRIGHT_BUTTONS.map((b) => b.decision)).toEqual(["allow", "always", "deny"]);
   });
 

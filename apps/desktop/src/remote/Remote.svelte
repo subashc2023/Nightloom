@@ -4370,7 +4370,7 @@
       {/if}
       {#each pendingHere as req (req.id)}
         {@const kind = cardKind(req)}
-        <section class="card" data-approval={req.id} tabindex="-1" use:keyPicks={{ pick: ".actions .btn:not(.quiet)" }} in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}>
+        <section class="card" class:gate={kind === "call" || kind === "playwright"} data-approval={req.id} tabindex="-1" use:keyPicks={{ pick: ".actions .btn:not(.quiet)" }} in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}>
           {#if kind === "question" && formGone[req.id]}
             <!-- Item 1056 (blocker 2407): the dismissed form's line (1032's phone look). -->
             <div class="form-folded" data-form-dismissed={req.id}>
@@ -4437,7 +4437,7 @@
             {/if}
             <div class="actions">
               {#if hasFeature(chatState ?? remote, "later")}
-                <button class="btn accent" data-act="later" onclick={() => answer(req, "later")}>Not now — carry on</button>
+                <button class="btn accent" data-act="later" onclick={() => answer(req, "later")}>Later</button>
               {/if}
               <button class="btn" data-act="drive-decline" onclick={() => answer(req, "deny", undefined, undefined, DRIVE_DECLINED)}>Decline</button>
             </div>
@@ -4477,7 +4477,7 @@
                 >
               {/each}
               {#if hasFeature(chatState ?? remote, "later")}
-                <button class="btn" data-act="later" onclick={() => answer(req, "later")}>Not now — carry on</button>
+                <button class="btn" data-act="later" onclick={() => answer(req, "later")}>Later</button>
               {/if}
             </div>
           {:else}
@@ -4520,28 +4520,28 @@
                 <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Deny</button>
               {:else if req.kind === "connector"}
                 <button class="btn accent" data-act="allow" onclick={() => answer(req, "allow")}>Allow once</button>
-                <button class="btn" data-act="always" onclick={() => answer(req, "always")}>Allow always</button>
+                <button class="btn" data-act="always" onclick={() => answer(req, "always")}>Always</button>
                 <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Deny</button>
               {:else}
                 <button class="btn accent" onclick={() => answer(req, "allow")}>Allow</button>
-                <button class="btn" onclick={() => answer(req, "always")}>Allow for this chat</button>
+                <button class="btn" onclick={() => answer(req, "always")}>Always</button>
                 <button class="btn danger" onclick={() => answer(req, "deny")}>Deny</button>
               {/if}
             </div>
             {#if req.kind === "connector"}
-              <p class="card-note">Allow always: it runs without asking in every read-only chat, on the Mac and Away. Take it back under Rules.</p>
+              <p class="card-note">Always: it runs without asking in every read-only chat, on the Mac and Away. Take it back under Rules.</p>
             {/if}
             <!-- 743: set it aside — the turn does the rest and asks again at the end; and the rules in force. -->
             <div class="actions later-row">
               {#if hasFeature(chatState ?? remote, "later")}
-                <button class="btn" data-act="later" onclick={() => answer(req, "later")}>Not now — carry on</button>
+                <button class="btn" data-act="later" onclick={() => answer(req, "later")}>Later</button>
               {/if}
               {#if hasFeature(chatState ?? remote, "rules")}
                 <button class="btn quiet" data-act="rules" onclick={openRules}>Rules</button>
               {/if}
             </div>
             {#if hasFeature(chatState ?? remote, "later")}
-              <p class="card-note">Not now: Claude does the rest of the task without this, then asks you again at the end.</p>
+              <p class="card-note">Later: Claude does the rest of the task without this, then asks you again at the end.</p>
             {/if}
           {/if}
         </section>
@@ -6114,6 +6114,27 @@
   }
   .card-head {
     font-weight: 600;
+  }
+  /* Item 1073: a permission card is a gate, told from the question card at a glance — the accent rail down its
+     left edge and a lock-tag PERMISSION before its title (the Mac's card). */
+  .card.gate {
+    border-left: 3px solid var(--accent);
+  }
+  .card.gate > .card-head::before {
+    content: "Permission";
+    display: inline-block;
+    margin-right: 8px;
+    padding: 1px 7px;
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line2));
+    border-radius: 4px;
+    background: var(--accent-soft, transparent);
+    color: var(--accent-ink, var(--accent));
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    vertical-align: 2px;
   }
   .card-note {
     margin: -4px 0 0;

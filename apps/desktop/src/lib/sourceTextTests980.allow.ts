@@ -203,6 +203,8 @@ export const BASELINE: readonly string[] = [
 /** Test files added after 2026-11-25 allowed to read `.svelte` source because
  * what they check is the markup itself: path relative to `src/`, and why. */
 export const MARKUP_TESTS: Readonly<Record<string, string>> = {
+  // Item 1073: the check is the answer labels and the card's look (gate class, lock tag, rail) — markup and scoped CSS.
+  "lib/permissionCard1073.test.ts": "the permission card's answer words and gate look are markup and scoped CSS (item 1073)",
   // Item 1039: the spec's check is the rendered button set itself (Send now / Edit / Cancel, no stop or check icon) in both looks and the aside.
   "lib/midturn1039.test.ts": "the pending bubble's exact button set and icons are markup (item 1039's Check)",
   // Item 993e (review T1): the hold toast's Undo must be App.svelte's real X, so the test asserts the toast loop draws <ToastX>.

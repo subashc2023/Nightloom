@@ -15,8 +15,8 @@ export interface RuleRow {
   tool: string;
   text: string;
   scope: RuleScope;
-  /** `grant`: the card's "Allow for this chat", listed as an allow rule.
-   *  `read` (item 783): a connector action he answered "Allow always" to in
+  /** `grant`: the card's "Always" (item 1073; was "Allow for this chat"), listed as an allow rule.
+   *  `read` (item 783): a connector action he answered "Always" (was "Allow always") to in
    *  a read-only chat — it runs there without asking; it can only be removed. */
   source: "rule" | "grant" | "read";
 }
@@ -124,8 +124,8 @@ export function ruleLine(r: Pick<RuleRow, "tool" | "text">): string {
 }
 
 export function scopeLabel(r: Pick<RuleRow, "scope" | "source">): string {
-  if (r.source === "grant") return "This chat · from “Allow for this chat”";
-  if (r.source === "read") return "Read-only chats · from “Allow always”";
+  if (r.source === "grant") return "This chat · from “Always”";
+  if (r.source === "read") return "Read-only chats · from “Always”";
   // Item 783: one set for both hosts.
   return r.scope === "chat" ? "This chat" : "Every chat · Mac and Away";
 }
