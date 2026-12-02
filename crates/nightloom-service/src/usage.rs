@@ -849,6 +849,7 @@ mod tests {
             context: read.max(write),
             hit: read > write,
             error: None,
+            by: None,
         }
     }
 

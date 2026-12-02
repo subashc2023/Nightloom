@@ -702,6 +702,14 @@ impl Folder {
     fn state_path(&self) -> PathBuf {
         self.dir.join("compact.json")
     }
+    /// `record-ids.txt` (item 1063b: the away server seeds a copy).
+    pub fn ids_file(&self) -> PathBuf {
+        self.ids()
+    }
+    /// `compact.json` (item 1063b: the away server seeds a copy).
+    pub fn state_file(&self) -> PathBuf {
+        self.state_path()
+    }
 
     pub fn state(&self) -> State {
         std::fs::read_to_string(self.state_path())

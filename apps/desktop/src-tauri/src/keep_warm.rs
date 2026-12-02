@@ -45,7 +45,10 @@ impl Holder {
     /// The chat was deleted or moved: its keep-warm run ends (the switch
     /// stays as he set it; item 608).
     pub fn stop(&self, chat: &str) -> bool {
-        self.0.stop(chat, now_ms())
+        let was_on = self.0.stop(chat, now_ms());
+        // Item 1063b: the away server, if it holds the chat, lets it go.
+        crate::fly_warm::release_later(chat);
+        was_on
     }
 }
 
@@ -63,6 +66,14 @@ fn emit(app: &AppHandle, status: &Status) {
 
 fn tell(app: &AppHandle, holder: &Holder, chat: &str) {
     emit(app, &holder.0.status(chat, None, &policy(), now_ms()));
+}
+
+/// Tell the window `chat`'s status again (item 1063b: the away server's
+/// pings were pulled in).
+pub(crate) fn tell_chat(app: &AppHandle, chat: &str) {
+    if let Some(holder) = app.try_state::<Holder>() {
+        tell(app, &holder, chat);
+    }
 }
 
 /// One ping's read and spend as the window hears it (item 699,
@@ -117,7 +128,12 @@ fn tick(app: &AppHandle) {
         return;
     }
     let p = policy();
-    let jobs = holder.0.due(&p, now_ms(), |chat| state.agents.busy(chat));
+    // Item 1063b: a chat the away server holds is pinged here only while
+    // the server has just heard from this Mac (`fly_warm::holds_back`; with
+    // its switch off it never holds a ping back and sends nothing).
+    let jobs = holder.0.due(&p, now_ms(), |chat| {
+        state.agents.busy(chat) || crate::fly_warm::holds_back(app, chat)
+    });
     for job in jobs {
         let app = app.clone();
         let holder = holder.inner().clone();
@@ -204,7 +220,11 @@ fn tick(app: &AppHandle) {
                 };
                 crate::commands::cli::check_request(&app, req);
             }
+            let read = result.as_ref().is_ok_and(|r| r.error.is_none());
             holder.0.done(&job, sent, result);
+            if read && !job.cancel.is_cancelled() {
+                crate::fly_warm::mac_pinged(&app, &job.chat, sent);
+            }
             tell(&app, &holder, &job.chat);
         });
     }
@@ -218,6 +238,7 @@ pub fn sent(app: &AppHandle, chat: &str, dir: Option<&Path>) {
     };
     holder.0.sent(chat, dir, now_ms());
     crate::auto_compact::sent(app, chat);
+    crate::fly_warm::release_later(chat);
     if dir.is_some() {
         emit(app, &holder.0.status(chat, dir, &policy(), now_ms()));
     }
@@ -241,6 +262,8 @@ pub fn replied(app: &AppHandle, session: &Session, spec: &AgentSpec, dir: Option
         app,
         &holder.0.status(&session.id, Some(dir), &policy(), now_ms()),
     );
+    // Item 1063b: the away server gets the chat's kit (switch on only).
+    crate::fly_warm::replied(app, session);
 }
 
 /// An aside in `chat` read the cache (item 677): sent at `sent_ms`, its
@@ -566,6 +589,7 @@ pub fn keep_warm_stop(app: AppHandle, holder: State<'_, Holder>, chat: String) -
 #[tauri::command]
 pub fn keep_warm_stop_until_next(app: AppHandle, holder: State<'_, Holder>, chat: String) -> bool {
     let was_on = holder.0.stop_until_next(&chat, now_ms());
+    crate::fly_warm::release_later(&chat);
     tell(&app, &holder, &chat);
     was_on
 }

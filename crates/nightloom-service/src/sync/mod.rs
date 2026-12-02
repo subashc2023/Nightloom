@@ -356,6 +356,26 @@ impl Client {
         self.checked(resp).await.map(|_| ())
     }
 
+    /// `PUT /api/sync/<path>` with the body's SHA-256 in [`SHA_HEADER`]
+    /// (item 1063b: a warm kit's file).
+    pub(crate) async fn put_bytes(
+        &self,
+        path: &str,
+        sha256: &str,
+        body: Vec<u8>,
+    ) -> Result<(), String> {
+        let resp = self
+            .http
+            .put(self.url(path))
+            .bearer_auth(&self.token)
+            .header(SHA_HEADER, sha256)
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| self.unreachable(e))?;
+        self.checked(resp).await.map(|_| ())
+    }
+
     fn unreachable(&self, e: reqwest::Error) -> String {
         if e.is_timeout() {
             format!("the away server at {} did not answer in time", self.base)

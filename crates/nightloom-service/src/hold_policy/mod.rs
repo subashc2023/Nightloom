@@ -112,7 +112,7 @@ pub const PING_OUT: f64 = 100.0;
 /// One keep-warm rule with what it learned, small enough to copy into
 /// the schedule's [`crate::keep_warm::Policy`]. `base` pings (the cap)
 /// come from the policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Rule {
     /// Every ping the cap allows (item 541's rule; a hold, "until I'm back").
     #[default]

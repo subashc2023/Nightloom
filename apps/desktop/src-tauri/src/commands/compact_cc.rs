@@ -14,12 +14,14 @@
 use crate::*;
 use nightloom_core::CompactMark;
 use nightloom_service::auto_compact;
-use nightloom_service::compact_ledger::{self, Folder};
+use nightloom_service::compact_ledger::{self, Folder, Plan};
 use nightloom_service::compact_telemetry::{self as telemetry, CompactionLine, Line};
-use nightloom_service::{ClaudeCodeAgent, PassSpec};
+use nightloom_service::fly_compact::{self, FlyResult};
+use nightloom_service::{AgentSpec, ClaudeCodeAgent, PassSpec};
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::{LazyLock, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Chats with a compaction running, so a second click is refused.
 static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
@@ -65,13 +67,30 @@ pub(crate) fn running(chat: &str) -> bool {
 /// How far the chat has moved: its replies and his messages. A message
 /// that went in during the compaction changes it even when its turn failed
 /// before a reply (review 2026-12-01: replies alone missed that case).
+/// One definition with the away server's (`fly_compact::counts`).
 fn moved(session: &Session) -> (usize, usize) {
-    let his = session
-        .events()
-        .iter()
-        .filter(|e| matches!(e, nightloom_core::SessionEvent::UserMessage { .. }))
-        .count();
-    (nightloom_service::cache_miss::assistant_count(session), his)
+    fly_compact::counts(session)
+}
+
+/// A chat's place in [`RUNNING`], given up when dropped.
+struct Claim(String);
+
+impl Claim {
+    fn take(chat: &str) -> Option<Self> {
+        let mut running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+        running
+            .insert(chat.to_string())
+            .then(|| Self(chat.to_string()))
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        RUNNING
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&self.0);
+    }
 }
 
 const BUSY: &str = "A reply is running in this chat — compact when it ends";
@@ -189,12 +208,7 @@ pub(crate) async fn compact_chat(
     surface: Option<String>,
 ) -> Result<CompactReply, String> {
     let app = app.clone();
-    {
-        let mut running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
-        if !running.insert(chat.clone()) {
-            return Err("This chat is already compacting".into());
-        }
-    }
+    let claim = Claim::take(&chat).ok_or("This chat is already compacting")?;
     let started = Instant::now();
     let mut draft = Draft::default();
     draft.line.at = chrono::Utc::now();
@@ -204,25 +218,194 @@ pub(crate) async fn compact_chat(
     draft.line.surface = surface.unwrap_or_else(|| "mac".into());
     let trigger = draft.line.trigger.clone();
     let out = run(&app, state, &chat, project.as_deref(), &mut draft).await;
-    RUNNING
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .remove(&chat);
+    drop(claim);
     keep(draft, &out, started).await;
     match &out {
-        Ok(r) => tell(
-            &app,
-            &chat,
-            &trigger,
-            "done",
-            format!(
-                "Compacted at {} · ledger {} characters",
-                r.turn, r.ledger_chars
-            ),
-        ),
+        Ok(r) => tell(&app, &chat, &trigger, "done", done_message(r)),
         Err(e) => tell(&app, &chat, &trigger, "failed", e.clone()),
     }
     out
+}
+
+fn done_message(r: &CompactReply) -> String {
+    format!(
+        "Compacted at {} · ledger {} characters",
+        r.turn, r.ledger_chars
+    )
+}
+
+/// The chat's agent, only to read its spec; never waited on (a turn or an
+/// aside holds it).
+async fn chat_spec(
+    state: &AppState,
+    chat: &str,
+    target: &chats::Target,
+) -> Result<AgentSpec, String> {
+    Ok(match state.agents.existing(chat) {
+        Some(slot) => slot
+            .try_lock_owned()
+            .map_err(|_| BUSY.to_string())?
+            .spec()
+            .clone(),
+        None => {
+            let guard = lock_agent_at(state, target).await;
+            guard
+                .as_ref()
+                .ok_or("Compact is for Claude Code chats — this chat is not on that engine")?
+                .spec()
+                .clone()
+        }
+    })
+}
+
+/// The chat as a compaction reads it: an ordinary chat on a Claude Code
+/// session — its id, how far it has moved, its newest reply's context.
+fn read_chat(
+    session: &Session,
+    draft: &mut Draft,
+) -> Result<(String, (usize, usize), u64), String> {
+    match session.mode() {
+        ChatMode::Normal => {}
+        ChatMode::Incognito => {
+            return Err("Compact is off in incognito chats — its record would be a file other chats can read".into());
+        }
+        ChatMode::Ephemeral => {
+            return Err("Compact is off in a chat that keeps no log".into());
+        }
+    }
+    draft.recordable = telemetry::may_record(session.mode());
+    draft.line.model = nightloom_service::agent_turn::last_model(session);
+    let id = resume_of(session)
+        .ok_or("Nothing to compact yet — this chat has no Claude Code session")?;
+    Ok((
+        id,
+        moved(session),
+        session.last_reply_context().map(|(c, _)| c).unwrap_or(0),
+    ))
+}
+
+/// The plan's figures in the telemetry draft.
+fn note_plan(draft: &mut Draft, plan: &Plan) {
+    draft.line.n = plan.state.compactions.len() + 1;
+    draft.line.merge = plan.old_ledger.is_some();
+    draft.line.span_turns = plan.span.next_turn.saturating_sub(plan.span.first_turn);
+    draft.line.working_set = plan.working.len();
+    draft.meta.insert(
+        "working_set".into(),
+        plan.working
+            .iter()
+            .map(|w| serde_json::json!({"path": w.path, "edited": w.edited}))
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    draft.span = Some(plan.span.text());
+    draft.request = Some(plan.request.clone());
+}
+
+/// Item 1062: the source the record was rendered from, by hash.
+fn source_meta(sid: &str, file: &Path, text: &str) -> serde_json::Value {
+    serde_json::json!({
+        "session": sid,
+        "file": file.to_string_lossy(),
+        "bytes": text.len(),
+        "sha256": telemetry::sha256(text.as_bytes()),
+    })
+}
+
+/// The source with the span's ends, into the draft.
+fn note_source(draft: &mut Draft, plan: &Plan, mut source: serde_json::Value) {
+    if let Some(o) = source.as_object_mut() {
+        o.insert("first_uuid".into(), plan.span.ids.first().cloned().into());
+        o.insert("last_uuid".into(), plan.span.ids.last().cloned().into());
+        o.insert(
+            "first_turn".into(),
+            compact_ledger::turn_id(plan.span.first_turn).into(),
+        );
+        o.insert(
+            "last_turn".into(),
+            compact_ledger::turn_id(plan.span.next_turn.saturating_sub(1)).into(),
+        );
+    }
+    draft.source_file = source
+        .get("file")
+        .and_then(|f| f.as_str())
+        .map(std::path::PathBuf::from);
+    draft.meta.insert("source".into(), source);
+}
+
+/// Write the compaction once the ledger is in and the chat is known not to
+/// have moved: the files, the telemetry draft's figures, the chat's
+/// hand-off. The caller holds the chat, and afterwards starts the next
+/// turn on a fresh session ([`fresh_session`]).
+#[allow(clippy::too_many_arguments)]
+async fn write_compaction(
+    session: &mut Session,
+    chat: &str,
+    plan: Plan,
+    reply: String,
+    session_id: String,
+    context: u64,
+    trigger: &str,
+    strict: bool,
+    record_turns: u32,
+    draft: &mut Draft,
+) -> Result<CompactReply, String> {
+    let (sid, cid) = (session_id.clone(), chat.to_string());
+    let done = blocking(move || {
+        plan.finish_with(&reply, &sid, &cid, strict)
+            .map_err(|e| e.to_string())
+    })
+    .await?;
+    let record = done.record.to_string_lossy().into_owned();
+    // Item 1062: the files as this compaction left them.
+    {
+        let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+        let text = read(done.record.clone());
+        let ledger = read(done.record.with_file_name("ledger.md"));
+        let his = read(done.record.with_file_name("his-messages.txt"));
+        draft.line.record_bytes = text.len() as u64;
+        draft.line.record_turns = record_turns;
+        draft.line.ledger_chars = ledger.chars().count();
+        draft.line.ledger_bytes = ledger.len();
+        draft.line.ledger_sections = telemetry::ledger_sections(&ledger);
+        draft.line.his_carried = his.lines().filter(|l| !l.trim().is_empty()).count();
+        draft.line.seed_chars = done.seed.chars().count();
+        draft.line.turn = Some(done.turn.clone());
+        draft.record_text = Some(text);
+        draft.ledger = Some(ledger);
+        draft.seed = Some(done.seed.clone());
+    }
+    session.record_compact(
+        done.seed.clone(),
+        context,
+        CompactMark {
+            from_session: session_id,
+            record: record.clone(),
+            turn: done.turn.clone(),
+            trigger: strict.then(|| trigger.to_string()),
+        },
+    );
+    let ledger = done
+        .record
+        .with_file_name("ledger.md")
+        .to_string_lossy()
+        .into_owned();
+    Ok(CompactReply {
+        record,
+        ledger,
+        turn: done.turn,
+        ledger_chars: done.ledger_chars,
+    })
+}
+
+/// The next turn starts a fresh session (the turn engine also does this
+/// when it carries the brief); never waited on.
+fn fresh_session(state: &AppState, chat: &str) {
+    if let Some(slot) = state.agents.existing(chat)
+        && let Ok(mut agent) = slot.try_lock_owned()
+    {
+        agent.set_resume(None);
+    }
 }
 
 async fn run(
@@ -237,44 +420,11 @@ async fn run(
     // ledger only with all five sections.
     let strict = auto_compact::is_auto(&trigger);
     let target = chat_target(state, chat, project).await?;
-    // The chat's agent, only to read its spec; never waited on (a turn or
-    // an aside holds it).
-    let spec = match state.agents.existing(chat) {
-        Some(slot) => slot
-            .try_lock_owned()
-            .map_err(|_| BUSY.to_string())?
-            .spec()
-            .clone(),
-        None => {
-            let guard = lock_agent_at(state, &target).await;
-            guard
-                .as_ref()
-                .ok_or("Compact is for Claude Code chats — this chat is not on that engine")?
-                .spec()
-                .clone()
-        }
-    };
+    let spec = chat_spec(state, chat, &target).await?;
     let (session_id, replies_before, context) = {
         let open = target.try_lock().map_err(|_| BUSY.to_string())?;
         let session = open.as_ref().ok_or("no chat is open")?;
-        match session.mode() {
-            ChatMode::Normal => {}
-            ChatMode::Incognito => {
-                return Err("Compact is off in incognito chats — its record would be a file other chats can read".into());
-            }
-            ChatMode::Ephemeral => {
-                return Err("Compact is off in a chat that keeps no log".into());
-            }
-        }
-        draft.recordable = telemetry::may_record(session.mode());
-        draft.line.model = nightloom_service::agent_turn::last_model(session);
-        let id = resume_of(session)
-            .ok_or("Nothing to compact yet — this chat has no Claude Code session")?;
-        (
-            id,
-            moved(session),
-            session.last_reply_context().map(|(c, _)| c).unwrap_or(0),
-        )
+        read_chat(session, draft)?
     };
     tell(
         app,
@@ -295,12 +445,7 @@ async fn run(
         let text =
             std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         // Item 1062: the source the record was rendered from, by hash.
-        let source = serde_json::json!({
-            "session": sid,
-            "file": file.to_string_lossy(),
-            "bytes": text.len(),
-            "sha256": telemetry::sha256(text.as_bytes()),
-        });
+        let source = source_meta(&sid, &file, &text);
         // Item 1098: the helpers' logs, whose file calls the working set
         // counts — found by the ids this session recorded, in any session
         // folder of the project (a resumed chat's stay under the old one).
@@ -311,38 +456,8 @@ async fn run(
         Ok((plan, source))
     })
     .await?;
-    draft.line.n = plan.state.compactions.len() + 1;
-    draft.line.merge = plan.old_ledger.is_some();
-    draft.line.span_turns = plan.span.next_turn.saturating_sub(plan.span.first_turn);
-    draft.line.working_set = plan.working.len();
-    draft.meta.insert(
-        "working_set".into(),
-        plan.working
-            .iter()
-            .map(|w| serde_json::json!({"path": w.path, "edited": w.edited}))
-            .collect::<Vec<_>>()
-            .into(),
-    );
-    draft.span = Some(plan.span.text());
-    draft.request = Some(plan.request.clone());
-    let mut source = source;
-    if let Some(o) = source.as_object_mut() {
-        o.insert("first_uuid".into(), plan.span.ids.first().cloned().into());
-        o.insert("last_uuid".into(), plan.span.ids.last().cloned().into());
-        o.insert(
-            "first_turn".into(),
-            compact_ledger::turn_id(plan.span.first_turn).into(),
-        );
-        o.insert(
-            "last_turn".into(),
-            compact_ledger::turn_id(plan.span.next_turn.saturating_sub(1)).into(),
-        );
-    }
-    draft.source_file = source
-        .get("file")
-        .and_then(|f| f.as_str())
-        .map(std::path::PathBuf::from);
-    draft.meta.insert("source".into(), source);
+    note_plan(draft, &plan);
+    note_source(draft, &plan, source);
     draft.meta.insert(
         "params".into(),
         serde_json::json!({
@@ -428,60 +543,22 @@ async fn run(
     {
         return Err("A message went in while compacting — nothing changed; compact again".into());
     }
-    let (sid, cid) = (session_id.clone(), chat.to_string());
-    let done = blocking(move || {
-        plan.finish_with(&reply, &sid, &cid, strict)
-            .map_err(|e| e.to_string())
-    })
-    .await?;
-    let record = done.record.to_string_lossy().into_owned();
-    // Item 1062: the files as this compaction left them.
-    {
-        let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
-        let text = read(done.record.clone());
-        let ledger = read(done.record.with_file_name("ledger.md"));
-        let his = read(done.record.with_file_name("his-messages.txt"));
-        draft.line.record_bytes = text.len() as u64;
-        draft.line.record_turns = record_turns;
-        draft.line.ledger_chars = ledger.chars().count();
-        draft.line.ledger_bytes = ledger.len();
-        draft.line.ledger_sections = telemetry::ledger_sections(&ledger);
-        draft.line.his_carried = his.lines().filter(|l| !l.trim().is_empty()).count();
-        draft.line.seed_chars = done.seed.chars().count();
-        draft.line.turn = Some(done.turn.clone());
-        draft.record_text = Some(text);
-        draft.ledger = Some(ledger);
-        draft.seed = Some(done.seed.clone());
-    }
-    session.record_compact(
-        done.seed.clone(),
+    let out = write_compaction(
+        session,
+        chat,
+        plan,
+        reply,
+        session_id,
         context,
-        CompactMark {
-            from_session: session_id,
-            record: record.clone(),
-            turn: done.turn.clone(),
-            trigger: strict.then(|| trigger.clone()),
-        },
-    );
+        &trigger,
+        strict,
+        record_turns,
+        draft,
+    )
+    .await?;
     drop(open);
-    // The next turn starts a fresh session (the turn engine also does this
-    // when it carries the brief); never waited on.
-    if let Some(slot) = state.agents.existing(chat)
-        && let Ok(mut agent) = slot.try_lock_owned()
-    {
-        agent.set_resume(None);
-    }
-    let ledger = done
-        .record
-        .with_file_name("ledger.md")
-        .to_string_lossy()
-        .into_owned();
-    Ok(CompactReply {
-        record,
-        ledger,
-        turn: done.turn,
-        ledger_chars: done.ledger_chars,
-    })
+    fresh_session(state, chat);
+    Ok(out)
 }
 
 /// "Continue from the full chat instead": the chat goes back to the CLI
@@ -514,4 +591,216 @@ pub(crate) async fn uncompact_claude(
         agent.set_resume(Some(from));
     }
     Ok(())
+}
+
+// ---- Item 1063b: a compaction the away server made while the Mac was closed ----
+
+/// How the Mac answered a compaction the away server made.
+pub(crate) enum FlyApplied {
+    /// Applied: the chat runs on the server's ledger; the window was told.
+    Applied(String),
+    /// Not applied, and it never will be (the chat moved, a switch is off,
+    /// it failed on the server): the server is told, the Mac's own rule
+    /// still runs.
+    Dropped(String),
+    /// Not now (the chat is busy): asked again at the next heartbeat.
+    Later(String),
+}
+
+enum FlyStop {
+    Drop(String),
+    Later(String),
+}
+
+/// Apply the away server's compaction `r` to chat `chat` (of `project`;
+/// its keep-warm folder `ask_dir`) — only if, at this moment and under the
+/// chat's own locks, the chat is idle, his switches still allow it, and it
+/// has not moved since the kit (the same CLI session, replies and his
+/// messages, and a request that hashes to the server's). Applying is the
+/// last half of [`compact_chat`]: the Mac re-plans from its own files and
+/// finishes with the server's ledger, so Undo is its own. Applied, the
+/// reply is marked tried, so the Mac's rule does not compact it again.
+pub(crate) async fn apply_fly(
+    app: &AppHandle,
+    state: &AppState,
+    chat: &str,
+    project: Option<&str>,
+    ask_dir: &Path,
+    r: &FlyResult,
+) -> FlyApplied {
+    let Some(claim) = Claim::take(chat) else {
+        return FlyApplied::Later("this chat is compacting".into());
+    };
+    // The line's time is the server's work and the Mac's.
+    let started = Instant::now()
+        .checked_sub(Duration::from_millis(r.total_ms))
+        .unwrap_or_else(Instant::now);
+    let mut draft = Draft::default();
+    draft.line.at = chrono::Utc::now();
+    draft.line.chat = chat.to_string();
+    draft.line.engine = "claude-code".into();
+    draft.line.trigger = auto_compact::TRIGGER_FLY.into();
+    draft.line.surface = fly_compact::SURFACE.into();
+    let out = fly_run(app, state, chat, project, ask_dir, r, &mut draft).await;
+    drop(claim);
+    let out = match out {
+        Ok(reply) => Ok(reply),
+        Err(FlyStop::Drop(why)) => Err(why),
+        Err(FlyStop::Later(why)) => return FlyApplied::Later(why),
+    };
+    keep(draft, &out, started).await;
+    match out {
+        Ok(reply) => {
+            let message = done_message(&reply);
+            tell(
+                app,
+                chat,
+                auto_compact::TRIGGER_FLY,
+                "done",
+                message.clone(),
+            );
+            FlyApplied::Applied(message)
+        }
+        Err(why) => FlyApplied::Dropped(why),
+    }
+}
+
+async fn fly_run(
+    app: &AppHandle,
+    state: &AppState,
+    chat: &str,
+    project: Option<&str>,
+    ask_dir: &Path,
+    r: &FlyResult,
+    draft: &mut Draft,
+) -> Result<CompactReply, FlyStop> {
+    use FlyStop::{Drop, Later};
+    let gone = |e: String| Drop(format!("discarded: {e}"));
+    let target = chat_target(state, chat, project).await.map_err(gone)?;
+    if state.agents.busy(chat) || crate::auto_compact::queued_for(app, state, chat) {
+        return Err(Later(BUSY.into()));
+    }
+    let spec = chat_spec(state, chat, &target)
+        .await
+        .map_err(|e| if e == BUSY { Later(e) } else { gone(e) })?;
+    let mut open = target.try_lock().map_err(|_| Later(BUSY.into()))?;
+    let session = open
+        .as_mut()
+        .ok_or_else(|| Drop("discarded: no chat is open".into()))?;
+    let (session_id, now_counts, context) = read_chat(session, draft).map_err(gone)?;
+    // What the server made, for the line whatever happens next.
+    draft.line.context_before = r.context;
+    draft.line.from_session = r.session_id.clone();
+    draft.line.workspace = spec.workspace.to_string_lossy().into_owned();
+    draft.line.n = r.n;
+    draft.line.merge = r.merge;
+    draft.line.span_turns = r.span_turns;
+    draft.line.working_set = r.working.len();
+    draft.line.request = r.last_request();
+    draft.line.retries = r.retries;
+    draft.line.sections_ok = r.sections_ok;
+    draft.meta.insert(
+        "attempts".into(),
+        serde_json::to_value(&r.attempts).unwrap_or_default(),
+    );
+    draft.meta.insert(
+        "params".into(),
+        serde_json::json!({
+            "model": compact_ledger::LEDGER_MODEL,
+            "tools": [],
+            "max_turns": 1,
+            "no_session_persistence": true,
+            "safe_mode": true,
+            "use_subscription": true,
+            "made_on": fly_compact::SURFACE,
+            "made_ms": r.made_ms,
+            "server_total_ms": r.total_ms,
+            "cost_usd": r.cost_usd,
+            "nightloom_version": env!("CARGO_PKG_VERSION"),
+        }),
+    );
+    draft.reply = r
+        .attempts
+        .last()
+        .and_then(|a| a.reply.clone())
+        .or_else(|| r.reply.clone());
+    // His switches, asked again now.
+    if !auto_compact::load_default(nightloom_service::project::config_dir().as_deref()) {
+        return Err(Drop(
+            "discarded: automatic compaction is off in Settings".into(),
+        ));
+    }
+    if auto_compact::ChatFile::load(ask_dir).never {
+        return Err(Drop(
+            "discarded: this chat is marked never to compact automatically".into(),
+        ));
+    }
+    let Some(asked) = fly_compact::asked(r) else {
+        return Err(Drop(format!(
+            "failed on the away server: {}",
+            r.reason.as_deref().unwrap_or("no ledger came back")
+        )));
+    };
+    fly_compact::unmoved(r, Some(&session_id), now_counts).map_err(Drop)?;
+    if spec.workspace != Path::new(&r.workspace) {
+        return Err(Drop(
+            "discarded: the chat's folder is not the one the server compacted".into(),
+        ));
+    }
+    // The Mac's own plan from its own files: the same request, or nothing.
+    let (workspace, sid, made) = (spec.workspace.clone(), session_id.clone(), r.clone());
+    let folder_dir = compact_ledger::compact_dir(&workspace, chat);
+    let (plan, source) = blocking(move || -> Result<_, String> {
+        let projects = cli_session::projects_dir().ok_or("no home folder")?;
+        let file = cli_session::find(&projects, &workspace, &sid).map_err(|e| e.to_string())?;
+        let text =
+            std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let mut source = source_meta(&sid, &file, &text);
+        if let Some(o) = source.as_object_mut() {
+            o.insert("server_sha256".into(), made.source_sha256.clone().into());
+            o.insert("server_bytes".into(), made.source_bytes.into());
+        }
+        let plan = fly_compact::replan(&made, Folder::new(folder_dir), &text)?;
+        Ok((plan, source))
+    })
+    .await
+    .map_err(|e| {
+        Drop(if e.starts_with("discarded") {
+            e
+        } else {
+            format!("discarded: {e}")
+        })
+    })?;
+    note_plan(draft, &plan);
+    note_source(draft, &plan, source);
+    let record_turns = plan.span.next_turn.saturating_sub(1);
+    let reply = asked.reply.map_err(Drop)?;
+    let out = write_compaction(
+        session,
+        chat,
+        plan,
+        reply,
+        session_id,
+        context,
+        auto_compact::TRIGGER_FLY,
+        true,
+        record_turns,
+        draft,
+    )
+    .await
+    .map_err(Drop)?;
+    drop(open);
+    fresh_session(state, chat);
+    // Applied: the Mac's own rule leaves this reply alone.
+    let _ = auto_compact::mark_tried(ask_dir, r.reply_sent_ms);
+    let _ = auto_compact::mark_outcome(
+        ask_dir,
+        auto_compact::Last {
+            at_ms: chrono::Utc::now().timestamp_millis(),
+            ok: true,
+            reason: None,
+            trigger: auto_compact::TRIGGER_FLY.into(),
+        },
+    );
+    Ok(out)
 }

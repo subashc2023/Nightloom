@@ -1122,6 +1122,27 @@ export function keepWarmSetDefault(on: boolean): Promise<boolean> {
   return invoke("keep_warm_set_default", { on });
 }
 
+/** Item 1063b: keeping chats warm from the away server while this Mac is closed — the switch and the server's state. */
+export interface FlyWarmStatus {
+  on: boolean;
+  server: "off" | "no-server" | "old" | "unreachable" | "checking" | "ok";
+  why: string | null;
+  stopped: string | null;
+  server_cli: string | null;
+  mac_cli: string | null;
+  held: string[];
+  owed: number;
+  last_contact_ms: number | null;
+}
+
+export function flyWarmStatus(): Promise<FlyWarmStatus> {
+  return invoke("fly_warm_status");
+}
+
+export function flyWarmSet(on: boolean): Promise<FlyWarmStatus> {
+  return invoke("fly_warm_set", { on });
+}
+
 // Item 878: the hold rule — which one runs, his sleep, the scoreboard.
 export interface HoldScore {
   avoided: number;

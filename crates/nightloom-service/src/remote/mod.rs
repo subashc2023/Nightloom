@@ -47,6 +47,8 @@ pub mod tailnet;
 mod toast_routes;
 pub mod token;
 mod voice_ws;
+pub mod warm_compact_routes;
+pub mod warm_routes;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -1025,6 +1027,9 @@ fn router(shared: Arc<Shared>) -> Router {
         // Item 763 H8: the phone's Home screen and `GET /shortcut/needs`.
         .merge(home_phone_routes::router())
         .merge(sync_routes::router(shared.host.sync()))
+        // Item 1063b: the warm kits of Mac chats, beside the sync routes.
+        .merge(warm_routes::router(shared.host.sync()))
+        .merge(warm_compact_routes::router(shared.host.sync()))
         // An explicit fallback so the bearer layer below covers a miss
         // too: without one an unknown `/api` path fell through to the
         // outer router's 404 *before* the token check, which let a caller

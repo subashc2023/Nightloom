@@ -470,6 +470,28 @@ pub struct PingLine {
     /// What went wrong, when something did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Who sent it (item 1063b): absent is this Mac; [`crate::fly_warm::BY_FLY`]
+    /// is the away server, while the Mac was closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+impl PingLine {
+    /// The away server sent it (item 1063b).
+    pub fn by_fly(&self) -> bool {
+        self.by.as_deref() == Some(crate::fly_warm::BY_FLY)
+    }
+}
+
+/// The newest ping in `dir`'s file that the away server sent after
+/// `after_ms` and that hit (item 1063b): where the cache's hour counts
+/// from when the Mac comes back to a chat Fly kept warm.
+pub fn last_fly_hit(dir: &Path, after_ms: i64) -> Option<i64> {
+    read_pings(dir)
+        .iter()
+        .filter(|l| l.by_fly() && l.hit && l.sent_ms > after_ms)
+        .map(|l| l.sent_ms)
+        .max()
 }
 
 /// What a chat's pings have spent, summed from its file.
@@ -777,6 +799,9 @@ pub struct Status {
     /// Why nothing is scheduled, when nothing is.
     pub why: Option<Why>,
     pub spent: Spent,
+    /// Item 1063b: the part of `spent` the away server's pings spent while
+    /// the Mac was closed (zero with the Fly half off).
+    pub spent_fly: Spent,
     /// The policy's own numbers (the default cap among them).
     pub policy: Policy,
     /// The cap in force for this chat: the hold's while held, else the
@@ -793,6 +818,17 @@ pub struct Status {
     /// Item 878: his sleep as the rule in force uses it; `None` for a
     /// rule without one (a hold, "until I'm back", a flat cap).
     pub sleep: Option<Sleep>,
+}
+
+/// [`Registry::kit_facts`]'s answer (item 1063b).
+#[derive(Debug, Clone)]
+pub struct KitFacts {
+    pub dir: PathBuf,
+    pub spec: AgentSpec,
+    pub reply: Reply,
+    pub mode: Mode,
+    pub hold: Option<Hold>,
+    pub touched_ms: Option<i64>,
 }
 
 /// A ping to run: [`Registry::due`] hands these out, [`Registry::done`]
@@ -827,6 +863,8 @@ struct Entry {
     missed: bool,
     flying: Option<CancellationToken>,
     spent: Spent,
+    /// Item 1063b: the away server's share of `spent`.
+    spent_fly: Spent,
     /// His "hold longer" for the chat (item 643), as on disk.
     hold: Option<Hold>,
     /// Item 728: the switch is off because the chat was handed off.
@@ -839,10 +877,15 @@ struct Entry {
 impl Entry {
     fn load(dir: &Path) -> Self {
         let mut spent = Spent::default();
+        let mut spent_fly = Spent::default();
         for l in read_pings(dir) {
             spent.add(&l);
+            if l.by_fly() {
+                spent_fly.add(&l);
+            }
         }
         Self {
+            spent_fly,
             chosen: read_choice(dir),
             hold: read_hold(dir),
             off_by_handoff: read_off_by_handoff(dir),
@@ -870,6 +913,7 @@ impl Entry {
             missed: false,
             flying: None,
             spent: Spent::default(),
+            spent_fly: Spent::default(),
             hold: None,
             off_by_handoff: false,
             stopped: false,
@@ -1234,7 +1278,10 @@ impl Registry {
             return false;
         }
         if e.reply != Some(reply) {
-            e.touched_ms = None;
+            // Item 1063b: a chat the away server kept warm while the Mac was
+            // closed counts from its last ping there (none with the Fly half
+            // off, so this is `None` exactly as before).
+            e.touched_ms = last_fly_hit(dir, reply.sent_ms);
             e.missed = false;
         }
         e.spec = Some(spec.clone());
@@ -1373,6 +1420,7 @@ impl Registry {
             context: job.context,
             hit,
             error: r.error,
+            by: None,
         };
         append_ping(&e.dir, &line);
         e.spent.add(&line);
@@ -1484,6 +1532,7 @@ impl Registry {
                 _ => None,
             },
             spent: e.spent,
+            spent_fly: e.spent_fly,
             policy: *policy,
             cap_ms: held.cap_ms,
             hold_hours: e.hold.map(|h| h.hours),
@@ -1494,6 +1543,70 @@ impl Registry {
                     .is_some_and(|r| cut_by_sleep(r, read, &held)),
             sleep: held.sleep,
         }
+    }
+
+    /// Item 1063b: what the away server needs to keep `chat` warm in the
+    /// Mac's place — its folder, agent, reply, switch, hold and last read —
+    /// when the chat has a run here (on, a reply held, not missed, not
+    /// stopped). `None` otherwise: nothing is sent.
+    pub fn kit_facts(&self, chat: &str) -> Option<KitFacts> {
+        let default = self.default_mode();
+        let inner = self.inner();
+        let e = inner.get(chat)?;
+        let mode = e.mode(default);
+        if mode == Mode::Off || e.missed || e.stopped {
+            return None;
+        }
+        Some(KitFacts {
+            dir: e.dir.clone(),
+            spec: e.spec.clone()?,
+            reply: e.reply?,
+            mode,
+            hold: e.hold,
+            touched_ms: e.last_read(),
+        })
+    }
+
+    /// Item 1063b: the away server's pings of `chat`, pulled when the Mac
+    /// came back. Each line not already in the chat's file is written
+    /// there marked as Fly's and counted in what keeping it warm spent;
+    /// for the reply this run still holds (`reply_sent_ms`), a hit moves
+    /// the cache's hour — so the next ping and the cache bar are right
+    /// instead of [`Why::Cold`] — and a miss stops the pinging, as a Mac
+    /// ping's would. Returns how many lines were new.
+    pub fn fly_pinged(
+        &self,
+        chat: &str,
+        dir: &Path,
+        reply_sent_ms: i64,
+        lines: &[PingLine],
+    ) -> usize {
+        let have: Vec<i64> = read_pings(dir)
+            .iter()
+            .filter(|l| l.by_fly())
+            .map(|l| l.sent_ms)
+            .collect();
+        let mut inner = self.inner();
+        let mut new = 0;
+        for l in lines.iter().filter(|l| !have.contains(&l.sent_ms)) {
+            let mut line = l.clone();
+            line.by = Some(crate::fly_warm::BY_FLY.to_string());
+            append_ping(dir, &line);
+            new += 1;
+            let Some(e) = inner.get_mut(chat) else {
+                continue;
+            };
+            e.spent.add(&line);
+            e.spent_fly.add(&line);
+            if e.reply.is_some_and(|r| r.sent_ms == reply_sent_ms) {
+                if line.hit {
+                    e.touched_ms = Some(e.touched_ms.map_or(line.sent_ms, |t| t.max(line.sent_ms)));
+                } else {
+                    e.missed = true;
+                }
+            }
+        }
+        new
     }
 
     /// Every chat the registry holds, sorted.
@@ -2451,5 +2564,158 @@ mod tests {
         let mut fresh = spec();
         fresh.resume = None;
         assert!(fresh.keep_warm_ping().is_none(), "nothing to fork");
+    }
+
+    /// A ping line as the away server writes it (item 1063).
+    fn fly_line(sent_ms: i64, cache_read: u64) -> PingLine {
+        PingLine {
+            sent_ms,
+            cache_read,
+            cache_write: 300,
+            input: 3,
+            output: 2,
+            cost_usd: Some(0.05),
+            model: Some("claude-opus".into()),
+            context: 100_000,
+            hit: cache_read * 2 >= 100_000,
+            error: None,
+            by: Some(crate::fly_warm::BY_FLY.into()),
+        }
+    }
+
+    /// Item 1063: the away server's pings, pulled when the Mac is back,
+    /// are written once, counted in what keeping warm spent and in the
+    /// server's share, and move the cache's hour — so the chat is not
+    /// taken for cold, and its next ping is 55 minutes after the server's.
+    #[test]
+    fn the_away_servers_pings_are_pulled_once_and_count_and_move_the_hour() {
+        let dir = scratch("fly");
+        let reg = Registry::default();
+        let p = Policy::default();
+        reg.set_mode("c", &dir, Mode::On, Some((spec(), reply(100_000))), 0);
+        // Asleep through the hour: without the server's lines, cold.
+        assert_eq!(reg.status("c", None, &p, 100 * MIN).why, Some(Why::Cold));
+        let mut one = fly_line(55 * MIN, 99_000);
+        one.by = None; // the server's line, whatever it says, is marked Fly's
+        assert_eq!(reg.fly_pinged("c", &dir, 0, &[one.clone()]), 1);
+        assert_eq!(
+            reg.fly_pinged("c", &dir, 0, &[one]),
+            0,
+            "a second pull adds nothing"
+        );
+        let lines = read_pings(&dir);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].by_fly());
+        let st = reg.status("c", None, &p, 100 * MIN);
+        assert_eq!(st.why, None, "not cold: the server kept it");
+        assert_eq!(st.touched_ms, Some(55 * MIN));
+        assert_eq!(st.next_ping_ms, Some(110 * MIN));
+        assert_eq!((st.spent.pings, st.spent.cache_read), (1, 99_000));
+        assert_eq!(st.spent_fly, st.spent);
+        // A Mac ping counts in spent, not in the server's share.
+        let jobs = reg.due(&p, 110 * MIN, |_| false);
+        assert_eq!(jobs.len(), 1);
+        reg.done(
+            &jobs[0],
+            110 * MIN,
+            Ok(PingResult {
+                cache_read: 99_500,
+                cost_usd: Some(0.04),
+                ..PingResult::default()
+            }),
+        );
+        let st = reg.status("c", None, &p, 111 * MIN);
+        assert_eq!((st.spent.pings, st.spent_fly.pings), (2, 1));
+        // The pull of both lines again plus a newer one: only the newer is new.
+        let lines = [fly_line(55 * MIN, 99_000), fly_line(165 * MIN, 99_000)];
+        assert_eq!(reg.fly_pinged("c", &dir, 0, &lines), 1);
+        let st = reg.status("c", None, &p, 166 * MIN);
+        assert_eq!(st.touched_ms, Some(165 * MIN));
+        assert_eq!((st.spent.pings, st.spent_fly.pings), (3, 2));
+        // The counts outlive the process.
+        let again = Registry::default();
+        let st = again.status("c", Some(&dir), &p, 0);
+        assert_eq!((st.spent.pings, st.spent_fly.pings), (3, 2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A miss on the server stops this reply's pinging as a Mac miss
+    /// would; lines for an older reply are counted but move nothing.
+    #[test]
+    fn a_miss_pulled_from_the_away_server_stops_the_pinging() {
+        let dir = scratch("fly-miss");
+        let reg = Registry::default();
+        let p = Policy::default();
+        let next = Reply {
+            sent_ms: 200 * MIN,
+            ..reply(100_000)
+        };
+        reg.set_mode("c", &dir, Mode::On, Some((spec(), next)), 0);
+        // The server's lines for the reply before: counted, nothing moves.
+        assert_eq!(reg.fly_pinged("c", &dir, 0, &[fly_line(55 * MIN, 10)]), 1);
+        let st = reg.status("c", None, &p, 210 * MIN);
+        assert_eq!((st.why, st.touched_ms), (None, None));
+        assert_eq!(st.spent_fly.pings, 1);
+        // This reply's: a miss.
+        assert_eq!(
+            reg.fly_pinged("c", &dir, 200 * MIN, &[fly_line(255 * MIN, 10_000)]),
+            1
+        );
+        assert_eq!(reg.status("c", None, &p, 256 * MIN).why, Some(Why::Missed));
+        assert!(reg.due(&p, 310 * MIN, |_| false).is_empty());
+        assert!(reg.kit_facts("c").is_none(), "no kit for a missed run");
+        // A chat this run does not hold: the lines are still written.
+        let other = scratch("fly-other");
+        assert_eq!(
+            reg.fly_pinged("x", &other, 0, &[fly_line(55 * MIN, 99_000)]),
+            1
+        );
+        assert_eq!(read_pings(&other).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    /// After a restart a shown chat counts from the away server's last
+    /// hit for its reply, not from the reply — and only from a hit, only
+    /// the server's, only after the reply. Without the Fly half (no such
+    /// line) it starts from the reply, as before.
+    #[test]
+    fn a_shown_chat_after_a_restart_counts_from_the_away_servers_last_hit() {
+        let dir = scratch("fly-offer");
+        let p = Policy::default();
+        let r = Reply {
+            sent_ms: 100 * MIN,
+            ..reply(100_000)
+        };
+        let mut mac = fly_line(150 * MIN, 99_000);
+        mac.by = None;
+        append_ping(&dir, &mac);
+        append_ping(&dir, &fly_line(90 * MIN, 99_000));
+        assert_eq!(
+            last_fly_hit(&dir, r.sent_ms),
+            None,
+            "the Mac's, and one before the reply"
+        );
+        let fresh = Registry::default();
+        assert!(fresh.offer("c", &dir, &spec(), r));
+        assert_eq!(
+            fresh.status("c", None, &p, 120 * MIN).next_ping_ms,
+            Some(155 * MIN)
+        );
+        append_ping(&dir, &fly_line(155 * MIN, 99_000));
+        append_ping(&dir, &fly_line(210 * MIN, 99_000));
+        append_ping(&dir, &fly_line(265 * MIN, 10));
+        assert_eq!(
+            last_fly_hit(&dir, r.sent_ms),
+            Some(210 * MIN),
+            "a miss is not a hit"
+        );
+        let restarted = Registry::default();
+        assert!(restarted.offer("c", &dir, &spec(), r));
+        let st = restarted.status("c", None, &p, 240 * MIN);
+        assert_eq!(st.touched_ms, Some(210 * MIN));
+        assert_eq!(st.next_ping_ms, Some(265 * MIN));
+        assert_eq!(st.spent_fly.pings, 4);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
