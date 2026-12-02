@@ -566,7 +566,10 @@ pub fn render_threads(
     let mut out = String::from(
         "# Thread conclusions\n\nWhat each research thread has settled, one headline per row. A \
          headline names what a row is about, never what it says: read the row before relying \
-         on it. Written by the thread lift from the threads' own files; edits here are \
+         on it. When an answer depends on a row — a number, a date, who said or decided it, \
+         whether it was verified, or anything that seems to conflict — run that row's grep and \
+         answer from the row itself; rows not listed here, and older ones in archive.md, are \
+         found by the second grep. Written by the thread lift from the threads' own files; edits here are \
          replaced on its next run.\n",
     );
     for s in sections {

@@ -1722,9 +1722,59 @@ The notes directory is currently empty.
         }
         text.push_str(&not_text_note(&notes[..shown], Some(&rel)));
     }
+    text.push_str(&thread_conclusions(&project.notes_dir, &rel));
     text.push_str("</project-notes>");
 
     Segment::new(SegmentKind::ProjectNotes, "project-notes", text)
+}
+
+/// How many bytes of `memory/threads.md` ride in the start layer (item
+/// 1047). VG's three threads render ~5.9 KB; past the cap whole thread
+/// sections are kept up to it and the rest is one pointer line.
+pub const THREAD_CONCLUSIONS_CAP: usize = 12 * 1024;
+
+/// The thread lift's headline index (`memory/threads.md`, item 1038),
+/// inlined after the notes listing — item 1047's measured arm A
+/// (2026-12-02): as a listed note it was opened in 0 of 20 fresh chats;
+/// inlined here, 6 of 10 chats went on to the thread ledger and 6 of 10
+/// ledger-only questions were answered right against 4 of 10 without it.
+///
+/// Empty when the file is absent or blank (the lift is off or has not run),
+/// so projects without it read exactly as before. It changes only when the
+/// lift rewrites the file (at most once a day), and then this segment, like
+/// any listing change, costs one cache write on a chat's next connect.
+fn thread_conclusions(notes_dir: &Path, rel: &str) -> String {
+    let path = notes_dir
+        .join(crate::project::MEMORY_DIR)
+        .join(crate::lift::THREADS_NOTE);
+    let Ok(body) = std::fs::read_to_string(&path) else {
+        return String::new();
+    };
+    let body = body.trim();
+    if body.is_empty() {
+        return String::new();
+    }
+    let file = format!(
+        "{rel}/{}/{}",
+        crate::project::MEMORY_DIR,
+        crate::lift::THREADS_NOTE
+    );
+    let shown = if body.len() <= THREAD_CONCLUSIONS_CAP {
+        body.to_string()
+    } else {
+        // Cut at the last thread section that fits, never mid-section; the
+        // header before the first section always stays.
+        let mut end = THREAD_CONCLUSIONS_CAP;
+        while !body.is_char_boundary(end) {
+            end -= 1;
+        }
+        let cut = body[..end].rfind("\n## ").unwrap_or(end);
+        format!(
+            "{}\n\n(More threads in {file}; read it for the rest.)",
+            body[..cut].trim_end()
+        )
+    };
+    format!("\n<thread-conclusions file=\"{file}\">\n{shown}\n</thread-conclusions>\n")
 }
 
 /// How many bytes of *listing* the vault index may occupy.
@@ -2771,6 +2821,81 @@ the body text",
         });
         assert!(seg.text.contains("plan.md — Plan\n"), "{}", seg.text);
         assert!(!seg.text.contains("not text"), "{}", seg.text);
+    }
+
+    /// Item 1047: the lift's `memory/threads.md` rides inline after the
+    /// listing; without it the segment is unchanged.
+    #[test]
+    fn thread_conclusions_ride_inline_after_the_listing_only_when_present() {
+        let dir = temp_dir("thread-conclusions");
+        let notes = dir.join(".agents");
+        crate::project::write_note(&notes, "plan.md", "# Plan\n").unwrap();
+        let ctx = || ProjectContext {
+            name: "p".into(),
+            notes_dir: notes.clone(),
+        };
+        let before = project_notes_segment(&ctx()).text;
+        assert!(!before.contains("<thread-conclusions"), "{before}");
+
+        let threads = "# Thread conclusions\n\nHeader.\n\n## poc — Proof\n- a subject — live [user_stated] (thread poc C-1)\n";
+        crate::project::write_note(&notes, "memory/threads.md", threads).unwrap();
+        let text = project_notes_segment(&ctx()).text;
+        let open = text
+            .find("<thread-conclusions file=\".agents/memory/threads.md\">")
+            .expect("inlined");
+        assert!(open > text.find("Notes now, by name:").unwrap(), "{text}");
+        assert!(open < text.find("</project-notes>").unwrap(), "{text}");
+        assert!(
+            text.contains("- a subject — live [user_stated] (thread poc C-1)"),
+            "{text}"
+        );
+        // The file is still listed by name, as any note is.
+        assert!(
+            text.contains("memory/threads.md — Thread conclusions\n"),
+            "{text}"
+        );
+
+        crate::project::write_note(&notes, "memory/threads.md", "  \n").unwrap();
+        assert!(
+            !project_notes_segment(&ctx())
+                .text
+                .contains("<thread-conclusions")
+        );
+    }
+
+    /// Past the cap whole thread sections are kept and the rest is a pointer.
+    #[test]
+    fn thread_conclusions_past_the_cap_cut_at_a_section() {
+        let dir = temp_dir("thread-conclusions-cap");
+        let notes = dir.join(".agents");
+        let row = "- a subject that names a row — live [user_stated] (thread t C-1)\n";
+        let mut threads = String::from("# Thread conclusions\n\nHeader.\n");
+        for i in 0..40 {
+            threads.push_str(&format!("\n## thread-{i}\n"));
+            threads.push_str(&row.repeat(6));
+        }
+        assert!(threads.len() > THREAD_CONCLUSIONS_CAP);
+        crate::project::write_note(&notes, "memory/threads.md", &threads).unwrap();
+        let text = project_notes_segment(&ProjectContext {
+            name: "p".into(),
+            notes_dir: notes,
+        })
+        .text;
+        let start = text.find("<thread-conclusions").unwrap();
+        let inner = &text[start..text.find("</thread-conclusions>").unwrap()];
+        assert!(
+            inner.len() <= THREAD_CONCLUSIONS_CAP + 200,
+            "{}",
+            inner.len()
+        );
+        assert!(inner.contains("## thread-0\n"), "{inner}");
+        assert!(!inner.contains("## thread-39\n"), "{inner}");
+        assert!(
+            inner.contains("(More threads in .agents/memory/threads.md; read it for the rest.)")
+        );
+        // The last kept section is whole: its six rows are all there.
+        let last = inner.rfind("\n## ").unwrap();
+        assert_eq!(inner[last..].matches(row.trim_end()).count(), 6, "{inner}");
     }
 
     #[test]
