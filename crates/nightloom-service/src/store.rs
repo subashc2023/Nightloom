@@ -105,6 +105,14 @@ pub struct SessionSummary {
     /// until it grows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<DateTime<Utc>>,
+    /// When the chat was last *used* (nightshift item 1068): the newest of
+    /// its birth, his latest message and the latest reply — what every
+    /// list orders by. Not [`SessionSummary::modified`], the file's time,
+    /// which a rename, a chapter edit or a thread binding also moves, and
+    /// which put a renamed chat at the top of its list. A log whose
+    /// messages carry no time (written before they did) falls back to the
+    /// file's time, as before.
+    pub active: DateTime<Utc>,
 }
 
 fn is_normal(mode: &ChatMode) -> bool {
@@ -246,6 +254,10 @@ enum Peek {
         kind: ChatKind,
         #[serde(default)]
         forked_from: Option<ForkedFrom>,
+        /// When the chat was made (item 1068): what orders a chat with no
+        /// message yet, and a fork whose copied messages are older.
+        #[serde(default)]
+        at: Option<DateTime<Utc>>,
     },
     UserMessage {
         text: String,
@@ -396,6 +408,8 @@ fn peek_created_closed(line: &str) -> Option<Peek> {
         kind: Option<String>,
         #[serde(default)]
         forked_from: Option<ForkedFrom>,
+        #[serde(default)]
+        at: Option<DateTime<Utc>>,
     }
     let loose: Loose = serde_json::from_str(line).ok()?;
     if loose.event != "session_created" {
@@ -416,6 +430,7 @@ fn peek_created_closed(line: &str) -> Option<Peek> {
         mode,
         kind,
         forked_from: loose.forked_from,
+        at: loose.at,
     })
 }
 
@@ -475,6 +490,9 @@ struct Summarizing {
     /// The newest reply's time (item 771); latest wins.
     #[serde(default)]
     last_reply: Option<DateTime<Utc>>,
+    /// The creation line's time (item 1068).
+    #[serde(default)]
+    created: Option<DateTime<Utc>>,
 }
 
 impl Summarizing {
@@ -485,7 +503,9 @@ impl Summarizing {
                 mode,
                 kind,
                 forked_from,
+                at,
             } => {
+                self.created = at;
                 self.id = Some(id);
                 self.mode = mode;
                 self.kind = kind;
@@ -551,7 +571,21 @@ impl Summarizing {
             cache_sent_at: self.cache_sent_at,
             cache_ttl: self.cache_ttl,
             last_reply: self.last_reply,
+            active: self.active(modified),
         }
+    }
+
+    /// When the chat was last used (item 1068): the newest of its birth,
+    /// his latest message and the latest reply, so a rename — or any other
+    /// line that is not a message — never moves it in a list. A log with
+    /// messages but no message time (written before lines carried one)
+    /// has nothing better than the file's time, which it keeps.
+    fn active(&self, modified: DateTime<Utc>) -> DateTime<Utc> {
+        let said = self.last_message.max(self.last_reply);
+        if self.user_turns > 0 && said.is_none() {
+            return modified;
+        }
+        said.max(self.created).unwrap_or(modified)
     }
 
     /// Whether other chats may read this log — the first thing every
@@ -640,7 +674,9 @@ const LISTING_FILE: &str = ".listing.json";
 /// reply's fill (2026-11-10, item 597): an old entry would never learn the
 /// fill of replies it had already scanned. 9 since the newest reply's time
 /// (2026-11-27, item 771), so every listing rebuilds with `last_reply`.
-const LISTING_VERSION: u32 = 9;
+/// 10 since the creation time (2026-12-02, item 1068): an old entry never
+/// re-reads its first line, and a chat's place in a list needs it.
+const LISTING_VERSION: u32 = 10;
 
 impl Listing {
     fn read(dir: &Path) -> BTreeMap<String, Cached> {
@@ -675,15 +711,16 @@ fn peek_at(event: &SessionEvent) -> Option<Peek> {
     match event {
         SessionEvent::SessionCreated {
             id,
+            at,
             mode,
             kind,
             forked_from,
-            ..
         } => Some(Peek::SessionCreated {
             id: id.clone(),
             mode: *mode,
             kind: *kind,
             forked_from: forked_from.clone(),
+            at: Some(*at),
         }),
         SessionEvent::UserMessage { text, at, .. } => Some(Peek::UserMessage {
             text: text.clone(),
@@ -862,7 +899,8 @@ pub fn list(log_dir: &Path) -> Result<Vec<SessionSummary>, StoreError> {
         }
         .write(log_dir);
     }
-    sessions.sort_by_key(|s| Reverse(s.modified));
+    // By use, not by the file's time (item 1068): a rename touches the file.
+    sessions.sort_by_key(|s| Reverse(s.active));
     Ok(sessions)
 }
 
@@ -1205,6 +1243,68 @@ mod tests {
             "the rename is not a message"
         );
         assert!(again[0].modified > wrote, "while the file's time moved");
+        // Item 1068: and its place, which follows use, did not.
+        assert_eq!(again[0].active, listed[0].active, "the rename is not use");
+    }
+
+    /// Item 1068: renaming the older of two chats leaves it below the newer
+    /// one — a rename moved a chat to the top of its list (and of its
+    /// thread), since the list ordered by the file's time.
+    #[test]
+    fn a_rename_never_moves_a_chat_in_the_list() {
+        use nightloom_core::Session;
+        let dir = scratch();
+        let mut older = Session::start(&dir, ChatMode::Normal, ChatKind::Build).unwrap();
+        older.record_user("the older chat");
+        let older_id = older.id.clone();
+        drop(older);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut newer = Session::start(&dir, ChatMode::Normal, ChatKind::Build).unwrap();
+        newer.record_user("the newer chat");
+        let newer_id = newer.id.clone();
+        drop(newer);
+        let order = |l: &[SessionSummary]| l.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        let before = list(&dir).unwrap();
+        assert_eq!(order(&before), vec![newer_id.clone(), older_id.clone()]);
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let path = before[1].path.clone();
+        let mut session = Session::load(path).unwrap();
+        session.record_title_by("renamed", nightloom_core::TitleBy::User);
+        drop(session);
+        let after = list(&dir).unwrap();
+        assert_eq!(order(&after), vec![newer_id, older_id.clone()]);
+        assert_eq!(after[1].label(60), "renamed");
+        assert!(
+            after[1].modified > after[0].modified,
+            "the file's time moved"
+        );
+
+        // A message is use: the older chat comes up.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut session = Session::load(after[1].path.clone()).unwrap();
+        session.record_user("back to it");
+        drop(session);
+        assert_eq!(list(&dir).unwrap()[0].id, older_id);
+    }
+
+    /// Item 1068: a chat with no message yet is placed by its birth, so
+    /// naming it before the first send does not move it either.
+    #[test]
+    fn an_empty_chat_is_placed_by_its_birth() {
+        use nightloom_core::Session;
+        let dir = scratch();
+        let session = Session::start(&dir, ChatMode::Normal, ChatKind::Build).unwrap();
+        drop(session);
+        let listed = list(&dir).unwrap();
+        assert_eq!(listed[0].user_turns, 0);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut session = Session::load(listed[0].path.clone()).unwrap();
+        session.record_title_by("named early", nightloom_core::TitleBy::User);
+        drop(session);
+        let again = list(&dir).unwrap();
+        assert_eq!(again[0].active, listed[0].active);
+        assert!(again[0].modified > again[0].active);
     }
 
     /// A named session is shown by its name; an unnamed one falls back to
@@ -1228,6 +1328,7 @@ mod tests {
             cache_sent_at: None,
             cache_ttl: None,
             last_reply: None,
+            active: Utc::now(),
         };
         assert_eq!(s.label(60), "can you help me rename a function everywhere");
 
@@ -1321,7 +1422,8 @@ mod tests {
                 id: "x".into(),
                 mode: ChatMode::Incognito,
                 kind: ChatKind::Chat,
-                forked_from: None
+                forked_from: None,
+                at: Some("2026-09-17T12:00:00Z".parse().unwrap()),
             })
         );
         assert_eq!(mode_of(&future_mode), ChatMode::Incognito);

@@ -97,6 +97,11 @@ pub struct ChatRow {
     /// Absent from an older host, and for a chat with no message yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_message: Option<chrono::DateTime<chrono::Utc>>,
+    /// When it was last used (item 1068, `SessionSummary::active`): its
+    /// birth, his message or a reply, never a rename. What a chat with no
+    /// message yet is ordered by. Absent from an older host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active: Option<chrono::DateTime<chrono::Utc>>,
     /// Who started it from outside the app (item 767, [`crate::door`]),
     /// when someone did: the list marks the row. Filled by the listener,
     /// not by the host's `chats`.
@@ -2221,6 +2226,7 @@ mod tests {
                 kind: "build".into(),
                 mode: "normal".into(),
                 last_message: None,
+                active: None,
                 started_by: None,
             }])
         }

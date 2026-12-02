@@ -6,6 +6,7 @@ import {
   history,
   liveFlags,
   redo,
+  refreshSessions,
   removeBlock,
   removeTurn,
   renameSession,
@@ -261,6 +262,33 @@ describe("one inverse per operation", () => {
     expect(undoLabel()).toBe("rename");
     await undo();
     expect(api.renameSession).toHaveBeenLastCalledWith("chat-2", "Old name", app.activeSessionId);
+  });
+
+  // Item 1067: the name shows the moment he presses Enter, a re-read that
+  // started before the write cannot put the old one back, and a refused
+  // write takes it off again.
+  it("a rename shows at once, survives a stale re-read, and goes back when refused (1067)", async () => {
+    const old = { id: "chat-2", path: "", modified: AT, user_turns: 1, first_user: "hello", title: "Old name" };
+    app.sessions = [{ ...old }];
+    let land!: () => void;
+    vi.mocked(api.renameSession).mockImplementationOnce(() => new Promise<void>((r) => (land = r)));
+    const done = renameSession("chat-2", "New name");
+    expect(app.sessions[0].title).toBe("New name");
+    vi.mocked(api.listSessions).mockResolvedValueOnce([{ ...old }]);
+    await refreshSessions();
+    expect(app.sessions[0].title).toBe("New name");
+    vi.mocked(api.listSessions).mockResolvedValueOnce([{ ...old, title: "New name" }]);
+    land();
+    await done;
+    expect(app.sessions[0].title).toBe("New name");
+
+    app.sessions = [{ ...old }];
+    vi.mocked(api.renameSession).mockRejectedValueOnce(new Error("that chat is running a turn"));
+    await renameSession("chat-2", "Refused name");
+    expect(app.sessions[0].title).toBe("Old name");
+    vi.mocked(api.listSessions).mockResolvedValueOnce([{ ...old }]);
+    await refreshSessions();
+    expect(app.sessions[0].title).toBe("Old name");
   });
 
   it("delete → restore from the trash, reopened when nothing is open", async () => {

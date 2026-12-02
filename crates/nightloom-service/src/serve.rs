@@ -2336,7 +2336,8 @@ impl Host for ServeHost {
             let mut rows = store::list(&mirror)?;
             let seen: HashSet<String> = rows.iter().map(|s| s.id.clone()).collect();
             rows.extend(own.into_iter().filter(|s| !seen.contains(&s.id)));
-            rows.sort_by_key(|a| std::cmp::Reverse(a.modified));
+            // By use, not the file's time, which a rename moves (item 1068).
+            rows.sort_by_key(|a| std::cmp::Reverse(a.active));
             Ok(rows)
         })
         .await
@@ -2352,6 +2353,7 @@ impl Host for ServeHost {
                 kind: lowercase(s.kind),
                 mode: lowercase(s.mode),
                 last_message: s.last_message,
+                active: Some(s.active),
                 started_by: None,
             })
             .collect())

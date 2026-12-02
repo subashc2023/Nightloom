@@ -8,7 +8,7 @@ import { saveMemoryFromChat, app, addToast, deleteSession, endContentDrag, dropp
 import { renamedTo } from "../renameField";
 // Item 534 (Filament IV stage 3): the dated sections, the two-line row's
 // clock and context reading, the live row's line.
-import { ctxLook, daySections, handoffChildren, handoffCue, pastByTokens, toolCount } from "../chatList";
+import { ctxLook, daySections, handoffChildren, handoffCue, pastByTokens, toolCount, usedAt } from "../chatList";
 import { contextOf, noteChatContext } from "../chatContext.svelte";
 import { mark as handoffMark, cap as handoffCap, NEVER, neverHandsOff, ownMark } from "../handoff.svelte";
 import * as api from "../api";
@@ -218,7 +218,7 @@ export function sidebarLogic(props: () => SidebarLogicProps) {
   }
   /** The row's hover: its short id (it left the visible line) and the exact time. */
   function rowTip(s: SessionMeta): string {
-    return `${s.id.slice(0, 8)} · last used ${exactTime(s.modified)} (${relativeTime(s.modified, dayNow)})`;
+    return `${s.id.slice(0, 8)} · last used ${exactTime(usedAt(s))} (${relativeTime(usedAt(s), dayNow)})`;
   }
 
   // Threads in the sidebar (nightshift backlog 288): under the project, a

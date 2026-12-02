@@ -12,7 +12,7 @@
   import { tip } from "./tip";
   import { selectAllOnMount } from "./renameField";
   // Item 556: a running chat's row says so (the Classic twin of 534's live row).
-  import { ctxText, handoffCueTip, liveClock } from "./chatList";
+  import { ctxText, handoffCueTip, liveClock, usedAt } from "./chatList";
   import { hasBoxDraft, hasThreadDraft, newDraftKey, readDraft } from "./drafts.svelte";
   import { scheduledFor } from "./scheduled.svelte";
   import { dueAt } from "./schedule";
@@ -121,7 +121,7 @@
                parent's name as its own row shows it, or that the
                parent is gone. -->
           <span class="meta"
-            >{#if live}<span class="live-mark" class:wait={live.waiting > 0}><span class="live-dot" aria-hidden="true"></span>{live.waiting > 0 ? "waiting on you" : "running"}{#if live.startedAt !== null}{" "}{liveClock(T.liveNow - live.startedAt)}{/if}{#if T.toolsText(s.id)}{" "}{T.toolsText(s.id)}{/if}</span>{" · "}{/if}{#if waitsFor && s.user_turns === 0}scheduled · {scheduleWhen(dueAt(waitsFor))}{" · "}{/if}{s.id.slice(0, 8)}{#if s.kind === "chat"}{" · "}chat{/if}{#if s.mode === "incognito"}{" · "}incognito{/if} · {relativeTime(s.modified, T.dayNow)}{#if ctx && !live}{" · "}{ctxText(ctx.used)}{/if}{#if s.thread && s.thread !== group}{" · "}<span class="thread" use:tip={`Works from the research thread ${s.thread}`}>◇ {s.thread}</span>{/if}{#if r.depth === 0 && forkLine(s, app.sessions)}{" · "}<span class="from" use:tip={"Forked from that chat; the parent is unchanged"}>{forkLine(s, app.sessions)}</span>{/if}</span
+            >{#if live}<span class="live-mark" class:wait={live.waiting > 0}><span class="live-dot" aria-hidden="true"></span>{live.waiting > 0 ? "waiting on you" : "running"}{#if live.startedAt !== null}{" "}{liveClock(T.liveNow - live.startedAt)}{/if}{#if T.toolsText(s.id)}{" "}{T.toolsText(s.id)}{/if}</span>{" · "}{/if}{#if waitsFor && s.user_turns === 0}scheduled · {scheduleWhen(dueAt(waitsFor))}{" · "}{/if}{s.id.slice(0, 8)}{#if s.kind === "chat"}{" · "}chat{/if}{#if s.mode === "incognito"}{" · "}incognito{/if} · {relativeTime(usedAt(s), T.dayNow)}{#if ctx && !live}{" · "}{ctxText(ctx.used)}{/if}{#if s.thread && s.thread !== group}{" · "}<span class="thread" use:tip={`Works from the research thread ${s.thread}`}>◇ {s.thread}</span>{/if}{#if r.depth === 0 && forkLine(s, app.sessions)}{" · "}<span class="from" use:tip={"Forked from that chat; the parent is unchanged"}>{forkLine(s, app.sessions)}</span>{/if}</span
           >
         </button>
         <!-- The origin's forks (backlog 207): a chevron and the count,
@@ -772,7 +772,7 @@
       facts={[
         ["chat", T.deleting.title ?? T.deleting.first_user ?? (scheduledFor(T.deleting.id)?.text || null) ?? "a chat with nothing sent yet"],
         ["id", T.deleting.id.slice(0, 8)],
-        ["last used", relativeTime(T.deleting.modified)],
+        ["last used", relativeTime(usedAt(T.deleting))],
       ]}
       confirmLabel="Move to trash"
       onconfirm={T.confirmDelete}

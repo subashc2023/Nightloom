@@ -22,7 +22,8 @@ export interface RecentRow {
  *  his last message, not the file's time, which a rename moves. An older
  *  host sends no message time: the file's time, as before. */
 export function lastActive(c: ChatRow): string {
-  return c.last_message ?? c.modified;
+  // Item 1068: a chat with no message yet by its birth, not by a rename.
+  return c.last_message ?? c.active ?? c.modified;
 }
 
 const when = (c: ChatRow): number => {

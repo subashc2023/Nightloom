@@ -148,12 +148,12 @@ export function threadRankTip(index: number, total: number, place: ThreadPlace):
   return `${at} · most recent first\nDrag ⋮⋮ to set your order`;
 }
 
-/** Each thread's newest chat (epoch ms of its last change), from the listing. */
-export function newestByThread(sessions: readonly { thread?: string; modified: string }[]): Map<string, number> {
+/** Each thread's newest chat (epoch ms of its last use, item 1068: a rename is not use), from the listing. */
+export function newestByThread(sessions: readonly { thread?: string; modified: string; active?: string }[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const s of sessions) {
     if (!s.thread) continue;
-    const t = ms(s.modified);
+    const t = ms(s.active ?? s.modified);
     if (t > (out.get(s.thread) ?? 0)) out.set(s.thread, t);
   }
   return out;

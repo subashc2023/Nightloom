@@ -1093,6 +1093,10 @@ export interface SessionMeta {
   last_reply?: string;
   /** His newest message's time (item 300 B8, `SessionSummary::last_message`). */
   last_message?: string;
+  /** When the chat was last used — its birth, his message or a reply, never a rename (item 1068,
+   *  `SessionSummary::active`). What the list is ordered by; read through `usedAt`. Absent on a row
+   *  the window builds itself (a chat just made), which counts as `modified`. */
+  active?: string;
 }
 
 /** Where a fork came from — the parent's id and the cut, as the creation

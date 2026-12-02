@@ -634,7 +634,7 @@ pub fn chain_newest<'a>(
                     .as_ref()
                     .is_some_and(|f| f.session == at && f.reason.as_deref() == Some("handoff"))
             })
-            .max_by_key(|s| s.modified);
+            .max_by_key(|s| s.active);
         match next {
             Some(n) if seen.insert(n.id.clone()) => {
                 at = n.id.clone();
@@ -1411,7 +1411,8 @@ fn project_chats(config: &Path, said: &str, now: DateTime<Utc>) -> Result<String
     let project = find_project(&registry, said)?;
     let dir = sessions_of(config, Some(&project));
     let mut all = store::list(&dir).map_err(|e| e.to_string())?;
-    all.sort_by_key(|s| std::cmp::Reverse(s.modified));
+    // By use, not the file's time, which a rename moves (item 1068).
+    all.sort_by_key(|s| std::cmp::Reverse(s.active));
     let continued: HashSet<&str> = all
         .iter()
         .filter_map(|s| s.forked_from.as_ref())

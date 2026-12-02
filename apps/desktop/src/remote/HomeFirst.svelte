@@ -298,7 +298,7 @@
       if (f && f !== FAIL && !f.home.chat && f.home.project) {
         const got = await quiet(c.chats(f.home.project), []);
         const rows = got === FAIL ? [] : got;
-        homeChat = rows.length ? [...rows].sort((a, b) => Date.parse(b.last_message ?? b.modified) - Date.parse(a.last_message ?? a.modified))[0].id : null;
+        homeChat = rows.length ? [...rows].sort((a, b) => Date.parse(lastActive(b)) - Date.parse(lastActive(a)))[0].id : null;
       }
     } catch (e) {
       problem = e instanceof Unreachable ? (needsRead ? "The host is not answering — Home shows what it last read." : "The host is not answering — Home has not read anything yet.") : String(e);
