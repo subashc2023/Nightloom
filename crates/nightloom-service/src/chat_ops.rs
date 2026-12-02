@@ -366,9 +366,39 @@ pub fn fork_in(
                 agent.set_resume(None);
             }
         }
-        resume => resume.adopt(&mut fork, agent),
+        resume => {
+            resume.adopt(&mut fork, agent);
+            // Item 1088 (2026-12-02): the fork resumes a copy of the
+            // parent's CLI conversation, whose cached prefix is the prompt
+            // the parent *holds* — so the fork holds it too. With no hold
+            // of its own its first connect took the fresh prompt whole: on
+            // Nov 20 a practices edit the parent was holding on a warm cache
+            // reached the fork at 10:27 PM and read 13,137 of 100,281.
+            inherit_prompt_hold(log_dir, &parent.id, &fork.id);
+        }
     }
     Ok(fork)
+}
+
+/// The folder under a chats folder holding each chat's prompt hold
+/// (`<id>.json`, the desktop's `prompt_hold`, nightshift backlog 174).
+pub const PROMPT_HELD_DIR: &str = "prompt-held";
+
+/// Copy `parent`'s prompt hold to `child` in `log_dir`, unless the child
+/// has one or the parent none. A failure is a log line: the child then
+/// takes the fresh prompt at its first connect, as before.
+pub fn inherit_prompt_hold(log_dir: &Path, parent: &str, child: &str) {
+    let dir = log_dir.join(PROMPT_HELD_DIR);
+    let (from, to) = (
+        dir.join(format!("{parent}.json")),
+        dir.join(format!("{child}.json")),
+    );
+    if !from.is_file() || to.exists() {
+        return;
+    }
+    if let Err(e) = std::fs::copy(&from, &to) {
+        eprintln!("prompt hold not copied to {}: {e}", to.display());
+    }
 }
 
 /// A fork cut at the parent's first turn keeps the parent's name
@@ -1664,5 +1694,37 @@ mod tests {
         loose.record_title_by("Stuart POC 3 (x)", nightloom_core::TitleBy::Model);
         assert_eq!(continue_from(&loose, &logs, None).unwrap().title(), None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+
+    /// Item 1088: a fork that resumes a copy of its parent's CLI
+    /// conversation starts from the parent's prompt hold — what that
+    /// conversation's cached prefix was built on — and never overwrites a
+    /// hold the fork already has.
+    #[test]
+    fn a_fork_inherits_its_parents_prompt_hold() {
+        let logs = std::env::temp_dir().join(format!("nightloom-1088-{}", uuid::Uuid::new_v4()));
+        let held = logs.join(PROMPT_HELD_DIR);
+        std::fs::create_dir_all(&held).unwrap();
+        std::fs::write(held.join("parent.json"), r#"{"segments":[]}"#).unwrap();
+        inherit_prompt_hold(&logs, "parent", "fork");
+        assert_eq!(
+            std::fs::read_to_string(held.join("fork.json")).unwrap(),
+            r#"{"segments":[]}"#
+        );
+        std::fs::write(held.join("fork.json"), "its own").unwrap();
+        inherit_prompt_hold(&logs, "parent", "fork");
+        assert_eq!(
+            std::fs::read_to_string(held.join("fork.json")).unwrap(),
+            "its own"
+        );
+        // A parent with no hold leaves the fork with none.
+        inherit_prompt_hold(&logs, "nobody", "other");
+        assert!(!held.join("other.json").exists());
+        let _ = std::fs::remove_dir_all(&logs);
     }
 }
