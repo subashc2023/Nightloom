@@ -96,6 +96,67 @@ pub(crate) async fn rewind_files(
     .await
 }
 
+/// Item 1102: each path with its symlinks resolved, so the rewind card can
+/// tell that `/tmp/x/a.txt` and `/private/tmp/x/a.txt` (or a folder reached
+/// through a symlinked project folder) are one file. A path that no longer
+/// exists is resolved through its nearest existing parent, the rest
+/// appended as written; a path nothing resolves is returned unchanged. The
+/// answer is in the order asked.
+#[tauri::command]
+pub(crate) async fn canonical_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
+    blocking(move || -> Result<_, String> { Ok(paths.iter().map(|p| canonical_path(p)).collect()) })
+        .await
+}
+
+/// [`canonical_paths`] for one path.
+pub(crate) fn canonical_path(p: &str) -> String {
+    let path = Path::new(p);
+    let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
+    let mut at = Some(path);
+    while let Some(cur) = at {
+        if let Ok(real) = std::fs::canonicalize(cur) {
+            let mut out = real;
+            for part in rest.iter().rev() {
+                out.push(part);
+            }
+            return out.to_string_lossy().into_owned();
+        }
+        match (cur.file_name(), cur.parent()) {
+            (Some(name), parent) => {
+                rest.push(name);
+                at = parent;
+            }
+            _ => break,
+        }
+    }
+    p.to_string()
+}
+
+#[cfg(test)]
+mod canonical_tests {
+    use super::canonical_path;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_folder_resolves_to_its_target_even_for_a_file_that_is_gone() {
+        let dir = std::env::temp_dir().join(format!("nl-1102-{}", std::process::id()));
+        let real = dir.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let want = std::fs::canonicalize(&real).unwrap();
+        let got = canonical_path(link.join("a.txt").to_str().unwrap());
+        assert_eq!(got, want.join("a.txt").to_string_lossy());
+        std::fs::write(real.join("b.txt"), "x").unwrap();
+        assert_eq!(
+            canonical_path(link.join("b.txt").to_str().unwrap()),
+            want.join("b.txt").to_string_lossy()
+        );
+        assert_eq!(canonical_path("relative-nothing"), "relative-nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// What a restore did (item 765).
 #[derive(Serialize)]
 pub(crate) struct Restored {

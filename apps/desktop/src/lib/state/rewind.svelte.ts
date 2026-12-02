@@ -7,7 +7,7 @@ import type { PassageComment } from "../passageComments";
 import { indexOfAim } from "../aim";
 import { dismissRewoundOffer, keepIn, keepsBox, offerRewound, requestComposerFocus, rewoundMessage, swapIn, untouched, type BoxSwap } from "../rewindDraft.svelte";
 import { rewoundWrites, setAsideFiles } from "../rewoundFiles";
-import { commitsMade, mergeRestored, notRestorable, planParts, restoreRewoundFiles, restoredSummary, rewindFiles, shown, splitParts, tickedAtFirst, type Plan, type RestoreFile, type RestorePart, type RewindRestore } from "../rewindRestore";
+import { canonOf, commitsMade, mergeRestored, notRestorable, pathsToResolve, planParts, restoreRewoundFiles, restoredSummary, rewindFiles, shown, splitParts, tickedAtFirst, type Canon, type Plan, type RestoreFile, type RestorePart, type RewindRestore } from "../rewindRestore";
 import type { Attachment, SessionEvent } from "../types";
 import { chatScope, pushUndo, undoToast, contextUsed } from "./edits.svelte";
 import { openChatKey } from "./queue.svelte";
@@ -31,6 +31,9 @@ export interface RewindConfirm {
   unrestorable: string[];
   /** "2 commits (a → b)": made by the turns, not undone by a restore. */
   commits: string[];
+  /** Item 1103: the plan, kept when nothing can be restored, so the card
+   *  after the rewind (item 259's set-aside) does not read the folder again. */
+  plan?: Plan;
   resolve: (choice: RewindChoice | null) => void;
 }
 
@@ -56,8 +59,8 @@ function ranTools(to: number): boolean {
 }
 
 /** A restore card from a plan, or null when it has nothing to restore. */
-function restoreFrom(plan: Plan, chat: string, workspace: string | null, written: import("../rewoundFiles").RewoundWrite[]): RewindRestore | null {
-  const got = planParts(plan, workspace, written);
+function restoreFrom(plan: Plan, chat: string, workspace: string | null, written: import("../rewoundFiles").RewoundWrite[], canon?: Canon): RewindRestore | null {
+  const got = planParts(plan, workspace, written, canon);
   if (!got || got.files.length === 0) return null;
   const first = got.parts[0];
   return { session: chat, chat, ...first, parts: got.parts, files: got.files, done: null, undo: null, busy: false };
@@ -106,16 +109,26 @@ export async function rewindChoice(to: number, aim: boolean | string = false): P
   // chat's index, so nothing is rewound.
   if (app.activeSessionId !== chat) return null;
   if (!plan || app.busy) return none;
-  const restore = restoreFrom(plan, chat, workspace, written);
-  // Nothing to ask about: the plan rides along so the card's note (why
-  // nothing can be restored) is not read from the folder twice.
-  if (!restore) return { files: false, plan };
+  // Item 1102: paths compared with symlinks resolved.
+  const canon = await canonOf(pathsToResolve(plan, workspace, written));
+  if (app.activeSessionId !== chat || app.busy) return none;
+  const restore = restoreFrom(plan, chat, workspace, written, canon);
+  // Item 1103: no snapshot holds what the turns' tools wrote (a git-ignored
+  // folder, a folder with no snapshot): the confirm still stands, with
+  // nothing to tick — it names what cannot be put back, and its only answer
+  // is "Messages only". Before, the rewind went at once and the card after
+  // it contradicted itself.
+  const cannot = restore ? [] : notRestorable([], [], workspace, written, canon);
+  if (!restore && cannot.length === 0) return { files: false, plan };
+  const shell: RewindRestore =
+    restore ?? { session: chat, chat, root: plan.root ?? workspace, start: "", end: "", now: "", parts: [], files: [], done: null, undo: null, busy: false };
   return new Promise((resolve) => {
     app.rewindConfirm = {
       session: chat,
-      restore,
-      unrestorable: notRestorable(restore.parts ?? [], restore.files, workspace, written),
+      restore: shell,
+      unrestorable: restore ? notRestorable(restore.parts ?? [], restore.files, workspace, written, canon) : cannot,
       commits: commitsMade(plan),
+      ...(restore ? {} : { plan }),
       resolve,
     };
   });
@@ -129,6 +142,9 @@ export function answerRewindConfirm(answer: "files" | "messages" | null, ticks: 
   app.rewindConfirm = null;
   // The chat on screen is no longer the one asked about: nothing happens.
   if (answer === null || app.activeSessionId !== c.session) return c.resolve(null);
+  // Item 1103: nothing a snapshot holds — the rewind goes, and item 259's
+  // card after it still offers to set the files aside.
+  if (c.plan) return answer === "files" || answer === "messages" ? c.resolve({ files: false, plan: c.plan }) : c.resolve(null);
   if (answer === "messages") return c.resolve({ files: false, asked: true });
   const ticked = (f: RestoreFile) => ticks[shown(f)] ?? tickedAtFirst(f);
   // Every file unticked: the messages alone.
@@ -313,13 +329,19 @@ async function offerRestore(to: number, written: import("../rewoundFiles").Rewou
     return;
   }
   if (app.activeSessionId !== chat || gen !== restoreGen) return;
-  const card = restoreFrom(plan, chat, workspace, written);
+  const card = restoreFrom(plan, chat, workspace, written, await canonOf(pathsToResolve(plan, workspace, written)));
+  if (app.activeSessionId !== chat || gen !== restoreGen) return;
   if (card) {
     // This card replaces item 259's: a restore covers what setting aside did.
     app.rewoundWrites = null;
     app.rewindRestore = card;
   } else if (app.rewoundWrites && app.rewoundWrites.session === chat && plan.note && plan.files.length === 0) {
-    app.rewoundWrites.note = plan.note;
+    // Item 1103: the card above this note says the turn wrote files, so a
+    // plan's "changed no files" would contradict it: say what is true.
+    app.rewoundWrites.note =
+      app.rewoundWrites.files.length > 0 && /changed no files/i.test(plan.note)
+        ? "No snapshot holds these files (a git-ignored folder, another folder, or over 50 MB), so they cannot be put back here."
+        : plan.note;
   }
 }
 

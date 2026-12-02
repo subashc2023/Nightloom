@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { app, applyTurnEvent } from "./state.svelte";
 import {
   applyRetry,
@@ -129,5 +129,26 @@ describe("440 + 441: the retry event in the live reply", () => {
     expect(stateSrc).toContain("turnNotices(res.notices, stopped)");
     expect(stateSrc).toContain("turnNotices(res?.notices ?? [], t.stopped === true)");
     expect(stateSrc).not.toContain("for (const notice of res.notices) addToast(notice)");
+  });
+});
+
+describe("1104: a failed turn's end reason, in plain words", () => {
+  it("error_during_execution reads as an error, not the raw reason", () => {
+    expect(turnNotices(["ended: error_during_execution"], false)).toEqual(["The turn stopped with an error"]);
+  });
+  it("every other failure reason does too, and each is an error toast", async () => {
+    const { isImportantToast } = await import("./state/toasts.svelte");
+    for (const r of ["error_during_execution", "error_max_turns", "error_max_budget_usd", "error_max_structured_output_retries", "something_new"]) {
+      const [w] = turnNotices([`ended: ${r}`], false);
+      expect(w).not.toContain("_");
+      expect(isImportantToast(w)).toBe(true);
+    }
+  });
+  it("is logged to toasts-errors.jsonl (kind error) with the plain words", async () => {
+    const api = await import("./api");
+    const spy = vi.spyOn(api, "toastLog").mockResolvedValue(undefined as never);
+    const { addToast } = await import("./state/toasts.svelte");
+    for (const n of turnNotices(["ended: error_during_execution"], false)) addToast(n);
+    expect(spy).toHaveBeenCalledWith("The turn stopped with an error", "error", expect.any(String), null);
   });
 });

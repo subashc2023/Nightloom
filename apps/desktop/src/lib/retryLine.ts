@@ -133,9 +133,34 @@ export function markRetryStopping(segments: Seg[] | null | undefined): boolean {
  * from an older service is never toasted — the line said it.
  */
 export function turnNotices(notices: readonly string[], stoppedByHim: boolean): string[] {
-  return notices.filter((n) => {
-    if (/^retrying after .+ \(\d+\/\d+\)$/.test(n)) return false;
-    if (stoppedByHim && (n === "interrupted" || n === "interrupted — Claude Code ended the turn")) return false;
-    return true;
-  });
+  return notices
+    .filter((n) => {
+      if (/^retrying after .+ \(\d+\/\d+\)$/.test(n)) return false;
+      if (stoppedByHim && (n === "interrupted" || n === "interrupted — Claude Code ended the turn")) return false;
+      return true;
+    })
+    .map(endedWords);
+}
+
+/**
+ * Item 1104: the service's "ended: <subtype>" notice for a turn Claude Code
+ * ended with a failure, in plain words. Each says "error", so the toast is
+ * logged as an error (`isImportantToast`), not as info. Any other
+ * "ended: …" reason reads the same, with the reason after it.
+ */
+export function endedWords(notice: string): string {
+  const m = /^ended: (\S+)$/.exec(notice);
+  if (!m) return notice;
+  switch (m[1]) {
+    case "error_during_execution":
+      return "The turn stopped with an error";
+    case "error_max_turns":
+      return "The turn stopped with an error: it used up its allowed rounds";
+    case "error_max_budget_usd":
+      return "The turn stopped with an error: it reached its spending limit";
+    case "error_max_structured_output_retries":
+      return "The turn stopped with an error: its answer could not be put in the shape asked for";
+    default:
+      return `The turn stopped with an error (${m[1].replace(/_/g, " ")})`;
+  }
 }

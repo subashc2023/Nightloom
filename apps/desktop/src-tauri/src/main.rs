@@ -1711,6 +1711,7 @@ fn main() {
             commands::edits::unrewind,
             commands::edits::set_aside_files,
             commands::edits::rewind_files,
+            commands::edits::canonical_paths,
             commands::edits::restore_rewound_files,
             commands::edits::edit_message,
             commands::edits::remove_message,
