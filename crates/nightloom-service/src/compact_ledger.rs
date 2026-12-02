@@ -897,6 +897,11 @@ pub fn reminder(turn: &str, record: &str) -> String {
 /// session kept.
 pub fn ledger_spec(pass: &PassSpec, scratch: &Path) -> AgentSpec {
     let mut spec = pass.spec_in(scratch);
+    // 1063 vet (2026-12-02): always safe mode's empty `--setting-sources`,
+    // as note_edit's pass does (item 327). Without it the CLI loaded his
+    // user `CLAUDE.md`, and a live ledger quoted it ("Global CLAUDE.md (not
+    // in the record) says…"): his instructions steered every ledger.
+    spec.safe_mode = true;
     spec.model = Some(LEDGER_MODEL.to_string());
     spec.tools = Some(Vec::new());
     crate::dream::strict_mcp(&mut spec);
@@ -918,6 +923,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nightloom-compact-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_ledger_request_loads_no_settings_or_instructions() {
+        let dir = scratch();
+        let mut pass = PassSpec::new(String::from("claude"), Vec::<String>::new());
+        pass.safe_mode = false;
+        let a = ledger_spec(&pass, &dir).args("hi");
+        let i = a
+            .iter()
+            .position(|x| x == "--setting-sources")
+            .expect("--setting-sources");
+        assert_eq!(a.get(i + 1).map(String::as_str), Some(""), "{a:?}");
+        assert!(a.iter().any(|x| x == "--strict-mcp-config"), "{a:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A CLI session as the CLI writes it: his message (with a system
