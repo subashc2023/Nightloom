@@ -92,7 +92,11 @@ describe("the window's reaction to a claude-compact event", () => {
 
 describe("the Settings switch's sub-line", () => {
   it("shows the floor from Rust", () => {
-    expect(autoCompactSubline(150_000)).toBe("Claude Code chats over 150k, just before their cache goes cold · Undo any time");
+    expect(autoCompactSubline(150_000)).toBe(
+      "Claude Code chats over 150k, 5 min before their cache goes cold · Undo on the divider keeps the cache for those 5 min; turns sent since stay out",
+    );
+    // Vet row 17 ii: never "Undo any time" (after the 5 min an Undo re-sends the full chat cold).
+    expect(autoCompactSubline(150_000)).not.toMatch(/any time/);
     expect(autoCompactSubline(200_000)).toMatch(/over 200k/);
     expect(autoCompactSubline(null)).toMatch(/over 150k/);
   });
@@ -115,7 +119,7 @@ describe("the phone's per-chat toggle", () => {
         return { chat, events: [], note: n ? "never" : "auto 200000" };
       },
     };
-    expect(await readNever(via, "c1", null)).toEqual({ never: false, floor: 200000 });
+    expect(await readNever(via, "c1", null)).toEqual({ never: false, floor: 200000, on: true });
     expect(await setNeverOn(via, "c1", null, true)).toBe(true);
     expect(sent).toEqual([
       ["c1", { op: "auto_compact_never" }],

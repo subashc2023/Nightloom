@@ -9,6 +9,7 @@
  */
 import * as api from "./api";
 import { addToast, app, loadPaneLog } from "./state.svelte";
+import type { SessionEvent } from "./types";
 import { listenCompact, onCompactEvent, undoCompact } from "./compactCc.svelte";
 import { autoCompactNotice, waitingChats } from "./autoCompact";
 import { drafts } from "./drafts.svelte";
@@ -42,8 +43,8 @@ export function startAutoCompactNotices(): void {
 }
 
 /** Undo from a compaction's divider: the rail's path, then the chat re-read. */
-export function undoFromDivider(chat: string, project: string | null): Promise<boolean> {
-  return undoCompact(chat, project, (t) => addToast(t), () => reloadChat(chat));
+export function undoFromDivider(chat: string, project: string | null, events?: readonly SessionEvent[] | null): Promise<boolean> {
+  return undoCompact(chat, project, (t) => addToast(t), () => reloadChat(chat), events ?? (chat === app.activeSessionId ? app.events : null));
 }
 
 // ---- the chats with a message waiting to go (follow-up): auto-compact holds back for them ----

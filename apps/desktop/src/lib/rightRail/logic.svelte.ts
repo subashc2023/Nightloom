@@ -10,7 +10,7 @@ import { mark as handoffMark } from "../handoff.svelte";
 import { handOffNow } from "../manualHandoff.svelte";
 import { activeCompact, compactBlock, compactLabel, compactNow, compactShown, compacting, hasAgentSession, undoCompact, COMPACT_TIP, UNDO_TIP } from "../compactCc.svelte";
 import { autoCompactDefaults, autoCompactNever, loadAutoCompactDefault, loadNever, setNever, startAutoCompactNotices } from "../autoCompact.svelte";
-import { NEVER_LABEL, neverTip } from "../autoCompact";
+import { NEVER_LABEL, neverTip, undoGoesTo, undoLabel, undoTip } from "../autoCompact";
 import { touchedUntil } from "../keepWarm";
 import { keepWarm } from "../keepWarm.svelte";
 import { cacheState, chipFace, newestReplySentAt, nextTickMs, ownModelCache, remainingText, sideCacheFor, stoppedUnsure } from "../cache";
@@ -360,6 +360,7 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
   });
   const ccShown = $derived(compactShown(ccFacts));
   const ccState = $derived(ccChat ? compacting[ccChat] : undefined);
+  const ccUndoEarlier = $derived(!!ccChat && ccChat === app.activeSessionId && undoGoesTo(app.events) === "earlier");
   const ccBlock = $derived(compactBlock(ccFacts, ccState));
   const ccLive = $derived(ccShown ? activeCompact(app.events) : null);
   const reloadIfOpen = (chat: string) => async () => {
@@ -388,7 +389,7 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
   function uncompact(): void {
     const chat = ccChat;
     if (!chat || app.busy) return;
-    void undoCompact(chat, app.project?.id ?? null, (t) => addToast(t), reloadIfOpen(chat));
+    void undoCompact(chat, app.project?.id ?? null, (t) => addToast(t), reloadIfOpen(chat), chat === app.activeSessionId ? app.events : null);
   }
 
   return {
@@ -400,7 +401,7 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
       return ccNever;
     },
     get ccNeverTip() {
-      return neverTip(ccNever, autoCompactDefaults.floor);
+      return neverTip(ccNever, autoCompactDefaults.floor, autoCompactDefaults.on);
     },
     get NEVER_LABEL() {
       return NEVER_LABEL;
@@ -424,7 +425,11 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
       return ccLive;
     },
     get ccUndoTip() {
-      return app.busy ? "A reply is running.\nUndo when it ends." : UNDO_TIP;
+      return app.busy ? "A reply is running.\nUndo when it ends." : ccUndoEarlier ? undoTip(false, true) : UNDO_TIP;
+    },
+    /** Vet row 17 i: under a second compaction the rail's Undo goes to the earlier one, and says so. */
+    get ccUndoLabel() {
+      return undoLabel(ccUndoEarlier);
     },
     get handing() {
       return handing;

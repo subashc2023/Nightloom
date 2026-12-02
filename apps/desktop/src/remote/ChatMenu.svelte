@@ -43,6 +43,8 @@
     autoNever?: boolean | null;
     /** The floor in tokens, from the Mac's Settings; null: "150k". */
     autoFloor?: number | null;
+    /** Vet row 17 iii: the Mac's Settings switch; off, the row says nothing is compacted. */
+    autoOn?: boolean | null;
     onautonever?: () => void;
     context: boolean;
     /** Item 799: how many chapters the chat has; a Contents row shows when it has any. */
@@ -124,7 +126,7 @@
         {#if p.compact && p.engine === "claude-code" && p.onautonever}
           <button data-act="auto-compact-never" role="switch" aria-checked={p.autoNever === true} onclick={p.onautonever} disabled={p.autoNever == null}>
             {@render p.icon("compact")}
-            <span class="cm-grow">Never auto-compact this chat<small>{neverSub(p.autoNever, p.autoFloor)}</small></span>
+            <span class="cm-grow">Never auto-compact this chat<small>{neverSub(p.autoNever, p.autoFloor, p.autoOn ?? true)}</small></span>
             <span class="cm-tag">{p.autoNever ? "on" : "off"}</span>
           </button>
         {/if}

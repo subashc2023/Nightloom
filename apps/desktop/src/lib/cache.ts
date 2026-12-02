@@ -1,6 +1,7 @@
 import type { CacheKey, CacheTtl, ChatKind, SessionEvent } from "./types";
 import { declaredKind, liveFlags } from "./state.svelte";
 import { displayName } from "./modelSeen";
+import { liveCompaction } from "./autoCompact";
 
 /**
  * The prompt-cache timer (nightshift backlog 063, 2026-09-15): when the
@@ -92,7 +93,11 @@ export function cacheState(
   asides?: readonly AsideRead[],
 ): CacheState | null {
   const live = liveFlags(events);
+  // Vet 2026-12-02 (1063, row 17 iv): a live compaction newer than every reply means the next message
+  // starts a new session from the ledger — the full chat's entry is not what it reads. An Undo lifts it.
+  const compacted = liveCompaction(events)?.index ?? -1;
   for (let i = events.length - 1; i >= 0; i--) {
+    if (i === compacted) return null;
     if (!live[i]) continue;
     const e = events[i];
     if (e.event !== "assistant_message") continue;

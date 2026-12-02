@@ -176,7 +176,7 @@
                 type="button"
                 disabled={app.busy}
                 use:tip={T.ccUndoTip}
-                onclick={() => T.uncompact()}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>Continue from the full chat instead</button
+                onclick={() => T.uncompact()}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{T.ccUndoLabel}</button
               >
             {/if}
             <!-- Item 1063: per chat, kept in Rust; beside an aside it acts on the aside's chat, as Compact does. -->

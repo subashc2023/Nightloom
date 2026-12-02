@@ -11,6 +11,7 @@
 import { listen } from "@tauri-apps/api/event";
 import * as api from "./api";
 import type { SessionEvent } from "./types";
+import { undoGoesTo, undoneToast } from "./autoCompact";
 
 /** Per chat: running, or the last outcome's sentence until the next click. */
 export interface CompactState {
@@ -128,16 +129,19 @@ export async function compactNow(
   }
 }
 
-/** "Continue from the full chat instead". */
+/** "Continue from the full chat instead". `events`, the chat's log before the Undo, says where it goes:
+ *  under a second compaction it is the earlier one, not the full chat (vet 2026-12-02, row 17 i). */
 export async function undoCompact(
   chat: string,
   project: string | null,
   toast: (text: string) => void,
   after: () => Promise<void> | void,
+  events?: readonly SessionEvent[] | null,
 ): Promise<boolean> {
+  const goesTo = undoGoesTo(events);
   try {
     await api.uncompactClaude(chat, project);
-    toast("Back on the full chat — the next message resumes its session");
+    toast(undoneToast(goesTo));
     await after();
     return true;
   } catch (e) {

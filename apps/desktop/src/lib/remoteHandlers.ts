@@ -345,8 +345,11 @@ export async function runAct(chat: string, project: string | null, action: ChatA
     case "auto_compact_never": {
       const r = action.never == null ? await api.autoCompactChat(chat, project) : await api.autoCompactChatSet(chat, project, action.never);
       // The floor rides along for the phone's words ("never 150000"); left off when Rust cannot say.
-      const floor = await api.autoCompactDefault().then((d) => d.floor, () => null);
-      return { chat, events: [], note: `${r.never ? "never" : "auto"}${floor ? ` ${floor}` : ""}` };
+      // Vet row 17 iii: the Settings switch as a third word, "off" only ("auto 150000 off"; "-" holds the floor's place).
+      const d = await api.autoCompactDefault().catch(() => null);
+      const floor = d?.floor ?? null;
+      const off = d?.on === false ? ` ${floor ?? "-"} off` : "";
+      return { chat, events: [], note: `${r.never ? "never" : "auto"}${off || (floor ? ` ${floor}` : "")}` };
     }
   }
   await ensureChat(chat, project);

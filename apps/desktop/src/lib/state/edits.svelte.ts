@@ -2,6 +2,7 @@
 import * as api from "../api";
 import { isMac } from "../platform";
 import { hasUsage } from "../replyFooter";
+import { liveCompaction } from "../autoCompact";
 import { enqueueMessage, nextQueueId, nextAttachmentId } from "../drafts.svelte";
 import { contextOf } from "../chatContext.svelte";
 import { aimOf, indexOfAim, type Aim } from "../aim";
@@ -678,7 +679,11 @@ function lastAssistantUsage(): Usage | null {
   // carry, and a rewound turn is not in it. Cost is the deliberate opposite —
   // it sums everything, because rewinding does not refund.
   const live = liveFlags(app.events);
+  // Vet 2026-12-02 (1063, row 17 iv): after a live compaction the next request carries the ledger, not the
+  // full chat — no reading until its first reply (an Undo lifts the compaction and the full chat's is back).
+  const compacted = liveCompaction(app.events)?.index ?? -1;
   for (let i = app.events.length - 1; i >= 0; i--) {
+    if (i === compacted) return null;
     if (!live[i]) continue;
     const e = app.events[i];
     // A reply with no usage (stopped or failed before a word, backlog

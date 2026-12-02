@@ -26,16 +26,22 @@ export function floorOf(reply: { note?: string } | null | undefined): number | n
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-/** Read the chat's choice and the floor; null when the host cannot say (an older Mac, offline). */
+/** The Mac's Settings switch the note carries ("auto 150000 off" → false); true when it says nothing
+ *  (on, or an older Mac that never sends it — vet 2026-12-02, row 17 iii). */
+export function settingsOnOf(reply: { note?: string } | null | undefined): boolean {
+  return reply?.note?.split(" ")[2] !== "off";
+}
+
+/** Read the chat's choice, the floor and the Settings switch; null when the host cannot say (an older Mac, offline). */
 export async function readNever(
   via: Acts | null | undefined,
   chat: string,
   project: string | null,
-): Promise<{ never: boolean; floor: number | null } | null> {
+): Promise<{ never: boolean; floor: number | null; on: boolean } | null> {
   if (!via) return null;
   try {
     const r = await via.act(chat, neverAction(), project);
-    return { never: neverOf(r), floor: floorOf(r) };
+    return { never: neverOf(r), floor: floorOf(r), on: settingsOnOf(r) };
   } catch {
     return null;
   }

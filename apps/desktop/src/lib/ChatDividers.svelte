@@ -16,6 +16,7 @@
     classic = false,
     liveCompact = null,
     undoBusy = false,
+    undoEarlier = false,
     onundo,
   }: {
     dividers: readonly Divider[];
@@ -26,6 +27,8 @@
     liveCompact?: number | null;
     /** A reply is running in this chat: Undo waits. */
     undoBusy?: boolean;
+    /** Vet row 17 i: the live compaction is a second one, so Undo goes to the earlier compaction. */
+    undoEarlier?: boolean;
     /** Undo the live compaction (the rail's "Continue from the full chat instead"). */
     onundo?: () => void;
   } = $props();
@@ -53,7 +56,7 @@
               type="button"
               data-undo-compact
               disabled={undoBusy}
-              use:tip={undoTip(undoBusy)}
+              use:tip={undoTip(undoBusy, undoEarlier)}
               onclick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
