@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- Item 1071: the real Composer with what sits over its box (a hand-off strip or card, a comment chip), and where its drag bar is. #banner=mini|full|none · comment=0 · aside=1 · hover=1 (the pointer 4 px into the box's top edge) · layout=classic. -->
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      body { margin: 0; background: var(--paper, #111); }
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+      #root { position: relative; display: flex; flex-direction: column; justify-content: flex-end; width: 900px; height: 380px; }
+      #cap { font: 12px/1.5 ui-monospace, monospace; color: #ddd; background: #000; padding: 6px 8px; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div id="cap"></div>
+    <script>
+      localStorage.removeItem("nightloom.drafts");
+      window.addEventListener("error", (e) => (document.getElementById("cap").textContent = "error: " + e.message));
+      window.addEventListener("unhandledrejection", (e) => (document.getElementById("cap").textContent = "rejection: " + e.reason));
+    </script>
+    <script type="module" src="./grip1071.ts"></script>
+  </body>
+</html>

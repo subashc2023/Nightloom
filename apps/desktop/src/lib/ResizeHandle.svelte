@@ -16,6 +16,8 @@
     hint,
     value = undefined,
     inset = 20,
+    above = 6,
+    below = 6,
     ondown,
     onreset,
   }: {
@@ -28,6 +30,13 @@
     value?: number;
     /** How far in from each side the hover line starts, in px. */
     inset?: number;
+    /** Item 1071: the hit zone over and under the line, in px — the strip is
+     *  `above + 1 + below` tall, its line (and the grip mark) `above` px down.
+     *  6 and 6 by default (the 13 px strip centred on the edge, as it was);
+     *  the composer reaches further down, over the box's top edge, so a
+     *  hover there is a hover on the bar. */
+    above?: number;
+    below?: number;
     ondown: (e: PointerEvent) => void;
     onreset: () => void;
   } = $props();
@@ -43,6 +52,8 @@
   aria-label={label}
   aria-valuenow={value}
   style:--inset={`${inset}px`}
+  style:--above={`${above}px`}
+  style:--below={`${below}px`}
   use:tip={hint}
   onpointerdown={(e) => {
     if (e.button !== 0) return;
@@ -55,27 +66,27 @@
 <style>
   .handle {
     position: absolute;
-    top: -6px;
+    top: calc(-1 * var(--above, 6px));
     left: 0;
     right: 0;
-    height: 13px;
+    height: calc(var(--above, 6px) + 1px + var(--below, 6px));
     cursor: row-resize;
     touch-action: none;
     display: flex;
     justify-content: center;
-    align-items: center;
+    align-items: flex-start;
     z-index: 2;
   }
   .handle.bottom {
     top: auto;
-    bottom: -6px;
+    bottom: calc(-1 * var(--below, 6px));
   }
   .handle::before {
     content: "";
     position: absolute;
     left: var(--inset);
     right: var(--inset);
-    top: 6px;
+    top: var(--above, 6px);
     height: 1px;
     background: transparent;
     transition: background 0.12s;
@@ -83,6 +94,8 @@
   .handle::after {
     content: "";
     position: relative;
+    /* Centred on the line: 3 px tall, 1 px over it. */
+    top: calc(var(--above, 6px) - 1px);
     width: 36px;
     height: 3px;
     border-radius: 2px;
