@@ -545,6 +545,7 @@ mod tests {
             context: 150_100,
             hit: true,
             error: None,
+            by: None,
         };
         std::fs::write(
             pings.join(crate::keep_warm::PINGS_FILE),

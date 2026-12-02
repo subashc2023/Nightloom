@@ -644,6 +644,26 @@ impl AgentSpec {
         })
     }
 
+    /// Item 1063b: the keep-warm ping's whole command line — what
+    /// [`crate::keep_warm::ping`] runs for this chat — so the away server
+    /// can run the same request while the Mac is closed. `None` with no
+    /// session to fork.
+    pub fn ping_command(&self, prompt: &str) -> Option<fork::ForkSpec> {
+        let spec = self.keep_warm_ping()?;
+        spec.resume.as_ref()?;
+        Some(fork::ForkSpec {
+            binary: spec.binary.clone(),
+            workspace: spec.workspace.clone(),
+            argv: spec.argv(Shape::Prompt(prompt)),
+            env: spec
+                .env_set()
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+            env_remove: spec.env_removed().iter().map(|k| k.to_string()).collect(),
+        })
+    }
+
     /// The variables a turn's process is given, beyond what it inherits
     /// ([`Self::env_removed`] is the other half). Shared by [`ClaudeCodeAgent::drive`]
     /// and the fork's spec, so the two processes run alike.
