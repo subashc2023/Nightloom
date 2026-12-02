@@ -306,6 +306,133 @@ pub fn reply_model(session: &Session) -> Option<String> {
     })
 }
 
+/// Item 1107: the chat's own prompt and model as its last reply's request
+/// sent them, kept beside its keep-warm files ([`OWN_PROMPT_FILE`]) so a
+/// relaunch can ping on them before the chat's own agent connects.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct OwnPrompt {
+    #[serde(default)]
+    pub system: Option<String>,
+    #[serde(default)]
+    pub append: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub fallback_model: Option<String>,
+    #[serde(default)]
+    pub snapshot_off: bool,
+}
+
+/// Item 1107: the file [`OwnPrompt`] is kept in, in the chat's folder.
+pub const OWN_PROMPT_FILE: &str = "keep-warm-prompt.json";
+
+impl OwnPrompt {
+    pub fn of(spec: &AgentSpec) -> Self {
+        Self {
+            system: spec.system_prompt.clone(),
+            append: spec.append_system_prompt.clone(),
+            model: spec.model.clone(),
+            effort: spec.effort.clone(),
+            fallback_model: spec.fallback_model.clone(),
+            snapshot_off: spec.system_prompt_snapshot_off,
+        }
+    }
+
+    /// From a command line (the chat's `fork-spec.json`, written before and
+    /// after each turn): what its flags say, a missing flag as unset.
+    pub fn from_argv(argv: &[String]) -> Self {
+        let value = |flag: &str| {
+            argv.iter()
+                .position(|a| a == flag)
+                .and_then(|i| argv.get(i + 1))
+                .cloned()
+        };
+        Self {
+            system: value("--system-prompt"),
+            append: value("--append-system-prompt"),
+            model: value("--model"),
+            effort: value("--effort"),
+            fallback_model: value("--fallback-model"),
+            snapshot_off: value("--system-prompt-snapshot").as_deref() == Some("off"),
+        }
+    }
+
+    /// `spec` with this prompt and model in place of its own.
+    pub fn apply(&self, spec: &mut AgentSpec) {
+        spec.system_prompt = self.system.clone();
+        spec.append_system_prompt = self.append.clone();
+        spec.model = self.model.clone();
+        spec.effort = self.effort.clone();
+        spec.fallback_model = self.fallback_model.clone();
+        spec.system_prompt_snapshot_off = self.snapshot_off;
+    }
+}
+
+/// Keep the chat's own prompt on disk (item 1107); unchanged, nothing is
+/// written.
+pub fn save_own_prompt(dir: &Path, spec: &AgentSpec) {
+    let path = dir.join(OWN_PROMPT_FILE);
+    let Ok(next) = serde_json::to_string(&OwnPrompt::of(spec)) else {
+        return;
+    };
+    if std::fs::read_to_string(&path).is_ok_and(|have| have == next) {
+        return;
+    }
+    let _ = std::fs::create_dir_all(dir);
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, next).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+/// The chat's own prompt as its folder holds it: [`OWN_PROMPT_FILE`], else
+/// the command line in its `fork-spec.json` (a chat that replied before
+/// this file existed). `None` with neither.
+pub fn read_own_prompt(dir: &Path) -> Option<OwnPrompt> {
+    std::fs::read_to_string(dir.join(OWN_PROMPT_FILE))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .or_else(|| crate::agent::fork::read_fork_spec(dir).map(|f| OwnPrompt::from_argv(&f.argv)))
+}
+
+/// Item 1107: the spec a restored chat with no agent of its own is pinged
+/// on, from `rail` (the newest connection's, pointed at this chat's
+/// session). The rail's own prompt is another chat's (item 1093 found a
+/// relaunch's rail was New chat's: no thread block), so when its ping would
+/// not send the chat's own prefix, the chat's own prompt and model from its
+/// folder take the rail's place. Taken only when the ping's prefix then
+/// matches the chat's last request ([`crate::cache_miss::gate_fork`]);
+/// otherwise why not, for the log.
+pub fn restored_ping_spec(rail: AgentSpec, dir: &Path) -> Result<AgentSpec, String> {
+    use crate::cache_miss::{ForkGate, gate_fork};
+    let gate = |spec: &AgentSpec| match spec.keep_warm_ping() {
+        Some(fork) => gate_fork(dir, &fork),
+        None => ForkGate::Differs(vec!["session".into()]),
+    };
+    let first = match gate(&rail) {
+        ForkGate::Same => return Ok(rail),
+        ForkGate::Differs(parts) => parts.join(", "),
+        ForkGate::NoBaseline => "no print of its own request to compare with".into(),
+    };
+    let Some(own) = read_own_prompt(dir) else {
+        return Err(format!(
+            "the rail's spec differs ({first}) and the chat's folder holds no prompt of its own"
+        ));
+    };
+    let mut spec = rail;
+    own.apply(&mut spec);
+    match gate(&spec) {
+        ForkGate::Same => Ok(spec),
+        ForkGate::Differs(parts) => Err(format!(
+            "with its own prompt its {} still differ",
+            parts.join(", ")
+        )),
+        ForkGate::NoBaseline => Err("no print of its own request to compare with".into()),
+    }
+}
+
 /// Whether an aside sent at `sent_ms` that read `cache_read` tokens from
 /// cache (its newest round's read: every round sends the chat's prefix)
 /// refreshed `reply`'s cache (item 677): sent after the reply, and a read
@@ -1201,6 +1328,9 @@ impl Registry {
                 write_hold(&e.dir, &h);
             }
         }
+        // Item 1107: a relaunch forgets this run; the chat's own prompt on
+        // disk lets the launch's offer ping on it before its agent connects.
+        save_own_prompt(dir, spec);
         e.spec = Some(spec.clone());
         e.reply = reply;
         e.touched_ms = None;

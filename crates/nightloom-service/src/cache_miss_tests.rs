@@ -706,6 +706,71 @@ fn a_ping_sends_the_append_its_chats_last_turn_sent_or_waits() {
     let _ = std::fs::remove_dir_all(&ws);
 }
 
+/// Item 1107: PoC 7 (2026-12-02) replied at 8:32 AM, the app relaunched at
+/// 8:40 and 9:00 for installs, and its tab was not the shown one: the
+/// launch's offer had only the rail's spec (another chat's prompt), 1093's
+/// gate held it, and the chat was never pinged — cold at 9:32. Now the
+/// reply leaves the chat's own prompt on disk, and a fresh registry (the
+/// relaunch) re-arms the chat from the rail's spec with that prompt: its
+/// ping sends the turn's prefix and is due 55 minutes after the reply.
+#[test]
+fn a_relaunch_keeps_a_background_chat_warm_on_its_own_prompt() {
+    use crate::keep_warm::{self, Policy, Registry, Reply};
+    let (ws, notes) = project("1107");
+    let dir = scratch("1107-ask");
+    let mut own = spec_for(&ws, &notes, Some("poc"));
+    own.resume = Some("cli-1107".into());
+    own.model = Some("claude-opus-5-5".into());
+    record_print(&dir, Kind::Turn, 1_000_000, &parts_of(&own)).unwrap();
+    let reply = Reply {
+        sent_ms: 1_000_000,
+        context: 60_000,
+        one_hour: true,
+    };
+    // The turn ends: the run is armed and the prompt kept.
+    Registry::default().replied("poc7", &dir, &own, Some(reply));
+    assert!(dir.join(keep_warm::OWN_PROMPT_FILE).exists());
+
+    // The relaunch: nothing held; the rail is New chat's.
+    let mut rail = spec_for(&ws, &notes, None);
+    rail.resume = own.resume.clone();
+    rail.model = own.model.clone();
+    assert!(matches!(
+        gate_fork(&dir, &rail.keep_warm_ping().unwrap()),
+        ForkGate::Differs(_)
+    ));
+    let spec = keep_warm::restored_ping_spec(rail.clone(), &dir).expect("re-armed");
+    assert_eq!(
+        gate_fork(&dir, &spec.keep_warm_ping().unwrap()),
+        ForkGate::Same
+    );
+    assert_eq!(spec.append_system_prompt, own.append_system_prompt);
+    let reg = Registry::default();
+    assert!(reg.offer("poc7", &dir, &spec, reply));
+    let p = Policy::default();
+    let due = reply.sent_ms + p.every_ms;
+    assert!(reg.due(&p, due - 1, |_| false).is_empty());
+    let jobs = reg.due(&p, due, |_| false);
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].chat, "poc7");
+
+    // A chat that replied before the file existed: its fork-spec.json's
+    // command line is its own prompt too.
+    std::fs::remove_file(dir.join(keep_warm::OWN_PROMPT_FILE)).unwrap();
+    let mut forked = own.clone();
+    forked.fork_mode = true;
+    crate::agent::fork::write_fork_spec(&dir, &forked.fork_spec().unwrap()).unwrap();
+    let spec = keep_warm::restored_ping_spec(rail.clone(), &dir).expect("from fork-spec");
+    assert_eq!(spec.append_system_prompt, own.append_system_prompt);
+
+    // Neither on disk: held, with the reason.
+    std::fs::remove_file(dir.join(crate::agent::fork::FORK_SPEC_FILE)).unwrap();
+    let why = keep_warm::restored_ping_spec(rail, &dir).unwrap_err();
+    assert!(why.contains("append"), "{why}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
 /// Writes `api-request-shape` lines (`(ms, version, bash description,
 /// system block 2)`) to a scratch CLI session file.
 fn shape_file(tag: &str, lines: &[(i64, &str, &str, &str)]) -> PathBuf {

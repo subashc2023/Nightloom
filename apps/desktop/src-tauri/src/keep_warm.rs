@@ -527,14 +527,26 @@ pub async fn keep_warm_offer_restored(
         // Item 1093: the rail's spec was built for another chat (or New
         // chat): taken only when its ping sends exactly the prefix this
         // chat's own last request sent — no print to compare with is no
-        // proof. Otherwise the chat waits for its own agent, which
-        // `keep_warm_status` offers when the chat connects.
-        if rail
-            && spec.keep_warm_ping().is_none_or(|fork| {
-                cache_miss::gate_fork(&f.dir, &fork) != cache_miss::ForkGate::Same
-            })
-        {
-            continue;
+        // proof. Item 1107: a rail that differs takes the chat's own prompt
+        // from its folder (a background tab's chat was otherwise never
+        // pinged after a relaunch — PoC 7 went cold at 9:32 AM on
+        // 2026-12-02). Otherwise the chat waits for its own agent, which
+        // `keep_warm_status` offers when the chat connects, and the log
+        // says why.
+        if rail {
+            spec = match keep_warm::restored_ping_spec(spec, &f.dir) {
+                Ok(spec) => spec,
+                Err(why) => {
+                    crate::wake::log(
+                        "keep-warm",
+                        &format!(
+                            "chat {} not re-armed at launch: {why}; waiting for the chat's own agent",
+                            f.full
+                        ),
+                    );
+                    continue;
+                }
+            };
         }
         offers.push((f.full, f.dir, spec, f.reply));
     }
