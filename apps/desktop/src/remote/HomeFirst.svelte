@@ -1010,8 +1010,8 @@
             {@const standing = standingAllow(req, isSend(req.name), isIncognitoRead(req.name))}
             <HapticTap class="p2-a wide" onpress={() => { const r0 = row; detail = null; void decide(r0, "allow"); }}>Allow once</HapticTap>
             {#if standing}
-              <HapticTap class="p2-bg p2-g" onpress={() => { const r0 = row; detail = null; void decide(r0, "always"); }}>{standing === "connector" ? "Allow always" : "Always in this chat"}</HapticTap>
-              {#if standing === "connector"}<p class="p2-empty">Allow always: it runs without asking in every read-only chat, on the Mac and Away. Take it back under Rules.</p>{/if}
+              <HapticTap class="p2-bg p2-g" onpress={() => { const r0 = row; detail = null; void decide(r0, "always"); }}>Always</HapticTap>
+              {#if standing === "connector"}<p class="p2-empty">Always: it runs without asking in every read-only chat, on the Mac and Away. Take it back under Rules.</p>{/if}
             {/if}
             <div class="p2-row2">
               <HapticTap class="p2-bg p2-g danger" onpress={() => { const r0 = row; detail = null; void decide(r0, "deny"); }}>Deny</HapticTap>

@@ -17,7 +17,7 @@ describe("the rules sheet (item 743)", () => {
     expect(ruleLine(row({ text: "  " }))).toBe("Bash · every call");
     expect(scopeLabel(row())).toBe("This chat");
     expect(scopeLabel(row({ scope: "all" }))).toBe("Every chat · Mac and Away");
-    expect(scopeLabel(row({ source: "grant" }))).toContain("Allow for this chat");
+    expect(scopeLabel(row({ source: "grant" }))).toContain("“Always”");
   });
 
   it("a new rule starts as an ask, for this chat when one is open", () => {
@@ -70,7 +70,7 @@ describe("783: shared rules and read-only allowances", () => {
   it("says an every-chat rule is on both hosts, and where a read-only allowance came from", () => {
     expect(scope783({ scope: "all", source: "rule" })).toBe("Every chat · Mac and Away");
     expect(scope783({ scope: "chat", source: "rule" })).toBe("This chat");
-    expect(scope783({ scope: "all", source: "read" })).toBe("Read-only chats · from “Allow always”");
+    expect(scope783({ scope: "all", source: "read" })).toBe("Read-only chats · from “Always”");
   });
   it("removing a read-only allowance says the action asks again", () => {
     const row = { id: "read:mcp__x__inspect", action: "allow" as const, tool: "mcp__x__inspect", text: "", scope: "all" as const, source: "read" as const };

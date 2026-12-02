@@ -8,7 +8,7 @@ import promptSource from "./ApprovalPrompt.svelte?raw";
  */
 describe("743: Not now — carry on on the Mac's Playwright card", () => {
   it("the card carries the button, sending `later` through its own decide (the note routed like Allow)", () => {
-    const buttons = playwrightSource.match(/<button[^>]*data-act="later"[^>]*onclick=\{\(\) => decide\("later"\)\}>Not now — carry on<\/button>/g) ?? [];
+    const buttons = playwrightSource.match(/<button[^>]*data-act="later"[^>]*onclick=\{\(\) => decide\("later"\)\}>Later<\/button>/g) ?? [];
     expect(buttons.length).toBe(1);
   });
 

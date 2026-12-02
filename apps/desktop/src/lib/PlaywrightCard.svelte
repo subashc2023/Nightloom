@@ -29,7 +29,7 @@
   });
 
   // Item 743: the same set-aside as ApprovalPrompt's call cards, the phone's note as its hover text.
-  const LATER_TIP = "Not now: Claude does the rest of the task without this, then asks you again at the end.";
+  const LATER_TIP = "Later: Claude does the rest of the task without this, then asks you again at the end.";
 
   function decide(decision: ApprovalDecision) {
     if (done) return;
@@ -103,8 +103,8 @@
         onclick={() => decide(b.decision)}>{b.label}</button
       >
     {/each}
-    <!-- Item 743: the phone card's "Not now — carry on", same words, the `later` reply the window takes. -->
-    {#if req.aside === undefined}<button class="ns-btn" data-act="later" disabled={done} data-pick use:tip={LATER_TIP} onclick={() => decide("later")}>Not now — carry on</button>{/if}
+    <!-- Item 743: the phone card's set-aside, same word (item 1073: "Later"), the `later` reply the window takes. -->
+    {#if req.aside === undefined}<button class="ns-btn" data-act="later" disabled={done} data-pick use:tip={LATER_TIP} onclick={() => decide("later")}>Later</button>{/if}
     <span class="keys">⏎ allow once · esc deny</span>
   </div>
 </div>

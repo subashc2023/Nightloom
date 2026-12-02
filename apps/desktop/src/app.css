@@ -460,33 +460,134 @@ button {
 }
 
 /* Item 503: Run beside Copy on a shell block; the word, not an icon, and
-   always shown, since it is what the block is for. */
+   always shown, since it is what the block is for.
+   Item 1083: the two live in the block, not on it — a docked strip at the
+   block's right edge: the code is its own well (the terminal's black) that
+   scrolls and fades out into the strip, and the strip
+   a shade lighter, so the buttons sit on their own ground and no text ever
+   runs under them. Run is a real Jarvis button (a play mark, the accent's
+   soft fill, solid accent on hover, the press sink of item 927); Copy is the
+   strip's quiet icon. Each is centred on the first line, so a one-line
+   command reads as one row and a long block keeps them at its top. */
 .markdown pre:has(> .code-run) {
-  padding-right: 84px;
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 0 6px 0 0;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--well) 32%, var(--term));
+}
+.markdown pre:has(> .code-run) > code {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: stretch;
+  padding: 10px 14px;
+  background: var(--term);
+  /* The last 28px fade (the well's ground with it, so the well melts into
+     the strip), so a long line ends softly at the strip rather than
+     cut through a letter. */
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent calc(100% - 2px));
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent calc(100% - 2px));
 }
 .markdown pre > .code-run {
-  position: absolute;
-  top: 10px;
-  right: 34px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--line2);
-  background: var(--term);
-  color: var(--ink);
-  font: inherit;
+  order: 1;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  margin: 8px 2px 0 8px;
+  padding: 0 10px 0 9px;
+  border-radius: var(--r1, 5px);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line2));
+  background: var(--accent-soft);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  color: var(--accent-ink);
+  font-family: var(--sans);
   font-size: 12px;
-  line-height: 20px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   user-select: none;
+  transition:
+    background-color 120ms,
+    border-color 120ms,
+    color 120ms,
+    box-shadow 120ms,
+    transform 80ms ease-out;
 }
-.markdown pre > .code-run:hover {
+/* The play mark, drawn in CSS: the button is made in codeCopy.ts, its word
+   stays its text. */
+.markdown pre > .code-run::before {
+  content: "";
+  width: 7px;
+  height: 8px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.markdown pre > .code-run:hover:not(:disabled) {
+  background: var(--accent);
   border-color: var(--accent);
-  color: var(--accent-ink);
+  color: var(--on-accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    var(--glow-main, none);
+}
+.markdown pre > .code-run:active:not(:disabled) {
+  transform: translateY(0.5px) scale(0.97);
+  transition-duration: 40ms;
+}
+.markdown pre > .code-run:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 .markdown pre > .code-run:disabled {
-  opacity: 0.5;
+  opacity: 0.55;
   cursor: default;
+}
+/* Copy, docked beside Run: in the strip's flow, not floated over the code. */
+.markdown pre:has(> .code-run) > .code-copy {
+  order: 2;
+  position: static;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-top: 8px;
+  background: transparent;
+  opacity: 1;
+  transition:
+    background-color 120ms,
+    border-color 120ms,
+    color 120ms;
+}
+.markdown pre:has(> .code-run) > .code-copy:hover {
+  background: var(--well);
+  border-color: var(--line2);
+  color: var(--ink);
+}
+.markdown pre:has(> .code-run) > .code-copy:active {
+  transform: translateY(0.5px) scale(0.94);
+}
+/* The code's own scrollbar: thin, and shown only while the pointer is on
+   the block (his 7:04 PM shot had a fat bar under a one-line command). */
+.markdown pre:has(> .code-copy) > code::-webkit-scrollbar {
+  height: 6px;
+}
+.markdown pre:has(> .code-copy) > code::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 3px;
+}
+.markdown pre:has(> .code-copy):hover > code::-webkit-scrollbar-thumb {
+  background: var(--line2);
+}
+@media (prefers-reduced-motion: reduce) {
+  .markdown pre > .code-run,
+  .markdown pre > .code-run:active:not(:disabled),
+  .markdown pre:has(> .code-run) > .code-copy:active {
+    transition: none;
+    transform: none;
+  }
 }
 
 .markdown pre code {

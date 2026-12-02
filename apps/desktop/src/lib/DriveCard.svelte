@@ -142,7 +142,7 @@
     {:else}
       <button class="ns-btn accent" data-act="take" data-pick disabled={done || !live} use:tip={TAKE_TIP} onclick={() => void take()}>Take control</button>
     {/if}
-    <button class="ns-btn" data-act="later" data-pick disabled={done} use:tip={DRIVE_LATER_TIP} onclick={() => void later()}>Not now — carry on</button>
+    <button class="ns-btn" data-act="later" data-pick disabled={done} use:tip={DRIVE_LATER_TIP} onclick={() => void later()}>Later</button>
     <button class="ns-btn danger" data-act="decline" data-pick disabled={done} use:tip={DRIVE_DECLINE_TIP} onclick={() => void decline()}>Decline</button>
   </div>
 </div>

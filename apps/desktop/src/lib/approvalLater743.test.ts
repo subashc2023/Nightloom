@@ -13,11 +13,11 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {}, emit: as
 
 const { app, resolveApproval } = await import("./state.svelte");
 
-const LABEL = "Not now — carry on";
+const LABEL = "Later"; // item 1073: was "Not now — carry on"
 
 describe("743: Not now — carry on on the Mac's approval card", () => {
   it("both call cards (Claude Code's and the built-in engine's) carry the button, sending `later`", () => {
-    const buttons = promptSource.match(/<button[^>]*data-act="later"[^>]*onclick=\{\(\) => decide\("later"\)\}>Not now — carry on<\/button>/g) ?? [];
+    const buttons = promptSource.match(/<button[^>]*data-act="later"[^>]*onclick=\{\(\) => decide\("later"\)\}>Later<\/button>/g) ?? [];
     expect(buttons.length).toBe(2);
     expect(promptSource).toMatch(/decision: "allow" \| "always" \| "deny" \| "later"/);
   });
