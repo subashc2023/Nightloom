@@ -262,4 +262,46 @@ describe("item 1087: a rewind after file changes asks, and restores by default",
     answerRewindConfirm("files");
     expect(await choice).toBeNull();
   });
+
+  it("review: the rewind's Undo undoes its own restore, even after another card replaced it", async () => {
+    const going = rewindTo(2, true);
+    await settle();
+    answerRewindConfirm("files");
+    await going;
+    const undo = app.toasts.find((t) => t.action?.label === "Undo")!;
+    // A later rewind's card, with its own restore to undo.
+    const other = { ...app.rewindRestore!, root: "/other", undo: { from: "OTHER", guard: "OG", paths: ["x.md"] }, undoMore: [] };
+    app.rewindRestore = other;
+    runToastAction(undo.id);
+    await settle();
+    const undone = restores().slice(2);
+    expect(undone.map((c) => c.args.from)).toEqual(["BEFORE:/proj", "BEFORE:/proj/.agents"]);
+    expect(JSON.stringify(undone)).not.toContain("OTHER");
+    // The other card's undo is still there to offer.
+    expect(app.rewindRestore!.undo?.from).toBe("OTHER");
+  });
+  it("review: the same Undo still undoes the files after a Messages-only rewind cleared the card", async () => {
+    const going = rewindTo(2, true);
+    await settle();
+    answerRewindConfirm("files");
+    await going;
+    const undo = app.toasts.find((t) => t.action?.label === "Undo")!;
+    app.rewindRestore = null;
+    runToastAction(undo.id);
+    await settle();
+    expect(restores().slice(2).map((c) => c.args.from)).toEqual(["BEFORE:/proj", "BEFORE:/proj/.agents"]);
+  });
+  it("review: a second click while the folder is read opens no second confirm", async () => {
+    let open!: () => void;
+    gate = new Promise<void>((r) => (open = r));
+    const first = rewindChoice(2, true);
+    const second = rewindChoice(2, true);
+    expect(await second).toBeNull();
+    open();
+    await settle();
+    expect(app.rewindConfirm).not.toBeNull();
+    expect(calls.filter((c) => c.cmd === "rewind_files")).toHaveLength(1);
+    answerRewindConfirm(null);
+    expect(await first).toBeNull();
+  });
 });

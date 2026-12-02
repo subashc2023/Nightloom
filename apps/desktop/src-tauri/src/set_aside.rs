@@ -176,6 +176,15 @@ pub fn copy_aside(
             Err(_) => continue,
         }
         let to = landing(&folder, workspace, &file);
+        // Never over another copy (review of item 1087): it may be the
+        // only one of a file already overwritten.
+        if std::fs::symlink_metadata(&to).is_ok() {
+            failed.push(Skipped {
+                path: raw.clone(),
+                why: "a copy of that name is already kept — left alone".into(),
+            });
+            continue;
+        }
         let copied = to
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
@@ -230,6 +239,29 @@ mod tests {
         // A missing file has nothing to keep; a folder is refused.
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0].path, "src");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Review of item 1087, blocker 1: two repositories restored in one
+    /// second shared a stamp, and the second copy replaced the first —
+    /// the only copy of a file already overwritten.
+    #[test]
+    fn a_copy_is_never_made_over_another() {
+        let base = tmp("copy-twice");
+        let (a, b) = (base.join("a"), base.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("README.md"), "the folder's").unwrap();
+        std::fs::write(b.join("README.md"), "the nested one's").unwrap();
+        let root = base.join("rewound");
+        let (kept, failed) = copy_aside(&root, "s", Some(&a), &["README.md".into()]);
+        assert_eq!((kept.len(), failed.len()), (1, 0));
+        let (kept, failed) = copy_aside(&root, "s", Some(&b), &["README.md".into()]);
+        assert_eq!((kept.len(), failed.len()), (0, 1));
+        assert_eq!(
+            std::fs::read_to_string(root.join("s/overwritten/README.md")).unwrap(),
+            "the folder's"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

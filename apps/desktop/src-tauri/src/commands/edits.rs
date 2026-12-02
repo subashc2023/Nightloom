@@ -142,6 +142,7 @@ pub(crate) async fn restore_rewound_files(
     if !short.is_empty() {
         stamp = format!("{stamp}-{short}");
     }
+    let stamp = fresh_stamp(&aside_root, &stamp);
     blocking(move || {
         restore_files(
             &aside_root,
@@ -157,6 +158,30 @@ pub(crate) async fn restore_rewound_files(
     .await
 }
 
+/// A stamp no earlier restore used (review of item 1087): a rewind
+/// restores each repository in its own call, often within one second, and
+/// two of them sharing a folder would have kept one copy over another.
+fn fresh_stamp(aside_root: &Path, stamp: &str) -> String {
+    let mut out = stamp.to_string();
+    let mut n = 2;
+    while aside_root.join(&out).exists() {
+        out = format!("{stamp}-{n}");
+        n += 1;
+    }
+    out
+}
+
+/// What a file is on disk, to tell whether it changed between two looks
+/// (review of item 1087): its kind, size, modified time and inode.
+fn look(p: &Path) -> Option<(bool, u64, Option<std::time::SystemTime>, u64)> {
+    let m = std::fs::symlink_metadata(p).ok()?;
+    #[cfg(unix)]
+    let ino = std::os::unix::fs::MetadataExt::ino(&m);
+    #[cfg(not(unix))]
+    let ino = 0;
+    Some((m.is_file(), m.len(), m.modified().ok(), ino))
+}
+
 /// [`restore_rewound_files`]'s work, off the async runtime.
 #[allow(clippy::too_many_arguments)]
 fn restore_files(
@@ -170,10 +195,21 @@ fn restore_files(
     overwrite: Option<Vec<String>>,
 ) -> Result<Restored, String> {
     {
+        use nightloom_service::turn_snapshot::unread_in;
+        // Each file as it is before the folder is read: one that changes
+        // while the restore runs is left alone (review of item 1087).
+        let looked: Vec<_> = paths.iter().map(|p| look(&root.join(p))).collect();
         let before = nightloom_service::turn_snapshot::now(&root)
             .ok_or("could not read the folder as it is now; nothing was changed")?;
-        let since = nightloom_service::turn_snapshot::changed_between(&root, guard, &before)
+        // A file the snapshot of now could not read (over 50 MB, or in
+        // iCloud and not downloaded) may have changed: it counts as
+        // changed since (review of item 1087).
+        let mut since = nightloom_service::turn_snapshot::changed_between(&root, guard, &before)
             .ok_or("could not read the folder as it is now; nothing was changed")?;
+        since.extend(unread_in(&root, &before));
+        // And a file `from` did not read holds only an old version there:
+        // it is never written from it.
+        let unread_from = unread_in(&root, from);
         let mut skipped = Vec::new();
         // Changed since, and he said to overwrite: its text now is kept
         // first; a file that cannot be copied is left alone.
@@ -205,14 +241,34 @@ fn restore_files(
                 true
             }
         };
+        let firsts: std::collections::BTreeMap<String, _> =
+            paths.iter().cloned().zip(looked).collect();
         let write: Vec<String> = paths.into_iter().filter(|p| keep(p)).collect();
         let mut added: Vec<String> = added.into_iter().filter(|p| keep(p)).collect();
+        let (unread, write): (Vec<String>, Vec<String>) =
+            write.into_iter().partition(|p| unread_from.contains(p));
+        skipped.extend(unread.into_iter().map(|path| {
+            set_aside::Skipped {
+                path,
+                why:
+                    "not in the snapshot (over 50 MB, or in iCloud and not downloaded) — left alone"
+                        .into(),
+            }
+        }));
         // What `from` does not hold is moved aside, not written (an undo
         // of a restore that brought a deleted file back).
         let held = nightloom_service::turn_snapshot::present_in(&root, from, &write);
         let (write, gone): (Vec<String>, Vec<String>) =
             write.into_iter().partition(|p| held.contains(p));
         added.extend(gone);
+        // Last look before the write: changed while the folder was read.
+        let (write, moving): (Vec<String>, Vec<String>) = write
+            .into_iter()
+            .partition(|p| firsts.get(p).is_some_and(|was| *was == look(&root.join(p))));
+        skipped.extend(moving.into_iter().map(|path| set_aside::Skipped {
+            path,
+            why: "changed while the restore ran — left alone".into(),
+        }));
         let failed = nightloom_service::turn_snapshot::checkout(&root, from, &write);
         let restored = write
             .into_iter()
@@ -342,6 +398,66 @@ mod restore_1087_tests {
         assert_eq!(
             std::fs::read(d.join("his.txt")).unwrap(),
             b"h3 his later edit\n"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Review of item 1087, blocker 1: each repository's restore gets a
+    /// folder of its own, even within one second.
+    #[test]
+    fn a_second_restore_in_the_same_second_gets_its_own_folder() {
+        let base =
+            std::env::temp_dir().join(format!("nightloom-1087-stamp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(fresh_stamp(&base, "s"), "s");
+        std::fs::create_dir_all(base.join("s")).unwrap();
+        assert_eq!(fresh_stamp(&base, "s"), "s-2");
+        std::fs::create_dir_all(base.join("s-2")).unwrap();
+        assert_eq!(fresh_stamp(&base, "s"), "s-3");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Review of item 1087, blocker 2: the turn changed a file and staged
+    /// it (his index holds its version); he then grew it past 50 MB. The
+    /// snapshot cannot read it, so a restore must leave it alone, not
+    /// write the old text over his with no copy.
+    #[test]
+    fn a_file_too_big_to_snapshot_is_never_written_over_unasked() {
+        let base = std::env::temp_dir().join(format!("nightloom-1087-big-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let d = base.join("repo");
+        std::fs::create_dir_all(&d).unwrap();
+        git(&d, &["init", "-q"]);
+        git(&d, &["config", "core.autocrlf", "false"]);
+        std::fs::write(d.join("data.csv"), "v1\n").unwrap();
+        git(&d, &["add", "."]);
+        git(&d, &["commit", "-q", "-m", "base"]);
+        snapshot_turn(&d, "c", 3, Edge::Start).unwrap();
+        std::fs::write(d.join("data.csv"), "v2 by the turn\n").unwrap();
+        git(&d, &["add", "data.csv"]);
+        snapshot_turn(&d, "c", 3, Edge::End).unwrap();
+        let f = std::fs::File::create(d.join("data.csv")).unwrap();
+        f.set_len(nightloom_service::turn_snapshot::BIG + 1)
+            .unwrap();
+        drop(f);
+        let p = plan(&d, "c", 3);
+        let root = PathBuf::from(p.root.clone().unwrap());
+        let out = restore_files(
+            &base.join("rewound"),
+            "s",
+            root,
+            p.start.as_deref().unwrap(),
+            p.end.as_deref().unwrap(),
+            vec!["data.csv".into()],
+            vec![],
+            None,
+        )
+        .unwrap();
+        assert!(out.restored.is_empty(), "{:?}", out.restored);
+        assert!(out.skipped.iter().any(|s| s.path == "data.csv"));
+        assert_eq!(
+            std::fs::metadata(d.join("data.csv")).unwrap().len(),
+            nightloom_service::turn_snapshot::BIG + 1
         );
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -38,6 +38,9 @@ export interface RewindConfirm {
  *  goes ahead with the messages alone (the card then offers the files). */
 export const PLAN_WAIT_MS = 2500;
 
+/** A `rewindChoice` is waiting for its plan: a second one is refused. */
+let choosing = false;
+
 /** A plan `rewindChoice` stopped waiting for, still being read. */
 let slowPlan: { chat: string; to: number; reading: Promise<Plan> } | null = null;
 
@@ -75,8 +78,10 @@ function restoreFrom(plan: Plan, chat: string, workspace: string | null, written
 export async function rewindChoice(to: number, aim: boolean | string = false): Promise<RewindChoice | null> {
   const none: RewindChoice = { files: false };
   if (app.busy || typeof aim === "string") return none;
-  // A confirm already stands: its answer is the one rewind under way.
-  if (app.rewindConfirm) return null;
+  // A confirm already stands, or one is being prepared (item 1087 review:
+  // a second click in the wait opened a second confirm): its answer is
+  // the one rewind under way.
+  if (app.rewindConfirm || choosing) return null;
   const chat = app.activeSessionId;
   const workspace = app.connection?.workspace ?? null;
   if (!chat || !workspace || !ranTools(to)) return none;
@@ -87,11 +92,14 @@ export async function rewindChoice(to: number, aim: boolean | string = false): P
   const reading = rewindFiles(workspace, chat, to);
   slowPlan = { chat, to, reading };
   reading.catch(() => {});
+  choosing = true;
   try {
     plan = await Promise.race([reading, new Promise<null>((r) => setTimeout(() => r(null), PLAN_WAIT_MS))]);
   } catch {
     slowPlan = null;
     return none;
+  } finally {
+    choosing = false;
   }
   if (plan) slowPlan = null;
   // He opened another chat while the folder was read: `to` is this
@@ -196,11 +204,15 @@ export async function rewindTo(to: number, aim: boolean | string = false, choice
   // Where there are none (turns from before them), the item-259 card
   // stands and says why.
   const gen = ++restoreGen;
+  // Item 1087 review: this rewind's own restore card, so its undo puts back
+  // these files even after a later rewind replaced or cleared the card.
+  let mine: RewindRestore | null = null;
   if (chosen.files) {
     // Item 1087: he chose "messages and files" — the files go back now,
     // and the card says what was done, with its Undo.
     app.rewoundWrites = null;
     app.rewindRestore = { ...chosen.restore, done: null, undo: null, undoMore: [], busy: false };
+    mine = app.rewindRestore;
     await restoreRewound(chosen.ticked);
   } else if (chosen.asked) {
     // "Messages only" was his answer: no card asks again.
@@ -216,7 +228,7 @@ export async function rewindTo(to: number, aim: boolean | string = false, choice
       if (!(await adoptOpen(() => api.unrewind(marker)))) return;
       // Item 1087: the files went back with the messages, so they come
       // back with them (anything changed since the restore stays).
-      if (chosen.files && app.rewindRestore?.undo) await undoRestore();
+      if (chosen.files && mine?.undo) await undoRestore(mine);
       // A restore plan still on its way is for turns that are back now.
       restoreGen++;
       refill();
@@ -244,6 +256,7 @@ export async function rewindTo(to: number, aim: boolean | string = false, choice
       if (chosen.files) {
         app.rewoundWrites = null;
         app.rewindRestore = { ...chosen.restore, done: null, undo: null, undoMore: [], busy: false };
+        mine = app.rewindRestore;
         await restoreRewound(chosen.ticked);
       }
     },
@@ -349,8 +362,10 @@ export async function restoreRewound(ticked: (f: RestoreFile) => boolean): Promi
 
 /** Item 765: put the files back as they were just before the restore;
  *  anything changed since the restore is left alone. */
-export async function undoRestore(): Promise<void> {
-  const r = app.rewindRestore;
+export async function undoRestore(card?: RewindRestore | null): Promise<void> {
+  // The card on screen, or (item 1087 review) the rewind's own when its
+  // undo runs after another rewind replaced it.
+  const r = card ?? app.rewindRestore;
   if (!r?.undo || r.busy) return;
   r.busy = true;
   try {

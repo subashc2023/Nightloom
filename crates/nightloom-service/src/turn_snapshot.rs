@@ -527,11 +527,12 @@ fn snapshot_turn_by(
         None,
         until,
     )?;
-    for dir in snap.nested.iter().take(NESTED_MAX) {
-        let inner = root.join(dir);
+    for dir in distinct_nested(&root, &snap.nested, until) {
+        let inner = root.join(&dir);
         match snapshot_full(&inner, until) {
             Ok(s) => {
                 git(&inner, &["update-ref", &name, &s.commit], &[], None, until)?;
+                nested_seen(&root, Some(&inner));
             }
             Err(Skip::Slow) => return Err(Skip::Slow),
             // A nested repository git cannot read is left out.
@@ -539,6 +540,68 @@ fn snapshot_turn_by(
         }
     }
     Ok(())
+}
+
+/// The repository store (`--git-common-dir`) `dir` writes its refs to.
+fn common_dir(dir: &Path, until: Instant) -> Option<PathBuf> {
+    let out = git(dir, &["rev-parse", "--git-common-dir"], &[], None, until).ok()?;
+    let p = PathBuf::from(out.trim());
+    let p = if p.is_absolute() { p } else { dir.join(p) };
+    Some(p.canonicalize().unwrap_or(p))
+}
+
+/// The repositories nested in `root` that keep refs of their own (review
+/// of item 1087): a linked worktree of `root`'s repository — or of
+/// another nested one — shares its refs, so its snapshot under the same
+/// ref name would replace theirs. The first of each store is kept; one
+/// whose store cannot be read is left out. At most [`NESTED_MAX`].
+fn distinct_nested(root: &Path, nested: &[String], until: Instant) -> Vec<String> {
+    let mut seen: BTreeSet<PathBuf> = common_dir(root, until).into_iter().collect();
+    let mut out = Vec::new();
+    for dir in nested {
+        if out.len() >= NESTED_MAX {
+            break;
+        }
+        if let Some(c) = common_dir(&root.join(dir), until)
+            && seen.insert(c)
+        {
+            out.push(dir.clone());
+        }
+    }
+    out
+}
+
+/// The nested repositories snapshotted this run, by their folder's
+/// repository (review of item 1087): the daily prune drops their old
+/// snapshots too, or their `.git` would keep every one. `None` only reads.
+fn nested_seen(root: &Path, add: Option<&Path>) -> Vec<PathBuf> {
+    static SEEN: std::sync::Mutex<std::collections::BTreeMap<PathBuf, BTreeSet<PathBuf>>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let mut m = SEEN.lock().unwrap_or_else(|p| p.into_inner());
+    let set = m.entry(root.to_path_buf()).or_default();
+    if let Some(a) = add {
+        set.insert(a.to_path_buf());
+    }
+    set.iter().cloned().collect()
+}
+
+/// The paths a snapshot did not read (review of item 1087): over [`BIG`]
+/// or in iCloud and not downloaded. The snapshot holds the index's
+/// version of each, not what was on disk, so it can neither vouch that
+/// one is unchanged nor put one back.
+pub fn unread_in(root: &Path, commit: &str) -> BTreeSet<String> {
+    git(
+        root,
+        &["log", "-1", "--format=%B", commit],
+        &[],
+        None,
+        deadline(Duration::from_secs(30)),
+    )
+    .unwrap_or_default()
+    .lines()
+    .filter_map(|l| l.strip_prefix("big: ").or_else(|| l.strip_prefix("away: ")))
+    .map(str::to_string)
+    .collect()
 }
 
 /// One file the rewound turns changed.
@@ -715,9 +778,8 @@ pub fn plan(workspace: &Path, chat: &str, first: usize) -> Plan {
     // Repositories nested in the folder, each from its own snapshots; one
     // the turns left alone is not listed.
     if p.start.is_some() {
-        p.nested = nested
+        p.nested = distinct_nested(&root, &nested, until)
             .iter()
-            .take(NESTED_MAX)
             .map(|dir| plan_at(&root.join(dir), chat, first, until).0)
             .filter(|n| n.start.is_some() && (!n.files.is_empty() || n.moved.is_some()))
             .collect();
@@ -768,10 +830,13 @@ fn plan_at(root: &Path, chat: &str, first: usize, until: Instant) -> (Plan, Vec<
                 return p;
             }
         };
+        // A file the snapshot of now could not read may have changed:
+        // it counts as changed since (review of item 1087).
         let since: BTreeSet<String> = diff(&root, &end, &now, until)
             .unwrap_or_default()
             .into_iter()
             .map(|(_, p)| p)
+            .chain(unread_in(&root, &now))
             .collect();
         p.files = changed
             .into_iter()
@@ -981,6 +1046,11 @@ pub async fn snapshot_edge(
         std::thread::spawn(move || {
             if let Some(root) = repo_root(&workspace) {
                 prune(&root, KEEP);
+                // Repositories nested in it keep snapshots in their own
+                // `.git` (review of item 1087): theirs go too.
+                for inner in nested_seen(&root, None) {
+                    prune(&inner, KEEP);
+                }
                 // The private repository's dropped snapshots are
                 // Nightloom's to clear (git's own two-week grace holds).
                 if shadow_for(&root).is_some() {
@@ -1510,5 +1580,58 @@ mod tests {
         // anything is made.
         assert_eq!(shadow_init(Path::new("/")).err(), Some(Skip::NotGit));
         assert!(shadow_for(Path::new("/")).is_none());
+    }
+
+    /// Review of item 1087, blocker 2: a file the turn changed that he
+    /// then grew past 50 MB is not read by the snapshot of now, which
+    /// holds the index's (the turn's) version; it must count as changed
+    /// since, or a restore would write over his edit with no copy.
+    #[test]
+    fn a_file_grown_past_the_big_limit_after_the_turn_counts_as_changed_since() {
+        let d = plain("big-since");
+        if repo_root(&d).is_some() {
+            return; // the temp folder sits inside a repository here
+        }
+        std::fs::write(d.join("data.csv"), "v1\n").unwrap();
+        snapshot_turn(&d, "c", 2, Edge::Start).unwrap();
+        std::fs::write(d.join("data.csv"), "v2 by the turn\n").unwrap();
+        snapshot_turn(&d, "c", 2, Edge::End).unwrap();
+        // His later edit, past the limit: the snapshot cannot read it.
+        let f = std::fs::File::create(d.join("data.csv")).unwrap();
+        f.set_len(BIG + 1).unwrap();
+        drop(f);
+        let p = plan(&d, "c", 2);
+        let c = p
+            .files
+            .iter()
+            .find(|c| c.path == "data.csv")
+            .expect("listed");
+        assert!(c.since, "{p:?}");
+        assert!(unread_in(&d, p.now.as_deref().unwrap()).contains("data.csv"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Review of item 1087, should-fix 3: a linked worktree of his
+    /// repository sitting in its folder shares the repository's refs; its
+    /// snapshot under the same name replaced the folder's own.
+    #[test]
+    fn a_worktree_nested_in_the_repository_does_not_replace_its_snapshots() {
+        let d = repo("worktree");
+        sh(&d, &["worktree", "add", "-q", "wt"]);
+        snapshot_turn(&d, "c", 3, Edge::Start).unwrap();
+        std::fs::write(d.join("kept.txt"), "v2\n").unwrap();
+        snapshot_turn(&d, "c", 3, Edge::End).unwrap();
+        let p = plan(&d, "c", 3);
+        let got: Vec<_> = p.files.iter().map(|c| (c.path.as_str(), c.how)).collect();
+        assert_eq!(got, [("kept.txt", "modified")], "{p:?}");
+        assert!(p.nested.is_empty(), "{p:?}");
+        // The worktree's own work tree was never snapshotted as the
+        // repository's: the start ref holds the folder's files.
+        let tree = out(
+            &d,
+            &["ls-tree", "--name-only", &ref_name("c", 3, Edge::Start)],
+        );
+        assert!(tree.lines().any(|l| l == "kept.txt"), "{tree}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
