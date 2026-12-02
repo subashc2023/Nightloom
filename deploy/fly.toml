@@ -21,7 +21,7 @@ swap_size_mb = 512
   NIGHTLOOM_SERVE_IDLE_EXIT_MIN = "10"
   # Item 1063 (Fly half): keep Mac chats warm from here while the Mac is closed; his go 2026-12-02 (blocker 2436).
   # Needs an image built with the Mac's CC_VERSION (release-roll passes it); "0" or absent = off.
-  NIGHTLOOM_FLY_WARM = "1"
+  NIGHTLOOM_FLY_WARM = "0"  # off 2026-12-02: live test found every kit unarmed (his agents are links; blocker 2437)
 
 [[mounts]]
   source = "nightloom_data"
