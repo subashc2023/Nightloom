@@ -12,6 +12,7 @@ import "katex/dist/katex.min.css";
 // Item 837: a formula keeps its case and spacing under any parent (desktop and phone both load this file).
 import "./mathBase.css";
 import { isLocalTarget, mediaKindOf } from "./replyMedia";
+import { extOf } from "./cards";
 import { replyPage } from "./replyPage";
 import { diagramBlock } from "./diagramBlock";
 import { evidenceBlock } from "./evidenceBlock";
@@ -72,7 +73,14 @@ export const localImageAsText = {
       // `replyMediaInline.ts` mounts it in this placeholder, read through the
       // same rules as 820's strip. The alt text stays inside, shown wherever
       // nothing mounts (a quote, a surface without the action).
-      if (!mediaKindOf(localMediaTarget(token.href))) return alt;
+      // Item 1070: any other file is its card where the reply put it —
+      // `replyFileInline.ts` swaps in the Mac's card (Open, Reveal) once the
+      // file is found on disk; until then, and on the phone, a chip: the
+      // extension's badge and the caption.
+      if (!mediaKindOf(localMediaTarget(token.href))) {
+        const ext = extOf(localMediaTarget(token.href));
+        return `<span class="${FILE_CLASS}" data-file-src="${encodeURIComponent(token.href)}"><span class="md-file-ext">${escapeHtml(ext)}</span>${alt}</span>`;
+      }
       return `<span class="${MEDIA_CLASS}" data-media-src="${encodeURIComponent(token.href)}" data-media-alt="${encodeURIComponent(token.text)}">${alt}</span>`;
     },
   },
@@ -80,6 +88,8 @@ export const localImageAsText = {
 
 /** Item 875: the placeholder a local picture or video leaves in a reply's HTML. */
 export const MEDIA_CLASS = "md-media";
+/** Item 1070: the placeholder any other local file leaves where the reply put it (`![caption](path)`). */
+export const FILE_CLASS = "md-file";
 
 /** A markdown image's target as a path: percent-decoded, `file://` dropped (as 820's `mediaCandidates` reads it). */
 export function localMediaTarget(href: string): string {
@@ -113,6 +123,31 @@ export function inlineMediaTargets(src: string): string[] {
   }
   if (inlineCache.size > 200) inlineCache.delete(inlineCache.keys().next().value!);
   inlineCache.set(src, out);
+  return out;
+}
+
+const fileCache = new Map<string, string[]>();
+/**
+ * Item 1070: the local files (not pictures or videos) a reply places with a
+ * markdown image, `![caption](path)` — as written, in order, each once. The
+ * cards under the reply leave these out: a file placed draws once, where
+ * the reply put it.
+ */
+export function inlineFileTargets(src: string): string[] {
+  const hit = fileCache.get(src);
+  if (hit) return hit;
+  const out: string[] = [];
+  if (src.includes("![")) {
+    replyMarked.walkTokens(replyMarked.lexer(src), (t) => {
+      if (t.type !== "image") return;
+      const href = (t as Tokens.Image).href;
+      if (!(href.startsWith("file://") || isLocalTarget(href))) return;
+      const path = localMediaTarget(href);
+      if (!mediaKindOf(path) && !path.endsWith("/") && !out.includes(path)) out.push(path);
+    });
+  }
+  if (fileCache.size > 200) fileCache.delete(fileCache.keys().next().value!);
+  fileCache.set(src, out);
   return out;
 }
 

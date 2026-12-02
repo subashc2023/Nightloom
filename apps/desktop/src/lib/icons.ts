@@ -78,6 +78,11 @@ export const ICONS = {
   spark: '<path d="M10 3v14M3 10h14M5.1 5.1l9.8 9.8M14.9 5.1l-9.8 9.8"/>',
   bubble: '<path d="M10 4c4 0 7 2.4 7 5.4s-3 5.4-7 5.4c-.9 0-1.8-.1-2.6-.4L4 16l.9-3C3.7 12 3 10.8 3 9.4 3 6.4 6 4 10 4z"/>',
   person: '<circle cx="10" cy="7.5" r="3"/><path d="M4.5 16.5c.6-2.8 2.8-4.5 5.5-4.5s4.9 1.7 5.5 4.5"/><rect x="2.5" y="2.5" width="15" height="15" rx="3"/>',
+  // Item 1086: the Notes panel's three add buttons — a tray with an arrow up,
+  // the folder with a plus in it, the note with a plus in it.
+  upload: '<path d="M10 12.5V3.5M6.5 7 10 3.5 13.5 7"/><path d="M3.5 12v3a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5v-3"/>',
+  folderPlus: '<path d="M3 6a1.5 1.5 0 0 1 1.5-1.5H8l2 2h5.5A1.5 1.5 0 0 1 17 8v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15z"/><path d="M10 9.25v4.5M7.75 11.5h4.5"/>',
+  notePlus: '<path d="M5 3h7l4 4v10H5z"/><path d="M12 3v4h4"/><path d="M10.5 9.5v5M8 12h5"/>',
 } as const;
 
 export type IconName = keyof typeof ICONS;

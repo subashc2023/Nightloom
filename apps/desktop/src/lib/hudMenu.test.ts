@@ -31,7 +31,7 @@ const CENSUS: [string, number][] = [
   ["TabStrip", 1],
   ["Sidebar", 4], // thread menu, chat row menu, its flyout, New chat ▾
   ["SidebarAsides", 1],
-  ["NotesPanel", 2],
+  ["NotesPanel", 1], // item 1086: the + menu became three buttons; the row menu stays
   ["NoteToolbar", 1],
   ["NoteView", 1],
   ["ReviewMorning", 1],
@@ -98,9 +98,10 @@ describe("620 every menu of the census is on the shared menu", () => {
     });
   }
   // test-change: item 1055 — ~~25 pieces, 28 menus~~ 26 and 29 (the ⋯ menu).
-  it("26 pieces of markup in 19 files carry the census's 29 menus (model, effort and drafts share one snippet; the thread picker's list rides in the thread chip's card)", () => {
+  // test-change: item 1086 (2026-12-02) — ~~26 and 29~~ 25 and 28 (the Notes panel's + menu is three buttons).
+  it("25 pieces of markup in 19 files carry the census's 28 menus (model, effort and drafts share one snippet; the thread picker's list rides in the thread chip's card)", () => {
     expect(CENSUS.length).toBe(19);
-    expect(CENSUS.reduce((a, [, n]) => a + n, 0)).toBe(26);
+    expect(CENSUS.reduce((a, [, n]) => a + n, 0)).toBe(25);
   });
 });
 

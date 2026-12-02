@@ -7,3 +7,54 @@
 .md-media-mount {
   display: block;
 }
+
+/* Item 1070: a file the reply placed with `![caption](path)` — on the Mac its
+   card (replyFileInline.ts) replaces the chip once the file is found; until
+   then, and on the phone, a chip: the extension's badge and the caption, on
+   its own line, in the cards' shape. */
+.md-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(100%, 560px);
+  margin: 2px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line2, var(--border));
+  border-radius: var(--r2, 8px);
+  background: var(--raised, var(--sheet));
+  vertical-align: middle;
+}
+.md-file > .md-local-img {
+  font-style: normal;
+  font-size: 0.9em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.md-file-ext {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--bg);
+  background: var(--dim);
+  border-radius: 4px;
+  padding: 2px 5px;
+}
+/* The card mounted: the chip's own parts hide, the placeholder lends it no frame. */
+.md-file:has(> .md-file-mount) {
+  display: block;
+  padding: 0;
+  border: none;
+  background: none;
+  max-width: none;
+}
+.md-file:has(> .md-file-mount) > .md-file-ext,
+.md-file:has(> .md-file-mount) > .md-local-img {
+  display: none;
+}
+.md-file-mount {
+  display: block;
+}

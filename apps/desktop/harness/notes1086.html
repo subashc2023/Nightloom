@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- Item 1086: the real NotesPanel, app state stubbed — the Project and Knowledge heads and a folder row with its
+     add buttons shown (as on hover). Built by harness/notes1086/vite.config.ts, snapped with nightshift-code bin/snap.
+     Query (window.__h9q or the hash): classic=1 · menu=1 (the old + menu opened, before 1086) · press=<label> -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="color-scheme" content="dark" />
+    <style>
+      body { margin: 0; background: var(--paper, #111); }
+      #notes { height: 560px; overflow: hidden; display: flex; flex-direction: column; border-right: 1px solid var(--line, #333); background: var(--panel); }
+      #cap { font: 11px/1.4 ui-monospace, monospace; color: #ddd; background: #000; padding: 6px 8px; white-space: pre-wrap; }
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+      /* The shot cannot hover: the lectures folder's row shows its buttons as a hovered row does. */
+      [data-folder="project:lectures"] .plus, [data-folder="project:lectures"] .adds { visibility: visible !important; opacity: 1 !important; }
+    </style>
+  </head>
+  <body>
+    <div id="notes"></div>
+    <div id="cap"></div>
+    <script>
+      try { localStorage.clear(); } catch {}
+      window.__NIGHTLOOM_PLATFORM__ = "macos";
+      window.addEventListener("error", (e) => (document.getElementById("cap").textContent += "\nerror: " + e.message));
+      window.addEventListener("unhandledrejection", (e) => (document.getElementById("cap").textContent += "\nrejection: " + e.reason));
+    </script>
+    <script type="module" src="./notes1086.ts"></script>
+  </body>
+</html>
