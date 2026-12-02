@@ -71,6 +71,16 @@ pub const MAX_MB_ENV: &str = "NIGHTLOOM_FLY_WARM_MAX_MB";
 const DEFAULT_MAX_MB: u64 = 400;
 /// `<home>/warm`.
 pub const DIR: &str = "warm";
+/// What a ping's process always takes from the server, never from a kit.
+pub const SERVER_ENV: &[&str] = &[
+    "PATH",
+    "NIGHTLOOM_HOME",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+];
 /// The longest one ping may run.
 const PING_WALL: Duration = Duration::from_secs(300);
 
@@ -234,6 +244,22 @@ pub fn home_allowed(rel: &str) -> bool {
     under && !secret
 }
 
+/// Whether a file of the chat's folder may be kept: never a token or
+/// credentials file (the Mac's own rule, `fly_warm_env`), and — when the
+/// chat's folder is his home itself — only what [`home_allowed`] takes or
+/// a file at the folder's top (its `CLAUDE.md`, `.mcp.json`): a `Work`
+/// file must not reach a home path the `Home` rule refuses.
+pub fn work_allowed(rel: &str, folder_is_home: bool) -> bool {
+    if !kit_rel(rel) {
+        return false;
+    }
+    let as_home = format!(".claude/{rel}");
+    if !home_allowed(&as_home) {
+        return false;
+    }
+    !folder_is_home || home_allowed(rel) || !rel.contains('/')
+}
+
 fn local_offset(now_ms: i64) -> i32 {
     use chrono::{Local, Offset, TimeZone};
     Local
@@ -340,13 +366,15 @@ impl FlyWarm {
     }
 
     /// Remove every blob no kit names (after a kit went or was replaced).
+    /// The kits are read under the lock: a kit accepted while this runs
+    /// (its blobs still to come) is either seen or written after.
     fn sweep(&self) {
+        let _g = lock(&self.files);
         let named: std::collections::HashSet<String> = self
             .kits()
             .into_iter()
             .flat_map(|k| k.files.into_iter().map(|f| f.sha256))
             .collect();
-        let _g = lock(&self.files);
         let Ok(rd) = std::fs::read_dir(self.root().join("blobs")) else {
             return;
         };
@@ -392,11 +420,27 @@ impl FlyWarm {
             .unwrap_or_default()
     }
 
-    fn save_state(&self, chat: &str, st: &KitState) {
-        let _g = lock(&self.files);
-        if let Ok(text) = serde_json::to_string(st) {
-            let _ = write_atomic(&self.kit_dir(chat).join("state.json"), text.as_bytes());
+    /// `kit` is still the one held (not replaced, not released).
+    fn holds(&self, kit: &Kit) -> bool {
+        self.kit(&kit.chat).as_ref() == Some(kit)
+    }
+
+    /// Write `st` as `kit`'s state — only while `kit` is still the one
+    /// held: a look that began before a newer kit (or a release) must not
+    /// write the old kit's state over the new one's, or make a released
+    /// chat's folder again. Call with the `files` lock held.
+    fn write_state_of(&self, kit: &Kit, st: &KitState) -> bool {
+        if !self.holds(kit) {
+            return false;
         }
+        serde_json::to_string(st).is_ok_and(|text| {
+            write_atomic(&self.kit_dir(&kit.chat).join("state.json"), text.as_bytes()).is_ok()
+        })
+    }
+
+    fn save_state_of(&self, kit: &Kit, st: &KitState) -> bool {
+        let _g = lock(&self.files);
+        self.write_state_of(kit, st)
     }
 
     pub fn pings(&self, chat: &str) -> Vec<PingLine> {
@@ -409,11 +453,10 @@ impl FlyWarm {
             .unwrap_or_default()
     }
 
+    /// Call with the `files` lock held, `chat`'s kit known to be held.
     fn append_ping(&self, chat: &str, line: &PingLine) {
         use std::io::Write as _;
-        let _g = lock(&self.files);
         let dir = self.kit_dir(chat);
-        let _ = std::fs::create_dir_all(&dir);
         if let Ok(mut f) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -430,8 +473,8 @@ impl FlyWarm {
         serde_json::from_str::<Stopped>(&text).ok().map(|s| s.why)
     }
 
-    fn stop_all(&self, why: &str, now: i64) {
-        let _g = lock(&self.files);
+    /// Call with the `files` lock held.
+    fn write_stop(&self, why: &str, now: i64) {
         let s = Stopped {
             why: why.to_string(),
             at_ms: now,
@@ -441,13 +484,19 @@ impl FlyWarm {
         }
     }
 
-    /// The server's CLI version, asked once per process.
+    /// The server's CLI version, asked once per process — once it is
+    /// read: a failed read is asked again at the next look, so the
+    /// refusal it causes lifts by itself.
     pub fn cli_version(&self) -> Option<String> {
-        let mut c = lock(&self.version_cache);
-        if c.is_none() {
-            *c = Some((self.version)());
+        if let Some(v) = lock(&self.version_cache).clone().flatten() {
+            return Some(v);
         }
-        c.clone().flatten()
+        // Asked without the lock: `claude --version` can take seconds.
+        let v = (self.version)();
+        if v.is_some() {
+            *lock(&self.version_cache) = Some(v.clone());
+        }
+        v
     }
 
     fn check_kit(&self, kit: &Kit) -> Result<(), Refuse> {
@@ -473,7 +522,12 @@ impl FlyWarm {
             return bad("the chat's folder must be a plain path under the Mac's home");
         }
         let mut sessions = 0;
+        let mut names = std::collections::HashSet::new();
         for f in &kit.files {
+            // Two entries for one path would stage whichever came last.
+            if !names.insert((f.kind, f.rel.as_str())) {
+                return bad("a kit names one file twice");
+            }
             if !kit_rel(&f.rel)
                 || f.sha256.len() != 64
                 || !f.sha256.chars().all(|c| c.is_ascii_hexdigit())
@@ -496,6 +550,12 @@ impl FlyWarm {
                 FileKind::Stub if !stub_rel(&f.rel) => {
                     return bad("a stub's name is not <hash>.jsonl");
                 }
+                FileKind::Work if !work_allowed(&f.rel, work == home) => {
+                    return Err(Refuse::Bad(format!(
+                        "{} is not a file of the chat's folder this server keeps",
+                        f.rel
+                    )));
+                }
                 _ => {}
             }
         }
@@ -506,8 +566,11 @@ impl FlyWarm {
     }
 
     /// Take the Mac's kit. The answer is the files still to send. A kit
-    /// for a newer reply (or with a newer read) replaces the old one and
-    /// starts its state again; `rearm` lifts a stop.
+    /// for a newer reply replaces the old one and starts its state again;
+    /// one for the same reply (sent again after a Mac ping, or when he
+    /// switched the Fly half on) keeps the later read and a miss; one the
+    /// Mac made before the kit held is refused (two pushes crossed).
+    /// `rearm` lifts a stop, and a miss with it.
     pub fn accept(&self, kit: Kit, rearm: bool) -> Result<Vec<KitFile>, Refuse> {
         if !self.cfg.enabled {
             return Err(Refuse::Off);
@@ -519,8 +582,18 @@ impl FlyWarm {
             .filter(|f| !self.has(&kit.chat, f))
             .cloned()
             .collect();
-        let coming: u64 = need.iter().map(|f| f.len).sum();
-        let held = dir_size(&self.root());
+        // What arrives, once per stored file; a session copy replaces the
+        // one this chat holds.
+        let mut coming: HashMap<PathBuf, u64> = HashMap::new();
+        for f in &need {
+            coming.insert(self.stored(&kit.chat, f), f.len);
+        }
+        let replaced: u64 = coming
+            .keys()
+            .map(|p| std::fs::metadata(p).map_or(0, |m| m.len()))
+            .sum();
+        let coming: u64 = coming.values().sum();
+        let held = dir_size(&self.root()).saturating_sub(replaced);
         if held + coming > self.cfg.max_bytes {
             return Err(Refuse::Full(format!(
                 "no room for this chat's kit on the server ({} MB held, {} MB to come, {} MB allowed)",
@@ -529,26 +602,44 @@ impl FlyWarm {
                 self.cfg.max_bytes >> 20
             )));
         }
+        let g = lock(&self.files);
+        let old = self.kit(&kit.chat);
+        let same_reply = old.as_ref().is_some_and(|o| {
+            o.reply.sent_ms == kit.reply.sent_ms && o.session_id == kit.session_id
+        });
+        if old.as_ref().is_some_and(|o| kit.pushed_ms < o.pushed_ms) {
+            return Err(Refuse::Bad(
+                "the server holds a kit the Mac made later for this chat".into(),
+            ));
+        }
         // A ping of the old kit must not land on the new one's state.
         if let Some(c) = lock(&self.flying).remove(&kit.chat) {
             c.cancel();
         }
-        let _g = lock(&self.files);
         if rearm {
             let _ = std::fs::remove_file(self.root().join("stopped.json"));
         }
         let dir = self.kit_dir(&kit.chat);
         let text = serde_json::to_string(&kit).map_err(|e| Refuse::Bad(e.to_string()))?;
+        let st = if same_reply {
+            let was = self.state(&kit.chat);
+            KitState {
+                touched_ms: was.touched_ms.max(kit.touched_ms),
+                missed: was.missed && !rearm,
+                refused: None,
+            }
+        } else {
+            KitState {
+                touched_ms: kit.touched_ms,
+                ..KitState::default()
+            }
+        };
         write_atomic(&dir.join("kit.json"), text.as_bytes())
             .map_err(|e| Refuse::Bad(format!("could not keep the kit: {e}")))?;
-        let st = KitState {
-            touched_ms: kit.touched_ms,
-            ..KitState::default()
-        };
         if let Ok(text) = serde_json::to_string(&st) {
             let _ = write_atomic(&dir.join("state.json"), text.as_bytes());
         }
-        drop(_g);
+        drop(g);
         self.sweep();
         Ok(need)
     }
@@ -569,6 +660,16 @@ impl FlyWarm {
         if !chat_ok(chat) {
             return Err(Refuse::Bad("not a chat id".into()));
         }
+        if sha256_hex(bytes) != sha256 || self.kit(chat).is_none() {
+            // Checked before the lock (hashing a big file takes a while),
+            // and again under it.
+            return Err(Refuse::Bad(
+                "no kit for this chat, or the file does not match its hash".into(),
+            ));
+        }
+        let _g = lock(&self.files);
+        // The kit is read under the lock: one released or replaced since
+        // must not have its folder made again or a file it no longer names.
         let kit = self
             .kit(chat)
             .ok_or_else(|| Refuse::Bad("no kit for this chat".into()))?;
@@ -577,12 +678,23 @@ impl FlyWarm {
             .iter()
             .find(|f| f.kind == kind && f.rel == rel && f.sha256 == sha256)
             .ok_or_else(|| Refuse::Bad("the kit names no such file".into()))?;
-        if bytes.len() as u64 != f.len || sha256_hex(bytes) != f.sha256 {
+        if bytes.len() as u64 != f.len {
             return Err(Refuse::Bad("the file does not match its hash".into()));
         }
-        let _g = lock(&self.files);
-        write_atomic(&self.stored(chat, f), bytes)
-            .map_err(|e| Refuse::Bad(format!("could not keep the file: {e}")))
+        let dst = self.stored(chat, f);
+        // The cap holds for what arrives, not only for what a kit said
+        // would: two kits accepted back to back each fit alone.
+        let existing = std::fs::metadata(&dst).map_or(0, |m| m.len());
+        let held = dir_size(&self.root()).saturating_sub(existing);
+        if held + f.len > self.cfg.max_bytes {
+            return Err(Refuse::Full(format!(
+                "no room for {} on the server ({} MB held, {} MB allowed)",
+                f.rel,
+                held >> 20,
+                self.cfg.max_bytes >> 20
+            )));
+        }
+        write_atomic(&dst, bytes).map_err(|e| Refuse::Bad(format!("could not keep the file: {e}")))
     }
 
     /// The Mac's own ping read the cache: the schedule here counts from it.
@@ -590,6 +702,7 @@ impl FlyWarm {
         if !chat_ok(chat) {
             return;
         }
+        let _g = lock(&self.files);
         let Some(kit) = self.kit(chat) else {
             return;
         };
@@ -599,7 +712,7 @@ impl FlyWarm {
         let mut st = self.state(chat);
         if st.touched_ms.is_none_or(|t| touched_ms > t) {
             st.touched_ms = Some(touched_ms);
-            self.save_state(chat, &st);
+            self.write_state_of(&kit, &st);
         }
     }
 
@@ -746,6 +859,14 @@ impl FlyWarm {
                 FileKind::Work => work.join(&f.rel),
                 FileKind::Stub => stubs.join(&f.rel),
             };
+            // Never over this server's own files (its kits, its sync home),
+            // whatever the Mac's home and folder are.
+            if f.kind != FileKind::Stub && dst.starts_with(&self.home) {
+                return Err(format!(
+                    "{} would be staged inside this server's own home",
+                    f.rel
+                ));
+            }
             stage_file(&self.stored(&kit.chat, f), &dst, f)
                 .map_err(|e| format!("could not stage {}: {e}", f.rel))?;
             staged.push(dst);
@@ -787,7 +908,13 @@ impl FlyWarm {
             .iter()
             .map(|a| a.replace(STUBS_SLOT, &stubs))
             .collect();
-        let mut env = kit.env.clone();
+        // The server's own `PATH` (the MCP stubs run `nightloom`),
+        // `NIGHTLOOM_HOME` (their recordings) and login token reach the
+        // CLI; a kit can neither clear nor replace them, nor the identity
+        // set below.
+        let ours = |k: &str| SERVER_ENV.contains(&k);
+        let mut env: Vec<(String, String)> =
+            kit.env.iter().filter(|(k, _)| !ours(k)).cloned().collect();
         env.push(("HOME".into(), kit.home.clone()));
         env.push(("USER".into(), kit.user.clone()));
         env.push(("LOGNAME".into(), kit.user.clone()));
@@ -799,7 +926,12 @@ impl FlyWarm {
             cwd: work,
             argv,
             env,
-            env_remove: kit.env_remove.clone(),
+            env_remove: kit
+                .env_remove
+                .iter()
+                .filter(|k| !ours(k))
+                .cloned()
+                .collect(),
             session_file,
         })
     }
@@ -821,7 +953,7 @@ impl FlyWarm {
             let refused = self.refusal(&kit, now);
             if st.refused != refused {
                 st.refused = refused;
-                self.save_state(&kit.chat, &st);
+                self.save_state_of(&kit, &st);
             }
             if self.step_of(&kit, &st, now) != Step::Ping {
                 crate::fly_compact::tick(self, &kit, &st, now).await;
@@ -834,12 +966,19 @@ impl FlyWarm {
                 Ok(s) => s,
                 Err(why) => {
                     st.refused = Some(why);
-                    self.save_state(&kit.chat, &st);
+                    self.save_state_of(&kit, &st);
                     continue;
                 }
             };
             let cancel = CancellationToken::new();
             lock(&self.flying).insert(kit.chat.clone(), cancel.clone());
+            // A heartbeat (or a newer kit) that came while the files were
+            // staged found no ping to cancel: ask again now the token is
+            // where the next one will find it.
+            if !self.mac_away(now) || !self.holds(&kit) {
+                lock(&self.flying).remove(&kit.chat);
+                break;
+            }
             let file = staged.session_file.clone();
             let repaired =
                 tokio::task::spawn_blocking(move || crate::cache_miss::last_turn_repaired(&file))
@@ -856,8 +995,8 @@ impl FlyWarm {
             let ours = lock(&self.flying).remove(&kit.chat).is_some();
             // The Mac came back (or sent a newer kit, or released the chat)
             // while it ran: the chat is the Mac's, and this ping leaves no
-            // line here.
-            if !ours || cancel.is_cancelled() || self.kit(&kit.chat).as_ref() != Some(&kit) {
+            // line here — a cancelled ping is never a miss.
+            if !ours || cancel.is_cancelled() {
                 break;
             }
             let r = result.unwrap_or_else(|error| PingResult {
@@ -878,6 +1017,12 @@ impl FlyWarm {
                 error: r.error,
                 by: Some(crate::fly_warm::BY_FLY.to_string()),
             };
+            // The line, the state and a stop are written together, and
+            // only while this kit is still the one held.
+            let g = lock(&self.files);
+            if !self.holds(&kit) {
+                break;
+            }
             self.append_ping(&kit.chat, &line);
             if hit {
                 st.touched_ms = Some(now);
@@ -894,7 +1039,7 @@ impl FlyWarm {
                             line.cache_read, line.context
                         ),
                     };
-                    self.stop_all(
+                    self.write_stop(
                         &format!(
                             "a ping for chat {} {what}: no further ping is sent from the server \
                              until the switch is turned on again",
@@ -904,7 +1049,8 @@ impl FlyWarm {
                     );
                 }
             }
-            self.save_state(&kit.chat, &st);
+            self.write_state_of(&kit, &st);
+            drop(g);
             pinged.push(kit.chat.clone());
             break;
         }
@@ -918,10 +1064,14 @@ impl FlyWarm {
         for kit in self.kits() {
             let st = self.state(&kit.chat);
             if matches!(self.step_of(&kit, &st, now), Step::Idle(_))
-                && !crate::fly_compact::needs_session(self, &kit)
+                && !crate::fly_compact::needs_session_at(self, &kit, now)
             {
+                // A newer kit accepted since (its session copy in the same
+                // place) keeps its file.
                 let _g = lock(&self.files);
-                let _ = std::fs::remove_file(self.kit_dir(&kit.chat).join("session.jsonl"));
+                if self.holds(&kit) {
+                    let _ = std::fs::remove_file(self.kit_dir(&kit.chat).join("session.jsonl"));
+                }
             }
         }
     }
@@ -947,7 +1097,10 @@ pub async fn run_cli(staged: Staged, cancel: CancellationToken) -> Result<PingRe
         .spawn()
         .map_err(|e| format!("the CLI could not start: {e}"))?;
     let stdout = child.stdout.take().ok_or("the CLI has no output")?;
-    let read = async {
+    // The wait is inside the race too: a CLI that closed its output but
+    // does not exit is killed at the wall like any other (dropping the
+    // child kills it, `kill_on_drop`).
+    let run = async {
         let mut lines = BufReader::new(stdout).lines();
         let mut result = None;
         while let Ok(Some(line)) = lines.next_line().await {
@@ -957,14 +1110,14 @@ pub async fn run_cli(staged: Staged, cancel: CancellationToken) -> Result<PingRe
                 result = Some(v);
             }
         }
+        let _ = child.wait().await;
         result
     };
     let result = tokio::select! {
-        r = read => r,
+        r = run => r,
         () = cancel.cancelled() => return Err("cancelled: the Mac is back".into()),
         () = tokio::time::sleep(PING_WALL) => return Err("the ping ran over five minutes".into()),
     };
-    let _ = child.wait().await;
     let v = result.ok_or("the CLI ended without a result")?;
     Ok(parse_result(&v))
 }
@@ -1023,6 +1176,9 @@ pub fn watch(server: Arc<FlyWarm>) {
         return;
     }
     tokio::spawn(async move {
+        // `claude --version` once, off the runtime, before any look needs it.
+        let s = server.clone();
+        let _ = tokio::task::spawn_blocking(move || s.cli_version()).await;
         loop {
             tokio::time::sleep(Duration::from_secs(10)).await;
             server.tick(chrono::Utc::now().timestamp_millis()).await;

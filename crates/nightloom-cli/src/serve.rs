@@ -66,6 +66,10 @@ pub async fn run(args: ServeArgs) -> Result<()> {
     let host = ServeHost::new(cfg, Registry::load()) as Arc<dyn remote::Host>;
     let host_for_idle = host.clone();
     let host_for_door = host.clone();
+    // Item 1063b: the warm kits' server, made before the listener opens so
+    // the warm routes (which take the first one made over this home) run
+    // pings with `--claude`'s binary, not the default name.
+    let warm = nightloom_service::fly_warm_server::of(&config, &args.claude);
     // The away server on Fly (item 268 step 2, blocker 673): any address,
     // behind Fly's TLS, only when asked for by name; the tailnet rule
     // otherwise.
@@ -105,7 +109,6 @@ pub async fn run(args: ServeArgs) -> Result<()> {
     }
     // Item 1063b: keep the Mac's chats warm while it is closed — only with
     // `NIGHTLOOM_FLY_WARM=1` (off otherwise: no kit is taken, nothing runs).
-    let warm = nightloom_service::fly_warm_server::of(&config, &args.claude);
     if warm.enabled() {
         println!("keeping Mac chats warm while the Mac is closed: on (NIGHTLOOM_FLY_WARM)");
     }
@@ -120,6 +123,9 @@ pub async fn run(args: ServeArgs) -> Result<()> {
             let jobs = host.jobs();
             let started = chrono::Utc::now();
             let mut every = tokio::time::interval(std::time::Duration::from_secs(30));
+            // Whether the last look stayed up for the warm kits alone (the
+            // line is printed when that starts, not every 30 seconds).
+            let mut up_for_warm = false;
             loop {
                 tokio::select! {
                     r = tokio::signal::ctrl_c() => { r.context("waiting for Ctrl-C")?; break; }
@@ -131,7 +137,19 @@ pub async fn run(args: ServeArgs) -> Result<()> {
                         });
                         // Item 1063b: a Mac chat still has a ping or a
                         // compaction to come from here.
-                        let warming = warm.keeps_up(now.timestamp_millis());
+                        // Off the runtime: it reads the kits' files.
+                        let w = warm.clone();
+                        let ms = now.timestamp_millis();
+                        let warming = tokio::task::spawn_blocking(move || w.keeps_up(ms))
+                            .await
+                            .unwrap_or(false);
+                        let only_warm = warming && !keep && !busy;
+                        if only_warm && !up_for_warm {
+                            println!(
+                                "staying up: a Mac chat kept warm here has a ping or a compaction to come"
+                            );
+                        }
+                        up_for_warm = only_warm;
                         let keep = keep || warming;
                         if serve::idle_exit_due(
                             started,
