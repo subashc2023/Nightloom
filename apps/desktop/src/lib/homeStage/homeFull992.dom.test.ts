@@ -133,6 +133,10 @@ describe("item 992: Home's reply as the whole page", () => {
     expect((page.querySelector(".nl-ask") as HTMLElement).dataset.state).toBe("live");
     (card!.querySelectorAll(".aq-opt")[0] as HTMLElement).click();
     flushSync();
+    // Item 1081: the click picks; Send ↵ sends.
+    expect(answered).toEqual([]);
+    (card!.querySelector(".ta-send") as HTMLButtonElement).click();
+    flushSync();
     expect(answered).toEqual([{ answer: "Accept both", question: Q }]);
   });
 

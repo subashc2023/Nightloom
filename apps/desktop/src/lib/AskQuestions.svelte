@@ -39,8 +39,9 @@
      *  the answer. Without `onnote` the options have no comment control. */
     notes?: Record<number, OptionNotes>;
     onnote?: (i: number, label: string, value: string) => void;
-    /** Item 753: the turn-end card. A click on an option answers at once — the option is picked (with
-     *  his comment on it, if any) and the host sends; Enter on a picked option or in Other sends too. */
+    /** Item 753: the turn-end card's send. Item 1081 (his words: "I clicked one of the answer choice and it
+     *  immediately just sent it"): a click or a number key only picks an option; Enter with an answer picked
+     *  (on an option or in Other) sends, as the host's Send ↵ does. */
     onquick?: (i: number) => void;
     /** Item 974: Enter with the focus on the card (not in Other or a comment) — the host sends if it can. */
     onenter?: () => void;
@@ -262,11 +263,12 @@
                 class:on
                 class:quick={!!onquick}
                 onclick={(e) => {
-                  // Item 753: on the turn-end card a click answers (the comment button is its own control).
+                  // Item 1081: on the turn-end card a click only picks (never sends); the focus goes to the
+                  // option so Enter then sends. The comment button is its own control.
                   if (!onquick || (e.target as HTMLElement).closest(".aq-cb")) return;
                   e.preventDefault();
                   if (!on) ontoggle(i, o.label, multi);
-                  onquick(i);
+                  (e.currentTarget as HTMLElement).querySelector<HTMLInputElement>("input.aq-in")?.focus({ preventScroll: true });
                 }}
                 onmouseenter={() => (hover[i] = o.label)}
                 onmouseleave={() => (hover[i] = null)}
@@ -566,7 +568,7 @@
     min-width: 0;
     transition: background 0.12s;
   }
-  /* Item 753: on the turn-end card an option is a button — a click answers. */
+  /* Item 753: on the turn-end card an option is a button — a click picks it (item 1081: Send ↵ sends). */
   .aq-opt.quick {
     border: 1px solid var(--line2);
     margin-bottom: 5px;

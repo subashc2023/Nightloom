@@ -37,7 +37,7 @@ const SAID_MAX = 160;
  * - `live` — the question card (TurnAsk) is drawn under the transcript for it: the box is hidden, so the
  *   question shows once, as the card; it comes back as the answered card once he answers;
  * - `closed` — no answer of his, and the chat went on past it (a later question, or more words after it):
- *   a filled card that says so in one line, its options still buttons that send the pick as his next message;
+ *   a filled card that says so in one line, its options still buttons that choose an answer for its Send ↵;
  * - `open` — no answer and no card (an aside, a chat whose card is not drawn): filled, options are buttons.
  */
 export type AskBoxState = "answered" | "live" | "open" | "closed";
@@ -54,9 +54,33 @@ export interface AskBoxFacts {
 }
 
 /** The note a box in each state carries (the line under its options); empty for none. */
-export const ASK_OPEN_NOTE = "Pick an answer to send it as your next message.";
-export const ASK_CLOSED_LATER_QUESTION = "Closed without your answer — a later question replaced it. Pick one to send it now.";
-export const ASK_CLOSED_LATER_WORDS = "Closed without your answer — Claude carried on past it. Pick one to send it now.";
+// Item 1081: a pick only selects; Send ↵ (or Enter) sends — the notes say so.
+export const ASK_OPEN_NOTE = "Pick an answer, then Send ↵ (or Enter) sends it as your next message.";
+export const ASK_CLOSED_LATER_QUESTION = "Closed without your answer — a later question replaced it. Pick one, then Send ↵ to send it now.";
+export const ASK_CLOSED_LATER_WORDS = "Closed without your answer — Claude carried on past it. Pick one, then Send ↵ to send it now.";
+
+/** Item 1081: the box's own Send button (added to an open or closed box; gone once it is live or answered). */
+export const ASK_SEND_CLASS = "nl-ask-send";
+
+/** The box's Send button: added once, enabled only while an answer is chosen. Idempotent. */
+function ensureSend(box: HTMLElement): void {
+  let b = box.querySelector<HTMLButtonElement>(`:scope > .${ASK_SEND_CLASS}`);
+  if (!b) {
+    b = box.ownerDocument.createElement("button");
+    b.type = "button";
+    b.className = ASK_SEND_CLASS;
+    b.textContent = "Send ↵";
+    const list = box.querySelector(":scope > .nl-ask-o");
+    if (list) list.after(b);
+    else box.appendChild(b);
+  }
+  const off = !box.querySelector(".nl-ask-o > li[data-chosen]") || !!box.dataset.sending;
+  if (b.disabled !== off) b.disabled = off;
+}
+
+function dropSend(box: HTMLElement): void {
+  box.querySelector(`:scope > .${ASK_SEND_CLASS}`)?.remove();
+}
 
 /** Which state a box is in, and its note. */
 export function askBoxState(f: AskBoxFacts): { state: AskBoxState; note: string } {
@@ -98,11 +122,17 @@ function markUnanswered(box: HTMLElement, state: Exclude<AskBoxState, "answered"
     if (pickable) {
       if (li.getAttribute("role") !== "button") li.setAttribute("role", "button");
       if (li.getAttribute("tabindex") !== "0") li.setAttribute("tabindex", "0");
+      const pressed = li.dataset.chosen ? "true" : "false";
+      if (li.getAttribute("aria-pressed") !== pressed) li.setAttribute("aria-pressed", pressed);
     } else {
+      if (li.dataset.chosen) delete li.dataset.chosen;
       li.removeAttribute("role");
       li.removeAttribute("tabindex");
+      li.removeAttribute("aria-pressed");
     }
   }
+  if (pickable) ensureSend(box);
+  else dropSend(box);
 }
 
 /** Words of Claude's after `box`: a later sibling in its reply with text, or a later reply's words. */
@@ -121,6 +151,7 @@ export function settleBox(box: HTMLElement, said: string | null): void {
   if (box.dataset.state !== "answered") box.dataset.state = "answered";
   if (box.dataset.note !== undefined) delete box.dataset.note;
   if (box.dataset.sending !== undefined) delete box.dataset.sending;
+  dropSend(box);
   const items = Array.from(box.querySelectorAll<HTMLElement>(".nl-ask-o > li"));
   markStack(box, items);
   const pick = said === null ? -1 : pickedOption(
@@ -130,6 +161,8 @@ export function settleBox(box: HTMLElement, said: string | null): void {
   items.forEach((li, i) => {
     li.removeAttribute("role");
     li.removeAttribute("tabindex");
+    li.removeAttribute("aria-pressed");
+    if (li.dataset.chosen) delete li.dataset.chosen;
     if (i === pick) {
       if (li.dataset.picked !== "1") li.dataset.picked = "1";
     } else if (li.dataset.picked) delete li.dataset.picked;
@@ -237,33 +270,73 @@ export function askSettled(node: HTMLElement) {
 
 /** An open or closed box's options as buttons on `node` (item 859); see `askSettled`. */
 function askPicks(node: HTMLElement): { destroy(): void } {
-  // Item 859: an open or closed box's option is a button — a click (or Enter / Space) sends it as his next
-  // message through the transcript (ASK_ANSWER_EVENT); greyed until his message lands, or 5 s if refused.
+  // Item 859: an open or closed box's option is a button. Item 1081 (his words: "I clicked one of the answer
+  // choice and it immediately just sent it"): a click, Space or its number key (item 884) only *chooses* an
+  // answer (marked `data-chosen`); the box's Send ↵ — or Enter while one is chosen — sends the chosen answer's
+  // words as his next message through the transcript (ASK_ANSWER_EVENT); greyed until his message lands, or 5 s
+  // if refused.
   const timers = new Set<ReturnType<typeof setTimeout>>();
-  const pick = (e: Event) => {
-    let li = (e.target as HTMLElement | null)?.closest?.<HTMLElement>(".nl-ask-o > li");
-    const box = li?.closest<HTMLElement>(".nl-ask");
-    if (!li || !box || !node.contains(box)) return;
-    if (box.dataset.state !== "open" && box.dataset.state !== "closed") return;
-    // Item 884: each answer shows its number key, so 1–9 on a focused answer sends that numbered answer.
-    const digit = e instanceof KeyboardEvent ? numberKey(e) : 0;
-    if (digit) {
-      const nth = box.querySelectorAll<HTMLElement>(".nl-ask-o > li")[digit - 1];
-      if (!nth) return;
-      li = nth;
-    } else if (e instanceof KeyboardEvent && e.key !== "Enter" && e.key !== " ") return;
-    e.preventDefault();
+  const choose = (box: HTMLElement, li: HTMLElement) => {
+    for (const x of Array.from(box.querySelectorAll<HTMLElement>(".nl-ask-o > li"))) {
+      if (x === li) {
+        x.dataset.chosen = "1";
+        x.setAttribute("aria-pressed", "true");
+      } else if (x.dataset.chosen) {
+        delete x.dataset.chosen;
+        x.setAttribute("aria-pressed", "false");
+      }
+    }
+    ensureSend(box);
+  };
+  const send = (box: HTMLElement) => {
     if (box.dataset.sending) return;
+    const li = box.querySelector<HTMLElement>(".nl-ask-o > li[data-chosen]");
+    if (!li) return;
     const options = Array.from(box.querySelectorAll<HTMLElement>(".nl-ask-o > li")).map((x) => (x.textContent ?? "").trim());
     const answer = (li.textContent ?? "").trim();
     const question = (box.querySelector(".nl-ask-q")?.textContent ?? "").trim();
     if (!answer || !sendAskAnswer(box, { answer, ask: { question, options } })) return;
     box.dataset.sending = "1";
+    ensureSend(box);
     const t = setTimeout(() => {
       timers.delete(t);
-      if (box.dataset.state !== "answered") delete box.dataset.sending;
+      if (box.dataset.state !== "answered") {
+        delete box.dataset.sending;
+        ensureSend(box);
+      }
     }, 5000);
     timers.add(t);
+  };
+  const pick = (e: Event) => {
+    const target = e.target as HTMLElement | null;
+    const box = target?.closest?.<HTMLElement>(".nl-ask");
+    if (!box || !node.contains(box)) return;
+    if (box.dataset.state !== "open" && box.dataset.state !== "closed") return;
+    const key = e instanceof KeyboardEvent ? e : null;
+    if (key && (key.metaKey || key.ctrlKey || key.altKey)) return;
+    if (!key && target?.closest(`.${ASK_SEND_CLASS}`)) {
+      e.preventDefault();
+      send(box);
+      return;
+    }
+    // Enter sends the chosen answer; with none chosen it chooses the focused one.
+    if (key?.key === "Enter" && !key.isComposing && box.querySelector(".nl-ask-o > li[data-chosen]")) {
+      e.preventDefault();
+      send(box);
+      return;
+    }
+    let li = target?.closest?.<HTMLElement>(".nl-ask-o > li") ?? null;
+    const digit = key ? numberKey(key) : 0;
+    if (digit) {
+      const nth = box.querySelectorAll<HTMLElement>(".nl-ask-o > li")[digit - 1];
+      if (!nth) return;
+      li = nth;
+      nth.focus?.();
+    } else if (key && key.key !== "Enter" && key.key !== " ") return;
+    if (!li || !box.contains(li)) return;
+    e.preventDefault();
+    if (box.dataset.sending) return;
+    choose(box, li);
   };
   node.addEventListener("click", pick);
   node.addEventListener("keydown", pick);
@@ -284,7 +357,7 @@ function askPicks(node: HTMLElement): { destroy(): void } {
  * the strip holds only replies after his last message (`lastExchange`), so none is answered. The last box,
  * while the card is drawn for it, is `live` (hidden: the question shows once, as the answerable card); with
  * no card (a turn still runs) it is `open`, and an earlier box, or one Claude carried on past, is `closed` —
- * both with their options as buttons that send (ASK_ANSWER_EVENT, which the strip takes).
+ * both with their options as buttons that choose, and a Send ↵ that sends (ASK_ANSWER_EVENT, which the strip takes).
  */
 export function askInStrip(node: HTMLElement, cardDrawn: boolean) {
   let card = cardDrawn;

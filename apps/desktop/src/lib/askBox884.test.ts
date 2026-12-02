@@ -100,7 +100,7 @@ describe("884b: both looks as a Settings choice", () => {
   });
   it("the box carries both looks, each gated", () => {
     expect(appCss).toContain(`${JB} .nl-ask:is([data-state="open"], [data-state="closed"], [data-answered]) .nl-ask-o > li {\n  counter-increment: nl-ask;`);
-    expect(appCss).toMatch(/:not\(\[data-askcard="buttons"\]\)\) \.nl-ask:is\(\[data-state="open"\], \[data-state="closed"\]\) \.nl-ask-o > li::after \{\n  content: "Send ↵";/);
+    expect(appCss).toMatch(/:not\(\[data-askcard="buttons"\]\)\) \.nl-ask:is\(\[data-state="open"\], \[data-state="closed"\]\) \.nl-ask-o > li::after \{\n  \/\* Item 1081[^\n]*\n  content: "Picked";/);
     expect(appCss).toContain(`${JA} .nl-ask:is([data-state="open"], [data-state="closed"], [data-answered]) .nl-ask-o {\n  list-style: none;\n  display: flex;`);
   });
   it("the live card and the closed card carry both looks", () => {
@@ -109,10 +109,11 @@ describe("884b: both looks as a Settings choice", () => {
     expect(answeredSrc).toContain(':global(:where(:root:not([data-layout="classic"])[data-askcard="buttons"])) .aa-pick {');
     expect(answeredSrc).toContain(".aa-chip.aa-chip-closed {");
   });
-  it("Send ↵ sits at the foot, filled amber, and in Buttons only for Other", () => {
+  // Item 1081: a click only picks in every look, so Send ↵ is always at the foot (was: in Buttons only for Other).
+  it("Send ↵ sits at the foot, filled amber, in every look", () => {
     expect(turnAskSrc).not.toContain("{#snippet tail()}");
     expect(turnAskSrc).toMatch(/<div class="ta-foot">[\s\S]*?class="ta-send" disabled=\{!ready \|\| sending\}[\s\S]*?"Send ↵"/);
-    expect(turnAskSrc).toContain('const showSend = $derived(classic() || askCardLook.value !== "buttons" || typed);');
+    expect(turnAskSrc).not.toContain("showSend");
     expect(turnAskSrc).toMatch(/\.ta-send \{\n    min-height: 32px;[\s\S]*?background: var\(--accent\);\n    color: var\(--on-accent\);/);
   });
 });

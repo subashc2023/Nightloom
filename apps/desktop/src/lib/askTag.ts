@@ -63,7 +63,29 @@ export function parseAsk(inner: string): Ask | null {
     }
   }
   const q = question.join(" ").replace(/\*\*|__/g, "").trim();
-  return q ? { question: q, options } : null;
+  if (!q) return null;
+  // Item 1081: an answer that is only a number ("- 1", "- Option 2") names a numbered choice in the question's
+  // prose ("(1) keep the layout or (2) switch to tabs"): the card shows, and sends, that choice's words.
+  const words: string[] = [];
+  for (const o of options) {
+    const w = numberedOption(q, o) ?? o;
+    if (!words.includes(w)) words.push(w);
+  }
+  return { question: q, options: words };
+}
+
+const BARE_NUMBER = /^(?:option\s*|choice\s*|#)?(\d{1,2})[.):]?$/i;
+
+/** Item 1081: a bare-number answer's words from the question's numbered prose — `"1. keep the layout"` —
+ *  or null when the answer is not a bare number or the question names no such choice. */
+export function numberedOption(question: string, label: string): string | null {
+  const m = BARE_NUMBER.exec(label.trim());
+  if (!m) return null;
+  const n = m[1];
+  const at = new RegExp(`(?:^|[\\s(\\[:])\\(?${n}[.):]\\)?\\s+(.+?)(?=[,;]?\\s+(?:or\\s+|and\\s+)?\\(?\\d{1,2}[.):]\\)?\\s|\\?|$)`).exec(question);
+  if (!at) return null;
+  const said = at[1].replace(/[\s,;.:—–-]+$/, "").replace(/\s+(?:or|and)$/i, "").trim();
+  return said ? `${n}. ${said}` : null;
 }
 
 function escapeHtml(s: string): string {

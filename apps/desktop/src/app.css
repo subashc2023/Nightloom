@@ -2218,8 +2218,8 @@ button,
    the box is never a dead end (askSettled.ts). While the question card is
    drawn for it (`live`), the box is hidden — the question shows once, as the
    card. Unanswered with no card (`open`: an aside; `closed`: the chat went
-   on past it) it is 851's filled card, its options buttons that send the
-   pick as his next message, and a line under them that says which. */
+   on past it) it is 851's filled card, its options buttons that choose an
+   answer (item 1081: Send ↵ sends it), and a line under them that says which. */
 .nl-ask[data-state="live"] {
   display: none;
 }
@@ -2281,6 +2281,30 @@ button,
 .nl-ask[data-sending] .nl-ask-o > li {
   opacity: 0.55;
   pointer-events: none;
+}
+/* Item 1081: a click only chooses an answer (filled); the box's Send ↵ (askSettled.ts) sends it. */
+.nl-ask:is([data-state="open"], [data-state="closed"]) .nl-ask-o > li[data-chosen] {
+  background: var(--accent-ink);
+  color: var(--raised);
+}
+.nl-ask:is([data-state="open"], [data-state="closed"]) > .nl-ask-send {
+  display: block;
+  margin: 8px 0 0 auto;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-ink);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  cursor: pointer;
+}
+.nl-ask:is([data-state="open"], [data-state="closed"]) > .nl-ask-send:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.nl-ask:not([data-state="open"]):not([data-state="closed"]) > .nl-ask-send {
+  display: none;
 }
 .nl-ask[data-note]::after {
   content: attr(data-note);

@@ -13,8 +13,10 @@
   /**
    * The turn-end question card (nightshift item 753): one question, one or two answers, kept under the chat
    * until he answers. It is the model's question card (354) with 712's comment on each option — the same
-   * `AskQuestions`, handed `onquick`: a click on an answer sends it at once; a comment typed on an option
-   * goes with it (`Label (note: …)`); Other is typed and sent with Enter or Send. The host decides what
+   * `AskQuestions`, handed `onquick`. Item 1081 (his words: "I clicked one of the answer choice and it
+   * immediately just sent it"): a click or a number key only picks an answer; Send ↵ (or Enter with one
+   * picked) sends its words; a comment typed on an option goes with it (`Label (note: …)`); Other is typed
+   * and sent with Enter or Send. The host decides what
    * "send" does (the desktop: his next message + an answered blocker; the phone: his next message).
    */
   import AskQuestions from "./AskQuestions.svelte";
@@ -25,8 +27,6 @@
   import { answerText, isAnswered } from "./askQuestions";
   import type { Ask } from "./askTag";
   import { askStacks, pickedOption } from "./askSettled";
-  import { askCardLook } from "./askCardLook.svelte";
-  import { classic } from "./layout.svelte";
   import type { AskQuestion } from "./types";
 
   let {
@@ -90,10 +90,8 @@
   const ready = $derived(isAnswered(picks[0], others[0]));
   // Item 884 (option A, the stack rule): any answer past 40 characters stacks every answer full width.
   const stack = $derived(askStacks(ask.options));
-  // Item 884b: Send ↵ sits at the card's foot. In Buttons a click on an answer sends it, so Send is there only
-  // for the Other text; in Rows (and Classic) it is always there, muted until an answer is picked or typed.
-  const typed = $derived((others[0] ?? "").trim() !== "");
-  const showSend = $derived(classic() || askCardLook.value !== "buttons" || typed);
+  // Item 884b: Send ↵ sits at the card's foot, muted until an answer is picked or typed. Item 1081: in every
+  // look (Rows, Buttons, Classic) — a click on an answer only picks it, so Send is always there.
 
   function toggle(i: number, label: string) {
     picks[i] = picks[i]?.[0] === label ? [] : [label];
@@ -147,10 +145,10 @@
   />
   {#if queued !== null}
     <div class="ta-foot"><div class="ta-note">Queued — it goes when the running work allows. Remove it from the queue under the message box to answer differently.</div></div>
-  {:else if note || showSend}
+  {:else}
     <div class="ta-foot">
       {#if note}<div class="ta-note">{note}</div>{/if}
-      {#if showSend}<button type="button" class="ta-send" disabled={!ready || sending} onclick={onquick}>{sending ? "Sending…" : "Send ↵"}</button>{/if}
+      <button type="button" class="ta-send" disabled={!ready || sending} onclick={onquick}>{sending ? "Sending…" : "Send ↵"}</button>
     </div>
   {/if}
 </div>
@@ -246,7 +244,7 @@
      card is the question box's and the hand-off card's glass — the amber-tinted top and thin amber edge.
      Rows (the default) keeps AskQuestions' rows. Buttons (`data-askcard="buttons"`, the rules at the end)
      makes the answers the box's buttons (src/askLook.css): the number key first, no radio dot (a click
-     sends), side by side while short; once any answer passes 40 characters (`data-stack`), all stack full
+     picks; item 1081: Send ↵ sends), side by side while short; once any answer passes 40 characters (`data-stack`), all stack full
      width. Other and an option's comment field always take a full row. Classic keeps the rules above. */
   :global(:where(:root:not([data-layout="classic"]))) .turn-ask {
     border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--line2));

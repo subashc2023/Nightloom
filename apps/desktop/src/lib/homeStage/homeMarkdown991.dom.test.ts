@@ -118,8 +118,11 @@ describe("the stage's reply strip", () => {
     const opts = [...card.querySelectorAll(".aq-opt")] as HTMLElement[];
     const names = opts.map((o) => o.querySelector(".aq-ol")?.textContent?.trim());
     expect(names.slice(0, 2)).toEqual(["Yes, read them now", "No, leave it for the next scan"]);
-    // A click on an answer sends it (as the chat's card does).
+    // Item 1081: a click on an answer picks it; the card's Send ↵ sends it (as the chat's card does).
     opts[0].click();
+    flushSync();
+    expect(answered).toEqual([]);
+    (card.querySelector(".ta-send") as HTMLButtonElement).click();
     flushSync();
     expect(answered).toEqual([{ answer: "Yes, read them now", question: "Should I read the three in full now?" }]);
   });

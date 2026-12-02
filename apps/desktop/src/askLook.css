@@ -114,7 +114,8 @@
   opacity: 1;
 }
 :where(:root:not([data-layout="classic"]):not([data-askcard="buttons"])) .nl-ask:is([data-state="open"], [data-state="closed"]) .nl-ask-o > li::after {
-  content: "Send ↵";
+  /* Item 1081: a click only picks — the chosen row says so; the box's Send ↵ button sends. */
+  content: "Picked";
   position: absolute;
   right: 14px;
   top: 11px;
@@ -134,7 +135,16 @@
   border-color: color-mix(in srgb, var(--accent) 60%, var(--line2));
   color: var(--accent-ink);
 }
-:where(:root:not([data-layout="classic"]):not([data-askcard="buttons"])) .nl-ask:is([data-state="open"], [data-state="closed"]) .nl-ask-o > li:is(:hover, :focus-visible)::after {
+:where(:root:not([data-layout="classic"]):not([data-askcard="buttons"])) .nl-ask:is([data-state="open"], [data-state="closed"]) .nl-ask-o > li[data-chosen] {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 16%, transparent), transparent 80%);
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: var(--accent-ink);
+}
+:where(:root:not([data-layout="classic"]):not([data-askcard="buttons"])) .nl-ask:is([data-state="open"], [data-state="closed"]) .nl-ask-o > li[data-chosen]::before {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+:where(:root:not([data-layout="classic"]):not([data-askcard="buttons"])) .nl-ask:is([data-state="open"], [data-state="closed"]) .nl-ask-o > li[data-chosen]::after {
   opacity: 1;
 }
 :where(:root:not([data-layout="classic"]):not([data-askcard="buttons"])) .nl-ask[data-note] .nl-ask-o {
@@ -252,6 +262,38 @@
 :where(:root:not([data-layout="classic"])[data-askcard="buttons"]) .nl-ask:is([data-state="open"], [data-state="closed"]) .nl-ask-o > li:is(:hover, :focus-visible)::before {
   border-color: color-mix(in srgb, var(--accent) 60%, var(--line2));
   color: var(--accent-ink);
+}
+:where(:root:not([data-layout="classic"])[data-askcard="buttons"]) .nl-ask:is([data-state="open"], [data-state="closed"]) .nl-ask-o > li[data-chosen] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--well));
+  color: var(--accent-ink);
+}
+/* Item 1081: the box's Send ↵ (askSettled.ts adds it to an open or closed box), drawn as the question card's —
+   filled amber once an answer is chosen, muted until then; right-aligned under the answers. */
+:where(:root:not([data-layout="classic"])) .nl-ask:is([data-state="open"], [data-state="closed"]) > .nl-ask-send {
+  display: block;
+  min-height: 28px;
+  margin: 10px 14px 10px auto;
+  padding: 0 14px;
+  border-radius: var(--r1);
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 600 12.5px var(--sans);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    var(--glow-main, none);
+}
+:where(:root:not([data-layout="classic"])) .nl-ask:is([data-state="open"], [data-state="closed"]) > .nl-ask-send:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 86%, #fff);
+  border-color: color-mix(in srgb, var(--accent) 86%, #fff);
+}
+:where(:root:not([data-layout="classic"])) .nl-ask:is([data-state="open"], [data-state="closed"]) > .nl-ask-send:disabled {
+  background: var(--term);
+  border-color: color-mix(in srgb, var(--accent) 22%, var(--line2));
+  color: color-mix(in srgb, var(--accent-ink) 45%, var(--dim));
+  box-shadow: none;
+  opacity: 1;
 }
 :where(:root:not([data-layout="classic"])[data-askcard="buttons"]) .nl-ask[data-note]::after {
   margin: 0;

@@ -53,7 +53,7 @@ describe("859: a reply's question box is in one state, never a dead end", () => 
   it("every closed note says it closed without his answer, and how to answer now", () => {
     for (const n of [ASK_CLOSED_LATER_QUESTION, ASK_CLOSED_LATER_WORDS]) {
       expect(n).toMatch(/^Closed without your answer — /);
-      expect(n).toMatch(/Pick one to send it now\.$/);
+      expect(n).toMatch(/Pick one, then Send ↵ to send it now\.$/);
     }
   });
 });

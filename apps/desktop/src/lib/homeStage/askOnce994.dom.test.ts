@@ -4,7 +4,7 @@
  * "Question for you" box and, under it, the chat's own "Claude asks" card. Drawn and read back from the DOM
  * (item 980's rule: render, not source text): while the card is drawn, the box is hidden (`data-state="live"`,
  * app.css hides it — the rule is loaded here), so the question shows once, as the answerable card; with no card
- * (a turn still runs) the box is the answerable one, its options sending as the card's do.
+ * (a turn still runs) the box is the answerable one, its options choosing and its Send ↵ sending as the card's do.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFile } from "node:fs/promises";
@@ -91,6 +91,10 @@ describe("item 994: Home's strip shows an <ask> once", () => {
     const opts = [...card.querySelectorAll(".aq-opt")] as HTMLElement[];
     opts[0].click();
     flushSync();
+    // Item 1081: a click only picks; the card's Send ↵ sends.
+    expect(answered).toEqual([]);
+    (card.querySelector(".ta-send") as HTMLButtonElement).click();
+    flushSync();
     expect(answered).toEqual([{ answer: "Yes, read them now", question: Q }]);
   });
 
@@ -103,6 +107,10 @@ describe("item 994: Home's strip shows an <ask> once", () => {
     const li = box.querySelector(".nl-ask-o > li") as HTMLElement;
     expect(li.getAttribute("role")).toBe("button");
     li.click();
+    flushSync();
+    // Item 1081: a click only chooses; the box's Send ↵ sends.
+    expect(answered).toEqual([]);
+    (box.querySelector(".nl-ask-send") as HTMLButtonElement).click();
     flushSync();
     expect(answered).toEqual([{ answer: "Yes, read them now", question: Q }]);
   });

@@ -16,7 +16,7 @@ export type AskCardLook = "rows" | "buttons";
 
 export const ASK_CARD_LOOKS: { id: AskCardLook; name: string; note: string }[] = [
   { id: "rows", name: "Rows", note: "The default. One answer per row with its number key; pick one, then Send ↵." },
-  { id: "buttons", name: "Buttons", note: "Answers as buttons side by side, a click sends; any long answer stacks them all." },
+  { id: "buttons", name: "Buttons", note: "Answers as buttons side by side; a click picks one, then Send ↵. Any long answer stacks them all." },
 ];
 
 const KEY = "nightloom.askCard";

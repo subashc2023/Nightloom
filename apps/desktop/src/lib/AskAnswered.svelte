@@ -31,10 +31,21 @@
   const closed = $derived(questions.length ? closedAskReason(call, rows.length > 0, waiting, ended) : null);
   let sent = $state(false);
   let card = $state<HTMLDivElement | null>(null);
-  function pick(q: AskQuestion, label: string) {
-    if (sent || !card) return;
-    const answer = closedPickText(q.header || "Answer", label, questions.length > 1);
-    if (sendAskAnswer(card, { answer, ask: { question: q.question, options: q.options.map((o) => o.label) } })) sent = true;
+  // Item 1081 (his words: "I clicked one of the answer choice and it immediately just sent it"): a click or a
+  // number key only chooses an answer, per question; Send ↵ (or Enter with one chosen) sends the chosen words.
+  let chosen = $state<Record<number, string>>({});
+  const anyChosen = $derived(Object.keys(chosen).length > 0);
+  function pick(i: number, label: string) {
+    if (sent) return;
+    chosen = { ...chosen, [i]: label };
+  }
+  function send() {
+    if (sent || !card || !anyChosen) return;
+    const several = questions.length > 1;
+    const parts = questions.flatMap((q, i) => (chosen[i] ? [closedPickText(q.header || "Answer", chosen[i], several)] : []));
+    const first = questions.findIndex((_q, i) => chosen[i]);
+    const q = questions[first];
+    if (sendAskAnswer(card, { answer: parts.join("\n"), ask: { question: q.question, options: q.options.map((o) => o.label) } })) sent = true;
   }
 </script>
 
@@ -47,26 +58,47 @@
     {#each questions as q, i (i)}
       <div class="aa-q">
         <div class="aa-qt">{q.question}</div>
-        <!-- Item 884: 1–9 on a focused answer sends that numbered answer (each shows its key). -->
+        <!-- Item 884: 1–9 on a focused answer chooses that numbered answer (each shows its key); item 1081:
+             choosing never sends — Enter with one chosen, or Send ↵, does. -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="aa-opts"
           data-stack={askStacks(q.options.map((o) => o.label)) ? "1" : undefined}
           onkeydown={(e) => {
+            if (e.key === "Enter" && !e.isComposing && !e.metaKey && !e.ctrlKey && !e.altKey && anyChosen) {
+              e.preventDefault();
+              send();
+              return;
+            }
             const n = numberKey(e);
             const o = n ? q.options[n - 1] : undefined;
             if (!o) return;
             e.preventDefault();
-            pick(q, o.label);
+            pick(i, o.label);
+            (e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>(".aa-pick")[n - 1]?.focus();
           }}
         >
           {#each q.options as o (o.label)}
-            <button type="button" class="aa-pick" disabled={sent} onclick={() => pick(q, o.label)}>{o.label}</button>
+            <button
+              type="button"
+              class="aa-pick"
+              class:on={chosen[i] === o.label}
+              aria-pressed={chosen[i] === o.label}
+              disabled={sent}
+              onclick={(e) => {
+                // A click (or Space / Enter on an answer not yet chosen) chooses; Enter on a chosen one sends.
+                e.preventDefault();
+                pick(i, o.label);
+              }}>{o.label}</button
+            >
           {/each}
         </div>
       </div>
     {/each}
-    <div class="aa-why">{closed} {sent ? "Your pick was sent." : "Pick one to send it as your next message."}</div>
+    <div class="aa-foot">
+      <div class="aa-why">{closed} {sent ? "Your pick was sent." : "Pick one, then Send ↵ sends it as your next message."}</div>
+      {#if !sent}<button type="button" class="aa-send" disabled={!anyChosen} onclick={send}>Send ↵</button>{/if}
+    </div>
   </div>
 {:else if rows.length}
   <div class="aa" role="group" aria-label="your answers">
@@ -149,8 +181,73 @@
     opacity: 0.5;
     cursor: default;
   }
+  /* Item 1081: the chosen answer (Classic: a filled pill) and the foot's Send ↵. */
+  .aa-pick.on {
+    background: var(--accent-ink);
+    color: var(--raised);
+  }
+  .aa-foot {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-right: 12px;
+  }
+  .aa-foot .aa-why {
+    flex: 1;
+    min-width: 0;
+  }
+  .aa-send {
+    font: inherit;
+    font-size: 12.5px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--accent-ink);
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    cursor: pointer;
+    white-space: nowrap;
+    flex: none;
+  }
+  .aa-send:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .aa-send {
+    min-height: 28px;
+    padding: 0 14px;
+    border-radius: var(--r1);
+    border: 1px solid var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+    font: 600 12.5px var(--sans);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.22),
+      var(--glow-main, none);
+    transition:
+      background 140ms ease,
+      border-color 140ms ease,
+      box-shadow 180ms ease;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .aa-send:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 86%, #fff);
+    border-color: color-mix(in srgb, var(--accent) 86%, #fff);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .aa-send:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .aa-send:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .aa-send:disabled {
+    background: var(--term);
+    border-color: color-mix(in srgb, var(--accent) 22%, var(--line2));
+    color: color-mix(in srgb, var(--accent-ink) 45%, var(--dim));
+    box-shadow: none;
+    opacity: 1;
+  }
   /* Item 884, Rows (option B, Console rows; the default — 884b, Settings → Appearance → Question cards): in Jarvis a closed card's answers are the question box's rows — a
-     number, the answer, hairline rules; hover or focus draws the lock-on's amber edge and wash and SEND ↵ —
+     number, the answer, hairline rules; hover or focus draws the lock-on's amber edge and wash; item 1081: the chosen row says PICKED, Send ↵ sits at the foot —
      not tan pills. Classic keeps the pills above. */
   :global(:where(:root:not([data-layout="classic"]):not([data-askcard="buttons"]))) .aa-closed .aa-opts {
     display: block;
@@ -189,7 +286,8 @@
     color: var(--dim);
   }
   :global(:where(:root:not([data-layout="classic"]):not([data-askcard="buttons"]))) .aa-pick::after {
-    content: "Send ↵";
+    /* Item 1081: a click only picks — the chosen row says so; Send ↵ is the foot's own button. */
+    content: "Picked";
     position: absolute;
     right: 12px;
     top: 11px;
@@ -209,10 +307,19 @@
     border-color: color-mix(in srgb, var(--accent) 60%, var(--line2));
     color: var(--accent-ink);
   }
-  :global(:where(:root:not([data-layout="classic"]):not([data-askcard="buttons"]))) .aa-pick:is(:hover, :focus-visible):not(:disabled)::after {
+  :global(:where(:root:not([data-layout="classic"]):not([data-askcard="buttons"]))) .aa-pick.on::after {
     opacity: 1;
   }
-  :global(:where(:root:not([data-layout="classic"]):not([data-askcard="buttons"]))) .aa-closed .aa-why {
+  :global(:where(:root:not([data-layout="classic"]):not([data-askcard="buttons"]))) .aa-pick.on {
+    background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 16%, transparent), transparent 80%);
+    box-shadow: inset 2px 0 0 var(--accent);
+    color: var(--accent-ink);
+  }
+  :global(:where(:root:not([data-layout="classic"]):not([data-askcard="buttons"]))) .aa-pick.on::before {
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+  :global(:where(:root:not([data-layout="classic"]):not([data-askcard="buttons"]))) .aa-closed .aa-foot {
     border-top: 1px solid var(--line);
   }
   /* Item 884, Buttons (option A, Control row, with the stack rule; `data-askcard="buttons"`): in Jarvis a closed card's answers are the
@@ -277,6 +384,11 @@
     box-shadow:
       inset 0 0 10px color-mix(in srgb, var(--accent) 12%, transparent),
       var(--glow-main, none);
+    color: var(--accent-ink);
+  }
+  :global(:where(:root:not([data-layout="classic"])[data-askcard="buttons"])) .aa-pick.on {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent-soft) 70%, var(--well));
     color: var(--accent-ink);
   }
   :global(:where(:root:not([data-layout="classic"])[data-askcard="buttons"])) .aa-pick:is(:hover, :focus-visible):not(:disabled)::before {
