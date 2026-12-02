@@ -107,6 +107,10 @@ struct Shell {
     launch_done: bool,
     wake_due: bool,
     rearm: bool,
+    /// The server may hold a kit of this Mac's: the switch was on at
+    /// launch, or this run pushed one (review nit: an off-toggle with
+    /// nothing possibly held sends nothing).
+    may_hold: bool,
     stopped: Option<String>,
     server_cli: Option<String>,
     mac_cli: Option<String>,
@@ -384,6 +388,7 @@ fn start_push(app: &AppHandle, chat: &str, counts: Option<(usize, usize)>) {
             return;
         }
         s.building.insert(chat.to_string());
+        s.may_hold = true;
     }
     let (app, chat) = (app.clone(), chat.to_string());
     tauri::async_runtime::spawn(async move {
@@ -632,8 +637,22 @@ async fn push_kit(app: &AppHandle, chat: &str, counts: Option<(usize, usize)>) {
 
 fn note_failure(e: &str, now: i64) {
     let mut s = shell();
+    if failed(&mut s, e, now) {
+        save_owed(&s.owed);
+    }
+}
+
+/// [`note_failure`]'s decision; `true` when the owed releases changed.
+/// Review fix 1: a server without the warm routes (404) holds no kit, so
+/// every release owed to it is done — else the Mac would wake it every
+/// hour for ever with the switch off.
+fn failed(s: &mut Shell, e: &str, now: i64) -> bool {
     s.last_try_ms = Some(now);
+    let mut changed = false;
     if fw::server_is_old(e) {
+        changed = !s.owed.is_empty();
+        s.owed.clear();
+        s.held.clear();
         s.old_until = Some(now + OLD_FOR_MS);
         s.why = Some("the away server is an older build, without this".into());
     } else if fw::server_is_off(e) {
@@ -643,6 +662,19 @@ fn note_failure(e: &str, now: i64) {
         s.failing_since.get_or_insert(now);
         s.why = Some(e.chars().take(200).collect());
     }
+    changed
+}
+
+/// The switch turned off: every held chat is owed a release (and, before
+/// the server's first answer, whatever it may hold). `true` when there is
+/// a release to send.
+fn switch_off(s: &mut Shell) -> bool {
+    let held: Vec<String> = s.held.keys().cloned().collect();
+    s.owed.extend(held);
+    if !s.launch_done && s.may_hold {
+        s.owed.insert(OWED_ALL.to_string());
+    }
+    !s.owed.is_empty()
 }
 
 /// The server's lines into each chat's file; the held set rebuilt from
@@ -841,6 +873,7 @@ pub fn watch(app: AppHandle) {
         let mut s = shell();
         s.on = fw::load_switch(config().as_deref());
         s.owed = load_owed();
+        s.may_hold = s.on || !s.owed.is_empty();
     }
     tauri::async_runtime::spawn(async move {
         let mut last = now_ms();
@@ -903,7 +936,7 @@ pub fn fly_warm_status() -> FlyStatus {
 pub async fn fly_warm_set(app: AppHandle, on: bool) -> Result<FlyStatus, String> {
     let dir = config().ok_or("no config folder to keep the setting in")?;
     fw::save_switch(&dir, on)?;
-    {
+    let release = {
         let mut s = shell();
         s.on = on;
         if on {
@@ -911,17 +944,13 @@ pub async fn fly_warm_set(app: AppHandle, on: bool) -> Result<FlyStatus, String>
             s.old_until = None;
             s.failing_since = None;
             s.launch_done = false;
+            false
         } else {
-            let held: Vec<String> = s.held.keys().cloned().collect();
-            s.owed.extend(held);
-            if !s.launch_done {
-                // Not heard from the server this run: release whatever it
-                // holds once it answers.
-                s.owed.insert(OWED_ALL.to_string());
-            }
+            let release = switch_off(&mut s);
             save_owed(&s.owed);
+            release
         }
-    }
+    };
     if on && let Some(holder) = app.try_state::<crate::keep_warm::Holder>() {
         let chats: Vec<String> = holder
             .0
@@ -933,8 +962,15 @@ pub async fn fly_warm_set(app: AppHandle, on: bool) -> Result<FlyStatus, String>
             start_push(&app, &chat, None);
         }
     }
-    let a = app.clone();
-    tauri::async_runtime::spawn(async move { settle(&a).await });
+    if on {
+        let a = app.clone();
+        tauri::async_runtime::spawn(async move { settle(&a).await });
+    } else if release {
+        // Review fix 4: the release goes before this answers (a lid closed
+        // right after must not leave the server pinging); one not taken
+        // stays owed and shows in the row.
+        let _ = tokio::time::timeout(Duration::from_secs(10), settle(&app)).await;
+    }
     tell(&app);
     Ok(status_of(&shell(), now_ms()))
 }
@@ -942,6 +978,44 @@ pub async fn fly_warm_set(app: AppHandle, on: bool) -> Result<FlyStatus, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review fix 1: a 404 server holds nothing, so what was owed to it is
+    /// done; other failures keep it owed.
+    #[test]
+    fn an_older_server_clears_what_is_owed_and_a_failing_one_keeps_it() {
+        let mut s = Shell::default();
+        s.owed.insert(OWED_ALL.into());
+        assert!(!failed(&mut s, "answered 500", 1));
+        assert!(!s.owed.is_empty(), "a failing server is asked again");
+        assert!(failed(
+            &mut s,
+            "the server at x has no sync routes — is it",
+            2
+        ));
+        assert!(s.owed.is_empty() && s.held.is_empty());
+    }
+
+    /// Review nit and fix 4: turning off with nothing held and nothing
+    /// pushed sends nothing; with a chat held, its release is owed.
+    #[test]
+    fn turning_off_sends_only_when_the_server_may_hold_something() {
+        let mut s = Shell::default();
+        assert!(!switch_off(&mut s), "nothing held, nothing pushed");
+        assert!(s.owed.is_empty());
+        let mut s = Shell {
+            may_hold: true,
+            ..Shell::default()
+        };
+        assert!(switch_off(&mut s));
+        assert!(s.owed.contains(OWED_ALL), "not heard from yet: all of it");
+        let mut s = Shell {
+            launch_done: true,
+            ..Shell::default()
+        };
+        s.held.insert("c".into(), Held { ours: true });
+        assert!(switch_off(&mut s));
+        assert_eq!(s.owed.iter().collect::<Vec<_>>(), vec!["c"]);
+    }
 
     #[test]
     fn the_gate_sends_nothing_unless_the_server_is_in_play_and_holds_the_chat() {
