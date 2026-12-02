@@ -21,6 +21,8 @@ import { type IconName } from "../icons";
 import { fmtTokens, sizeTitle, type TurnSize } from "../tokens";
 import { artifactLinks, displayPath, noteForPath, pathCandidates, type ArtifactLink } from "../cards";
 import * as api from "../api";
+import { inlineFileTargets } from "../markdown";
+import { placedPaths, type ReplyFileInlineOptions } from "../replyFileInline";
 import { agentCallContent, isAgentCall } from "../subagentRows";
 import { type TabContent } from "../tabs";
 import { textId } from "../listen";
@@ -740,7 +742,9 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
     const key = `${bases.join("\0")}\0${text}`;
     if (key === checked) return;
     checked = key;
-    const candidates = pathCandidates(text, bases);
+    // Item 1070: a file the reply placed (`![caption](path)`) is drawn where it stands, not again down here.
+    const placed = placedPaths(inlineFileTargets(text), bases);
+    const candidates = pathCandidates(text, bases).filter((c) => !placed.has(c.path));
     if (candidates.length === 0) {
       files = [];
       return;
@@ -753,7 +757,7 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
         // A memory file the hits below already link is not a second card.
         const mem = new Set(memHits.map((h) => h.path));
         files = found.flatMap((f) =>
-          f && !mem.has(f.path) ? [{ path: f.path, label: displayPath(f.path, bases), size: f.size }] : [],
+          f && !mem.has(f.path) && !placed.has(f.path) ? [{ path: f.path, label: displayPath(f.path, bases), size: f.size }] : [],
         );
       })
       .catch(() => {
@@ -953,6 +957,16 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
       return replyClock;
     },
     revealFile,
+    /** Item 1070: what a placed file's card needs (`use:replyFileInline`). */
+    get fileInline(): ReplyFileInlineOptions {
+      return {
+        roots,
+        lookup: (paths) => api.namedFiles(paths),
+        label: (p) => displayPath(p, roots),
+        onopen: (p, e) => void openFile(p, e),
+        onreveal: (p) => void revealFile(p),
+      };
+    },
     get roots() {
       return roots;
     },
