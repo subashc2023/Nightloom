@@ -236,18 +236,57 @@ pub fn should_contact(w: &Want) -> bool {
                 .is_none_or(|a| !(0..fw::HEARTBEAT_MS).contains(&a)))
 }
 
-/// A heartbeat's `ask_dir` is written to: taken only when it is an
-/// absolute `…/ask/<chat>` folder for this chat.
+/// The Nightloom log folders a chat can live in: each project's
+/// `session_dir()` and `<config>/projects/<id>/sessions`, and the
+/// unfiled folder.
+fn log_folders() -> Vec<PathBuf> {
+    let Some(config) = config() else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = nightloom_service::capture::session_dirs(&config)
+        .into_iter()
+        .map(|d| d.dir)
+        .collect();
+    dirs.extend(
+        nightloom_service::project::Registry::load_in(&config)
+            .projects()
+            .iter()
+            .map(|p| p.session_dir()),
+    );
+    dirs
+}
+
+/// A heartbeat's `ask_dir` is written to: taken only when it is
+/// `<chat log's folder>/ask/<chat>`, the chat's log is in that folder,
+/// and the folder is one of Nightloom's own.
 pub fn ask_dir_ok(chat: &str, ask_dir: &str) -> bool {
+    ask_dir_ok_in(chat, ask_dir, &log_folders())
+}
+
+fn ask_dir_ok_in(chat: &str, ask_dir: &str, log_dirs: &[PathBuf]) -> bool {
     let p = Path::new(ask_dir);
-    !chat.is_empty()
-        && chat.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        && p.is_absolute()
-        && p.file_name().is_some_and(|n| n == chat)
-        && p.parent()
-            .and_then(Path::file_name)
-            .is_some_and(|n| n == "ask")
-        && !ask_dir.split('/').any(|s| s == "..")
+    if chat.is_empty()
+        || !chat.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        || !p.is_absolute()
+        || p.file_name().is_none_or(|n| n != chat)
+        || ask_dir.split('/').any(|s| s == "..")
+    {
+        return false;
+    }
+    let Some(ask) = p
+        .parent()
+        .filter(|a| a.file_name().is_some_and(|n| n == "ask"))
+    else {
+        return false;
+    };
+    let Some(logs) = ask.parent() else {
+        return false;
+    };
+    log_dirs.iter().any(|d| d == logs)
+        && store::find_by_prefix(logs, chat)
+            .ok()
+            .and_then(|f| f.file_stem().map(|s| s == chat))
+            .unwrap_or(false)
 }
 
 // ---------- the status ----------
@@ -1121,13 +1160,29 @@ mod tests {
 
     #[test]
     fn a_heartbeat_writes_only_into_the_chats_own_folder() {
-        assert!(ask_dir_ok("abc-1", "/Users/x/.nightloom/logs/ask/abc-1"));
-        assert!(!ask_dir_ok("abc-1", "/Users/x/.nightloom/logs/ask/other"));
-        assert!(!ask_dir_ok("abc-1", "relative/ask/abc-1"));
-        assert!(!ask_dir_ok("abc-1", "/Users/x/elsewhere/abc-1"));
-        assert!(!ask_dir_ok("abc-1", "/Users/x/../ask/abc-1"));
-        assert!(!ask_dir_ok("../x", "/Users/x/ask/../x"));
-        assert!(!ask_dir_ok("", "/ask/"));
+        let tmp = std::env::temp_dir().join(format!("fw-askdir-{}", std::process::id()));
+        let logs = tmp.join("projects/p1/sessions");
+        let other = tmp.join("elsewhere");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(logs.join("abc-1.jsonl"), "").unwrap();
+        std::fs::write(other.join("abc-1.jsonl"), "").unwrap();
+        let dirs = vec![logs.clone()];
+        let ask = |d: &Path, c: &str| d.join("ask").join(c).to_string_lossy().into_owned();
+        assert!(ask_dir_ok_in("abc-1", &ask(&logs, "abc-1"), &dirs));
+        // Another chat's folder, or a chat with no log beside the ask folder.
+        assert!(!ask_dir_ok_in("abc-1", &ask(&logs, "other"), &dirs));
+        assert!(!ask_dir_ok_in("abc-2", &ask(&logs, "abc-2"), &dirs));
+        // A folder that is not one of Nightloom's log folders, even with the log in it.
+        assert!(!ask_dir_ok_in("abc-1", &ask(&other, "abc-1"), &dirs));
+        assert!(!ask_dir_ok_in("abc-1", &ask(&tmp, "abc-1"), &dirs));
+        assert!(!ask_dir_ok_in("abc-1", &ask(&logs, "abc-1"), &[]));
+        assert!(!ask_dir_ok_in("abc-1", "relative/ask/abc-1", &dirs));
+        let dotdot = format!("{}/x/../ask/abc-1", logs.display());
+        assert!(!ask_dir_ok_in("abc-1", &dotdot, &dirs));
+        assert!(!ask_dir_ok_in("../x", "/Users/x/ask/../x", &dirs));
+        assert!(!ask_dir_ok_in("", "/ask/", &dirs));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
