@@ -61,7 +61,8 @@ describe("1026: one button, two modes", () => {
 
     click(bar.querySelector(".need-badge"));
     expect(app.centre.open).toBe(true);
-    expect(tabs().map((t) => t.getAttribute("aria-selected"))).toEqual(["true", "false"]);
+    // Item 1075: a third tab, Toasts.
+    expect(tabs().map((t) => t.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
     expect(document.querySelectorAll(".ny-row").length).toBe(2);
     expect(app.centre.needsSeen).toBe(2);
 
