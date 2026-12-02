@@ -3,7 +3,7 @@ import { takeThreadHandoff } from "../threadHandoff.svelte";
 import { noteHandoffOpened } from "../handoffLog";
 import { hasHiddenChars } from "../shellRun";
 import * as api from "../api";
-import { carryReadOrder, clearAwaySent, firstMessage, awayNow, extractStartPrompt, handoff, idleAway, isUnattended, markUnattended, neverHandsOff, noteAwayWrapUp, noteChatProject, noteSystemIdle, noteThread, leaveHandoff, projectFor, threadFor, undoAwayWrapUp, waitingCards, withHistory, wrapUpToSend } from "../handoff.svelte";
+import { carryReadOrder, clearAwaySent, firstMessage, awayNow, extractStartPrompt, handoff, idleAway, isUnattended, markUnattended, neverHandsOff, noteAwayWrapUp, noteChatProject, noteSystemIdle, noteThread, leaveHandoff, projectFor, threadFor, undoAwayWrapUp, waitingCards, warmForAwayWrapUp, withHistory, wrapUpToSend } from "../handoff.svelte";
 import { setDraftText } from "../drafts.svelte";
 import { chatName, notifyTurnEnd } from "../notify";
 import { limitPauseFrom, resumeDelayMs, resumeMessage } from "../limit";
@@ -368,6 +368,12 @@ export async function checkAwayHandoffs(): Promise<void> {
   for (const chat of awayCandidates()) {
     const onScreen = chat === app.activeSessionId;
     if (chatRuns(chat) || (onScreen && app.busy)) continue;
+    // Item 1105: never on a chat whose cache is (or may be) cold — the
+    // wrap-up would pay the whole cold rewrite; that is his call (1099).
+    if (!warmForAwayWrapUp(chat)) {
+      resumeLog(`away wrap-up ${chat.slice(0, 8)} skipped: cache cold, waits for him`);
+      continue;
+    }
     const text = wrapUpToSend(chat);
     if (!text.trim()) continue;
     // Off screen, only where this launch knows it lives — `homeFor` would

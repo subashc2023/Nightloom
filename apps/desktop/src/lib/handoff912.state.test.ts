@@ -34,7 +34,7 @@ const api = await import("./api");
 const { app, clearResumes, historyFrom, limitWakeDue, resumes, switchAside } = await import("./state.svelte");
 const { armAwayCheck, awayChains, checkAwayHandoffs, AWAY_CHECK_MS } = await import("./state/resumes.svelte");
 const { RESUME_MARGIN_MS } = await import("./limit");
-const { handoff, markAttended, markUnattended, noteActivity, noteAgentTurnEnd, resetHandoff, setMarkAt, NEVER, withHistory, wrapUpToSend } = await import(
+const { AWAY_WARM_MS, handoff, markAttended, markUnattended, noteActivity, noteAgentTurnEnd, resetHandoff, setMarkAt, NEVER, warmForAwayWrapUp, withHistory, wrapUpToSend } = await import(
   "./handoff.svelte"
 );
 const composerSrc = (await import("./Composer.svelte?raw")).default;
@@ -136,6 +136,30 @@ describe("912 — a card that waits is wrapped up once he has left the Mac", () 
     await checkAwayHandoffs();
     await settle();
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("1105: never on a chat whose cache has gone cold — his PoC 6 case: the card waited past the hour, he left, nothing is sent", async () => {
+    look(A, COLLEGE);
+    noteAgentTurnEnd(A, PAST, LIMIT, [], true);
+    expect(handoff.stage).toBe("due");
+    const t0 = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(t0 + AWAY_WARM_MS);
+    try {
+      leave();
+      await checkAwayHandoffs();
+      await settle();
+      expect(send).not.toHaveBeenCalled();
+      expect(awayChains()).toEqual({});
+      // One more minute just inside the window would still have gone.
+      now.mockReturnValue(t0 + AWAY_WARM_MS - 1);
+      expect(warmForAwayWrapUp(A)).toBe(true);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("1105: a card raised with no turn this launch (a chat opened after a relaunch) counts as cold and waits for him", () => {
+    expect(warmForAwayWrapUp("chat-opened-after-relaunch")).toBe(false);
   });
 
   it("a card he only had up while present stays put: typed a moment ago, or the Mac touched under ten minutes ago", async () => {

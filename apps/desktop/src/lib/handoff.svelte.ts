@@ -567,6 +567,25 @@ export function waitingCards(): string[] {
   return out;
 }
 
+/** Item 1105 (his bug, 2026-12-02 9:28 AM: PoC 6 was wrapped up and handed
+ *  off to PoC 7 at 8:28 AM while he was away — on a chat whose cache had
+ *  been cold since ~12:35 AM, paying the full cold rewrite; his rule
+ *  (1099): a cold chat compacts or hands off only on his own approval).
+ *  When each chat's last turn ended this launch, by Nightloom's clock. */
+const turnEndedAt = new Map<string, number>();
+
+/** How long after a turn's end Nightloom may still wrap up by itself: the
+ *  1-hour cache less five minutes, so the wrap-up's own turn reads it warm. */
+export const AWAY_WARM_MS = 55 * 60_000;
+
+/** 1105: the chat's cache is known warm now — a turn ended in it this
+ *  launch, under `AWAY_WARM_MS` ago. Unknown (a card raised from a chat
+ *  opened after a relaunch) counts as cold: it waits for him. */
+export function warmForAwayWrapUp(chat: string, now = Date.now()): boolean {
+  const at = turnEndedAt.get(chat);
+  return at !== undefined && now - at < AWAY_WARM_MS;
+}
+
 /** 912: the wrap-up is going into `chat` now, sent by Nightloom: never again
  *  this launch, and the shown chat moves to `wrapping` as the card's own
  *  *Wrap up now* does, so its reply's start prompt is read at its end. */
@@ -781,6 +800,7 @@ export function noteAgentTurnEnd(
   events: SessionEvent[] | null = null,
   onScreen = true,
 ): void {
+  if (chat) turnEndedAt.set(chat, Date.now());
   // ~~`awayNow()`~~ — 544: the chat may not be the open one (a turn that
   // ended off screen), and this is always a turn's end.
   noteFill(chat, used, limit, awayNow(onScreen), events, true);
