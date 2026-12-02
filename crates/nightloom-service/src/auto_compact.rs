@@ -204,6 +204,10 @@ pub enum Why {
     Queued,
     /// Tried once for this reply (done, failed or undone).
     Tried,
+    /// Item 1063b: the cache is already cold. Only the away server says
+    /// it (`fly_compact::decide`): a cold chat is the Mac's to compact when
+    /// it wakes; [`decide`] itself never returns it.
+    Cold,
 }
 
 /// What the rule says at `now`.
