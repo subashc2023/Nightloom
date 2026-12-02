@@ -1504,6 +1504,11 @@ export function planScopedLimits(): Promise<import("./usageFigures").ScopedLimit
   return invoke("plan_scoped_limits");
 }
 
+/** Item 1077: a chat's helpers' figures from their transcripts, by agent id (`helper_figures`). */
+export function helperFigures(sessions: string[], agents: string[]): Promise<Record<string, import("./subagentRows").HelperFigures>> {
+  return invoke("helper_figures", { sessions, agents });
+}
+
 /** Item 569: a Claude Code chat's /usage "This session" figures, by its
  *  Claude Code session id. `found: false` before its first turn ends.
  *  `earlier` (item 675): the sessions the chat ran on before this one —
@@ -2054,6 +2059,30 @@ export function takePromptLinks(): Promise<string[]> {
 /** Open an `https://` link in the browser. */
 export function openUrl(url: string): Promise<null> {
   return invoke("open_url", { url });
+}
+
+/** Item 1075: one toast, banner or push as the log keeps it
+ *  (`~/.nightloom/logs/toasts-errors.jsonl` / `toasts-info.jsonl`). */
+export interface ToastLogEntry {
+  /** Local wall time, 12-hour. */
+  time: string;
+  at_ms: number;
+  text: string;
+  kind: "error" | "info";
+  /** `window`, an aside's window label, `banner`, `phone` or `push`. */
+  source: string;
+  /** A banner's title, or a toast's button. */
+  title?: string | null;
+}
+
+/** Item 1075: write one toast to the toast log. Best effort. */
+export function toastLog(text: string, kind: "error" | "info", source: string, action: string | null): Promise<null> {
+  return invoke("toast_log", { text, kind, source, action });
+}
+
+/** Item 1075: the notification history, newest first. */
+export function toastHistory(limit = 300): Promise<ToastLogEntry[]> {
+  return invoke("toast_history", { limit });
 }
 
 /** Post a banner through the OS notification centre (nightshift backlog

@@ -13,7 +13,8 @@ let plan: Plan;
 let gate: Promise<void> | null = null;
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (cmd: string, args: Record<string, unknown>) => {
-    calls.push({ cmd, args });
+    // Item 1075: a toast's line in the toast log is not one of the calls under test.
+    if (cmd !== "toast_log") calls.push({ cmd, args });
     if (cmd === "rewind_files") {
       if (gate) await gate;
       return plan;

@@ -269,6 +269,10 @@ export interface SubagentRow extends SubagentStatus {
   session: string | null;
   /** Rebuilt from the chat's log on reopening it (`rowsFromLog`). */
   restored?: boolean;
+  /** Item 1077: each run's figures (the first, then one per message that woke it); `fromTranscript` when they
+   *  were read from the helper's transcript rather than the CLI's reports. */
+  runs?: import("./subagentRows").HelperRun[];
+  fromTranscript?: boolean;
   /** The send this subagent ran under: `app.turnSeq` at its first event. */
   turn: number;
   /** Clock at the first event, for the elapsed count while it runs. */

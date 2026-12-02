@@ -546,3 +546,34 @@ export function withSeen(seen: readonly string[], ids: readonly string[]): strin
   const have = new Set(seen);
   return [...seen, ...ids.filter((id) => !have.has(id) && (have.add(id), true))];
 }
+
+/**
+ * Item 1075: whether a canary notice (item 758) toasts now. Once per notice ever — the ids already toasted are
+ * kept across relaunches (`loadCanaryToasted`), where they were kept per window until now, so the Nov 27
+ * "Claude Code 2.1.332 may no longer honour the 758 switch" toasted again after every relaunch — and never for
+ * a notice logged more than a day ago (a stale one stays in the bell, quietly). A bundle notice is stamped at
+ * the check, so it is always fresh the first time.
+ */
+export const CANARY_TOAST_WITHIN_MS = 24 * 60 * 60 * 1000;
+export function canaryToastsNow(n: { id: string; at: string | null }, toasted: ReadonlySet<string>, now: number): boolean {
+  if (toasted.has(n.id)) return false;
+  const at = n.at ? Date.parse(n.at) : NaN;
+  return !Number.isFinite(at) || now - at <= CANARY_TOAST_WITHIN_MS;
+}
+const CANARY_TOASTED_KEY = "nightloom.canaryToasted";
+export function loadCanaryToasted(): Set<string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CANARY_TOASTED_KEY) ?? "[]");
+    return new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+export function saveCanaryToasted(ids: ReadonlySet<string>): void {
+  try {
+    // The newest 200 are plenty: one id per CLI version and kind.
+    localStorage.setItem(CANARY_TOASTED_KEY, JSON.stringify([...ids].slice(-200)));
+  } catch {
+    /* private mode or full: kept for this run only */
+  }
+}

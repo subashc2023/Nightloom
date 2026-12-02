@@ -55,7 +55,7 @@
   import { fmtTokens } from "./tokens";
   import { budgetChip, budgetTitle } from "./budget";
   import { wrapAsk, wrapTarget, wrapUp } from "./budgetWrap.svelte";
-  import { shortModel } from "./subagentRows";
+  import { runsLine, shortModel } from "./subagentRows";
   import { capsLine, fmtElapsed, groupAgents, rowElapsedMs, rowState, stateLabel, summaryLine } from "./taskGroups";
   import Icon from "./Icon.svelte";
   import SilentHelper from "./SilentHelper.svelte";
@@ -148,16 +148,24 @@
     return n > 0 ? `${fmtTokens(n)} tokens` : "";
   }
 
+  // Item 1077 (his "is that 87k this run, or the total?"): neither — its size now, the latest request's whole
+  // context, which a continued helper carries from its earlier runs. Said on the hover, numbers first.
   function usageTitle(r: SubagentRow): string {
     const u = r.usage;
-    const parts = [
-      `${r.tokens.toLocaleString()} tokens — the CLI's figure: the latest round's whole request and response`,
-      `summed over ${r.rounds} round${r.rounds === 1 ? "" : "s"}: ${u.input_tokens.toLocaleString()} prompt · ${u.output_tokens.toLocaleString()} output`,
-    ];
+    const parts = [`${r.tokens.toLocaleString()} tokens — its size now: the latest request, whole context`];
+    if ((r.runs?.length ?? 0) > 1) parts.push("Earlier runs' reading included; not a sum of runs");
+    if (r.rounds > 0) {
+      parts.push(`summed over ${r.rounds} round${r.rounds === 1 ? "" : "s"}: ${u.input_tokens.toLocaleString()} prompt · ${u.output_tokens.toLocaleString()} output`);
+    }
     if (u.cache_read_tokens != null || u.cache_write_tokens != null) {
       parts.push(`cache read ${(u.cache_read_tokens ?? 0).toLocaleString()} · cache write ${(u.cache_write_tokens ?? 0).toLocaleString()}`);
     }
     return parts.join("\n");
+  }
+
+  /** Item 1077: each run of a continued helper, numbers first. */
+  function runsTitle(r: SubagentRow): string {
+    return runsLine(r.runs ?? [], fmtElapsed);
   }
 
   /** What the row's name hovers: the type, the task given, the prompt. */
@@ -241,12 +249,14 @@
     <span class="name" use:tip={nameTitle(r)}>
       <span class="desc">{r.description || r.subagent_type || "agent"}</span>
       {#if r.description && r.subagent_type}<span class="type">{r.subagent_type}</span>{/if}
-      {#if r.restored}<span class="tag" use:tip={"Rebuilt from the chat's log: the figures are what the CLI wrote into the result, the transcript is the recorded narrative"}>from the log</span>{/if}
+      {#if r.restored}<span class="tag" use:tip={r.fromTranscript ? "Rebuilt from the chat's log\nFigures read from the helper's own transcript" : "Rebuilt from the chat's log: the figures are what the CLI wrote into the result, the transcript is the recorded narrative"}>from the log</span>{/if}
+      <!-- Item 1077: a helper continued after it finished (SendMessage) shows its runs apart. -->
+      {#if (r.runs?.length ?? 0) > 1}<span class="tag runs" use:tip={runsTitle(r)}>{r.runs?.length} runs</span>{/if}
     </span>
     <span class="model">{shortModel(r.model)}</span>
-    <span class="num">{elapsed(r)}</span>
+    <span class="num" use:tip={(r.runs?.length ?? 0) > 1 ? "Time over every run\nThe waits between not counted" : ""}>{elapsed(r)}</span>
     <span class="num" use:tip={usageTitle(r)}>{r.tokens > 0 ? fmtTokens(r.tokens) : "–"}</span>
-    <span class="num dim" use:tip={"Tool uses: the CLI's count"}>{r.tool_uses}</span>
+    <span class="num dim" use:tip={(r.runs?.length ?? 0) > 1 ? "Tool uses over every run" : "Tool uses: the CLI's count"}>{r.tool_uses}</span>
     <span class="act">
       <button class="ns-btn ghost small" onclick={() => void view(r)} use:tip={"Open this agent's calls, results and words as a tab"}>
         Transcript <Icon name="chevr" size={11} />

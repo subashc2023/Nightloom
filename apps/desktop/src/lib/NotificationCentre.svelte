@@ -31,6 +31,7 @@
   import DiffView from "./DiffView.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import CliUpdateActions from "./CliUpdateActions.svelte";
+  import ToastHistory from "./ToastHistory.svelte";
   import { portal, anchorBelow } from "./portal";
   // Item 1026 (his pick, B): the bell and the Needs-you pill are one button; the card has two modes.
   import { needs, needsNow, replyTo, reviewProposalRow, setDraft } from "./needsBoard.svelte";
@@ -358,6 +359,15 @@
         <button class="mode" class:on={app.centre.mode === "digest"} role="tab" aria-selected={app.centre.mode === "digest"} onclick={() => setMode("digest")}
           >What happened{#if bell.fresh}<span class="centre-dot small" aria-hidden="true"></span><span class="mode-n">new</span>{/if}</button
         >
+        <!-- Item 1075: every toast, banner and push, read back from the toast log. -->
+        <button
+          class="mode"
+          class:on={app.centre.mode === "toasts"}
+          role="tab"
+          aria-selected={app.centre.mode === "toasts"}
+          use:tip={"Every toast, banner and push, newest first\nOne that went too soon is here"}
+          onclick={() => setMode("toasts")}>Toasts</button
+        >
         <span class="spacer"></span>
         <button class="ns-btn ghost small" use:tip={"Close"} aria-label="Close" onclick={() => (app.centre.open = false)}>×</button>
       </div>
@@ -403,6 +413,8 @@
           <span class="spacer"></span>
           <button class="ns-btn small" use:tip={"Every project's waiting, review and working rows\nAnswer in place, with a reply box"} onclick={openNeeds}>Open the full board</button>
         </div>
+      {:else if app.centre.mode === "toasts"}
+        <ToastHistory />
       {:else}
       <div class="centre-head">
         <span class="centre-title">What happened</span>

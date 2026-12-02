@@ -254,6 +254,8 @@ pub(crate) fn open_url(url: String) -> Result<(), String> {
 #[tauri::command]
 pub(crate) fn notify(app: AppHandle, title: String, body: String) -> Result<(), String> {
     use tauri_plugin_notification::NotificationExt;
+    // Item 1075: every banner is written down, so a missed one can be read back.
+    nightloom_service::toast_log::log(&body, None, "banner", Some(&title));
     app.notification()
         .builder()
         .title(title)
@@ -288,6 +290,7 @@ pub(crate) fn notify_usage_refreshed(
     title: String,
     body: String,
 ) -> Result<(), String> {
+    nightloom_service::toast_log::log(&body, None, "banner", Some(&title));
     #[cfg(target_os = "macos")]
     {
         std::thread::Builder::new()
@@ -551,6 +554,44 @@ pub(crate) async fn playwright_for_chat(
         installed: nightloom_service::agent::own_browser::locate().is_some(),
         on: nightloom_service::agent::own_browser::for_chat(&dir),
     })
+}
+
+/// Item 1075: one toast the window (or an aside's window) showed, written to
+/// `<config>/logs/toasts-errors.jsonl` or `toasts-info.jsonl`
+/// ([`nightloom_service::toast_log`]). `kind`: `error` or `info`, the
+/// window's own call (`isImportantToast`); absent, the backend decides by
+/// the same words. Best effort: a failed write is dropped.
+#[tauri::command]
+pub(crate) fn toast_log(
+    text: String,
+    kind: Option<String>,
+    source: Option<String>,
+    action: Option<String>,
+) {
+    use nightloom_service::toast_log::{Kind, log};
+    let kind = match kind.as_deref() {
+        Some("error") => Some(Kind::Error),
+        Some("info") => Some(Kind::Info),
+        _ => None,
+    };
+    log(
+        &text,
+        kind,
+        source.as_deref().unwrap_or("window"),
+        action.as_deref(),
+    );
+}
+
+/// Item 1075: the notification history — the newest `limit` (at most 1000)
+/// toasts, banners and pushes from both files, newest first.
+#[tauri::command]
+pub(crate) async fn toast_history(
+    limit: Option<usize>,
+) -> Vec<nightloom_service::toast_log::Entry> {
+    let limit = limit.unwrap_or(300).min(1000);
+    tokio::task::spawn_blocking(move || nightloom_service::toast_log::recent(limit))
+        .await
+        .unwrap_or_default()
 }
 
 /// Item 874: an uncaught error from the window — a thrown event handler, a rejected promise, an effect the UI runtime

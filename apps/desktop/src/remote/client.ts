@@ -909,6 +909,13 @@ export class Client {
     return r;
   }
 
+  /** Item 1075: a toast this page showed, into the host's toast log
+   *  (`~/.nightloom/logs/toasts-*.jsonl`, `source: "phone"`); the host's
+   *  words decide error or routine. */
+  async toastLog(text: string): Promise<void> {
+    await this.call("/toast-log", { method: "POST", body: JSON.stringify({ text }) });
+  }
+
   /** His feedback to the agent (item 805): one backlog item on the host,
    *  his words verbatim; `nonce` makes a resend after a lost reply the
    *  same item. */

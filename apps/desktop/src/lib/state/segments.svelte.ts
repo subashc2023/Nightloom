@@ -1,5 +1,5 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
-import { latestAgents, rowsOf } from "../subagentRows";
+import { closeRun, latestAgents, rowsOf } from "../subagentRows";
 import type { TodoItem, TurnEvent } from "../types";
 import { type ToolCallView, type SubagentRow, type Segment, app, closeThinking, liveFlags } from "../state.svelte";
 
@@ -20,6 +20,12 @@ export function upsertSubagentRow(ev: Extract<TurnEvent, { type: "subagent_statu
   const row = subagentRow(status.tool_use_id);
   const now = Date.now();
   if (row) {
+    // Item 1077: a run's end is kept, so a continued helper's row can say each run apart.
+    if (row.status === "running" && status.status !== "running") {
+      const ended = { tokens: status.tokens, tool_uses: status.tool_uses, duration_ms: status.duration_ms, runs: row.runs };
+      closeRun(ended);
+      row.runs = ended.runs;
+    }
     Object.assign(row, status, { updatedAt: now, heardAt: now, restored: false });
     row.session ??= session;
     // Item 752: a Restart's mark goes once the CLI says it is no longer running.
