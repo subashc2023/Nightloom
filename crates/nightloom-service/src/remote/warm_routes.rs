@@ -87,19 +87,21 @@ fn refused(r: &Refuse) -> Response {
 }
 
 /// Run the file work off the runtime.
-async fn blocking<T, F>(f: F) -> Result<T, Response>
+async fn blocking<T, F>(f: F) -> Result<T, Box<Response>>
 where
     F: FnOnce() -> Result<T, Refuse> + Send + 'static,
     T: Send + 'static,
 {
     match tokio::task::spawn_blocking(f).await {
         Ok(Ok(v)) => Ok(v),
-        Ok(Err(r)) => Err(refused(&r)),
-        Err(e) => Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("the task failed: {e}"),
-        )
-            .into_response()),
+        Ok(Err(r)) => Err(Box::new(refused(&r))),
+        Err(e) => Err(Box::new(
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("the task failed: {e}"),
+            )
+                .into_response(),
+        )),
     }
 }
 
@@ -107,7 +109,7 @@ async fn kit(State(sync): State<Arc<SyncServer>>, Json(put): Json<KitPut>) -> Re
     let w = warm(&sync);
     match blocking(move || w.accept(put.kit, put.rearm)).await {
         Ok(need) => Json(KitNeed { need }).into_response(),
-        Err(r) => r,
+        Err(r) => *r,
     }
 }
 
@@ -130,7 +132,7 @@ async fn file(
     let w = warm(&sync);
     match blocking(move || w.put(&chat, kind, &rel, &sha, &body)).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(r) => r,
+        Err(r) => *r,
     }
 }
 
@@ -146,7 +148,7 @@ async fn touch(State(sync): State<Arc<SyncServer>>, Json(t): Json<Touch>) -> Res
     .await
     {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(r) => r,
+        Err(r) => *r,
     }
 }
 
@@ -160,7 +162,7 @@ async fn release(State(sync): State<Arc<SyncServer>>, Json(r): Json<Release>) ->
     .await
     {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(r) => r,
+        Err(r) => *r,
     }
 }
 
@@ -168,6 +170,6 @@ async fn here(State(sync): State<Arc<SyncServer>>) -> Response {
     let w = warm(&sync);
     match blocking(move || Ok(w.here())).await {
         Ok(h) => Json(h).into_response(),
-        Err(r) => r,
+        Err(r) => *r,
     }
 }

@@ -764,6 +764,21 @@ impl FlyWarm {
         if let Ok(text) = serde_json::to_vec(&staged) {
             let _ = write_atomic(&list, &text);
         }
+        // A folder the command line adds (`--add-dir`) exists on the Mac;
+        // make it here too, empty, when it is under the Mac's home.
+        let args = kit.fly_argv.as_ref().unwrap_or(&kit.argv);
+        for pair in args.windows(2).filter(|w| w[0] == "--add-dir") {
+            let dir = Path::new(&pair[1]);
+            let plain = dir.components().all(|c| {
+                matches!(
+                    c,
+                    std::path::Component::RootDir | std::path::Component::Normal(_)
+                )
+            });
+            if plain && dir.starts_with(&home) {
+                let _ = std::fs::create_dir_all(dir);
+            }
+        }
         let stubs = stubs.to_string_lossy().into_owned();
         let argv = kit
             .fly_argv
@@ -1000,14 +1015,6 @@ pub fn of(home: &Path, binary: &str) -> Arc<FlyWarm> {
     let s = Arc::new(FlyWarm::new(home, Config::from_env(binary)));
     all.push(s.clone());
     s
-}
-
-/// A test's server, put where the routes find it for its home.
-#[cfg(test)]
-pub(crate) fn install(server: Arc<FlyWarm>) {
-    let mut all = lock(&SERVERS);
-    all.retain(|s| s.home != server.home);
-    all.push(server);
 }
 
 /// Tick `server` for the life of the process (`nightloom serve`).

@@ -103,6 +103,13 @@ pub async fn run(args: ServeArgs) -> Result<()> {
         Ok(path) => println!("door: {}", path.display()),
         Err(e) => println!("no door (nightloom chat cannot reach this server): {e}"),
     }
+    // Item 1063b: keep the Mac's chats warm while it is closed — only with
+    // `NIGHTLOOM_FLY_WARM=1` (off otherwise: no kit is taken, nothing runs).
+    let warm = nightloom_service::fly_warm_server::of(&config, &args.claude);
+    if warm.enabled() {
+        println!("keeping Mac chats warm while the Mac is closed: on (NIGHTLOOM_FLY_WARM)");
+    }
+    nightloom_service::fly_warm_server::watch(warm.clone());
     println!("Ctrl-C stops it; the desktop app can open once it has.");
     // Item 781: on the away server, exit by itself after a quiet spell
     // (Fly's proxy auto-stop is off; it would cut a running job).
@@ -122,6 +129,10 @@ pub async fn run(args: ServeArgs) -> Result<()> {
                         let keep = jobs.as_ref().is_some_and(|j| {
                             j.keeps_up(now, chrono::Duration::minutes(serve::KEEP_UP_AHEAD_MINUTES))
                         });
+                        // Item 1063b: a Mac chat still has a ping or a
+                        // compaction to come from here.
+                        let warming = warm.keeps_up(now.timestamp_millis());
+                        let keep = keep || warming;
                         if serve::idle_exit_due(
                             started,
                             remote::last_used(),
