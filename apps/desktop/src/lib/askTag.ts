@@ -42,7 +42,12 @@ interface AskToken extends Tokens.Generic {
   ask: Ask;
 }
 
-const BLOCK = /^ {0,3}<ask>[ \t]*\n?([\s\S]*?)<\/ask>[ \t]*(?:\n+|$)/;
+// Item 1080 (his 2026-12-01 shot: "Should I make … ? - Yes, make both fixes - No, leave the repo as it is for now The
+// researcher has reviewed …"): ~~`</ask>` had to end its line~~ — a reply whose next message's text runs straight on
+// after `</ask>` (a subagent's hand-back woke the main thread mid-turn, and its new text joined the same segment with no
+// break) failed this rule, and the whole block fell through as raw HTML: the tags dropped, the lines collapsed into
+// one run-on paragraph. Text right after `</ask>` now starts the next block.
+const BLOCK = /^ {0,3}<ask>[ \t]*\n?([\s\S]*?)<\/ask>[ \t]*(?:\n+|$|(?=\S))/;
 const START = /^ {0,3}<ask>/m;
 const OPTION = /^\s*(?:[-*•]|\d+[.)])\s+(.*\S)\s*$/;
 
