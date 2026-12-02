@@ -1,0 +1,1087 @@
+//! The Mac's shell for keeping chats warm from the away server while this
+//! Mac is closed (nightshift item 1063b; `nightloom_service::fly_warm` has
+//! the wire, `fly_warm_server` the server's half).
+//!
+//! **Off unless he switches it on** (Settings, [`fw::SWITCH_FILE`]). With
+//! it off, no away server set up, or a server that answers 404 (an older
+//! build) or 503 (its own switch off), this module sends nothing and
+//! `keep_warm` behaves exactly as before it ([`may_ping`] answers
+//! [`Gate::Mac`], [`should_contact`] false). The one exception is a
+//! release still owed from when it was on (below): it is sent once the
+//! server answers, and then nothing more.
+//!
+//! **What it does, switched on:**
+//! - [`replied`] (from `keep_warm::replied`, after the registry took the
+//!   reply): the chat's kit is built off the runtime — its session file,
+//!   the ping's command line, `claude --version`, his auto-compact
+//!   switches, and `fly_warm_env::prepare`'s config files and MCP stubs
+//!   (which can take ~9 s and spawns his MCP servers, so it runs on a
+//!   blocking thread, one at a time per chat; on `Err` the kit goes up
+//!   unarmed and the server never pings it) — and pushed.
+//! - The gate ([`holds_back`], asked by `keep_warm::tick` only for a ping
+//!   that is due): a chat the server holds is pinged by the Mac only while
+//!   its last answered heartbeat is under [`fw::FRESH_MS`] old; otherwise
+//!   it asks the server first (`here`), and after [`fw::ASK_MS`] of failed
+//!   asks it pings as it always did.
+//! - After a Mac ping that read the cache: `warm_touch`.
+//! - [`watch`] (every [`LOOP`]): a heartbeat while the server holds a chat
+//!   (every [`fw::HEARTBEAT_MS`]), once at launch and once after a wake
+//!   (so a relaunched or woken Mac learns what the server holds and stops
+//!   it), and the releases owed. Each answer's ping lines go into the
+//!   chats' `keep-warm.jsonl` (`Registry::fly_pinged`), a compaction the
+//!   server made is offered to `fly_compact::offered`, and the held set is
+//!   rebuilt from the answer.
+//! - **Release** (here first, its lines applied and its compactions
+//!   offered, then `warm_release` — so nothing the server did is lost): a
+//!   held chat whose Mac run ended (he sent, its keep-warm switched off,
+//!   Stop, its tab closed, the chat deleted or moved, a ping missed), every
+//!   held chat when he turns the switch off, and a held chat this run has
+//!   no keep-warm run for [`ORPHAN_GRACE_MS`] after the first answer (a
+//!   relaunch's chat whose tab did not come back: while the Mac is up the
+//!   server would never ping it, and the Mac does not either). A release
+//!   the server did not take is kept in `<config>/fly-warm-owed.json` and
+//!   sent at the next answer, after a relaunch too.
+//!
+//! **Not done:** nothing is pushed at sleep — no will-sleep hook exists in
+//! `wake.rs`/`power.rs` (only wake detection), and the kit is already
+//! current after each reply. A quit releases nothing: the server keeps the
+//! chats warm while the Mac is closed, as intended.
+//!
+//! Never logged: the token. A logged error names the server's address at
+//! most (no token is ever in it).
+
+use nightloom_core::Session;
+use nightloom_service::fly_warm::{self as fw, HereKit, Kit, KitCompact, KitInput, Touch};
+use nightloom_service::keep_warm::{self, KitFacts, Policy};
+use nightloom_service::{auto_compact, cache_miss, cli_update, fly_compact, fly_warm_env, store};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+
+/// How often the loop looks.
+const LOOP: Duration = Duration::from_secs(15);
+/// A server that answered 404 or 503 is not asked again for this long
+/// (turning the switch on again asks at once).
+const OLD_FOR_MS: i64 = 3_600_000;
+/// A server that does not answer is asked again at most this often.
+const RETRY_MS: i64 = 60_000;
+/// A chat the server holds that this run has no keep-warm run for is
+/// released this long after the first answer (restored tabs offer theirs
+/// within a minute of launch).
+const ORPHAN_GRACE_MS: i64 = 3 * 60_000;
+/// A loop pass this much later than [`LOOP`] means the Mac slept.
+const WAKE_GAP_MS: i64 = 60_000;
+/// Releases not yet taken by the server, in the config directory.
+const OWED_FILE: &str = "fly-warm-owed.json";
+/// In the owed set: release whatever the server holds (the switch went off
+/// before this run heard what that is).
+const OWED_ALL: &str = "*";
+
+/// What the server holds for a chat, as its last answer (or this run's
+/// push) said.
+#[derive(Debug, Clone)]
+struct Held {
+    /// This run pushed it (so the run's end releases it at once).
+    ours: bool,
+}
+
+#[derive(Default)]
+struct Shell {
+    on: bool,
+    held: HashMap<String, Held>,
+    owed: BTreeSet<String>,
+    /// The last answered heartbeat, unix ms.
+    contact_ms: Option<i64>,
+    first_contact_ms: Option<i64>,
+    /// The first failed ask since the last answer.
+    failing_since: Option<i64>,
+    last_try_ms: Option<i64>,
+    /// A 404 or 503: not asked again before this.
+    old_until: Option<i64>,
+    why: Option<String>,
+    no_server: bool,
+    launch_done: bool,
+    wake_due: bool,
+    rearm: bool,
+    stopped: Option<String>,
+    server_cli: Option<String>,
+    mac_cli: Option<String>,
+    building: HashSet<String>,
+    again: HashSet<String>,
+    logged: HashSet<(String, String)>,
+    told: Option<FlyStatus>,
+}
+
+impl Shell {
+    fn old(&self, now: i64) -> bool {
+        self.old_until.is_some_and(|t| t > now)
+    }
+
+    /// The server is in play: something may be sent.
+    fn in_play(&self, now: i64) -> bool {
+        (self.on || !self.owed.is_empty()) && !self.no_server && !self.old(now)
+    }
+}
+
+static SHELL: LazyLock<Mutex<Shell>> = LazyLock::new(Mutex::default);
+/// One `here` (and its releases) at a time.
+static SETTLING: AtomicBool = AtomicBool::new(false);
+
+/// Lock order: the keep-warm registry may be locked before this, never
+/// after — so nothing here asks the registry while holding it.
+fn shell() -> MutexGuard<'static, Shell> {
+    SHELL.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+fn config() -> Option<PathBuf> {
+    nightloom_service::project::config_dir()
+}
+
+fn log(text: &str) {
+    crate::wake::log("fly-warm", text);
+}
+
+/// Log `why` for `chat` once per run (a reason that repeats every reply
+/// says so once).
+fn log_once(chat: &str, why: &str) {
+    if shell().logged.insert((chat.to_string(), why.to_string())) {
+        log(&format!("chat {chat}: {why}"));
+    }
+}
+
+// ---------- the pure decisions ----------
+
+/// May the Mac ping a chat now ([`may_ping`])?
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gate {
+    /// The server is not in it: the Mac pings as it always did, and
+    /// nothing is sent.
+    Mac,
+    /// The server holds the chat but the Mac is fresh (or the server has
+    /// not answered for [`fw::ASK_MS`]): the Mac pings.
+    Ping,
+    /// Ask the server first (`here`); skip this tick.
+    Ask,
+}
+
+/// `in_play`: the switch is on (or a release is owed), a server is set up
+/// and not old. `held`: the server holds this chat. `contact_age_ms`: since
+/// the last answered heartbeat. `failing_for_ms`: since the first failed
+/// ask after it.
+pub fn may_ping(
+    in_play: bool,
+    held: bool,
+    contact_age_ms: Option<i64>,
+    failing_for_ms: Option<i64>,
+) -> Gate {
+    if !in_play || !held {
+        return Gate::Mac;
+    }
+    if contact_age_ms.is_some_and(|a| (0..fw::FRESH_MS).contains(&a)) {
+        return Gate::Ping;
+    }
+    if failing_for_ms.is_some_and(|f| f >= fw::ASK_MS) {
+        return Gate::Ping;
+    }
+    Gate::Ask
+}
+
+/// What the loop knows when it decides whether to ask the server.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Want {
+    pub on: bool,
+    pub owed: bool,
+    pub has_server: bool,
+    pub old: bool,
+    pub held: bool,
+    pub launch_done: bool,
+    pub wake_due: bool,
+    /// Since the last answered heartbeat.
+    pub here_age_ms: Option<i64>,
+    /// Since the last failed ask, while the server is failing.
+    pub failed_ago_ms: Option<i64>,
+}
+
+/// Should the loop send anything now? Never with the switch off and no
+/// release owed, no server, or a server that is old; else a release owed,
+/// the first pass after launch or a wake, or a heartbeat due while the
+/// server holds a chat. A failing server is asked at most every
+/// [`RETRY_MS`].
+pub fn should_contact(w: &Want) -> bool {
+    if !(w.on || w.owed) || !w.has_server || w.old {
+        return false;
+    }
+    if w.failed_ago_ms.is_some_and(|a| (0..RETRY_MS).contains(&a)) {
+        return false;
+    }
+    if w.owed {
+        return true;
+    }
+    !w.launch_done
+        || w.wake_due
+        || (w.held
+            && w.here_age_ms
+                .is_none_or(|a| !(0..fw::HEARTBEAT_MS).contains(&a)))
+}
+
+/// A heartbeat's `ask_dir` is written to: taken only when it is an
+/// absolute `…/ask/<chat>` folder for this chat.
+pub fn ask_dir_ok(chat: &str, ask_dir: &str) -> bool {
+    let p = Path::new(ask_dir);
+    !chat.is_empty()
+        && chat.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && p.is_absolute()
+        && p.file_name().is_some_and(|n| n == chat)
+        && p.parent()
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == "ask")
+        && !ask_dir.split('/').any(|s| s == "..")
+}
+
+// ---------- the status ----------
+
+/// What Settings shows, and the `fly-warm` event.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FlyStatus {
+    pub on: bool,
+    /// `off` | `no-server` | `old` | `unreachable` | `checking` | `ok`.
+    pub server: &'static str,
+    /// Why, for `old` and `unreachable`.
+    pub why: Option<String>,
+    /// The server stopped all its pings after a miss (lifted by turning
+    /// the switch on again).
+    pub stopped: Option<String>,
+    pub server_cli: Option<String>,
+    pub mac_cli: Option<String>,
+    pub held: Vec<String>,
+    /// Releases the server has not taken yet.
+    pub owed: usize,
+    pub last_contact_ms: Option<i64>,
+}
+
+fn status_of(s: &Shell, now: i64) -> FlyStatus {
+    let server = if !s.on {
+        "off"
+    } else if s.no_server {
+        "no-server"
+    } else if s.old(now) {
+        "old"
+    } else if s.failing_since.is_some() {
+        "unreachable"
+    } else if s.contact_ms.is_some() {
+        "ok"
+    } else {
+        "checking"
+    };
+    let mut held: Vec<String> = s.held.keys().cloned().collect();
+    held.sort();
+    FlyStatus {
+        on: s.on,
+        server,
+        why: if matches!(server, "old" | "unreachable") {
+            s.why.clone()
+        } else {
+            None
+        },
+        stopped: s.stopped.clone(),
+        server_cli: s.server_cli.clone(),
+        mac_cli: s.mac_cli.clone(),
+        held,
+        owed: s.owed.len(),
+        last_contact_ms: s.contact_ms,
+    }
+}
+
+/// Tell the window when the status changed.
+fn tell(app: &AppHandle) {
+    let now = now_ms();
+    let st = {
+        let mut s = shell();
+        let st = status_of(&s, now);
+        if s.told.as_ref() == Some(&st) {
+            return;
+        }
+        s.told = Some(st.clone());
+        st
+    };
+    let _ = app.emit("fly-warm", &st);
+}
+
+// ---------- the owed releases ----------
+
+#[derive(Serialize, Deserialize, Default)]
+struct OwedFile {
+    chats: Vec<String>,
+}
+
+fn load_owed() -> BTreeSet<String> {
+    config()
+        .and_then(|d| std::fs::read(d.join(OWED_FILE)).ok())
+        .and_then(|b| serde_json::from_slice::<OwedFile>(&b).ok())
+        .map(|f| f.chats.into_iter().collect())
+        .unwrap_or_default()
+}
+
+fn save_owed(owed: &BTreeSet<String>) {
+    let Some(dir) = config() else { return };
+    let path = dir.join(OWED_FILE);
+    if owed.is_empty() {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    let file = OwedFile {
+        chats: owed.iter().cloned().collect(),
+    };
+    let tmp = path.with_extension("json.tmp");
+    if let Ok(text) = serde_json::to_string(&file)
+        && std::fs::write(&tmp, text).is_ok()
+    {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+/// Owe a release for `chat` when the server holds it (its Mac run ended).
+/// Sent at the loop's next pass.
+pub fn release_later(chat: &str) {
+    let mut s = shell();
+    if s.held.contains_key(chat) && s.owed.insert(chat.to_string()) {
+        save_owed(&s.owed);
+    }
+}
+
+// ---------- the hooks keep_warm calls ----------
+
+/// The chat's reply landed and the registry took it: push its kit.
+pub fn replied(app: &AppHandle, session: &Session) {
+    {
+        let s = shell();
+        if !s.on || s.no_server || s.old(now_ms()) {
+            return;
+        }
+    }
+    start_push(
+        app,
+        &session.id,
+        Some(nightloom_service::fly_compact::counts(session)),
+    );
+}
+
+/// Push `chat`'s kit in a task; one at a time per chat (a reply that
+/// lands meanwhile pushes again after it, from the registry's newest).
+fn start_push(app: &AppHandle, chat: &str, counts: Option<(usize, usize)>) {
+    {
+        let mut s = shell();
+        if s.building.contains(chat) {
+            s.again.insert(chat.to_string());
+            return;
+        }
+        s.building.insert(chat.to_string());
+    }
+    let (app, chat) = (app.clone(), chat.to_string());
+    tauri::async_runtime::spawn(async move {
+        let mut counts = counts;
+        loop {
+            push_kit(&app, &chat, counts).await;
+            let more = {
+                let mut s = shell();
+                let more = s.again.remove(&chat);
+                if !more {
+                    s.building.remove(&chat);
+                }
+                more
+            };
+            if !more {
+                break;
+            }
+            counts = None;
+        }
+        tell(&app);
+    });
+}
+
+/// The gate, asked by `keep_warm::tick` for a ping that is due (under the
+/// registry's lock: this takes only the shell's). `true` holds the ping
+/// back this tick while the server is asked.
+pub fn holds_back(app: &AppHandle, chat: &str) -> bool {
+    let now = now_ms();
+    let gate = {
+        let s = shell();
+        may_ping(
+            s.in_play(now),
+            s.held.contains_key(chat) || s.owed.contains(chat),
+            s.contact_ms.map(|c| now - c),
+            s.failing_since.map(|f| now - f),
+        )
+    };
+    match gate {
+        Gate::Mac | Gate::Ping => false,
+        Gate::Ask => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { settle(&app).await });
+            true
+        }
+    }
+}
+
+/// The Mac's own ping of `chat`, sent at `sent_ms`, ended: when it read
+/// the cache and the server holds the chat, tell the server.
+pub fn mac_pinged(app: &AppHandle, chat: &str, sent_ms: i64) {
+    if !shell().held.contains_key(chat) {
+        return;
+    }
+    let Some(holder) = app.try_state::<crate::keep_warm::Holder>() else {
+        return;
+    };
+    let Some(facts) = holder.0.kit_facts(chat) else {
+        return;
+    };
+    let Some(touched) = facts.touched_ms.filter(|t| *t >= sent_ms) else {
+        return;
+    };
+    let Some(Ok(client)) = config().and_then(|c| fw::away_client(&c)) else {
+        return;
+    };
+    let touch = Touch {
+        chat: chat.to_string(),
+        reply_sent_ms: facts.reply.sent_ms,
+        touched_ms: touched,
+    };
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = client.warm_touch(&touch).await {
+            log(&format!("chat {}: touch not sent: {e}", touch.chat));
+        }
+    });
+}
+
+// ---------- the kit ----------
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+/// `(replies, his messages)` from the chat's log on disk (`facts.dir` is
+/// `<log dir>/ask/<chat>`).
+fn counts_on_disk(dir: &Path, chat: &str) -> Result<(usize, usize), String> {
+    let log_dir = dir
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("the chat's folder has no log folder")?;
+    let path = store::find_by_prefix(log_dir, chat).map_err(|e| e.to_string())?;
+    let session = Session::load(path).map_err(|e| e.to_string())?;
+    Ok(fly_compact::counts(&session))
+}
+
+/// A kit, its files' sources (same order as `kit.files`), and why it goes
+/// up unarmed, if it does. Blocking: hashes the session file, asks
+/// `claude --version`, and may spawn his MCP servers (`prepare`).
+fn make_kit(
+    chat: &str,
+    facts: &KitFacts,
+    policy: &Policy,
+    counts: Option<(usize, usize)>,
+) -> Result<(Kit, Vec<PathBuf>, Option<String>), String> {
+    let home = home().ok_or("no home folder")?;
+    fw::eligible(&facts.spec, &home).map_err(str::to_string)?;
+    let command = facts
+        .spec
+        .ping_command(keep_warm::PING_PROMPT)
+        .ok_or("the chat's agent has no ping")?;
+    let session_file = cache_miss::cli_file(&facts.spec.workspace, facts.spec.resume.as_deref())
+        .filter(|p| p.is_file())
+        .ok_or("the chat's Claude Code session file was not found")?;
+    let bytes = std::fs::read(&session_file)
+        .map_err(|e| format!("could not read the session file: {e}"))?;
+    let session = (
+        nightloom_service::sync::manifest::sha256_hex(&bytes),
+        bytes.len() as u64,
+    );
+    drop(bytes);
+    let cli_version = cli_update::cached_version(Path::new(&command.binary))
+        .ok_or("claude --version gave no version")?;
+    let counts = match counts {
+        Some(c) => c,
+        None => counts_on_disk(&facts.dir, chat)?,
+    };
+    let config = config();
+    let compact = KitCompact {
+        on: auto_compact::load_default(config.as_deref())
+            && !auto_compact::ChatFile::load(&facts.dir).never,
+        floor: auto_compact::FLOOR,
+        replies: counts.0,
+        his_messages: counts.1,
+        extra: fly_compact::kit_extra(
+            &facts.spec.workspace,
+            chat,
+            facts.spec.safe_mode,
+            facts.spec.use_subscription,
+        ),
+    };
+    let scratch = config
+        .unwrap_or_else(std::env::temp_dir)
+        .join("fly-warm")
+        .join("env");
+    let mut sources = vec![session_file.clone()];
+    let (env, unarmed) = match fly_warm_env::prepare(&home, &command, &scratch) {
+        Ok(e) => {
+            let (files, paths): (Vec<_>, Vec<_>) = e.files.into_iter().unzip();
+            sources.extend(paths);
+            (Some((files, e.fly_argv)), None)
+        }
+        Err(why) => (None, Some(why)),
+    };
+    let user = std::env::var("USER").unwrap_or_default();
+    let kit = fw::build_kit(KitInput {
+        chat,
+        facts,
+        policy,
+        command: &command,
+        session_file: &session_file,
+        session,
+        home: &home,
+        user: &user,
+        shell: std::env::var("SHELL").ok(),
+        utc_offset_s: chrono::Local::now().offset().local_minus_utc(),
+        cli_version: &cli_version,
+        compact,
+        env,
+        now_ms: now_ms(),
+    })?;
+    Ok((kit, sources, unarmed))
+}
+
+async fn push_kit(app: &AppHandle, chat: &str, counts: Option<(usize, usize)>) {
+    let Some(holder) = app.try_state::<crate::keep_warm::Holder>() else {
+        return;
+    };
+    // No run here (keep-warm off, missed, stopped): nothing is sent.
+    let Some(facts) = holder.0.kit_facts(chat) else {
+        return;
+    };
+    let client = match config().and_then(|c| fw::away_client(&c)) {
+        Some(Ok(c)) => c,
+        Some(Err(e)) => {
+            log_once(chat, &e);
+            return;
+        }
+        None => {
+            shell().no_server = true;
+            return;
+        }
+    };
+    let rearm = shell().rearm;
+    let policy = Policy::load(config().as_deref());
+    let c = chat.to_string();
+    let made =
+        tauri::async_runtime::spawn_blocking(move || make_kit(&c, &facts, &policy, counts)).await;
+    let (kit, sources, unarmed) = match made {
+        Ok(Ok(x)) => x,
+        Ok(Err(why)) => {
+            log_once(chat, &format!("no kit, the Mac alone keeps it warm: {why}"));
+            return;
+        }
+        Err(e) => {
+            log_once(chat, &format!("no kit: {e}"));
+            return;
+        }
+    };
+    if let Some(why) = unarmed {
+        log_once(
+            chat,
+            &format!("kit goes up unarmed (the server will not ping it): {why}"),
+        );
+    }
+    match fw::push(&client, &kit, &sources, rearm).await {
+        Ok(sent) => {
+            let mut s = shell();
+            s.held.insert(chat.to_string(), Held { ours: true });
+            s.owed.remove(chat);
+            if !s.on {
+                // Switched off while it went up.
+                s.owed.insert(chat.to_string());
+                save_owed(&s.owed);
+            }
+            if rearm {
+                s.rearm = false;
+            }
+            s.mac_cli = Some(kit.cli_version.clone());
+            drop(s);
+            log(&format!(
+                "chat {chat}: kit pushed ({} files, {sent} sent{})",
+                kit.files.len(),
+                if kit.env_ready { "" } else { ", unarmed" }
+            ));
+        }
+        Err(e) => {
+            note_failure(&e, now_ms());
+            log_once(chat, &format!("kit not pushed: {e}"));
+        }
+    }
+}
+
+// ---------- here, apply, release ----------
+
+fn note_failure(e: &str, now: i64) {
+    let mut s = shell();
+    s.last_try_ms = Some(now);
+    if fw::server_is_old(e) {
+        s.old_until = Some(now + OLD_FOR_MS);
+        s.why = Some("the away server is an older build, without this".into());
+    } else if fw::server_is_off(e) {
+        s.old_until = Some(now + OLD_FOR_MS);
+        s.why = Some("the away server's own switch for this is off".into());
+    } else {
+        s.failing_since.get_or_insert(now);
+        s.why = Some(e.chars().take(200).collect());
+    }
+}
+
+/// The server's lines into each chat's file; the held set rebuilt from
+/// the answer. Returns the kits with a compaction waiting.
+fn apply(app: &AppHandle, here: &fw::Here, now: i64) -> Vec<HereKit> {
+    let holder = app.try_state::<crate::keep_warm::Holder>();
+    let mut offered = Vec::new();
+    for k in &here.kits {
+        if !ask_dir_ok(&k.chat, &k.ask_dir) {
+            log(&format!(
+                "chat {}: the server's folder for it is not a chat folder; its lines are not written",
+                k.chat
+            ));
+            continue;
+        }
+        if let Some(h) = &holder
+            && !k.pings.is_empty()
+        {
+            let dir = Path::new(&k.ask_dir);
+            let have: Vec<i64> = keep_warm::read_pings(dir)
+                .iter()
+                .filter(|l| l.by_fly())
+                .map(|l| l.sent_ms)
+                .collect();
+            let fresh: Vec<_> = k
+                .pings
+                .iter()
+                .filter(|l| !have.contains(&l.sent_ms))
+                .collect();
+            let n = h.0.fly_pinged(&k.chat, dir, k.reply_sent_ms, &k.pings);
+            if n > 0 {
+                crate::keep_warm::tell_chat(app, &k.chat);
+                let cost: f64 = fresh.iter().filter_map(|l| l.cost_usd).sum();
+                let read: u64 = fresh.iter().map(|l| l.cache_read).sum();
+                log(&format!(
+                    "chat {}: {n} pings by the away server pulled in",
+                    k.chat
+                ));
+                let _ = app.emit(
+                    "fly-warm-pings",
+                    serde_json::json!({
+                        "chat": k.chat, "pings": n, "cost_usd": cost, "cache_read": read,
+                    }),
+                );
+            }
+        }
+        if !k.compaction.is_null() {
+            offered.push(k.clone());
+        }
+    }
+    let mut s = shell();
+    let before = std::mem::take(&mut s.held);
+    for k in here.kits.iter().filter(|k| ask_dir_ok(&k.chat, &k.ask_dir)) {
+        s.held.insert(
+            k.chat.clone(),
+            Held {
+                ours: before.get(&k.chat).is_some_and(|h| h.ours),
+            },
+        );
+    }
+    s.contact_ms = Some(now);
+    s.first_contact_ms.get_or_insert(now);
+    s.failing_since = None;
+    s.last_try_ms = Some(now);
+    s.why = None;
+    s.launch_done = true;
+    s.wake_due = false;
+    s.stopped = here.stopped.clone();
+    s.server_cli = here.cli_version.clone();
+    if !here.enabled {
+        s.old_until = Some(now + OLD_FOR_MS);
+        s.why = Some("the away server's own switch for this is off".into());
+    }
+    offered
+}
+
+/// Owe a release for each held chat whose Mac run ended (or every held
+/// chat, with the switch off). Takes the registry's lock with the shell's
+/// released.
+fn sweep(app: &AppHandle, now: i64) {
+    let (on, chats, grace_over) = {
+        let s = shell();
+        let grace_over = s
+            .first_contact_ms
+            .is_some_and(|f| now - f >= ORPHAN_GRACE_MS);
+        let chats: Vec<(String, bool)> = s.held.iter().map(|(c, h)| (c.clone(), h.ours)).collect();
+        (s.on, chats, grace_over)
+    };
+    if chats.is_empty() {
+        return;
+    }
+    let holder = app.try_state::<crate::keep_warm::Holder>();
+    let ended: Vec<String> = chats
+        .into_iter()
+        .filter(|(chat, ours)| {
+            !on || ((*ours || grace_over)
+                && holder
+                    .as_ref()
+                    .is_none_or(|h| h.0.kit_facts(chat).is_none()))
+        })
+        .map(|(c, _)| c)
+        .collect();
+    if ended.is_empty() {
+        return;
+    }
+    let mut s = shell();
+    let before = s.owed.len();
+    s.owed.extend(ended);
+    if s.owed.len() != before {
+        save_owed(&s.owed);
+    }
+}
+
+/// One heartbeat: `here`, its lines applied, its compactions offered,
+/// then the releases owed. One at a time.
+async fn settle(app: &AppHandle) {
+    if SETTLING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            SETTLING.store(false, Ordering::SeqCst);
+        }
+    }
+    let _done = Done;
+    let now = now_ms();
+    let client = match config().and_then(|c| fw::away_client(&c)) {
+        Some(Ok(c)) => c,
+        Some(Err(e)) => {
+            log_once("-", &e);
+            shell().no_server = true;
+            tell(app);
+            return;
+        }
+        None => {
+            shell().no_server = true;
+            tell(app);
+            return;
+        }
+    };
+    shell().no_server = false;
+    let here = match client.warm_here().await {
+        Ok(h) => h,
+        Err(e) => {
+            note_failure(&e, now);
+            tell(app);
+            return;
+        }
+    };
+    let compactions = apply(app, &here, now_ms());
+    for kit in &compactions {
+        crate::fly_compact::offered(app, &client, kit).await;
+    }
+    {
+        let mut s = shell();
+        if s.owed.remove(OWED_ALL) {
+            let held: Vec<String> = s.held.keys().cloned().collect();
+            s.owed.extend(held);
+            save_owed(&s.owed);
+        }
+    }
+    sweep(app, now_ms());
+    let release: Vec<String> = shell().owed.iter().cloned().collect();
+    if !release.is_empty() {
+        match client.warm_release(&release).await {
+            Ok(()) => {
+                let mut s = shell();
+                for c in &release {
+                    s.owed.remove(c);
+                    s.held.remove(c);
+                }
+                save_owed(&s.owed);
+                drop(s);
+                log(&format!(
+                    "released {} chats to the Mac alone: {}",
+                    release.len(),
+                    release.join(", ")
+                ));
+            }
+            Err(e) => {
+                note_failure(&e, now_ms());
+                log(&format!(
+                    "release not taken (sent again at the next answer): {e}"
+                ));
+            }
+        }
+    }
+    tell(app);
+}
+
+/// The loop, for the life of the app. Never blocks the start: the first
+/// look is a [`LOOP`] after launch.
+pub fn watch(app: AppHandle) {
+    {
+        let mut s = shell();
+        s.on = fw::load_switch(config().as_deref());
+        s.owed = load_owed();
+    }
+    tauri::async_runtime::spawn(async move {
+        let mut last = now_ms();
+        loop {
+            tokio::time::sleep(LOOP).await;
+            let now = now_ms();
+            let slept = now - last > LOOP.as_millis() as i64 + WAKE_GAP_MS;
+            last = now;
+            {
+                let mut s = shell();
+                if slept {
+                    s.wake_due = true;
+                }
+                if !s.on && s.owed.is_empty() && s.held.is_empty() {
+                    // Off, as before this module: nothing read, nothing sent.
+                    continue;
+                }
+            }
+            sweep(&app, now);
+            let has_server = config()
+                .and_then(|c| fw::away_client(&c))
+                .is_some_and(|c| c.is_ok());
+            let want = {
+                let mut s = shell();
+                s.no_server = !has_server;
+                Want {
+                    on: s.on,
+                    owed: !s.owed.is_empty(),
+                    has_server,
+                    old: s.old(now),
+                    held: !s.held.is_empty(),
+                    launch_done: s.launch_done,
+                    wake_due: s.wake_due,
+                    here_age_ms: s.contact_ms.map(|c| now - c),
+                    failed_ago_ms: s.failing_since.and(s.last_try_ms).map(|t| now - t),
+                }
+            };
+            if should_contact(&want) {
+                settle(&app).await;
+            }
+            tell(&app);
+        }
+    });
+}
+
+// ---------- commands ----------
+
+/// Settings' row: the switch and the server's state.
+#[tauri::command]
+pub fn fly_warm_status() -> FlyStatus {
+    status_of(&shell(), now_ms())
+}
+
+/// His switch. On: the next kit lifts a stop the server set after a miss,
+/// every chat with a run here gets its kit now, and an old mark is
+/// forgotten (he may have just deployed). Off: every held chat is released
+/// after a last `here`; one the server did not take is retried at its
+/// next answer (`fly-warm-owed.json`, across relaunches).
+#[tauri::command]
+pub async fn fly_warm_set(app: AppHandle, on: bool) -> Result<FlyStatus, String> {
+    let dir = config().ok_or("no config folder to keep the setting in")?;
+    fw::save_switch(&dir, on)?;
+    {
+        let mut s = shell();
+        s.on = on;
+        if on {
+            s.rearm = true;
+            s.old_until = None;
+            s.failing_since = None;
+            s.launch_done = false;
+        } else {
+            let held: Vec<String> = s.held.keys().cloned().collect();
+            s.owed.extend(held);
+            if !s.launch_done {
+                // Not heard from the server this run: release whatever it
+                // holds once it answers.
+                s.owed.insert(OWED_ALL.to_string());
+            }
+            save_owed(&s.owed);
+        }
+    }
+    if on && let Some(holder) = app.try_state::<crate::keep_warm::Holder>() {
+        let chats: Vec<String> = holder
+            .0
+            .on()
+            .into_iter()
+            .filter(|c| holder.0.kit_facts(c).is_some())
+            .collect();
+        for chat in chats {
+            start_push(&app, &chat, None);
+        }
+    }
+    let a = app.clone();
+    tauri::async_runtime::spawn(async move { settle(&a).await });
+    tell(&app);
+    Ok(status_of(&shell(), now_ms()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_gate_sends_nothing_unless_the_server_is_in_play_and_holds_the_chat() {
+        // Switch off (or no server, or an old one): the Mac as before.
+        assert_eq!(may_ping(false, true, None, None), Gate::Mac);
+        assert_eq!(may_ping(false, true, Some(10), None), Gate::Mac);
+        // On, but the server does not hold this chat.
+        assert_eq!(may_ping(true, false, None, None), Gate::Mac);
+        // Held and fresh: the Mac pings.
+        assert_eq!(may_ping(true, true, Some(0), None), Gate::Ping);
+        assert_eq!(
+            may_ping(true, true, Some(fw::FRESH_MS - 1), None),
+            Gate::Ping
+        );
+        // Held and stale (a sleep): ask first.
+        assert_eq!(may_ping(true, true, Some(fw::FRESH_MS), None), Gate::Ask);
+        assert_eq!(may_ping(true, true, None, None), Gate::Ask);
+        assert_eq!(
+            may_ping(true, true, Some(-5), None),
+            Gate::Ask,
+            "the clock went back"
+        );
+        // The server has not answered for ASK_MS: the Mac pings anyway.
+        assert_eq!(may_ping(true, true, None, Some(fw::ASK_MS - 1)), Gate::Ask);
+        assert_eq!(may_ping(true, true, None, Some(fw::ASK_MS)), Gate::Ping);
+    }
+
+    #[test]
+    fn with_the_switch_off_and_nothing_owed_nothing_is_sent() {
+        let base = Want {
+            has_server: true,
+            held: true,
+            wake_due: true,
+            ..Want::default()
+        };
+        assert!(!should_contact(&base), "off, nothing owed");
+        assert!(
+            should_contact(&Want { owed: true, ..base }),
+            "a release owed"
+        );
+        let on = Want { on: true, ..base };
+        assert!(should_contact(&on));
+        assert!(
+            !should_contact(&Want {
+                has_server: false,
+                ..on
+            }),
+            "no server"
+        );
+        assert!(
+            !should_contact(&Want {
+                old: true,
+                owed: true,
+                ..on
+            }),
+            "404/503"
+        );
+    }
+
+    #[test]
+    fn the_heartbeat_runs_only_while_something_is_held_beyond_launch_and_wake() {
+        let on = Want {
+            on: true,
+            has_server: true,
+            launch_done: true,
+            ..Want::default()
+        };
+        assert!(!should_contact(&on), "nothing held, launch done, no wake");
+        assert!(
+            should_contact(&Want {
+                launch_done: false,
+                ..on
+            }),
+            "once at launch"
+        );
+        assert!(
+            should_contact(&Want {
+                wake_due: true,
+                ..on
+            }),
+            "once after a wake"
+        );
+        let held = Want { held: true, ..on };
+        assert!(should_contact(&held), "never answered");
+        assert!(!should_contact(&Want {
+            here_age_ms: Some(fw::HEARTBEAT_MS - 1),
+            ..held
+        }));
+        assert!(should_contact(&Want {
+            here_age_ms: Some(fw::HEARTBEAT_MS),
+            ..held
+        }));
+        // A failing server is asked at most every RETRY_MS.
+        assert!(!should_contact(&Want {
+            failed_ago_ms: Some(RETRY_MS - 1),
+            ..held
+        }));
+        assert!(should_contact(&Want {
+            failed_ago_ms: Some(RETRY_MS),
+            ..held
+        }));
+    }
+
+    #[test]
+    fn a_heartbeat_writes_only_into_the_chats_own_folder() {
+        assert!(ask_dir_ok("abc-1", "/Users/x/.nightloom/logs/ask/abc-1"));
+        assert!(!ask_dir_ok("abc-1", "/Users/x/.nightloom/logs/ask/other"));
+        assert!(!ask_dir_ok("abc-1", "relative/ask/abc-1"));
+        assert!(!ask_dir_ok("abc-1", "/Users/x/elsewhere/abc-1"));
+        assert!(!ask_dir_ok("abc-1", "/Users/x/../ask/abc-1"));
+        assert!(!ask_dir_ok("../x", "/Users/x/ask/../x"));
+        assert!(!ask_dir_ok("", "/ask/"));
+    }
+
+    #[test]
+    fn the_status_names_the_servers_state_in_one_word() {
+        let mut s = Shell::default();
+        assert_eq!(status_of(&s, 0).server, "off");
+        s.on = true;
+        assert_eq!(status_of(&s, 0).server, "checking");
+        s.contact_ms = Some(1);
+        assert_eq!(status_of(&s, 0).server, "ok");
+        s.failing_since = Some(1);
+        s.why = Some("down".into());
+        let st = status_of(&s, 0);
+        assert_eq!(
+            (st.server, st.why.as_deref()),
+            ("unreachable", Some("down"))
+        );
+        s.old_until = Some(10);
+        assert_eq!(status_of(&s, 5).server, "old");
+        assert_eq!(status_of(&s, 10).server, "unreachable", "the hour passed");
+        s.no_server = true;
+        assert_eq!(status_of(&s, 0).server, "no-server");
+        // In play: off with a release owed still is.
+        let mut off = Shell::default();
+        assert!(!off.in_play(0));
+        off.owed.insert("c".into());
+        assert!(off.in_play(0));
+        off.old_until = Some(5);
+        assert!(!off.in_play(0));
+    }
+}

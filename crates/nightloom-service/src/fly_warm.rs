@@ -434,6 +434,34 @@ pub fn server_is_old(err: &str) -> bool {
     err.contains("has no sync routes")
 }
 
+/// The server has the warm routes but its own switch is off
+/// (`NIGHTLOOM_FLY_WARM` unset: `Refuse::Off`, a 503). The Mac then
+/// behaves as with its switch off.
+pub fn server_is_off(err: &str) -> bool {
+    err.contains("answered 503")
+}
+
+/// The away server's client, from `<config>/away.json`'s `url` and the
+/// away token (as `sync::lease::MacAway::load` reads them) — `None` while
+/// no server is set up (no URL, or no token). The token goes only into
+/// the client.
+pub fn away_client(config: &Path) -> Option<Result<Client, String>> {
+    #[derive(Deserialize, Default)]
+    struct AwayUrl {
+        #[serde(default)]
+        url: String,
+    }
+    let file: AwayUrl = std::fs::read(config.join("away.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    if file.url.trim().is_empty() {
+        return None;
+    }
+    let token = crate::sync::read_away_token(config)?;
+    Some(Client::new(&file.url, &token))
+}
+
 impl Client {
     /// Send the kit's manifest; the answer names the files to send.
     pub async fn warm_kit(&self, put: &KitPut) -> Result<KitNeed, String> {
@@ -522,6 +550,23 @@ mod tests {
         assert!(!load_switch(Some(&d)));
         std::fs::write(d.join(SWITCH_FILE), "not json").unwrap();
         assert!(!load_switch(Some(&d)), "a broken file is off");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn no_away_url_or_no_token_is_no_server() {
+        let d = std::env::temp_dir().join(format!("nl-1063-away-client-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("remote")).unwrap();
+        assert!(away_client(&d).is_none(), "no away.json");
+        std::fs::write(d.join("away.json"), r#"{"url":""}"#).unwrap();
+        assert!(away_client(&d).is_none(), "sync off");
+        std::fs::write(d.join("away.json"), r#"{"url":"https://x.example"}"#).unwrap();
+        assert!(away_client(&d).is_none(), "no token file");
+        std::fs::write(crate::sync::away_token_path(&d), "t\n").unwrap();
+        assert!(matches!(away_client(&d), Some(Ok(_))));
+        assert!(server_is_off("the away server answered 503: off"));
+        assert!(!server_is_off("the away server answered 500: x"));
         let _ = std::fs::remove_dir_all(&d);
     }
 

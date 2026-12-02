@@ -67,7 +67,7 @@ impl Auto {
 /// Whether chat `chat` has a message waiting to go: a spec kept for a later
 /// send (a scheduled message or a limit resume), or a chat the window
 /// reported (scheduled, queued or held).
-fn queued_for(app: &AppHandle, state: &AppState, chat: &str) -> bool {
+pub(crate) fn queued_for(app: &AppHandle, state: &AppState, chat: &str) -> bool {
     state.agents.reserved(chat)
         || app
             .try_state::<Auto>()

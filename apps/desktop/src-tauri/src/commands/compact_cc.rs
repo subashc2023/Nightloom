@@ -636,7 +636,7 @@ pub(crate) async fn apply_fly(
     draft.line.engine = "claude-code".into();
     draft.line.trigger = auto_compact::TRIGGER_FLY.into();
     draft.line.surface = fly_compact::SURFACE.into();
-    let out = fly_run(state, chat, project, ask_dir, r, &mut draft).await;
+    let out = fly_run(app, state, chat, project, ask_dir, r, &mut draft).await;
     drop(claim);
     let out = match out {
         Ok(reply) => Ok(reply),
@@ -661,6 +661,7 @@ pub(crate) async fn apply_fly(
 }
 
 async fn fly_run(
+    app: &AppHandle,
     state: &AppState,
     chat: &str,
     project: Option<&str>,
@@ -671,7 +672,7 @@ async fn fly_run(
     use FlyStop::{Drop, Later};
     let gone = |e: String| Drop(format!("discarded: {e}"));
     let target = chat_target(state, chat, project).await.map_err(gone)?;
-    if state.agents.busy(chat) || state.agents.reserved(chat) {
+    if state.agents.busy(chat) || crate::auto_compact::queued_for(app, state, chat) {
         return Err(Later(BUSY.into()));
     }
     let spec = chat_spec(state, chat, &target)

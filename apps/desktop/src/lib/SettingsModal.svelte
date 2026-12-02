@@ -229,6 +229,8 @@
   import { keepWarm, loadHold, loadKeepWarmDefault, rescoreHold, setHoldRule, setHoldSleep, setKeepWarmDefault } from "./keepWarm.svelte";
   import { autoCompactDefaults, loadAutoCompactDefault, setAutoCompactDefault } from "./autoCompact.svelte";
   import { AUTO_COMPACT_LABEL, autoCompactSubline } from "./autoCompact";
+  import { flyWarm, loadFlyWarm, setFlyWarm } from "./flyWarm.svelte";
+  import { FLY_WARM_LABEL, flyWarmSubline } from "./flyWarm";
   import { boardWords, liveOvertake, nameIn, overtakeWords, ruleWords, sleepSource } from "./holdRule";
   import { hourWords, keeperRows } from "./keepWarm";
   import { paneFilter, setPaneFilter, setOpen } from "./settings/paneState.svelte";
@@ -1306,6 +1308,7 @@
     void loadKeepWarmDefault();
     void loadHold(); // item 878: the hold rule and its scoreboard
     void loadAutoCompactDefault(); // item 1063: automatic compaction's default and floor
+    void loadFlyWarm(); // item 1063b: keeping chats warm from the away server
   });
   // Item 878: the hold rule's controls.
   const hold = $derived(keepWarm.hold);
@@ -1327,6 +1330,12 @@
   async function flipAutoCompactDefault(on: boolean): Promise<void> {
     const refused = await setAutoCompactDefault(on);
     if (refused) addToast(`Auto-compact: ${refused}`);
+  }
+
+  /** Item 1063b: "Keep chats warm from the away server while this Mac is closed". */
+  async function flipFlyWarm(on: boolean): Promise<void> {
+    const refused = await setFlyWarm(on);
+    if (refused) addToast(`Away keep-warm: ${refused}`);
   }
 
   /** Turn a whole family on or off in one write rather than one per chip. */
@@ -3514,6 +3523,31 @@
             compaction that comes out incomplete is thrown away and the chat
             stays as it was. Each chat's panel has "Never auto-compact this
             chat".
+          {/snippet}
+        </SettingRow>
+        <!-- Item 1063b: the away server keeps chats warm while this Mac is closed; off by default. -->
+        <SettingRow fold="subscription/cache-flywarm" shown={subShown("cache-flywarm")}>
+          {#snippet label()}
+            <label class="dream-auto cli-auto">
+              <input
+                type="checkbox"
+                aria-label={FLY_WARM_LABEL}
+                data-fly-warm
+                checked={flyWarm.status?.on ?? false}
+                disabled={flyWarm.status === null}
+                onchange={(e) => void flipFlyWarm(e.currentTarget.checked)}
+              />
+              <span>{FLY_WARM_LABEL}<small class="note small auto-compact-sub fly-warm-sub">{flyWarmSubline(flyWarm.status)}</small></span>
+            </label>
+          {/snippet}
+          {#snippet help()}
+            Off (the default). On: after each reply this Mac sends the away
+            server what a keep-warm ping needs, and while the Mac is closed
+            the server sends the pings instead, on the same schedule; when
+            the Mac is back it takes over and the server's pings show in the
+            chat's figures. Chats with claude.ai connectors, incognito and
+            Codex chats stay on this Mac. Turning it off lets the server's
+            chats go.
           {/snippet}
         </SettingRow>
         <!-- Item 878: when pinging stops — the rule, his sleep, the scoreboard. -->
@@ -5751,6 +5785,10 @@
     display: block;
     margin-top: 2px;
     color: var(--dim);
+  }
+  /* Item 1063b: two short lines. */
+  .fly-warm-sub {
+    white-space: pre-line;
   }
   .usage-limits {
     display: flex;

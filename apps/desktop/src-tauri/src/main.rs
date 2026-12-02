@@ -90,8 +90,9 @@ mod mac_sources;
 // The keep-warm clock (backlog 582).
 mod auto_compact;
 // Item 1063b: a compaction the away server made, applied here.
-#[allow(dead_code)]
 mod fly_compact;
+// Item 1063b: keeping chats warm from the away server while the Mac is closed.
+mod fly_warm;
 mod keep_warm;
 /// A `.tex` tab's rendered PDF (nightshift backlog 381).
 mod latex;
@@ -1602,6 +1603,7 @@ fn main() {
             // Keep-warm (backlog 582): each switched-on chat's pings.
             app.manage(keep_warm::Holder::load());
             keep_warm::watch(app.handle().clone());
+            fly_warm::watch(app.handle().clone());
             app.manage(auto_compact::Auto::default());
             auto_compact::watch(app.handle().clone());
             wake::mark_launch();
@@ -1729,6 +1731,8 @@ fn main() {
             keep_warm::keep_warm_set_rule,
             keep_warm::keep_warm_set_sleep,
             keep_warm::keep_warm_rescore,
+            fly_warm::fly_warm_status,
+            fly_warm::fly_warm_set,
             commands::context::context_view,
             commands::context::edit_context,
             commands::context::prompt_layers,
