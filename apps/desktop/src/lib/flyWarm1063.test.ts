@@ -33,7 +33,7 @@ describe("the away keep-warm switch's sub-line", () => {
     expect(flyWarmState({ ...base, on: false, server: "off", owed: 2 })).toMatch(/letting the server's chats go/);
     expect(flyWarmState({ ...base, server: "no-server" })).toBe("No away server is set up");
     expect(flyWarmState({ ...base, server: "old" })).toBe("The away server is not deployed for it yet");
-    expect(flyWarmState({ ...base, server: "unreachable" })).toMatch(/not answering · this Mac keeps chats warm itself/);
+    expect(flyWarmState({ ...base, server: "unreachable" })).toMatch(/not answering · this Mac does not ping the chats it holds/);
     expect(flyWarmState({ ...base, server: "checking" })).toBe("Asking the away server…");
     expect(flyWarmState({ ...base, held: ["a"] })).toBe("On · the server holds 1 chat");
     expect(flyWarmState({ ...base, held: ["a", "b"] })).toBe("On · the server holds 2 chats");

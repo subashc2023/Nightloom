@@ -392,6 +392,20 @@ pub struct Touch {
     pub touched_ms: i64,
 }
 
+/// `POST /sync/warm/claim`: the Mac asks before its own ping of a chat
+/// the server holds; the answer is [`Claimed`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Claim {
+    pub chat: String,
+}
+
+/// The server's answer to a [`Claim`]: `ok` = the Mac may ping (the
+/// server now counts its schedule from this moment).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Claimed {
+    pub ok: bool,
+}
+
 /// `POST /sync/warm/release`: these chats are the Mac's alone again (he
 /// sent, switched keep-warm off, closed the tab, deleted the chat).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -487,6 +501,19 @@ impl Client {
 
     pub async fn warm_touch(&self, t: &Touch) -> Result<(), String> {
         self.post_empty("warm/touch", t).await
+    }
+
+    /// Ask before the Mac's own ping of a held chat ([`Claim`]).
+    pub async fn warm_claim(&self, chat: &str) -> Result<bool, String> {
+        let c: Claimed = self
+            .post_json(
+                "warm/claim",
+                &Claim {
+                    chat: chat.to_string(),
+                },
+            )
+            .await?;
+        Ok(c.ok)
     }
 
     pub async fn warm_release(&self, chats: &[String]) -> Result<(), String> {

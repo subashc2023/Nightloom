@@ -12,6 +12,7 @@
 //! | `POST /sync/warm/kit` | [`crate::fly_warm::KitPut`] → [`crate::fly_warm::KitNeed`] |
 //! | `PUT /sync/warm/files/{chat}/{kind}/{*rel}` | one kit file, its SHA-256 in `x-nightloom-sha256` |
 //! | `POST /sync/warm/touch` | [`crate::fly_warm::Touch`]: the Mac's own ping read the cache |
+//! | `POST /sync/warm/claim` | [`crate::fly_warm::Claim`] → [`crate::fly_warm::Claimed`]: may the Mac ping this chat now |
 //! | `POST /sync/warm/release` | [`crate::fly_warm::Release`]: these chats are the Mac's alone |
 //! | `POST /sync/warm/here` | the Mac's heartbeat → [`crate::fly_warm::Here`] |
 //!
@@ -57,6 +58,7 @@ where
             put(file).layer(DefaultBodyLimit::max(FILE_LIMIT)),
         )
         .route("/sync/warm/touch", post(touch))
+        .route("/sync/warm/claim", post(claim))
         .route("/sync/warm/release", post(release))
         .route("/sync/warm/here", post(here))
         .route_layer(axum::middleware::from_fn_with_state(sync.clone(), heard))
@@ -148,6 +150,21 @@ async fn touch(State(sync): State<Arc<SyncServer>>, Json(t): Json<Touch>) -> Res
     .await
     {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(r) => *r,
+    }
+}
+
+async fn claim(
+    State(sync): State<Arc<SyncServer>>,
+    Json(c): Json<crate::fly_warm::Claim>,
+) -> Response {
+    let w = warm(&sync);
+    if !w.enabled() {
+        return refused(&Refuse::Off);
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    match blocking(move || Ok(w.claim(&c.chat, now))).await {
+        Ok(ok) => Json(crate::fly_warm::Claimed { ok }).into_response(),
         Err(r) => *r,
     }
 }

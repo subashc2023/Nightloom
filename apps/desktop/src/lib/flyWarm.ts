@@ -20,7 +20,7 @@ export function flyWarmState(s: FlyWarmStatus | null): string {
     case "old":
       return "The away server is not deployed for it yet";
     case "unreachable":
-      return "The away server is not answering · this Mac keeps chats warm itself";
+      return "The away server is not answering · this Mac does not ping the chats it holds";
     case "checking":
       return "Asking the away server…";
     default:

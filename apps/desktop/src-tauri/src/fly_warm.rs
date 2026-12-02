@@ -19,10 +19,11 @@
 //!   blocking thread, one at a time per chat; on `Err` the kit goes up
 //!   unarmed and the server never pings it) — and pushed.
 //! - The gate ([`holds_back`], asked by `keep_warm::tick` only for a ping
-//!   that is due): a chat the server holds is pinged by the Mac only while
-//!   its last answered heartbeat is under [`fw::FRESH_MS`] old; otherwise
-//!   it asks the server first (`here`), and after [`fw::ASK_MS`] of failed
-//!   asks it pings as it always did.
+//!   that is due): a chat the server holds is pinged by the Mac only after
+//!   the server said yes to its claim ([`fw::Claim`]), which moves the
+//!   server's schedule to that moment; no answer means no Mac ping (the
+//!   double ping of 2026-12-02: a ping told only afterwards was lost with
+//!   the touch when the Mac slept, and the server pinged again).
 //! - After a Mac ping that read the cache: `warm_touch`.
 //! - [`watch`] (every [`LOOP`]): a heartbeat while the server holds a chat
 //!   (every [`fw::HEARTBEAT_MS`]), once at launch and once after a wake
@@ -98,6 +99,10 @@ struct Held {
 struct Shell {
     on: bool,
     held: HashMap<String, Held>,
+    /// The server's yes to a claim, by chat, unix ms ([`claim`]).
+    claimed: HashMap<String, i64>,
+    /// Claims on their way.
+    claiming: HashSet<String>,
     owed: BTreeSet<String>,
     /// The last answered heartbeat, unix ms.
     contact_ms: Option<i64>,
@@ -174,30 +179,27 @@ pub enum Gate {
     /// The server is not in it: the Mac pings as it always did, and
     /// nothing is sent.
     Mac,
-    /// The server holds the chat but the Mac is fresh (or the server has
-    /// not answered for [`fw::ASK_MS`]): the Mac pings.
+    /// The server holds the chat and has just said yes to this Mac's
+    /// claim ([`fw::Claim`]): the Mac pings.
     Ping,
-    /// Ask the server first (`here`); skip this tick.
+    /// Claim first; skip this tick. Never a ping of a held chat without
+    /// the server's yes (the double ping of 2026-12-02): an unreachable
+    /// server may still be up and pinging it, as the Mac looks away to it.
     Ask,
 }
 
+/// How long a claim the server said yes to stays good for the Mac's next
+/// tick (every 10 s).
+pub const CLAIM_FRESH_MS: i64 = 30_000;
+
 /// `in_play`: the switch is on (or a release is owed), a server is set up
-/// and not old. `held`: the server holds this chat. `contact_age_ms`: since
-/// the last answered heartbeat. `failing_for_ms`: since the first failed
-/// ask after it.
-pub fn may_ping(
-    in_play: bool,
-    held: bool,
-    contact_age_ms: Option<i64>,
-    failing_for_ms: Option<i64>,
-) -> Gate {
+/// and not old. `held`: the server holds this chat. `claim_age_ms`: since
+/// the server said yes to this Mac's claim on it, if it did.
+pub fn may_ping(in_play: bool, held: bool, claim_age_ms: Option<i64>) -> Gate {
     if !in_play || !held {
         return Gate::Mac;
     }
-    if contact_age_ms.is_some_and(|a| (0..fw::FRESH_MS).contains(&a)) {
-        return Gate::Ping;
-    }
-    if failing_for_ms.is_some_and(|f| f >= fw::ASK_MS) {
+    if claim_age_ms.is_some_and(|a| (0..CLAIM_FRESH_MS).contains(&a)) {
         return Gate::Ping;
     }
     Gate::Ask
@@ -482,20 +484,69 @@ fn start_push(app: &AppHandle, chat: &str, counts: Option<(usize, usize)>) {
 pub fn holds_back(app: &AppHandle, chat: &str) -> bool {
     let now = now_ms();
     let gate = {
-        let s = shell();
-        may_ping(
+        let mut s = shell();
+        let gate = may_ping(
             s.in_play(now),
             s.held.contains_key(chat) || s.owed.contains(chat),
-            s.contact_ms.map(|c| now - c),
-            s.failing_since.map(|f| now - f),
-        )
+            s.claimed.get(chat).map(|t| now - t),
+        );
+        if gate == Gate::Ping {
+            // One yes, one ping.
+            s.claimed.remove(chat);
+        }
+        gate
     };
     match gate {
         Gate::Mac | Gate::Ping => false,
         Gate::Ask => {
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move { settle(&app).await });
+            let (app, chat) = (app.clone(), chat.to_string());
+            tauri::async_runtime::spawn(async move { claim(&app, &chat).await });
             true
+        }
+    }
+}
+
+/// Ask the server before the Mac's own ping of a held `chat`. A yes is
+/// kept for the next tick; a no (the server is pinging it, or pinged it
+/// and the Mac has not pulled the line) pulls the server's lines; no
+/// answer sends nothing — the server pings it if the Mac stays silent.
+async fn claim(app: &AppHandle, chat: &str) {
+    if !shell().claiming.insert(chat.to_string()) {
+        return;
+    }
+    let client = config().and_then(|c| fw::away_client(&c));
+    let answer = match client {
+        Some(Ok(c)) => c.warm_claim(chat).await,
+        Some(Err(e)) => Err(e),
+        None => Err("no away server is set up".into()),
+    };
+    let now = now_ms();
+    let refused = {
+        let mut s = shell();
+        s.claiming.remove(chat);
+        match &answer {
+            Ok(true) => {
+                s.claimed.insert(chat.to_string(), now);
+                s.contact_ms = Some(now);
+                s.failing_since = None;
+                false
+            }
+            Ok(false) => true,
+            Err(_) => false,
+        }
+    };
+    match answer {
+        Ok(_) if refused => {
+            log_once(chat, "claim refused: the away server has this round");
+            settle(app).await;
+        }
+        Ok(_) => {}
+        Err(e) => {
+            log_once(
+                chat,
+                &format!("claim not answered, so this Mac does not ping it: {e}"),
+            );
+            note_failure(&e, now);
         }
     }
 }
@@ -1108,27 +1159,22 @@ mod tests {
     #[test]
     fn the_gate_sends_nothing_unless_the_server_is_in_play_and_holds_the_chat() {
         // Switch off (or no server, or an old one): the Mac as before.
-        assert_eq!(may_ping(false, true, None, None), Gate::Mac);
-        assert_eq!(may_ping(false, true, Some(10), None), Gate::Mac);
+        assert_eq!(may_ping(false, true, None), Gate::Mac);
+        assert_eq!(may_ping(false, true, Some(10)), Gate::Mac);
         // On, but the server does not hold this chat.
-        assert_eq!(may_ping(true, false, None, None), Gate::Mac);
-        // Held and fresh: the Mac pings.
-        assert_eq!(may_ping(true, true, Some(0), None), Gate::Ping);
+        assert_eq!(may_ping(true, false, None), Gate::Mac);
+        // Held: a ping only on the server's fresh yes to a claim.
+        assert_eq!(may_ping(true, true, Some(0)), Gate::Ping);
+        assert_eq!(may_ping(true, true, Some(CLAIM_FRESH_MS - 1)), Gate::Ping);
+        assert_eq!(may_ping(true, true, Some(CLAIM_FRESH_MS)), Gate::Ask);
         assert_eq!(
-            may_ping(true, true, Some(fw::FRESH_MS - 1), None),
-            Gate::Ping
-        );
-        // Held and stale (a sleep): ask first.
-        assert_eq!(may_ping(true, true, Some(fw::FRESH_MS), None), Gate::Ask);
-        assert_eq!(may_ping(true, true, None, None), Gate::Ask);
-        assert_eq!(
-            may_ping(true, true, Some(-5), None),
+            may_ping(true, true, Some(-5)),
             Gate::Ask,
             "the clock went back"
         );
-        // The server has not answered for ASK_MS: the Mac pings anyway.
-        assert_eq!(may_ping(true, true, None, Some(fw::ASK_MS - 1)), Gate::Ask);
-        assert_eq!(may_ping(true, true, None, Some(fw::ASK_MS)), Gate::Ping);
+        // No yes (no claim, or the server unreachable however long): never
+        // a ping of a held chat — the double ping of 2026-12-02.
+        assert_eq!(may_ping(true, true, None), Gate::Ask);
     }
 
     #[test]
