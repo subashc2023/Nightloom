@@ -232,7 +232,12 @@ pub fn home_allowed(rel: &str) -> bool {
         || rel.starts_with(".nightloom/knowledge/")
         || name == "CLAUDE.md"
         || name == "CLAUDE.local.md";
-    let secret = rel.split('/').any(|seg| {
+    under && !secret_name(rel) && !cli_state(rel)
+}
+
+/// A path any of whose names looks like a token, credential or key file.
+pub fn secret_name(rel: &str) -> bool {
+    rel.split('/').any(|seg| {
         let s = seg.to_ascii_lowercase();
         s == "oauth-token"
             || s.contains("credentials")
@@ -243,8 +248,38 @@ pub fn home_allowed(rel: &str) -> bool {
             || s.ends_with(".env")
             || s.ends_with(".pem")
             || s.ends_with(".key")
-    });
-    under && !secret
+            // Review fix 2: key and login files the words above miss.
+            || s.ends_with(".p12")
+            || s.ends_with(".pfx")
+            || matches!(
+                s.as_str(),
+                ".npmrc" | ".netrc" | ".pgpass" | "id_rsa" | "id_dsa" | "id_ecdsa" | "id_ed25519"
+            )
+    })
+}
+
+/// Review fix 2: the CLI's own state under `~/.claude` (raw backups of
+/// `.claude.json`, shell snapshots with his environment, every chat's
+/// transcripts and prompts) — never config; of `projects/` only a
+/// project's `memory/` is. A home path only (a folder of the chat's may
+/// have a `projects/` of its own).
+fn cli_state(rel: &str) -> bool {
+    let segs: Vec<&str> = rel.split('/').collect();
+    rel == ".claude/history.jsonl"
+        || (segs.first() == Some(&".claude")
+            && segs.len() > 2
+            && (matches!(
+                segs[1],
+                "backups"
+                    | "shell-snapshots"
+                    | "session-env"
+                    | "file-history"
+                    | "paste-cache"
+                    | "debug"
+                    | "ide"
+                    | "todos"
+                    | "sessions"
+            ) || (segs[1] == "projects" && segs.get(3) != Some(&"memory"))))
 }
 
 /// Whether a file of the chat's folder may be kept: never a token or
@@ -253,11 +288,7 @@ pub fn home_allowed(rel: &str) -> bool {
 /// a file at the folder's top (its `CLAUDE.md`, `.mcp.json`): a `Work`
 /// file must not reach a home path the `Home` rule refuses.
 pub fn work_allowed(rel: &str, folder_is_home: bool) -> bool {
-    if !kit_rel(rel) {
-        return false;
-    }
-    let as_home = format!(".claude/{rel}");
-    if !home_allowed(&as_home) {
+    if !kit_rel(rel) || secret_name(rel) {
         return false;
     }
     !folder_is_home || home_allowed(rel) || !rel.contains('/')

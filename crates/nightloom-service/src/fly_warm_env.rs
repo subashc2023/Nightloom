@@ -704,6 +704,81 @@ pub fn sanitize_mcp_json(bytes: &[u8], stub: &mut StubFn<'_>) -> Result<Vec<u8>,
     Ok(b)
 }
 
+/// A string that holds a credential whatever key it sits under.
+fn holds_secret(s: &str) -> bool {
+    let l = s.to_ascii_lowercase();
+    secret_value(s)
+        || [
+            "bearer ",
+            "sk-ant-",
+            "ghp_",
+            "gho_",
+            "github_pat_",
+            "xoxb-",
+            "xoxp-",
+            "token=",
+            "api_key=",
+            "apikey=",
+            "password=",
+            "secret=",
+        ]
+        .iter()
+        .any(|m| l.contains(m))
+}
+
+/// A `settings.json`/`settings.local.json` as the server gets it (review
+/// fix 2): `apiKeyHelper` and the AWS credential commands dropped; an
+/// `env` entry dropped when its name says credential (unless its value is
+/// a plain number or switch, as `…_MAX_OUTPUT_TOKENS` is) or its value
+/// holds one; any string holding a credential dropped at any depth (a
+/// permission rule with a token in it); then [`scrub`].
+pub fn sanitize_settings(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    fn plain(v: &str) -> bool {
+        let v = v.trim();
+        !v.is_empty() && (v.parse::<f64>().is_ok() || v == "true" || v == "false")
+    }
+    fn drop_secret_strings(v: &mut OJson) {
+        match v {
+            OJson::Obj(m) => {
+                m.retain(|(_, x)| !x.as_str().is_some_and(holds_secret));
+                m.iter_mut().for_each(|(_, x)| drop_secret_strings(x));
+            }
+            OJson::Arr(a) => {
+                a.retain(|x| !x.as_str().is_some_and(holds_secret));
+                a.iter_mut().for_each(drop_secret_strings);
+            }
+            _ => {}
+        }
+    }
+    let mut v = OJson::parse(bytes).map_err(|_| "does not parse".to_string())?;
+    let OJson::Obj(top) = &mut v else {
+        return Err("is not an object".into());
+    };
+    top.retain(|(k, _)| {
+        !matches!(
+            k.as_str(),
+            "apiKeyHelper" | "awsAuthRefresh" | "awsCredentialExport" | "otelHeadersHelper"
+        )
+    });
+    if let Some((_, OJson::Obj(env))) = top.iter_mut().find(|(k, _)| k == "env") {
+        env.retain(|(k, x)| match x.as_str() {
+            Some(s) => !holds_secret(s) && !(secret_key(k) && !plain(s)),
+            None => true,
+        });
+    }
+    drop_secret_strings(&mut v);
+    // `scrub` keeps the env names it would otherwise drop by name: they
+    // were judged above, value by value.
+    if let OJson::Obj(top) = &mut v {
+        for (_, x) in top.iter_mut().filter(|(k, _)| k != "env") {
+            scrub(x, false);
+        }
+    }
+    let mut b = v.to_bytes();
+    b.push(b'\n');
+    Ok(b)
+}
+
 /// `${VAR}` and `${VAR:-default}`, as the CLI expands a config's strings.
 pub fn expand(s: &str, env: &dyn Fn(&str) -> Option<String>) -> String {
     let mut out = String::new();
@@ -823,8 +898,7 @@ fn skip_file(name: &str) -> bool {
 /// A name in the chat's folder that looks like a secret ([`home_allowed`]'s
 /// rule, applied to the folder's files too).
 fn secret_path(rel: &str) -> bool {
-    let as_home = format!(".claude/{rel}");
-    kit_rel(&as_home) && !home_allowed(&as_home)
+    crate::fly_warm_server::secret_name(rel)
 }
 
 fn rel_of(path: &Path, base: &Path) -> Option<String> {
@@ -915,16 +989,32 @@ impl Collect<'_> {
         Ok(())
     }
 
-    /// Every file under `dir` (links followed, each real folder once).
+    /// Every file under `dir` (links followed inside it, each real folder
+    /// once). Review fix 2: a link that leads out of `dir` fails the whole
+    /// `prepare` — following it could carry a repository's key files, and
+    /// skipping it would send a request the Mac's does not match.
     fn tree(&mut self, kind: FileKind, dir: &Path) -> Result<(), String> {
+        let Ok(root) = std::fs::canonicalize(dir) else {
+            return Ok(());
+        };
+        // The tree itself may be the link (`skills -> ~/repo`).
+        if let Some(parent) = dir.parent().and_then(|p| std::fs::canonicalize(p).ok())
+            && !root.starts_with(&parent)
+        {
+            return Err(format!(
+                "a link in his Claude Code config ({}) leads outside it, which the away server is never sent",
+                rel_of(dir, self.home).unwrap_or_default()
+            ));
+        }
         let mut visited = HashSet::new();
-        self.tree_in(kind, dir, &mut visited, 0)
+        self.tree_in(kind, dir, &root, &mut visited, 0)
     }
 
     fn tree_in(
         &mut self,
         kind: FileKind,
         dir: &Path,
+        root: &Path,
         visited: &mut HashSet<PathBuf>,
         depth: usize,
     ) -> Result<(), String> {
@@ -943,13 +1033,21 @@ impl Collect<'_> {
         let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
         entries.sort();
         for p in entries {
+            if std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink())
+                && std::fs::canonicalize(&p).is_ok_and(|real| !real.starts_with(root))
+            {
+                return Err(format!(
+                    "a link in his Claude Code config ({}) leads outside it, which the away server is never sent",
+                    rel_of(&p, self.home).unwrap_or_default()
+                ));
+            }
             let name = p
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             if p.is_dir() {
                 if !SKIP_DIRS.contains(&name.as_str()) {
-                    self.tree_in(kind, &p, visited, depth + 1)?;
+                    self.tree_in(kind, &p, root, visited, depth + 1)?;
                 }
             } else {
                 self.add(kind, &p)?;
@@ -1401,8 +1499,11 @@ pub fn prepare_at(
         c.tree(FileKind::Home, &vault)?;
     }
 
-    // The chat's folder.
-    c.tree(FileKind::Work, &work.join(".claude"))?;
+    // The chat's folder. Review fix 2: when the folder is his home, its
+    // `.claude` is his whole CLI state; the home files above cover his config.
+    if work != home {
+        c.tree(FileKind::Work, &work.join(".claude"))?;
+    }
     let folder_settings: Vec<serde_json::Value> = ["settings.json", "settings.local.json"]
         .iter()
         .filter_map(|n| read_json(&work.join(".claude").join(n)))
@@ -1606,6 +1707,32 @@ pub fn prepare_at(
                 c.generated(FileKind::Home, &rel, &sanitized, scratch)?;
             }
         }
+    }
+
+    // Review fix 2: settings files go up with every credential out — an
+    // `env` value under a key's name, a key helper, a rule that holds a
+    // token.
+    let settings_files: Vec<(FileKind, String)> = c
+        .files
+        .iter()
+        .filter(|(f, _)| {
+            matches!(f.kind, FileKind::Home | FileKind::Work)
+                && f.rel
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|n| n == "settings.json" || n == "settings.local.json")
+        })
+        .map(|(f, _)| (f.kind, f.rel.clone()))
+        .collect();
+    for (kind, rel) in settings_files {
+        let src = if kind == FileKind::Work {
+            work.join(&rel)
+        } else {
+            home.join(&rel)
+        };
+        let bytes = std::fs::read(&src).map_err(|e| format!("{rel} could not be read: {e}"))?;
+        let clean = sanitize_settings(&bytes).map_err(|e| format!("{rel}: {e}"))?;
+        c.generated(kind, &rel, &clean, scratch)?;
     }
 
     c.cache.save(scratch, &c.seen);

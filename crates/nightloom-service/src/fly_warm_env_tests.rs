@@ -589,3 +589,97 @@ fn dry_run_on_a_real_chat() {
         Err(e) => println!("Err: {e} (after {:?})", t.elapsed()),
     }
 }
+
+/// Review fix 2: a settings file loses every credential and keeps the
+/// rest (a number under a token's name is a limit, not a secret).
+#[test]
+fn settings_lose_env_secrets_key_helpers_and_rules_holding_a_token() {
+    let raw = r#"{
+  "model": "opus",
+  "apiKeyHelper": "/bin/MADEUP-HELPER",
+  "env": {"GITHUB_TOKEN": "MADEUP-GH", "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "32000", "FOO": "bar", "X": "sk-ant-MADEUP"},
+  "permissions": {"allow": ["Bash(ls)", "Bash(curl -H \"Authorization: Bearer MADEUP-RULE\" x)"]}
+}"#;
+    let out = String::from_utf8(sanitize_settings(raw.as_bytes()).unwrap()).unwrap();
+    assert!(!out.contains("MADEUP"), "{out}");
+    for kept in [
+        "\"model\"",
+        "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+        "\"FOO\"",
+        "Bash(ls)",
+    ] {
+        assert!(out.contains(kept), "{kept} in {out}");
+    }
+    assert!(sanitize_settings(b"not json").is_err());
+}
+
+/// Review fix 2: the CLI's own state and key files are never config; a
+/// folder's own `projects/` is not his CLI's.
+#[test]
+fn cli_state_and_key_files_are_never_sent() {
+    use crate::fly_warm_server::{home_allowed, work_allowed};
+    for no in [
+        ".claude/backups/.claude.json.backup.1",
+        ".claude/shell-snapshots/snapshot-zsh-1.sh",
+        ".claude/session-env/x",
+        ".claude/history.jsonl",
+        ".claude/projects/-Users-x-p/abc.jsonl",
+        ".claude/skills/s/.npmrc",
+        ".claude/skills/s/id_ed25519",
+    ] {
+        assert!(!home_allowed(no), "{no}");
+    }
+    assert!(home_allowed(".claude/projects/-Users-x-p/memory/MEMORY.md"));
+    assert!(home_allowed(".claude/skills/s/SKILL.md"));
+    assert!(work_allowed("projects/a/notes.md", false));
+    assert!(!work_allowed("deploy/.netrc", false));
+    assert!(!work_allowed(".claude/backups/x", true));
+}
+
+/// Review fix 2: a chat whose folder is his home sends no `~/.claude`
+/// state; its settings go up scrubbed; a link out of a config tree fails
+/// `prepare` rather than carrying what it points at.
+#[test]
+fn a_home_folder_chat_sends_no_cli_state_and_a_link_out_fails() {
+    let d = tmp("homechat");
+    let home = d.join("h");
+    write(
+        &home.join(".claude/backups/.claude.json.backup.1"),
+        "{\"primaryApiKey\":\"MADEUP\"}",
+    );
+    write(
+        &home.join(".claude/shell-snapshots/s.sh"),
+        "export T=MADEUP",
+    );
+    write(
+        &home.join(".claude/settings.json"),
+        r#"{"env":{"GITHUB_TOKEN":"MADEUP"}}"#,
+    );
+    write(&home.join(".claude/agents/a.md"), "# agent");
+    let spec = ForkSpec {
+        binary: "claude".into(),
+        workspace: home.clone(),
+        argv: vec![],
+        env: vec![],
+        env_remove: vec![],
+    };
+    let (env, _) = prepare_at(&home, &spec, &d.join("scratch"), 0).unwrap();
+    let rels: Vec<&str> = env.files.iter().map(|(f, _)| f.rel.as_str()).collect();
+    assert!(rels.contains(&".claude/agents/a.md"), "{rels:?}");
+    assert!(
+        !rels
+            .iter()
+            .any(|r| r.contains("backups") || r.contains("shell-snapshots")),
+        "{rels:?}"
+    );
+    for (f, src) in &env.files {
+        let text = std::fs::read_to_string(src).unwrap();
+        assert!(!text.contains("MADEUP"), "{} carries a secret", f.rel);
+    }
+    // A skill linked to a folder outside the config tree.
+    write(&d.join("repo/.npmrc"), "//registry/:_authToken=MADEUP");
+    std::os::unix::fs::symlink(d.join("repo"), home.join(".claude/skills")).unwrap();
+    let e = prepare_at(&home, &spec, &d.join("scratch"), 0).unwrap_err();
+    assert!(e.contains("link"), "{e}");
+    let _ = std::fs::remove_dir_all(&d);
+}
