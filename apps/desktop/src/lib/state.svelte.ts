@@ -39,6 +39,7 @@ import {
 import { releaseSpec, scheduled, wantSpec } from "./scheduled.svelte";
 import { contextOf } from "./chatContext.svelte";
 import { nameScheduledRows } from "./schedule";
+import { withRenames } from "./pendingRename";
 import { requestComposerFocus } from "./rewindDraft.svelte";
 import {
   defaultDraft,
@@ -1483,7 +1484,8 @@ export async function refreshSessions(): Promise<void> {
   try {
     // A chat made by Send later is named by its scheduled message until
     // that message goes (backlog 532): tabs, title bar and list alike.
-    app.sessions = nameScheduledRows(await api.listSessions(), scheduled);
+    // Item 1067: a rename still being written keeps its new name over the listing.
+    app.sessions = withRenames(nameScheduledRows(await api.listSessions(), scheduled));
     // Item 767: a chat started from outside shows marked with its row.
     void refreshDoorStarted();
   } catch {

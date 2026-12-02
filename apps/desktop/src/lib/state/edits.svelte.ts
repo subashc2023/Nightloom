@@ -9,6 +9,7 @@ import { LIST_SCOPE, NEW_CHAT_SCOPE, UndoHistory } from "../undo";
 import { chipsFromInputs } from "../midTurn";
 import type { Attachment, DocumentInput, FileInput, EditedAttachments, ImageInput, Price, ContextEdit, Usage } from "../types";
 import { app, refreshSessions, runInChat, viewMark, sameView, adoptOpen, addToast, liveFlags } from "../state.svelte";
+import { dropRename, holdRename, withRenames } from "../pendingRename";
 
 // ---- Undo and redo (nightshift backlog 064, 2026-09-15) ---------------
 //
@@ -549,25 +550,51 @@ export async function editContextItems(
 export async function renameSession(id: string, title: string): Promise<void> {
   const row = app.sessions.find((s) => s.id === id);
   const previous = row?.title ?? row?.first_user ?? null;
+  // Item 1067: the new name shows the moment he presses Enter, not when the
+  // listing re-read after the write comes back (2–3 s on his list).
+  const had = row?.title;
+  showName(id, title);
   try {
     // The open chat named (backlog 136): mid-turn, another chat's rename
     // lands at once and the running one is refused, not waited on.
     await api.renameSession(id, title, app.activeSessionId);
   } catch (e) {
+    unshowName(id, had);
     addToast(String(e));
     return;
   }
   await refreshSessions();
+  dropRename(id);
   if (previous === null) return;
   const nameIt = async (t: string) => {
-    await api.renameSession(id, t, app.activeSessionId);
+    const was = app.sessions.find((s) => s.id === id)?.title;
+    showName(id, t);
+    try {
+      await api.renameSession(id, t, app.activeSessionId);
+    } catch (e) {
+      unshowName(id, was);
+      throw e;
+    }
     await refreshSessions();
+    dropRename(id);
   };
   pushUndo(LIST_SCOPE, {
     label: "rename",
     undo: () => nameIt(previous),
     redo: () => nameIt(title),
   });
+}
+
+/** Lay `title` over chat `id`'s row now, and over every listing until one carries it (item 1067). */
+function showName(id: string, title: string): void {
+  holdRename(id, title);
+  app.sessions = withRenames(app.sessions);
+}
+
+/** The write failed: the row goes back to the name it had. */
+function unshowName(id: string, had: string | null | undefined): void {
+  dropRename(id);
+  app.sessions = app.sessions.map((s) => (s.id === id ? { ...s, title: had ?? null } : s));
 }
 
 /**
