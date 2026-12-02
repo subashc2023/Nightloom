@@ -1515,6 +1515,10 @@ export type SessionEvent =
 
 export type TurnEvent =
   | { type: "text_delta"; text: string }
+  /** Item 1091: a message reached the model mid-turn (a subagent's
+   *  hand-back, a notification, a held message): the text so far ends, and
+   *  the next text is a block of its own. */
+  | { type: "text_boundary" }
   | { type: "thinking_delta"; text: string }
   | { type: "redacted_thinking" }
   | { type: "tool_call"; id: string; name: string; input: unknown }

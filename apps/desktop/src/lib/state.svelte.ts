@@ -303,7 +303,9 @@ export type Segment =
    *  it streams, cleared when `ms` is written. */
   | { kind: "thinking"; text: string; done: boolean; ms?: number; at?: number }
   | { kind: "redacted" }
-  | { kind: "text"; text: string }
+  /** `ended` — a message reached the model after it (item 1091): the next
+   *  text starts a block of its own instead of joining this one. */
+  | { kind: "text"; text: string; ended?: boolean }
   /** `block` — the index into the reply's `blocks` — is set on a recorded
    *  reply's call so the hover Remove (backlog 066) can name it; absent
    *  while streaming, when there is nothing to remove yet. */
@@ -3241,6 +3243,7 @@ export function applyTurnEventTo(host: TurnHost, ev: TurnEvent & { chat?: string
   const segments = s.live.segments;
   switch (ev.type) {
     case "text_delta":
+    case "text_boundary":
     case "thinking_delta":
     case "redacted_thinking":
     case "tool_call":

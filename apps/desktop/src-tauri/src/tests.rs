@@ -31,6 +31,8 @@ fn an_aside_forwards_what_the_reply_draws() {
         tool_use_id: "t".into(),
         lines: vec!["tick 1".into()],
     }));
+    // Item 1091: a mid-answer message's boundary reaches the aside's segments.
+    assert!(aside_drawn(&TurnEvent::TextBoundary));
     assert!(!aside_drawn(&TurnEvent::TextDelta { text: "x".into() }));
     assert!(!aside_drawn(&TurnEvent::RoundLimit { rounds: 2 }));
 }

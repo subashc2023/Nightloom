@@ -101,12 +101,19 @@ export function applyToSegments(segments: Segment[], ev: TurnEvent): void {
   const last = segments[segments.length - 1];
   switch (ev.type) {
     case "text_delta":
-      if (last && last.kind === "text") {
+      if (last && last.kind === "text" && !last.ended) {
         last.text += ev.text;
       } else {
         closeThinking(segments);
         segments.push({ kind: "text", text: ev.text });
       }
+      break;
+    case "text_boundary":
+      // Item 1091: a message reached the model mid-turn (a subagent's
+      // hand-back, a notification): its answer is a new message, so the
+      // text before it ends — or the two replies ran into one paragraph
+      // ("…</ask>The researcher…", item 1080).
+      if (last && last.kind === "text") last.ended = true;
       break;
     case "thinking_delta":
       if (last && last.kind === "thinking" && !last.done) {

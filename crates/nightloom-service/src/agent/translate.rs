@@ -201,6 +201,12 @@ pub struct Translator {
     /// by a paragraph break, or the two run together in the transcript and
     /// the log ("…notifies me.The agent said: hello", walk 2026-09-25).
     text_break: bool,
+    /// Item 1091: the prose's last character when a message was injected
+    /// mid-turn (a subagent's hand-back, a notification, a held message):
+    /// the next prose is led by a paragraph break from it even if the
+    /// model thinks first — a thought clears `prose_tail` (an empty
+    /// thinking block did, and "…</ask>The researcher" ran together).
+    boundary_tail: Option<char>,
     /// The live context reading (backlog 590).
     live: LiveContext,
     /// The rounds that streamed, by the id their `message_start` named
@@ -487,9 +493,57 @@ impl Translator {
         if line.is_empty() {
             return Vec::new();
         }
+        let mut out = self.injected(line);
         let Ok(parsed) = serde_json::from_str::<Line>(line) else {
+            return out;
+        };
+        out.extend(self.translate(parsed));
+        out
+    }
+
+    /// Item 1091: a `user` line that carries no tool's result is a message
+    /// reaching the model — its hand-back from a subagent ("Another Claude
+    /// session sent a message"), a task's notification, his held message,
+    /// a note on stdin, a turn's own prompt replayed. The model answers it
+    /// with a new message, so the prose before it ends: a boundary event
+    /// for the window and the log, and a paragraph break owed to the next
+    /// prose for whatever only joins the text (an aside, the phone).
+    /// Most of these lines carry their content as a bare string, which
+    /// [`Line`] refuses — so they are read here, before it.
+    fn injected(&mut self, line: &str) -> Vec<TurnEvent> {
+        if super::protocol::line_type(line) != Some("user") {
+            return Vec::new();
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
             return Vec::new();
         };
+        if v.get("type").and_then(|t| t.as_str()) != Some("user") {
+            return Vec::new();
+        }
+        let content = v.pointer("/message/content");
+        let has_result = content.and_then(|c| c.as_array()).is_some_and(|blocks| {
+            blocks
+                .iter()
+                .any(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_result"))
+        });
+        if has_result || content.is_none() {
+            return Vec::new();
+        }
+        match v.get("parent_tool_use_id").and_then(|p| p.as_str()) {
+            Some(parent) => vec![TurnEvent::Subagent {
+                parent_tool_use_id: parent.to_string(),
+                event: Box::new(TurnEvent::TextBoundary),
+            }],
+            None => {
+                if self.prose_tail.is_some() {
+                    self.boundary_tail = self.prose_tail;
+                }
+                vec![TurnEvent::TextBoundary]
+            }
+        }
+    }
+
+    fn translate(&mut self, parsed: Line) -> Vec<TurnEvent> {
         match parsed {
             Line::StreamEvent { event } => {
                 self.outcome.stream_events += 1;
@@ -670,9 +724,14 @@ impl Translator {
         if text.is_empty() {
             return vec![TurnEvent::TextDelta { text }];
         }
-        let text = match (std::mem::take(&mut self.text_break), self.prose_tail) {
-            (true, Some(tail)) => paragraph_break(tail, &text) + &text,
-            _ => text,
+        let broke = std::mem::take(&mut self.text_break);
+        let tail = self
+            .boundary_tail
+            .take()
+            .or(if broke { self.prose_tail } else { None });
+        let text = match tail {
+            Some(tail) => paragraph_break(tail, &text) + &text,
+            None => text,
         };
         self.prose_tail = text.chars().last();
         let live = self.live.grow(Streamed::Prose, text.chars().count());
@@ -839,6 +898,7 @@ impl Translator {
             if nested.is_none() {
                 self.prose_tail = None;
                 self.text_break = false;
+                self.boundary_tail = None;
             }
             out.push(match &nested {
                 Some(parent) => TurnEvent::Subagent {
@@ -1320,6 +1380,83 @@ mod tests {
         assert_eq!(paragraph_break('\n', "x"), "\n");
         assert_eq!(paragraph_break('\n', "\nx"), "");
         assert_eq!(paragraph_break('.', "x"), "\n\n");
+    }
+
+    /// Item 1091 (his 1080 chat, `e0840a34…` l.814–831): the reply ends on
+    /// `</ask>`, a subagent's hand-back is handed in as a `user` line whose
+    /// content is a bare string, the model thinks (an empty, signed block)
+    /// and answers. The answer is a block of its own — a boundary event —
+    /// and its text is led by a paragraph break, so a reader that only
+    /// joins the text (an aside, the phone) keeps them apart too.
+    #[test]
+    fn a_message_injected_mid_turn_starts_a_new_text_block() {
+        let start_text = r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}"#;
+        let start_thinking = r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}}"#;
+        let empty_thought = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":""}}}"#;
+        let signature = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"abc"}}}"#;
+        let first = text_delta("- No, leave the repo as it is for now\n</ask>");
+        let second = text_delta("The researcher has reviewed it.");
+        let handback = r#"{"type":"user","isReplay":true,"isSynthetic":true,"origin":{"kind":"peer","from":"a62","handback":true},"message":{"role":"user","content":"Another Claude session sent a message: <agent-message>report</agent-message>"},"parent_tool_use_id":null,"session_id":"s"}"#;
+        let (events, _) = drive(&[
+            start_text,
+            &first,
+            RESULT,
+            handback,
+            start_thinking,
+            empty_thought,
+            signature,
+            start_text,
+            &second,
+        ]);
+        let at = events
+            .iter()
+            .position(|e| matches!(e, TurnEvent::TextBoundary))
+            .expect("a boundary");
+        let before: String = events[..at]
+            .iter()
+            .filter_map(|e| match e {
+                TurnEvent::TextDelta { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        let after: String = events[at..]
+            .iter()
+            .filter_map(|e| match e {
+                TurnEvent::TextDelta { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(before, "- No, leave the repo as it is for now\n</ask>");
+        assert_eq!(after, "\n\nThe researcher has reviewed it.");
+        // The same with no thought between, and with the content as blocks.
+        let blocks = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<task-notification>done</task-notification>"}]},"parent_tool_use_id":null}"#;
+        let (plain, _) = drive(&[start_text, &first, blocks, start_text, &second]);
+        assert_eq!(
+            plain
+                .iter()
+                .filter(|e| matches!(e, TurnEvent::TextBoundary))
+                .count(),
+            1
+        );
+        assert!(plain.iter().any(
+            |e| matches!(e, TurnEvent::TextDelta { text } if text == "\n\nThe researcher has reviewed it.")
+        ));
+        // A tool's result is no boundary: it is the round going on.
+        let (tool, _) = drive(&[TOOL_RESULT_ERR]);
+        assert!(!tool.iter().any(|e| matches!(e, TurnEvent::TextBoundary)));
+        // A message to a subagent ends the subagent's text, under its row.
+        let nested = r#"{"type":"user","message":{"role":"user","content":"Another Claude session sent a message"},"parent_tool_use_id":"toolu_P"}"#;
+        let (sub, _) = drive(&[nested]);
+        assert!(matches!(
+            &sub[..],
+            [TurnEvent::Subagent { parent_tool_use_id, event }]
+                if parent_tool_use_id == "toolu_P" && matches!(**event, TurnEvent::TextBoundary)
+        ));
+        // A turn's first message has no prose before it: nothing owed.
+        let (fresh, _) = drive(&[handback, start_text, &second]);
+        assert!(fresh.iter().any(
+            |e| matches!(e, TurnEvent::TextDelta { text } if text == "The researcher has reviewed it.")
+        ));
     }
 
     /// The same reply arrives twice — as deltas, then as a whole block on
