@@ -78,6 +78,7 @@ pub(crate) async fn prepare_outside(state: &AppState, prep: Prep) -> Result<Stri
 
 async fn prepare_as(state: &AppState, prep: Prep, any_project: bool) -> Result<String, String> {
     let mut home = None;
+    let mut filed = None;
     let (dir, workspace) = match prep.project.as_deref() {
         Some(p) => {
             let ws = state.workspaces.lock().await;
@@ -88,6 +89,7 @@ async fn prepare_as(state: &AppState, prep: Prep, any_project: bool) -> Result<S
             if any_project || project.source.as_deref() == Some(nightloom_service::home::SOURCE) {
                 home = Some(project.clone());
             }
+            filed = Some(project.clone());
             (project.session_dir(), Some(project.workspace_dir()))
         }
         None => (state.default_log_dir.clone(), None),
@@ -128,9 +130,19 @@ async fn prepare_as(state: &AppState, prep: Prep, any_project: bool) -> Result<S
     // Item 763 H4: Home runs whatever project is open, and after a
     // relaunch — its spec is built here, as the closed-app runner builds
     // it, when the window has none for it, and kept for its next runs.
-    if let Some(project) = home.filter(|_| !project_open)
-        && !state.agents.has_spec_for(&id)
-    {
+    // Item 1094: a chat that may write never runs on the chat on screen's
+    // tools-off switch (the door's chats wrote `<invoke>` as text) — its
+    // spec is built here the same way, its own, with tools.
+    let tools_off = !prep.read_only
+        && state
+            .agents
+            .borrows_tools_off(&id, project_open, workspace.as_deref());
+    let build = if tools_off {
+        filed
+    } else {
+        home.filter(|_| !project_open && !state.agents.has_spec_for(&id))
+    };
+    if let Some(project) = build {
         let log = log_dir.join(format!("{id}.jsonl"));
         if let Some(spec) = blocking(move || Ok::<_, String>(home_spec(&project, &log))).await? {
             state.agents.keep_for_job(&id, spec);
