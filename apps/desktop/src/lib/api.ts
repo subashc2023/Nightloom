@@ -1131,6 +1131,9 @@ export interface FlyWarmStatus {
   server_cli: string | null;
   mac_cli: string | null;
   held: string[];
+  /** Blocker 2437: held by the server but never pinged, and the first one's reason. */
+  not_pinged: string[];
+  not_pinged_why: string | null;
   owed: number;
   last_contact_ms: number | null;
 }

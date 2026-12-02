@@ -14,6 +14,8 @@ const base: FlyWarmStatus = {
   server_cli: "2.1.334",
   mac_cli: "2.1.334",
   held: [],
+  not_pinged: [],
+  not_pinged_why: null,
   owed: 0,
   last_contact_ms: 1,
 };
@@ -42,6 +44,18 @@ describe("the away keep-warm switch's sub-line", () => {
     expect(flyWarmState({ ...base, server_cli: "2.1.333" })).toBe("Claude Code differs (Mac 2.1.334, server 2.1.333) · the server will not ping");
     // No server version known yet: no mismatch claimed.
     expect(flyWarmState({ ...base, server_cli: null, held: ["a"] })).toBe("On · the server holds 1 chat");
+  });
+});
+
+describe("a kit the server will not ping (blocker 2437)", () => {
+  it("is never counted as held, and shows apart with its reason in one line", () => {
+    expect(flyWarmState({ ...base, not_pinged: ["b"], not_pinged_why: "a link leads outside" })).toBe(
+      "On · 1 chat not pinged: a link leads outside",
+    );
+    const both = flyWarmState({ ...base, held: ["a"], not_pinged: ["b", "c"], not_pinged_why: "x".repeat(200) });
+    expect(both.startsWith("On · the server holds 1 chat · 2 chats not pinged: ")).toBe(true);
+    expect(both).not.toContain("\n");
+    expect(both.length).toBeLessThan(140);
   });
 });
 
