@@ -48,7 +48,7 @@ vi.mock("./api", async (importOriginal) => ({
   transcript: vi.fn(async () => base),
   setUndoMenu: vi.fn(async () => {}),
 }));
-const { app, rewindTo, restoreRewound, undoRestore, keepRewindFiles, runToastAction } = await import("./state.svelte");
+const { app, rewindTo, answerRewindConfirm, restoreRewound, undoRestore, keepRewindFiles, runToastAction } = await import("./state.svelte");
 
 const full: Plan = {
   git: true,
@@ -160,7 +160,12 @@ describe("Rewind offers restore files too / keep files (item 765)", () => {
         at: AT,
       } as SessionEvent,
     ];
-    await rewindTo(2);
+    // Item 1103: no snapshot holds the file — the confirm stands first; its one answer rewinds.
+    const going = rewindTo(2);
+    await settle();
+    expect(app.rewindConfirm?.unrestorable).toEqual(["/repo/x.md"]);
+    answerRewindConfirm("messages");
+    await going;
     await settle();
     expect(app.rewindRestore).toBeNull();
     expect(app.rewoundWrites?.note).toContain("not in a git repository");

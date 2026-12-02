@@ -123,28 +123,70 @@ export function restoreRewoundFiles(
 
 const join = (a: string, b: string) => (b.startsWith("/") ? b : `${a.replace(/\/+$/, "")}/${b.replace(/^\.\//, "")}`);
 
+/** Item 1102: a path with its symlinks resolved (identity when unknown). */
+export type Canon = (p: string) => string;
+const same: Canon = (p) => p;
+
+/** Item 1102: the paths `abs` resolve to, read by the Rust side
+ *  (`canonical_paths`); a map that answers `Canon`. Any failure (no backend,
+ *  a short answer) leaves a path as written. */
+export async function canonOf(paths: string[]): Promise<Canon> {
+  const uniq = [...new Set(paths.filter(Boolean))];
+  if (uniq.length === 0) return same;
+  try {
+    const got = await invoke<string[] | null>("canonical_paths", { paths: uniq });
+    if (!Array.isArray(got) || got.length !== uniq.length) return same;
+    const map = new Map(uniq.map((p, i) => [p, typeof got[i] === "string" && got[i] ? got[i] : p]));
+    // A path not asked about (a snapshot file) is resolved through the
+    // longest asked folder it sits under.
+    return (p) => {
+      const hit = map.get(p);
+      if (hit !== undefined) return hit;
+      let best = "";
+      for (const k of map.keys()) if (p.startsWith(`${k}/`) && k.length > best.length) best = k;
+      return best ? `${map.get(best)}${p.slice(best.length)}` : p;
+    };
+  } catch {
+    return same;
+  }
+}
+
+/** Item 1102: every absolute path `plan` (and the folder) and the rewound
+ *  turns' writes name, for `canonOf` to resolve once. */
+export function pathsToResolve(plan: Plan, workspace: string | null, written: RewoundWrite[]): string[] {
+  // Nothing the tools wrote: nothing to compare, nothing to ask the backend.
+  const wrote = written.filter((w) => w.how !== "shell").map((w) => join(workspace ?? plan.root ?? "", w.path));
+  if (wrote.length === 0) return [];
+  const out: string[] = [];
+  for (const p of [plan, ...(plan.nested ?? [])]) if (p.root) out.push(p.root.replace(/\/+$/, ""));
+  return [...out, ...wrote];
+}
+
+/** Whether `a` and `b` are one path, as written or with symlinks resolved. */
+const sameFile = (canon: Canon, a: string, b: string): boolean => a === b || canon(a) === canon(b);
+
 /** The card's files from a plan, each marked when the rewound turns' own
  *  tools named it (a file only a shell command, a helper or another chat
  *  changed is listed as such). */
-export function restoreFiles(plan: Plan, workspace: string | null, written: RewoundWrite[]): RestoreFile[] {
-  const named = new Set(written.filter((w) => w.how !== "shell").map((w) => join(workspace ?? plan.root ?? "", w.path)));
-  return plan.files.map((f) => ({ ...f, named: named.has(join(plan.root ?? "", f.path)) }));
+export function restoreFiles(plan: Plan, workspace: string | null, written: RewoundWrite[], canon: Canon = same): RestoreFile[] {
+  const named = written.filter((w) => w.how !== "shell").map((w) => join(workspace ?? plan.root ?? "", w.path));
+  return plan.files.map((f) => ({ ...f, named: named.some((n) => sameFile(canon, n, join(plan.root ?? "", f.path))) }));
 }
 
 /** Item 1087: a plan's repositories that can be restored, the chat's
  *  folder first, and their files in one list (`part`, `show`). `null` when
  *  the folder itself has no snapshot of the turn. */
-export function planParts(plan: Plan, workspace: string | null, written: RewoundWrite[]): { parts: RestorePart[]; files: RestoreFile[] } | null {
+export function planParts(plan: Plan, workspace: string | null, written: RewoundWrite[], canon: Canon = same): { parts: RestorePart[]; files: RestoreFile[] } | null {
   if (!plan.root || !plan.start || !plan.end || !plan.now) return null;
   const top = plan.root.replace(/\/+$/, "");
   const parts: RestorePart[] = [{ root: plan.root, start: plan.start, end: plan.end, now: plan.now }];
-  const files: RestoreFile[] = restoreFiles(plan, workspace, written);
+  const files: RestoreFile[] = restoreFiles(plan, workspace, written, canon);
   for (const n of plan.nested ?? []) {
     if (!n.root || !n.start || !n.end || !n.now || n.files.length === 0) continue;
     const part = parts.length;
     parts.push({ root: n.root, start: n.start, end: n.end, now: n.now });
     const under = n.root.startsWith(`${top}/`) ? n.root.slice(top.length + 1) : n.root;
-    for (const f of restoreFiles(n, n.root, written)) files.push({ ...f, part, show: `${under}/${f.path}` });
+    for (const f of restoreFiles(n, n.root, written, canon)) files.push({ ...f, part, show: `${under}/${f.path}` });
   }
   return { parts, files };
 }
@@ -152,13 +194,15 @@ export function planParts(plan: Plan, workspace: string | null, written: Rewound
 /** Item 1087: what the rewound turns' own tools named that no snapshot
  *  can put back — outside the folder, ignored by git, or over 50 MB.
  *  Shell guesses are left out (a guess is not a claim). */
-export function notRestorable(parts: RestorePart[], files: RestoreFile[], workspace: string | null, written: RewoundWrite[]): string[] {
-  const have = new Set(files.map((f) => join(parts[f.part ?? 0]?.root ?? "", f.path)));
+export function notRestorable(parts: RestorePart[], files: RestoreFile[], workspace: string | null, written: RewoundWrite[], canon: Canon = same): string[] {
+  // Item 1102: compared with symlinks resolved — a folder reached through
+  // a symlink (/tmp, his PersonalProjects links) is the same folder.
+  const have = files.map((f) => join(parts[f.part ?? 0]?.root ?? "", f.path));
   const out: string[] = [];
   for (const w of written) {
     if (w.how === "shell") continue;
     const abs = join(workspace ?? parts[0]?.root ?? "", w.path);
-    if (!have.has(abs) && !out.includes(w.path)) out.push(w.path);
+    if (!have.some((h) => sameFile(canon, h, abs)) && !out.includes(w.path)) out.push(w.path);
   }
   return out;
 }

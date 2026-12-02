@@ -40,7 +40,9 @@
 
   let ticks = $state<Record<string, boolean>>({});
   /** The answer picked (item 1081: picking sends nothing). */
-  let pick = $state<"files" | "messages">("files");
+  // Item 1103: with no file the snapshots hold, "Messages only" is the one answer.
+  let pick = $state<"files" | "messages">((app.rewindConfirm?.restore.files.length ?? 1) === 0 ? "messages" : "files");
+  const noFiles = $derived(files.length === 0);
   /** Set once he went: the picked row turns green as the card leaves. */
   let picked = $state<"files" | "messages" | null>(null);
   let goBtn = $state<HTMLButtonElement | null>(null);
@@ -75,11 +77,12 @@
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "1" || e.key === "2") {
       e.preventDefault();
-      pick = e.key === "1" ? "files" : "messages";
+      if (!noFiles) pick = e.key === "1" ? "files" : "messages";
       return;
     }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
+      if (noFiles) return;
       pick = pick === "files" ? "messages" : "files";
       return;
     }
@@ -129,10 +132,10 @@
     >
       <span class="rw-scan" aria-hidden="true"></span>
       <div class="rw-kicker">
-        <span>REWIND · THE {files.length === 1 ? "TURN CHANGED 1 FILE" : `TURNS CHANGED ${files.length} FILES`}</span>
+        <span>REWIND · {noFiles ? "NO SNAPSHOT HOLDS THE FILES" : files.length === 1 ? "THE TURN CHANGED 1 FILE" : `THE TURNS CHANGED ${files.length} FILES`}</span>
         <span class="rw-wait">Waiting on you</span>
       </div>
-      <h2 id="rw-title">Put the files back too?</h2>
+      <h2 id="rw-title">{noFiles ? "The files cannot be put back" : "Put the files back too?"}</h2>
 
       <div class="rw-files" role="group" aria-label="Files the rewound turns changed">
         {#each drawn as f (shown(f))}
@@ -169,6 +172,7 @@
       {/if}
 
       <div class="rw-rows" role="radiogroup" aria-label="What the rewind takes back">
+        {#if !noFiles}
         <button class="rw-row" class:on={pick === "files"} class:picked={picked === "files"} role="radio" aria-checked={pick === "files"} disabled={picked !== null} onclick={() => (pick = "files")}>
           <span class="rw-key">1</span>
           <span class="rw-what">
@@ -183,8 +187,9 @@
           </span>
           <span class="rw-enter">{picked === "files" ? "✓ Rewinding" : pick === "files" ? "Picked" : "Default"}</span>
         </button>
+        {/if}
         <button class="rw-row" class:on={pick === "messages"} class:picked={picked === "messages"} role="radio" aria-checked={pick === "messages"} disabled={picked !== null} onclick={() => (pick = "messages")}>
-          <span class="rw-key">2</span>
+          <span class="rw-key">{noFiles ? "1" : "2"}</span>
           <span class="rw-what">
             <span class="rw-title">Messages only</span>
             <span class="rw-sub">the files stay as the turn left them</span>
@@ -194,7 +199,7 @@
       </div>
 
       <div class="rw-foot">
-        <span class="rw-hint">1 · 2 pick · ↵ rewinds · esc cancels</span>
+        <span class="rw-hint">{noFiles ? "↵ rewinds the messages" : "1 · 2 pick · ↵ rewinds"} · esc cancels</span>
         <button class="ns-btn ghost small rw-cancel" disabled={picked !== null} onclick={() => answer(null)}>Cancel</button>
         <button bind:this={goBtn} class="ns-btn accent small rw-go" disabled={picked !== null} onclick={() => answer(pick)}>
           {pick === "files" && count > 0 ? `Rewind + restore ${n(count, "file")} ↵` : "Rewind messages only ↵"}

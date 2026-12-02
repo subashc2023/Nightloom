@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { commitsMade, notRestorable, planParts, splitParts, tickedAtFirst, type Plan } from "./rewindRestore";
+import { canonOf, commitsMade, notRestorable, planParts, splitParts, tickedAtFirst, type Plan } from "./rewindRestore";
 import type { SessionEvent } from "./types";
 
 /*
@@ -20,6 +20,8 @@ vi.mock("@tauri-apps/api/core", () => ({
       if (gate) await gate;
       return plan;
     }
+    // Item 1102: /tmp is a symlink to /private/tmp, as his PersonalProjects folders are links.
+    if (cmd === "canonical_paths") return (args.paths as string[]).map((p) => p.replace(/^\/tmp\//, "/private/tmp/"));
     if (cmd === "restore_rewound_files") {
       const paths = args.paths as string[];
       const added = args.added as string[];
@@ -303,5 +305,81 @@ describe("item 1087: a rewind after file changes asks, and restores by default",
     expect(calls.filter((c) => c.cmd === "rewind_files")).toHaveLength(1);
     answerRewindConfirm(null);
     expect(await first).toBeNull();
+  });
+});
+
+describe("item 1102: a folder reached through a symlink is the same folder", () => {
+  const snap: Plan = { ...full, root: "/tmp/p", nested: [], files: [{ path: "a.txt", how: "modified", since: false }] };
+  const wrote = [{ path: "/private/tmp/p/a.txt", how: "edited" as const, tool: "Edit" }];
+  it("by path text alone the written file looks outside the snapshot (the bug)", () => {
+    const { parts, files } = planParts(snap, "/tmp/p", wrote)!;
+    expect(notRestorable(parts, files, "/tmp/p", wrote)).toEqual(["/private/tmp/p/a.txt"]);
+  });
+  it("with symlinks resolved it is not listed, and the file is marked as named by the tool", async () => {
+    const canon = await canonOf(["/tmp/p", "/private/tmp/p/a.txt"]);
+    const { parts, files } = planParts(snap, "/tmp/p", wrote, canon)!;
+    expect(notRestorable(parts, files, "/tmp/p", wrote, canon)).toEqual([]);
+    expect(files[0].named).toBe(true);
+  });
+  it("a file really outside the folder is still listed, through the same links", async () => {
+    const out = [...wrote, { path: "/private/tmp/other/b.txt", how: "created" as const, tool: "Write" }];
+    const canon = await canonOf(["/tmp/p", "/private/tmp/p/a.txt", "/private/tmp/other/b.txt"]);
+    const { parts, files } = planParts(snap, "/tmp/p", out, canon)!;
+    expect(notRestorable(parts, files, "/tmp/p", out, canon)).toEqual(["/private/tmp/other/b.txt"]);
+  });
+  it("the confirm for a symlinked folder carries no NOT RESTORABLE line for the file it restores", async () => {
+    plan = { ...structuredClone(snap) };
+    app.connection = { workspace: "/tmp/p" } as typeof app.connection;
+    app.events = [created, user("one"), user("wrap up"), ran("Edit", { file_path: "/private/tmp/p/a.txt" })];
+    const going = rewindChoice(2, true);
+    await settle();
+    expect(app.rewindConfirm?.restore.files.map((f) => f.path)).toEqual(["a.txt"]);
+    expect(app.rewindConfirm?.unrestorable).toEqual([]);
+    answerRewindConfirm(null);
+    await going;
+  });
+});
+
+describe("item 1103: no snapshot holds a written file", () => {
+  const ignored: Plan = { git: true, root: "/proj", start: null, end: null, now: null, files: [], note: "The rewound turns changed no files.", moved: null, nested: [] };
+  it("the confirm still stands, naming the file, with Messages only as its answer; the set-aside card after it does not contradict itself", async () => {
+    plan = ignored;
+    app.events = [created, user("one"), user("wrap up"), ran("Write", { file_path: "/proj/.vws/notes.txt" })];
+    const going = rewindTo(2, true);
+    await settle();
+    expect(app.rewindConfirm).not.toBeNull();
+    expect(app.rewindConfirm!.restore.files).toEqual([]);
+    expect(app.rewindConfirm!.unrestorable).toEqual(["/proj/.vws/notes.txt"]);
+    expect(rewindCall).not.toHaveBeenCalled();
+    answerRewindConfirm("files");
+    await going;
+    expect(rewindCall).toHaveBeenCalledTimes(1);
+    expect(restores()).toHaveLength(0);
+    await settle();
+    // Item 259's set-aside card still follows, and its note is not "changed no files".
+    expect(app.rewoundWrites?.files).toHaveLength(1);
+    expect(app.rewoundWrites?.note ?? "").not.toMatch(/changed no files/);
+    expect(app.rewindRestore).toBeNull();
+    expect(calls.filter((c) => c.cmd === "rewind_files")).toHaveLength(1);
+  });
+  it("Cancel on that confirm rewinds nothing", async () => {
+    plan = ignored;
+    app.events = [created, user("one"), user("wrap up"), ran("Write", { file_path: "/proj/.vws/notes.txt" })];
+    const going = rewindTo(2, true);
+    await settle();
+    answerRewindConfirm(null);
+    await going;
+    expect(rewindCall).not.toHaveBeenCalled();
+  });
+  it("from the phone (no confirm on the Mac) the written-files card never says the turn changed no files", async () => {
+    plan = ignored;
+    app.events = [created, user("one"), user("wrap up"), ran("Write", { file_path: "/proj/.vws/notes.txt" })];
+    rewindCall.mockImplementationOnce(async () => [...app.events, { event: "rewind", to: 2, at: AT }] as SessionEvent[]);
+    await rewindTo(2, AT);
+    await settle();
+    const note = app.rewoundWrites?.note ?? "";
+    expect(app.rewoundWrites?.files).toHaveLength(1);
+    expect(note).not.toMatch(/changed no files/);
+    expect(note).toMatch(/No snapshot holds/);
   });
 });

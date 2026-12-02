@@ -107,3 +107,26 @@ describe("item 1087: the rewind confirm", () => {
     expect(second.answer()).toBeNull();
   });
 });
+
+describe("item 1103: no snapshot holds the files", () => {
+  it("draws the card with Messages only as its one answer, naming what cannot be put back", () => {
+    let got: RewindChoice | null | undefined;
+    app.activeSessionId = "chat-1";
+    app.rewindConfirm = {
+      session: "chat-1",
+      restore: { session: "chat-1", chat: "chat-1", root: "/proj", start: "", end: "", now: "", parts: [], files: [], done: null, undo: null, busy: false },
+      unrestorable: ["/proj/.vws/notes.txt"],
+      commits: [],
+      resolve: (c) => (got = c),
+    };
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    roots.push(mount(RewindDialog, { target: el }));
+    flushSync();
+    expect(rows(el).map((r) => r.querySelector(".rw-title")!.textContent)).toEqual(["Messages only"]);
+    expect(el.textContent).toContain("/proj/.vws/notes.txt");
+    expect(el.querySelector(".rw-go")!.textContent).toContain("Rewind messages only");
+    key("Enter");
+    expect(got).toEqual({ files: false, asked: true });
+  });
+});
