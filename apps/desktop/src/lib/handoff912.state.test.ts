@@ -37,6 +37,8 @@ const { RESUME_MARGIN_MS } = await import("./limit");
 const { AWAY_WARM_MS, handoff, markAttended, markUnattended, noteActivity, noteAgentTurnEnd, resetHandoff, setMarkAt, NEVER, warmForAwayWrapUp, withHistory, wrapUpToSend } = await import(
   "./handoff.svelte"
 );
+const { fold, setCardSize, unfold } = await import("./handoffFold.svelte");
+const { resetViewState } = await import("./viewState");
 const composerSrc = (await import("./Composer.svelte?raw")).default;
 
 const COLLEGE = { id: "p-college", name: "College" };
@@ -86,8 +88,14 @@ function cardOffScreen() {
   noteAgentTurnEnd(OTHER, 10_000, LIMIT, [], true);
 }
 
+/** The disk `viewState` keeps the card's size on (1106), shared across a "relaunch". */
+const disk = new Map<string, string>();
+const fakeStorage = { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v) };
+
 beforeEach(() => {
   vi.clearAllMocks();
+  disk.clear();
+  resetViewState(fakeStorage);
   clearResumes();
   resetHandoff();
   turns.clear();
@@ -337,6 +345,78 @@ describe("912 — a usage limit anywhere in the chain waits for the reset and re
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("1106 — a card he minimized is his acknowledgement: never wrapped up while it stays minimized", () => {
+  it("on screen: minimized (the – button), he leaves — nothing is sent and the check is cleared; restored (▴), the next check wraps it up", async () => {
+    look(A, COLLEGE);
+    noteAgentTurnEnd(A, PAST, LIMIT, [], true);
+    expect(handoff.stage).toBe("due");
+    armAwayCheck();
+    expect(api.armWake).toHaveBeenLastCalledWith("handoff-away", expect.any(Number));
+    fold(A, "due");
+    armAwayCheck();
+    expect(api.armWake).toHaveBeenLastCalledWith("handoff-away", null);
+    leave();
+    await checkAwayHandoffs();
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+    expect(hold).not.toHaveBeenCalled();
+    unfold(A);
+    armAwayCheck();
+    expect(api.armWake).toHaveBeenLastCalledWith("handoff-away", expect.any(Number));
+    await checkAwayHandoffs();
+    await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0]).toBe(wrapUpToSend(A));
+  });
+
+  it("the grip dragged all the way down is the same minimize; compact (one step) is not, and still wraps up", async () => {
+    look(A, COLLEGE);
+    noteAgentTurnEnd(A, PAST, LIMIT, [], true);
+    setCardSize(A, "due", "mini");
+    leave();
+    await checkAwayHandoffs();
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+    setCardSize(A, "due", "compact");
+    await checkAwayHandoffs();
+    await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("off screen (an unattended chat, 544): minimized before he moved on, never wrapped up", async () => {
+    look(A, COLLEGE);
+    switchAside(A);
+    noteAgentTurnEnd(A, PAST, LIMIT, [], true);
+    fold(A, "due");
+    markUnattended(A);
+    look(OTHER, VALUE);
+    noteAgentTurnEnd(OTHER, 10_000, LIMIT, [], true);
+    leave();
+    await checkAwayHandoffs();
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+    expect(awayChains()).toEqual({});
+  });
+
+  it("kept across a relaunch: the minimize is read back from disk and still holds the wrap-up", async () => {
+    look(A, COLLEGE);
+    noteAgentTurnEnd(A, PAST, LIMIT, [], true);
+    fold(A, "due");
+    expect(disk.size).toBe(1);
+    resetViewState(fakeStorage); // memory forgotten, the disk read again
+    leave();
+    await checkAwayHandoffs();
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("wiring: a size change re-arms the check in every box (chat and aside), and the candidates skip a minimized card", async () => {
+    expect(composerSrc).toContain("void handoffSize;");
+    const resumesSrc = (await import("./state/resumes.svelte.ts?raw")).default;
+    expect(resumesSrc).toContain('!isFolded(c, "due")');
   });
 });
 

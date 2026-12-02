@@ -1182,6 +1182,12 @@
     untrack(() => armAwayCheck());
   });
   const handoffSize = $derived(cardSize(app.activeSessionId, "due"));
+  // Item 1106: a minimized card is not wrapped up while he is away; its
+  // restore (▴ or the line, here or in an aside's box) arms the check again.
+  $effect(() => {
+    void handoffSize;
+    untrack(() => armAwayCheck());
+  });
   const nextLabel = $derived(nextModelLabel(app.activeSessionId));
   /** The − / + of the mark's stepper: by 5, to the nearest 5. */
   function stepMark(dir: 1 | -1): void {

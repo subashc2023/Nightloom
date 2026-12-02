@@ -5,6 +5,7 @@ import { hasHiddenChars } from "../shellRun";
 import * as api from "../api";
 import { carryReadOrder, clearAwaySent, firstMessage, awayNow, extractStartPrompt, handoff, idleAway, isUnattended, markUnattended, neverHandsOff, noteAwayWrapUp, noteChatProject, noteSystemIdle, noteThread, leaveHandoff, projectFor, threadFor, undoAwayWrapUp, waitingCards, warmForAwayWrapUp, withHistory, wrapUpToSend } from "../handoff.svelte";
 import { setDraftText } from "../drafts.svelte";
+import { isFolded } from "../handoffFold.svelte";
 import { chatName, notifyTurnEnd } from "../notify";
 import { limitPauseFrom, resumeDelayMs, resumeMessage } from "../limit";
 import { askedResume, dueResumes, extractContinue, limitResumeTime, nextResumeAt, readResumes, RESUMES_KEY, writeResumes, type ChatResume } from "../chatResume";
@@ -343,9 +344,15 @@ export function awayChains(): Record<string, string | null> {
 
 /** The cards this check may wrap up (912): the open chat's, and an
  *  unattended chat's (544: Nightloom sent its last message). A chat he
- *  was driving and left in the background is not wrapped up for him. */
+ *  was driving and left in the background is not wrapped up for him.
+ *  Item 1106 (his words, 2026-12-02: "if i do that it shouldn't do the 10
+ *  mminute mac timer thing anymore since i've already like acknowledged
+ *  it"): a card he minimized to its one line — the – button, or the grip
+ *  dragged all the way down, in the chat's box or an aside's — is his
+ *  acknowledgement, kept on disk with the fold, so it survives a relaunch.
+ *  Restoring the card (▴, or a click on the line) makes it a candidate again. */
 function awayCandidates(): string[] {
-  return waitingCards().filter((c) => c === app.activeSessionId || isUnattended(c));
+  return waitingCards().filter((c) => (c === app.activeSessionId || isUnattended(c)) && !isFolded(c, "due"));
 }
 
 /**
