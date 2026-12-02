@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { HOW_RESTORE } from "./rewindRestore";
+  import { HOW_RESTORE, shown } from "./rewindRestore";
   // Item 703: where a turn's end cut running agents.
   import SessionCutNotice from "./SessionCutNotice.svelte";
   import ChatDividers from "./ChatDividers.svelte";
@@ -777,16 +777,16 @@
         </div>
         {#if rr.done === null}
           <div class="aside-files">
-            {#each rr.files as f (f.path)}
+            {#each rr.files as f (shown(f))}
               <label class="aside-file">
                 <input
                   type="checkbox"
                   checked={T.restoreTicked(f)}
-                  disabled={f.since || rr.busy}
-                  onchange={(e) => (T.restoreTicks[f.path] = (e.currentTarget as HTMLInputElement).checked)}
+                  disabled={rr.busy}
+                  onchange={(e) => (T.restoreTicks[shown(f)] = (e.currentTarget as HTMLInputElement).checked)}
                 />
-                <span class="mono">{f.path}</span>
-                <span class="limit-sub">{f.since ? "changed since the turn — left alone" : HOW_RESTORE[f.how]}{!f.named && !f.since ? " · not by a named tool (a shell command, a helper or another chat)" : ""}</span>
+                <span class="mono">{shown(f)}</span>
+                <span class="limit-sub">{f.since ? "changed since the turn — left alone unless ticked (a copy is kept)" : HOW_RESTORE[f.how]}{!f.named && !f.since ? " · not by a named tool (a shell command, a helper or another chat)" : ""}</span>
               </label>
             {/each}
           </div>

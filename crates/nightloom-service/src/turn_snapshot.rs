@@ -57,12 +57,134 @@ pub enum Skip {
     NotGit,
     /// Over [`BUDGET`].
     Slow,
+    /// A folder outside git with more to copy than [`SHADOW_MAX`] bytes or
+    /// [`SHADOW_FILES`] files (item 1087); the words say how much.
+    TooBig(String),
     /// git refused; its words.
     Failed(String),
 }
 
-/// The repository's top folder holding `dir`, if it is in one.
+/// The most a snapshot of a folder outside git may copy at once (item
+/// 1087): its blobs go to `~/.nightloom/snapshots`, not his `.git`.
+pub const SHADOW_MAX: u64 = 512 * 1024 * 1024;
+/// And the most files.
+pub const SHADOW_FILES: usize = 50_000;
+/// The most nested repositories snapshotted beside a folder's own.
+pub const NESTED_MAX: usize = 8;
+
+/// Folders a private repository leaves out when the folder has no
+/// `.gitignore` of its own to say so: other tools' stores and caches.
+const SHADOW_EXCLUDE: &str = "\
+node_modules/
+target/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+";
+
+/// Where the private repository of a folder outside git lives (item
+/// 1087): `~/.nightloom/snapshots/<name>-<hash of its path>.git`. Under
+/// test, a temporary folder, never his home.
+fn shadow_dir(root: &Path) -> Option<PathBuf> {
+    use sha2::{Digest, Sha256};
+    let base = if cfg!(test) {
+        std::env::temp_dir().join(format!("nightloom-shadow-test-{}", std::process::id()))
+    } else {
+        crate::project::config_dir()?.join("snapshots")
+    };
+    let hash = Sha256::digest(root.to_string_lossy().as_bytes());
+    let hex: String = hash.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let name: String = root
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(40)
+        .collect();
+    Some(base.join(format!("{name}-{hex}.git")))
+}
+
+/// The private repository `dir` is snapshotted into: it has one, and has
+/// not become a repository's top folder itself since.
+fn shadow_for(dir: &Path) -> Option<PathBuf> {
+    let s = shadow_dir(dir)?;
+    (s.join("HEAD").is_file() && !dir.join(".git").exists()).then_some(s)
+}
+
+/// Make `dir`'s private repository (item 1087), for a folder that is in
+/// no git repository. Refused for a folder that holds Nightloom's own
+/// (his home, `/`): the snapshot would copy itself.
+fn shadow_init(dir: &Path) -> Result<PathBuf, Skip> {
+    let s = shadow_dir(dir).ok_or(Skip::NotGit)?;
+    if s.join("HEAD").is_file() {
+        return Ok(s);
+    }
+    let dir_real = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let holds = |p: Option<PathBuf>| {
+        p.is_some_and(|p| {
+            let p = p.canonicalize().unwrap_or(p);
+            p.starts_with(&dir_real)
+        })
+    };
+    if holds(Some(s.clone()))
+        || holds(crate::project::config_dir())
+        || holds(std::env::var_os("HOME").map(PathBuf::from))
+    {
+        return Err(Skip::NotGit);
+    }
+    std::fs::create_dir_all(&s).map_err(|e| Skip::Failed(e.to_string()))?;
+    let mut cmd = Command::new("git");
+    cmd.arg("init")
+        .arg("-q")
+        .env("GIT_DIR", &s)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let ok = cmd.status().map(|st| st.success()).unwrap_or(false);
+    if !ok || !s.join("HEAD").is_file() {
+        let _ = std::fs::remove_dir_all(&s);
+        return Err(Skip::NotGit);
+    }
+    let _ = std::fs::create_dir_all(s.join("info"));
+    let _ = std::fs::write(s.join("info/exclude"), SHADOW_EXCLUDE);
+    // Which folder this is, for a person reading ~/.nightloom/snapshots.
+    let _ = std::fs::write(
+        s.join("description"),
+        format!(
+            "Nightloom turn snapshots of {} (item 1087)\n",
+            dir.display()
+        ),
+    );
+    Ok(s)
+}
+
+/// The folder a turn in `workspace` is snapshotted at: its repository's
+/// top, or, outside git, the folder itself with a private repository made
+/// for it (item 1087).
+pub fn snapshot_root(workspace: &Path) -> Result<PathBuf, Skip> {
+    if let Some(root) = repo_root(workspace) {
+        return Ok(root);
+    }
+    shadow_init(workspace)?;
+    Ok(workspace.to_path_buf())
+}
+
+/// The repository's top folder holding `dir`, if it is in one — or `dir`
+/// itself when it has a private repository ([`snapshot_root`]).
 pub fn repo_root(dir: &Path) -> Option<PathBuf> {
+    if shadow_for(dir).is_some() {
+        return Some(dir.to_path_buf());
+    }
     let out = git(
         dir,
         &["rev-parse", "--show-toplevel"],
@@ -101,6 +223,10 @@ fn git(
         .env("GIT_AUTHOR_EMAIL", "nightloom@localhost")
         .env("GIT_COMMITTER_NAME", "Nightloom")
         .env("GIT_COMMITTER_EMAIL", "nightloom@localhost");
+    // A folder outside git: its private repository (item 1087).
+    if let Some(shadow) = shadow_for(dir) {
+        cmd.env("GIT_DIR", shadow).env("GIT_WORK_TREE", dir);
+    }
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -176,6 +302,20 @@ fn git(
 /// Returns the commit's id. Files over [`BIG`] keep whatever the index had
 /// (the old version, or nothing) and are named in the message.
 pub fn snapshot_commit(root: &Path, until: Instant) -> Result<String, Skip> {
+    snapshot_full(root, until).map(|s| s.commit)
+}
+
+/// A snapshot, and the repositories nested in the folder that it left
+/// out (each relative to the root, no trailing slash).
+struct Snap {
+    commit: String,
+    nested: Vec<String>,
+}
+
+/// [`snapshot_commit`], with the nested repositories it found (item
+/// 1087): each is snapshotted in its own `.git` by [`snapshot_turn`].
+fn snapshot_full(root: &Path, until: Instant) -> Result<Snap, Skip> {
+    let shadow = shadow_for(root);
     let tmp = tempfile_dir()?;
     let index = tmp.join("index");
     // His index, copied: its stat cache spares hashing unchanged files.
@@ -210,15 +350,40 @@ pub fn snapshot_commit(root: &Path, until: Instant) -> Result<String, Skip> {
     };
     let mut keep = Vec::new();
     let mut big = Vec::new();
+    let mut nested = Vec::new();
+    let mut away = Vec::new();
+    let mut bytes = 0u64;
     for p in list.split('\0').filter(|p| !p.is_empty()) {
-        // A nested repository is listed as a folder: not ours to copy.
-        if p.ends_with('/') {
+        // A nested repository is listed as a folder: not ours to copy
+        // here; it is snapshotted in its own `.git` (item 1087).
+        if let Some(dir) = p.strip_suffix('/') {
+            if root.join(dir).join(".git").exists() {
+                nested.push(dir.to_string());
+            }
             continue;
         }
         match std::fs::symlink_metadata(root.join(p)) {
             Ok(m) if m.is_file() && m.len() > BIG => big.push(p.to_string()),
+            // In iCloud and not on this Mac: reading it would download
+            // it (item 1087; a folder under Documents can hold gigabytes
+            // of these). It keeps whatever the index had.
+            Ok(m) if dataless(&m) => away.push(p.to_string()),
+            Ok(m) => {
+                bytes += if m.is_file() { m.len() } else { 0 };
+                keep.push(p.to_string());
+            }
             _ => keep.push(p.to_string()),
         }
+    }
+    // Outside git the copies are Nightloom's to store: a folder with more
+    // to copy than this is left alone, and Rewind says so.
+    if shadow.is_some() && (bytes > SHADOW_MAX || keep.len() > SHADOW_FILES) {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err(Skip::TooBig(format!(
+            "{} files, {} MB",
+            keep.len(),
+            bytes / (1024 * 1024)
+        )));
     }
     let result = (|| {
         if !keep.is_empty() {
@@ -234,10 +399,30 @@ pub fn snapshot_commit(root: &Path, until: Instant) -> Result<String, Skip> {
         }
         let tree = git(root, &["write-tree"], &env, None, until)?;
         let mut msg = String::from("Nightloom turn snapshot (item 765)\n");
+        // Where his HEAD stood (item 1087): a rewind says when the turns
+        // committed, since a restore does not undo a commit.
+        if shadow.is_none()
+            && let Ok(head) = git(
+                root,
+                &["rev-parse", "--verify", "--quiet", "HEAD"],
+                &[],
+                None,
+                until,
+            )
+            && !head.trim().is_empty()
+        {
+            msg.push_str(&format!("\nhead: {}\n", head.trim()));
+        }
         if !big.is_empty() {
             msg.push_str("\nNot copied, over 50 MB:\n");
             for b in &big {
                 msg.push_str(&format!("big: {b}\n"));
+            }
+        }
+        if !away.is_empty() {
+            msg.push_str("\nNot copied, in iCloud and not downloaded:\n");
+            for a in &away {
+                msg.push_str(&format!("away: {a}\n"));
             }
         }
         let commit = git(
@@ -249,8 +434,30 @@ pub fn snapshot_commit(root: &Path, until: Instant) -> Result<String, Skip> {
         )?;
         Ok(commit.trim().to_string())
     })();
+    // The private repository keeps the index this snapshot built, so the
+    // next one hashes only what changed (a real repository lends his).
+    if let (Ok(_), Some(shadow)) = (&result, &shadow) {
+        let next = shadow.join(format!("index.next-{}", std::process::id()));
+        let kept = std::fs::copy(&index, &next).is_ok()
+            && keep_index_time(&index, &next).is_ok()
+            && std::fs::rename(&next, shadow.join("index")).is_ok();
+        if !kept {
+            let _ = std::fs::remove_file(&next);
+        }
+    }
     let _ = std::fs::remove_dir_all(&tmp);
-    result
+    result.map(|commit| Snap { commit, nested })
+}
+
+/// A file iCloud holds and this Mac does not (macOS's `SF_DATALESS`).
+#[cfg(target_os = "macos")]
+fn dataless(m: &std::fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    m.st_flags() & 0x4000_0000 != 0
+}
+#[cfg(not(target_os = "macos"))]
+fn dataless(_: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// Give the copy of his index `real`'s own modified time (item 1040). Git
@@ -296,16 +503,41 @@ fn ref_name(chat: &str, index: usize, edge: Edge) -> String {
 /// Snapshot `workspace` for `chat`'s turn whose message is at log `index`,
 /// within [`BUDGET`].
 pub fn snapshot_turn(workspace: &Path, chat: &str, index: usize, edge: Edge) -> Result<(), Skip> {
-    let until = deadline(BUDGET);
-    let root = repo_root(workspace).ok_or(Skip::NotGit)?;
-    let commit = snapshot_commit(&root, until)?;
+    snapshot_turn_by(workspace, chat, index, edge, deadline(BUDGET))
+}
+
+/// [`snapshot_turn`] with its own deadline. The folder's repository (or,
+/// outside git, its private one) first, then each repository nested in it,
+/// in that repository's own `.git` (item 1087: a project folder outside
+/// git whose `.agents` is a repository).
+fn snapshot_turn_by(
+    workspace: &Path,
+    chat: &str,
+    index: usize,
+    edge: Edge,
+    until: Instant,
+) -> Result<(), Skip> {
+    let root = snapshot_root(workspace)?;
+    let name = ref_name(chat, index, edge);
+    let snap = snapshot_full(&root, until)?;
     git(
         &root,
-        &["update-ref", &ref_name(chat, index, edge), &commit],
+        &["update-ref", &name, &snap.commit],
         &[],
         None,
         until,
     )?;
+    for dir in snap.nested.iter().take(NESTED_MAX) {
+        let inner = root.join(dir);
+        match snapshot_full(&inner, until) {
+            Ok(s) => {
+                git(&inner, &["update-ref", &name, &s.commit], &[], None, until)?;
+            }
+            Err(Skip::Slow) => return Err(Skip::Slow),
+            // A nested repository git cannot read is left out.
+            Err(_) => {}
+        }
+    }
     Ok(())
 }
 
@@ -338,6 +570,71 @@ pub struct Plan {
     pub files: Vec<Changed>,
     /// Why there is nothing to restore, in a sentence, when there is not.
     pub note: Option<String>,
+    /// His HEAD moved while the turns ran (item 1087): they committed, and
+    /// a restore puts files back but does not undo a commit.
+    pub moved: Option<HeadMove>,
+    /// The same for each repository nested in the folder that the turns
+    /// changed (item 1087); each has its own `root`, and its files are
+    /// relative to that.
+    pub nested: Vec<Plan>,
+}
+
+/// Where HEAD stood before the first rewound turn and after the last.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct HeadMove {
+    pub from: String,
+    pub to: String,
+    /// The commits between them, when `to` descends from `from`.
+    pub commits: Option<usize>,
+}
+
+/// The `head:` line a snapshot's message carries, if it has one.
+fn head_of(root: &Path, commit: &str, until: Instant) -> Option<String> {
+    git(
+        root,
+        &["log", "-1", "--format=%B", commit],
+        &[],
+        None,
+        until,
+    )
+    .ok()?
+    .lines()
+    .find_map(|l| l.strip_prefix("head: "))
+    .map(|h| h.trim().to_string())
+    .filter(|h| !h.is_empty())
+}
+
+fn head_move(root: &Path, start: &str, end: &str, until: Instant) -> Option<HeadMove> {
+    let from = head_of(root, start, until)?;
+    let to = head_of(root, end, until)?;
+    if from == to {
+        return None;
+    }
+    let commits = git(
+        root,
+        &["merge-base", "--is-ancestor", &from, &to],
+        &[],
+        None,
+        until,
+    )
+    .ok()
+    .and_then(|_| {
+        git(
+            root,
+            &["rev-list", "--count", &format!("{from}..{to}")],
+            &[],
+            None,
+            until,
+        )
+        .ok()
+    })
+    .and_then(|n| n.trim().parse().ok());
+    let short = |s: &str| s.chars().take(7).collect::<String>();
+    Some(HeadMove {
+        from: short(&from),
+        to: short(&to),
+        commits,
+    })
 }
 
 fn rev(root: &Path, name: &str, until: Instant) -> Option<String> {
@@ -408,66 +705,95 @@ pub fn plan(workspace: &Path, chat: &str, first: usize) -> Plan {
     let Some(root) = repo_root(workspace) else {
         return Plan {
             note: Some(
-                "This folder is not in a git repository, so its files cannot be restored.".into(),
+                "No file snapshot of this folder (it is not in a git repository, and the turn ran before Nightloom kept its own), so its files cannot be restored."
+                    .into(),
             ),
             ..Plan::default()
         };
     };
-    let mut p = Plan {
-        git: true,
-        root: Some(root.to_string_lossy().into_owned()),
-        ..Plan::default()
-    };
-    let start = rev(&root, &ref_name(chat, first, Edge::Start), until);
-    let end = saved(&root, chat, Edge::End, until)
-        .into_iter()
-        .rfind(|&i| i >= first)
-        .and_then(|i| rev(&root, &ref_name(chat, i, Edge::End), until));
-    let (Some(start), Some(end)) = (start, end) else {
-        p.note = Some(
+    let (mut p, nested) = plan_at(&root, chat, first, until);
+    // Repositories nested in the folder, each from its own snapshots; one
+    // the turns left alone is not listed.
+    if p.start.is_some() {
+        p.nested = nested
+            .iter()
+            .take(NESTED_MAX)
+            .map(|dir| plan_at(&root.join(dir), chat, first, until).0)
+            .filter(|n| n.start.is_some() && (!n.files.is_empty() || n.moved.is_some()))
+            .collect();
+        if p.files.is_empty() && !p.nested.is_empty() {
+            p.note = None;
+        }
+    }
+    p
+}
+
+/// [`plan`] for one repository, and the repositories nested in it now.
+fn plan_at(root: &Path, chat: &str, first: usize, until: Instant) -> (Plan, Vec<String>) {
+    let root = root.to_path_buf();
+    let mut nested = Vec::new();
+    let p = (|| {
+        let mut p = Plan {
+            git: true,
+            root: Some(root.to_string_lossy().into_owned()),
+            ..Plan::default()
+        };
+        let start = rev(&root, &ref_name(chat, first, Edge::Start), until);
+        let end = saved(&root, chat, Edge::End, until)
+            .into_iter()
+            .rfind(|&i| i >= first)
+            .and_then(|i| rev(&root, &ref_name(chat, i, Edge::End), until));
+        let (Some(start), Some(end)) = (start, end) else {
+            p.note = Some(
             "No file snapshot for this turn (it ran before snapshots, or its snapshot was skipped), so its files cannot be restored."
                 .into(),
         );
-        return p;
-    };
-    let now = match snapshot_commit(&root, until) {
-        Ok(c) => c,
-        Err(e) => {
-            p.note = Some(format!("Could not read the folder as it is now: {e:?}"));
             return p;
+        };
+        let now = match snapshot_full(&root, until) {
+            Ok(s) => {
+                nested = s.nested;
+                s.commit
+            }
+            Err(e) => {
+                p.note = Some(format!("Could not read the folder as it is now: {e:?}"));
+                return p;
+            }
+        };
+        p.moved = head_move(&root, &start, &end, until);
+        let changed = match diff(&root, &start, &end, until) {
+            Ok(c) => c,
+            Err(e) => {
+                p.note = Some(format!("Could not compare the snapshots: {e:?}"));
+                return p;
+            }
+        };
+        let since: BTreeSet<String> = diff(&root, &end, &now, until)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(_, p)| p)
+            .collect();
+        p.files = changed
+            .into_iter()
+            .map(|(st, path)| Changed {
+                since: since.contains(&path),
+                how: match st {
+                    'A' => "added",
+                    'D' => "deleted",
+                    _ => "modified",
+                },
+                path,
+            })
+            .collect();
+        if p.files.is_empty() {
+            p.note = Some("The rewound turns changed no files.".into());
         }
-    };
-    let changed = match diff(&root, &start, &end, until) {
-        Ok(c) => c,
-        Err(e) => {
-            p.note = Some(format!("Could not compare the snapshots: {e:?}"));
-            return p;
-        }
-    };
-    let since: BTreeSet<String> = diff(&root, &end, &now, until)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(_, p)| p)
-        .collect();
-    p.files = changed
-        .into_iter()
-        .map(|(st, path)| Changed {
-            since: since.contains(&path),
-            how: match st {
-                'A' => "added",
-                'D' => "deleted",
-                _ => "modified",
-            },
-            path,
-        })
-        .collect();
-    if p.files.is_empty() {
-        p.note = Some("The rewound turns changed no files.".into());
-    }
-    p.start = Some(start);
-    p.end = Some(end);
-    p.now = Some(now);
-    p
+        p.start = Some(start);
+        p.end = Some(end);
+        p.now = Some(now);
+        p
+    })();
+    (p, nested)
 }
 
 /// Write `paths` (relative to `root`) as they are in commit `from`, without
@@ -518,6 +844,18 @@ pub fn changed_since(root: &Path, guard: &str) -> Option<BTreeSet<String>> {
     let now = snapshot_commit(root, until).ok()?;
     Some(
         diff(root, guard, &now, until)
+            .ok()?
+            .into_iter()
+            .map(|(_, p)| p)
+            .collect(),
+    )
+}
+
+/// The files that differ between two snapshots (item 1087: a restore
+/// reads the folder once, as its own undo point, and guards against that).
+pub fn changed_between(root: &Path, a: &str, b: &str) -> Option<BTreeSet<String>> {
+    Some(
+        diff(root, a, b, deadline(Duration::from_secs(30)))
             .ok()?
             .into_iter()
             .map(|(_, p)| p)
@@ -643,17 +981,50 @@ pub async fn snapshot_edge(
         std::thread::spawn(move || {
             if let Some(root) = repo_root(&workspace) {
                 prune(&root, KEEP);
+                // The private repository's dropped snapshots are
+                // Nightloom's to clear (git's own two-week grace holds).
+                if shadow_for(&root).is_some() {
+                    let _ = git(
+                        &root,
+                        &["gc", "--auto", "--quiet"],
+                        &[],
+                        None,
+                        deadline(Duration::from_secs(600)),
+                    );
+                }
             }
         });
         return None;
     }
     match r {
+        // Outside git, the first snapshot copies the whole folder (item
+        // 1087): past 5 s it goes on off the turn's path, and the folder's
+        // snapshots come back on once it is done.
+        Err(Skip::Slow) if shadow_for(&workspace).is_some() => {
+            slow().insert(workspace.clone());
+            std::thread::spawn(move || {
+                let until = deadline(Duration::from_secs(300));
+                if snapshot_full(&workspace, until).is_ok() {
+                    slow().remove(&workspace);
+                }
+            });
+            Some(
+                "Nightloom is copying this folder for its first file snapshot (it is not in git); Rewind cannot restore this turn's files."
+                    .into(),
+            )
+        }
         Err(Skip::Slow) => {
             slow().insert(workspace);
             Some(
                 "File snapshots are off for this folder until Nightloom restarts: one took over 5 s, so Rewind cannot restore this turn's files."
                     .into(),
             )
+        }
+        Err(Skip::TooBig(size)) => {
+            slow().insert(workspace);
+            Some(format!(
+                "File snapshots are off for this folder: it is not in git and has too much to copy ({size}), so Rewind cannot restore its files."
+            ))
         }
         _ => None,
     }
@@ -783,8 +1154,9 @@ mod tests {
         let d = std::env::temp_dir().join(format!("nightloom-765-plain-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         // The temp folder may sit inside a repository on some machines.
+        // Item 1087: a folder outside git has no snapshot until a turn
+        // runs there (then it gets a private repository; see below).
         if repo_root(&d).is_none() {
-            assert_eq!(snapshot_turn(&d, "c", 0, Edge::Start), Err(Skip::NotGit));
             let p = plan(&d, "c", 0);
             assert!(!p.git && p.note.unwrap().contains("not in a git repository"));
         }
@@ -992,5 +1364,151 @@ mod tests {
         assert!(failed.is_empty());
         assert_eq!(std::fs::read_to_string(d.join("kept.txt")).unwrap(), "t1\n");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A folder in no repository (item 1087).
+    fn plain(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("nightloom-1087-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_folder_outside_git_is_snapshotted_in_a_private_repository() {
+        let d = plain("shadow");
+        if repo_root(&d).is_some() {
+            return; // the temp folder sits inside a repository here
+        }
+        std::fs::write(d.join("kept.txt"), "v1\n").unwrap();
+        std::fs::write(d.join("gone.txt"), "here\n").unwrap();
+        std::fs::create_dir_all(d.join("node_modules/x")).unwrap();
+        std::fs::write(d.join("node_modules/x/i.js"), "1\n").unwrap();
+        snapshot_turn(&d, "c", 4, Edge::Start).unwrap();
+        // Nothing of git's in his folder; the copies are Nightloom's.
+        assert!(!d.join(".git").exists());
+        let shadow = shadow_for(&d).expect("a private repository");
+        assert!(shadow.join("index").is_file(), "the index is kept");
+        // The turn: a shell edit no tool names, a delete, a new file.
+        std::fs::write(d.join("kept.txt"), "v2\n").unwrap();
+        std::fs::remove_file(d.join("gone.txt")).unwrap();
+        std::fs::write(d.join("new.txt"), "made\n").unwrap();
+        std::fs::write(d.join("node_modules/x/i.js"), "2\n").unwrap();
+        snapshot_turn(&d, "c", 4, Edge::End).unwrap();
+        // After the turn he edits one of them himself.
+        std::fs::write(d.join("new.txt"), "his now\n").unwrap();
+        let p = plan(&d, "c", 4);
+        assert!(p.git && p.note.is_none() && p.moved.is_none(), "{p:?}");
+        let got: Vec<_> = p
+            .files
+            .iter()
+            .map(|c| (c.path.as_str(), c.how, c.since))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("gone.txt", "deleted", false),
+                ("kept.txt", "modified", false),
+                ("new.txt", "added", true)
+            ]
+        );
+        let root = PathBuf::from(p.root.clone().unwrap());
+        let failed = checkout(
+            &root,
+            p.start.as_deref().unwrap(),
+            &["kept.txt".into(), "gone.txt".into()],
+        );
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!(std::fs::read(d.join("kept.txt")).unwrap(), b"v1\n");
+        assert_eq!(std::fs::read(d.join("gone.txt")).unwrap(), b"here\n");
+        assert_eq!(std::fs::read(d.join("new.txt")).unwrap(), b"his now\n");
+        assert!(!d.join(".git").exists());
+        // Undone back to the plan's "now".
+        let failed = checkout(&root, p.now.as_deref().unwrap(), &["kept.txt".into()]);
+        assert!(failed.is_empty());
+        assert_eq!(std::fs::read(d.join("kept.txt")).unwrap(), b"v2\n");
+        let _ = std::fs::remove_dir_all(&shadow);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The PoC 6 shape (2026-12-01): a project folder outside git whose
+    /// `.agents` is a repository; a shell command edited a file in it.
+    #[test]
+    fn a_repository_nested_in_the_folder_is_snapshotted_in_its_own_git() {
+        let d = plain("nested");
+        if repo_root(&d).is_some() {
+            return;
+        }
+        let inner = d.join(".agents");
+        std::fs::create_dir_all(inner.join("threads")).unwrap();
+        sh(&inner, &["init", "-q"]);
+        sh(&inner, &["config", "core.autocrlf", "false"]);
+        std::fs::write(inner.join("threads/thread.md"), "1. He: a\n").unwrap();
+        sh(&inner, &["add", "."]);
+        sh(&inner, &["commit", "-q", "-m", "base"]);
+        std::fs::write(d.join("notes.md"), "n1\n").unwrap();
+        let head = out(&inner, &["rev-parse", "HEAD"]);
+        snapshot_turn(&d, "c", 7, Edge::Start).unwrap();
+        std::fs::write(inner.join("threads/thread.md"), "1. He: a\n4. Q-38\n").unwrap();
+        std::fs::write(inner.join("log.md"), "wrap-up\n").unwrap();
+        snapshot_turn(&d, "c", 7, Edge::End).unwrap();
+        let p = plan(&d, "c", 7);
+        assert!(p.files.is_empty() && p.note.is_none(), "{p:?}");
+        assert_eq!(p.nested.len(), 1, "{p:?}");
+        let n = &p.nested[0];
+        let inner_root = PathBuf::from(n.root.clone().unwrap());
+        assert!(inner_root.ends_with(".agents"), "{inner_root:?}");
+        let got: Vec<_> = n.files.iter().map(|c| (c.path.as_str(), c.how)).collect();
+        assert_eq!(
+            got,
+            [("log.md", "added"), ("threads/thread.md", "modified")]
+        );
+        let failed = checkout(
+            &inner_root,
+            n.start.as_deref().unwrap(),
+            &["threads/thread.md".into()],
+        );
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!(
+            std::fs::read(inner.join("threads/thread.md")).unwrap(),
+            b"1. He: a\n"
+        );
+        // His nested repository: HEAD and branches as they were.
+        assert_eq!(out(&inner, &["rev-parse", "HEAD"]), head);
+        assert!(out(&inner, &["stash", "list"]).is_empty());
+        // A turn that leaves the nested repository alone does not list it.
+        snapshot_turn(&d, "c", 9, Edge::Start).unwrap();
+        std::fs::write(d.join("notes.md"), "n2\n").unwrap();
+        snapshot_turn(&d, "c", 9, Edge::End).unwrap();
+        let p = plan(&d, "c", 9);
+        assert_eq!(p.files.len(), 1);
+        assert!(p.nested.is_empty(), "{p:?}");
+        if let Some(s) = shadow_for(&d) {
+            let _ = std::fs::remove_dir_all(s);
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_commit_by_the_turn_is_named_since_a_restore_does_not_undo_it() {
+        let d = repo("moved");
+        snapshot_turn(&d, "c", 1, Edge::Start).unwrap();
+        std::fs::write(d.join("kept.txt"), "v2\n").unwrap();
+        sh(&d, &["commit", "-q", "-am", "the turn's"]);
+        snapshot_turn(&d, "c", 1, Edge::End).unwrap();
+        let p = plan(&d, "c", 1);
+        let m = p.moved.expect("HEAD moved");
+        assert_eq!(m.commits, Some(1));
+        assert_eq!(m.to, out(&d, &["rev-parse", "--short=7", "HEAD"]).trim());
+        assert_eq!(p.files.len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn his_home_never_gets_a_private_repository() {
+        // `/` holds his home and Nightloom's own folder: refused before
+        // anything is made.
+        assert_eq!(shadow_init(Path::new("/")).err(), Some(Skip::NotGit));
+        assert!(shadow_for(Path::new("/")).is_none());
     }
 }

@@ -107,14 +107,23 @@ pub(crate) struct Restored {
     skipped: Vec<set_aside::Skipped>,
     /// The folder after the restore, for its undo's guard.
     after: Option<String>,
+    /// The folder just before the restore (item 1087): what its undo
+    /// writes back, so nothing typed between the plan and the restore is
+    /// lost to an undo.
+    before: Option<String>,
+    /// Copies kept of files changed since the turn that he chose to
+    /// overwrite (item 1087), under the rewound folder's `overwritten/`.
+    kept: Vec<set_aside::Moved>,
 }
 
 /// Put the rewound turns' files back (item 765): each of `paths` as it is
 /// in commit `from`; each of `added` (made by the turns, absent in `from`)
 /// moved aside, never deleted. A path that changed since commit `guard`
-/// — by him, or another chat — is left alone. The undo of a restore is the
-/// same call with the plan's "now" as `from` and the restore's `after` as
-/// `guard`. Nothing touches his index, HEAD or branches.
+/// — by him, or another chat — is left alone, unless it is in `overwrite`
+/// (item 1087: he ticked it in the rewind's confirm), and then its current
+/// text is copied aside first; no copy, no overwrite. The undo of a
+/// restore is the same call with the restore's `before` as `from` and its
+/// `after` as `guard`. Nothing touches his index, HEAD or branches.
 #[tauri::command]
 pub(crate) async fn restore_rewound_files(
     chat: Option<String>,
@@ -123,6 +132,7 @@ pub(crate) async fn restore_rewound_files(
     guard: String,
     paths: Vec<String>,
     added: Vec<String>,
+    overwrite: Option<Vec<String>>,
 ) -> Result<Restored, String> {
     let aside_root = project::config_dir()
         .ok_or("no config folder to set the files aside in")?
@@ -132,17 +142,64 @@ pub(crate) async fn restore_rewound_files(
     if !short.is_empty() {
         stamp = format!("{stamp}-{short}");
     }
-    blocking(move || -> Result<_, String> {
-        let root = PathBuf::from(root);
-        let since = nightloom_service::turn_snapshot::changed_since(&root, &guard)
+    blocking(move || {
+        restore_files(
+            &aside_root,
+            &stamp,
+            PathBuf::from(root),
+            &from,
+            &guard,
+            paths,
+            added,
+            overwrite,
+        )
+    })
+    .await
+}
+
+/// [`restore_rewound_files`]'s work, off the async runtime.
+#[allow(clippy::too_many_arguments)]
+fn restore_files(
+    aside_root: &Path,
+    stamp: &str,
+    root: PathBuf,
+    from: &str,
+    guard: &str,
+    paths: Vec<String>,
+    added: Vec<String>,
+    overwrite: Option<Vec<String>>,
+) -> Result<Restored, String> {
+    {
+        let before = nightloom_service::turn_snapshot::now(&root)
+            .ok_or("could not read the folder as it is now; nothing was changed")?;
+        let since = nightloom_service::turn_snapshot::changed_between(&root, guard, &before)
             .ok_or("could not read the folder as it is now; nothing was changed")?;
         let mut skipped = Vec::new();
+        // Changed since, and he said to overwrite: its text now is kept
+        // first; a file that cannot be copied is left alone.
+        // (A file the turn made is moved aside, not written over: the
+        // move is its copy.)
+        let overwrite = overwrite.unwrap_or_default();
+        let wanted: Vec<String> = overwrite
+            .iter()
+            .filter(|p| since.contains(*p) && paths.contains(p))
+            .cloned()
+            .collect();
+        let (kept, uncopied) = set_aside::copy_aside(aside_root, stamp, Some(&root), &wanted);
+        let allowed: std::collections::BTreeSet<String> = wanted
+            .into_iter()
+            .filter(|p| !uncopied.iter().any(|u| &u.path == p))
+            .chain(overwrite.into_iter().filter(|p| added.contains(p)))
+            .collect();
+        skipped.extend(uncopied);
         let mut keep = |p: &String| {
-            if since.contains(p) {
-                skipped.push(set_aside::Skipped {
-                    path: p.clone(),
-                    why: "changed since the turn ended — left alone".into(),
-                });
+            if since.contains(p) && !allowed.contains(p) {
+                if !skipped.iter().any(|s| &s.path == p) {
+                    skipped.push(set_aside::Skipped {
+                        path: p.clone(),
+                        why: "changed since the turn ended — left alone".into(),
+                    });
+                }
                 false
             } else {
                 true
@@ -152,11 +209,11 @@ pub(crate) async fn restore_rewound_files(
         let mut added: Vec<String> = added.into_iter().filter(|p| keep(p)).collect();
         // What `from` does not hold is moved aside, not written (an undo
         // of a restore that brought a deleted file back).
-        let held = nightloom_service::turn_snapshot::present_in(&root, &from, &write);
+        let held = nightloom_service::turn_snapshot::present_in(&root, from, &write);
         let (write, gone): (Vec<String>, Vec<String>) =
             write.into_iter().partition(|p| held.contains(p));
         added.extend(gone);
-        let failed = nightloom_service::turn_snapshot::checkout(&root, &from, &write);
+        let failed = nightloom_service::turn_snapshot::checkout(&root, from, &write);
         let restored = write
             .into_iter()
             .filter(|p| !failed.iter().any(|(f, _)| f == p))
@@ -166,15 +223,128 @@ pub(crate) async fn restore_rewound_files(
                 .into_iter()
                 .map(|(path, why)| set_aside::Skipped { path, why }),
         );
-        let aside = set_aside::set_aside(&aside_root, &stamp, Some(&root), &added);
+        let aside = set_aside::set_aside(aside_root, stamp, Some(&root), &added);
         Ok(Restored {
             restored,
             aside,
             skipped,
             after: nightloom_service::turn_snapshot::now(&root),
+            before: Some(before),
+            kept,
         })
-    })
-    .await
+    }
+}
+
+#[cfg(test)]
+mod restore_1087_tests {
+    use super::*;
+    use nightloom_service::turn_snapshot::{Edge, plan, snapshot_turn};
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .unwrap();
+        assert!(ok.status.success(), "{args:?}");
+    }
+
+    /// Item 1087, "never overwrite a file he changed after the turn
+    /// without asking": unasked it is left alone; ticked, it goes back
+    /// with its later text kept aside; the undo brings that text back.
+    #[test]
+    fn a_file_changed_after_the_turn_is_left_alone_unless_ticked_and_then_copied_first() {
+        let base = std::env::temp_dir().join(format!("nightloom-1087-cmd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let d = base.join("repo");
+        std::fs::create_dir_all(&d).unwrap();
+        git(&d, &["init", "-q"]);
+        git(&d, &["config", "core.autocrlf", "false"]);
+        std::fs::write(d.join("a.txt"), "a1\n").unwrap();
+        std::fs::write(d.join("his.txt"), "h1\n").unwrap();
+        git(&d, &["add", "."]);
+        git(&d, &["commit", "-q", "-m", "base"]);
+        snapshot_turn(&d, "c", 3, Edge::Start).unwrap();
+        std::fs::write(d.join("a.txt"), "a2 by the turn\n").unwrap();
+        std::fs::write(d.join("his.txt"), "h2 by the turn\n").unwrap();
+        std::fs::write(d.join("made.txt"), "made\n").unwrap();
+        snapshot_turn(&d, "c", 3, Edge::End).unwrap();
+        // After the turn he edits his.txt himself.
+        std::fs::write(d.join("his.txt"), "h3 his later edit\n").unwrap();
+        let p = plan(&d, "c", 3);
+        let root = PathBuf::from(p.root.clone().unwrap());
+        let (start, end) = (p.start.clone().unwrap(), p.end.clone().unwrap());
+        let aside = base.join("rewound");
+        let all = || vec!["a.txt".to_string(), "his.txt".to_string()];
+
+        // Not ticked: left alone, byte for byte.
+        let out = restore_files(
+            &aside,
+            "s1",
+            root.clone(),
+            &start,
+            &end,
+            all(),
+            vec!["made.txt".into()],
+            None,
+        )
+        .unwrap();
+        assert_eq!(out.restored, ["a.txt"]);
+        assert!(out.kept.is_empty());
+        assert!(out.skipped.iter().any(|s| s.path == "his.txt"));
+        assert_eq!(std::fs::read(d.join("a.txt")).unwrap(), b"a1\n");
+        assert_eq!(
+            std::fs::read(d.join("his.txt")).unwrap(),
+            b"h3 his later edit\n"
+        );
+        // The file the turn made is moved aside, never deleted.
+        assert!(!d.join("made.txt").exists());
+        assert_eq!(std::fs::read(aside.join("s1/made.txt")).unwrap(), b"made\n");
+
+        // Ticked: it goes back to before the turn, its later text kept.
+        let out = restore_files(
+            &aside,
+            "s2",
+            root.clone(),
+            &start,
+            &end,
+            vec!["his.txt".into()],
+            vec![],
+            Some(vec!["his.txt".into()]),
+        )
+        .unwrap();
+        assert_eq!(out.restored, ["his.txt"]);
+        assert_eq!(out.kept.len(), 1);
+        assert_eq!(std::fs::read(d.join("his.txt")).unwrap(), b"h1\n");
+        assert_eq!(
+            std::fs::read(aside.join("s2/overwritten/his.txt")).unwrap(),
+            b"h3 his later edit\n"
+        );
+
+        // The undo: the folder as that restore found it.
+        let undo = restore_files(
+            &aside,
+            "s3",
+            root,
+            out.before.as_deref().unwrap(),
+            out.after.as_deref().unwrap(),
+            vec!["his.txt".into()],
+            vec![],
+            None,
+        )
+        .unwrap();
+        assert_eq!(undo.restored, ["his.txt"]);
+        assert_eq!(
+            std::fs::read(d.join("his.txt")).unwrap(),
+            b"h3 his later edit\n"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 /// Lift the rewind recorded at log index `of` — the undo of a rewind

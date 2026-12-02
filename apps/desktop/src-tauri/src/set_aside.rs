@@ -140,9 +140,98 @@ pub fn set_aside(root: &Path, stamp: &str, workspace: Option<&Path>, paths: &[St
     }
 }
 
+/// Keep a copy of each of `paths` under `root/<stamp>/overwritten/`
+/// before a restore writes over it (item 1087: a file he changed after
+/// the rewound turn is only ever overwritten on his say, and with its
+/// current text kept). A file that is not there now has nothing to keep.
+/// Returns the copies made, and the paths that could not be copied —
+/// which the restore must then leave alone.
+pub fn copy_aside(
+    root: &Path,
+    stamp: &str,
+    workspace: Option<&Path>,
+    paths: &[String],
+) -> (Vec<Moved>, Vec<Skipped>) {
+    let folder = root.join(stamp).join("overwritten");
+    let mut kept = Vec::new();
+    let mut failed = Vec::new();
+    for raw in paths {
+        let Some(file) = resolve(workspace, raw) else {
+            failed.push(Skipped {
+                path: raw.clone(),
+                why: "no folder to read it from — left alone".into(),
+            });
+            continue;
+        };
+        match std::fs::symlink_metadata(&file) {
+            Ok(m) if m.is_file() => {}
+            Ok(_) => {
+                failed.push(Skipped {
+                    path: raw.clone(),
+                    why: "not a plain file — left alone".into(),
+                });
+                continue;
+            }
+            // Gone since the turn: nothing of his to keep.
+            Err(_) => continue,
+        }
+        let to = landing(&folder, workspace, &file);
+        let copied = to
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::copy(&file, &to))
+            .and_then(|n| {
+                if std::fs::metadata(&file)?.len() == n {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::other("the copy came out short"))
+                }
+            });
+        match copied {
+            Ok(()) => kept.push(Moved {
+                from: file.to_string_lossy().into_owned(),
+                to: to.to_string_lossy().into_owned(),
+            }),
+            Err(e) => failed.push(Skipped {
+                path: raw.clone(),
+                why: format!("could not keep a copy of it ({e}) — left alone"),
+            }),
+        }
+    }
+    (kept, failed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_about_to_be_overwritten_is_copied_first_and_stays_in_place() {
+        let base = tmp("copy");
+        let ws = base.join("project");
+        std::fs::create_dir_all(ws.join("src")).unwrap();
+        std::fs::write(ws.join("src/a.rs"), "his later edit").unwrap();
+        let root = base.join("rewound");
+        let (kept, failed) = copy_aside(
+            &root,
+            "s",
+            Some(&ws),
+            &["src/a.rs".into(), "gone.rs".into(), "src".into()],
+        );
+        assert_eq!(kept.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(root.join("s/overwritten/src/a.rs")).unwrap(),
+            "his later edit"
+        );
+        assert_eq!(
+            std::fs::read_to_string(ws.join("src/a.rs")).unwrap(),
+            "his later edit"
+        );
+        // A missing file has nothing to keep; a folder is refused.
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].path, "src");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("nightloom-aside-{name}-{}", std::process::id()));

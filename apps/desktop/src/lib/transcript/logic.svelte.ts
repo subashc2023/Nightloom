@@ -1,7 +1,7 @@
 // Item 856 (2026-11-19): the behaviour of the transcript, once. `Transcript.svelte` (Jarvis) and
 // `TranscriptClassic.svelte` mount this and keep only their markup and CSS; `logic.test.ts` beside it fails when
 // one look binds to something the other does not. Moved verbatim from Transcript.svelte's script.
-import { tickedAtFirst, type RestoreFile } from "../rewindRestore";
+import { shown as shownPath, tickedAtFirst, type RestoreFile } from "../rewindRestore";
 import { fitToText } from "../boxGrow";
 import { CONTENTS_CLEAR, chaptersOf, placeChapters } from "../chapters";
 import { editsFor, syncChapterEdits, withEdits, type ShownChapter } from "../chapterEdits.svelte";
@@ -13,7 +13,7 @@ import { rewoundRuns } from "../rewindDraft.svelte";
 // Every Copy button goes through the in-app clipboard ring (backlog 173).
 import { copyText, recordImage, recordText } from "../clipRing.svelte";
 import { onDestroy, tick, untrack, type Snippet } from "svelte";
-import { app, addToast, menuInterceptors, denialReason, draftAside, liveFlags, removeTurn, rewindTo, saveEdit, saveReplyEdit, sendEdit, loadPaneLog, tabOpening, continuedThisRun, continueWithPrompt, type Segment, asideReads } from "../state.svelte";
+import { app, addToast, menuInterceptors, denialReason, draftAside, liveFlags, removeTurn, rewindTo, rewindChoice, saveEdit, saveReplyEdit, sendEdit, loadPaneLog, tabOpening, continuedThisRun, continueWithPrompt, type Segment, asideReads } from "../state.svelte";
 import { scheduledFor } from "../scheduled.svelte";
 import { coldUsdFor } from "../cacheRates.svelte";
 import { modelSeen } from "../modelSeen.svelte";
@@ -717,7 +717,9 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     void app.rewindRestore;
     restoreTicks = {};
   });
-  const restoreTicked = (f: RestoreFile): boolean => !f.since && (restoreTicks[f.path] ?? tickedAtFirst(f));
+  // Item 1087: one changed since starts unticked and may be ticked — it is
+  // then overwritten with a copy of it kept; keyed by the path shown.
+  const restoreTicked = (f: RestoreFile): boolean => restoreTicks[shownPath(f)] ?? tickedAtFirst(f);
   const restoreCount = $derived((app.rewindRestore?.files ?? []).filter(restoreTicked).length);
   let editorEl = $state<HTMLTextAreaElement | null>(null);
   // Item 399: with the composer's format toggle on (item 276), a user
@@ -902,18 +904,23 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   // plays once it lands; the state change itself is never held back, and a
   // refused or failed call lets the copy go on the next frame.
   async function rewindHere(index: number): Promise<void> {
-    const m = prepareRewind(viewport, index);
     // An aside rewinds its own exchanges (item 674); false: nothing went.
     if (src.actions.rewind) {
+      const m = prepareRewind(viewport, index);
       const went = await src.actions.rewind(index);
       if (went === false) m?.cancel();
       else m?.commit();
       return;
     }
+    // Item 1087: turns that changed files ask first; the copy for the
+    // motion goes down only after his answer (a cancel moves nothing).
+    const choice = await rewindChoice(index, true);
+    if (choice === null) return;
+    const go = prepareRewind(viewport, index);
     try {
-      await rewindTo(index, true);
+      await rewindTo(index, true, choice);
     } finally {
-      m?.commit();
+      go?.commit();
     }
   }
   async function removeHere(index: number): Promise<void> {

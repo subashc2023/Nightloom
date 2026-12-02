@@ -53,6 +53,7 @@
   import AsideView from "./lib/AsideView.svelte";
   import AsideCard from "./lib/AsideCard.svelte";
   import ConfirmDialog from "./lib/ConfirmDialog.svelte";
+  import RewindDialog from "./lib/RewindDialog.svelte";
   import { quoteLabel } from "./lib/asideQuote";
   import AttachmentLayer from "./lib/AttachmentLayer.svelte";
   import ToastClock from "./lib/ToastClock.svelte";
@@ -1225,6 +1226,11 @@
         onconfirm={() => answerAsideDiscard(true)}
         onclose={() => answerAsideDiscard(false)}
       />
+    {/if}
+    <!-- Item 1087: a rewind whose turns changed files asks first — "Rewind messages and files" (the default)
+         or "Messages only"; Cancel rewinds nothing. -->
+    {#if app.rewindConfirm}
+      <RewindDialog />
     {/if}
     {#if app.showPrompts}
       <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
