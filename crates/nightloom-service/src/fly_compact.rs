@@ -241,7 +241,15 @@ impl FlyResult {
 pub struct LedgerJob {
     pub n: u32,
     pub request: String,
+    /// Cancelled by the Mac's heartbeat or [`LEDGER_WALL`] (review fix 7).
+    pub cancel: tokio_util::sync::CancellationToken,
 }
+
+/// The longest a server compaction's ledger requests may take, both
+/// attempts together: under [`STALE_MS`], so a compaction ends (failed)
+/// before it would be offered as stopped (review fix 7).
+pub const LEDGER_WALL: std::time::Duration =
+    std::time::Duration::from_millis(STALE_MS as u64 - 60_000);
 
 /// Its answer.
 #[derive(Debug, Clone, Default)]
@@ -270,17 +278,18 @@ pub fn cli_asker(binary: String) -> Asker {
             if cfg!(test) {
                 return Err("no ledger request from a test".to_string());
             }
+            if job.cancel.is_cancelled() {
+                return Err(
+                    "cancelled: the Mac is back, or the ledger ran over its time".to_string(),
+                );
+            }
             let scratch = std::env::temp_dir().join("nightloom-fly-compact-ledger");
             std::fs::create_dir_all(&scratch).map_err(|e| format!("no scratch folder: {e}"))?;
             let pass = crate::PassSpec::new(binary, Vec::new());
             let spec = compact_ledger::ledger_spec(&pass, &scratch);
             let sent = std::time::Instant::now();
             let outcome = crate::ClaudeCodeAgent::new(spec)
-                .run_turn(
-                    job.request.as_str(),
-                    &tokio_util::sync::CancellationToken::new(),
-                    &mut |_| {},
-                )
+                .run_turn(job.request.as_str(), &job.cancel, &mut |_| {})
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(LedgerAnswer {
@@ -474,6 +483,7 @@ struct Job {
     session_sha: String,
     extra: Extra,
     r: FlyResult,
+    cancel: tokio_util::sync::CancellationToken,
 }
 
 /// Start the compaction of `kit` when the rule says so: its result is
@@ -508,6 +518,7 @@ fn start(server: &FlyWarm, kit: &Kit, st: &KitState, now: i64) -> Option<Job> {
         kit_dir,
         extra,
         r,
+        cancel: server.compaction_token(&kit.chat),
     })
 }
 
@@ -516,7 +527,16 @@ impl Job {
         let dir = self.kit_dir.join(DIR);
         let started = std::time::Instant::now();
         let mut r = self.r.clone();
-        if let Err(why) = compact(&self, &ask, &mut r).await {
+        let wall = {
+            let c = self.cancel.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(LEDGER_WALL).await;
+                c.cancel();
+            })
+        };
+        let out = compact(&self, &ask, &mut r).await;
+        wall.abort();
+        if let Err(why) = out {
             // A failure leaves nothing a later look could take for a result.
             let _ = std::fs::remove_dir_all(dir.join(FOLDER));
             r.ok = false;
@@ -553,7 +573,8 @@ fn still_ours(dir: &Path, made_ms: i64) -> bool {
 /// not wait for it).
 pub async fn tick(server: &FlyWarm, kit: &Kit, state: &KitState, now: i64) {
     if let Some(job) = start(server, kit, state, now) {
-        let ask = cli_asker(crate::AgentSpec::new(server.home()).binary);
+        // Serve's `--claude` binary (review nit), as the pings run.
+        let ask = cli_asker(server.binary().to_string());
         tokio::spawn(job.run(ask));
     }
 }
@@ -618,10 +639,12 @@ async fn compact(job: &Job, ask: &Asker, r: &mut FlyResult) -> Result<(), String
         .collect();
     let figures: Mutex<Vec<Option<Request>>> = Mutex::default();
     let request = plan.request.clone();
+    let cancel = job.cancel.clone();
     let asked = auto_compact::ask_ledger(true, |n| {
         let job = LedgerJob {
             n,
             request: request.clone(),
+            cancel: cancel.clone(),
         };
         let (ask, figures) = (ask.clone(), &figures);
         async move {

@@ -179,6 +179,9 @@ pub struct FlyWarm {
     /// This server's offset from UTC at a moment, seconds east.
     offset: Arc<dyn Fn(i64) -> i32 + Send + Sync>,
     flying: Mutex<HashMap<String, CancellationToken>>,
+    /// Review fix 7: each compaction's token, cancelled by the Mac's
+    /// heartbeat (the chat is the Mac's again) or the ledger's wall.
+    compacting: Mutex<HashMap<String, CancellationToken>>,
     /// One writer at a time on the files under `warm/`.
     files: Mutex<()>,
 }
@@ -326,6 +329,7 @@ impl FlyWarm {
             version_cache: Mutex::new(None),
             offset: Arc::new(local_offset),
             flying: Mutex::default(),
+            compacting: Mutex::default(),
             files: Mutex::default(),
         }
     }
@@ -344,6 +348,20 @@ impl FlyWarm {
 
     pub fn home(&self) -> &Path {
         &self.home
+    }
+
+    /// The `claude` binary this server runs (`serve --claude`'s).
+    pub fn binary(&self) -> &str {
+        &self.cfg.binary
+    }
+
+    /// A new compaction's token for `chat` (an older one is cancelled).
+    pub(crate) fn compaction_token(&self, chat: &str) -> CancellationToken {
+        let t = CancellationToken::new();
+        if let Some(old) = lock(&self.compacting).insert(chat.to_string(), t.clone()) {
+            old.cancel();
+        }
+        t
     }
 
     fn root(&self) -> PathBuf {
@@ -576,6 +594,10 @@ impl FlyWarm {
             return Err(Refuse::Off);
         }
         self.check_kit(&kit)?;
+        // Review fix 6: what is needed is worked out under the lock a sweep
+        // takes — else a blob seen here could be swept (another chat
+        // released) before this kit names it, and never be asked for.
+        let g = lock(&self.files);
         let need: Vec<KitFile> = kit
             .files
             .iter()
@@ -602,7 +624,6 @@ impl FlyWarm {
                 self.cfg.max_bytes >> 20
             )));
         }
-        let g = lock(&self.files);
         let old = self.kit(&kit.chat);
         let same_reply = old.as_ref().is_some_and(|o| {
             o.reply.sent_ms == kit.reply.sent_ms && o.session_id == kit.session_id
@@ -735,6 +756,11 @@ impl FlyWarm {
     /// everything this server did.
     pub fn here(&self) -> Here {
         for (_, c) in lock(&self.flying).drain() {
+            c.cancel();
+        }
+        // Review fix 7: and every compaction's ledger — the Mac compacts by
+        // its own rule now.
+        for (_, c) in lock(&self.compacting).drain() {
             c.cancel();
         }
         Here {

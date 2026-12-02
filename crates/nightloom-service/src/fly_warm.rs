@@ -278,6 +278,13 @@ pub fn eligible(spec: &AgentSpec, home: &Path) -> Result<(), &'static str> {
     if spec.claude_ai_connectors {
         return Err("the chat uses claude.ai connectors, which the server cannot match");
     }
+    if !spec.use_subscription {
+        // Review fix 5: the server pings on his subscription login; a chat
+        // whose Mac pings use an API key keeps its cache under the key's
+        // organisation, so the server's first ping would miss and stop every
+        // chat's server pings.
+        return Err("the chat runs on an API key, and the server pings on his subscription");
+    }
     if !spec.workspace.is_absolute() || !spec.workspace.starts_with(home) {
         return Err("the chat's folder is outside his home");
     }
@@ -588,6 +595,9 @@ mod tests {
         let mut s = spec.clone();
         s.claude_ai_connectors = true;
         assert!(eligible(&s, home).unwrap_err().contains("connectors"));
+        let mut s = spec.clone();
+        s.use_subscription = false;
+        assert!(eligible(&s, home).unwrap_err().contains("API key"));
         let mut s = spec.clone();
         s.workspace = "/private/tmp/x".into();
         assert!(eligible(&s, home).unwrap_err().contains("outside"));

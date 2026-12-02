@@ -1082,6 +1082,31 @@ fn a_blob_no_kit_names_is_swept_and_one_a_kit_names_is_kept() {
     assert_eq!(w.refusal(&b, DUE), None);
 }
 
+/// Review fix 6: a blob another chat's release sweeps while a kit is
+/// being taken is either kept (the kit was written first) or asked for —
+/// never assumed present and gone.
+#[test]
+fn a_blob_swept_while_a_kit_is_taken_is_kept_or_asked_for() {
+    let r = Rig::new("race");
+    let w = r.server();
+    for i in 0..60 {
+        held(&r, &w, "b");
+        let mut fs = files(&format!("a{i}"));
+        // Chat a names b's settings bytes: today only b's kit holds them.
+        fs[1].2 = files("b")[1].2.clone();
+        let a = kit_of(&r, "a", SENT + i, &fs);
+        let need = std::thread::scope(|s| {
+            s.spawn(|| w.release(&["b".to_string()]));
+            w.accept(a.clone(), false).unwrap()
+        });
+        assert!(
+            w.stored("a", &a.files[1]).is_file() || need.contains(&a.files[1]),
+            "round {i}: the settings blob is gone and was not asked for"
+        );
+        w.release(&["a".to_string()]);
+    }
+}
+
 #[test]
 fn the_size_cap_holds_for_kits_and_for_what_arrives() {
     let r = Rig::new("cap-size");

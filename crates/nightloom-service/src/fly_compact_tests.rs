@@ -589,3 +589,30 @@ async fn a_moved_chat_discards_it_and_changes_nothing() {
     assert!(!s.mac_ws.exists(), "planning wrote nothing");
     let _ = std::fs::remove_dir_all(&s.root);
 }
+
+/// Review fix 7: the Mac's heartbeat cancels a ledger in flight; the
+/// compaction ends failed (finished, nothing offered as a ledger) instead
+/// of running on.
+#[tokio::test]
+async fn the_macs_heartbeat_cancels_a_ledger_in_flight() {
+    let s = setup(Mode::Off);
+    let st = s.server.state(CHAT);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let c = calls.clone();
+    let ask: Asker = Arc::new(move |job: LedgerJob| {
+        c.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            job.cancel.cancelled().await;
+            Err("cancelled".to_string())
+        })
+    });
+    let (r, ()) = tokio::join!(tick_with(&s.server, &s.kit, &st, AT, &ask), async {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let _ = s.server.here();
+    });
+    let r = r.expect("the kit is still held");
+    assert!(r.finished && !r.ok, "{r:?}");
+    assert!(r.reply.is_none());
+    assert!(calls.load(Ordering::SeqCst) >= 1);
+    let _ = std::fs::remove_dir_all(&s.root);
+}
