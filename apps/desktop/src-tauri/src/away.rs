@@ -84,6 +84,10 @@ pub struct Away {
     running: std::sync::atomic::AtomicBool,
     /// Item 1043: the latest turn end, so only the last of a run pushes.
     after_turn: Settle,
+    /// Item 1096: the timed pass ran — the outage watch checks now, inside
+    /// the same machine run the pass woke (a check on its own clock would
+    /// keep a stopped machine up ~2/3 of the time; item 1041's figures).
+    watch_kick: tokio::sync::Notify,
 }
 
 /// Item 1043: a debounce by generation — each call takes a number, waits,
@@ -374,7 +378,9 @@ pub fn start(app: &AppHandle) {
         cache: Arc::new(Mutex::new(push::PushCache::default())),
         running: std::sync::atomic::AtomicBool::new(false),
         after_turn: Settle::default(),
+        watch_kick: tokio::sync::Notify::new(),
     });
+    watch_away(app);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_PASS_AFTER).await;
@@ -384,13 +390,70 @@ pub fn start(app: &AppHandle) {
             // its dark wakes never looked silent and the away server never
             // took a run the Mac (which starts none in a dark wake) left.
             // Sync now and the quit push still run.
+            let away = app.state::<Away>();
             if !nightloom_service::jobs::wake::mac_in_dark_wake() {
                 let _ = run_pass(&app, true).await;
+                away.watch_kick.notify_one();
             }
-            let away = app.state::<Away>();
             tokio::select! {
                 _ = tokio::time::sleep(INTERVAL) => {}
                 _ = away.kick.notified() => {}
+            }
+        }
+    });
+}
+
+/// Item 1096: the outage watch (`nightloom_service::sync::watch`). While the
+/// app is open and the Mac awake (no check in a dark wake), and only while
+/// Away is set up (a URL in `away.json`), Away's page is asked for right
+/// after each timed pass (every 15 min, the machine the pass woke still up),
+/// and every 2 min while it answers a gateway error; ten minutes of 502–504
+/// raise one banner through `notify`, so it lands in the 1075 toast log. Its
+/// end is written to the log alone (`source: "away-watch"`), no banner.
+fn watch_away(app: &AppHandle) {
+    use nightloom_service::sync::watch;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Ok(http) = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .build()
+        else {
+            return;
+        };
+        let mut w = watch::Watch::default();
+        loop {
+            // The first check comes with the first timed pass, not at launch.
+            let away = app.state::<Away>();
+            if w.down() {
+                tokio::select! {
+                    _ = tokio::time::sleep(watch::RECHECK_EVERY) => {}
+                    _ = away.watch_kick.notified() => {}
+                }
+            } else {
+                away.watch_kick.notified().await;
+            }
+            let url = away.saved().url;
+            if url.trim().is_empty() {
+                // Off (or switched off): forget any run, look again later.
+                w = watch::Watch::default();
+            } else if !nightloom_service::jobs::wake::mac_in_dark_wake() {
+                let seen = watch::probe(&http, &url, watch::PROBE_TIMEOUT).await;
+                match w.observe(std::time::Instant::now(), seen) {
+                    Some(n @ watch::Notice::Down { .. }) => {
+                        let (title, body) = watch::words(&n);
+                        let _ = crate::commands::system::notify(app.clone(), title, body);
+                    }
+                    Some(n @ watch::Notice::Back { .. }) => {
+                        let (title, body) = watch::words(&n);
+                        nightloom_service::toast_log::log(
+                            &body,
+                            Some(nightloom_service::toast_log::Kind::Info),
+                            "away-watch",
+                            Some(&title),
+                        );
+                    }
+                    None => {}
+                }
             }
         }
     });

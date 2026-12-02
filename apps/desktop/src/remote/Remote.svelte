@@ -17,6 +17,7 @@
    * list one tap away in the drawer; with no chat open, a new chat.
    */
   import { onMount, tick, untrack } from "svelte";
+  import { stallLine, stalls } from "./stall";
   import { fade, fly } from "svelte/transition";
   import { COPIED_MS, copyIconSvg } from "../lib/copyIcon";
   import { cubicOut } from "svelte/easing";
@@ -304,6 +305,9 @@
   /** `online` while the event stream is open; `off` after every paired
    *  host answered 401 (the token is wrong — a new scan is the way back). */
   let link = $state<"connecting" | "online" | "offline" | "off">("connecting");
+  /** Item 1096: hosts whose reads have gone 3 s without an answer (`stall.ts`); the bar says so at once. */
+  let stalledBases = $state<string[]>([]);
+  $effect(() => stalls.subscribe((now) => (stalledBases = [...now])));
   let failures = 0;
   let abort: AbortController | null = null;
   /** Item 1042: an event stream is open, and when it last said anything. */
@@ -3955,6 +3959,12 @@
           {#if trying === null}Messages you send are held.{/if}
         </span>
         {#if trying === null}<button class="btn small" onclick={retry}>Try again</button>{/if}
+      </div>
+    {/if}
+    {#if link === "online" && client && stalledBases.includes(client.base)}
+      <!-- Item 1096: a read has waited 3 s — say so now, not after the gateway's ~35 s. -->
+      <div class="bar" data-stall transition:fly={{ y: -12, duration: motion(200) }}>
+        <span class="offline-line">{stallLine(ActiveWord)}</span>
       </div>
     {/if}
     {#if trashed}
