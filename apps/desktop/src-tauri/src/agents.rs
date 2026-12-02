@@ -292,7 +292,16 @@ impl Agents {
     /// Keep `spec` for `chat` (item 763 H4: Home's, built off screen), for
     /// [`Self::reserve_for_job`] to hold to the job's policy.
     pub fn keep_for_job(&self, chat: &str, spec: AgentSpec) {
-        self.inner().reserved.insert(chat.to_string(), spec);
+        let mut inner = self.inner();
+        // Item 1094: an idle agent of its own (tools off) gives way to it.
+        if inner
+            .per_chat
+            .get(chat)
+            .is_some_and(|e| e.slot.try_lock().is_ok())
+        {
+            inner.per_chat.remove(chat);
+        }
+        inner.reserved.insert(chat.to_string(), spec);
     }
 
     /// Keep for a job's chat the spec its next run goes on (item 746),
@@ -322,22 +331,36 @@ impl Agents {
             },
             None => None,
         };
+        // Item 1094: a chat that may write runs with tools. The newest
+        // connection is the chat on screen's, with *its* tools switch; a
+        // job's or the door's chat never borrows that switch's off (its
+        // replies were `<invoke>` markup as text). `prepare_as` keeps a
+        // spec of its own for it then ([`Self::borrows_tools_off`]).
+        let fits = |s: &AgentSpec| read_only || tools_on(s);
         let had = match own {
-            Some((true, spec)) if spec.chat_policy == read_only => return Ok(()),
+            Some((true, spec)) if spec.chat_policy == read_only && fits(&spec) => return Ok(()),
             Some((_, spec)) => {
                 inner.per_chat.remove(chat);
                 Some(spec)
+                    .filter(fits)
+                    .or_else(|| inner.reserved.get(chat).cloned())
             }
             None => inner.reserved.get(chat).cloned(),
         };
+        let had = had.filter(fits);
         let newest = inner
             .spec
             .clone()
-            .filter(|s| project_open && workspace.is_none_or(|w| s.workspace == w));
+            .filter(|s| project_open && workspace.is_none_or(|w| s.workspace == w) && fits(s));
         let mut spec = match newest.or(had) {
             Some(spec) => spec,
             None if inner.spec.is_none() => {
                 return Err("Claude Code is not connected on the Mac".into());
+            }
+            None if inner.spec.as_ref().is_some_and(|s| !fits(s)) && project_open => {
+                return Err(
+                    "the chat open on the Mac has its tools off, and no other spec is kept for this chat".into(),
+                );
             }
             None if !project_open => {
                 return Err("its project is not open on the Mac — the job runs when it is".into());
@@ -351,6 +374,32 @@ impl Agents {
         spec.chat_policy = read_only;
         inner.reserved.insert(chat.to_string(), spec);
         Ok(())
+    }
+
+    /// Item 1094: whether [`Self::reserve_for_job`] for a chat that may
+    /// write (`read_only` false) would find no spec with tools — its own
+    /// agent's, the one kept for it and the newest connection (when it
+    /// counts: `project_open`, in `workspace`) are each absent or have
+    /// their tools off — while one of them exists. The caller then builds
+    /// the chat a spec of its own, as Home's is built.
+    pub fn borrows_tools_off(
+        &self,
+        chat: &str,
+        project_open: bool,
+        workspace: Option<&std::path::Path>,
+    ) -> bool {
+        let inner = self.inner();
+        let own = inner
+            .per_chat
+            .get(chat)
+            .and_then(|e| e.slot.try_lock().ok().map(|a| a.spec().clone()));
+        let kept = inner.reserved.get(chat).cloned();
+        let newest = inner
+            .spec
+            .clone()
+            .filter(|s| project_open && workspace.is_none_or(|w| s.workspace == w));
+        let all: Vec<AgentSpec> = [own, kept, newest].into_iter().flatten().collect();
+        !all.is_empty() && !all.iter().any(tools_on)
     }
 
     /// After [`Self::reserve_for_job`]: the run goes on `model` at `effort`
@@ -548,6 +597,13 @@ fn prune(inner: &mut Inner) {
     }
 }
 
+/// Whether a spec runs with tools: none named is the CLI's whole set; an
+/// empty list (`--tools ""`) is none (the cache key's own rule,
+/// `record::cache_key`).
+fn tools_on(spec: &AgentSpec) -> bool {
+    spec.tools.as_ref().is_none_or(|t| !t.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,6 +613,94 @@ mod tests {
         let mut spec = AgentSpec::new(PathBuf::from("/tmp"));
         spec.model = Some(model.into());
         ClaudeCodeAgent::new(spec)
+    }
+
+    /// A connection whose rail has tools off (`--tools ""`).
+    fn agent_tools_off(model: &str) -> ClaudeCodeAgent {
+        let mut spec = AgentSpec::new(PathBuf::from("/tmp"));
+        spec.model = Some(model.into());
+        spec.tools = Some(Vec::new());
+        ClaudeCodeAgent::new(spec)
+    }
+
+    /// A chat's own spec built off screen (`jobs::home_spec`): tools on.
+    fn own_spec(model: &str) -> AgentSpec {
+        let mut spec = AgentSpec::new(PathBuf::from("/tmp"));
+        spec.model = Some(model.into());
+        spec
+    }
+
+    fn tools_of(slot: &Slot) -> bool {
+        tools_on(slot.try_lock().unwrap().spec())
+    }
+
+    /// Item 1094, the door's `chat start` and a writable job's first run:
+    /// the chat on screen has its tools off. The new chat never borrows
+    /// that — `prepare_as` is told to build it a spec of its own, and the
+    /// run goes on that one, with tools.
+    #[tokio::test]
+    async fn a_new_door_or_job_chat_never_borrows_the_screens_tools_off() {
+        let agents = Agents::default();
+        agents.connect(agent_tools_off("screen"), Some("screen"));
+        assert!(agents.borrows_tools_off("door", true, None));
+        assert!(
+            agents.reserve_for_job("door", false, true, None).is_err(),
+            "no spec with tools to run on yet"
+        );
+        agents.keep_for_job("door", own_spec("own"));
+        assert!(!agents.borrows_tools_off("door", true, None));
+        agents.reserve_for_job("door", false, true, None).unwrap();
+        let made = agents.make_reserved("door", None).expect("the kept spec");
+        assert!(tools_of(&made), "runs with tools");
+        assert_eq!(
+            made.try_lock().unwrap().spec().model.as_deref(),
+            Some("own")
+        );
+        // The chat on screen keeps its switch.
+        assert!(!tools_of(&ready(agents.slot(Some("screen")))));
+    }
+
+    /// Item 1094, the door's `chat send` into a chat that already ran on a
+    /// tools-off agent: that idle agent gives way to a spec with tools.
+    #[tokio::test]
+    async fn a_door_send_replaces_the_chats_own_tools_off_agent() {
+        let agents = Agents::default();
+        agents.connect(agent_tools_off("screen"), Some("door"));
+        assert!(agents.borrows_tools_off("door", true, None));
+        agents.keep_for_job("door", own_spec("own"));
+        assert!(
+            agents.existing("door").is_none(),
+            "the tools-off agent left"
+        );
+        agents.reserve_for_job("door", false, true, None).unwrap();
+        assert!(tools_of(&agents.make_reserved("door", None).unwrap()));
+    }
+
+    /// Item 1094: with tools on the screen, a writable run borrows the
+    /// newest connection as before (no spec is built for it).
+    #[tokio::test]
+    async fn a_door_chat_borrows_the_newest_connection_when_it_has_tools() {
+        let agents = Agents::default();
+        agents.connect(agent("screen"), Some("screen"));
+        assert!(!agents.borrows_tools_off("door", true, None));
+        agents.reserve_for_job("door", false, true, None).unwrap();
+        let made = agents.make_reserved("door", None).unwrap();
+        assert!(tools_of(&made));
+        assert_eq!(
+            made.try_lock().unwrap().spec().model.as_deref(),
+            Some("screen")
+        );
+    }
+
+    /// Item 1094: Home's scan and a read-only job (or `chat start
+    /// --read-only`) are unchanged — held to the Chat policy, they may run
+    /// on whatever the screen has.
+    #[tokio::test]
+    async fn a_read_only_run_is_unchanged_by_the_tools_rule() {
+        let agents = Agents::default();
+        agents.connect(agent_tools_off("screen"), Some("screen"));
+        agents.reserve_for_job("scan", true, true, None).unwrap();
+        assert!(policy_of(&agents.make_reserved("scan", None).unwrap()));
     }
 
     fn ready(found: Found) -> Slot {
