@@ -106,7 +106,7 @@ One block for every item, bug, feature, question or thread the new turns touched
 Facts, figures, explanations or answers from the new turns that fit no topic above, one line each with its turn id.
 
 ## 5. Open questions
-The whole list of asks still unanswered after the new turns, in either direction. This replaces the old list.
+The whole list of asks still unanswered after the new turns, in either direction. For each question in the current ledger's list that the new turns answered, write one line \"- Answered: <the question as the ledger has it> (<turn id of the answer>)\". Code keeps every old question you neither list nor mark answered.
 
 Prefer completeness to brevity. A detail you leave out can only be found by search, so at least name it under Search keys.";
 
@@ -699,11 +699,20 @@ fn is_none(body: &str) -> bool {
 /// ledger lacks (he may have cut it) is added at its end. No line of the
 /// old ledger is reworded.
 pub fn merge(old: &str, delta: &str, label: &str) -> String {
+    merge_with(old, delta, label, None)
+}
+
+/// [`merge`], with the record's turn ids: an old open question the reply
+/// leaves out of section 5 is dropped only when the reply marks it
+/// "Answered:" citing a turn the record has (item 1097, vet row 10); every
+/// other one is carried under a note. `None` accepts any cited turn id.
+pub fn merge_with(old: &str, delta: &str, label: &str, turns: Option<&HashSet<String>>) -> String {
     let mut base = sections(old);
     for (n, head, body) in sections(delta).into_iter().filter(|(n, _, _)| *n > 0) {
         let at = base.iter().position(|(m, _, _)| *m == n);
         match (n, at) {
-            (1 | 5, Some(i)) => base[i].2 = format!("{}\n\n", body.trim()),
+            (5, Some(i)) => base[i].2 = merge_questions(&base[i].2, &body, turns),
+            (1, Some(i)) => base[i].2 = format!("{}\n\n", body.trim()),
             (_, Some(i)) => {
                 if !is_none(&body) {
                     let kept = base[i].2.trim_end().to_string();
@@ -722,6 +731,202 @@ pub fn merge(old: &str, delta: &str, label: &str) -> String {
         out.push_str(&body);
     }
     format!("{}\n", out.trim_end())
+}
+
+/// The note above old open questions the update neither kept nor showed answered.
+pub const CARRIED_QUESTIONS: &str =
+    "*Carried from the ledger before (not in this update, and not shown answered in the record):*";
+
+/// A turn id (`T0123`) in `s`, each.
+fn turn_ids(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| {
+            w.len() == 5 && w.starts_with('T') && w[1..].chars().all(|c| c.is_ascii_digit())
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// A question's words for comparison: lower case, no turn ids, no punctuation.
+fn question_words(s: &str) -> Vec<String> {
+    let ids = turn_ids(s);
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !ids.iter().any(|id| id == w))
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Whether two questions are the same ask: equal or contained words, or
+/// most of the shorter one's longer words in the other.
+fn same_question(a: &str, b: &str) -> bool {
+    let (wa, wb) = (question_words(a), question_words(b));
+    if wa.is_empty() || wb.is_empty() {
+        return false;
+    }
+    let (ja, jb) = (wa.join(" "), wb.join(" "));
+    if ja == jb || ja.contains(&jb) || jb.contains(&ja) {
+        return true;
+    }
+    let (short, long) = if wa.len() <= wb.len() {
+        (&wa, &wb)
+    } else {
+        (&wb, &wa)
+    };
+    let key: Vec<&String> = short.iter().filter(|w| w.len() >= 3).collect();
+    !key.is_empty() && key.iter().filter(|w| long.contains(w)).count() * 10 >= key.len() * 6
+}
+
+/// The bullets of a section body (`- …` lines, without the dash).
+fn bullets(body: &str) -> Vec<String> {
+    body.lines()
+        .filter_map(|l| {
+            l.trim()
+                .strip_prefix("- ")
+                .or_else(|| l.trim().strip_prefix("* "))
+        })
+        .map(|l| l.trim().to_string())
+        .filter(|l| !is_none(l))
+        .collect()
+}
+
+/// Section 5 after a merge: the reply's open questions, then every old one
+/// it neither lists nor marks "Answered:" with a turn the record has.
+fn merge_questions(old: &str, delta: &str, turns: Option<&HashSet<String>>) -> String {
+    let mut open = Vec::new();
+    let mut answered = Vec::new();
+    for b in bullets(delta) {
+        match b
+            .strip_prefix("Answered:")
+            .or_else(|| b.strip_prefix("Answered -"))
+        {
+            Some(q) => {
+                let shown = turn_ids(q)
+                    .iter()
+                    .any(|id| turns.is_none_or(|t| t.contains(id)));
+                if shown {
+                    answered.push(q.trim().to_string());
+                }
+            }
+            None => open.push(b),
+        }
+    }
+    let carried: Vec<String> = bullets(old)
+        .into_iter()
+        .filter(|q| q != CARRIED_QUESTIONS && !q.starts_with('*'))
+        .filter(|q| !open.iter().any(|o| same_question(o, q)))
+        .filter(|q| !answered.iter().any(|a| same_question(a, q)))
+        .collect();
+    let mut out = String::new();
+    for q in &open {
+        out.push_str(&format!("- {q}\n"));
+    }
+    if !carried.is_empty() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(CARRIED_QUESTIONS);
+        out.push_str("\n\n");
+        for q in &carried {
+            out.push_str(&format!("- {q}\n"));
+        }
+    }
+    if out.is_empty() {
+        out.push_str("none\n");
+    }
+    format!("{}\n\n", out.trim_end())
+}
+
+/// Tools a ledger line may claim were called; an `mcp__…` name is one too.
+/// ("Task" and "Agent" are left out: as plain words they are too common.)
+const TOOL_NAMES: [&str; 11] = [
+    "Read",
+    "Edit",
+    "Write",
+    "Bash",
+    "Grep",
+    "Glob",
+    "WebFetch",
+    "WebSearch",
+    "NotebookEdit",
+    "TodoWrite",
+    "MultiEdit",
+];
+
+/// Words that make a line a claim that a tool was called.
+const CLAIM_WORDS: [&str; 9] = [
+    "issued", "called", "invoked", "executed", "ran", "run", "used", "calls", "call",
+];
+
+/// Item 1097 (vet row 11): flag every ledger line that claims a tool call
+/// the record does not hold. A claim is a line naming a tool beside a claim
+/// word; it holds when the record has a `TOOL <name>` line — in the turn it
+/// cites (from that line to the next HIM line), or anywhere when it cites
+/// none. A line that fails gets "[unverified: …]" appended; the count is
+/// returned. Headings are never touched.
+pub fn flag_tool_claims(ledger: &str, record: &[String]) -> (String, usize) {
+    let calls: Vec<(String, String, String)> = record
+        .iter()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            Some((
+                w.next()?.to_string(),
+                w.next()?.to_string(),
+                w.next().unwrap_or("").to_string(),
+            ))
+        })
+        .collect();
+    let holds = |tool: &str, cited: &[String]| -> bool {
+        let is_call = |c: &(String, String, String)| c.1 == "TOOL" && c.2 == tool;
+        if cited.is_empty() {
+            return calls.iter().any(is_call);
+        }
+        cited.iter().any(|id| {
+            let Some(at) = calls.iter().position(|c| &c.0 == id) else {
+                return false;
+            };
+            calls[at..]
+                .iter()
+                .enumerate()
+                .take_while(|(k, c)| *k == 0 || c.1 != "HIM")
+                .any(|(_, c)| is_call(c))
+        })
+    };
+    let mut flagged = 0;
+    let mut out = String::new();
+    for line in ledger.lines() {
+        let words: Vec<&str> = line
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|w| !w.is_empty())
+            .collect();
+        let claims = !line.trim_start().starts_with('#')
+            && words
+                .iter()
+                .any(|w| CLAIM_WORDS.contains(&w.to_lowercase().as_str()));
+        let mut missing: Vec<&str> = Vec::new();
+        if claims {
+            let cited = turn_ids(line);
+            for w in &words {
+                let tool = TOOL_NAMES.contains(w) || w.starts_with("mcp__");
+                if tool && !missing.contains(w) && !holds(w, &cited) {
+                    missing.push(w);
+                }
+            }
+        }
+        out.push_str(line);
+        if !missing.is_empty() {
+            flagged += 1;
+            out.push_str(&format!(
+                " [unverified: the record has no {} tool call{}]",
+                missing.join(" or "),
+                match turn_ids(line).first() {
+                    Some(id) => format!(" at {id}"),
+                    None => String::new(),
+                }
+            ));
+        }
+        out.push('\n');
+    }
+    (out, flagged)
 }
 
 /// What a finished compaction gives the chat.
@@ -753,17 +958,30 @@ impl Plan {
     ) -> Result<Done, CompactError> {
         let reply = reply.trim();
         check_reply(reply, strict)?;
+        // Item 1097: the record so far (on disk) and this span — what a
+        // claimed tool call and an answered question are checked against.
+        let mut record: Vec<String> = std::fs::read_to_string(self.folder.record())
+            .map(|t| t.lines().map(str::to_string).collect())
+            .unwrap_or_default();
+        record.extend(self.span.lines.iter().cloned());
+        let turns: HashSet<String> = record
+            .iter()
+            .filter_map(|l| l.split_whitespace().next().map(str::to_string))
+            .collect();
+        let (checked, _flagged) = flag_tool_claims(reply, &record);
+        let reply = checked.trim();
         let first = turn_id(self.span.first_turn);
         let last = turn_id(self.span.next_turn.saturating_sub(1));
         let n = self.state.compactions.len() + 1;
         let ledger = match &self.old_ledger {
-            Some(old) => merge(
+            Some(old) => merge_with(
                 old,
                 reply,
                 &format!(
                     "*Added at compaction {n} ({}, turns {first}–{last}):*",
                     Utc::now().format("%Y-%m-%d")
                 ),
+                Some(&turns),
             ),
             None => format!("{reply}\n"),
         };
@@ -1319,5 +1537,110 @@ mod tests {
         // sits before the separator `uncarried` cuts at.
         let wired = crate::hand_off::wire_with(&s, "carry on");
         assert_eq!(uncarried(&wired), "carry on");
+    }
+
+    // ---- item 1097: vet rows 10 and 11 ----
+
+    const OLD_1097: &str = "## 1. Now\nBuilding.\n\n## 5. Open questions\n- CI green? (T0002)\n- Which port for the phone page? (T0003)\n";
+
+    #[test]
+    fn an_open_question_the_update_leaves_out_is_carried() {
+        let delta = "## 1. Now\nShipped.\n\n## 5. Open questions\n- Ship tonight? (T0009)\n";
+        let m = merge(OLD_1097, delta, "*Added:*");
+        let five = m.split("## 5. Open questions\n").nth(1).unwrap();
+        assert!(five.starts_with("- Ship tonight? (T0009)\n"), "{m}");
+        assert!(five.contains(CARRIED_QUESTIONS), "{m}");
+        assert!(five.contains("- CI green? (T0002)"), "{m}");
+        assert!(
+            five.contains("- Which port for the phone page? (T0003)"),
+            "{m}"
+        );
+        // A model's "none" drops nothing either.
+        let none = merge(
+            OLD_1097,
+            "## 1. Now\nx\n\n## 5. Open questions\nnone\n",
+            "*Added:*",
+        );
+        assert!(
+            none.contains("- CI green? (T0002)") && none.contains("- Which port"),
+            "{none}"
+        );
+    }
+
+    #[test]
+    fn a_question_kept_or_reworded_by_the_update_is_not_doubled() {
+        let delta = "## 5. Open questions\n- Which port for the phone page, 8642 or 8643? (T0003)\n- CI green? (T0002)\n";
+        let m = merge(OLD_1097, delta, "*Added:*");
+        assert!(!m.contains(CARRIED_QUESTIONS), "{m}");
+        assert_eq!(m.matches("CI green?").count(), 1, "{m}");
+    }
+
+    #[test]
+    fn a_question_goes_only_when_the_record_shows_it_answered() {
+        let delta = "## 5. Open questions\n- Answered: CI green? (T0008)\n- Answered: Which port for the phone page? (T0042)\n";
+        let turns: HashSet<String> = ["T0007", "T0008"].iter().map(|s| s.to_string()).collect();
+        let m = merge_with(OLD_1097, delta, "*Added:*", Some(&turns));
+        let five = m.split("## 5. Open questions\n").nth(1).unwrap();
+        assert!(
+            !five.contains("CI green?"),
+            "answered at T0008, a turn the record has: {m}"
+        );
+        assert!(
+            five.contains(CARRIED_QUESTIONS)
+                && five.contains("- Which port for the phone page? (T0003)"),
+            "T0042 is not in the record, so the question stays: {m}"
+        );
+        assert!(!five.contains("Answered:"), "{m}");
+        // Every question answered: the section says none.
+        let all = "## 5. Open questions\n- Answered: CI green? (T0008)\n- Answered: Which port for the phone page? (T0007)\n";
+        let m = merge_with(OLD_1097, all, "*Added:*", Some(&turns));
+        assert!(m.trim_end().ends_with("## 5. Open questions\nnone"), "{m}");
+        // A carried question is carried again by the next merge, under one note.
+        let again = merge(
+            &merge(OLD_1097, "## 5. Open questions\nnone\n", "*A:*"),
+            "## 5. Open questions\n- New? (T0010)\n",
+            "*B:*",
+        );
+        assert_eq!(again.matches(CARRIED_QUESTIONS).count(), 1, "{again}");
+        assert!(
+            again.contains("- CI green? (T0002)") && again.contains("- New? (T0010)"),
+            "{again}"
+        );
+    }
+
+    #[test]
+    fn a_claimed_tool_call_the_record_lacks_is_flagged() {
+        // The vet's case: the agent wrote tool calls as text; no TOOL line.
+        let record: Vec<String> = [
+            "T0001 HIM [Dec 2 3:55 AM]| read notes.txt and edit it",
+            "T0002 AGENT [Dec 2 3:55 AM]| <invoke name=\"Read\">…",
+            "T0003 HIM [Dec 2 3:58 AM]| run the build",
+            "T0004 TOOL Bash [Dec 2 3:58 AM]| cargo build",
+            "T0005 RESULT [Dec 2 3:58 AM]| ok",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let ledger = "## 3. Topics\n- Facts: Read and Edit were issued in T0002.\n- Facts: Bash was run at T0004 (cargo build).\n- Facts: the build ran Bash (T0003).\n- Facts: Grep was used.\n- Read the record first.\n";
+        let (out, n) = flag_tool_claims(ledger, &record);
+        assert_eq!(n, 2, "{out}");
+        assert!(out.contains("Read and Edit were issued in T0002. [unverified: the record has no Read or Edit tool call at T0002]"), "{out}");
+        assert!(
+            out.contains("Bash was run at T0004 (cargo build).\n"),
+            "a held claim is untouched: {out}"
+        );
+        assert!(
+            out.contains("the build ran Bash (T0003).\n"),
+            "a call later in the cited turn holds: {out}"
+        );
+        assert!(
+            out.contains("Grep was used. [unverified: the record has no Grep tool call]"),
+            "{out}"
+        );
+        assert!(
+            out.contains("- Read the record first.\n"),
+            "no claim word, no flag: {out}"
+        );
+        assert!(out.starts_with("## 3. Topics\n"));
     }
 }
