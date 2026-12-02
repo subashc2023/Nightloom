@@ -25,6 +25,7 @@
   import { relativeTime } from "./time";
   import * as api from "./api";
   import { onMount, tick, untrack } from "svelte";
+  import Icon from "./Icon.svelte";
   import { tabPlace } from "./tabPlace";
   import { dragScroll } from "./dragScroll";
   import { viewGet, viewSet } from "./viewState";
@@ -493,19 +494,10 @@
     }
   }
 
-  /** The + menu on a folder row or a section's head (`path` `""`). */
-  let addMenu = $state<{ scope: Sec; path: string; x: number; y: number } | null>(null);
-  function openAddMenu(e: MouseEvent, scope: Sec, path: string) {
-    e.preventDefault();
-    e.stopPropagation();
-    menu = null;
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    addMenu = { scope, path, x: r.left, y: r.bottom + 2 };
-  }
   let picker = $state<HTMLInputElement | null>(null);
   let uploadTo: string | null = null;
   function startUpload(path: string) {
-    addMenu = null;
+    menu = null;
     uploadTo = path;
     picker?.click();
   }
@@ -518,10 +510,9 @@
     if (files.length === 0 || to === null) return;
     void keepFilesInto(files, to);
   }
-  function addNew(what: "note" | "folder") {
-    const m = addMenu;
-    addMenu = null;
-    if (m) startEdit(m.scope, what, m.path);
+  /** Item 1086: a section head's or a folder row's New folder / New note (`path` `""` is the top). */
+  function addNew(scope: Sec, what: "note" | "folder", path: string) {
+    startEdit(scope, what, path);
   }
 
   /** A name clash, put to him: Keep both (the default), Replace (asks
@@ -874,6 +865,27 @@
   </div>
 {/snippet}
 
+{#snippet adds(scope: Sec, path: string)}
+  <!-- Item 1086 (his words: "a different icon for each of those … side by side"): Upload, New folder, New note as
+       three icon buttons where the + menu was — on each section's head (always there) and on a folder's row (on
+       hover, as the + was). Upload is the project's alone (the vault keeps no files), and it stands first, so New
+       folder and New note keep the same two columns in every row. -->
+  {@const where = path ? `in ${path}/` : "at the top"}
+  <span class="adds" class:head-adds={path === ""} role="group" aria-label={path ? `Add to ${path}` : scope === "project" ? "Add to the project's notes" : "Add to the knowledge notes"}>
+    {#if scope === "project"}
+      <button class="add-ico" use:tip={`Upload files\ninto ${path ? `${path}/` : "files/"}`} aria-label={`Upload files into ${path ? `${path}/` : "files/"}`} onclick={(e) => { e.stopPropagation(); startUpload(path); }}>
+        <Icon name="upload" size={14} />
+      </button>
+    {/if}
+    <button class="add-ico" use:tip={`New folder\n${where}`} aria-label={`New folder ${where}`} onclick={(e) => { e.stopPropagation(); addNew(scope, "folder", path); }}>
+      <Icon name="folderPlus" size={14} />
+    </button>
+    <button class="add-ico" use:tip={`New note\n${where}`} aria-label={`New note ${where}`} onclick={(e) => { e.stopPropagation(); addNew(scope, "note", path); }}>
+      <Icon name="notePlus" size={14} />
+    </button>
+  </span>
+{/snippet}
+
 {#snippet unsavedCue(words: string)}
   <!-- Item 867: edits not yet written to disk — the tab strip's hollow
        draft ring (backlog 221), lit under Jarvis. -->
@@ -971,15 +983,8 @@
                 <span class="n">{r.count}</span>
               </span>
             </button>
-            <!-- Item 492: upload into, or make a folder or note in, this folder. -->
-            <button
-              class="plus"
-              class:on={addMenu?.scope === scope && addMenu.path === r.path}
-              use:tip={scope === "project" ? `Upload, new folder or new note in ${r.path}/` : `New folder or note in ${r.path}/`}
-              aria-label="Add to {r.path}"
-              aria-haspopup="menu"
-              onclick={(e) => openAddMenu(e, scope, r.path)}>+</button
-            >
+            <!-- Item 492: upload into, or make a folder or note in, this folder (item 1086: three icons, not a + menu). -->
+            {@render adds(scope, r.path)}
           </div>
         {/if}
         {#if editing && editing.scope === scope && editing.what !== "rename" && editing.path === r.path && r.open}
@@ -1230,14 +1235,7 @@
         >{/if}
     </button>
     {#if app.project && !shut("project")}
-      <button
-        class="plus"
-        class:on={addMenu?.scope === "project" && addMenu.path === ""}
-        use:tip={"Upload into files/, or a new folder or note at the top"}
-        aria-label="Add to the project's notes"
-        aria-haspopup="menu"
-        onclick={(e) => openAddMenu(e, "project", "")}>+</button
-      >
+      {@render adds("project", "")}
     {/if}
     </div>
 
@@ -1303,14 +1301,7 @@
       {#if app.knowledge}<span class="alias">{app.knowledge.alias}</span>{/if}
     </button>
     {#if app.knowledge && !shut("knowledge")}
-      <button
-        class="plus"
-        class:on={addMenu?.scope === "knowledge" && addMenu.path === ""}
-        use:tip={"A new folder or note at the top"}
-        aria-label="Add to the knowledge notes"
-        aria-haspopup="menu"
-        onclick={(e) => openAddMenu(e, "knowledge", "")}>+</button
-      >
+      {@render adds("knowledge", "")}
     {/if}
     </div>
 
@@ -1361,6 +1352,17 @@
         <div class="sep"></div>
         <button role="menuitem" onclick={() => startEdit(m.scope, "note", m.isFolder ? m.path : parentOf(m.path))}>New note here</button>
         <button role="menuitem" onclick={() => startEdit(m.scope, "folder", m.isFolder ? m.path : parentOf(m.path))}>New folder here</button>
+        {#if m.isFolder && m.path === INBOX}
+          <!-- Item 1086: Sort inbox was in the + menu; with the + gone it is the Inbox folder's own. -->
+          <button
+            role="menuitem"
+            onclick={() => {
+              const sc = m.scope;
+              menu = null;
+              void openInboxSort(sc === "knowledge" ? "knowledge" : "project");
+            }}>Sort inbox… <span class="key">{INBOX}/</span></button
+          >
+        {/if}
         <div class="sep"></div>
         <button role="menuitem" class="danger" class:confirm={m.confirm} onclick={() => void menuDelete()}>
           {#if m.confirm}
@@ -1395,49 +1397,6 @@
             <p class="none">No other folder</p>
           {/each}
         </div>
-      {/if}
-    </div>
-  {/if}
-  {#if addMenu}
-    {@const a = addMenu}
-    <button class="scrim" aria-label="Close" onclick={() => (addMenu = null)} oncontextmenu={(e) => { e.preventDefault(); addMenu = null; }}></button>
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <div
-      class="note-menu add-menu hud-m"
-      role="menu"
-      in:hudIn|global
-      out:hudOut|global
-      tabindex="-1"
-      use:placeAt={{ x: a.x, y: a.y }}
-      onkeydown={(e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          addMenu = null;
-        }
-      }}
-    >
-      <p class="menu-head">{a.path ? `${a.path}/` : a.scope === "project" ? "Project notes" : "Knowledge"}</p>
-      {#if a.scope === "project"}
-        <button role="menuitem" use:focusFirst onclick={() => startUpload(a.path)}>
-          Upload file(s)… <span class="key">{a.path ? `${a.path}/` : "files/"}</span>
-        </button>
-      {:else}
-        <button role="menuitem" disabled use:tip={"Files are kept only in a project's notes, not in the knowledge vault"}>
-          Upload file(s)…
-        </button>
-      {/if}
-      <button role="menuitem" use:focusFirst={a.scope !== "project"} onclick={() => addNew("folder")}>New folder</button>
-      <button role="menuitem" onclick={() => addNew("note")}>New note</button>
-      {#if a.path === "" || a.path === INBOX}
-        <button
-          role="menuitem"
-          onclick={() => {
-            const s = a.scope;
-            addMenu = null;
-            void openInboxSort(s === "knowledge" ? "knowledge" : "project");
-          }}>Sort inbox… <span class="key">{INBOX}/</span></button
-        >
       {/if}
     </div>
   {/if}
@@ -2048,8 +2007,7 @@
     color: var(--dim);
     opacity: 0.8;
   }
-  /* Item 492: the + on a folder row and on a section's head — shown on
-     hover, and while its menu is open. */
+  /* Item 492: a section's head row — the head, then its add buttons (item 1086). */
   .head-row {
     display: flex;
     align-items: center;
@@ -2058,12 +2016,36 @@
     flex: 1;
     min-width: 0;
   }
-  .plus {
+  /* Item 1086: Upload, New folder, New note — three icon buttons in a row
+     where the + was. On a section's head they are always there (dim until
+     pointed at); on a folder's row they show on hover or focus, as the +
+     did, so a long list stays quiet. Hover tints them in the accent, a
+     press sinks them; every button is the same 22 px square. */
+  .adds {
     flex-shrink: 0;
     align-self: center;
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    margin-right: 0.35rem;
+  }
+  /* A head's buttons stand over its rows' (the list is inset 8 px more). */
+  .head-adds {
+    margin-right: calc(0.35rem + 8px);
+  }
+  .dir-row .adds {
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+  .dir-row:hover .adds,
+  .dir-row .adds:focus-within {
+    visibility: visible;
+    opacity: 1;
+  }
+  .add-ico {
     width: 22px;
     height: 22px;
-    margin-right: 0.35rem;
     padding: 0;
     display: grid;
     place-items: center;
@@ -2071,39 +2053,33 @@
     border: none;
     border-radius: 6px;
     color: var(--dim);
-    font: inherit;
-    font-size: 1rem;
-    line-height: 1;
     cursor: pointer;
-    visibility: hidden;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease,
+      transform 90ms ease;
   }
-  .dir-row:hover .plus,
-  .head-row:hover .plus,
-  .plus.on,
-  .plus:focus-visible {
-    visibility: visible;
-  }
-  .plus:hover,
-  .plus.on {
+  .add-ico:hover,
+  .add-ico:focus-visible {
     background: color-mix(in srgb, var(--accent) 16%, transparent);
     color: var(--accent);
   }
-  .note-menu .menu-head {
-    margin: 2px 10px 4px;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--dim);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .add-ico:active {
+    background: color-mix(in srgb, var(--accent) 26%, transparent);
+    transform: scale(0.9);
   }
-  .note-menu button:disabled {
-    opacity: 0.45;
-    cursor: default;
+  .add-ico:focus-visible {
+    outline: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+    outline-offset: -1px;
   }
-  .note-menu button:disabled:hover {
-    background: transparent;
-    color: var(--ink2, var(--text));
+  @media (prefers-reduced-motion: reduce) {
+    .add-ico,
+    .dir-row .adds {
+      transition: none;
+    }
+    .add-ico:active {
+      transform: none;
+    }
   }
   /* The clash question: over everything, Keep both first and focused. */
   .clash-scrim {
@@ -2467,12 +2443,12 @@
   :global(:where(:root:not([data-layout="classic"]))) .caret {
     color: var(--dim);
   }
-  :global(:where(:root:not([data-layout="classic"]))) .plus {
-    border-radius: var(--r1);
-  }
   :global(:where(:root:not([data-layout="classic"]))) .hint {
     font-size: 12px;
     color: var(--dim);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .add-ico {
+    border-radius: var(--r1);
   }
   :global(:where(:root:not([data-layout="classic"]))) .delete {
     border-radius: var(--r1);
@@ -2519,22 +2495,6 @@
   }
   :global(:where(:root:not([data-layout="classic"]))) .note-menu .sep {
     margin: 4px 4px;
-    background: var(--line2);
-  }
-  :global(:where(:root:not([data-layout="classic"]))) .note-menu .menu-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 6px 10px 6px;
-    font: 500 10px var(--mono);
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--ink2);
-  }
-  :global(:where(:root:not([data-layout="classic"]))) .note-menu .menu-head::after {
-    content: "";
-    flex: 1;
-    height: 1px;
     background: var(--line2);
   }
   :global(:where(:root:not([data-layout="classic"]))) .move-filter {
