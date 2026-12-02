@@ -124,8 +124,27 @@ fn tick(app: &AppHandle) {
         tauri::async_runtime::spawn(async move {
             let sent = now_ms();
             emit(&app, &holder.0.status(&job.chat, None, &policy(), sent));
-            // Item 727: the ping's prefix print, for the cache-miss check.
             if let Some(fork) = job.spec.keep_warm_ping() {
+                // Item 1093: a ping goes out only on the prefix the chat's
+                // own last request sent. One built from another
+                // connection's spec (a relaunch's restored tab, item 972)
+                // reads nothing and writes a cache the chat cannot read:
+                // it waits for the chat's own spec instead.
+                if let cache_miss::ForkGate::Differs(parts) = cache_miss::gate_fork(&job.dir, &fork)
+                {
+                    crate::wake::log(
+                        "keep-warm",
+                        &format!(
+                            "chat {} ping held: its {} differ from the chat's last request; waiting for the chat's own spec",
+                            job.chat,
+                            parts.join(", ")
+                        ),
+                    );
+                    holder.0.wait_for_spec(&job);
+                    tell(&app, &holder, &job.chat);
+                    return;
+                }
+                // Item 727: the ping's prefix print, for the cache-miss check.
                 cache_miss::record_print_quiet(&job.dir, cache_miss::Kind::Ping, sent, &fork);
             }
             let result = keep_warm::ping(&job.spec, &job.cancel).await;
@@ -462,6 +481,7 @@ pub async fn keep_warm_offer_restored(
         let own = state
             .agents
             .spec_of(&f.full, focus.as_deref() == Some(f.full.as_str()));
+        let rail = own.is_none();
         let spec = own.or_else(|| {
             state
                 .agents
@@ -479,6 +499,18 @@ pub async fn keep_warm_offer_restored(
             continue;
         };
         spec.resume = Some(f.resume);
+        // Item 1093: the rail's spec was built for another chat (or New
+        // chat): taken only when its ping sends exactly the prefix this
+        // chat's own last request sent — no print to compare with is no
+        // proof. Otherwise the chat waits for its own agent, which
+        // `keep_warm_status` offers when the chat connects.
+        if rail
+            && spec.keep_warm_ping().is_none_or(|fork| {
+                cache_miss::gate_fork(&f.dir, &fork) != cache_miss::ForkGate::Same
+            })
+        {
+            continue;
+        }
         offers.push((f.full, f.dir, spec, f.reply));
     }
     let took = holder.0.offer_restored(offers);

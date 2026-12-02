@@ -279,6 +279,42 @@ pub fn read_prints(dir: &Path) -> Vec<PrintLine> {
         .collect()
 }
 
+/// A fork's prefix against the chat's own last request (item 1093).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForkGate {
+    /// Every cache-shaping part ([`CACHE_PARTS`]) is the one the chat's
+    /// newest turn, rewind or aside sent: the fork reads that cache.
+    Same,
+    /// These parts differ: the fork would read nothing of the chat's cache
+    /// and write one the chat's next message cannot read.
+    Differs(Vec<String>),
+    /// The chat's folder holds no print of its own request to compare with.
+    NoBaseline,
+}
+
+/// Item 1093: whether `fork` (a keep-warm ping's spec) shapes its prefix as
+/// the chat's own last request did — its newest turn, rewind or aside print
+/// (a ping's own print is never the baseline: it is what is being judged).
+/// The 1052 audit found both pings sent within minutes of a relaunch built
+/// from a spec that was not the chat's (no `<thread>` block, a fresh notes
+/// list): read 0 of 201,671 on 2026-11-19 and 0 of 161,782 on 2026-12-01.
+pub fn gate_fork(dir: &Path, fork: &AgentSpec) -> ForkGate {
+    let prints = read_prints(dir);
+    let Some(base) = prints
+        .iter()
+        .rev()
+        .find(|l| matches!(l.kind, Kind::Turn | Kind::Rewind | Kind::Aside))
+    else {
+        return ForkGate::NoBaseline;
+    };
+    let names = changed(&base.print, &print_of(&parts_of(fork)), Some(&CACHE_PARTS));
+    if names.is_empty() {
+        ForkGate::Same
+    } else {
+        ForkGate::Differs(names)
+    }
+}
+
 fn part_text(dir: &Path, hash: &str) -> Option<String> {
     std::fs::read_to_string(dir.join(PARTS_DIR).join(format!("{hash}.txt"))).ok()
 }
