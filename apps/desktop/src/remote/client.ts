@@ -755,6 +755,8 @@ export interface ChatRow {
   mode: string;
   /** When he last wrote in it (300 B8); absent from an older host. */
   last_message?: string | null;
+  /** When it was last used — birth, message or reply, never a rename (item 1068). Absent from an older host. */
+  active?: string | null;
   /** Item 767: who started it from outside the app, when someone did. */
   started_by?: string | null;
 }

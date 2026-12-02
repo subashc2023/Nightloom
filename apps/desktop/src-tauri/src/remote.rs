@@ -596,6 +596,7 @@ impl Host for DesktopHost {
                 kind: lowercase(s.kind),
                 mode: lowercase(s.mode),
                 last_message: s.last_message,
+                active: Some(s.active),
                 started_by: None,
             })
             .collect())

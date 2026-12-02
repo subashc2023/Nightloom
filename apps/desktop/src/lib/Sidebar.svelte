@@ -16,7 +16,7 @@
   import { selectAllOnMount } from "./renameField";
   // Item 534 (Filament IV stage 3): the dated sections, the two-line row's
   // clock and context reading, the live row's line.
-  import { handoffCueTip, liveClock, rowClock } from "./chatList";
+  import { handoffCueTip, liveClock, rowClock, usedAt } from "./chatList";
   import { hasBoxDraft, hasThreadDraft, newDraftKey, readDraft } from "./drafts.svelte";
   import { scheduledFor } from "./scheduled.svelte";
   import { dueAt } from "./schedule";
@@ -135,7 +135,7 @@
                and the size since item 534; the id and the exact time are
                the row's hover. -->
           <span class="meta"
-            >{#if live}{#if live.waiting > 0}<span class="wait">waiting on you</span>{:else}<span class="sig">running</span>{/if}{#if live.startedAt !== null}<span class="num">{liveClock(T.liveNow - live.startedAt)}</span>{/if}<CtxCells session={s.id} {ctx} live={live.waiting === 0} />{#if T.toolsText(s.id)}<span>{T.toolsText(s.id)}</span>{/if}{:else}{#if waitsFor && s.user_turns === 0}<span class="sched-line" data-sched-mark use:tip={`A message is scheduled here\nIt sends at ${scheduleWhen(dueAt(waitsFor))}`}>◷ sends {scheduleWhen(dueAt(waitsFor))}</span>{:else}<span class="num">{rowClock(s.modified, T.dayNow)}</span>{/if}<CtxCells session={s.id} {ctx} />{#if waitsFor && s.user_turns > 0}<span class="sched-line" data-sched-mark use:tip={`A message is scheduled here\nIt sends at ${scheduleWhen(dueAt(waitsFor))}`}>◷ {scheduleWhen(dueAt(waitsFor))}</span>{/if}{/if}{#if hasBoxDraft(s.id)}<span class="draft-w" role="img" aria-label="has a draft" use:tip={"Words wait in its box\nOpen the chat to send them"}>draft</span>{/if}{#if s.kind === "chat"}<span>chat</span>{/if}{#if s.mode === "incognito"}<span>incognito</span>{/if}{#if s.thread && s.thread !== group}<span class="thread" use:tip={`Works from the research thread ${s.thread}`}>◇ {s.thread}</span>{/if}{#if fork}<span class="from" data-fork-mark use:tip={`${fork.tip}\nThe parent is unchanged`}>{FORK_GLYPH} {fork.parent ?? "a deleted chat"}</span>{/if}</span
+            >{#if live}{#if live.waiting > 0}<span class="wait">waiting on you</span>{:else}<span class="sig">running</span>{/if}{#if live.startedAt !== null}<span class="num">{liveClock(T.liveNow - live.startedAt)}</span>{/if}<CtxCells session={s.id} {ctx} live={live.waiting === 0} />{#if T.toolsText(s.id)}<span>{T.toolsText(s.id)}</span>{/if}{:else}{#if waitsFor && s.user_turns === 0}<span class="sched-line" data-sched-mark use:tip={`A message is scheduled here\nIt sends at ${scheduleWhen(dueAt(waitsFor))}`}>◷ sends {scheduleWhen(dueAt(waitsFor))}</span>{:else}<span class="num">{rowClock(usedAt(s), T.dayNow)}</span>{/if}<CtxCells session={s.id} {ctx} />{#if waitsFor && s.user_turns > 0}<span class="sched-line" data-sched-mark use:tip={`A message is scheduled here\nIt sends at ${scheduleWhen(dueAt(waitsFor))}`}>◷ {scheduleWhen(dueAt(waitsFor))}</span>{/if}{/if}{#if hasBoxDraft(s.id)}<span class="draft-w" role="img" aria-label="has a draft" use:tip={"Words wait in its box\nOpen the chat to send them"}>draft</span>{/if}{#if s.kind === "chat"}<span>chat</span>{/if}{#if s.mode === "incognito"}<span>incognito</span>{/if}{#if s.thread && s.thread !== group}<span class="thread" use:tip={`Works from the research thread ${s.thread}`}>◇ {s.thread}</span>{/if}{#if fork}<span class="from" data-fork-mark use:tip={`${fork.tip}\nThe parent is unchanged`}>{FORK_GLYPH} {fork.parent ?? "a deleted chat"}</span>{/if}</span
           >
         </button>
         <!-- The origin's forks (backlog 207): a chevron and the count,
@@ -834,7 +834,7 @@
       facts={[
         ["chat", T.deleting.title ?? T.deleting.first_user ?? (scheduledFor(T.deleting.id)?.text || null) ?? "a chat with nothing sent yet"],
         ["id", T.deleting.id.slice(0, 8)],
-        ["last used", relativeTime(T.deleting.modified)],
+        ["last used", relativeTime(usedAt(T.deleting))],
       ]}
       confirmLabel="Move to trash"
       onconfirm={T.confirmDelete}

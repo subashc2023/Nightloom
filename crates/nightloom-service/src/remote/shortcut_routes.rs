@@ -56,9 +56,11 @@ fn say(status: StatusCode, sentence: impl Into<String>) -> Response {
         .into_response()
 }
 
-/// The newest of a row's two clocks: when he last wrote, else the file's.
+/// The newest of a row's clocks: when he last wrote, else when it was last
+/// used, else the file's.
 fn recency(r: &ChatRow) -> chrono::DateTime<chrono::Utc> {
-    r.last_message.unwrap_or(r.modified)
+    // Item 1068: a chat with no message yet by its birth, not by a rename.
+    r.last_message.or(r.active).unwrap_or(r.modified)
 }
 
 /// The chat a Shortcut means. `name` empty or absent: `active` (the chat
@@ -233,6 +235,7 @@ mod tests {
             kind: "build".into(),
             mode: "normal".into(),
             last_message: None,
+            active: None,
             started_by: None,
         }
     }

@@ -17,6 +17,14 @@ export const DAY_LABEL: Record<DayKey, string> = {
 
 const ORDER: DayKey[] = ["today", "yesterday", "week", "earlier"];
 
+/** When a chat was last used (item 1068): the backend's `active` — its birth, his message or a reply —
+ *  not the file's time, which a rename moves; a row without one (built by the window) by its file's time.
+ *  The list's order, its day headings, its row clock and the thread order all read this, so a rename moves
+ *  a chat nowhere. */
+export function usedAt(s: { active?: string; modified: string }): string {
+  return s.active ?? s.modified;
+}
+
 function startOfDay(ms: number): number {
   const d = new Date(ms);
   d.setHours(0, 0, 0, 0);
@@ -58,7 +66,7 @@ export function daySections(rows: readonly SidebarRow[], now: number): DaySectio
   let cur: DaySection | null = null;
   for (const r of rows) {
     if (r.depth === 0 || cur === null) {
-      const key = dayOf(r.meta.modified, now);
+      const key = dayOf(usedAt(r.meta), now);
       cur = by.get(key) ?? null;
       if (!cur) {
         cur = { key, label: DAY_LABEL[key], count: 0, rows: [] };
