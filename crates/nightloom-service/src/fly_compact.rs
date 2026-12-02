@@ -265,6 +265,11 @@ pub fn cli_asker(binary: String) -> Asker {
     Arc::new(move |job: LedgerJob| {
         let binary = binary.clone();
         Box::pin(async move {
+            // A test that reaches the real asker (through `tick`) sends no
+            // model request: tests use `tick_with` and a fake.
+            if cfg!(test) {
+                return Err("no ledger request from a test".to_string());
+            }
             let scratch = std::env::temp_dir().join("nightloom-fly-compact-ledger");
             std::fs::create_dir_all(&scratch).map_err(|e| format!("no scratch folder: {e}"))?;
             let pass = crate::PassSpec::new(binary, Vec::new());
