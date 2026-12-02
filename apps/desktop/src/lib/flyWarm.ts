@@ -30,7 +30,15 @@ export function flyWarmState(s: FlyWarmStatus | null): string {
   if (s.server_cli && s.mac_cli && s.server_cli !== s.mac_cli)
     return `Claude Code differs (Mac ${s.mac_cli}, server ${s.server_cli}) · the server will not ping`;
   const n = s.held.length;
-  return n === 0 ? "On · the server holds no chats now" : `On · the server holds ${n} chat${n === 1 ? "" : "s"}`;
+  const pinged =
+    n === 0 ? "On · the server holds no chats now" : `On · the server holds ${n} chat${n === 1 ? "" : "s"}`;
+  // Blocker 2437: a kit it will not ping is never counted as held.
+  const m = (s.not_pinged ?? []).length;
+  if (m === 0) return pinged;
+  const why = s.not_pinged_why ?? "";
+  const short = why.length > 80 ? `${why.slice(0, 79).trimEnd()}…` : why;
+  const not = `${m} chat${m === 1 ? "" : "s"} not pinged${short ? `: ${short}` : ""}`;
+  return n === 0 ? `On · ${not}` : `${pinged} · ${not}`;
 }
 
 /** Both lines, for the sub-line under the label. */

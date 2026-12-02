@@ -689,3 +689,70 @@ fn a_home_folder_chat_sends_no_cli_state_and_a_link_out_fails() {
     assert!(e.contains("link"), "{e}");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Blocker 2437: his agents are links into `~/.claude/practices/agents/`.
+/// A link whose target stays inside `~/.claude` is followed and its
+/// target's content goes up at the link's path; a link that leaves
+/// `~/.claude` still fails `prepare`.
+#[test]
+fn a_link_inside_dot_claude_is_sent_and_one_leaving_it_still_fails() {
+    let d = tmp("linkin");
+    let home = d.join("h");
+    write(&home.join(".claude/settings.json"), "{}");
+    write(
+        &home.join(".claude/practices/agents/Explore.md"),
+        "# explore agent",
+    );
+    std::fs::create_dir_all(home.join(".claude/agents")).unwrap();
+    std::os::unix::fs::symlink(
+        home.join(".claude/practices/agents/Explore.md"),
+        home.join(".claude/agents/Explore.md"),
+    )
+    .unwrap();
+    // A whole skills folder linked inside `~/.claude` too.
+    write(&home.join(".claude/practices/skills/s/SKILL.md"), "# skill");
+    std::os::unix::fs::symlink(
+        home.join(".claude/practices/skills"),
+        home.join(".claude/skills"),
+    )
+    .unwrap();
+    let spec = ForkSpec {
+        binary: "claude".into(),
+        workspace: home.clone(),
+        argv: vec![],
+        env: vec![],
+        env_remove: vec![],
+    };
+    let (env, _) = prepare_at(&home, &spec, &d.join("scratch"), 0).unwrap();
+    let agent = env
+        .files
+        .iter()
+        .find(|(f, _)| f.rel == ".claude/agents/Explore.md")
+        .unwrap_or_else(|| {
+            panic!(
+                "{:?}",
+                env.files.iter().map(|(f, _)| &f.rel).collect::<Vec<_>>()
+            )
+        });
+    assert_eq!(
+        std::fs::read_to_string(&agent.1).unwrap(),
+        "# explore agent"
+    );
+    assert_eq!(agent.0.len, "# explore agent".len() as u64);
+    assert!(
+        env.files
+            .iter()
+            .any(|(f, _)| f.rel == ".claude/skills/s/SKILL.md"),
+        "a linked skills folder inside ~/.claude is walked"
+    );
+    // An agent linked out of `~/.claude` (still inside his home).
+    write(&home.join("elsewhere/out.md"), "# out");
+    std::os::unix::fs::symlink(
+        home.join("elsewhere/out.md"),
+        home.join(".claude/agents/out.md"),
+    )
+    .unwrap();
+    let e = prepare_at(&home, &spec, &d.join("scratch"), 0).unwrap_err();
+    assert!(e.contains("leads outside"), "{e}");
+    let _ = std::fs::remove_dir_all(&d);
+}

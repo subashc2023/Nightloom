@@ -999,10 +999,20 @@ impl Collect<'_> {
         Ok(())
     }
 
+    /// Whether `real` (a resolved path) lies inside his `~/.claude`, both
+    /// sides resolved (blocker 2437: his agents are links into
+    /// `~/.claude/practices/agents/`).
+    fn in_claude(&self, real: &Path) -> bool {
+        std::fs::canonicalize(self.home.join(".claude")).is_ok_and(|c| real.starts_with(c))
+    }
+
     /// Every file under `dir` (links followed inside it, each real folder
     /// once). Review fix 2: a link that leads out of `dir` fails the whole
     /// `prepare` — following it could carry a repository's key files, and
-    /// skipping it would send a request the Mac's does not match.
+    /// skipping it would send a request the Mac's does not match. Blocker
+    /// 2437: a link whose target stays inside `~/.claude` is followed and
+    /// its target's content sent at the link's path; one that leaves
+    /// `~/.claude` is still refused.
     fn tree(&mut self, kind: FileKind, dir: &Path) -> Result<(), String> {
         let Ok(root) = std::fs::canonicalize(dir) else {
             return Ok(());
@@ -1010,6 +1020,7 @@ impl Collect<'_> {
         // The tree itself may be the link (`skills -> ~/repo`).
         if let Some(parent) = dir.parent().and_then(|p| std::fs::canonicalize(p).ok())
             && !root.starts_with(&parent)
+            && !self.in_claude(&root)
         {
             return Err(format!(
                 "a link in his Claude Code config ({}) leads outside it, which the away server is never sent",
@@ -1044,7 +1055,8 @@ impl Collect<'_> {
         entries.sort();
         for p in entries {
             if std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink())
-                && std::fs::canonicalize(&p).is_ok_and(|real| !real.starts_with(root))
+                && std::fs::canonicalize(&p)
+                    .is_ok_and(|real| !real.starts_with(root) && !self.in_claude(&real))
             {
                 return Err(format!(
                     "a link in his Claude Code config ({}) leads outside it, which the away server is never sent",

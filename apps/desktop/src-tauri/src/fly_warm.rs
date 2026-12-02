@@ -89,6 +89,9 @@ const OWED_ALL: &str = "*";
 struct Held {
     /// This run pushed it (so the run's end releases it at once).
     ours: bool,
+    /// Blocker 2437: why the server will not ping it (an unarmed kit, or
+    /// the server's own refusal); `None` = the server pings it.
+    refused: Option<String>,
 }
 
 #[derive(Default)]
@@ -306,7 +309,12 @@ pub struct FlyStatus {
     pub stopped: Option<String>,
     pub server_cli: Option<String>,
     pub mac_cli: Option<String>,
+    /// The chats the server holds and will ping.
     pub held: Vec<String>,
+    /// Blocker 2437: chats the server holds but will not ping, and the
+    /// first one's reason — never counted in `held`.
+    pub not_pinged: Vec<String>,
+    pub not_pinged_why: Option<String>,
     /// Releases the server has not taken yet.
     pub owed: usize,
     pub last_contact_ms: Option<i64>,
@@ -326,8 +334,21 @@ fn status_of(s: &Shell, now: i64) -> FlyStatus {
     } else {
         "checking"
     };
-    let mut held: Vec<String> = s.held.keys().cloned().collect();
+    let mut held: Vec<String> = s
+        .held
+        .iter()
+        .filter(|(_, h)| h.refused.is_none())
+        .map(|(c, _)| c.clone())
+        .collect();
     held.sort();
+    let mut refused: Vec<(&String, &String)> = s
+        .held
+        .iter()
+        .filter_map(|(c, h)| h.refused.as_ref().map(|r| (c, r)))
+        .collect();
+    refused.sort();
+    let not_pinged_why = refused.first().map(|(_, r)| (*r).clone());
+    let not_pinged: Vec<String> = refused.into_iter().map(|(c, _)| c.clone()).collect();
     FlyStatus {
         on: s.on,
         server,
@@ -340,6 +361,8 @@ fn status_of(s: &Shell, now: i64) -> FlyStatus {
         server_cli: s.server_cli.clone(),
         mac_cli: s.mac_cli.clone(),
         held,
+        not_pinged,
+        not_pinged_why,
         owed: s.owed.len(),
         last_contact_ms: s.contact_ms,
     }
@@ -644,7 +667,7 @@ async fn push_kit(app: &AppHandle, chat: &str, counts: Option<(usize, usize)>) {
             return;
         }
     };
-    if let Some(why) = unarmed {
+    if let Some(why) = &unarmed {
         log_once(
             chat,
             &format!("kit goes up unarmed (the server will not ping it): {why}"),
@@ -653,7 +676,13 @@ async fn push_kit(app: &AppHandle, chat: &str, counts: Option<(usize, usize)>) {
     match fw::push(&client, &kit, &sources, rearm).await {
         Ok(sent) => {
             let mut s = shell();
-            s.held.insert(chat.to_string(), Held { ours: true });
+            s.held.insert(
+                chat.to_string(),
+                Held {
+                    ours: true,
+                    refused: unarmed,
+                },
+            );
             s.owed.remove(chat);
             if !s.on {
                 // Switched off while it went up.
@@ -777,6 +806,14 @@ fn apply(app: &AppHandle, here: &fw::Here, now: i64) -> Vec<HereKit> {
             k.chat.clone(),
             Held {
                 ours: before.get(&k.chat).is_some_and(|h| h.ours),
+                // The Mac's own reason for an unarmed kit says more than
+                // the server's ("sent no config files").
+                refused: k.refused.as_ref().map(|r| {
+                    before
+                        .get(&k.chat)
+                        .and_then(|h| h.refused.clone())
+                        .unwrap_or_else(|| r.clone())
+                }),
             },
         );
     }
@@ -1057,7 +1094,13 @@ mod tests {
             launch_done: true,
             ..Shell::default()
         };
-        s.held.insert("c".into(), Held { ours: true });
+        s.held.insert(
+            "c".into(),
+            Held {
+                ours: true,
+                refused: None,
+            },
+        );
         assert!(switch_off(&mut s));
         assert_eq!(s.owed.iter().collect::<Vec<_>>(), vec!["c"]);
     }
@@ -1189,6 +1232,35 @@ mod tests {
         assert!(!ask_dir_ok_in("../x", "/Users/x/ask/../x", &dirs));
         assert!(!ask_dir_ok_in("", "/ask/", &dirs));
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Blocker 2437: a kit the server will not ping is never counted as
+    /// held; it shows apart, with its reason.
+    #[test]
+    fn an_unarmed_kit_is_held_but_not_counted_as_pinged() {
+        let mut s = Shell {
+            on: true,
+            contact_ms: Some(1),
+            ..Shell::default()
+        };
+        s.held.insert(
+            "a".into(),
+            Held {
+                ours: true,
+                refused: None,
+            },
+        );
+        s.held.insert(
+            "b".into(),
+            Held {
+                ours: true,
+                refused: Some("a link leads outside".into()),
+            },
+        );
+        let st = status_of(&s, 0);
+        assert_eq!(st.held, vec!["a".to_string()]);
+        assert_eq!(st.not_pinged, vec!["b".to_string()]);
+        assert_eq!(st.not_pinged_why.as_deref(), Some("a link leads outside"));
     }
 
     #[test]
