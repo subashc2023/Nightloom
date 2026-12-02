@@ -721,6 +721,20 @@
       (f) => dropTarget(m.path, f) !== null && (!q || (f || "top level").toLowerCase().includes(q)),
     );
   });
+  /**
+   * Item 1085 (his words, 2026-12-01: right-click → Open / Open in a new tab
+   * "does nothing"): the markup's `{@const m = menu}` is a derived of `menu`,
+   * so read after `menu = null` it was null and the click threw before
+   * `showNote` ran. Take the row first, then close the menu (as the tab
+   * strip's `menuAct` and the sidebar's `rowOpen` do).
+   */
+  function menuOpen(how: "replace" | "new") {
+    const m = menu;
+    menu = null;
+    if (!m || m.isFolder) return;
+    if (how === "new") app.openNext = "new";
+    showNote(m.scope, m.path);
+  }
   async function menuMoveTo(folder: string) {
     const m = menu;
     menu = null;
@@ -1338,8 +1352,8 @@
     <div class="note-menu hud-m" role="menu" tabindex="-1" use:placeAt={{ x: m.x, y: m.y }} onkeydown={menuKeys} in:hudIn|global out:hudOut|global>
       {#if m.page === "main"}
         {#if !m.isFolder}
-          <button role="menuitem" onclick={() => { menu = null; showNote(m.scope, m.path); }}>Open</button>
-          <button role="menuitem" onclick={() => { menu = null; app.openNext = "new"; showNote(m.scope, m.path); }}>Open in a new tab</button>
+          <button role="menuitem" onclick={() => menuOpen("replace")}>Open</button>
+          <button role="menuitem" onclick={() => menuOpen("new")}>Open in a new tab</button>
           <div class="sep"></div>
         {/if}
         <button role="menuitem" onclick={() => startEdit(m.scope, "rename", m.path, m.isFolder)}>Rename</button>

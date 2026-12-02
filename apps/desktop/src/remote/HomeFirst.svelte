@@ -973,6 +973,8 @@
 {/if}
 
 <!-- Item 1048 mock phones 13–15: what tapping a row opens, pushed from the right. -->
+<!-- Item 1085: each `{@const}` below is a derived of `detail`; a button reads
+     its row BEFORE `detail = null`, or the read throws and the tap does nothing. -->
 {#if detail}
   <section class="p2-detail p2-pushin" aria-label="Details" data-home-detail={detail.kind} out:fly={{ x: 48, duration: ms(220), opacity: 0 }}>
     <header class="p2-top">
@@ -991,7 +993,7 @@
         </div>
         <p class="p2-quote p2-g">{runningLine(c, now, c.chat ? (running?.contexts?.[c.chat] ?? null) : null)}{c.on_screen ? " · on the Mac's screen" : ""}</p>
         <div class="p2-dact col">
-          {#if c.chat}<HapticTap class="p2-a wide" onpress={() => { const id = c.chat!; detail = null; onopen(id, c.project ?? null); }}>Open chat</HapticTap>
+          {#if c.chat}<HapticTap class="p2-a wide" onpress={() => { const id = c.chat!, project = c.project ?? null; detail = null; onopen(id, project); }}>Open chat</HapticTap>
             <HapticTap class="p2-bg p2-g danger" disabled={stopping === c.chat} onpress={() => void stopRun(c.chat!)}>{stopping === c.chat ? "Stopping…" : "Stop"}</HapticTap>{/if}
         </div>
       {:else if detail.kind === "need"}
@@ -1006,17 +1008,17 @@
         <div class="p2-dact col">
           {#if row.kind === "approval" && req && cardKind(req) === "call"}
             {@const standing = standingAllow(req, isSend(req.name), isIncognitoRead(req.name))}
-            <HapticTap class="p2-a wide" onpress={() => { detail = null; void decide(row, "allow"); }}>Allow once</HapticTap>
+            <HapticTap class="p2-a wide" onpress={() => { const r0 = row; detail = null; void decide(r0, "allow"); }}>Allow once</HapticTap>
             {#if standing}
-              <HapticTap class="p2-bg p2-g" onpress={() => { detail = null; void decide(row, "always"); }}>{standing === "connector" ? "Allow always" : "Always in this chat"}</HapticTap>
+              <HapticTap class="p2-bg p2-g" onpress={() => { const r0 = row; detail = null; void decide(r0, "always"); }}>{standing === "connector" ? "Allow always" : "Always in this chat"}</HapticTap>
               {#if standing === "connector"}<p class="p2-empty">Allow always: it runs without asking in every read-only chat, on the Mac and Away. Take it back under Rules.</p>{/if}
             {/if}
             <div class="p2-row2">
-              <HapticTap class="p2-bg p2-g danger" onpress={() => { detail = null; void decide(row, "deny"); }}>Deny</HapticTap>
-              {#if row.chat}<button class="p2-bg p2-g" onclick={() => { detail = null; onopen(row.chat!, row.project); }}>Open chat</button>{/if}
+              <HapticTap class="p2-bg p2-g danger" onpress={() => { const r0 = row; detail = null; void decide(r0, "deny"); }}>Deny</HapticTap>
+              {#if row.chat}<button class="p2-bg p2-g" onclick={() => { const r0 = row; detail = null; onopen(r0.chat!, r0.project); }}>Open chat</button>{/if}
             </div>
           {:else if row.chat}
-            <button class="p2-a wide" onclick={() => { detail = null; onopen(row.chat!, row.project); }}>Open to answer</button>
+            <button class="p2-a wide" onclick={() => { const r0 = row; detail = null; onopen(r0.chat!, r0.project); }}>Open to answer</button>
           {/if}
         </div>
       {:else}
@@ -1026,7 +1028,7 @@
         <h2 class="p2-dh2">{r.label ?? m.mark}</h2>
         <p class="p2-quote p2-g">{plainLine(r.line)}</p>
         <div class="p2-dact col">
-          {#if r.chat}<button class="p2-a wide" onclick={() => { const h = detail?.kind === "done" ? detail.h : null; detail = null; if (h) markOne(h.key); onopen(r.chat!, r.project ?? null); }}>Open its chat</button>{/if}
+          {#if r.chat}<button class="p2-a wide" onclick={() => { const r0 = r, h = detail?.kind === "done" ? detail.h : null; detail = null; if (h) markOne(h.key); onopen(r0.chat!, r0.project ?? null); }}>Open its chat</button>{/if}
         </div>
       {/if}
     </div>

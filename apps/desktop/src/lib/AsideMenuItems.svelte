@@ -24,10 +24,19 @@
     return [...pastOf(session)].reverse();
   });
 
+  // Item 1085: `session` is the row menu's `T.rowMenu.s.id`, read through a
+  // prop getter — after `onpick()` closes the menu it is gone (the read
+  // threw), so every pick takes the id first.
   async function reopen(key: string) {
+    const s = session;
     onpick();
-    await openSession(session);
+    await openSession(s);
     reopenPast(key);
+  }
+  function openOpen(id: number) {
+    const s = session;
+    onpick();
+    void openAsideTab(s, id);
   }
 </script>
 
@@ -38,10 +47,7 @@
     {#each open.slice(-SHOWN).reverse() as a (a.id)}
       <button
         role="menuitem"
-        onclick={() => {
-          onpick();
-          void openAsideTab(session, a.id);
-        }}><span class="lbl"><Icon name="think" size={11} /> {asideLabel(a, 44)}</span></button
+        onclick={() => openOpen(a.id)}><span class="lbl"><Icon name="think" size={11} /> {asideLabel(a, 44)}</span></button
       >
     {/each}
     {#if open.length > SHOWN}<div class="more">{open.length - SHOWN} more in the chat's asides list</div>{/if}
