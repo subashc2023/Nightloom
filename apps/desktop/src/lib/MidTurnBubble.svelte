@@ -39,6 +39,7 @@
     sentAtOf,
   } from "./pendingBubble.svelte";
   import type { QueuedMessage } from "./drafts.svelte";
+  import { brighten, noteLeft, peekLeft, takeLeft } from "./midBrighten";
 
   /**
    * His message sent while a turn runs (nightshift item 465), drawn as his
@@ -152,6 +153,8 @@
   let alive = true;
   onDestroy(() => {
     alive = false;
+    // Item 1084: the delivered bubble that replaces this one brightens from here.
+    if (pending && row) noteLeft(row.text);
   });
   function lift(): void {
     if (row && filament && !reducedMotion()) flying[row.id] = true;
@@ -168,15 +171,35 @@
     let raf = 0;
     let tries = 0;
     let cancel: (() => void) | null = null;
+    let dimmed = false;
     const look = () => {
       raf = 0;
       if (reducedMotion()) return;
       const m = takeMidLanding(text);
+      const bubble = node.querySelector<HTMLElement>(".user-bubble") ?? node;
       if (m) {
+        if (dimmed) {
+          bubble.style.removeProperty("opacity");
+          bubble.style.removeProperty("filter");
+        }
+        takeLeft(text);
         takeLaunch("chat");
-        const bubble = node.querySelector<HTMLElement>(".user-bubble") ?? node;
         const w = window as unknown as { __sendMotionHold?: number };
         cancel = fly(node, bubble, { channel: "midturn", at: m.at, x: m.x, y: m.y, w: m.w, h: m.h }, typeof w.__sendMotionHold === "number" ? w.__sendMotionHold : null);
+        return;
+      }
+      // Item 1084: no flight (the turn took it by itself, not Send now) — it eases up from the waiting dim instead
+      // of snapping bright. After a few frames, so a Send now's flight (noted in the same redraw) wins.
+      // Held at the waiting dim meanwhile, so it never shows bright first.
+      if (!dimmed && peekLeft(text)) {
+        dimmed = true;
+        bubble.style.opacity = "0.55";
+        bubble.style.filter = "saturate(0.5)";
+      }
+      if (dimmed && tries >= 2 && takeLeft(text)) {
+        bubble.style.removeProperty("opacity");
+        bubble.style.removeProperty("filter");
+        brighten(bubble);
         return;
       }
       if (++tries < 12) raf = requestAnimationFrame(look);
