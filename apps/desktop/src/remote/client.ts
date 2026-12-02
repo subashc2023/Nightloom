@@ -5,6 +5,7 @@
  * while the Mac is unreachable. Nothing here touches the DOM, so all of it
  * is under `client.test.ts`; `Remote.svelte` is the screen over it.
  */
+import { gatewayDown, stalls } from "./stall";
 import type { Source } from "../lib/listen";
 import type { RefActItem, RefActReceipt, RefHeads } from "../lib/api";
 import type { HomeReach } from "../lib/home";
@@ -897,6 +898,8 @@ export class Client {
 
   private async call(path: string, init: RequestInit = {}): Promise<Response> {
     let r: Response;
+    // Item 1096: a read with no headers in 3 s marks this host "not answering yet" (`stall.ts`).
+    const watched = stalls.begin(this.base, init.method ?? "GET");
     try {
       r = await countedFetch(`${this.base}/api${path}`, {
         ...init,
@@ -909,8 +912,15 @@ export class Client {
       });
     } catch (e) {
       throw new Unreachable(String(e), this.base);
+    } finally {
+      stalls.end(watched);
     }
-    if (!r.ok) throw new ApiError(r.status, (await r.text()) || r.statusText, this.base);
+    if (!r.ok) {
+      const body = await r.text();
+      // Item 1096: a gateway's 502–504 (Fly's proxy with no machine) is the host not answering: held, offline bar.
+      if (gatewayDown(r.status, body)) throw new Unreachable(`the host's gateway answered ${r.status}: it is not answering`, this.base);
+      throw new ApiError(r.status, body || r.statusText, this.base);
+    }
     return r;
   }
 
