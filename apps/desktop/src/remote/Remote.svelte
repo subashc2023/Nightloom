@@ -5300,7 +5300,11 @@
     padding-left: env(safe-area-inset-left, 0px);
     padding-right: env(safe-area-inset-right, 0px);
   }
-  button {
+  /* Item 1074: a reset at no weight (`:where`). Scoped as a bare `button`
+     it outranked every shared class (`.nc5-chip`, `.p2-bt`, …), so the
+     composer's chips and the like drew in this page's 16px Sans and its
+     text colour instead of the mock's 12px Mono. */
+  :where(button) {
     font: inherit;
     color: inherit;
   }
@@ -7379,6 +7383,10 @@
     margin-left: 3px;
     width: calc(100% - 3px);
     padding-left: 16px;
+  }
+  /* Item 1074: the row size above outranked "N more"'s own 12.5px, so it drew as a 15.5px Mono line. */
+  :global(:where(:root:not([data-layout="classic"]))) .p2-tree .p2-tg-row.p2-tg-more {
+    font-size: 12.5px;
   }
   :global(:where(:root:not([data-layout="classic"]))) .p2-tree .p2-tg-row.here {
     border-left-width: 2.5px;

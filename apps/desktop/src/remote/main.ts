@@ -8,12 +8,8 @@ import { installDiagrams } from "../lib/diagrams";
 import { applyDrawerMotion, applyLook, loadLook } from "./look";
 import { hostsAtLoad, manifestHref, setManifest } from "./homeScreen";
 import { loadHosts, pair } from "./hosts";
-// The desktop's type (item 246): IBM Plex Sans and Mono, bundled so the
-// phone draws them without a font request off the tailnet.
-import "@fontsource/ibm-plex-sans/latin-400.css";
-import "@fontsource/ibm-plex-sans/latin-500.css";
-import "@fontsource/ibm-plex-sans/latin-600.css";
-import "@fontsource/ibm-plex-mono/latin-400.css";
+// The desktop's type (item 246), every weight the page uses (item 1074).
+import "./fonts";
 // Item 1048: the round-2 phone shell's shared recipe (glass, tiles, rail cards, dock, tree).
 import "./phoneR2.css";
 // Item 1065: New chat 1, Search 2, Notifications 2 (his round-2 picks), in their own file.
