@@ -113,41 +113,6 @@
             <i class="n"></i><span>Hand-off line</span><b>{T.handoffLine}</b>
           </div>
         {/if}
-        {#if !T.aside && app.activeSessionId}
-          <!-- Item 915: the hand-off whenever he wants, at any fill. Not for asides: an aside has no hand-off. -->
-          {@const block = handOffBlock()}
-          <button
-            class="hand fil-go"
-            class:sending={T.handing && !app.busy}
-            type="button"
-            disabled={!!block}
-            use:tip={block ?? "Send the wrap-up now, at any fill.\nThe next chat starts small."}
-            onclick={(e) => T.handOff(e.currentTarget)}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>Hand off now</button
-          >
-        {/if}
-        {#if T.ccShown}
-          <!-- Item 1058: his Compact (ledger + record) — only on his click; beside an aside it compacts the aside's chat. -->
-          <button
-            class="hand fil-go"
-            class:sending={T.ccRunning}
-            data-compact
-            type="button"
-            disabled={!!T.ccBlock}
-            aria-busy={T.ccRunning}
-            use:tip={T.ccTip}
-            onclick={() => T.compact()}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{T.aside ? (T.ccRunning ? "Compacting the chat…" : "Compact the chat") : T.ccLabel}</button
-          >
-          {#if T.ccLive && !T.ccRunning}
-            <button
-              class="hand fil-go"
-              data-uncompact
-              type="button"
-              disabled={app.busy}
-              use:tip={T.ccUndoTip}
-              onclick={() => T.uncompact()}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>Continue from the full chat instead</button
-            >
-          {/if}
-        {/if}
         {#if T.cache}
           <div
             class="dk"
@@ -175,6 +140,48 @@
           {/if}
         {/if}
       </div>
+      {#if (!T.aside && app.activeSessionId) || T.ccShown}
+        <!-- Item 1078 (his "placed in the most random spot possible"): the panel's actions are their own row
+             under the readings, not wedged between them — a hairline, then the buttons side by side (they wrap
+             when a label is long), each with a hover, a press and a scan across its whole width. -->
+        <div class="acts" data-gauge-acts>
+          {#if !T.aside && app.activeSessionId}
+            <!-- Item 915: the hand-off whenever he wants, at any fill. Not for asides: an aside has no hand-off. -->
+            {@const block = handOffBlock()}
+            <button
+              class="hand fil-go"
+              class:sending={T.handing && !app.busy}
+              type="button"
+              disabled={!!block}
+              use:tip={block ?? "Send the wrap-up now, at any fill.\nThe next chat starts small."}
+              onclick={(e) => T.handOff(e.currentTarget)}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>Hand off now</button
+            >
+          {/if}
+          {#if T.ccShown}
+            <!-- Item 1058: his Compact (ledger + record) — only on his click; beside an aside it compacts the aside's chat. -->
+            <button
+              class="hand fil-go"
+              class:sending={T.ccRunning}
+              data-compact
+              type="button"
+              disabled={!!T.ccBlock}
+              aria-busy={T.ccRunning}
+              use:tip={T.ccTip}
+              onclick={() => T.compact()}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{T.aside ? (T.ccRunning ? "Compacting the chat…" : "Compact the chat") : T.ccLabel}</button
+            >
+            {#if T.ccLive && !T.ccRunning}
+              <button
+                class="hand fil-go alt"
+                data-uncompact
+                type="button"
+                disabled={app.busy}
+                use:tip={T.ccUndoTip}
+                onclick={() => T.uncompact()}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>Continue from the full chat instead</button
+              >
+            {/if}
+          {/if}
+        </div>
+      {/if}
     </section>
 
     {#if T.plan}
@@ -573,19 +580,70 @@
     align-items: center;
     padding: 2px 0;
   }
+  /* Item 1078: the actions' own row under the readings — a hairline, then the buttons sharing the width,
+     wrapping to one per line when a label is long; the undo (alt) always takes a line of its own. */
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  }
   .hand {
-    margin: 4px 0 2px;
+    /* Equal shares of the row while both fit; a label that does not fit takes its own line. */
+    flex: 1 1 0;
+    min-width: max-content;
     font: inherit;
     font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    text-align: center;
     color: var(--ink);
-    background: transparent;
-    border: 1px solid var(--line, currentColor);
+    background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
     border-radius: 6px;
-    padding: 2px 8px;
+    padding: 5px 10px;
     cursor: pointer;
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease,
+      box-shadow 160ms ease,
+      transform 90ms ease;
+  }
+  .hand.alt {
+    flex-basis: 100%;
+    min-width: 0;
+    white-space: normal;
+    font-weight: 400;
+    color: var(--dim);
+    background: transparent;
+    border-color: var(--border);
+  }
+  .hand:hover:not(:disabled) {
+    color: var(--accent-ink);
+    background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+    border-color: color-mix(in srgb, var(--accent) 75%, transparent);
+    box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+  .hand:active:not(:disabled) {
+    transform: translateY(1px) scale(0.985);
+    background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+  }
+  .hand:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 2px;
+  }
+  /* The scan (filGo.css) is 10px wide and runs 120px — on a button this wide it stopped short of the far
+     edge. A wider beam, run across the whole button: translateX's percent is of the beam's own width. */
+  .hand > :global(.fil-scan) {
+    width: 30%;
+    --fil-scan-to: 360%;
   }
   .hand:disabled {
-    opacity: 0.5;
+    opacity: 0.45;
     cursor: default;
   }
   .dk b {
