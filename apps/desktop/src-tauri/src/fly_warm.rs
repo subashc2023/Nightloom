@@ -53,7 +53,9 @@
 use nightloom_core::Session;
 use nightloom_service::fly_warm::{self as fw, HereKit, Kit, KitCompact, KitInput, Touch};
 use nightloom_service::keep_warm::{self, KitFacts, Policy};
-use nightloom_service::{auto_compact, cache_miss, cli_update, fly_compact, fly_warm_env, store};
+use nightloom_service::{
+    auto_compact, cache_miss, cli_update, compact_ledger, fly_compact, fly_warm_env, store,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -549,6 +551,9 @@ fn make_kit(
         nightloom_service::sync::manifest::sha256_hex(&bytes),
         bytes.len() as u64,
     );
+    // Item 1101: the helpers' logs, whose file calls the server's working
+    // set counts as the Mac's compaction does (the kit carries the calls).
+    let helpers = compact_ledger::helper_logs(&session_file, &String::from_utf8_lossy(&bytes));
     drop(bytes);
     let cli_version = cli_update::cached_version(Path::new(&command.binary))
         .ok_or("claude --version gave no version")?;
@@ -563,9 +568,10 @@ fn make_kit(
         floor: auto_compact::FLOOR,
         replies: counts.0,
         his_messages: counts.1,
-        extra: fly_compact::kit_extra(
+        extra: fly_compact::kit_extra_with(
             &facts.spec.workspace,
             chat,
+            &helpers,
             facts.spec.safe_mode,
             facts.spec.use_subscription,
         ),

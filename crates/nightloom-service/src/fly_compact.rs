@@ -89,17 +89,40 @@ pub struct Extra {
     /// or could not be read).
     #[serde(default)]
     pub refused: Option<String>,
+    /// The chat's helper logs cut to their file calls
+    /// ([`compact_ledger::helper_calls`]: paths and times, nothing else),
+    /// so the server's working set counts them as the Mac's does (item
+    /// 1101). `None`: not sent (an older Mac, or over [`EXTRA_MAX`] with
+    /// the folder) — the server counts the chat alone, and the Mac's
+    /// re-plan, whose working set is the one kept, counts them anyway.
+    #[serde(default)]
+    pub helpers: Option<Vec<String>>,
 }
 
 fn yes() -> bool {
     true
 }
 
-/// The kit's `compact.extra` for chat `chat` in `workspace` (the Mac's
-/// half; the shell calls it when it fills `KitCompact`).
+/// The kit's `compact.extra` for chat `chat` in `workspace`, without its
+/// helpers (see [`kit_extra_with`]).
 pub fn kit_extra(
     workspace: &Path,
     chat: &str,
+    safe_mode: bool,
+    use_subscription: bool,
+) -> serde_json::Value {
+    kit_extra_with(workspace, chat, &[], safe_mode, use_subscription)
+}
+
+/// The kit's `compact.extra` for chat `chat` in `workspace` (the Mac's
+/// half; the shell calls it when it fills `KitCompact`). `helpers`: the
+/// text of the chat's helper logs ([`compact_ledger::helper_logs`]); the
+/// kit carries only their file calls, and leaves them out (the folder
+/// still goes) when the two together are over [`EXTRA_MAX`].
+pub fn kit_extra_with(
+    workspace: &Path,
+    chat: &str,
+    helpers: &[String],
     safe_mode: bool,
     use_subscription: bool,
 ) -> serde_json::Value {
@@ -134,6 +157,10 @@ pub fn kit_extra(
                 ));
             } else {
                 (x.state, x.ids, x.ledger) = (state, ids, ledger);
+                let calls = compact_ledger::helper_calls(helpers);
+                if size + calls.iter().map(String::len).sum::<usize>() <= EXTRA_MAX {
+                    x.helpers = Some(calls);
+                }
             }
         }
         (a, b, c) => {
@@ -612,7 +639,11 @@ async fn compact(job: &Job, ask: &Asker, r: &mut FlyResult) -> Result<(), String
             }
         }
         let tz = chrono::FixedOffset::east_opt(offset).ok_or("the Mac's clock offset is wrong")?;
-        let plan = compact_ledger::plan(folder, &text, &tz).map_err(|e| e.to_string())?;
+        // Item 1101: the helpers' file calls the Mac sent, counted as the
+        // Mac's own compaction counts its helper logs.
+        let helpers = seed.helpers.as_deref().unwrap_or_default();
+        let plan =
+            compact_ledger::plan_with(folder, &text, helpers, &tz).map_err(|e| e.to_string())?;
         Ok((
             plan,
             crate::sync::manifest::sha256_hex(text.as_bytes()),
@@ -753,14 +784,23 @@ pub fn unmoved(r: &FlyResult, session_id: Option<&str>, now: (usize, usize)) -> 
     Ok(())
 }
 
-/// The Mac's own plan of the compaction from its session text `jsonl` and
-/// its folder, with the Mac's clock offset as the kit carried it; `Err`
-/// when its request is not the one the server's ledger answered (the
-/// folder or the session changed). Planning reads and never writes, so a
-/// refused plan leaves the folder as it was.
-pub fn replan(r: &FlyResult, folder: Folder, jsonl: &str) -> Result<Plan, String> {
+/// The Mac's own plan of the compaction from its session text `jsonl`,
+/// its helper logs `helpers` ([`compact_ledger::helper_logs`], counted in
+/// the working set as the Mac's own compaction counts them — item 1101)
+/// and its folder, with the Mac's clock offset as the kit carried it;
+/// `Err` when its request is not the one the server's ledger answered (the
+/// folder or the session changed; the helpers never touch the request).
+/// Planning reads and never writes, so a refused plan leaves the folder as
+/// it was.
+pub fn replan(
+    r: &FlyResult,
+    folder: Folder,
+    jsonl: &str,
+    helpers: &[String],
+) -> Result<Plan, String> {
     let tz = chrono::FixedOffset::east_opt(r.utc_offset_s).ok_or("the clock offset is wrong")?;
-    let plan = compact_ledger::plan(folder, jsonl, &tz).map_err(|e| format!("discarded: {e}"))?;
+    let plan = compact_ledger::plan_with(folder, jsonl, helpers, &tz)
+        .map_err(|e| format!("discarded: {e}"))?;
     if sha256(plan.request.as_bytes()) != r.request_sha256 {
         return Err(
             "discarded: the chat's record or ledger changed since the server compacted it".into(),

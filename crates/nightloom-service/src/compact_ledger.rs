@@ -553,6 +553,46 @@ pub fn helper_logs(session: &Path, jsonl: &str) -> Vec<String> {
         .collect()
 }
 
+/// The helper logs `helpers` cut to what [`working_set_with`] reads of
+/// them (item 1101): per log, one line per file call — its time (the last
+/// time seen before it in its log, when it has none of its own), the
+/// call's name and path, nothing else. A log with no file call is left
+/// out. `working_set_with(jsonl, &helper_calls(h)) ==
+/// working_set_with(jsonl, h)`; the Fly kit carries these, not the logs.
+pub fn helper_calls(helpers: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for text in helpers {
+        let mut last: Option<DateTime<Utc>> = None;
+        let mut cut = String::new();
+        for o in text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        {
+            let at = stamp(&o).or(last);
+            last = at;
+            for (path, edited) in file_calls(&o) {
+                let mut line = serde_json::json!({
+                    "type": "assistant",
+                    "message": {"content": [{
+                        "type": "tool_use",
+                        "name": if edited { "Edit" } else { "Read" },
+                        "input": {"file_path": path},
+                    }]},
+                });
+                if let Some(at) = at {
+                    line["timestamp"] = at.to_rfc3339().into();
+                }
+                cut.push_str(&line.to_string());
+                cut.push('\n');
+            }
+        }
+        if !cut.is_empty() {
+            out.push(cut);
+        }
+    }
+    out
+}
+
 /// [`working_set`] with the chat's helpers: `helpers` holds the text of
 /// each helper session file (the CLI's `<session>/subagents/*.jsonl`).
 ///
@@ -1868,6 +1908,57 @@ mod tests {
         got.sort();
         assert_eq!(got, vec!["OWN", "RECORDED"]);
         std::fs::remove_dir_all(&project).ok();
+    }
+
+    /// Item 1101: the cut of the helper logs the Fly kit carries keeps
+    /// paths and times only, and gives the same working set as the logs —
+    /// in a long chat (the window has a time) and a short one (whole).
+    #[test]
+    fn helper_calls_count_the_same_as_the_helper_logs() {
+        let mut long: Vec<String> = vec![call_at(0, "Read", "/p/old.rs", false)];
+        for m in 1..=12 {
+            long.push(him_at(m, "go"));
+        }
+        long.push(call_at(13, "Edit", "/p/main.rs", false));
+        let long = long.join("\n");
+        let short = [him_at(1, "go"), call_at(2, "Read", "/p/main.rs", false)].join("\n");
+        let untimed = serde_json::json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Write", "input": {"file_path": "/p/untimed.rs"}}]}})
+        .to_string();
+        let secret = serde_json::json!({"type": "assistant", "timestamp": "2026-12-01T10:14:00Z",
+            "message": {"content": [{"type": "text", "text": "SECRET reply text"},
+                {"type": "tool_use", "name": "Bash", "input": {"command": "cat SECRET"}}]}})
+        .to_string();
+        let helpers = vec![
+            // A time-less first call, then a call before the window, then
+            // two inside it (one without its own time).
+            [
+                untimed.clone(),
+                call_at(1, "Read", "/p/before.rs", true),
+                call_at(11, "Read", "/p/h1.rs", true),
+                serde_json::json!({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "name": "Edit", "input": {"file_path": "/p/h1-edit.rs"}}]}})
+                .to_string(),
+                secret.clone(),
+            ]
+            .join("\n"),
+            // No file call at all: left out.
+            secret,
+            [
+                call_at(12, "NotebookEdit", "/p/n.ipynb", true),
+                call_at(12, "Read", "/p/h2.rs", true),
+            ]
+            .join("\n"),
+        ];
+        let cut = helper_calls(&helpers);
+        assert_eq!(cut.len(), 2, "the log with no file call is left out");
+        assert!(!cut.concat().contains("SECRET"), "paths and times only");
+        for jsonl in [&long, &short] {
+            let full = working_set_with(jsonl, &helpers);
+            assert!(full.len() > 2, "{full:?}");
+            assert_eq!(working_set_with(jsonl, &cut), full);
+        }
+        assert!(helper_calls(&[]).is_empty());
     }
 
     /// Fewer than ten messages of his: the window is the whole chat.

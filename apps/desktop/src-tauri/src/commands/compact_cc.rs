@@ -760,7 +760,10 @@ async fn fly_run(
             o.insert("server_sha256".into(), made.source_sha256.clone().into());
             o.insert("server_bytes".into(), made.source_bytes.into());
         }
-        let plan = fly_compact::replan(&made, Folder::new(folder_dir), &text)?;
+        // Item 1101: helpers counted as the Mac's own compaction counts
+        // them (the working set kept is this plan's).
+        let helpers = compact_ledger::helper_logs(&file, &text);
+        let plan = fly_compact::replan(&made, Folder::new(folder_dir), &text, &helpers)?;
         Ok((plan, source))
     })
     .await

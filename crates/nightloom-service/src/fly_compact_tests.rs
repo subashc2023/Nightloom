@@ -460,6 +460,13 @@ fn the_kit_carries_the_folder_and_refuses_an_oversized_one() {
     std::fs::write(folder.join("ledger.md"), WHOLE).unwrap();
     let x: Extra = serde_json::from_value(kit_extra(&ws, CHAT, false, true)).unwrap();
     assert_eq!(x.ledger.as_deref(), Some(WHOLE));
+    // Item 1101: helpers over the cap are left out, the folder still goes.
+    let call = serde_json::json!({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "Read", "input": {"file_path": "x".repeat(EXTRA_MAX)}}]}})
+    .to_string();
+    let x: Extra = serde_json::from_value(kit_extra_with(&ws, CHAT, &[call], false, true)).unwrap();
+    assert_eq!((x.refused, x.helpers), (None, None));
+    assert_eq!(x.ledger.as_deref(), Some(WHOLE));
     std::fs::write(folder.join("record-ids.txt"), "x".repeat(EXTRA_MAX + 1)).unwrap();
     let x: Extra = serde_json::from_value(kit_extra(&ws, CHAT, false, true)).unwrap();
     assert!(x.refused.is_some() && x.ids.is_none());
@@ -493,7 +500,7 @@ async fn a_fly_compaction_applied_then_undone_leaves_the_session_byte_for_byte()
     let sid = s.mac.agent_session().map(|(_, id)| id.to_string());
     unmoved(&offered, sid.as_deref(), counts(&s.mac)).unwrap();
     let folder = compact_ledger::compact_dir(&s.mac_ws, CHAT);
-    let plan = replan(&offered, Folder::new(&folder), &s.text).unwrap();
+    let plan = replan(&offered, Folder::new(&folder), &s.text, &[]).unwrap();
     let reply = asked(&offered).unwrap().reply.unwrap();
     let done = plan.finish_with(&reply, SID, CHAT, true).unwrap();
     // The Mac's record and ledger are the server's.
@@ -574,7 +581,9 @@ async fn a_moved_chat_discards_it_and_changes_nothing() {
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("ledger.md"), WHOLE).unwrap();
     let before = snapshot(&s.mac_ws);
-    assert!(replan(&r, Folder::new(&folder), &s.text).is_err_and(|e| e.starts_with("discarded")));
+    assert!(
+        replan(&r, Folder::new(&folder), &s.text, &[]).is_err_and(|e| e.starts_with("discarded"))
+    );
     assert_eq!(snapshot(&s.mac_ws), before, "the folder is as it was");
 
     // The session file grew: the request differs too.
@@ -585,7 +594,7 @@ async fn a_moved_chat_discards_it_and_changes_nothing() {
         serde_json::json!({"type": "user", "uuid": "u2", "timestamp": "2026-12-01T21:00:00Z",
             "message": {"role": "user", "content": "and the lexer?"}})
     );
-    assert!(replan(&r, Folder::new(&folder), &grown).is_err());
+    assert!(replan(&r, Folder::new(&folder), &grown, &[]).is_err());
     assert!(!s.mac_ws.exists(), "planning wrote nothing");
     let _ = std::fs::remove_dir_all(&s.root);
 }
@@ -615,4 +624,109 @@ async fn the_macs_heartbeat_cancels_a_ledger_in_flight() {
     assert!(r.reply.is_none());
     assert!(calls.load(Ordering::SeqCst) >= 1);
     let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// Item 1101: a chat whose turn ran a helper is counted the same — the
+/// helper's file calls included — by the Mac's own compaction, the
+/// server's (from the cut the kit carries) and the Mac's re-plan of the
+/// server's result. A kit without the helpers (an older Mac) leaves the
+/// server counting the chat alone; the re-plan still counts them.
+#[tokio::test]
+async fn a_chat_with_helpers_is_counted_the_same_on_the_mac_the_server_and_the_replan() {
+    let root = tmp();
+    let helper_turn = [
+        serde_json::json!({"type": "user", "uuid": "u2", "timestamp": "2026-12-01T20:00:05Z",
+            "toolUseResult": {"agentId": "h1", "status": "completed"},
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "done"}]}})
+        .to_string(),
+    ]
+    .join("\n");
+    let text = cli_session() + &helper_turn + "\n";
+    // The Mac's CLI session file and its helper's log beside it.
+    let cli = root.join(format!("{SID}.jsonl"));
+    std::fs::write(&cli, &text).unwrap();
+    let subagents = root.join(SID).join("subagents");
+    std::fs::create_dir_all(&subagents).unwrap();
+    let call = |name: &str, path: &str| {
+        serde_json::json!({"type": "assistant", "isSidechain": true, "timestamp": "2026-12-01T20:00:03Z",
+            "message": {"role": "assistant", "content": [
+                {"type": "text", "text": "looking"},
+                {"type": "tool_use", "name": name, "input": {"file_path": path}}]}})
+        .to_string()
+    };
+    std::fs::write(
+        subagents.join("agent-h1.jsonl"),
+        [
+            call("Read", "/p/src/lexer.rs"),
+            call("Write", "/p/src/token.rs"),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let helpers = compact_ledger::helper_logs(&cli, &text);
+    assert_eq!(helpers.len(), 1);
+
+    let mac = mac_chat(&root);
+    let mac_ws = root.join("mac-ws");
+    let folder = compact_ledger::compact_dir(&mac_ws, CHAT);
+    let paths = |w: &[compact_ledger::WorkFile]| -> Vec<(String, bool)> {
+        w.iter().map(|w| (w.path.clone(), w.edited)).collect()
+    };
+
+    // The Mac's own compaction (compact_cc.rs: plan_with its helper logs).
+    let own = compact_ledger::plan_with(Folder::new(&folder), &text, &helpers, &chrono::Utc)
+        .unwrap()
+        .working;
+    let own = paths(&own);
+    assert_eq!(own.len(), 3, "parser.rs and the helper's two: {own:?}");
+    assert!(own.contains(&("/p/src/lexer.rs".into(), false)));
+    assert!(own.contains(&("/p/src/token.rs".into(), true)));
+
+    // The server's, from the kit the Mac made.
+    let server = server(&root);
+    let extra = kit_extra_with(&mac_ws, CHAT, &helpers, false, true);
+    let x: Extra = serde_json::from_value(extra.clone()).unwrap();
+    assert!(!x.helpers.as_ref().unwrap().concat().contains("looking"));
+    let k = kit(&text, Mode::Off, extra, counts(&mac));
+    hold(&server, &k, &text);
+    let st = server.state(CHAT);
+    let ask = asker(vec![WHOLE], Arc::new(AtomicUsize::new(0)));
+    let r = tick_with(&server, &k, &st, AT, &ask).await.unwrap();
+    assert!(r.ok, "{:?}", r.reason);
+    let on_server: Vec<(String, bool)> = r
+        .working
+        .iter()
+        .map(|w| {
+            (
+                w["path"].as_str().unwrap().to_string(),
+                w["edited"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(on_server, own, "the server counts the helpers as the Mac");
+
+    // The Mac's re-plan of the server's result.
+    let offered = offer(&server, CHAT, AT + 1).unwrap();
+    let again = replan(&offered, Folder::new(&folder), &text, &helpers).unwrap();
+    assert_eq!(paths(&again.working), own, "the re-plan counts them too");
+
+    // An older Mac's kit (no helpers): the server counts the chat alone;
+    // the request — so the ledger — is the same, and the re-plan, whose
+    // working set is the one kept, still counts the helpers.
+    let _ = std::fs::remove_dir_all(server.kit_dir(CHAT));
+    let old = kit(
+        &text,
+        Mode::Off,
+        kit_extra(&mac_ws, CHAT, false, true),
+        counts(&mac),
+    );
+    hold(&server, &old, &text);
+    let r = tick_with(&server, &old, &server.state(CHAT), AT, &ask)
+        .await
+        .unwrap();
+    assert_eq!(r.working.len(), 1);
+    let offered = offer(&server, CHAT, AT + 1).unwrap();
+    let again = replan(&offered, Folder::new(&folder), &text, &helpers).unwrap();
+    assert_eq!(paths(&again.working), own);
+    let _ = std::fs::remove_dir_all(&root);
 }
