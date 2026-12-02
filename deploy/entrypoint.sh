@@ -10,6 +10,17 @@ chown nightloom:nightloom /data /data/nightloom /data/user /data/work
 if [ -d /opt/nightloom/voice ] && { [ -L /data/nightloom/voice ] || [ ! -e /data/nightloom/voice ]; }; then
   ln -sfn /opt/nightloom/voice /data/nightloom/voice
 fi
+# Item 1063: an image built with CC_VERSION (deploy/README.md "Keep Mac chats warm") carries the
+# Mac's home and time zone; with none, nothing changes and the keep-warm half stays off.
+if [ -f /etc/nightloom/fly-warm.env ]; then
+  set -a
+  . /etc/nightloom/fly-warm.env
+  set +a
+  if [ -n "$NIGHTLOOM_FLY_WARM_HOME" ]; then
+    mkdir -p "$NIGHTLOOM_FLY_WARM_HOME"
+    chown nightloom:nightloom "$NIGHTLOOM_FLY_WARM_HOME"
+  fi
+fi
 cd /data/work
 if [ -n "$NIGHTLOOM_SERVE_MODEL" ]; then
   set -- --model "$NIGHTLOOM_SERVE_MODEL" "$@"

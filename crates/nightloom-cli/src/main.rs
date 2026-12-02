@@ -9,6 +9,7 @@ mod keys;
 mod knowledge;
 mod lift;
 mod mcp_serve;
+mod mcp_stub;
 mod probe;
 mod serve;
 mod sessions;
@@ -85,6 +86,10 @@ enum Command {
     /// by hand (see `mcp_serve.rs`).
     #[command(hide = true)]
     McpServe(mcp_serve::McpServeArgs),
+    /// Replay a recorded MCP server on stdio, for the away server's
+    /// keep-warm ping (nightshift item 1063). Hidden: see `mcp_stub.rs`.
+    #[command(hide = true)]
+    McpStub(mcp_stub::McpStubArgs),
     /// Start, message and read Nightloom chats from outside the app
     /// (nightshift item 767): `chat list | show | start | send`; `chat
     /// help` says the rest. Parsed by `nightloom_service::door::cli`.
@@ -128,6 +133,7 @@ async fn main() -> Result<()> {
         Some(Command::Capture(args)) => capture::run(args).await,
         Some(Command::CouncilTrial(args)) => council_trial::run(args).await,
         Some(Command::McpServe(args)) => mcp_serve::run(args).await,
+        Some(Command::McpStub(args)) => mcp_stub::run(args),
         Some(Command::Chat { args }) => {
             let config = nightloom_service::project::config_dir()
                 .ok_or_else(|| anyhow::anyhow!("no Nightloom home — set HOME or NIGHTLOOM_HOME"))?;
