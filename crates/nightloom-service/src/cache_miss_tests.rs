@@ -571,3 +571,67 @@ fn a_fork_of_a_repaired_turn_is_logged_as_the_cli_rebuilding_it() {
     assert!(!rec.how.contains("item 750"), "{}", rec.how);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Item 1093: a ping goes out only on the chat's own prefix. The chat's
+/// turn ran on its thread; after a relaunch the rail's spec was New chat's
+/// (no thread) — its ping's `append` hash is not the turn's, and the gate
+/// holds it. The chat's own spec's ping has the turn's `append` hash
+/// exactly, and goes.
+#[test]
+fn a_ping_sends_the_append_its_chats_last_turn_sent_or_waits() {
+    let (ws, notes) = project("1093");
+    let dir = scratch("1093-ask");
+    assert_eq!(
+        gate_fork(
+            &dir,
+            &spec_for(&ws, &notes, Some("poc")).keep_warm_ping().unwrap()
+        ),
+        ForkGate::NoBaseline
+    );
+    let own = spec_for(&ws, &notes, Some("poc"));
+    record_print(&dir, Kind::Turn, 1_000_000, &parts_of(&own)).unwrap();
+    let turn_append = read_prints(&dir).last().unwrap().print["append"].clone();
+
+    // The chat's own spec, as its agent holds it after the turn.
+    let ping = own.keep_warm_ping().unwrap();
+    assert_eq!(print_of(&parts_of(&ping))["append"], turn_append);
+    assert_eq!(gate_fork(&dir, &ping), ForkGate::Same);
+
+    // A relaunch: the rail connected New chat first; its spec, pointed at
+    // this chat's session and model, lacks the thread block.
+    let mut rail = spec_for(&ws, &notes, None);
+    rail.resume = own.resume.clone();
+    let rail_ping = rail.keep_warm_ping().unwrap();
+    assert!(
+        !rail
+            .append_system_prompt
+            .as_deref()
+            .unwrap()
+            .contains("<thread")
+    );
+    assert!(
+        own.append_system_prompt
+            .as_deref()
+            .unwrap()
+            .contains("<thread")
+    );
+    assert_ne!(print_of(&parts_of(&rail_ping))["append"], turn_append);
+    assert_eq!(
+        gate_fork(&dir, &rail_ping),
+        ForkGate::Differs(vec!["append".into()])
+    );
+
+    // A ping's own print is never the baseline; an aside's is.
+    record_print(&dir, Kind::Ping, 2_000_000, &parts_of(&rail_ping)).unwrap();
+    assert_eq!(gate_fork(&dir, &ping), ForkGate::Same);
+    record_print(
+        &dir,
+        Kind::Aside,
+        3_000_000,
+        &parts_of(&own.aside().unwrap()),
+    )
+    .unwrap();
+    assert_eq!(gate_fork(&dir, &ping), ForkGate::Same);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&ws);
+}

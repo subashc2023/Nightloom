@@ -1227,14 +1227,37 @@ impl Registry {
         let e = inner
             .entry(chat.to_string())
             .or_insert_with(|| Entry::load(dir));
-        if e.mode(default) == Mode::Off || e.stopped || e.reply.is_some() || e.flying.is_some() {
+        // Item 1093: a chat whose spec was set aside ([`Self::wait_for_spec`])
+        // takes one again, its reply's schedule kept.
+        let held = e.reply.is_some() && e.spec.is_some();
+        if e.mode(default) == Mode::Off || e.stopped || held || e.flying.is_some() {
             return false;
+        }
+        if e.reply != Some(reply) {
+            e.touched_ms = None;
+            e.missed = false;
         }
         e.spec = Some(spec.clone());
         e.reply = Some(reply);
-        e.touched_ms = None;
-        e.missed = false;
         true
+    }
+
+    /// Item 1093: `job`'s spec would not send the chat's own prefix
+    /// ([`crate::cache_miss::gate_fork`]): the ping is not sent, and the
+    /// chat waits for a spec of its own — its next reply, or an
+    /// [`Self::offer`] of its own agent's — before it is pinged again.
+    /// Nothing is spent or recorded. A ping his send already cancelled is
+    /// left as that send left it.
+    pub fn wait_for_spec(&self, job: &Job) {
+        let mut inner = self.inner();
+        let Some(e) = inner.get_mut(&job.chat) else {
+            return;
+        };
+        if e.flying.is_none() || job.cancel.is_cancelled() {
+            return;
+        }
+        e.flying = None;
+        e.spec = None;
     }
 
     /// Item 972: at launch, every restored tab's chat is offered from its
@@ -1262,7 +1285,7 @@ impl Registry {
             Some(e) => {
                 e.mode(default) != Mode::Off
                     && !e.stopped
-                    && e.reply.is_none()
+                    && (e.reply.is_none() || e.spec.is_none())
                     && e.flying.is_none()
             }
             None => read_choice(dir).unwrap_or(default) != Mode::Off && !stopped_on_disk(dir),
@@ -2089,6 +2112,38 @@ mod tests {
         for d in dirs.iter().chain([&off]) {
             let _ = std::fs::remove_dir_all(d);
         }
+    }
+
+    /// Item 1093: a ping whose spec is not the chat's own is set aside —
+    /// nothing sent, nothing spent, no ping due — until the chat's own spec
+    /// is offered, which picks the same reply's schedule back up.
+    #[test]
+    fn a_ping_set_aside_waits_for_the_chats_own_spec() {
+        let reg = Registry::default();
+        let p = Policy::default();
+        let dir = scratch("1093-wait");
+        let mut rail = spec();
+        rail.model = Some("rail".into());
+        assert!(reg.offer("a", &dir, &rail, reply(100_000)));
+        let jobs = reg.due(&p, 55 * MIN, |_| false);
+        assert_eq!(jobs.len(), 1);
+        reg.wait_for_spec(&jobs[0]);
+        assert!(read_pings(&dir).is_empty(), "nothing recorded or spent");
+        assert!(
+            reg.due(&p, 56 * MIN, |_| false).is_empty(),
+            "no spec, no ping"
+        );
+        assert!(reg.wants_facts("a", &dir), "it waits for its own spec");
+        let own = spec();
+        assert!(reg.offer("a", &dir, &own, reply(100_000)));
+        let jobs = reg.due(&p, 57 * MIN, |_| false);
+        assert_eq!(jobs.len(), 1, "the same reply, still warm, pinged now");
+        assert_eq!(jobs[0].spec.model, None, "on the chat's own spec");
+        assert!(!reg.wants_facts("a", &dir));
+        // A ping his send cancelled is left as the send left it.
+        reg.sent("a", Some(&dir), 58 * MIN);
+        reg.wait_for_spec(&jobs[0]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Pings every 55 min from 55 min up to `until`, each a hit; the
