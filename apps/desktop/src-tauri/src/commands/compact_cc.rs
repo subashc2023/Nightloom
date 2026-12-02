@@ -301,8 +301,13 @@ async fn run(
             "bytes": text.len(),
             "sha256": telemetry::sha256(text.as_bytes()),
         });
-        let plan = compact_ledger::plan(Folder::new(folder_dir), &text, &chrono::Local)
-            .map_err(|e| e.to_string())?;
+        // Item 1098: the helpers' logs, whose file calls the working set
+        // counts — found by the ids this session recorded, in any session
+        // folder of the project (a resumed chat's stay under the old one).
+        let helpers = compact_ledger::helper_logs(&file, &text);
+        let plan =
+            compact_ledger::plan_with(Folder::new(folder_dir), &text, &helpers, &chrono::Local)
+                .map_err(|e| e.to_string())?;
         Ok((plan, source))
     })
     .await?;

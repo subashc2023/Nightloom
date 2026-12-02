@@ -55,10 +55,24 @@ pub const HIS_HEAD: &str =
 /// The header file stays the lab's bytes; this line is added after it. The
 /// eval's continuation losses were exact file state, which the record cuts
 /// to [`RESULT_CHARS`] per tool result, so the chat is told to re-read.
-pub const WORK_RULE: &str = "5. Before you continue work (an edit, a build, a next step), Grep the record for the topic of his message and re-read the files it touches, starting with the ones under \"Working set\" below. The ledger and the record hold no file contents.\n\n";
+/// Item 1098 (1064's re-run): only when his message asks for an edit, a
+/// build or a run. Unconditional, it turned a two-line answer in a casual
+/// chat into a plan to grep (G06) and sent a planning chat back to stale
+/// files (G10); the seed is written before his next message exists (an
+/// automatic compaction runs while he is away), so the gate is the rule's
+/// own condition.
+pub const WORK_RULE: &str = "5. Only when his message asks you to edit, build or run something: before you do, Grep the record for its topic and re-read the files it touches, starting with any under \"Working set\" below. The ledger and the record hold no file contents. For anything else (a question, a discussion, a plan, a short answer), answer from the ledger and the record as rules 1 to 4 say, without re-reading files first.\n\n";
 
-/// The heading code puts over the working set (item 1063, fix B).
-pub const WORK_HEAD: &str = "\n\n## 7. Working set, listed by code (the files this chat last read or edited, newest first)\n";
+/// The heading code puts over the working set (item 1063, fix B; item
+/// 1098: only the chat's last ~20 messages, helpers' files included).
+pub const WORK_HEAD: &str = "\n\n## 7. Working set, listed by code (the files this chat or its helpers read or edited in its last ~20 messages, newest first)\n";
+
+/// Item 1098: the working set's window, in his messages — the files touched
+/// since his tenth-last message, so his last ~20 messages counting the
+/// replies. 1064's re-run: G10's set listed files its main chat last
+/// touched 309 lines and six days before the compaction, and every reply
+/// built on them.
+pub const WORKING_WINDOW: usize = 10;
 
 /// The most files the working set lists.
 pub const WORKING_MAX: usize = 12;
@@ -400,55 +414,225 @@ pub struct WorkFile {
 
 /// The files the chat's own tool calls last read or edited, newest first,
 /// at most [`WORKING_MAX`], each path once — read from the CLI session
-/// text by code, never by a model. A helper's (sidechain) calls and the
-/// compaction's own files (`…/.nightloom/compact/…`) are left out.
+/// text by code, never by a model. The compaction's own files
+/// (`…/.nightloom/compact/…`) are left out. Item 1098: only calls since his
+/// [`WORKING_WINDOW`]th-last message count, and a helper's (sidechain) calls
+/// in that time count too; see [`working_set_with`].
 pub fn working_set(jsonl: &str) -> Vec<WorkFile> {
-    let mut seen: Vec<WorkFile> = Vec::new();
-    for line in jsonl.lines() {
-        let Ok(o) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if o.get("isSidechain").and_then(Value::as_bool) == Some(true)
-            || o.get("type").and_then(Value::as_str) != Some("assistant")
-        {
+    working_set_with(jsonl, &[])
+}
+
+/// His own message: a user line of the main chat whose text (system
+/// reminders dropped) is not a command or tool result. `render`'s HIM turns.
+fn is_his(o: &Value) -> bool {
+    if o.get("type").and_then(Value::as_str) != Some("user")
+        || o.get("isSidechain").and_then(Value::as_bool) == Some(true)
+        || o.get("isMeta").and_then(Value::as_bool) == Some(true)
+    {
+        return false;
+    }
+    let typed = |t: &str| {
+        let t = clean(t);
+        !t.is_empty() && !t.starts_with('<')
+    };
+    match o.get("message").and_then(|m| m.get("content")) {
+        Some(Value::String(t)) => typed(t),
+        Some(Value::Array(blocks)) => blocks.iter().any(|b| {
+            b.get("type").and_then(Value::as_str) == Some("text")
+                && b.get("text").and_then(Value::as_str).is_some_and(typed)
+        }),
+        _ => false,
+    }
+}
+
+fn stamp(o: &Value) -> Option<DateTime<Utc>> {
+    o.get("timestamp")
+        .and_then(Value::as_str)
+        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.with_timezone(&Utc))
+}
+
+/// The file calls of one session line: (path, edited).
+fn file_calls(o: &Value) -> Vec<(String, bool)> {
+    if o.get("type").and_then(Value::as_str) != Some("assistant") {
+        return Vec::new();
+    }
+    let Some(blocks) = o
+        .get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for b in blocks {
+        if b.get("type").and_then(Value::as_str) != Some("tool_use") {
             continue;
         }
-        let Some(blocks) = o
-            .get("message")
-            .and_then(|m| m.get("content"))
-            .and_then(Value::as_array)
-        else {
-            continue;
+        let edited = match b.get("name").and_then(Value::as_str) {
+            Some("Read") => false,
+            Some("Edit" | "Write" | "MultiEdit" | "NotebookEdit") => true,
+            _ => continue,
         };
-        for b in blocks {
-            if b.get("type").and_then(Value::as_str) != Some("tool_use") {
+        let input = b.get("input");
+        if let Some(path) = input
+            .and_then(|i| i.get("file_path").or_else(|| i.get("notebook_path")))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|p| !p.is_empty() && !p.contains("/.nightloom/compact/"))
+        {
+            out.push((path.to_string(), edited));
+        }
+    }
+    out
+}
+
+/// The helper (subagent) ids the CLI recorded in a session's tool results
+/// (`toolUseResult.agentId`), in order, each once (item 1098). A helper's
+/// log is `agent-<id>.jsonl` under some session folder's `subagents/` —
+/// not always this session's: a chat resumed into a new session file keeps
+/// the ids while the logs stay under the session that ran them.
+pub fn helper_ids(jsonl: &str) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for o in jsonl
+        .lines()
+        .filter(|l| l.contains("agentId"))
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+    {
+        if let Some(id) = o
+            .get("toolUseResult")
+            .and_then(|t| t.get("agentId"))
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()))
+            && !ids.iter().any(|x| x == id)
+        {
+            ids.push(id.to_string());
+        }
+    }
+    ids
+}
+
+/// The helper logs of the CLI session file `session`: every
+/// `<project>/<any session>/subagents/agent-<id>.jsonl` whose id
+/// [`helper_ids`] finds in `jsonl`, plus anything under this session's own
+/// `subagents/`. A file that cannot be read is left out.
+pub fn helper_logs(session: &Path, jsonl: &str) -> Vec<String> {
+    let ids = helper_ids(jsonl);
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let own = session.with_extension("").join("subagents");
+    let mut push = |p: PathBuf| {
+        if !paths.contains(&p) {
+            paths.push(p);
+        }
+    };
+    for e in std::fs::read_dir(&own).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.extension().is_some_and(|x| x == "jsonl") {
+            push(p);
+        }
+    }
+    if !ids.is_empty()
+        && let Some(project) = session.parent()
+    {
+        for dir in std::fs::read_dir(project).into_iter().flatten().flatten() {
+            let sub = dir.path().join("subagents");
+            if !sub.is_dir() {
                 continue;
             }
-            let edited = match b.get("name").and_then(Value::as_str) {
-                Some("Read") => false,
-                Some("Edit" | "Write" | "MultiEdit" | "NotebookEdit") => true,
-                _ => continue,
-            };
-            let input = b.get("input");
-            let Some(path) = input
-                .and_then(|i| i.get("file_path").or_else(|| i.get("notebook_path")))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|p| !p.is_empty() && !p.contains("/.nightloom/compact/"))
-            else {
-                continue;
-            };
-            // Newest last while reading; an edit anywhere marks the file.
-            let was = seen
-                .iter()
-                .position(|w| w.path == path)
-                .map(|i| seen.remove(i).edited)
-                .unwrap_or(false);
-            seen.push(WorkFile {
-                path: path.to_string(),
-                edited: edited || was,
-            });
+            for id in &ids {
+                let p = sub.join(format!("agent-{id}.jsonl"));
+                if p.is_file() {
+                    push(p);
+                }
+            }
         }
+    }
+    paths
+        .into_iter()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .collect()
+}
+
+/// [`working_set`] with the chat's helpers: `helpers` holds the text of
+/// each helper session file (the CLI's `<session>/subagents/*.jsonl`).
+///
+/// The window opens at his [`WORKING_WINDOW`]th-last message (the whole
+/// chat when he has sent fewer). The main chat's calls count from that line
+/// on; a helper's — inline sidechain lines or its own file — count when
+/// stamped at or after that message (when the window has no time, only
+/// inline helper lines after it count). Newest first by time, each path
+/// once; an edit inside the window marks the file edited.
+pub fn working_set_with(jsonl: &str, helpers: &[String]) -> Vec<WorkFile> {
+    let lines: Vec<Value> = jsonl
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect();
+    let his: Vec<usize> = (0..lines.len()).filter(|&i| is_his(&lines[i])).collect();
+    let start = if his.len() > WORKING_WINDOW {
+        his[his.len() - WORKING_WINDOW]
+    } else {
+        0
+    };
+    let whole = his.len() <= WORKING_WINDOW;
+    let from = if whole { None } else { stamp(&lines[start]) };
+    // (time, order, path, edited); a line with no time takes the last time
+    // seen before it in its own file.
+    let mut calls: Vec<(Option<DateTime<Utc>>, usize, String, bool)> = Vec::new();
+    let mut order = 0usize;
+    let mut last: Option<DateTime<Utc>> = None;
+    for (i, o) in lines.iter().enumerate() {
+        let at = stamp(o).or(last);
+        last = at;
+        let side = o.get("isSidechain").and_then(Value::as_bool) == Some(true);
+        let inside = if side {
+            whole
+                || (i >= start && from.is_none())
+                || matches!((at, from), (Some(a), Some(f)) if a >= f)
+        } else {
+            i >= start
+        };
+        if !inside {
+            continue;
+        }
+        for (path, edited) in file_calls(o) {
+            order += 1;
+            calls.push((at, order, path, edited));
+        }
+    }
+    for text in helpers {
+        let mut last: Option<DateTime<Utc>> = None;
+        for o in text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        {
+            let at = stamp(&o).or(last);
+            last = at;
+            let inside = whole || matches!((at, from), (Some(a), Some(f)) if a >= f);
+            if !inside {
+                continue;
+            }
+            for (path, edited) in file_calls(&o) {
+                order += 1;
+                calls.push((at, order, path, edited));
+            }
+        }
+    }
+    // Oldest first; a call with no time sorts by its order among the rest.
+    calls.sort_by(|a, b| match (a.0, b.0) {
+        (Some(x), Some(y)) => x.cmp(&y).then(a.1.cmp(&b.1)),
+        _ => a.1.cmp(&b.1),
+    });
+    let mut seen: Vec<WorkFile> = Vec::new();
+    for (_, _, path, edited) in calls {
+        let was = seen
+            .iter()
+            .position(|w| w.path == path)
+            .map(|i| seen.remove(i).edited)
+            .unwrap_or(false);
+        seen.push(WorkFile {
+            path,
+            edited: edited || was,
+        });
     }
     seen.reverse();
     seen.truncate(WORKING_MAX);
@@ -458,7 +642,7 @@ pub fn working_set(jsonl: &str) -> Vec<WorkFile> {
 /// The working set as the seed carries it, under [`WORK_HEAD`].
 pub fn working_text(files: &[WorkFile]) -> String {
     if files.is_empty() {
-        return "none — this chat read and edited no files\n".to_string();
+        return "none — no file was read or edited in the last ~20 messages\n".to_string();
     }
     files
         .iter()
@@ -611,6 +795,20 @@ pub fn plan<Tz: TimeZone>(folder: Folder, jsonl: &str, tz: &Tz) -> Result<Plan, 
 where
     Tz::Offset: Display,
 {
+    plan_with(folder, jsonl, &[], tz)
+}
+
+/// [`plan`] with the text of the chat's helper session files, whose file
+/// calls the working set counts (item 1098).
+pub fn plan_with<Tz: TimeZone>(
+    folder: Folder,
+    jsonl: &str,
+    helpers: &[String],
+    tz: &Tz,
+) -> Result<Plan, CompactError>
+where
+    Tz::Offset: Display,
+{
     let state = folder.state();
     let span = render(jsonl, state.next_turn.max(1), &folder.seen(), tz);
     if span.is_empty() {
@@ -628,7 +826,7 @@ where
         state,
         old_ledger,
         request,
-        working: working_set(jsonl),
+        working: working_set_with(jsonl, helpers),
     })
 }
 
@@ -1512,9 +1710,16 @@ mod tests {
         .join("\n");
         let set = working_set(&jsonl);
         let got: Vec<(&str, bool)> = set.iter().map(|w| (w.path.as_str(), w.edited)).collect();
+        // Item 1098: a helper's call counts now (no message of his, so the
+        // window is the whole chat).
         assert_eq!(
             got,
-            vec![("/p/b.rs", true), ("/p/n.ipynb", true), ("/p/a.rs", false)]
+            vec![
+                ("/p/b.rs", true),
+                ("/p/n.ipynb", true),
+                ("/p/helper-only.rs", false),
+                ("/p/a.rs", false)
+            ]
         );
         let many: String = (0..40)
             .map(|i| call("Read", "file_path", &format!("/p/f{i}.rs"), false) + "\n")
@@ -1531,12 +1736,169 @@ mod tests {
         );
         assert!(s.starts_with(RULE_HEADER) && s.contains(WORK_RULE));
         assert!(s.ends_with(&format!(
-            "{WORK_HEAD}- `/p/b.rs` — edited\n- `/p/n.ipynb` — edited\n- `/p/a.rs` — read\n"
+            "{WORK_HEAD}- `/p/b.rs` — edited\n- `/p/n.ipynb` — edited\n- `/p/helper-only.rs` — read\n- `/p/a.rs` — read\n"
         )));
         // A second compaction still records only his words: the working set
         // sits before the separator `uncarried` cuts at.
         let wired = crate::hand_off::wire_with(&s, "carry on");
         assert_eq!(uncarried(&wired), "carry on");
+    }
+
+    // ---- item 1098: the working set's window and rule 5's gate ----
+
+    fn him_at(min: u32, text: &str) -> String {
+        serde_json::json!({"type": "user", "timestamp": format!("2026-12-01T10:{min:02}:00Z"),
+            "message": {"role": "user", "content": text}})
+        .to_string()
+    }
+
+    fn call_at(min: u32, name: &str, path: &str, side: bool) -> String {
+        serde_json::json!({"type": "assistant", "isSidechain": side,
+            "timestamp": format!("2026-12-01T10:{min:02}:30Z"),
+            "message": {"role": "assistant", "content": [{"type": "tool_use", "name": name, "input": {"file_path": path}}]}})
+        .to_string()
+    }
+
+    /// 1064's re-run (G10): a file the main chat last touched long before
+    /// the compaction is not listed; files touched since his tenth-last
+    /// message are — the main chat's and its helpers', inline or in their
+    /// own files — newest first by time.
+    #[test]
+    fn the_working_set_keeps_only_the_last_twenty_messages_and_counts_helpers() {
+        let mut main = vec![
+            call_at(0, "Edit", "/p/stale.rs", false),
+            call_at(0, "Read", "/p/stale-helper-inline.rs", true),
+        ];
+        // Twelve messages of his, minutes 1..=12; the window opens at the
+        // third (minute 3), his tenth-last.
+        for m in 1..=12 {
+            main.push(him_at(m, &format!("message {m}")));
+            if m == 2 {
+                main.push(call_at(2, "Read", "/p/before-window.rs", false));
+            }
+            if m == 4 {
+                main.push(call_at(4, "Read", "/p/main-recent.rs", false));
+                main.push(call_at(4, "Read", "/p/helper-inline.rs", true));
+            }
+            if m == 9 {
+                main.push(call_at(9, "Edit", "/p/main-recent.rs", false));
+            }
+        }
+        // Not messages of his: a tool result and a slash-command line.
+        main.push(
+            serde_json::json!({"type": "user", "timestamp": "2026-12-01T10:12:40Z",
+                "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "x", "content": "ok"}]}})
+            .to_string(),
+        );
+        main.push(him_at(12, "<command-name>/clear</command-name>"));
+        let helper = [
+            call_at(1, "Edit", "/p/helper-old.rs", true),
+            call_at(6, "Write", "/p/helper-file.rs", true),
+        ]
+        .join("\n");
+        let set = working_set_with(&main.join("\n"), std::slice::from_ref(&helper));
+        let got: Vec<(&str, bool)> = set.iter().map(|w| (w.path.as_str(), w.edited)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("/p/main-recent.rs", true),
+                ("/p/helper-file.rs", true),
+                ("/p/helper-inline.rs", false),
+            ]
+        );
+        // Without the helper files only the main chat's own (and inline)
+        // calls count; `working_set` is that.
+        let own: Vec<String> = working_set(&main.join("\n"))
+            .into_iter()
+            .map(|w| w.path)
+            .collect();
+        assert_eq!(own, vec!["/p/main-recent.rs", "/p/helper-inline.rs"]);
+        // Nothing in the window: the seed says so instead of listing old files.
+        let quiet = [
+            call_at(0, "Edit", "/p/old.rs", false),
+            (1..=12)
+                .map(|m| him_at(m, "hi"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ]
+        .join("\n");
+        let none = working_set(&quiet);
+        assert!(none.is_empty());
+        assert_eq!(
+            working_text(&none),
+            "none — no file was read or edited in the last ~20 messages\n"
+        );
+    }
+
+    /// A resumed chat's helpers: their logs live under the session that ran
+    /// them, found by the ids the CLI recorded; this session's own
+    /// `subagents/` counts too; an unrecorded helper elsewhere does not.
+    #[test]
+    fn helper_logs_are_found_by_their_recorded_ids_in_any_session_folder() {
+        let project = std::env::temp_dir().join(format!("nightloom-1098-{}", uuid::Uuid::new_v4()));
+        let old = project.join("old-session").join("subagents");
+        let own = project.join("new-session").join("subagents");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(old.join("agent-a1b2.jsonl"), "RECORDED").unwrap();
+        std::fs::write(old.join("agent-zz99.jsonl"), "UNRECORDED").unwrap();
+        std::fs::write(own.join("agent-c3.jsonl"), "OWN").unwrap();
+        let session = project.join("new-session.jsonl");
+        let jsonl = [
+            serde_json::json!({"type": "user", "toolUseResult": {"agentId": "a1b2", "status": "completed"}}).to_string(),
+            serde_json::json!({"type": "user", "toolUseResult": {"agentId": "a1b2"}}).to_string(),
+            serde_json::json!({"type": "user", "toolUseResult": {"agentId": "../x"}}).to_string(),
+        ]
+        .join("\n");
+        std::fs::write(&session, &jsonl).unwrap();
+        assert_eq!(
+            helper_ids(&jsonl),
+            vec!["a1b2"],
+            "once each; a path-like id is refused"
+        );
+        let mut got = helper_logs(&session, &jsonl);
+        got.sort();
+        assert_eq!(got, vec!["OWN", "RECORDED"]);
+        std::fs::remove_dir_all(&project).ok();
+    }
+
+    /// Fewer than ten messages of his: the window is the whole chat.
+    #[test]
+    fn a_short_chat_s_working_set_is_the_whole_chat() {
+        let main = [
+            call_at(0, "Read", "/p/first.rs", false),
+            him_at(1, "go"),
+            call_at(2, "Edit", "/p/second.rs", false),
+        ]
+        .join("\n");
+        let helper = call_at(0, "Read", "/p/helper.rs", true);
+        let got: Vec<String> = working_set_with(&main, &[helper])
+            .into_iter()
+            .map(|w| w.path)
+            .collect();
+        // Same minute as /p/first.rs: the helper's call, read later, is newer.
+        assert_eq!(got, vec!["/p/second.rs", "/p/helper.rs", "/p/first.rs"]);
+    }
+
+    /// Rule 5 is gated on his message asking for an edit, a build or a run,
+    /// and says what to do otherwise (1064's re-run, G06: a casual question
+    /// got a grep plan instead of its two-line answer). It follows the
+    /// header's four rules in the seed, before the record's line.
+    #[test]
+    fn rule_five_applies_only_to_an_edit_a_build_or_a_run() {
+        assert!(WORK_RULE.starts_with(
+            "5. Only when his message asks you to edit, build or run something: before you do, Grep the record"
+        ));
+        assert!(WORK_RULE.contains("For anything else (a question, a discussion, a plan, a short answer), answer from the ledger and the record as rules 1 to 4 say, without re-reading files first."));
+        assert!(
+            !WORK_RULE.contains("Before you continue work"),
+            "the unconditional 1063 wording is gone"
+        );
+        let s = seed("## 1. Now\nx", "", Path::new("/p/record.txt"), "c", &[]);
+        let rest = &s[RULE_HEADER.len()..];
+        assert!(rest.starts_with(WORK_RULE));
+        assert!(rest[WORK_RULE.len()..].starts_with("Where it is: "));
+        assert!(s.contains(WORK_HEAD) && WORK_HEAD.contains("last ~20 messages"));
     }
 
     // ---- item 1097: vet rows 10 and 11 ----
