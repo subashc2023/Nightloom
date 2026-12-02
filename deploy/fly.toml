@@ -19,6 +19,9 @@ swap_size_mb = 512
   # Item 781: `serve` exits by itself after 10 quiet minutes with no turn running and no job
   # due within 20 minutes or running (see [http_service] below for why the proxy no longer stops it).
   NIGHTLOOM_SERVE_IDLE_EXIT_MIN = "10"
+  # Item 1063 (Fly half): keep Mac chats warm from here while the Mac is closed; his go 2026-12-02 (blocker 2436).
+  # Needs an image built with the Mac's CC_VERSION (release-roll passes it); "0" or absent = off.
+  NIGHTLOOM_FLY_WARM = "1"
 
 [[mounts]]
   source = "nightloom_data"
