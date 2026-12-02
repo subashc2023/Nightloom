@@ -7,12 +7,134 @@ import type { PassageComment } from "../passageComments";
 import { indexOfAim } from "../aim";
 import { dismissRewoundOffer, keepIn, keepsBox, offerRewound, requestComposerFocus, rewoundMessage, swapIn, untouched, type BoxSwap } from "../rewindDraft.svelte";
 import { rewoundWrites, setAsideFiles } from "../rewoundFiles";
-import { restoreFiles, restoreRewoundFiles, restoredSummary, rewindFiles, split, type RestoreFile } from "../rewindRestore";
+import { commitsMade, mergeRestored, notRestorable, planParts, restoreRewoundFiles, restoredSummary, rewindFiles, shown, splitParts, tickedAtFirst, type Plan, type RestoreFile, type RestorePart, type RewindRestore } from "../rewindRestore";
 import type { Attachment, SessionEvent } from "../types";
 import { chatScope, pushUndo, undoToast, contextUsed } from "./edits.svelte";
 import { openChatKey } from "./queue.svelte";
 import { adoptOpen } from "./sessions.svelte";
 import { app, addToast, liveFlags } from "../state.svelte";
+
+/** Item 1087: what a rewind does about the files its turns changed.
+ *  `files: true` restores them with the messages (the default answer of
+ *  the confirm); `asked` marks an answer he gave in the confirm, so
+ *  "Messages only" is not followed by a card asking again. */
+export type RewindChoice =
+  | { files: false; asked?: boolean; plan?: Plan }
+  | { files: true; restore: RewindRestore; ticked: (f: RestoreFile) => boolean };
+
+/** The confirm a rewind opens when its turns changed files (item 1087),
+ *  drawn by `RewindDialog.svelte`. */
+export interface RewindConfirm {
+  session: string;
+  restore: RewindRestore;
+  /** Named by the turns' tools, in no snapshot: cannot be put back. */
+  unrestorable: string[];
+  /** "2 commits (a → b)": made by the turns, not undone by a restore. */
+  commits: string[];
+  resolve: (choice: RewindChoice | null) => void;
+}
+
+/** How long a rewind waits to learn what its turns changed before it
+ *  goes ahead with the messages alone (the card then offers the files). */
+export const PLAN_WAIT_MS = 2500;
+
+/** A `rewindChoice` is waiting for its plan: a second one is refused. */
+let choosing = false;
+
+/** A plan `rewindChoice` stopped waiting for, still being read. */
+let slowPlan: { chat: string; to: number; reading: Promise<Plan> } | null = null;
+
+/** Whether the live turns from `to` on ran any tool: only then can they
+ *  have changed a file, and only then is the folder read (item 1087). */
+function ranTools(to: number): boolean {
+  const live = liveFlags(app.events);
+  for (let i = to; i < app.events.length; i++) {
+    const e = app.events[i];
+    if (live[i] && e.event === "assistant_message" && e.blocks.some((b) => b.type === "tool_use")) return true;
+  }
+  return false;
+}
+
+/** A restore card from a plan, or null when it has nothing to restore. */
+function restoreFrom(plan: Plan, chat: string, workspace: string | null, written: import("../rewoundFiles").RewoundWrite[]): RewindRestore | null {
+  const got = planParts(plan, workspace, written);
+  if (!got || got.files.length === 0) return null;
+  const first = got.parts[0];
+  return { session: chat, chat, ...first, parts: got.parts, files: got.files, done: null, undo: null, busy: false };
+}
+
+/**
+ * Item 1087: ask what a rewind to `to` does with the files its turns
+ * changed. Resolves at once with "messages only" when there is nothing to
+ * ask (no tool ran, no snapshot, nothing changed, or the folder took over
+ * `PLAN_WAIT_MS` to read — the card after the rewind then offers the
+ * files, as before); otherwise opens the confirm and resolves with his
+ * answer, or `null` when he cancelled (nothing is rewound).
+ *
+ * A rewind from the phone (`aim` a send time) is never asked here: the
+ * confirm would open on a Mac nobody is at. It rewinds the messages, and
+ * this window's card offers the files.
+ */
+export async function rewindChoice(to: number, aim: boolean | string = false): Promise<RewindChoice | null> {
+  const none: RewindChoice = { files: false };
+  if (app.busy || typeof aim === "string") return none;
+  // A confirm already stands, or one is being prepared (item 1087 review:
+  // a second click in the wait opened a second confirm): its answer is
+  // the one rewind under way.
+  if (app.rewindConfirm || choosing) return null;
+  const chat = app.activeSessionId;
+  const workspace = app.connection?.workspace ?? null;
+  if (!chat || !workspace || !ranTools(to)) return none;
+  const written = rewoundWrites(app.events, liveFlags(app.events), to);
+  let plan: Plan | null = null;
+  // Kept for the card after the rewind when it outlasts the wait, so a
+  // slow folder is read once, not twice.
+  const reading = rewindFiles(workspace, chat, to);
+  slowPlan = { chat, to, reading };
+  reading.catch(() => {});
+  choosing = true;
+  try {
+    plan = await Promise.race([reading, new Promise<null>((r) => setTimeout(() => r(null), PLAN_WAIT_MS))]);
+  } catch {
+    slowPlan = null;
+    return none;
+  } finally {
+    choosing = false;
+  }
+  if (plan) slowPlan = null;
+  // He opened another chat while the folder was read: `to` is this
+  // chat's index, so nothing is rewound.
+  if (app.activeSessionId !== chat) return null;
+  if (!plan || app.busy) return none;
+  const restore = restoreFrom(plan, chat, workspace, written);
+  // Nothing to ask about: the plan rides along so the card's note (why
+  // nothing can be restored) is not read from the folder twice.
+  if (!restore) return { files: false, plan };
+  return new Promise((resolve) => {
+    app.rewindConfirm = {
+      session: chat,
+      restore,
+      unrestorable: notRestorable(restore.parts ?? [], restore.files, workspace, written),
+      commits: commitsMade(plan),
+      resolve,
+    };
+  });
+}
+
+/** The confirm's answer (item 1087): "files" with the files he left
+ *  ticked, "messages", or null for Cancel. */
+export function answerRewindConfirm(answer: "files" | "messages" | null, ticks: Record<string, boolean> = {}): void {
+  const c = app.rewindConfirm;
+  if (!c) return;
+  app.rewindConfirm = null;
+  // The chat on screen is no longer the one asked about: nothing happens.
+  if (answer === null || app.activeSessionId !== c.session) return c.resolve(null);
+  if (answer === "messages") return c.resolve({ files: false, asked: true });
+  const ticked = (f: RestoreFile) => ticks[shown(f)] ?? tickedAtFirst(f);
+  // Every file unticked: the messages alone.
+  if (!c.restore.files.some(ticked)) return c.resolve({ files: false, asked: true });
+  c.resolve({ files: true, restore: c.restore, ticked });
+}
 
 /**
  * Rewind to the turn at log index `to`.
@@ -20,9 +142,16 @@ import { app, addToast, liveFlags } from "../state.svelte";
  * Refused mid-turn: the running turn holds the session and would record its
  * reply after the rewind landed, stitching the turn being undone onto the
  * history it was removed from.
+ *
+ * Item 1087: when the turns changed files it asks first (`rewindChoice`)
+ * unless the caller already did and passes the answer — the transcript
+ * does, so its motion starts after the answer.
  */
-export async function rewindTo(to: number, aim: boolean | string = false): Promise<void> {
+export async function rewindTo(to: number, aim: boolean | string = false, choice?: RewindChoice | null): Promise<void> {
   if (app.busy) return;
+  if (choice === undefined) choice = await rewindChoice(to, aim);
+  if (choice === null || app.busy) return;
+  const chosen: RewindChoice = choice;
   // From the window's own transcript, the message's send time rides with
   // its place, as `sendEdit`'s does (backlog 361; wave 8b review): the
   // backend rewinds to the message meant, or refuses. The phone's index is
@@ -72,10 +201,23 @@ export async function rewindTo(to: number, aim: boolean | string = false): Promi
       : null;
   app.rewindRestore = null;
   // Item 765: the files the rewound turns changed, from their snapshots.
-  // Where there are none (not a git folder, or turns from before them),
-  // the item-259 card stands and says why.
+  // Where there are none (turns from before them), the item-259 card
+  // stands and says why.
   const gen = ++restoreGen;
-  if (here !== null) void offerRestore(here, written, gen);
+  // Item 1087 review: this rewind's own restore card, so its undo puts back
+  // these files even after a later rewind replaced or cleared the card.
+  let mine: RewindRestore | null = null;
+  if (chosen.files) {
+    // Item 1087: he chose "messages and files" — the files go back now,
+    // and the card says what was done, with its Undo.
+    app.rewoundWrites = null;
+    app.rewindRestore = { ...chosen.restore, done: null, undo: null, undoMore: [], busy: false };
+    mine = app.rewindRestore;
+    await restoreRewound(chosen.ticked);
+  } else if (chosen.asked) {
+    // "Messages only" was his answer: no card asks again.
+    app.rewoundWrites = null;
+  } else if (here !== null) void offerRestore(here, written, gen, chosen.plan);
   let swap = back ? fillBox(key, back) : null;
   // The inverse lifts the marker this call landed — and, after a redo,
   // the marker *that* call lands, which is why the index is a variable.
@@ -84,6 +226,9 @@ export async function rewindTo(to: number, aim: boolean | string = false): Promi
     label: "rewind",
     undo: async () => {
       if (!(await adoptOpen(() => api.unrewind(marker)))) return;
+      // Item 1087: the files went back with the messages, so they come
+      // back with them (anything changed since the restore stays).
+      if (chosen.files && mine?.undo) await undoRestore(mine);
       // A restore plan still on its way is for turns that are back now.
       restoreGen++;
       refill();
@@ -107,10 +252,18 @@ export async function rewindTo(to: number, aim: boolean | string = false): Promi
       refill();
       marker = lastMarker("rewind");
       if (back) swap = fillBox(key, back);
+      // Item 1087: redone as it was done — the files too.
+      if (chosen.files) {
+        app.rewoundWrites = null;
+        app.rewindRestore = { ...chosen.restore, done: null, undo: null, undoMore: [], busy: false };
+        mine = app.rewindRestore;
+        await restoreRewound(chosen.ticked);
+      }
     },
   });
+  const filesToo = chosen.files && app.rewindRestore?.done ? " · files restored" : "";
   undoToast(
-    !back
+    (!back
       ? "Rewound to here"
       : swap?.kept
         ? back.text.trim()
@@ -118,7 +271,7 @@ export async function rewindTo(to: number, aim: boolean | string = false): Promi
           : back.comments.length > 0
             ? "Rewound — your draft stayed; the message's comments joined it"
             : "Rewound — your draft stayed; the message's files joined it"
-        : "Rewound — your message is back in the box",
+        : "Rewound — your message is back in the box") + filesToo,
     handle,
   );
 }
@@ -147,32 +300,24 @@ export async function setAsideRewound(paths: string[]): Promise<void> {
 let restoreGen = 0;
 
 /** Item 765: read the rewound turns' snapshots and offer the restore. */
-async function offerRestore(to: number, written: import("../rewoundFiles").RewoundWrite[], gen: number): Promise<void> {
+async function offerRestore(to: number, written: import("../rewoundFiles").RewoundWrite[], gen: number, known?: Plan): Promise<void> {
   const chat = app.activeSessionId;
   const workspace = app.connection?.workspace ?? null;
   if (!chat || !workspace) return;
   let plan;
   try {
-    plan = await rewindFiles(workspace, chat, to);
+    const slow = slowPlan && slowPlan.chat === chat && slowPlan.to === to ? slowPlan.reading : null;
+    slowPlan = null;
+    plan = known ?? (await (slow ?? rewindFiles(workspace, chat, to)));
   } catch {
     return;
   }
   if (app.activeSessionId !== chat || gen !== restoreGen) return;
-  if (plan.root && plan.start && plan.end && plan.now && plan.files.length > 0) {
+  const card = restoreFrom(plan, chat, workspace, written);
+  if (card) {
     // This card replaces item 259's: a restore covers what setting aside did.
     app.rewoundWrites = null;
-    app.rewindRestore = {
-      session: chat,
-      chat,
-      root: plan.root,
-      start: plan.start,
-      end: plan.end,
-      now: plan.now,
-      files: restoreFiles(plan, workspace, written),
-      done: null,
-      undo: null,
-      busy: false,
-    };
+    app.rewindRestore = card;
   } else if (app.rewoundWrites && app.rewoundWrites.session === chat && plan.note && plan.files.length === 0) {
     app.rewoundWrites.note = plan.note;
   }
@@ -184,14 +329,30 @@ async function offerRestore(to: number, written: import("../rewoundFiles").Rewou
 export async function restoreRewound(ticked: (f: RestoreFile) => boolean): Promise<void> {
   const r = app.rewindRestore;
   if (!r || r.busy || r.done !== null) return;
-  const { paths, added } = split(r.files, ticked);
-  if (paths.length + added.length === 0) return;
+  // Item 1087: one call per repository (the folder's, then any nested in
+  // it); a file changed since goes only when he ticked it.
+  const parts: RestorePart[] = r.parts ?? [{ root: r.root, start: r.start, end: r.end, now: r.now }];
+  const calls = splitParts(r.files, ticked);
+  if (calls.length === 0) return;
   r.busy = true;
   try {
-    const out = await restoreRewoundFiles(r.chat, r.root, r.start, r.end, paths, added);
-    const { text, undoPaths } = restoredSummary(r.root, out);
-    r.done = text;
-    r.undo = out.after && undoPaths.length ? { from: r.now, guard: out.after, paths: undoPaths } : null;
+    const outs = [];
+    const roots = [];
+    const undos: { root: string; from: string; guard: string; paths: string[] }[] = [];
+    for (const c of calls) {
+      const part = parts[c.part];
+      if (!part) continue;
+      const out = await restoreRewoundFiles(r.chat, part.root, part.start, part.end, c.paths, c.added, c.overwrite);
+      outs.push(out);
+      roots.push(part.root);
+      const { undoPaths } = restoredSummary(part.root, out);
+      // The undo writes back the folder as the restore found it.
+      if (out.after && undoPaths.length) undos.push({ root: part.root, from: out.before ?? part.now, guard: out.after, paths: undoPaths });
+    }
+    r.done = restoredSummary(r.root, mergeRestored([r.root, ...roots.filter((x) => x !== r.root)], reorder(r.root, roots, outs))).text;
+    const first = undos.find((u) => u.root === r.root) ?? null;
+    r.undo = first ? { from: first.from, guard: first.guard, paths: first.paths } : undos.length ? { from: "", guard: "", paths: [] } : null;
+    r.undoMore = undos.filter((u) => u.root !== r.root);
   } catch (e) {
     addToast(`Could not restore the files: ${String(e)}`);
   } finally {
@@ -201,21 +362,33 @@ export async function restoreRewound(ticked: (f: RestoreFile) => boolean): Promi
 
 /** Item 765: put the files back as they were just before the restore;
  *  anything changed since the restore is left alone. */
-export async function undoRestore(): Promise<void> {
-  const r = app.rewindRestore;
+export async function undoRestore(card?: RewindRestore | null): Promise<void> {
+  // The card on screen, or (item 1087 review) the rewind's own when its
+  // undo runs after another rewind replaced it.
+  const r = card ?? app.rewindRestore;
   if (!r?.undo || r.busy) return;
   r.busy = true;
   try {
-    const out = await restoreRewoundFiles(r.chat, r.root, r.undo.from, r.undo.guard, r.undo.paths, []);
+    const all = [...(r.undo.paths.length ? [{ root: r.root, ...r.undo }] : []), ...(r.undoMore ?? [])];
+    const outs = [];
+    for (const u of all) outs.push(await restoreRewoundFiles(r.chat, u.root, u.from, u.guard, u.paths, []));
+    const out = mergeRestored([r.root, ...all.map((u) => u.root).filter((x) => x !== r.root)], reorder(r.root, all.map((u) => u.root), outs));
     const left = [...out.skipped, ...out.aside.skipped].map((s) => `${s.path}: ${s.why}`);
     const back = out.restored.length + out.aside.moved.length;
     r.done = `Restore undone: ${back === 1 ? "1 file" : `${back} files`} as they were before it${out.aside.folder ? ` (brought-back files moved to ${out.aside.folder})` : ""}${left.length ? ` · left alone: ${left.join("; ")}` : ""}`;
     r.undo = null;
+    r.undoMore = [];
   } catch (e) {
     addToast(`Could not undo the restore: ${String(e)}`);
   } finally {
     r.busy = false;
   }
+}
+
+/** `mergeRestored` wants the chat's own folder first. */
+function reorder<T>(top: string, roots: string[], outs: T[]): T[] {
+  const i = roots.indexOf(top);
+  return i <= 0 ? outs : [outs[i], ...outs.filter((_, j) => j !== i)];
 }
 
 /** Item 765: keep the files as the rewound turns left them. */

@@ -185,7 +185,7 @@ import { peekNew, viewMark, sameView, adoptOpen, settleTurnView, openSession, co
 import { loadLastProject, loadLastProjectName, saveLastProject, loadDreamPrefs, loadPalette, loadLayout, viewport, loadReadPages, DREAM_ENGINE, DREAM_PREFS_VERSION, parseDreamPrefs, saveDreamPrefs, PALETTES, applyPalette, setPalette, SIDEBAR_MIN, SIDEBAR_MAX, toggleSidebar, sidebarColumn, SIDEBAR_SHARE, fitSidebar, sidebarShown, setSidebarWidth, paneWidth, setPaneWidth, READ_KEY, type Palette, type DreamPrefs, type Layout } from "./state/prefs.svelte";
 import { nextModel } from "./nextChatModel.svelte";
 import { runMenuCommand, menuInterceptors, providerPills, switchProvider, toggleEngine, pickerModels, switchModel, switchModelAt, loadContextLimits } from "./state/menu.svelte";
-import { rewindTo, setAsideRewound, keepRewound, restoreRewound, keepRewindFiles, undoRestore } from "./state/rewind.svelte";
+import { rewindTo, rewindChoice, answerRewindConfirm, setAsideRewound, keepRewound, restoreRewound, keepRewindFiles, undoRestore } from "./state/rewind.svelte";
 import { addToast, TOAST_MS, ACTION_TOAST_MS, IMPORTANT_TOAST_MS, dismissToast, runToastAction, holdToast, releaseToast, copyToast, progressToast, updateToast, settleToast } from "./state/toasts.svelte";
 import { turnMissToast } from "./cacheCost";
 import { inViewLane } from "./viewLane";
@@ -198,7 +198,7 @@ import { restoreDismiss, takeDismissNote } from "./askDismiss.svelte";
 import { resolveAsideApproval } from "./asideAsk.svelte";
 import { loadCentreMode, loadNeedsSeen, type CentreMode } from "./oneButton";
 export { TOAST_MS, ACTION_TOAST_MS, IMPORTANT_TOAST_MS, addToast, dismissToast, runToastAction, holdToast, releaseToast, copyToast, progressToast, updateToast, settleToast };
-export { rewindTo, setAsideRewound, keepRewound, restoreRewound, keepRewindFiles, undoRestore };
+export { rewindTo, rewindChoice, answerRewindConfirm, setAsideRewound, keepRewound, restoreRewound, keepRewindFiles, undoRestore };
 export { menuInterceptors, runMenuCommand, providerPills, switchProvider, toggleEngine, pickerModels, switchModel, switchModelAt, loadContextLimits };
 export { saveLastProject, DREAM_ENGINE, DREAM_PREFS_VERSION, parseDreamPrefs, saveDreamPrefs, PALETTES, applyPalette, setPalette, SIDEBAR_MIN, SIDEBAR_MAX, toggleSidebar, sidebarColumn, SIDEBAR_SHARE, fitSidebar, sidebarShown, setSidebarWidth, paneWidth, setPaneWidth, READ_KEY };
 export type { DreamPrefs, Palette, Layout };
@@ -503,6 +503,9 @@ export const app = $state({
   /** Item 765: the last rewind's restore card — the files its turns
    *  changed, read off the hidden snapshots; null without them. */
   rewindRestore: null as import("./rewindRestore").RewindRestore | null,
+  /** Item 1087: the confirm a rewind opens when its turns changed files
+   *  ("Rewind messages and files" / "Messages only"), until he answers. */
+  rewindConfirm: null as import("./state/rewind.svelte").RewindConfirm | null,
   /** The connected chat's *newer version exists* marks (backlog 174). */
   promptPending: null as import("./types").PendingView | null,
   /** Settings: take changed layers at the next cold moment (backlog 174). */
