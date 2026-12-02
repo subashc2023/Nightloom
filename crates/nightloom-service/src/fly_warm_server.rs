@@ -768,6 +768,41 @@ impl FlyWarm {
         }
     }
 
+    /// The Mac asks before its own ping of `chat` (the double ping of
+    /// 2026-12-02: a Mac ping told only afterwards, by a touch that was
+    /// lost when the Mac slept, was pinged again by this server 3 min
+    /// later). `true` = the Mac may ping: the schedule here counts from
+    /// `now` at once, so this server sends nothing for the cache window
+    /// that ping opens. `false` = this server is pinging the chat now, or
+    /// its own schedule is not due yet (it pinged and the Mac has not
+    /// pulled the line): the Mac sends nothing. A chat held here no more
+    /// is the Mac's (`true`). The `heard` layer has already stamped the
+    /// Mac as seen, so a tick that is staging a ping stops at its check.
+    pub fn claim(&self, chat: &str, now: i64) -> bool {
+        if !chat_ok(chat) {
+            return false;
+        }
+        if lock(&self.flying).contains_key(chat) {
+            return false;
+        }
+        let _g = lock(&self.files);
+        let Some(kit) = self.kit(chat) else {
+            return true;
+        };
+        if lock(&self.flying).contains_key(chat) {
+            return false;
+        }
+        let mut st = self.state(chat);
+        if matches!(self.step_of(&kit, &st, now), Step::Wait(_)) {
+            return false;
+        }
+        if st.touched_ms.is_none_or(|t| now > t) {
+            st.touched_ms = Some(now);
+            self.write_state_of(&kit, &st);
+        }
+        true
+    }
+
     /// These chats are the Mac's alone again: a ping in flight is
     /// cancelled, the kit and its files go.
     pub fn release(&self, chats: &[String]) {

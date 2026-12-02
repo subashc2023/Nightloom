@@ -827,6 +827,73 @@ async fn a_repaired_last_turn_is_skipped_and_is_not_a_stop() {
     assert_eq!(w.tick(DUE + 10_000).await, vec!["b".to_string()]);
 }
 
+/// The double ping of 2026-12-02: the Mac pinged at its due in a dark
+/// wake, its touch was lost when it slept, and this server pinged the
+/// same chat 3 minutes later. Now the Mac claims first: a yes moves the
+/// schedule here to that moment, so the server sends nothing in the cache
+/// window it opens however silent the Mac goes after.
+#[tokio::test]
+async fn a_claimed_mac_ping_is_never_followed_by_a_server_ping_in_its_window() {
+    let r = Rig::new("claim");
+    let w = r.server();
+    let kit = held(&r, &w, "a");
+    // The Mac, awake at its due, claims (the route stamps it as seen).
+    let claim_at = DUE + 13_000;
+    seen_at(&r.nl, claim_at);
+    assert!(w.claim("a", claim_at), "due here too: the Mac may ping");
+    assert_eq!(w.state("a").touched_ms, Some(claim_at));
+    // Its touch never comes; it sleeps. Long past the silence, still no
+    // ping until 55 minutes after the claim.
+    for t in [
+        claim_at + AWAY_AFTER_MS,
+        claim_at + 30 * MIN,
+        claim_at + 55 * MIN - 1,
+    ] {
+        assert!(
+            w.tick(t).await.is_empty(),
+            "no server ping at +{} ms",
+            t - claim_at
+        );
+    }
+    assert_eq!(r.fake.calls(), 0);
+    let st = w.state("a");
+    assert_eq!(
+        w.step_of(&kit, &st, claim_at + MIN),
+        Step::Wait(claim_at + 55 * MIN)
+    );
+    // The next round, the Mac still silent: the server's.
+    assert_eq!(w.tick(claim_at + 55 * MIN).await, vec!["a".to_string()]);
+    // The Mac, back 3 minutes later before pulling the line, claims
+    // again: refused — the server has this round.
+    assert!(!w.claim("a", claim_at + 58 * MIN));
+    assert_eq!(w.state("a").touched_ms, Some(claim_at + 55 * MIN));
+    // A chat this server does not hold is the Mac's.
+    assert!(w.claim("other", claim_at));
+}
+
+/// A claim that comes while this server is pinging the chat is refused
+/// and moves nothing.
+#[tokio::test]
+async fn a_claim_during_a_server_ping_is_refused() {
+    let r = Rig::new("claimfly");
+    let w = Arc::new(r.server());
+    held(&r, &w, "a");
+    r.fake.answer(Answer::Hang);
+    let ticking = {
+        let w = w.clone();
+        tokio::spawn(async move { w.tick(DUE).await })
+    };
+    r.fake.started.notified().await;
+    assert!(!w.claim("a", DUE + 1_000));
+    assert_eq!(
+        w.state("a").touched_ms,
+        None,
+        "a refused claim moves nothing"
+    );
+    w.here();
+    let _ = ticking.await;
+}
+
 #[tokio::test]
 async fn the_macs_heartbeat_cancels_a_ping_in_flight_and_it_leaves_no_line() {
     let r = Rig::new("here");
