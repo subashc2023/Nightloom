@@ -760,6 +760,11 @@
    * draft scrolls inside). Double-click returns to automatic — the 40%
    * rule and the box sized to its text.
    */
+  /** Item 1071: the drag strip's reach over its line (to 1 px short of a banner's 6 px gap above the lane) and under
+   *  it (through the lane's lower 3 px and 7 px over the box's top edge). The lane is 6 px; the line sits mid-lane. */
+  const GRIP_ABOVE = 8;
+  const GRIP_BELOW = 10;
+
   function handleDown(e: PointerEvent) {
     if (!ta) return;
     dragging = true;
@@ -4147,21 +4152,8 @@
   {ondragleave}
   {ondrop}
 >
-  {#if !floating}
-    <ResizeHandle
-      edge="top"
-      {dragging}
-      label="Composer height"
-      value={floorPx ?? undefined}
-      hint={handoffCardUp
-        ? "Drag down to shrink the hand-off card (compact, then one line), then the box · up to grow them · double-click resets the box"
-        : floorPx === null && capPx === null
-        ? "Drag to resize · double-click to reset (⌥⌘↑ / ⌥⌘↓ by a line)"
-        : `Drag to resize · double-click to reset — ${floorPx === null ? "automatic" : `${floorPx}px`} for this chat${capPx === null ? "" : `, grows to ${capPx}px`}`}
-      ondown={handleDown}
-      onreset={handleReset}
-    />
-  {/if}
+  <!-- Item 1071: the drag bar moved from the composer's top edge to its own lane right over the box (above the card,
+       under every banner and chip) — see `grip-lane` before `.card`. -->
   {#if !aside && app.activeSessionId}
     <!-- The chat's preview (item 430): its dev server, up between messages. -->
     <PreviewChip chat={app.activeSessionId} />
@@ -4656,6 +4648,30 @@
           onclick={() => dropHeld(key)}><Icon name="x" size={11} /></button
         >
       </span>
+    </div>
+  {/if}
+  {#if !floating && !slashOpen}
+    <!-- Item 1071 (his "the bar … that can be dragged should be right above the actual textbox"): its own 6 px lane
+         directly over the card, so the cache-cold and hand-off banners, the comment chips and the held passage all
+         sit above the bar, never between it and the box. The strip reaches past its line to the banner's edge and
+         7 px down over the box's top edge (his "hovering over the top edge of the textbox should still act as if
+         it's a hover on the bar"). Not while the `/` list is up: the list is joined to the card's top. -->
+    <div class="grip-lane">
+      <ResizeHandle
+        edge="top"
+        {dragging}
+        above={GRIP_ABOVE}
+        below={GRIP_BELOW}
+        label="Composer height"
+        value={floorPx ?? undefined}
+        hint={handoffCardUp
+          ? "Drag down to shrink the hand-off card (compact, then one line), then the box · up to grow them · double-click resets the box"
+          : floorPx === null && capPx === null
+          ? "Drag to resize · double-click to reset (⌥⌘↑ / ⌥⌘↓ by a line)"
+          : `Drag to resize · double-click to reset — ${floorPx === null ? "automatic" : `${floorPx}px`} for this chat${capPx === null ? "" : `, grows to ${capPx}px`}`}
+        ondown={handleDown}
+        onreset={handleReset}
+      />
     </div>
   {/if}
   <div class="card" data-cache={frame?.cache} data-cache-look={frame ? cacheLook.value : undefined} data-cache-losing={frame && cacheBuilt && cacheChanges.length > 0 ? "" : undefined} style={frame?.style}>
@@ -5760,15 +5776,30 @@
        the top so it meets the transcript's, which is anchored to its foot. */
     /* Item 680: the chat's dots, matching the transcript's above it. */
     background: var(--chat-dots, none) left top / 24px 24px var(--paper);
-    padding: 12px 20px 22px;
+    /* Item 1071: 6 px less at the top — the drag bar's 6 px lane over the card took it, so the box sits where it did. */
+    padding: 6px 20px 22px;
   }
   :global(:where([data-layout="classic"])) .composer {
     position: relative;
     background: var(--paper);
-    padding: 12px 20px 22px;
+    padding: 6px 20px 22px;
   }
-  /* The drag handle sits on the top edge, over the border: `ResizeHandle`
-     since backlog 226, which the aside boxes share. */
+  /* ~~The drag handle sits on the top edge, over the border~~ — item 1071: in
+     its own lane right over the card (`.grip-lane`), under every banner and
+     chip; `ResizeHandle` since backlog 226, which the aside boxes share. */
+  .grip-lane {
+    position: relative;
+    height: 6px;
+    max-width: 760px;
+    margin: 0 auto;
+  }
+  .composer.aside .grip-lane {
+    max-width: none;
+  }
+  /* The line mid-lane (3 px down), the strip reaching `GRIP_ABOVE` over it and `GRIP_BELOW` under it. */
+  .grip-lane > :global(.handle) {
+    top: calc(3px - var(--above));
+  }
   .composer.floating {
     background: transparent;
     border-top: none;
@@ -5786,7 +5817,8 @@
      dashed edge, so the box he types in never reads as the chat's. */
   .composer.aside {
     background: transparent;
-    padding: 8px 0 0;
+    /* Item 1071: 8 px, less the drag bar's 6 px lane. */
+    padding: 2px 0 0;
   }
   /* An aside's box is the aside's, not the object in front: no shadow, no
      brackets. */
@@ -7102,7 +7134,7 @@
     border-color: color-mix(in srgb, var(--accent) 70%, var(--line2));
   }
   /* The grip, lit while the card is up: it sizes the card first. */
-  :global(:where(:root:not([data-layout="classic"]))) .composer.hc-grip > :global(.handle)::after {
+  :global(:where(:root:not([data-layout="classic"]))) .composer.hc-grip .grip-lane > :global(.handle)::after {
     width: 46px;
     background: color-mix(in srgb, var(--accent) 50%, var(--line2));
     box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 30%, transparent);
@@ -7114,7 +7146,7 @@
   :global(:where([data-layout="classic"])) .hc-step > button {
     background: var(--sheet);
   }
-  :global(:where([data-layout="classic"])) .composer.hc-grip > :global(.handle)::after {
+  :global(:where([data-layout="classic"])) .composer.hc-grip .grip-lane > :global(.handle)::after {
     background: var(--accent);
   }
 

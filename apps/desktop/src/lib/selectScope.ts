@@ -15,6 +15,16 @@
  *
  * "Where he is" is the last place he pressed the pointer, else the focused
  * element, else the current selection's anchor.
+ *
+ * Item 1082 (his "command A doesn't do anything", a comment chip over the
+ * box and a quoted reply in it): a message box counts as where he is. ⌘A
+ * with the focus off every field, where he last pressed in a box's
+ * surroundings (its comment chips, the held passage, a banner over it, its
+ * row) or last typed in a box, selects that box's text and puts the focus
+ * back in it — never the chat's whole pane (which lit the transcript and
+ * left the box as it was) and never nothing (a press on something since
+ * removed — a closed dialog, a re-drawn reply — had cleared the selection
+ * and done nothing at all).
  */
 
 /** A thread: the tightest scope, so ⌘A in a chat never takes its composer's row or another pane. */
@@ -48,6 +58,34 @@ export function selectScope(from: Element | null): Element | null {
   return from.closest(THREAD) ?? outermost(from, PANE);
 }
 
+/** A message box's root (`Composer.svelte`; the chat's and every aside's), not the look previews that borrow its class. */
+const COMPOSER = ".composer[data-drop-box]";
+/** The box itself: the textarea, or the formatted box's editor (CodeMirror's content). */
+const BOX = '.ta-wrap textarea, .ta-wrap [contenteditable="true"]';
+
+/** Item 1082: the message box `from` sits in or around (its chips, banners, row), or null. */
+export function composerBox(from: Element | null): HTMLElement | null {
+  const root = from?.closest?.(COMPOSER);
+  return root ? (root.querySelector(BOX) as HTMLElement | null) : null;
+}
+
+/**
+ * Select all of a box's text, the focus in it. A textarea selects itself;
+ * the formatted box is handed the ⌘A it would have had, so CodeMirror's own
+ * select-all runs (the whole draft, drawn over every row — item 386 — not
+ * the rows the page holds, which the page's own select-all would take).
+ */
+function selectBox(box: HTMLElement, e: KeyboardEvent): void {
+  box.focus();
+  if (box.tagName?.toUpperCase() === "TEXTAREA") {
+    (box as HTMLTextAreaElement).select();
+    return;
+  }
+  box.dispatchEvent(
+    new KeyboardEvent("keydown", { key: e.key, code: "KeyA", metaKey: e.metaKey, ctrlKey: e.ctrlKey, bubbles: true, cancelable: true }),
+  );
+}
+
 function asElement(n: Node | null | undefined): Element | null {
   if (!n) return null;
   return n.nodeType === 1 ? (n as Element) : n.parentElement;
@@ -56,8 +94,17 @@ function asElement(n: Node | null | undefined): Element | null {
 /** Listen on the whole page, in the capture phase (main.ts, once). */
 export function installSelectScope(target: Window = window): () => void {
   let pressed: Element | null = null;
+  /** Item 1082: the box he last typed in (its root), for when nothing else says where he is. */
+  let typedIn: Element | null = null;
   const onDown = (e: Event) => {
     pressed = asElement(e.target as Node | null);
+  };
+  // Item 1082: typing in a box puts him there, as a press would — kept as
+  // the box's root, which outlives a box re-drawn under it.
+  const onInput = (e: Event) => {
+    const el = asElement(e.target as Node | null);
+    const root = el && isField(el) ? el.closest?.(COMPOSER) : null;
+    if (root) pressed = typedIn = root;
   };
   const onKey = (e: KeyboardEvent) => {
     if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
@@ -69,8 +116,11 @@ export function installSelectScope(target: Window = window): () => void {
     const from =
       (pressed?.isConnected ? pressed : null) ??
       (focused && focused !== doc.body ? focused : null) ??
-      asElement(sel?.anchorNode);
+      asElement(sel?.anchorNode) ??
+      (typedIn?.isConnected ? typedIn : null);
     e.preventDefault();
+    const box = composerBox(from);
+    if (box) return selectBox(box, e);
     const scope = selectScope(from);
     if (!sel) return;
     if (scope) sel.selectAllChildren(scope);
@@ -79,7 +129,9 @@ export function installSelectScope(target: Window = window): () => void {
   const opts = { capture: true };
   target.addEventListener("pointerdown", onDown, opts);
   target.addEventListener("keydown", onKey, opts);
+  target.addEventListener("input", onInput, opts);
   return () => {
+    target.removeEventListener("input", onInput, opts);
     target.removeEventListener("pointerdown", onDown, opts);
     target.removeEventListener("keydown", onKey, opts);
   };

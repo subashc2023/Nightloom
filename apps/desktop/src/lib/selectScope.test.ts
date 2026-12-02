@@ -1,6 +1,6 @@
 // Item 646: chrome cannot be selected, content can; ⌘A selects the pane he is in.
 import { describe, expect, it } from "vitest";
-import { installSelectScope, isField, selectScope } from "./selectScope";
+import { composerBox, installSelectScope, isField, selectScope } from "./selectScope";
 import mainSrc from "../main.ts?raw";
 // vitest empties CSS imports (codeCopy.test.ts), so the rules are read from disk; the module name is built so the
 // type check (no Node types in this app) does not resolve it.
@@ -84,6 +84,9 @@ function matches(el: Fake, one: string): boolean {
   const s = one.trim();
   const neg = /^(.*):not\((.*)\)$/.exec(s);
   if (neg) return matches(el, neg[1]) && !matches(el, neg[2]);
+  // Item 1082: a class with an attribute (`.composer[data-drop-box]`).
+  const both = /^(\.[\w-]+)(\[.*\])$/.exec(s);
+  if (both) return matches(el, both[1]) && matches(el, both[2]);
   if (s.startsWith(".")) return el.cls.includes(s.slice(1));
   const a = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(s);
   if (a) return a[2] === undefined ? a[1] in el.attrs : el.attrs[a[1]] === a[2];
@@ -206,5 +209,103 @@ describe("installSelectScope: the ⌘A handler", () => {
   });
   it("is installed at startup", () => {
     expect(mainSrc).toMatch(/installSelectScope\(\);/);
+  });
+});
+
+// Item 1082: ⌘A with the focus off every field, around a message box, is the box's.
+describe("installSelectScope: ⌘A around a message box (item 1082)", () => {
+  type Box = Fake & { focused: number; selected: number; keys: { key: string; metaKey: boolean }[]; focus(): void; select(): void; dispatchEvent(e: { key: string; metaKey: boolean }): boolean };
+  function box(tag: string, parent: Fake, attrs: Record<string, string> = {}): Box {
+    const b = el(tag, [], parent, attrs) as Box;
+    b.focused = 0;
+    b.selected = 0;
+    b.keys = [];
+    b.focus = () => b.focused++;
+    b.select = () => b.selected++;
+    b.dispatchEvent = (e) => (b.keys.push(e), true);
+    return b;
+  }
+  /** A chat's pane: its transcript, and its box's root holding a comment chip, a banner and the box. */
+  function chat(format: boolean) {
+    const pane = el("div", ["content"]);
+    const thread = el("div", ["transcript"], pane);
+    const reply = el("p", [], el("div", ["assistant"], thread));
+    const root = el("div", ["composer"], pane, { "data-drop-box": "main" }) as Fake & { querySelector(s: string): Fake | null };
+    const chip = el("span", ["comment-k"], el("div", ["comments-wrap"], root));
+    const banner = el("strong", ["handoff-min-title"], el("div", ["handoff"], root));
+    const wrap = el("div", ["ta-wrap"], el("div", ["card"], root));
+    const b = format ? box("div", wrap, { contenteditable: "true" }) : box("textarea", wrap);
+    root.querySelector = () => b;
+    return { pane, reply, root, chip, banner, b };
+  }
+  function rig() {
+    const handlers: Record<string, (e: unknown) => void> = {};
+    const calls: { all?: unknown; cleared: number } = { cleared: 0 };
+    const selection = { anchorNode: null, selectAllChildren: (n: unknown) => (calls.all = n), removeAllRanges: () => calls.cleared++ };
+    const win = {
+      document: { activeElement: null, body: null, getSelection: () => selection },
+      addEventListener: (t: string, f: (e: unknown) => void) => (handlers[t] = f),
+      removeEventListener: (t: string) => delete handlers[t],
+    };
+    installSelectScope(win as unknown as Window);
+    const key = () => {
+      let prevented = false;
+      handlers.keydown({ key: "a", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, target: null, preventDefault: () => (prevented = true) });
+      return prevented;
+    };
+    return { calls, key, handlers };
+  }
+  // node has no KeyboardEvent; the formatted box is handed a plain stand-in.
+  const G = globalThis as { KeyboardEvent?: unknown };
+  if (!G.KeyboardEvent) G.KeyboardEvent = class { constructor(t: string, init: object) { Object.assign(this, { type: t }, init); } };
+
+  it("after a press on the comment chip, ⌘A selects the box's text and focuses it — not the pane", () => {
+    const c = chat(false);
+    const r = rig();
+    r.handlers.pointerdown({ target: c.chip });
+    expect(r.key()).toBe(true);
+    expect(c.b.focused).toBe(1);
+    expect(c.b.selected).toBe(1);
+    expect(r.calls.all).toBeUndefined();
+    expect(r.calls.cleared).toBe(0);
+  });
+  it("after a press on a banner over the box (cache cold, hand-off), the same", () => {
+    const c = chat(false);
+    const r = rig();
+    r.handlers.pointerdown({ target: c.banner });
+    r.key();
+    expect(c.b.selected).toBe(1);
+  });
+  it("the formatted box is handed the ⌘A, so its editor selects the whole draft", () => {
+    const c = chat(true);
+    const r = rig();
+    r.handlers.pointerdown({ target: c.chip });
+    r.key();
+    expect(c.b.focused).toBe(1);
+    expect(c.b.keys).toEqual([expect.objectContaining({ key: "a", metaKey: true })]);
+  });
+  it("typed in the box, then the focus lost (a press on something since removed): ⌘A is the box's, not nothing", () => {
+    const c = chat(false);
+    const r = rig();
+    r.handlers.input({ target: c.b });
+    const gone = el("button", [], c.pane);
+    gone.isConnected = false;
+    r.handlers.pointerdown({ target: gone });
+    r.key();
+    expect(c.b.selected).toBe(1);
+    expect(r.calls.cleared).toBe(0);
+  });
+  it("a press in the transcript after typing still selects the transcript (item 646)", () => {
+    const c = chat(false);
+    const r = rig();
+    r.handlers.input({ target: c.b });
+    r.handlers.pointerdown({ target: c.reply });
+    r.key();
+    expect(c.b.selected).toBe(0);
+    expect(r.calls.all).toBe(c.reply.closest(".transcript"));
+  });
+  it("a look preview borrowing the class (no data-drop-box) is not a box", () => {
+    const pv = el("span", ["composer"], el("div", ["settings-overlay"]));
+    expect(composerBox(el("i", [], pv) as unknown as Element)).toBeNull();
   });
 });
