@@ -241,28 +241,34 @@ where
 {
     async fn approve(&self, call: &PendingCall<'_>) -> Decision {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.pending
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(call.id.to_string(), tx);
+        // The card's id (item 1120 review): Codex's item id, which the
+        // window matches to the tool row — unless another card already
+        // holds that id (another Codex chat's item of the same id), then
+        // made this chat's own, so neither answer goes to the other.
+        let key = {
+            let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+            let key = card_key(&pending, call.id, self.chat);
+            pending.insert(key.clone(), tx);
+            key
+        };
         self.calls
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(call.id.to_string());
+            .insert(key.clone());
         let forget = |pending: bool| {
             if pending {
                 self.pending
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
-                    .remove(call.id);
+                    .remove(&key);
             }
             self.calls
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .remove(call.id);
+                .remove(&key);
         };
         let shown = (self.show)(ApprovalRequest {
-            id: call.id,
+            id: &key,
             name: call.name,
             input: call.input,
             effect: call.effect,
@@ -285,6 +291,16 @@ where
         };
         forget(false);
         decision
+    }
+}
+
+/// The gate's key for a Codex approval card: the item id, or — when a card
+/// with that id is already up — the id with this chat's own suffix.
+pub(crate) fn card_key<V>(pending: &HashMap<String, V>, item: &str, chat: &str) -> String {
+    if pending.contains_key(item) {
+        format!("{item}@{chat}")
+    } else {
+        item.to_string()
     }
 }
 
@@ -539,6 +555,61 @@ mod tests {
         assert_eq!(card["id"], "item-1");
         assert_eq!(card["chat"], "chat-1");
         assert_eq!(card["name"], "bash");
+        assert!(calls.lock().unwrap().is_empty());
+        assert!(pending.lock().unwrap().is_empty());
+    }
+
+    /// Item 1120 review: two Codex chats asking under one item id each get
+    /// their own answer.
+    #[tokio::test]
+    async fn two_chats_with_one_item_id_get_their_own_answers() {
+        let pending = Pending::default();
+        let calls = std::sync::Mutex::new(std::collections::HashSet::new());
+        let cancel = CancellationToken::new();
+        let input = serde_json::json!({ "command": "ls" });
+        let call = PendingCall {
+            id: "item-1",
+            name: "bash",
+            input: &input,
+            effect: Effect::Mutating,
+        };
+        let shown = |_: ApprovalRequest<'_>| true;
+        let a = CodexApprover {
+            pending: &pending,
+            calls: &calls,
+            chat: "a",
+            cancel: &cancel,
+            show: shown,
+        };
+        let b = CodexApprover {
+            pending: &pending,
+            calls: &calls,
+            chat: "b",
+            cancel: &cancel,
+            show: shown,
+        };
+        let answer = async {
+            loop {
+                let both = {
+                    let mut map = pending.lock().unwrap();
+                    (map.len() == 2).then(|| {
+                        (
+                            map.remove("item-1").unwrap(),
+                            map.remove("item-1@b").unwrap(),
+                        )
+                    })
+                };
+                if let Some((first, second)) = both {
+                    let _ = first.send(Decision::Allow);
+                    let _ = second.send(Decision::Deny("no".into()));
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        };
+        let (da, db, ()) = tokio::join!(a.approve(&call), b.approve(&call), answer);
+        assert_eq!(da, Decision::Allow);
+        assert!(matches!(db, Decision::Deny(r) if r == "no"));
         assert!(calls.lock().unwrap().is_empty());
         assert!(pending.lock().unwrap().is_empty());
     }

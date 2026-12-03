@@ -689,6 +689,7 @@ pub(crate) async fn restore_message(
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "no active session".to_string())?;
+    commands::codex::refuse_in_codex_chat(session, "restore a message")?;
     // Backlog 364: aimed as `edit_message`'s save is.
     let index = chat_ops::aimed(session, index, at, nth)?;
     chat_ops::restore_message(session, agent_guard.as_mut().map(OnCli::of), index)?;
@@ -746,6 +747,7 @@ pub(crate) async fn restore_block(
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "no active session".to_string())?;
+    commands::codex::refuse_in_codex_chat(session, "restore part of a reply")?;
     // Backlog 364: the reply aimed as `edit_message`'s save is.
     let index = chat_ops::aimed(session, index, at, nth)?;
     chat_ops::restore_block(session, agent_guard.as_mut().map(OnCli::of), index, block)?;
@@ -847,6 +849,7 @@ pub(crate) async fn continue_session(
     let parent = session_guard
         .as_ref()
         .ok_or_else(|| "no active session".to_string())?;
+    commands::codex::refuse_in_codex_chat(parent, "continue in a new chat")?;
     let next = chat_ops::continue_from(parent, &log_dir, agent_guard.as_mut())?;
     // Item 728: the chat just handed off stops keeping its cache warm, once.
     crate::keep_warm::handed_off(
@@ -893,6 +896,7 @@ pub(crate) async fn continue_chat(
     let parent = guard
         .as_ref()
         .ok_or_else(|| "its chat's log could not be read".to_string())?;
+    commands::codex::refuse_in_codex_chat(parent, "continue in a new chat")?;
     let dir = match parent.log_path().and_then(|p| p.parent()) {
         Some(dir) => dir.to_path_buf(),
         None => state.log_dir().await,

@@ -54,6 +54,9 @@ pub(crate) async fn send(
         .lock_or_start_at(&target, pending, pending_kind, &log_dir)
         .await?;
     let session: &mut Session = &mut held;
+    // Item 1120 review: a Codex chat's history is Codex's thread; a turn on
+    // another engine would run without it and end the chat's Codex thread.
+    commands::codex::refuse_in_codex_chat(session, "send with another engine")?;
     state.chats.mark_turn(&session.id);
     let chat_id = session.id.clone();
     // The chat's id as the turn starts, as the agent engine sends it
@@ -277,6 +280,9 @@ pub(crate) async fn send_agent(
     {
         return Err("the chat named is not the chat locked — nothing was sent".to_string());
     }
+    // Item 1120 review: never a Claude Code turn in a Codex chat (it would
+    // start without the thread and record a session over it).
+    commands::codex::refuse_in_codex_chat(session, "send with another engine")?;
     // The log is the truth of what the chat may do (item 746's review):
     // an agent made from a spec built before its kind changed, or for the
     // chat on screen (a read-only job's chat made from the newest

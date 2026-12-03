@@ -590,6 +590,7 @@ pub(crate) async fn uncompact_claude(
     };
     let mut open = target.try_lock().map_err(|_| BUSY.to_string())?;
     let session = open.as_mut().ok_or("no chat is open")?;
+    commands::codex::refuse_in_codex_chat(session, "go back to the full chat")?;
     // Item 1062: the undo's line, read before the undo is recorded.
     let undo = telemetry::may_record(session.mode())
         .then(|| telemetry::undo_line(session, &chat, chrono::Utc::now()))

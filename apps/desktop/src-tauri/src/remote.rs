@@ -431,10 +431,18 @@ impl DesktopHost {
     /// then says what is wrong with it).
     async fn chat_on_codex(&self, chat: &str) -> bool {
         let state = self.state_of();
-        if let Some(target) = state.chats.target_at(chat)
-            && crate::commands::codex::is_codex_target(&state, &target)
-        {
-            return true;
+        if let Some(target) = state.chats.target_at(chat) {
+            if crate::commands::codex::is_codex_target(&state, &target) {
+                return true;
+            }
+            // Item 1120 review: a held chat read under its lock is the
+            // answer — a Claude chat's log is not loaded again from disk on
+            // every phone send.
+            if let Ok(open) = target.try_lock()
+                && let Some(session) = open.as_ref()
+            {
+                return nightloom_service::codex::is_codex_chat(session);
+            }
         }
         let mut dirs = vec![state.log_dir().await];
         dirs.extend(
