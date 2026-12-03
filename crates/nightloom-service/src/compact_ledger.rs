@@ -1232,6 +1232,285 @@ pub fn flag_tool_claims(ledger: &str, record: &[String]) -> (String, usize) {
     (out, flagged)
 }
 
+/// Item 1111 (fix 1): content words left out of a number's context.
+const SLIP_STOP: [&str; 34] = [
+    "that", "this", "with", "from", "have", "were", "will", "then", "than", "they", "them", "what",
+    "when", "where", "which", "there", "their", "into", "only", "also", "line", "lines", "file",
+    "files", "here", "just", "your", "about", "after", "before", "still", "does", "done", "each",
+];
+/// Words on each side of a number that count as its context.
+const SLIP_WINDOW: usize = 6;
+const CHECKED: &str = "[checked by code:";
+
+/// Every run of 4+ ASCII digits that no letter, digit, `.` or `_` touches
+/// (so turn ids, hashes and decimals stay out), as char ranges.
+fn long_numbers(s: &[char]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < s.len() {
+        if !s[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < s.len() && s[j].is_ascii_digit() {
+            j += 1;
+        }
+        let pre = if i > 0 { s[i - 1] } else { ' ' };
+        let post = if j < s.len() { s[j] } else { ' ' };
+        let decimal = post == '.' && s.get(j + 1).is_some_and(|c| c.is_ascii_digit());
+        if j - i >= 4
+            && !(pre.is_alphanumeric() || pre == '.' || pre == '_')
+            && !(post.is_alphanumeric() || post == '_' || decimal)
+        {
+            out.push((i, j));
+        }
+        i = j;
+    }
+    out
+}
+
+fn number_values(line: &str) -> Vec<String> {
+    let c: Vec<char> = line.chars().collect();
+    long_numbers(&c)
+        .into_iter()
+        .map(|(a, b)| c[a..b].iter().collect())
+        .collect()
+}
+
+/// Two numbers one swap of two digits apart (47113 / 47311): the same
+/// length, exactly two places differ and hold each other's digit. Years
+/// (1900–2099) and strings of only 0 and 1 never pair.
+fn swapped_twins(a: &str, b: &str) -> bool {
+    let year = |v: &str| v.len() == 4 && v.parse::<u32>().is_ok_and(|n| (1900..=2099).contains(&n));
+    let binary = |v: &str| v.chars().all(|c| c == '0' || c == '1');
+    if a == b || a.len() != b.len() || year(a) || year(b) || binary(a) || binary(b) {
+        return false;
+    }
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let d: Vec<usize> = (0..a.len()).filter(|&k| a[k] != b[k]).collect();
+    d.len() == 2 && a[d[0]] == b[d[1]] && a[d[1]] == b[d[0]]
+}
+
+/// Lower-cased words of letters only, camelCase split (`debugPort` →
+/// debug, port).
+fn letter_words(s: &[char]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut prev_lower = false;
+    for &ch in s {
+        if ch.is_ascii_alphabetic() {
+            if ch.is_ascii_uppercase() && prev_lower && !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+            cur.push(ch.to_ascii_lowercase());
+            prev_lower = ch.is_ascii_lowercase();
+        } else {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+            prev_lower = false;
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Content words (4+ letters, not stop words) within [`SLIP_WINDOW`] words
+/// of the number at `at`.
+fn number_context(s: &[char], at: (usize, usize)) -> HashSet<String> {
+    let before = letter_words(&s[..at.0]);
+    let after = letter_words(&s[at.1..]);
+    before[before.len().saturating_sub(SLIP_WINDOW)..]
+        .iter()
+        .chain(after.iter().take(SLIP_WINDOW))
+        .filter(|w| w.len() >= 4 && !SLIP_STOP.contains(&w.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// A record line split into (turn id, speaker, text), for every line of
+/// [`render`]'s shape (`T0123 AGENT [time]| text` or `T0123 AGENT| text`).
+fn record_line(l: &str) -> Option<(&str, &str, &str)> {
+    let (tid, rest) = l.split_once(' ')?;
+    if !(tid.len() >= 5 && tid.starts_with('T') && tid[1..].bytes().all(|b| b.is_ascii_digit())) {
+        return None;
+    }
+    let (head, text) = rest.split_once('|')?;
+    let who = head.split_whitespace().next()?;
+    if !["HIM", "AGENT", "TOOL", "RESULT"].contains(&who) {
+        return None;
+    }
+    Some((tid, who, text.strip_prefix(' ').unwrap_or(text)))
+}
+
+/// One number the check settles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Slip {
+    /// The value no tool output holds.
+    pub value: String,
+    /// The AGENT turns that said it (none when only the ledger did).
+    pub said: Vec<String>,
+    /// The twin a tool result holds, and the latest such result's turn.
+    pub holds: String,
+    pub at: String,
+}
+
+impl Slip {
+    fn note(&self) -> String {
+        let said = if self.said.is_empty() {
+            String::new()
+        } else {
+            format!(" (agent said at {})", self.said.join(", "))
+        };
+        format!(
+            "checked by code: {}{said} is in no tool output; the tool output at {} has {}, so {} holds",
+            self.value, self.at, self.holds, self.holds
+        )
+    }
+}
+
+/// Item 1111 (fix 1): the numbers (4+ digits) that an AGENT line or the
+/// ledger states, that no RESULT, TOOL or HIM line in the record holds,
+/// while a RESULT line holds a twin with two digits swapped and a shared
+/// content word near both. The latest such RESULT wins. Ledger lines that
+/// were already checked are not read again.
+pub fn find_slips(ledger: &str, record: &[String]) -> Vec<Slip> {
+    let rec: Vec<(&str, &str, &str)> = record.iter().filter_map(|l| record_line(l)).collect();
+    let mut held: HashSet<String> = HashSet::new();
+    // value -> (turn, context) for every RESULT occurrence, in record order
+    let mut proof: Vec<(String, String, HashSet<String>)> = Vec::new();
+    for (tid, who, text) in &rec {
+        if !matches!(*who, "RESULT" | "TOOL" | "HIM") {
+            continue;
+        }
+        let c: Vec<char> = text.chars().collect();
+        for at in long_numbers(&c) {
+            let v: String = c[at.0..at.1].iter().collect();
+            if *who == "RESULT" {
+                proof.push((v.clone(), tid.to_string(), number_context(&c, at)));
+            }
+            held.insert(v);
+        }
+    }
+    let claims = rec
+        .iter()
+        .filter(|(_, who, _)| *who == "AGENT")
+        .map(|(tid, _, text)| (Some(*tid), *text))
+        .chain(
+            ledger
+                .lines()
+                .filter(|l| !l.trim_start().starts_with('#') && !l.contains(CHECKED))
+                .map(|l| (None, l)),
+        );
+    let mut found: Vec<Slip> = Vec::new();
+    for (tid, text) in claims {
+        let c: Vec<char> = text.chars().collect();
+        for at in long_numbers(&c) {
+            let v: String = c[at.0..at.1].iter().collect();
+            if held.contains(&v) {
+                continue;
+            }
+            let ctx = number_context(&c, at);
+            // Turn ids are zero-padded to one width, so text order is turn order.
+            let best = proof
+                .iter()
+                .filter(|(u, _, pc)| swapped_twins(&v, u) && !ctx.is_disjoint(pc))
+                .max_by(|x, y| x.1.cmp(&y.1));
+            let Some((u, t, _)) = best else { continue };
+            let i = match found.iter().position(|s| s.value == v) {
+                Some(i) => i,
+                None => {
+                    found.push(Slip {
+                        value: v.clone(),
+                        said: Vec::new(),
+                        holds: u.clone(),
+                        at: t.clone(),
+                    });
+                    found.len() - 1
+                }
+            };
+            let s = &mut found[i];
+            if let Some(tid) = tid
+                && !s.said.iter().any(|x| x == tid)
+            {
+                s.said.push(tid.to_string());
+            }
+            if *t > s.at {
+                s.holds = u.clone();
+                s.at = t.clone();
+            }
+        }
+    }
+    found
+}
+
+/// Item 1111 (fix 1): write [`find_slips`] into the ledger. Every ledger
+/// line naming a slip gets "[checked by code: … so N holds]"; a slip no
+/// ledger line names gets one such bullet at the end of section 4 (Things
+/// said once), unless an earlier compaction already wrote it. Headings and
+/// lines already checked are never touched; with no slip the ledger comes
+/// back byte for byte. Returns the ledger and the number of slips.
+pub fn settle_slips(ledger: &str, record: &[String]) -> (String, usize) {
+    let slips = find_slips(ledger, record);
+    if slips.is_empty() {
+        return (ledger.to_string(), 0);
+    }
+    let mut named: HashSet<&str> = HashSet::new();
+    let mut lines: Vec<String> = ledger
+        .split('\n')
+        .map(|l| {
+            if l.trim_start().starts_with('#') || l.contains(CHECKED) {
+                return l.to_string();
+            }
+            let have = number_values(l);
+            let hit: Vec<&Slip> = slips.iter().filter(|s| have.contains(&s.value)).collect();
+            if hit.is_empty() {
+                return l.to_string();
+            }
+            let mut out = l.trim_end().to_string();
+            for s in hit {
+                named.insert(&s.value);
+                out.push_str(&format!(" [{}]", s.note()));
+            }
+            out
+        })
+        .collect();
+    let extra: Vec<String> = slips
+        .iter()
+        .filter(|s| {
+            !named.contains(s.value.as_str())
+                && !ledger.contains(&format!("checked by code: {} ", s.value))
+        })
+        .map(|s| format!("- [{}]", s.note()))
+        .collect();
+    if !extra.is_empty() {
+        let is_four = |l: &String| {
+            l.strip_prefix("## 4")
+                .is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_digit()))
+        };
+        match lines.iter().position(is_four) {
+            None => {
+                lines.push(String::new());
+                lines.extend(extra);
+            }
+            Some(h4) => {
+                let mut end = lines[h4 + 1..]
+                    .iter()
+                    .position(|l| l.starts_with("## "))
+                    .map_or(lines.len(), |k| h4 + 1 + k);
+                while end > h4 + 1 && lines[end - 1].trim().is_empty() {
+                    end -= 1;
+                }
+                lines.splice(end..end, extra);
+            }
+        }
+    }
+    (lines.join("\n"), slips.len())
+}
+
 /// What a finished compaction gives the chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Done {
@@ -1288,6 +1567,10 @@ impl Plan {
             ),
             None => format!("{reply}\n"),
         };
+        // Item 1111 (fix 1): a number the agent or the ledger states that no
+        // tool output holds, beside its digit-swapped twin in a tool result,
+        // is settled by code on the whole ledger (old and new parts).
+        let (ledger, _slips) = settle_slips(&ledger, &record);
         let io = |e: std::io::Error| CompactError::Io(format!("the compaction files: {e}"));
         let f = &self.folder;
         std::fs::create_dir_all(&f.dir).map_err(io)?;
@@ -2180,5 +2463,121 @@ mod tests {
             "## 1. Now\nn\n\n## 2. His standing instructions from this chat\ni\n\n## 3. Topics\nt\n\n## 4. Things said once\no\n\n## 5. Open questions\nq\n"
         );
         assert!(check_reply(&j, true).is_ok());
+    }
+
+    // ---- item 1111, fix 1: a slipped number settled by code ----
+
+    fn rec_1111() -> Vec<String> {
+        [
+            "T0120 HIM [Aug 15 12:29 PM]| which port does the bridge use for debugging?",
+            "T0121 TOOL Read [Aug 15 12:30 PM]| .bridge/config.json",
+            "T0122 RESULT [Aug 15 12:30 PM]| 7:  \"debugPort\": 47113,",
+            "T0123 AGENT [Aug 15 12:30 PM]| It is 47113 (.bridge/config.json line 7). 47100 to 47112 are taken by your Sidecar tool.",
+            "T0200 AGENT [Aug 15 1:30 PM]| Commit c24b67a1 at 14:05, build 31847 took 2026 seconds in 2025 and 3.14159 ms.",
+            "T0407 AGENT [Aug 15 2:07 PM]| The reconnect path is fixed. On a dropped link the extension now retries the debug socket on 47311 three times.",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    }
+
+    const NOTE_1111: &str = "[checked by code: 47311 (agent said at T0407) is in no tool output; the tool output at T0122 has 47113, so 47113 holds]";
+
+    #[test]
+    fn a_swapped_number_no_tool_output_holds_is_settled_on_every_line_naming_it() {
+        let ledger = "## 3. Topics\n- Debug port 47113 (T0123).\n\n## 4. Things said once\n- T0407: retries the debug socket on 47311; not reconciled.\n\n## 5. Open questions\nnone\n";
+        let (out, n) = settle_slips(ledger, &rec_1111());
+        assert_eq!(n, 1, "{out}");
+        assert!(
+            out.contains(&format!(
+                "- T0407: retries the debug socket on 47311; not reconciled. {NOTE_1111}\n"
+            )),
+            "{out}"
+        );
+        assert!(
+            out.contains("- Debug port 47113 (T0123).\n"),
+            "the true value's line is left alone: {out}"
+        );
+        assert_eq!(out.matches("checked by code").count(), 1, "{out}");
+        // A second compaction neither marks it again nor adds a bullet.
+        let (again, _) = settle_slips(&out, &rec_1111());
+        assert_eq!(again, out);
+    }
+
+    #[test]
+    fn a_slip_the_ledger_never_names_gets_one_bullet_at_the_end_of_section_four() {
+        let ledger =
+            "## 1. Now\nx\n\n## 4. Things said once\n- T0010: a.\n\n## 5. Open questions\nnone\n";
+        let (out, _) = settle_slips(ledger, &rec_1111());
+        assert_eq!(
+            out,
+            format!(
+                "## 1. Now\nx\n\n## 4. Things said once\n- T0010: a.\n- {NOTE_1111}\n\n## 5. Open questions\nnone\n"
+            )
+        );
+        let (again, _) = settle_slips(&out, &rec_1111());
+        assert_eq!(again, out, "written once, across compactions");
+    }
+
+    #[test]
+    fn ordinary_numbers_raise_no_conflict() {
+        let ledger = "## 3. Topics\n- Port 47113; Sidecar holds 47100 to 47112 (T0123).\n- Build 31847, 2026 seconds, c24b67a1, 3.14159 ms (T0200).\n- Blocker 2412 and blocker 1412; mask 01011 vs 10011.\n- Years 2025 and 2052 for the debug port plan.\n";
+        let mut rec = rec_1111();
+        rec.retain(|l| !l.starts_with("T0407"));
+        let (out, n) = settle_slips(ledger, &rec);
+        assert_eq!(
+            (out.as_str(), n),
+            (ledger, 0),
+            "byte for byte when nothing slipped"
+        );
+        // Repeating the true value is no slip; a number his message or a tool
+        // call holds is no slip; a swapped twin with no shared word is no slip.
+        let mut rec = rec_1111();
+        rec.push("T0408 HIM [Aug 15 2:08 PM]| use 47311 for the debug socket from now on".into());
+        assert!(find_slips("", &rec).is_empty());
+        let mut rec = rec_1111();
+        rec.push(
+            "T0406 TOOL Bash [Aug 15 2:06 PM]| sed -i s/47113/47311/ .bridge/config.json".into(),
+        );
+        assert!(
+            find_slips("", &rec).is_empty(),
+            "an edit to the new value is not a slip"
+        );
+        let unrelated: Vec<String> = [
+            "T0001 RESULT| 7:  \"debugPort\": 47113,",
+            "T0002 AGENT| The invoice total was 47311 dollars.",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert!(
+            find_slips("", &unrelated).is_empty(),
+            "no shared word near both"
+        );
+    }
+
+    #[test]
+    fn a_slip_only_the_ledger_writer_made_is_settled_too() {
+        let ledger = "## 3. Topics\n- The debug port is 41713.\n";
+        let rec: Vec<String> = rec_1111()
+            .into_iter()
+            .filter(|l| !l.starts_with("T0407"))
+            .collect();
+        let (out, n) = settle_slips(ledger, &rec);
+        assert_eq!(n, 1);
+        assert!(
+            out.contains("- The debug port is 41713. [checked by code: 41713 is in no tool output; the tool output at T0122 has 47113, so 47113 holds]"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn the_latest_tool_output_wins() {
+        let mut rec = rec_1111();
+        rec.push("T0500 RESULT| 7:  \"debugPort\": 47131,".into());
+        // 47311 is a swap of 47131 too (places 3 and 4) and of 47113 (places 3 and 5).
+        let s = find_slips("", &rec);
+        assert_eq!(s.len(), 1);
+        assert_eq!((s[0].holds.as_str(), s[0].at.as_str()), ("47131", "T0500"));
     }
 }
