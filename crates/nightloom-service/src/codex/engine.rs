@@ -1,0 +1,1656 @@
+//! One chat's Codex engine: the turn, over a long-lived `codex app-server`
+//! (item 1120).
+//!
+//! A turn: start the server if it is not running; resume the chat's thread
+//! by the id its log holds, or start one and write the id down **before**
+//! the turn starts (a kill mid-reply still resumes); `turn/start`; then map
+//! what streams back onto [`TurnEvent`] and into the log through the same
+//! [`Recorder`] the Claude Code engine uses, so the transcript reloads after
+//! a restart and every `tool_use` has its result.
+//!
+//! The method names and params here are Codex's (`external`:
+//! learn.chatgpt.com/docs/app-server.md, fetched 2026-12-03). Four shapes
+//! the page does not show are `inferred` and read leniently — the delta
+//! params (`{itemId, delta}`), the approval answer (`{"decision": …}`), the
+//! token-usage params, and the answer to a permissions request
+//! (`{"permissions": {}}`). `docs/service-agent.md` "Codex" lists them.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use nightloom_core::{Effect, Session, SessionEvent, Usage};
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+use super::client::{Client, ClientError, ClientInfo, Incoming};
+use super::status;
+use super::translate::{self, ErrorKind};
+use crate::{Approver, Decision, PendingCall, Recorder, TurnEvent};
+
+/// The agent name a Codex chat's log carries beside its thread id.
+pub const AGENT: &str = "codex";
+
+/// How long `thread/start` / `thread/resume` and `turn/start` may take to
+/// answer (a thread start loads the configured MCP servers).
+const START_LIMIT: Duration = Duration::from_secs(90);
+/// How long `turn/interrupt` may take to answer.
+const INTERRUPT_ANSWER: Duration = Duration::from_secs(5);
+/// How long an interrupted turn has to end before the server is killed.
+const INTERRUPT_GRACE: Duration = Duration::from_secs(10);
+/// How long the reset-time read may take after a limit hit.
+const LIMITS_READ: Duration = Duration::from_secs(5);
+/// A running command's passing output: how many lines, how often.
+const TAIL_LINES: usize = 5;
+const TAIL_EVERY: Duration = Duration::from_millis(300);
+
+/// What a chat's Codex connection is made of.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodexSpec {
+    /// The CLI: a name resolved like `claude` is, or a path.
+    pub binary: String,
+    /// `None` is Codex's own default.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// The folder the thread works in.
+    pub workspace: PathBuf,
+    /// `true`: Codex asks before a command or a file change it is unsure
+    /// of (`approvalPolicy: "on-request"`); `false`: it never asks
+    /// (`"never"`). Either way the sandbox is `workspace-write`.
+    pub approval: bool,
+}
+
+impl CodexSpec {
+    fn approval_policy(&self) -> &'static str {
+        if self.approval { "on-request" } else { "never" }
+    }
+}
+
+/// The plan's usage limit stopped the turn.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct CodexLimit {
+    /// Unix seconds at which the window rolls over, when Codex said.
+    pub resets_at: Option<i64>,
+}
+
+/// How a Codex turn ended — the window's `CodexTurn`.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct CodexOutcome {
+    pub interrupted: bool,
+    /// `end_turn`, `stopped`, or `error: <why>` (`error: signed out: …`
+    /// when Codex is signed out — the mark the window offers Sign in on).
+    pub stop_reason: Option<String>,
+    pub usage: Usage,
+    pub model: Option<String>,
+    pub context_limit: Option<u64>,
+    pub limit: Option<CodexLimit>,
+    pub is_error: bool,
+    pub notices: Vec<String>,
+}
+
+/// Whether a chat's log says it runs on Codex.
+pub fn is_codex_chat(session: &Session) -> bool {
+    matches!(session.agent_session(), Some((agent, _)) if agent == AGENT)
+}
+
+/// The Codex thread a chat continues, from its log. Another engine's id is
+/// never one (a Claude Code session id is not a thread id).
+fn thread_of(session: &Session) -> Option<String> {
+    session
+        .agent_session()
+        .filter(|(agent, _)| *agent == AGENT)
+        .map(|(_, id)| id.to_string())
+}
+
+/// Whether a Codex turn may run in this chat: a new chat, or one already
+/// on Codex. A chat with another engine's replies is refused — Codex's
+/// thread would know none of them (the window starts a linked new chat for
+/// a switch between companies).
+pub fn can_run_in(session: &Session) -> Result<(), String> {
+    match session.agent_session() {
+        Some((agent, _)) if agent == AGENT => return Ok(()),
+        Some(_) => {
+            return Err(
+                "This chat runs on Claude Code; ChatGPT (Codex) starts in a new chat.".into(),
+            );
+        }
+        None => {}
+    }
+    let answered = session.live_events().into_iter().any(|(_, e)| match e {
+        SessionEvent::AssistantMessage {
+            blocks,
+            stop_reason,
+            usage,
+            ..
+        } => !nightloom_core::is_unanswered_stand_in(blocks, stop_reason.as_deref(), usage),
+        SessionEvent::ToolResult { .. } => true,
+        _ => false,
+    });
+    if answered {
+        return Err(
+            "This chat already has replies from another engine; ChatGPT (Codex) starts in a new chat."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// The process and what it has loaded.
+#[derive(Default)]
+struct Live {
+    client: Option<Client>,
+    /// The thread this process has started or resumed.
+    thread: Option<String>,
+}
+
+/// One chat's engine. Cheap until its first turn (no process).
+pub struct CodexEngine {
+    spec: Mutex<CodexSpec>,
+    /// Held for a turn's length: one turn at a time per chat.
+    live: tokio::sync::Mutex<Live>,
+    used: Mutex<Instant>,
+}
+
+impl CodexEngine {
+    pub fn new(spec: CodexSpec) -> Self {
+        Self {
+            spec: Mutex::new(spec),
+            live: tokio::sync::Mutex::new(Live::default()),
+            used: Mutex::new(Instant::now()),
+        }
+    }
+
+    pub fn spec(&self) -> CodexSpec {
+        self.spec.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// The settings the next turn runs with. The model, the effort and the
+    /// approval switch ride on each `turn/start`, so the running server is
+    /// kept; a new binary or folder takes effect at its next start.
+    pub fn set_spec(&self, spec: CodexSpec) {
+        *self.spec.lock().unwrap_or_else(|p| p.into_inner()) = spec;
+    }
+
+    /// Whether a turn is running on it.
+    pub fn busy(&self) -> bool {
+        self.live.try_lock().is_err()
+    }
+
+    /// How long since its last turn began or ended.
+    pub fn idle_for(&self) -> Duration {
+        self.used
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .elapsed()
+    }
+
+    fn touch(&self) {
+        *self.used.lock().unwrap_or_else(|p| p.into_inner()) = Instant::now();
+    }
+
+    /// Let the server go (it is killed). The next turn starts one and
+    /// resumes the chat's thread by id. Waits for a running turn.
+    pub async fn shutdown(&self) {
+        let mut live = self.live.lock().await;
+        live.client = None;
+        live.thread = None;
+    }
+
+    /// Run one turn of `text` in `session`.
+    ///
+    /// `Err` only when the turn may not run in this chat at all
+    /// ([`can_run_in`]) — nothing is recorded then. Every other failure is
+    /// an outcome with `is_error`, his message recorded and the reason in
+    /// words under it: Codex not installed (with the install hint), signed
+    /// out, the plan's limit, the server exiting mid-reply.
+    pub async fn run_turn(
+        &self,
+        session: &mut Session,
+        text: &str,
+        cancel: &CancellationToken,
+        approver: &dyn Approver,
+        on_event: &mut (dyn FnMut(TurnEvent) + Send),
+    ) -> Result<CodexOutcome, String> {
+        can_run_in(session)?;
+        let spec = self.spec();
+        let mut live = self.live.lock().await;
+        self.touch();
+        session.record_user(text);
+        let mut out = CodexOutcome {
+            model: spec.model.clone(),
+            ..CodexOutcome::default()
+        };
+        let Live { client, thread } = &mut *live;
+
+        // The server: started on the first turn, and again after it exited.
+        if client.as_mut().is_none_or(Client::is_closed) {
+            *client = None;
+            *thread = None;
+            match start_server(&spec).await {
+                Ok(started) => *client = Some(started),
+                Err(why) => {
+                    unanswered(session, &spec, &mut out, &why, false);
+                    self.touch();
+                    return Ok(out);
+                }
+            }
+        }
+        let server = client.as_mut().expect("started above");
+        let gone = turn(
+            server, thread, &spec, session, text, cancel, approver, on_event, &mut out,
+        )
+        .await;
+        if gone {
+            *client = None;
+            *thread = None;
+        }
+        self.touch();
+        Ok(out)
+    }
+}
+
+/// Start `codex app-server` in the chat's folder, or say why not in words.
+async fn start_server(spec: &CodexSpec) -> Result<Client, String> {
+    let Some(binary) = status::find_binary(&spec.binary) else {
+        return Err(status::not_installed(&spec.binary));
+    };
+    Client::spawn(
+        &binary,
+        &["app-server"],
+        Some(&spec.workspace),
+        &ClientInfo::nightloom(),
+    )
+    .await
+    .map_err(|e| match e {
+        ClientError::NotFound(_) => status::not_installed(&spec.binary),
+        other => format!("Codex's app-server did not start: {other}"),
+    })
+}
+
+/// The label a reply is logged under: the model asked for, else `codex`.
+fn label(spec: &CodexSpec, reported: Option<&str>) -> String {
+    spec.model
+        .clone()
+        .or_else(|| reported.map(String::from))
+        .unwrap_or_else(|| AGENT.to_string())
+}
+
+/// A turn that ended before any reply: the stand-in under his message, and
+/// the outcome saying why.
+fn unanswered(
+    session: &mut Session,
+    spec: &CodexSpec,
+    out: &mut CodexOutcome,
+    why: &str,
+    signed_out: bool,
+) {
+    let model = label(spec, out.model.as_deref());
+    if signed_out {
+        crate::agent_turn::record_signed_out(session, model, why);
+        out.stop_reason = Some(format!("{}{why}", nightloom_core::SIGNED_OUT_REASON));
+    } else {
+        crate::agent_turn::record_unanswered(session, model, Some(why));
+        out.stop_reason = Some(format!("error: {why}"));
+    }
+    out.is_error = true;
+}
+
+/// Whether a refused request reads as "signed out".
+fn says_signed_out(e: &ClientError) -> bool {
+    let ClientError::Rpc { message, data, .. } = e else {
+        return false;
+    };
+    let tagged = data.as_ref().is_some_and(|d| {
+        [d.get("type"), d.get("codexErrorInfo")]
+            .into_iter()
+            .flatten()
+            .any(|v| {
+                v.as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("unauthorized"))
+            })
+    });
+    let m = message.to_ascii_lowercase();
+    tagged
+        || ["unauthorized", "not signed in", "not logged in", "401"]
+            .iter()
+            .any(|p| m.contains(p))
+}
+
+/// The events of a turn, to the window and to the log.
+struct Sink<'s, 'e> {
+    rec: Recorder<'s>,
+    on_event: &'e mut (dyn FnMut(TurnEvent) + Send),
+}
+
+impl Sink<'_, '_> {
+    fn emit(&mut self, event: TurnEvent) {
+        self.rec.push(&event);
+        (self.on_event)(event);
+    }
+}
+
+/// How the server said the turn ended.
+struct Finished {
+    status: String,
+    error: Option<Value>,
+}
+
+/// What a turn has seen so far.
+#[derive(Default)]
+struct Stream {
+    turn_id: Option<String>,
+    /// The message whose text is streaming, and whether any text has
+    /// streamed since the last boundary.
+    text_item: Option<String>,
+    text_open: bool,
+    thinking_open: bool,
+    /// Items whose text or summary arrived as deltas.
+    streamed: HashSet<String>,
+    /// Tool rows announced and not finished: id → name.
+    open: HashMap<String, String>,
+    /// Each announced row's input, for its approval card.
+    inputs: HashMap<String, Value>,
+    /// Calls he declined: their result is already told.
+    declined: HashSet<String>,
+    tails: HashMap<String, (String, Instant)>,
+    usage: Usage,
+    window: Option<u64>,
+    last_error: Option<Value>,
+    resets_at: Option<i64>,
+    notices: Vec<String>,
+}
+
+impl Stream {
+    fn notice(&mut self, text: &str) {
+        if !self.notices.iter().any(|n| n == text) {
+            self.notices.push(text.to_string());
+        }
+    }
+
+    fn text(&mut self, item: &str, delta: &str, sink: &mut Sink<'_, '_>) {
+        if delta.is_empty() {
+            return;
+        }
+        // A second message's words are a block of their own.
+        if self.text_item.as_deref() != Some(item) {
+            if self.text_open {
+                sink.emit(TurnEvent::TextBoundary);
+            }
+            self.text_item = Some(item.to_string());
+        }
+        self.text_open = true;
+        self.thinking_open = false;
+        self.streamed.insert(item.to_string());
+        sink.emit(TurnEvent::TextDelta {
+            text: delta.to_string(),
+        });
+    }
+
+    fn thinking(&mut self, item: &str, delta: &str, sink: &mut Sink<'_, '_>) {
+        if delta.is_empty() {
+            return;
+        }
+        // Thinking after words: the words end here, so the log keeps the order.
+        if self.text_open {
+            sink.emit(TurnEvent::TextBoundary);
+            self.text_open = false;
+            self.text_item = None;
+        }
+        self.thinking_open = true;
+        self.streamed.insert(item.to_string());
+        sink.emit(TurnEvent::ThinkingDelta {
+            text: delta.to_string(),
+        });
+    }
+
+    fn announce(&mut self, id: &str, name: &str, input: Value, sink: &mut Sink<'_, '_>) {
+        self.open.insert(id.to_string(), name.to_string());
+        self.inputs.insert(id.to_string(), input.clone());
+        self.text_open = false;
+        self.text_item = None;
+        self.thinking_open = false;
+        sink.emit(TurnEvent::ToolCall {
+            id: id.to_string(),
+            name: name.to_string(),
+            input,
+        });
+    }
+
+    /// One notification; `Some` when it ends the turn.
+    fn notification(
+        &mut self,
+        method: &str,
+        params: &Value,
+        sink: &mut Sink<'_, '_>,
+    ) -> Option<Finished> {
+        let item_id = || {
+            params
+                .get("itemId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let delta = || params.get("delta").and_then(Value::as_str).unwrap_or("");
+        match method {
+            "turn/started" => {
+                if let Some(id) = params.pointer("/turn/id").and_then(Value::as_str) {
+                    self.turn_id.get_or_insert_with(|| id.to_string());
+                }
+            }
+            "turn/completed" => {
+                let turn = params.get("turn").unwrap_or(&Value::Null);
+                let id = turn.get("id").and_then(Value::as_str);
+                // Another turn's end (none is expected) is not this one's.
+                if let (Some(ours), Some(theirs)) = (self.turn_id.as_deref(), id)
+                    && ours != theirs
+                {
+                    return None;
+                }
+                return Some(Finished {
+                    status: turn
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("completed")
+                        .to_string(),
+                    error: turn.get("error").filter(|e| !e.is_null()).cloned(),
+                });
+            }
+            "item/agentMessage/delta" => self.text(&item_id(), delta(), sink),
+            "item/reasoning/summaryTextDelta" => self.thinking(&item_id(), delta(), sink),
+            "item/reasoning/summaryPartAdded" => {
+                if self.thinking_open {
+                    self.thinking(&item_id(), "\n\n", sink);
+                }
+            }
+            "item/started" => {
+                let item = params.get("item").unwrap_or(&Value::Null);
+                let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+                if let Some(name) = translate::tool_name(item)
+                    && !id.is_empty()
+                    && !self.open.contains_key(id)
+                {
+                    self.announce(id, &name, translate::tool_input(item), sink);
+                }
+            }
+            "item/completed" => self.completed(params.get("item").unwrap_or(&Value::Null), sink),
+            "item/commandExecution/outputDelta" => self.tail(&item_id(), delta(), sink),
+            "thread/tokenUsage/updated" => {
+                let (usage, window) = translate::usage_of(params);
+                if window.is_some() {
+                    self.window = window;
+                }
+                if let Some(usage) = usage {
+                    self.usage = fold(self.usage, usage);
+                    sink.emit(TurnEvent::Usage { usage });
+                }
+            }
+            "error" => {
+                if let Some(e) = params.get("error").filter(|e| !e.is_null()) {
+                    self.last_error = Some(e.clone());
+                }
+            }
+            "account/rateLimits/updated" => {
+                if let Some(at) = translate::reset_time(params) {
+                    self.resets_at = Some(at);
+                }
+            }
+            "warning" => {
+                if let Some(m) = params.get("message").and_then(Value::as_str) {
+                    self.notice(&format!("Codex: {m}"));
+                }
+            }
+            "model/rerouted" => {
+                if let Some(to) = params.get("toModel").and_then(Value::as_str) {
+                    self.notice(&format!(
+                        "Codex answered on {to} instead of the model picked."
+                    ));
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn completed(&mut self, item: &Value, sink: &mut Sink<'_, '_>) {
+        let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+        if let Some(name) = translate::tool_name(item) {
+            if id.is_empty() {
+                return;
+            }
+            // An item that arrives whole (a web search) is announced now.
+            if !self.open.contains_key(id) {
+                self.announce(id, &name, translate::tool_input(item), sink);
+            }
+            self.open.remove(id);
+            self.inputs.remove(id);
+            self.tails.remove(id);
+            if self.declined.remove(id) {
+                return;
+            }
+            let (content, is_error) = translate::tool_result(item);
+            sink.emit(TurnEvent::ToolResult {
+                tool_use_id: id.to_string(),
+                name,
+                content,
+                is_error,
+            });
+            return;
+        }
+        match item.get("type").and_then(Value::as_str) {
+            // The completed item is the authority: text that never streamed
+            // arrives here whole.
+            Some("agentMessage") if !self.streamed.contains(id) => {
+                let said = item.get("text").and_then(Value::as_str).unwrap_or("");
+                self.text(id, said, sink);
+            }
+            Some("reasoning") if !self.streamed.contains(id) => {
+                let summary = translate::reasoning_summary(item);
+                self.thinking(id, &summary, sink);
+            }
+            Some("contextCompaction") => {
+                self.notice("Codex compacted this conversation's history.");
+            }
+            _ => {}
+        }
+    }
+
+    /// A running command's last lines, at most a few times a second. Live
+    /// only: the log keeps the finished item's output.
+    fn tail(&mut self, id: &str, delta: &str, sink: &mut Sink<'_, '_>) {
+        if id.is_empty() || delta.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let fresh = !self.tails.contains_key(id);
+        let (text, sent) = self
+            .tails
+            .entry(id.to_string())
+            .or_insert_with(|| (String::new(), now));
+        text.push_str(delta);
+        // Only the end matters; keep the buffer small.
+        if text.len() > 16 * 1024 {
+            let mut cut = text.len() - 8 * 1024;
+            while !text.is_char_boundary(cut) {
+                cut += 1;
+            }
+            text.drain(..cut);
+        }
+        if !fresh && now.duration_since(*sent) < TAIL_EVERY {
+            return;
+        }
+        *sent = now;
+        let mut lines: Vec<String> = text
+            .lines()
+            .rev()
+            .filter(|l| !l.trim().is_empty())
+            .take(TAIL_LINES)
+            .map(String::from)
+            .collect();
+        lines.reverse();
+        (sink.on_event)(TurnEvent::ToolOutput {
+            tool_use_id: id.to_string(),
+            lines,
+        });
+    }
+}
+
+/// The turn's usage so far: the newest request's prompt side (each request
+/// carries the whole context), the output added up.
+fn fold(acc: Usage, next: Usage) -> Usage {
+    let sum = |a: Option<u64>, b: Option<u64>| match (a, b) {
+        (None, None) => None,
+        (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+    };
+    Usage {
+        input_tokens: next.input_tokens,
+        cache_read_tokens: next.cache_read_tokens,
+        output_tokens: acc.output_tokens + next.output_tokens,
+        reasoning_tokens: sum(acc.reasoning_tokens, next.reasoning_tokens),
+        ..Usage::default()
+    }
+}
+
+/// The thread, the turn and its stream. Returns whether the server is gone
+/// (exited, or killed after a Stop it did not honour).
+#[allow(clippy::too_many_arguments)]
+async fn turn(
+    client: &mut Client,
+    loaded: &mut Option<String>,
+    spec: &CodexSpec,
+    session: &mut Session,
+    text: &str,
+    cancel: &CancellationToken,
+    approver: &dyn Approver,
+    on_event: &mut (dyn FnMut(TurnEvent) + Send),
+    out: &mut CodexOutcome,
+) -> bool {
+    let cwd = spec.workspace.to_string_lossy().into_owned();
+
+    // The thread: the one the log names, resumed when this process has not
+    // loaded it (a new process after a restart or a crash); else a new one,
+    // its id written down before the turn starts.
+    let thread_id = match thread_of(session) {
+        Some(id) if loaded.as_deref() == Some(id.as_str()) => id,
+        Some(id) => {
+            let resumed = client
+                .request_within(
+                    "thread/resume",
+                    json!({ "threadId": id, "excludeTurns": true }),
+                    START_LIMIT,
+                )
+                .await;
+            if let Err(e) = resumed {
+                let gone = e == ClientError::Closed;
+                if says_signed_out(&e) {
+                    unanswered(session, spec, out, status::SIGNED_OUT, true);
+                } else {
+                    let why = format!("Codex could not resume this chat's thread: {e}");
+                    unanswered(session, spec, out, &why, false);
+                }
+                return gone;
+            }
+            *loaded = Some(id.clone());
+            id
+        }
+        None => {
+            let mut params = json!({
+                "cwd": cwd,
+                "approvalPolicy": spec.approval_policy(),
+                "sandbox": "workspace-write",
+            });
+            if let Some(model) = &spec.model {
+                params["model"] = json!(model);
+            }
+            let started = client
+                .request_within("thread/start", params, START_LIMIT)
+                .await;
+            let id = match &started {
+                Ok(v) => v
+                    .pointer("/thread/id")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+                    .ok_or_else(|| "Codex started a thread without naming it".to_string()),
+                Err(e) if says_signed_out(e) => Err(String::new()),
+                Err(e) => Err(format!("Codex could not start a thread: {e}")),
+            };
+            match id {
+                Ok(id) => {
+                    if out.model.is_none() {
+                        out.model = started
+                            .as_ref()
+                            .ok()
+                            .and_then(|v| v.get("model"))
+                            .and_then(Value::as_str)
+                            .map(String::from);
+                    }
+                    session.record_agent_session(AGENT, id.clone());
+                    *loaded = Some(id.clone());
+                    id
+                }
+                Err(why) => {
+                    if why.is_empty() {
+                        unanswered(session, spec, out, status::SIGNED_OUT, true);
+                    } else {
+                        unanswered(session, spec, out, &why, false);
+                    }
+                    return started == Err(ClientError::Closed);
+                }
+            }
+        }
+    };
+
+    // The turn. The model, the effort and the approval switch ride on each
+    // one, so a change on the rail needs no new thread.
+    let mut params = json!({
+        "threadId": thread_id,
+        "input": [{ "type": "text", "text": text }],
+        "cwd": cwd,
+        "approvalPolicy": spec.approval_policy(),
+    });
+    if let Some(model) = &spec.model {
+        params["model"] = json!(model);
+    }
+    if let Some(effort) = &spec.effort {
+        params["effort"] = json!(effort);
+    }
+    let started = match client
+        .request_within("turn/start", params, START_LIMIT)
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            let gone = e == ClientError::Closed;
+            if says_signed_out(&e) {
+                unanswered(session, spec, out, status::SIGNED_OUT, true);
+            } else {
+                let why = format!("Codex could not start the turn: {e}");
+                unanswered(session, spec, out, &why, false);
+            }
+            return gone;
+        }
+    };
+
+    let model = label(spec, out.model.as_deref());
+    let mut rec = Recorder::new(&mut *session, model.clone());
+    // Codex's cache is not Nightloom's to time (no keep-warm, no cache chip).
+    rec.default_cache_ttl(None);
+    let mut sink = Sink { rec, on_event };
+    let mut st = Stream {
+        turn_id: started
+            .pointer("/turn/id")
+            .and_then(Value::as_str)
+            .map(String::from),
+        ..Stream::default()
+    };
+
+    let mut interrupted_at: Option<tokio::time::Instant> = None;
+    let mut gone = false;
+    let finished: Option<Finished> = loop {
+        let grace = interrupted_at.unwrap_or_else(tokio::time::Instant::now) + INTERRUPT_GRACE;
+        let next = tokio::select! {
+            biased;
+            _ = cancel.cancelled(), if interrupted_at.is_none() => {
+                interrupted_at = Some(tokio::time::Instant::now());
+                let mut stop = json!({ "threadId": thread_id });
+                if let Some(id) = &st.turn_id {
+                    stop["turnId"] = json!(id);
+                }
+                // Its answer is `{}`; the turn's own end follows as
+                // `turn/completed` with `interrupted`.
+                let _ = client.request_within("turn/interrupt", stop, INTERRUPT_ANSWER).await;
+                continue;
+            }
+            _ = tokio::time::sleep_until(grace), if interrupted_at.is_some() => {
+                // It did not stop: the process goes, and the next turn
+                // starts one and resumes the thread.
+                gone = true;
+                break None;
+            }
+            next = client.next() => next,
+        };
+        match next {
+            None => {
+                gone = true;
+                break None;
+            }
+            Some(Incoming::Notification { method, params }) => {
+                if let Some(done) = st.notification(&method, &params, &mut sink) {
+                    break Some(done);
+                }
+            }
+            Some(Incoming::Request { id, method, params }) => {
+                let answered = match method.as_str() {
+                    "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
+                        let word =
+                            ask(&method, &params, &mut st, &mut sink, approver, cancel).await;
+                        client.respond(id, json!({ "decision": word })).await
+                    }
+                    "item/permissions/requestApproval" => {
+                        st.notice(
+                            "Codex asked for extra permissions. Nightloom cannot show that \
+                             request yet, so none were granted.",
+                        );
+                        client.respond(id, json!({ "permissions": {} })).await
+                    }
+                    "mcpServer/elicitation/request" => {
+                        st.notice(
+                            "A Codex MCP server asked for input. Nightloom cannot show that \
+                             form yet, so it was declined.",
+                        );
+                        client
+                            .respond(id, json!({ "action": "decline", "content": null }))
+                            .await
+                    }
+                    "item/tool/requestUserInput" => {
+                        st.notice(
+                            "Codex asked a question. Nightloom cannot show Codex's questions \
+                             yet, so it went unanswered.",
+                        );
+                        client
+                            .respond_error(id, -32601, "this client does not answer questions yet")
+                            .await
+                    }
+                    _ => {
+                        client
+                            .respond_error(id, -32601, "this client does not support that request")
+                            .await
+                    }
+                };
+                if answered.is_err() {
+                    gone = true;
+                    break None;
+                }
+            }
+        }
+    };
+
+    // How it ended, in the log's words.
+    let stopped = interrupted_at.is_some();
+    let mut failure: Option<(String, bool)> = None;
+    let reason = match &finished {
+        _ if stopped => "stopped".to_string(),
+        Some(f) if f.status == "interrupted" => "stopped".to_string(),
+        Some(f) if f.status == "failed" => {
+            let error = f
+                .error
+                .clone()
+                .or_else(|| st.last_error.clone())
+                .unwrap_or(Value::Null);
+            let (message, kind) = translate::turn_error(&error);
+            match kind {
+                ErrorKind::Unauthorized => {
+                    failure = Some((status::SIGNED_OUT.to_string(), true));
+                    format!(
+                        "{}{}",
+                        nightloom_core::SIGNED_OUT_REASON,
+                        status::SIGNED_OUT
+                    )
+                }
+                ErrorKind::UsageLimit => {
+                    let mut resets_at = st.resets_at;
+                    if resets_at.is_none() {
+                        resets_at = client
+                            .request_within("account/rateLimits/read", json!({}), LIMITS_READ)
+                            .await
+                            .ok()
+                            .and_then(|v| translate::reset_time(&v));
+                    }
+                    out.limit = Some(CodexLimit { resets_at });
+                    failure = Some((message.clone(), false));
+                    format!("error: {message}")
+                }
+                ErrorKind::Other => {
+                    failure = Some((message.clone(), false));
+                    format!("error: {message}")
+                }
+            }
+        }
+        Some(_) => "end_turn".to_string(),
+        None => {
+            let why = "Codex's app-server exited mid-reply. What arrived is kept; the next \
+                       message restarts it and resumes this thread."
+                .to_string();
+            failure = Some((why.clone(), false));
+            format!("error: {why}")
+        }
+    };
+
+    let Sink { rec, .. } = sink;
+    let wrote = rec.finish(Some(&reason));
+    if !wrote {
+        // Nothing under his message: say what happened there.
+        match &failure {
+            Some((why, true)) => crate::agent_turn::record_signed_out(session, model, why),
+            Some((why, false)) => {
+                crate::agent_turn::record_unanswered(session, model, Some(why));
+            }
+            None if reason == "stopped" => {
+                crate::agent_turn::record_unanswered(session, model, None);
+            }
+            None => {}
+        }
+    }
+    out.interrupted = reason == "stopped";
+    out.is_error = failure.is_some();
+    out.stop_reason = Some(reason);
+    out.usage = st.usage;
+    out.context_limit = st.window;
+    out.notices = st.notices;
+    gone
+}
+
+/// Put one approval request to him and return Codex's word for the answer:
+/// `accept`, `acceptForSession`, `decline`, or `cancel` when the turn was
+/// stopped while the card stood.
+async fn ask(
+    method: &str,
+    params: &Value,
+    st: &mut Stream,
+    sink: &mut Sink<'_, '_>,
+    approver: &dyn Approver,
+    cancel: &CancellationToken,
+) -> &'static str {
+    let command = method == "item/commandExecution/requestApproval";
+    let name = if command {
+        translate::SHELL
+    } else {
+        translate::APPLY_PATCH
+    };
+    let item_id = params
+        .get("itemId")
+        .and_then(Value::as_str)
+        .filter(|i| !i.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| format!("codex-approval-{}", uuid::Uuid::new_v4()));
+    // The row's own input (the command, the changes), with why Codex asks.
+    let mut input = st.inputs.get(&item_id).cloned().unwrap_or_else(|| {
+        if command {
+            json!({ "command": translate::command_text(params.get("command")) })
+        } else {
+            json!({ "changes": [] })
+        }
+    });
+    for (key, from) in [
+        ("cwd", "cwd"),
+        ("reason", "reason"),
+        ("grant_root", "grantRoot"),
+        ("network", "networkApprovalContext"),
+    ] {
+        if input.get(key).is_none()
+            && let Some(v) = params.get(from).filter(|v| !v.is_null())
+        {
+            input[key] = v.clone();
+        }
+    }
+    // A request for a row never announced still gets its row.
+    if !st.open.contains_key(&item_id) {
+        st.announce(&item_id, name, input.clone(), sink);
+    }
+    let call = PendingCall {
+        id: &item_id,
+        name,
+        input: &input,
+        effect: Effect::Mutating,
+    };
+    let decision = tokio::select! {
+        d = approver.approve(&call) => Some(d),
+        _ = cancel.cancelled() => None,
+    };
+    match decision {
+        Some(Decision::Allow) => "accept",
+        Some(Decision::AllowAlways) => "acceptForSession",
+        Some(Decision::Deny(reason)) => {
+            (sink.on_event)(TurnEvent::ToolDenied {
+                tool_use_id: item_id.clone(),
+                name: name.to_string(),
+                reason: reason.clone(),
+            });
+            // The log needs a result for the call; the window got the denial.
+            let mut content = "[declined: you refused this, so it did not run]".to_string();
+            if !reason.trim().is_empty() {
+                content.push_str("\nYou said: ");
+                content.push_str(reason.trim());
+            }
+            sink.rec.push(&TurnEvent::ToolResult {
+                tool_use_id: item_id.clone(),
+                name: name.to_string(),
+                content,
+                is_error: true,
+            });
+            st.declined.insert(item_id);
+            "decline"
+        }
+        None => "cancel",
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::super::testkit::Fake;
+    use super::*;
+    use nightloom_core::ContentBlock;
+
+    /// Answers every prompt the same way and keeps what it was asked.
+    struct Scripted {
+        answer: Decision,
+        asked: Mutex<Vec<(String, String, Value, Effect)>>,
+    }
+
+    impl Scripted {
+        fn new(answer: Decision) -> Self {
+            Self {
+                answer,
+                asked: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Approver for Scripted {
+        async fn approve(&self, call: &PendingCall<'_>) -> Decision {
+            self.asked.lock().unwrap().push((
+                call.id.to_string(),
+                call.name.to_string(),
+                call.input.clone(),
+                call.effect,
+            ));
+            self.answer.clone()
+        }
+    }
+
+    fn spec(fake: &Fake, approval: bool) -> CodexSpec {
+        CodexSpec {
+            binary: fake.binary.display().to_string(),
+            model: Some("gpt-fake-large".into()),
+            effort: Some("high".into()),
+            workspace: fake.dir.clone(),
+            approval,
+        }
+    }
+
+    /// One turn, with a limit so a hung fake fails the test instead of the run.
+    async fn run(
+        engine: &CodexEngine,
+        session: &mut Session,
+        text: &str,
+        cancel: &CancellationToken,
+        approver: &dyn Approver,
+    ) -> (CodexOutcome, Vec<TurnEvent>) {
+        let mut events = Vec::new();
+        let mut on_event = |e: TurnEvent| events.push(e);
+        let out = tokio::time::timeout(
+            Duration::from_secs(60),
+            engine.run_turn(session, text, cancel, approver, &mut on_event),
+        )
+        .await
+        .expect("the turn ended")
+        .expect("the turn may run in this chat");
+        (out, events)
+    }
+
+    fn allow() -> Scripted {
+        Scripted::new(Decision::Allow)
+    }
+
+    fn text_of(events: &[TurnEvent]) -> String {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                TurnEvent::TextDelta { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The log's replies: each assistant message's blocks and stop reason.
+    fn replies(session: &Session) -> Vec<(Vec<ContentBlock>, Option<String>)> {
+        session
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::AssistantMessage {
+                    blocks,
+                    stop_reason,
+                    ..
+                } => Some((blocks.clone(), stop_reason.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn results(session: &Session) -> Vec<(String, String, bool)> {
+        session
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::ToolResult {
+                    name,
+                    content,
+                    is_error,
+                    ..
+                } => Some((name.clone(), content.clone(), *is_error)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// His first message in the log.
+    fn first_message(session: &Session) -> Option<String> {
+        session.events().iter().find_map(|e| match e {
+            SessionEvent::UserMessage { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+    }
+
+    fn said(session: &Session) -> String {
+        replies(session)
+            .iter()
+            .flat_map(|(blocks, _)| blocks.iter())
+            .filter_map(|b| match b {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+
+    #[tokio::test]
+    async fn streamed_text_arrives_as_deltas_and_is_recorded() {
+        let fake = Fake::new("plain");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let mut session = Session::new();
+        let cancel = CancellationToken::new();
+        let (out, events) = run(&engine, &mut session, "hello", &cancel, &allow()).await;
+
+        let deltas: Vec<&str> = events
+            .iter()
+            .filter_map(|e| match e {
+                TurnEvent::TextDelta { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(deltas, ["Hello", " from", " Codex."]);
+        assert!(events.iter().any(
+            |e| matches!(e, TurnEvent::ThinkingDelta { text } if text == "Thinking it over.")
+        ));
+        assert!(!out.is_error && !out.interrupted);
+        assert_eq!(out.stop_reason.as_deref(), Some("end_turn"));
+        assert_eq!(
+            (out.usage.input_tokens, out.usage.output_tokens),
+            (1200, 30)
+        );
+        assert_eq!(out.usage.cache_read_tokens, Some(1000));
+        assert_eq!(out.context_limit, Some(272000));
+        assert_eq!(out.model.as_deref(), Some("gpt-fake-large"));
+        assert_eq!(out.limit, None);
+
+        // The log: his message, the thread id, the reply in the ordinary shape.
+        let thread = thread_of(&session).expect("the thread id is recorded");
+        assert!(is_codex_chat(&session));
+        assert_eq!(first_message(&session).as_deref(), Some("hello"));
+        let logged = replies(&session);
+        assert_eq!(logged.len(), 1);
+        assert!(matches!(
+            logged[0].0.as_slice(),
+            [ContentBlock::Thinking { text: t, .. }, ContentBlock::Text { text }]
+                if t == "Thinking it over." && text == "Hello from Codex."
+        ));
+        assert_eq!(logged[0].1.as_deref(), Some("end_turn"));
+        // No cache lifetime is claimed for Codex.
+        assert!(session.events().iter().any(|e| matches!(
+            e,
+            SessionEvent::AssistantMessage { model, cache_ttl: None, usage, .. }
+                if model == "gpt-fake-large" && usage.input_tokens == 1200
+        )));
+
+        // What the server was asked: no approvals, the workspace sandbox.
+        let start = &fake.requests("thread/start")[0]["params"];
+        assert_eq!(start["approvalPolicy"], "never");
+        assert_eq!(start["sandbox"], "workspace-write");
+        assert_eq!(start["model"], "gpt-fake-large");
+        assert_eq!(start["cwd"], fake.dir.to_str().unwrap());
+        let turn = &fake.requests("turn/start")[0]["params"];
+        assert_eq!(turn["threadId"], thread.as_str());
+        assert_eq!(turn["input"], json!([{"type": "text", "text": "hello"}]));
+        assert_eq!(turn["effort"], "high");
+        assert_eq!(turn["approvalPolicy"], "never");
+
+        // A second turn: the same process and thread, nothing resumed.
+        let (out, _) = run(&engine, &mut session, "again", &cancel, &allow()).await;
+        assert!(!out.is_error);
+        assert_eq!(fake.processes(), 1);
+        assert_eq!(fake.requests("thread/start").len(), 1);
+        assert!(fake.requests("thread/resume").is_empty());
+        assert_eq!(
+            fake.requests("turn/start")[1]["params"]["threadId"],
+            thread.as_str()
+        );
+        assert_eq!(replies(&session).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_accepted_command_runs_and_always_is_for_the_session() {
+        for (answer, word) in [
+            (Decision::Allow, "accept"),
+            (Decision::AllowAlways, "acceptForSession"),
+        ] {
+            let fake = Fake::new("approval");
+            let engine = CodexEngine::new(spec(&fake, true));
+            let mut session = Session::new();
+            let approver = Scripted::new(answer);
+            let cancel = CancellationToken::new();
+            let (out, events) = run(&engine, &mut session, "make it", &cancel, &approver).await;
+            assert!(!out.is_error, "{:?}", out.stop_reason);
+
+            let asked = approver.asked.lock().unwrap().clone();
+            assert_eq!(asked.len(), 1);
+            let (id, name, input, effect) = &asked[0];
+            assert_eq!((id.as_str(), name.as_str()), ("cmd_1", "shell"));
+            assert_eq!(input["command"], "touch made-by-codex.txt");
+            assert_eq!(input["reason"], "writes a file");
+            assert_eq!(*effect, Effect::Mutating);
+            assert!(fake.calls().iter().any(|c| c["decision"] == word), "{word}");
+            assert_eq!(
+                fake.requests("thread/start")[0]["params"]["approvalPolicy"],
+                "on-request"
+            );
+            assert_eq!(
+                fake.requests("turn/start")[0]["params"]["approvalPolicy"],
+                "on-request"
+            );
+
+            // The row, its live output, its result; then the reply.
+            assert!(events.iter().any(|e| matches!(
+                e,
+                TurnEvent::ToolCall { id, name, input }
+                    if id == "cmd_1" && name == "shell" && input["command"] == "touch made-by-codex.txt"
+            )));
+            assert!(events.iter().any(|e| matches!(
+                e,
+                TurnEvent::ToolOutput { tool_use_id, lines } if tool_use_id == "cmd_1" && lines == &["ran"]
+            )));
+            assert!(events.iter().any(|e| matches!(
+                e,
+                TurnEvent::ToolResult { tool_use_id, content, is_error: false, .. }
+                    if tool_use_id == "cmd_1" && content == "ran\n"
+            )));
+            assert_eq!(text_of(&events), "Done.");
+            assert_eq!(
+                results(&session),
+                [("shell".to_string(), "ran\n".to_string(), false)]
+            );
+            let logged = replies(&session);
+            assert!(matches!(
+                logged[0].0.as_slice(),
+                [ContentBlock::ToolUse { id, name, .. }] if id == "cmd_1" && name == "shell"
+            ));
+            assert_eq!(logged[0].1.as_deref(), Some("tool_use"));
+            assert_eq!(said(&session), "Done.");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_declined_command_does_not_run_and_codex_is_told() {
+        let fake = Fake::new("approval");
+        let engine = CodexEngine::new(spec(&fake, true));
+        let mut session = Session::new();
+        let approver = Scripted::new(Decision::Deny("not now".into()));
+        let cancel = CancellationToken::new();
+        let (out, events) = run(&engine, &mut session, "make it", &cancel, &approver).await;
+        assert!(!out.is_error);
+        assert!(fake.calls().iter().any(|c| c["decision"] == "decline"));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            TurnEvent::ToolDenied { tool_use_id, name, reason }
+                if tool_use_id == "cmd_1" && name == "shell" && reason == "not now"
+        )));
+        // A denial is not a result on the stream; the log pairs the call once.
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, TurnEvent::ToolResult { .. }))
+        );
+        let logged = results(&session);
+        assert_eq!(logged.len(), 1);
+        assert!(logged[0].2);
+        assert!(logged[0].1.contains("did not run") && logged[0].1.contains("not now"));
+        assert_eq!(said(&session), "Skipped: you declined it.");
+    }
+
+    #[tokio::test]
+    async fn a_file_change_asks_with_its_changes() {
+        let fake = Fake::new("patch");
+        let engine = CodexEngine::new(spec(&fake, true));
+        let mut session = Session::new();
+        let approver = allow();
+        let cancel = CancellationToken::new();
+        let (out, _) = run(&engine, &mut session, "edit it", &cancel, &approver).await;
+        assert!(!out.is_error);
+        let asked = approver.asked.lock().unwrap().clone();
+        assert_eq!(
+            (asked[0].0.as_str(), asked[0].1.as_str()),
+            ("patch_1", "apply_patch")
+        );
+        assert_eq!(asked[0].2["changes"][0]["path"], "/tmp/a.txt");
+        assert_eq!(asked[0].2["reason"], "adds a file");
+        assert_eq!(
+            results(&session),
+            [(
+                "apply_patch".to_string(),
+                "[applied]\nadd /tmp/a.txt".to_string(),
+                false
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn each_kind_of_tool_item_is_a_row_with_its_result() {
+        let fake = Fake::new("tools");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let mut session = Session::new();
+        let approver = allow();
+        let cancel = CancellationToken::new();
+        let (out, events) = run(&engine, &mut session, "do things", &cancel, &approver).await;
+        assert!(!out.is_error);
+        assert!(approver.asked.lock().unwrap().is_empty());
+        let calls: Vec<&str> = events
+            .iter()
+            .filter_map(|e| match e {
+                TurnEvent::ToolCall { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            ["shell", "apply_patch", "mcp:docs/search", "web_search"]
+        );
+        assert_eq!(
+            results(&session),
+            [
+                (
+                    "shell".to_string(),
+                    "a.txt\nb.txt\n[exit code 2]".to_string(),
+                    true
+                ),
+                (
+                    "apply_patch".to_string(),
+                    "[applied]\nupdate /tmp/a.txt".to_string(),
+                    false
+                ),
+                ("mcp:docs/search".to_string(), "found it".to_string(), false),
+                ("web_search".to_string(), String::new(), false),
+            ]
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            TurnEvent::ToolCall { name, input, .. }
+                if name == "web_search" && input["query"] == "nightloom codex"
+        )));
+        // Two requests: the newest prompt, the outputs added up.
+        assert_eq!(
+            (out.usage.input_tokens, out.usage.output_tokens),
+            (1500, 60)
+        );
+        assert_eq!(said(&session), "All four ran.");
+    }
+
+    #[tokio::test]
+    async fn stop_interrupts_the_turn_and_keeps_what_arrived() {
+        let fake = Fake::new("slow");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let mut session = Session::new();
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        let mut events = Vec::new();
+        let mut on_event = |e: TurnEvent| {
+            // His Stop, at the first words.
+            if matches!(e, TurnEvent::TextDelta { .. }) {
+                stop.cancel();
+            }
+            events.push(e);
+        };
+        let out = tokio::time::timeout(
+            Duration::from_secs(30),
+            engine.run_turn(&mut session, "count", &cancel, &allow(), &mut on_event),
+        )
+        .await
+        .expect("the stop ended the turn")
+        .unwrap();
+        assert!(out.interrupted && !out.is_error);
+        assert_eq!(out.stop_reason.as_deref(), Some("stopped"));
+        let interrupts = fake.requests("turn/interrupt");
+        assert_eq!(interrupts.len(), 1);
+        assert_eq!(interrupts[0]["params"]["turnId"], "turn_1");
+        assert_eq!(
+            interrupts[0]["params"]["threadId"],
+            thread_of(&session).unwrap().as_str()
+        );
+        // Well short of the forty ticks; what came is in the log, marked.
+        let got = text_of(&events);
+        assert!(
+            got.starts_with("tick 0 ") && !got.contains("tick 39"),
+            "{got}"
+        );
+        let logged = replies(&session);
+        assert_eq!(logged.last().unwrap().1.as_deref(), Some("stopped"));
+        assert!(said(&session).starts_with("tick 0 "));
+
+        // The server lives on: the next turn is the same process and thread.
+        fake.set("plain");
+        let fresh = CancellationToken::new();
+        let (out, _) = run(&engine, &mut session, "and now", &fresh, &allow()).await;
+        assert_eq!(out.stop_reason.as_deref(), Some("end_turn"));
+        assert_eq!(fake.processes(), 1);
+        assert!(fake.requests("thread/resume").is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_plans_limit_sets_limit_with_its_reset() {
+        let fake = Fake::new("limit");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let mut session = Session::new();
+        let cancel = CancellationToken::new();
+        let (out, _) = run(&engine, &mut session, "hello", &cancel, &allow()).await;
+        assert!(out.is_error && !out.interrupted);
+        assert_eq!(
+            out.limit,
+            Some(CodexLimit {
+                resets_at: Some(1790000000)
+            })
+        );
+        assert_eq!(
+            out.stop_reason.as_deref(),
+            Some("error: You've hit your usage limit. Try again later.")
+        );
+        // His message is answered in the log by the reason.
+        assert_eq!(
+            said(&session),
+            "No reply: You've hit your usage limit. Try again later."
+        );
+
+        // No reset time to be had: the limit is still marked.
+        fake.set("limit_noreset");
+        let (out, _) = run(&engine, &mut session, "again", &cancel, &allow()).await;
+        assert_eq!(out.limit, Some(CodexLimit { resets_at: None }));
+    }
+
+    #[tokio::test]
+    async fn signed_out_reads_in_words_and_is_marked_for_sign_in() {
+        let fake = Fake::new("unauthorized");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let mut session = Session::new();
+        let cancel = CancellationToken::new();
+        let (out, _) = run(&engine, &mut session, "hello", &cancel, &allow()).await;
+        assert!(out.is_error);
+        assert_eq!(out.limit, None);
+        let reason = out.stop_reason.unwrap();
+        assert!(
+            reason.starts_with(nightloom_core::SIGNED_OUT_REASON),
+            "{reason}"
+        );
+        assert!(reason.contains("ChatGPT (Codex) is signed out"), "{reason}");
+        assert!(reason.contains("Settings"), "{reason}");
+        // The server's own words (which may name an account) are not kept.
+        assert!(!reason.contains("401"));
+        assert!(said(&session).contains("signed out"));
+        assert_eq!(replies(&session)[0].1.as_deref(), Some(reason.as_str()));
+    }
+
+    #[tokio::test]
+    async fn a_failed_turn_keeps_its_words_and_says_why() {
+        let fake = Fake::new("failed");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let mut session = Session::new();
+        let cancel = CancellationToken::new();
+        let (out, _) = run(&engine, &mut session, "hello", &cancel, &allow()).await;
+        assert!(out.is_error);
+        assert_eq!(
+            out.stop_reason.as_deref(),
+            Some("error: stream disconnected before completion")
+        );
+        assert_eq!(said(&session), "Half a");
+    }
+
+    #[tokio::test]
+    async fn a_server_killed_mid_reply_is_said_and_the_next_turn_resumes_the_thread() {
+        let fake = Fake::new("die");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let mut session = Session::new();
+        let cancel = CancellationToken::new();
+        let (out, events) = run(&engine, &mut session, "hello", &cancel, &allow()).await;
+        assert!(out.is_error && !out.interrupted);
+        let reason = out.stop_reason.unwrap();
+        assert!(reason.contains("exited mid-reply"), "{reason}");
+        // What arrived stays, on the stream and in the log.
+        assert_eq!(text_of(&events), "Half a reply");
+        assert_eq!(said(&session), "Half a reply");
+        let thread = thread_of(&session).expect("recorded before the turn started");
+
+        fake.set("plain");
+        let (out, _) = run(&engine, &mut session, "are you there", &cancel, &allow()).await;
+        assert!(!out.is_error, "{:?}", out.stop_reason);
+        assert_eq!(fake.processes(), 2);
+        let resumed = fake.requests("thread/resume");
+        assert_eq!(resumed.len(), 1);
+        assert_eq!(resumed[0]["params"]["threadId"], thread.as_str());
+        assert_eq!(resumed[0]["params"]["excludeTurns"], true);
+        assert_eq!(fake.requests("thread/start").len(), 1);
+        assert_eq!(
+            fake.requests("turn/start")[1]["params"]["threadId"],
+            thread.as_str()
+        );
+        assert_eq!(said(&session), "Half a reply|Hello from Codex.");
+        assert_eq!(thread_of(&session).as_deref(), Some(thread.as_str()));
+    }
+
+    #[tokio::test]
+    async fn a_fresh_engine_resumes_from_the_id_in_the_log() {
+        let fake = Fake::new("plain");
+        let logs = fake.dir.join("sessions");
+        let cancel = CancellationToken::new();
+        let (path, thread) = {
+            let engine = CodexEngine::new(spec(&fake, false));
+            let mut session = Session::with_log(&logs).unwrap();
+            run(&engine, &mut session, "first", &cancel, &allow()).await;
+            (
+                session.log_path().unwrap().to_path_buf(),
+                thread_of(&session).unwrap(),
+            )
+            // The engine and its process go here: the app quit.
+        };
+        // The app restarts: the log off disk, a new engine, a new process.
+        let mut session = Session::load(&path).unwrap();
+        assert_eq!(said(&session), "Hello from Codex.");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let (out, _) = run(&engine, &mut session, "second", &cancel, &allow()).await;
+        assert!(!out.is_error);
+        assert_eq!(fake.processes(), 2);
+        assert_eq!(fake.requests("thread/start").len(), 1);
+        let resumed = fake.requests("thread/resume");
+        assert_eq!(resumed.len(), 1);
+        assert_eq!(resumed[0]["params"]["threadId"], thread.as_str());
+        assert_eq!(
+            fake.requests("turn/start")[1]["params"]["threadId"],
+            thread.as_str()
+        );
+        // One thread id in the log, not one per turn.
+        let marks = session
+            .events()
+            .iter()
+            .filter(|e| matches!(e, SessionEvent::AgentSession { .. }))
+            .count();
+        assert_eq!(marks, 1);
+        assert_eq!(replies(&Session::load(&path).unwrap()).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn not_installed_reads_in_words_with_the_install_hint() {
+        let fake = Fake::new("plain");
+        let mut s = spec(&fake, false);
+        s.binary = fake.dir.join("no-such-codex").display().to_string();
+        let engine = CodexEngine::new(s);
+        let mut session = Session::new();
+        let cancel = CancellationToken::new();
+        let (out, events) = run(&engine, &mut session, "hello", &cancel, &allow()).await;
+        assert!(out.is_error && events.is_empty());
+        let reason = out.stop_reason.unwrap();
+        assert!(reason.starts_with("error: "), "{reason}");
+        assert!(reason.contains("is not installed"), "{reason}");
+        assert!(reason.contains("brew install --cask codex"), "{reason}");
+        // His message stands, with the reason under it; no thread was made.
+        assert_eq!(first_message(&session).as_deref(), Some("hello"));
+        assert!(said(&session).starts_with("No reply: The Codex CLI"));
+        assert_eq!(thread_of(&session), None);
+        // And the chat is still his to send in once Codex is there.
+        engine.set_spec(spec(&fake, false));
+        let (out, _) = run(&engine, &mut session, "now", &cancel, &allow()).await;
+        assert_eq!(out.stop_reason.as_deref(), Some("end_turn"));
+    }
+
+    #[tokio::test]
+    async fn requests_this_build_does_not_answer_are_declined_with_a_notice() {
+        let fake = Fake::new("questions");
+        let engine = CodexEngine::new(spec(&fake, true));
+        let mut session = Session::new();
+        let approver = allow();
+        let cancel = CancellationToken::new();
+        let (out, _) = run(&engine, &mut session, "ask me", &cancel, &approver).await;
+        assert!(!out.is_error);
+        assert_eq!(out.notices.len(), 3, "{:?}", out.notices);
+        assert!(out.notices.iter().all(|n| n.contains("yet")));
+        assert!(approver.asked.lock().unwrap().is_empty());
+        let answers = fake
+            .calls()
+            .into_iter()
+            .find_map(|c| c.get("unanswered").cloned())
+            .expect("the fake logged the three answers");
+        assert_eq!(answers[0]["error"]["code"], -32601);
+        assert_eq!(answers[1]["result"], json!({"permissions": {}}));
+        assert_eq!(
+            answers[2]["result"],
+            json!({"action": "decline", "content": null})
+        );
+        assert_eq!(said(&session), "I went on without them.");
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_never_streamed_is_taken_from_the_finished_item() {
+        let fake = Fake::new("nodelta");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let mut session = Session::new();
+        let cancel = CancellationToken::new();
+        let (_, events) = run(&engine, &mut session, "hello", &cancel, &allow()).await;
+        assert_eq!(text_of(&events), "Whole at once.");
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, TurnEvent::ThinkingDelta { text } if text == "Weighing it."))
+        );
+        assert_eq!(said(&session), "Whole at once.");
+    }
+
+    #[tokio::test]
+    async fn another_engines_chat_is_refused_and_its_id_never_sent_to_codex() {
+        let fake = Fake::new("plain");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let cancel = CancellationToken::new();
+        let mut on_event = |_e: TurnEvent| {};
+
+        let mut claude = Session::new();
+        claude.record_user("hi");
+        claude.record_agent_session("claude-code", "claude-session-id");
+        let before = claude.events().len();
+        let err = engine
+            .run_turn(&mut claude, "hello", &cancel, &allow(), &mut on_event)
+            .await
+            .unwrap_err();
+        assert!(err.contains("Claude Code"), "{err}");
+        assert_eq!(claude.events().len(), before);
+        assert!(!is_codex_chat(&claude));
+        assert_eq!(thread_of(&claude), None);
+
+        let mut provider = Session::new();
+        provider.record_user("hi");
+        provider.record_assistant(
+            "some-model",
+            vec![ContentBlock::Text {
+                text: "hello".into(),
+            }],
+            Some("end_turn".into()),
+            Usage {
+                input_tokens: 5,
+                output_tokens: 1,
+                ..Usage::default()
+            },
+        );
+        let err = engine
+            .run_turn(&mut provider, "hello", &cancel, &allow(), &mut on_event)
+            .await
+            .unwrap_err();
+        assert!(err.contains("another engine"), "{err}");
+        // Nothing was started for either.
+        assert_eq!(fake.processes(), 0);
+    }
+}

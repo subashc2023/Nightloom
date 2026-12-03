@@ -1,0 +1,136 @@
+//! A third engine: a ChatGPT plan through OpenAI's Codex CLI (nightshift
+//! item 1120, 2026-12-03).
+//!
+//! Like [`crate::agent`] (Claude Code) this is **not** a `Provider`: Codex
+//! owns its loop, runs its own tools and keeps its own history, so the seam
+//! is [`crate::TurnEvent`] — the stream both shells already render — and the
+//! session log is a record of the conversation, continued by the thread id
+//! written beside it (`record_agent_session("codex", <thread id>)`).
+//!
+//! Where Claude Code is one process per turn, Codex is a long-lived
+//! `codex app-server` speaking JSON-RPC over stdio; a chat's
+//! [`CodexEngine`] keeps one and resumes its thread by id when the process
+//! is new (an app restart, a crash, an idle engine let go).
+//!
+//! # The seam for another CLI
+//!
+//! His note on the item asks that a second CLI (Gemini, Antigravity) could
+//! sit here later. The parts are apart for that:
+//!
+//! - [`client`] is the transport and knows no Codex method but the
+//!   handshake: line-delimited JSON-RPC, requests answered by id, the rest
+//!   handed on. Another CLI with a JSON-RPC server reuses it whole.
+//! - [`translate`] is Codex's vocabulary in Nightloom's terms (items →
+//!   tool rows, usage, error kinds) as pure functions. Another CLI brings
+//!   its own file of these.
+//! - [`engine`] is the turn: start or resume, stream, approvals, Stop,
+//!   failures, the log. Its method names and params are Codex's, and that
+//!   is the place a trait would be cut — `start_thread`, `resume_thread`,
+//!   `start_turn`, `interrupt`, and "what is this message" — once there is a
+//!   second implementation to shape it. None is cut now: with one
+//!   implementation it would be a guess.
+//! - [`status`] and [`models`] are the Settings → Accounts row and the
+//!   picker's list, by the CLI's own commands.
+//!
+//! # What is read and what is not
+//!
+//! Nothing here reads, keeps or shows the signed-in account: `codex login
+//! status` is read for its exit code alone, the app-server's stderr is
+//! discarded, and no code calls `account/read`.
+
+pub mod client;
+pub mod engine;
+pub mod models;
+pub mod status;
+pub mod translate;
+
+pub use client::{Client, ClientError, ClientInfo, Incoming};
+pub use engine::{AGENT, CodexEngine, CodexLimit, CodexOutcome, CodexSpec, is_codex_chat};
+pub use models::CodexModel;
+pub use status::{CodexStatus, codex_status};
+
+/// The one line a phone's send to a Codex chat is refused with: this
+/// build's Codex chats run on the Mac only.
+pub const PHONE_REFUSAL: &str =
+    "This chat runs on ChatGPT (Codex), which works on the Mac only for now.";
+
+/// Why a conversation edit is refused in a Codex chat (rewind, fork,
+/// edit-and-resend, compaction, an aside): Codex keeps the history, and
+/// this build does not change it there (item 1121 does).
+pub fn not_on_codex(what: &str) -> String {
+    format!(
+        "cannot {what} in a ChatGPT (Codex) chat yet: Codex keeps its own history, and this log is a record of it"
+    )
+}
+
+/// The stand-in CLI for this module's tests: a folder holding a `codex`
+/// wrapper that runs `fake_app_server.py` with that folder as its
+/// `FAKE_CODEX_DIR`.
+#[cfg(all(test, unix))]
+pub(crate) mod testkit {
+    use std::path::PathBuf;
+
+    pub(crate) struct Fake {
+        pub dir: PathBuf,
+        pub binary: PathBuf,
+    }
+
+    impl Fake {
+        pub(crate) fn new(scenario: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("nightloom-1120-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let script = concat!(env!("CARGO_MANIFEST_DIR"), "/src/codex/fake_app_server.py");
+            let binary = dir.join("codex");
+            std::fs::write(
+                &binary,
+                format!(
+                    "#!/bin/sh\nFAKE_CODEX_DIR='{}' exec python3 '{script}' \"$@\"\n",
+                    dir.display()
+                ),
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let fake = Self { dir, binary };
+            fake.set(scenario);
+            fake
+        }
+
+        /// What the next turn does.
+        pub(crate) fn set(&self, scenario: &str) {
+            std::fs::write(self.dir.join("scenario"), scenario).unwrap();
+        }
+
+        /// Every line the fake logged: the messages it received, a
+        /// `{"pid"}` per process, a `{"decision"}` per approval answered.
+        pub(crate) fn calls(&self) -> Vec<serde_json::Value> {
+            std::fs::read_to_string(self.dir.join("calls.jsonl"))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| serde_json::from_str(l).ok())
+                .collect()
+        }
+
+        /// The requests it got for `method`, in order.
+        pub(crate) fn requests(&self, method: &str) -> Vec<serde_json::Value> {
+            self.calls()
+                .into_iter()
+                .filter(|c| c["method"] == method)
+                .collect()
+        }
+
+        /// How many app-server processes have started.
+        pub(crate) fn processes(&self) -> usize {
+            self.calls()
+                .iter()
+                .filter(|c| c.get("pid").is_some())
+                .count()
+        }
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}

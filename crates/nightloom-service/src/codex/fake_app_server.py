@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""A stand-in for the `codex` CLI, for Nightloom's tests and its window harness (item 1120).
+
+Standard library only. It speaks what the build read of the Codex app-server protocol
+(nightshift-code/notes/runner-design/1120-codex-protocol-notes-2026-12-03.md): newline-delimited
+JSON-RPC over stdio with no "jsonrpc" field. It talks to no network, reads no account, and
+remembers nothing between runs: `thread/resume` is accepted for any id.
+
+Run as the CLI would be:
+
+    fake_app_server.py app-server        the protocol, on stdio
+    fake_app_server.py --version         prints a version line
+    fake_app_server.py login status      exit 0 (signed in) or 1 (the `signed_out` scenario)
+    fake_app_server.py logout            exit 0
+
+Two environment variables:
+
+    FAKE_CODEX_DIR       a folder. `<dir>/scenario` (one word) is read at each `turn/start`, so a test
+                         can change it between turns; `<dir>/calls.jsonl` gets one line per message
+                         this process received, and one `{"pid": N}` line at start.
+    FAKE_CODEX_SCENARIO  the scenario when there is no such file (default `plain`).
+
+Scenarios (the word names what the next turn does):
+
+    plain            a thinking summary, then "Hello from Codex." in three deltas, usage, completed
+    approval         a command that asks first: accepted, it runs; declined, the reply says so
+    patch            a file change that asks first
+    tools            a command, a file change, an MCP call and a web search, none asking
+    limit            the turn fails: usageLimitExceeded (account/rateLimits/read answers with a reset)
+    limit_noreset    the same, and account/rateLimits/read fails
+    unauthorized     the turn fails: unauthorized
+    signed_out       `login status` exits 1; a turn fails as `unauthorized`; model/list fails
+    failed           the turn fails with a plain message after one delta
+    slow             forty deltas a tenth of a second apart; `turn/interrupt` ends it interrupted
+    die              two deltas, then the process exits (code 1) mid-reply
+    questions        the server asks things this build does not answer (user input, permissions,
+                     an MCP elicitation), then replies
+    nodelta          a reply that arrives only as the completed item (no deltas)
+"""
+
+import json
+import os
+import queue
+import sys
+import threading
+import time
+
+DIR = os.environ.get("FAKE_CODEX_DIR") or ""
+OUT_LOCK = threading.Lock()
+LOG_LOCK = threading.Lock()
+
+
+def scenario():
+    if DIR:
+        try:
+            with open(os.path.join(DIR, "scenario"), encoding="utf-8") as f:
+                word = f.read().strip()
+                if word:
+                    return word
+        except OSError:
+            pass
+    return os.environ.get("FAKE_CODEX_SCENARIO") or "plain"
+
+
+def log(entry):
+    if not DIR:
+        return
+    with LOG_LOCK:
+        with open(os.path.join(DIR, "calls.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+
+
+def send(message):
+    with OUT_LOCK:
+        sys.stdout.write(json.dumps(message) + "\n")
+        sys.stdout.flush()
+
+
+def notify(method, params):
+    send({"method": method, "params": params})
+
+
+MODELS = [
+    {
+        "id": "gpt-fake-large",
+        "model": "gpt-fake-large",
+        "displayName": "GPT Fake Large",
+        "hidden": False,
+        "defaultReasoningEffort": "medium",
+        "supportedReasoningEfforts": [
+            {"reasoningEffort": "low", "description": "Fast"},
+            {"reasoningEffort": "medium", "description": "Balanced"},
+            {"reasoningEffort": "high", "description": "Deep"},
+        ],
+        "inputModalities": ["text", "image"],
+        "isDefault": True,
+    },
+    {
+        "id": "gpt-fake-mini",
+        "model": "gpt-fake-mini",
+        "displayName": "GPT Fake Mini",
+        "hidden": False,
+        "defaultReasoningEffort": "low",
+        "supportedReasoningEfforts": [{"reasoningEffort": "low", "description": "Fast"}],
+        "isDefault": False,
+    },
+    {
+        "id": "gpt-fake-hidden",
+        "model": "gpt-fake-hidden",
+        "displayName": "Hidden",
+        "hidden": True,
+        "supportedReasoningEfforts": [],
+        "isDefault": False,
+    },
+]
+
+
+class Server:
+    def __init__(self):
+        self.initialized = False
+        self.threads = 0
+        self.turns = 0
+        self.server_ids = 9000
+        self.answers = {}  # server request id -> Queue
+        self.interrupts = {}  # turn id -> Event
+
+    # ---- requests the server makes of the client ----
+
+    def ask(self, method, params, wait=30.0):
+        self.server_ids += 1
+        rid = self.server_ids
+        box = queue.Queue()
+        self.answers[rid] = box
+        send({"method": method, "id": rid, "params": params})
+        try:
+            answer = box.get(timeout=wait)
+        except queue.Empty:
+            answer = {"timeout": True}
+        notify("serverRequest/resolved", {"threadId": params.get("threadId"), "requestId": rid})
+        return answer
+
+    # ---- one turn, on its own thread ----
+
+    def agent_message(self, thread, turn, item_id, parts, pause=0.0, stop=None):
+        notify("item/started", {"threadId": thread, "turnId": turn,
+                                "item": {"type": "agentMessage", "id": item_id, "text": ""}})
+        said = ""
+        for part in parts:
+            if stop is not None and stop.is_set():
+                break
+            notify("item/agentMessage/delta",
+                   {"threadId": thread, "turnId": turn, "itemId": item_id, "delta": part})
+            said += part
+            if pause:
+                time.sleep(pause)
+        notify("item/completed", {"threadId": thread, "turnId": turn,
+                                  "item": {"type": "agentMessage", "id": item_id, "text": said}})
+
+    def usage(self, thread, turn, inp=1200, cached=1000, out=30, reasoning=10):
+        notify("thread/tokenUsage/updated", {
+            "threadId": thread, "turnId": turn,
+            "tokenUsage": {
+                "total": {"inputTokens": inp, "cachedInputTokens": cached, "outputTokens": out,
+                          "reasoningOutputTokens": reasoning, "totalTokens": inp + out},
+                "last": {"inputTokens": inp, "cachedInputTokens": cached, "outputTokens": out,
+                         "reasoningOutputTokens": reasoning, "totalTokens": inp + out},
+                "modelContextWindow": 272000,
+            },
+        })
+
+    def done(self, thread, turn, status="completed", error=None):
+        notify("turn/completed", {"threadId": thread, "turn": {
+            "id": turn, "status": status, "items": [], "error": error}})
+
+    def run_turn(self, thread, turn, kind):
+        stop = self.interrupts[turn]
+        notify("turn/started", {"threadId": thread,
+                                "turn": {"id": turn, "status": "inProgress", "items": []}})
+        if kind in ("limit", "limit_noreset"):
+            error = {"message": "You've hit your usage limit. Try again later.",
+                     "codexErrorInfo": "usageLimitExceeded"}
+            notify("error", {"threadId": thread, "turnId": turn, "error": error, "willRetry": False})
+            return self.done(thread, turn, "failed", error)
+        if kind in ("unauthorized", "signed_out"):
+            error = {"message": "401 Unauthorized: sign in again", "codexErrorInfo": "unauthorized"}
+            return self.done(thread, turn, "failed", error)
+        if kind == "failed":
+            self.agent_message(thread, turn, "msg_1", ["Half a"])
+            error = {"message": "stream disconnected before completion",
+                     "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 503}}}
+            return self.done(thread, turn, "failed", error)
+        if kind == "slow":
+            self.agent_message(thread, turn, "msg_1", ["tick %d " % i for i in range(40)],
+                               pause=0.1, stop=stop)
+            if stop.is_set():
+                return self.done(thread, turn, "interrupted")
+            self.usage(thread, turn)
+            return self.done(thread, turn)
+        if kind == "die":
+            notify("item/started", {"threadId": thread, "turnId": turn,
+                                    "item": {"type": "agentMessage", "id": "msg_1", "text": ""}})
+            for part in ["Half ", "a reply"]:
+                notify("item/agentMessage/delta",
+                       {"threadId": thread, "turnId": turn, "itemId": "msg_1", "delta": part})
+            time.sleep(0.2)
+            os._exit(1)
+        if kind in ("approval", "patch"):
+            if kind == "approval":
+                item = {"type": "commandExecution", "id": "cmd_1", "command": "touch made-by-codex.txt",
+                        "cwd": "/tmp", "status": "inProgress", "commandActions": []}
+                method = "item/commandExecution/requestApproval"
+                params = {"itemId": "cmd_1", "threadId": thread, "turnId": turn,
+                          "reason": "writes a file", "command": item["command"], "cwd": "/tmp"}
+            else:
+                item = {"type": "fileChange", "id": "patch_1", "status": "inProgress",
+                        "changes": [{"path": "/tmp/a.txt", "kind": "add", "diff": "+hello\n"}]}
+                method = "item/fileChange/requestApproval"
+                params = {"itemId": "patch_1", "threadId": thread, "turnId": turn,
+                          "reason": "adds a file"}
+            notify("item/started", {"threadId": thread, "turnId": turn, "item": item})
+            answer = self.ask(method, params)
+            decision = (answer.get("result") or {}).get("decision")
+            log({"decision": decision})
+            if decision in ("accept", "acceptForSession"):
+                if kind == "approval":
+                    notify("item/commandExecution/outputDelta",
+                           {"threadId": thread, "turnId": turn, "itemId": "cmd_1", "delta": "ran\n"})
+                    item.update(status="completed", aggregatedOutput="ran\n", exitCode=0)
+                else:
+                    item.update(status="completed")
+                notify("item/completed", {"threadId": thread, "turnId": turn, "item": item})
+                self.agent_message(thread, turn, "msg_1", ["Done."])
+            elif decision == "cancel":
+                item.update(status="declined")
+                notify("item/completed", {"threadId": thread, "turnId": turn, "item": item})
+                return self.done(thread, turn, "interrupted")
+            else:
+                item.update(status="declined")
+                notify("item/completed", {"threadId": thread, "turnId": turn, "item": item})
+                self.agent_message(thread, turn, "msg_1", ["Skipped: you declined it."])
+            self.usage(thread, turn)
+            return self.done(thread, turn)
+        if kind == "tools":
+            cmd = {"type": "commandExecution", "id": "cmd_1", "command": "ls", "cwd": "/tmp",
+                   "status": "inProgress"}
+            notify("item/started", {"threadId": thread, "turnId": turn, "item": cmd})
+            notify("item/commandExecution/outputDelta",
+                   {"threadId": thread, "turnId": turn, "itemId": "cmd_1", "delta": "a.txt\nb.txt\n"})
+            cmd = dict(cmd, status="failed", aggregatedOutput="a.txt\nb.txt\n", exitCode=2)
+            notify("item/completed", {"threadId": thread, "turnId": turn, "item": cmd})
+            self.usage(thread, turn, inp=1000, cached=0, out=20, reasoning=0)
+            patch = {"type": "fileChange", "id": "patch_1", "status": "inProgress",
+                     "changes": [{"path": "/tmp/a.txt", "kind": "update", "diff": "-a\n+b\n"}]}
+            notify("item/started", {"threadId": thread, "turnId": turn, "item": patch})
+            notify("item/completed", {"threadId": thread, "turnId": turn,
+                                      "item": dict(patch, status="completed")})
+            mcp = {"type": "mcpToolCall", "id": "mcp_1", "server": "docs", "tool": "search",
+                   "status": "inProgress", "arguments": {"q": "nightloom"}, "result": None, "error": None}
+            notify("item/started", {"threadId": thread, "turnId": turn, "item": mcp})
+            notify("item/completed", {"threadId": thread, "turnId": turn, "item": dict(
+                mcp, status="completed", result={"content": [{"type": "text", "text": "found it"}]})})
+            # A web search arrives whole: no `item/started`.
+            notify("item/completed", {"threadId": thread, "turnId": turn, "item": {
+                "type": "webSearch", "id": "web_1", "query": "nightloom codex",
+                "action": {"type": "search", "query": "nightloom codex"}}})
+            self.agent_message(thread, turn, "msg_1", ["All four ran."])
+            self.usage(thread, turn, inp=1500, cached=1000, out=40, reasoning=5)
+            return self.done(thread, turn)
+        if kind == "questions":
+            a = self.ask("item/tool/requestUserInput",
+                         {"threadId": thread, "turnId": turn, "itemId": "ask_1",
+                          "questions": [{"id": "q1", "question": "Which one?"}], "autoResolutionMs": None})
+            b = self.ask("item/permissions/requestApproval",
+                         {"threadId": thread, "turnId": turn, "itemId": "perm_1", "cwd": "/tmp",
+                          "permissions": {"network": {"enabled": True}}})
+            c = self.ask("mcpServer/elicitation/request",
+                         {"threadId": thread, "turnId": turn, "serverName": "docs", "mode": "form",
+                          "message": "Fill this in", "requestedSchema": {"type": "object"}})
+            log({"unanswered": [a, b, c]})
+            self.agent_message(thread, turn, "msg_1", ["I went on without them."])
+            self.usage(thread, turn)
+            return self.done(thread, turn)
+        if kind == "nodelta":
+            notify("item/completed", {"threadId": thread, "turnId": turn, "item": {
+                "type": "reasoning", "id": "rs_1", "summary": ["Weighing it."], "content": []}})
+            notify("item/completed", {"threadId": thread, "turnId": turn, "item": {
+                "type": "agentMessage", "id": "msg_1", "text": "Whole at once."}})
+            self.usage(thread, turn)
+            return self.done(thread, turn)
+        # plain
+        notify("item/started", {"threadId": thread, "turnId": turn,
+                                "item": {"type": "reasoning", "id": "rs_1", "summary": [], "content": []}})
+        notify("item/reasoning/summaryTextDelta",
+               {"threadId": thread, "turnId": turn, "itemId": "rs_1", "summaryIndex": 0,
+                "delta": "Thinking it over."})
+        notify("item/completed", {"threadId": thread, "turnId": turn, "item": {
+            "type": "reasoning", "id": "rs_1", "summary": ["Thinking it over."], "content": []}})
+        self.agent_message(thread, turn, "msg_1", ["Hello", " from", " Codex."], pause=0.01)
+        self.usage(thread, turn)
+        self.done(thread, turn)
+
+    # ---- requests the client makes ----
+
+    def handle(self, msg):
+        method = msg.get("method")
+        rid = msg.get("id")
+        params = msg.get("params") or {}
+        if method is None:
+            # An answer to something this server asked.
+            box = self.answers.pop(rid, None)
+            if box is not None:
+                box.put(msg)
+            return
+        if rid is None:
+            if method == "initialized":
+                self.initialized = True
+            return
+
+        def ok(result):
+            send({"id": rid, "result": result})
+
+        def err(message, code=-32600, data=None):
+            error = {"code": code, "message": message}
+            if data is not None:
+                error["data"] = data
+            send({"id": rid, "error": error})
+
+        if method == "initialize":
+            return ok({"userAgent": "fake-codex/0.0.1", "platformFamily": "unix", "platformOs": "macos"})
+        if not self.initialized:
+            return err("Not initialized")
+        kind = scenario()
+        if method == "test/exit":
+            os._exit(0)
+        if method == "model/list":
+            if kind == "signed_out":
+                return err("Not signed in", data={"type": "unauthorized"})
+            return ok({"data": MODELS, "nextCursor": None})
+        if method == "account/rateLimits/read":
+            if kind == "limit_noreset":
+                return err("rate limits are unavailable")
+            return ok({"rateLimits": {
+                "limitId": "codex", "limitName": None,
+                "primary": {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": 1790000000},
+                "secondary": {"usedPercent": 40, "windowDurationMins": 10080, "resetsAt": 1790500000},
+                "rateLimitReachedType": None}})
+        if method == "thread/start":
+            self.threads += 1
+            thread = "thr_fake_%d_%d" % (os.getpid(), self.threads)
+            ok({"thread": {"id": thread, "sessionId": thread, "preview": "", "ephemeral": False,
+                           "modelProvider": "openai"}, "model": params.get("model") or "gpt-fake-large"})
+            return notify("thread/started", {"thread": {"id": thread}})
+        if method == "thread/resume":
+            thread = params.get("threadId")
+            if not thread:
+                return err("threadId is required")
+            return ok({"thread": {"id": thread, "ephemeral": False}})
+        if method == "turn/start":
+            thread = params.get("threadId")
+            if not thread:
+                return err("threadId is required")
+            self.turns += 1
+            turn = "turn_%d" % self.turns
+            self.interrupts[turn] = threading.Event()
+            ok({"turn": {"id": turn, "status": "inProgress", "items": [], "error": None}})
+            worker = threading.Thread(target=self.run_turn, args=(thread, turn, kind), daemon=True)
+            return worker.start()
+        if method == "turn/interrupt":
+            stop = self.interrupts.get(params.get("turnId"))
+            if stop is not None:
+                stop.set()
+            return ok({})
+        return err("Unknown method: %s" % method, code=-32601)
+
+
+def app_server():
+    log({"pid": os.getpid()})
+    server = Server()
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        log(msg)
+        server.handle(msg)
+
+
+def main(argv):
+    if argv[:1] == ["--version"]:
+        print("codex-cli 0.0.1-fake")
+        return 0
+    if argv[:2] == ["login", "status"]:
+        if scenario() == "signed_out":
+            print("Not logged in")
+            return 1
+        # A real CLI prints who is signed in here; the app must never show or keep this line.
+        print("Logged in using ChatGPT as someone@example.org")
+        return 0
+    if argv[:1] == ["logout"]:
+        log({"cli": "logout"})
+        print("Successfully logged out")
+        return 0
+    if argv[:1] == ["app-server"]:
+        app_server()
+        return 0
+    sys.stderr.write("fake codex: unknown arguments %r\n" % (argv,))
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

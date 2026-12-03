@@ -187,6 +187,10 @@ pub struct Recorder<'a> {
     cache_key: Option<CacheKey>,
     /// Item 766: the secrets kept out of every block written.
     scrub: crate::secret::Scrub,
+    /// What a reply's cache lives for when its usage does not say: this
+    /// engine's measured hour, unless another engine records through here
+    /// (item 1120: Codex's cache is not Nightloom's to time, so `None`).
+    default_ttl: Option<CacheTtl>,
 }
 
 /// The cache-relevant settings of a Claude Code spawn (nightshift backlog
@@ -225,7 +229,16 @@ impl<'a> Recorder<'a> {
             subagents: Vec::new(),
             cache_key: None,
             scrub: crate::secret::Scrub::default(),
+            default_ttl: Some(CLAUDE_CODE_CACHE_TTL),
         }
+    }
+
+    /// The cache lifetime recorded when a reply's usage names none (item
+    /// 1120). `None` for an engine whose cache this build cannot time: the
+    /// Codex engine records through this recorder and must not claim Claude
+    /// Code's measured hour.
+    pub fn default_cache_ttl(&mut self, ttl: Option<CacheTtl>) {
+        self.default_ttl = ttl;
     }
 
     /// The secrets to keep out of the log (item 766): every block this
@@ -492,7 +505,7 @@ impl<'a> Recorder<'a> {
             std::mem::take(&mut self.usage),
             None,
             self.sent_at,
-            Some(CLAUDE_CODE_CACHE_TTL),
+            self.default_ttl,
             self.cache_key.clone(),
         );
         self.wrote = true;
