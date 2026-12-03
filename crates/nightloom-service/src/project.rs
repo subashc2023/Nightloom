@@ -740,6 +740,13 @@ pub fn set_config_dir(path: impl Into<PathBuf>) -> bool {
     CONFIG_OVERRIDE.set(path.into()).is_ok()
 }
 
+/// The test suite's override alone, never his real home (item 1118: a test
+/// turn must not read or write `~/.nightloom`).
+#[cfg(test)]
+pub(crate) fn config_override() -> Option<PathBuf> {
+    CONFIG_OVERRIDE.get().cloned()
+}
+
 /// `~/.nightloom`: the user's own `AGENTS.md`, the project registry, and one
 /// directory per project holding its chats and notes.
 ///

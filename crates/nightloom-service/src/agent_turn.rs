@@ -270,6 +270,30 @@ pub async fn run_agent_turn(
         ask,
     } = run;
     let workspace = agent.spec().workspace.clone();
+    // Item 1118: what changed in the Notes tab since this chat's last turn
+    // rides after his words, on the wire only (past the cached prefix);
+    // an aside's block (775) in his text already names its own files.
+    let notes_record = ask_dir
+        .as_deref()
+        .map(|d| d.join(crate::notes_since::MANIFEST_FILE));
+    let notes_places = crate::notes_since::Places::for_workspace(&workspace);
+    let wire_note = match &notes_record {
+        Some(record) => {
+            let (record, places) = (record.clone(), notes_places.clone());
+            let skip = crate::notes_since::aside_paths(&input.text);
+            let note = tokio::task::spawn_blocking(move || {
+                crate::notes_since::note_for(&record, &places, &skip)
+            })
+            .await
+            .ok()
+            .flatten();
+            match (wire_note, note) {
+                (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")),
+                (a, b) => a.or(b),
+            }
+        }
+        None => wire_note,
+    };
     let before = session.events().len();
     let started = std::time::Instant::now();
     let result = turn_body(
@@ -299,6 +323,18 @@ pub async fn run_agent_turn(
         .await
     {
         env.notice(notice);
+    }
+    // Item 1118: the files as the turn left them — its own writes included,
+    // so they are never told back. Not when the model never read the
+    // message (a failure, a stop in the council, no session named): the
+    // next message tells the same changes again.
+    let read =
+        matches!(&result, Ok(AgentTurnEnd::Done { outcome, .. }) if outcome.session_id.is_some());
+    if read && let Some(record) = notes_record {
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::notes_since::mark_seen(&record, &notes_places)
+        })
+        .await;
     }
     let outcome = match &result {
         _ if cancel.is_cancelled() => "stopped",
@@ -1559,6 +1595,221 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns"
         fn timing(&self) -> Option<Arc<TurnTiming>> {
             Some(self.timing.clone())
         }
+    }
+
+    /// Item 1118: a chat's first turn adds nothing and takes the record; a
+    /// note he edits between turns rides the next message's wire, after his
+    /// words, with its changed lines; the log keeps only what he typed; the
+    /// turn after that, with nothing changed, carries no block.
+    #[tokio::test]
+    async fn notes_he_changed_ride_the_next_message_on_the_wire_only() {
+        let home = std::env::temp_dir().join(format!("nightloom-home-{}", std::process::id()));
+        crate::project::set_config_dir(&home);
+        let home = crate::project::config_dir().unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("nightloom-1118-turn-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".agents")).unwrap();
+        let cli = stand_in(&dir);
+        let seen = dir.join("stdin.txt");
+        let body = std::fs::read_to_string(&cli).unwrap().replacen(
+            "#!/bin/sh\n",
+            &format!(
+                "#!/bin/sh\nhead -n 1 >> '{}'\necho '=====' >> '{}'\n",
+                seen.display(),
+                seen.display()
+            ),
+            1,
+        );
+        std::fs::write(&cli, body).unwrap();
+        let note = dir.join(".agents/plan.md");
+        std::fs::write(&note, "# Plan\nship friday\n").unwrap();
+        let mut session = Session::start(&dir, ChatMode::Normal, ChatKind::Build).unwrap();
+        let ask_dir = dir.join("ask").join(&session.id);
+        let mut spec = AgentSpec::new(&dir);
+        spec.binary = cli;
+        let mut agent = ClaudeCodeAgent::new(spec);
+        let ask = AskGate::new();
+        let chat = session.id.clone();
+        let env = Env {
+            timing: TurnTiming::begin(turn_timing::DESKTOP, None, None),
+        };
+        for (i, said) in ["FIRST", "SECOND", "THIRD"].into_iter().enumerate() {
+            if i == 1 {
+                std::fs::write(&note, "# Plan\nship monday\n").unwrap();
+                let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+                std::fs::File::options()
+                    .append(true)
+                    .open(&note)
+                    .unwrap()
+                    .set_modified(later)
+                    .unwrap();
+            }
+            let cancel = CancellationToken::new();
+            let end = run_agent_turn(
+                AgentTurnRun {
+                    agent: &mut agent,
+                    session: &mut session,
+                    chat_id: &chat,
+                    input: TurnInput::from(said),
+                    spoken: false,
+                    wire_note: None,
+                    council: None,
+                    cancel: &cancel,
+                    ask_dir: Some(ask_dir.clone()),
+                    ask: &ask,
+                },
+                &env,
+            )
+            .await;
+            assert!(
+                matches!(end, Ok(AgentTurnEnd::Done { .. })),
+                "{:?}",
+                end.err()
+            );
+        }
+        let wire = std::fs::read_to_string(&seen).unwrap();
+        let turns: Vec<&str> = wire.split("=====").collect();
+        assert!(!turns[0].contains(crate::notes_since::OPEN), "{}", turns[0]);
+        let second = turns[1];
+        let (words, block) = (
+            second.find("SECOND").unwrap(),
+            second.find(crate::notes_since::OPEN).expect(second),
+        );
+        assert!(words < block, "after his words: {second}");
+        assert!(second.contains("`.agents/plan.md` (+1 −1)"), "{second}");
+        assert!(second.contains("ship monday"), "{second}");
+        assert!(!turns[2].contains(crate::notes_since::OPEN), "{}", turns[2]);
+        let typed: Vec<String> = session
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::UserMessage { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(typed, vec!["FIRST", "SECOND", "THIRD"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 1118: a turn the model never read (the CLI died before naming a
+    /// session) leaves the record as it was, so the next message tells the
+    /// same changes again.
+    #[tokio::test]
+    async fn a_failed_turn_leaves_the_notes_record_for_the_next_message() {
+        let home = std::env::temp_dir().join(format!("nightloom-home-{}", std::process::id()));
+        crate::project::set_config_dir(&home);
+        let dir =
+            std::env::temp_dir().join(format!("nightloom-1118-fail-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".agents")).unwrap();
+        let note = dir.join(".agents/plan.md");
+        std::fs::write(&note, "one\n").unwrap();
+        let mut session = Session::start(&dir, ChatMode::Normal, ChatKind::Build).unwrap();
+        let ask_dir = dir.join("ask").join(&session.id);
+        let record = ask_dir.join(crate::notes_since::MANIFEST_FILE);
+        let places = crate::notes_since::Places::for_workspace(&dir);
+        crate::notes_since::mark_seen(&record, &places);
+        std::fs::write(&note, "one\ntwo\n").unwrap();
+        let mut spec = AgentSpec::new(&dir);
+        spec.binary = "/usr/bin/false".into();
+        let mut agent = ClaudeCodeAgent::new(spec);
+        let ask = AskGate::new();
+        let chat = session.id.clone();
+        let env = Env {
+            timing: TurnTiming::begin(turn_timing::DESKTOP, None, None),
+        };
+        let cancel = CancellationToken::new();
+        let _ = run_agent_turn(
+            AgentTurnRun {
+                agent: &mut agent,
+                session: &mut session,
+                chat_id: &chat,
+                input: TurnInput::from("hi"),
+                spoken: false,
+                wire_note: None,
+                council: None,
+                cancel: &cancel,
+                ask_dir: Some(ask_dir.clone()),
+                ask: &ask,
+            },
+            &env,
+        )
+        .await;
+        let still = crate::notes_since::note_for(&record, &places, &Default::default());
+        assert!(still.is_some_and(|n| n.contains("+ two")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 1118's cache proof, on the real CLI (Haiku, a throwaway folder,
+    /// three turns): the turn after a note edit reads the whole earlier
+    /// prefix from cache — the block rides after it. Run by hand:
+    /// `cargo test -p nightloom-service --lib -- --ignored live_notes_block_keeps_the_cache --nocapture`.
+    #[tokio::test]
+    #[ignore = "runs the installed Claude Code CLI (3 model turns)"]
+    async fn live_notes_block_keeps_the_cache() {
+        let home = std::env::temp_dir().join(format!("nightloom-home-{}", std::process::id()));
+        crate::project::set_config_dir(&home);
+        let dir =
+            std::env::temp_dir().join(format!("nightloom-1118-live-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".agents")).unwrap();
+        let note = dir.join(".agents/plan.md");
+        std::fs::write(&note, "# Plan\nship friday\n").unwrap();
+        let mut session = Session::start(&dir, ChatMode::Normal, ChatKind::Build).unwrap();
+        let ask_dir = dir.join("ask").join(&session.id);
+        let mut spec = AgentSpec::new(&dir);
+        spec.model = Some("haiku".into());
+        let mut agent = ClaudeCodeAgent::new(spec);
+        let ask = AskGate::new();
+        let chat = session.id.clone();
+        let env = Env {
+            timing: TurnTiming::begin(turn_timing::DESKTOP, None, None),
+        };
+        let mut reads = Vec::new();
+        for i in 0..3 {
+            if i == 2 {
+                std::fs::write(&note, "# Plan\nship monday\n").unwrap();
+            }
+            let cancel = CancellationToken::new();
+            let end = run_agent_turn(
+                AgentTurnRun {
+                    agent: &mut agent,
+                    session: &mut session,
+                    chat_id: &chat,
+                    input: TurnInput::from("Reply with the single word OK."),
+                    spoken: false,
+                    wire_note: None,
+                    council: None,
+                    cancel: &cancel,
+                    ask_dir: Some(ask_dir.clone()),
+                    ask: &ask,
+                },
+                &env,
+            )
+            .await;
+            let Ok(AgentTurnEnd::Done { outcome, .. }) = end else {
+                panic!("turn {i} failed: {:?}", end.err());
+            };
+            let first = outcome.first_round.unwrap_or(outcome.usage);
+            println!(
+                "turn {}: first round input {} cache_read {} cache_write {}; reply {:?}",
+                i + 1,
+                first.input_tokens,
+                first.cache_read_tokens.unwrap_or(0),
+                first.cache_write_tokens.unwrap_or(0),
+                outcome.text
+            );
+            reads.push((
+                first.cache_read_tokens.unwrap_or(0),
+                first.cache_write_tokens.unwrap_or(0),
+            ));
+        }
+        // Turn 3 (with the block) reads at least everything turn 2 read and
+        // wrote: the whole earlier prefix, nothing of it rewritten.
+        assert!(
+            reads[2].0 >= reads[1].0 + reads[1].1,
+            "cache broken: {reads:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Item 1058: after his Compact the next message starts a fresh session
