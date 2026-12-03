@@ -1172,6 +1172,17 @@ impl FlyWarm {
 /// Run a staged ping with the CLI and read its `result` line.
 pub async fn run_cli(staged: Staged, cancel: CancellationToken) -> Result<PingResult, String> {
     use tokio::io::{AsyncBufReadExt, BufReader};
+    // Item 1112: the fork's `total_cost_usd` starts from the session's
+    // running cost (item 675), so the ping's own cost is the total less
+    // what its copy of the transcript restores, as the Mac's ping reads it.
+    // Read before the CLI runs.
+    let restored = {
+        let file = staged.session_file.clone();
+        tokio::task::spawn_blocking(move || crate::session_figures::restored_cost_of_file(&file))
+            .await
+            .ok()
+            .flatten()
+    };
     let mut cmd = tokio::process::Command::new(crate::agent::resolve_binary(&staged.binary));
     cmd.args(&staged.argv)
         .current_dir(&staged.cwd)
@@ -1211,7 +1222,9 @@ pub async fn run_cli(staged: Staged, cancel: CancellationToken) -> Result<PingRe
         () = tokio::time::sleep(PING_WALL) => return Err("the ping ran over five minutes".into()),
     };
     let v = result.ok_or("the CLI ended without a result")?;
-    Ok(parse_result(&v))
+    let mut r = parse_result(&v);
+    r.cost_usd = crate::session_figures::own_cost(r.cost_usd, restored);
+    Ok(r)
 }
 
 /// A CLI `result` line as a ping's figures.

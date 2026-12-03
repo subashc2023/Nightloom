@@ -457,6 +457,14 @@ pub fn restored_cost_in(projects: &Path, id: &str) -> Option<f64> {
         .and_then(Value::as_f64)
 }
 
+/// [`restored_cost_in`] for a transcript file named directly (the Away
+/// server's staged session copy, item 1112).
+pub fn restored_cost_of_file(path: &Path) -> Option<f64> {
+    last_cost_state(path)?
+        .get("totalCostUSD")
+        .and_then(Value::as_f64)
+}
+
 /// [`restored_cost_in`] under the CLI's own projects folder.
 pub fn restored_cost(id: &str) -> Option<f64> {
     restored_cost_in(&crate::agent::cli_session::projects_dir()?, id)

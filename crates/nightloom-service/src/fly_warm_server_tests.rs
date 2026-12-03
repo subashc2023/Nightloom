@@ -1293,6 +1293,46 @@ async fn run_cli_reads_the_result_with_the_staged_environment() {
     assert_eq!(none.unwrap_err(), "the CLI ended without a result");
 }
 
+/// Item 1112: a fork's `total_cost_usd` starts from the session's running
+/// cost, so the server's ping line shows the cost the Mac's shows for the
+/// same 159,013-token cache read (both: total less the restored cost,
+/// `session_figures::own_cost`), not the whole session's $1.30.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_ping_costs_what_it_added_not_the_sessions_running_total() {
+    let r = Rig::new("cost");
+    let staged = sh(
+        &r.root,
+        r#"printf '{"type":"result","is_error":false,"result":"ok","total_cost_usd":1.3027,"usage":{"cache_read_input_tokens":159013,"cache_creation_input_tokens":0,"input_tokens":3,"output_tokens":2}}\n'"#,
+        vec![],
+    );
+    std::fs::write(
+        &staged.session_file,
+        "{\"type\":\"user\"}\n{\"type\":\"cost-state\",\"totalCostUSD\":1.2724}\n",
+    )
+    .unwrap();
+    let got = run_cli(staged, CancellationToken::new()).await.unwrap();
+    assert_eq!(got.cache_read, 159_013);
+    let cost = got.cost_usd.unwrap();
+    assert!((cost - 0.0303).abs() < 1e-9, "{cost}");
+    // The Mac's path, over the same two figures.
+    let mac = crate::session_figures::own_cost(Some(1.3027), Some(1.2724)).unwrap();
+    assert!((mac - cost).abs() < 1e-12);
+    // No cost-state in the copy: the total stands, as on the Mac.
+    std::fs::write(r.root.join("s.jsonl"), "{\"type\":\"user\"}\n").unwrap();
+    let again = run_cli(
+        sh(
+            &r.root,
+            r#"printf '{"type":"result","total_cost_usd":0.5}\n'"#,
+            vec![],
+        ),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.cost_usd, Some(0.5));
+}
+
 /// A cancelled ping's process is killed, not left running.
 #[cfg(unix)]
 #[tokio::test]
