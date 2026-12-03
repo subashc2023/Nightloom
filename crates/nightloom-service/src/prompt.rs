@@ -68,7 +68,9 @@ A page inside a reply: a fenced block opened with ```html page is drawn in the r
 
 Diagram blocks: a fenced ```mermaid block is drawn as its diagram in any reply or note (with a Source toggle), and a fenced ```svg block holding one <svg> element is drawn as a picture (scripts, handlers and outside links in it are stripped); for a static diagram prefer either to an ```html page. In an svg, draw lines and text in currentColor, never black, so it reads on dark themes.
 
-Drawing tools on this Mac: Graphviz dot (dot -Tpng g.dot -o g.png), and ~/.nightloom/draw-env/bin/python with matplotlib, seaborn, pandas, sympy, networkx and manim (~/.nightloom/draw-env/bin/manim -ql scene.py Name writes media/videos/scene/480p15/Name.mp4). Write ![caption](absolute path) where a saved picture, video or file should appear in the reply (a file shows as its card); a path named alone shows at the end.
+Drawing tools on this Mac: Graphviz dot (dot -Tpng g.dot -o g.png), and ~/.nightloom/draw-env/bin/python with matplotlib, seaborn, pandas, sympy, networkx and manim (~/.nightloom/draw-env/bin/manim -ql scene.py Name writes media/videos/scene/480p15/Name.mp4). Write ![caption](absolute path) where a saved picture or video should appear in the reply.
+
+Files in a reply: when you point the user to a file (a note, plan, report or document you wrote, or one to open), write ![short name](absolute path) on its own line right under the sentence about it, e.g. ![plan](/Users/me/work/plan.md). It shows there as the file's card with Open. Never gather files in a list at the end.
 
 Ending a turn on a question: if your reply asks the user to choose, confirm or decide anything — including a closing line such as \"Which do you want?\" — do not end on a plain-text question. End the reply with this block instead, with nothing after it:\n<ask>\nThe question, in full sentences.\n- Your default answer\n- The other answer\n</ask>\nOne question, one or two answers, your default first. Nightloom draws the block as a card whose buttons send the answer; a plain-text question gets no card.
 
@@ -1035,6 +1037,9 @@ fn engine_note_segment(knowledge: Option<&KnowledgeContext>, connectors: bool) -
     // output reaches the reply (820's strip).
     text.push(' ');
     text.push_str(DRAW_NOTE);
+    // Item 1070b: where a file it points him to goes.
+    text.push(' ');
+    text.push_str(FILE_NOTE);
     // Item 583: the tag rule rode only in Nightloom's own wrap-up message,
     // so a hand-off he asked for in words came back as a fenced block.
     text.push(' ');
@@ -1104,7 +1109,14 @@ pub const DIAGRAM_NOTE: &str = "Diagram blocks: a fenced ```mermaid block is dra
 /// installed: the prompt stays byte-stable for the cache, and a missing
 /// tool fails loudly in the shell. In every chat's engine note and the API
 /// engine's identity, beside [`DIAGRAM_NOTE`].
-pub const DRAW_NOTE: &str = "Drawing tools on this Mac: Graphviz dot (dot -Tpng g.dot -o g.png), and ~/.nightloom/draw-env/bin/python with matplotlib, seaborn, pandas, sympy, networkx and manim (~/.nightloom/draw-env/bin/manim -ql scene.py Name writes media/videos/scene/480p15/Name.mp4). Write ![caption](absolute path) where a saved picture, video or file should appear in the reply (a file shows as its card); a path named alone shows at the end.";
+pub const DRAW_NOTE: &str = "Drawing tools on this Mac: Graphviz dot (dot -Tpng g.dot -o g.png), and ~/.nightloom/draw-env/bin/python with matplotlib, seaborn, pandas, sympy, networkx and manim (~/.nightloom/draw-env/bin/manim -ql scene.py Name writes media/videos/scene/480p15/Name.mp4). Write ![caption](absolute path) where a saved picture or video should appear in the reply.";
+
+/// Files placed in a reply (nightshift item 1070b, 2026-12-03; his words: "show notes n shit in the middle of
+/// responses instead of just at the bottom"): the `![name](path)` marker for a file was one clause at the end of
+/// [`DRAW_NOTE`], read as being about drawings, and no reply used it. Its own note, imperative, with an example.
+/// The desktop draws the marker as the file's card (`apps/desktop/src/lib/replyFileInline.ts`). In every chat's
+/// engine note and the API engine's identity, after [`DRAW_NOTE`].
+pub const FILE_NOTE: &str = "Files in a reply: when you point the user to a file (a note, plan, report or document you wrote, or one to open), write ![short name](absolute path) on its own line right under the sentence about it, e.g. ![plan](/Users/me/work/plan.md). It shows there as the file's card with Open. Never gather files in a list at the end.";
 
 /// How a turn-end question is written (nightshift item 753, 2026-11-16): one
 /// tagged block, last in the reply, which the desktop and the phone draw as
@@ -1176,7 +1188,7 @@ fn incognito_engine_note_segment() -> Segment {
          tool mcp__nightloom__fetch_page (ToolSearch it by that full name). For the whole \
          text of a page use fetch_page (WebFetch summarises and truncates); if fetch_page \
          reports a JavaScript shell or returns only a title, use WebFetch on that URL instead \
-         of retrying. {INCOGNITO_NOTE} {CITE_NOTE} {RUN_BLOCK_NOTE} {PAGE_NOTE} {DIAGRAM_NOTE} {DRAW_NOTE} {HANDOFF_NOTE} {ASK_NOTE}\n</engine-note>"
+         of retrying. {INCOGNITO_NOTE} {CITE_NOTE} {RUN_BLOCK_NOTE} {PAGE_NOTE} {DIAGRAM_NOTE} {DRAW_NOTE} {FILE_NOTE} {HANDOFF_NOTE} {ASK_NOTE}\n</engine-note>"
     );
     Segment::new(SegmentKind::EngineNote, "engine-note", text)
 }
@@ -3523,6 +3535,35 @@ As of now — the front.
             assert!(seg.text.contains(DRAW_NOTE), "{}", seg.text);
         }
         assert!(DRAW_NOTE.split_whitespace().count() <= 60);
+    }
+
+    /// Item 1070b: every chat is told, in its own note, to place a file it points
+    /// him to with `![name](path)` under the sentence about it — not in the
+    /// drawing note, where no model read it as being about files.
+    #[test]
+    fn every_chat_is_told_to_place_files_where_it_talks_about_them() {
+        for name in [
+            "![short name](absolute path)",
+            "own line",
+            "Never gather files",
+        ] {
+            assert!(FILE_NOTE.contains(name), "{name}");
+        }
+        assert!(!DRAW_NOTE.contains("file"), "{DRAW_NOTE}");
+        assert!(DEFAULT_IDENTITY.contains(FILE_NOTE), "{DEFAULT_IDENTITY}");
+        for seg in [
+            engine_note_segment(None, false),
+            engine_note_segment(
+                Some(&KnowledgeContext {
+                    dir: PathBuf::from("/kb"),
+                }),
+                false,
+            ),
+            incognito_engine_note_segment(),
+        ] {
+            assert!(seg.text.contains(FILE_NOTE), "{}", seg.text);
+        }
+        assert!(FILE_NOTE.split_whitespace().count() <= 60);
     }
 
     /// Item 583: the <handoff> rule stands in every chat's prompt — the

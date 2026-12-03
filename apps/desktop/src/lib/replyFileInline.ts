@@ -17,6 +17,20 @@ import { resolveMedia } from "./replyMedia";
 import "./replyMediaInline.css";
 
 export const FILE_MOUNT_CLASS = "md-file-mount";
+/** Block elements a reply draws: anything else directly in it is a paragraph's loose inline text. */
+const BLOCK = /^(P|UL|OL|DL|PRE|DIV|TABLE|BLOCKQUOTE|H[1-6]|HR|SECTION|DETAILS|FIGURE|ASIDE|NAV)$/;
+
+/** Item 1070b: the block holding a named file's card under the paragraph that first names it. */
+export const FILE_ANCHOR_CLASS = "md-file-anchor";
+
+/** Item 1070b: a file found on disk that a prose paragraph names, its card to stand under that paragraph. */
+export interface AnchoredFile {
+  path: string;
+  /** The path as the reply wrote it, to find the paragraph by. */
+  written: string;
+  label: string;
+  size: number;
+}
 
 export interface FoundFile {
   path: string;
@@ -26,6 +40,8 @@ export interface FoundFile {
 export interface ReplyFileInlineOptions {
   /** The chat's folders, the first resolving a relative path. */
   roots: string[];
+  /** Item 1070b: files a paragraph names (settled replies only), each drawn under the first paragraph naming it. */
+  anchored?: AnchoredFile[];
   /** Which of these paths are files on disk, in order (`api.namedFiles`). */
   lookup: (paths: string[]) => Promise<(FoundFile | null)[]>;
   label: (path: string) => string;
@@ -49,6 +65,31 @@ export function placedFile(el: Element, roots: string[]): { written: string; pat
   return { written, path: resolveMedia(written, roots), caption };
 }
 
+/**
+ * Item 1070b: the files found on disk, split — one a prose paragraph names (`paragraphFileTargets`) stands
+ * under that paragraph; the rest keep their card under the reply. `found[i]` answers `candidates[i]`; a file
+ * not found (null), a placed one and a memory file the hits already link are neither.
+ */
+export function splitNamed(
+  found: (FoundFile | null)[],
+  candidates: { path: string }[],
+  para: { written: string; path: string }[],
+  skip: (path: string) => boolean,
+  label: (path: string) => string,
+): { down: { path: string; label: string; size: number }[]; under: AnchoredFile[] } {
+  const inPara = new Map(para.map((t) => [t.path, t.written]));
+  const down: { path: string; label: string; size: number }[] = [];
+  const under: AnchoredFile[] = [];
+  found.forEach((f, i) => {
+    if (!f || skip(f.path)) return;
+    const card = { path: f.path, label: label(f.path), size: f.size };
+    const written = inPara.get(candidates[i]?.path ?? "");
+    if (written !== undefined) under.push({ ...card, written });
+    else down.push(card);
+  });
+  return { down, under };
+}
+
 /** The resolved paths of the files a reply's text places (for the cards under it to leave out). */
 export function placedPaths(written: string[], roots: string[]): Set<string> {
   return new Set(written.map((w) => resolveMedia(w, roots)));
@@ -68,7 +109,88 @@ export function replyFileInline(node: HTMLElement, options: ReplyFileInlineOptio
     void unmount(m.app);
     el.querySelector(`:scope > .${FILE_MOUNT_CLASS}`)?.remove();
   };
+  // Item 1070b: the cards under paragraphs, by path.
+  const under = new Map<string, { app: Record<string, unknown>; wrap: HTMLElement; para: Node | null; key: string }>();
+  const unanchor = (path: string) => {
+    const u = under.get(path);
+    if (!u) return;
+    under.delete(path);
+    void unmount(u.app);
+    u.wrap.remove();
+  };
+  /**
+   * Where the first prose paragraph naming `written` ends: a `<p>` (or a quote's) — not a list, a table, code
+   * or any other block — or a run of loose inline text, which is how a reply's first paragraph is drawn.
+   */
+  const paraOf = (written: string): Node | null => {
+    const names = (nodes: Node[]) =>
+      nodes.some((n) => {
+        if ((n.textContent ?? "").includes(written)) return true;
+        if (!(n instanceof Element)) return false;
+        // A path given as a link's target, `[the plan](/x/plan.md)`, shows its words, not the path.
+        const links = n.matches("a[href]") ? [n] : Array.from(n.querySelectorAll("a[href]"));
+        return links.some((a) => (a.getAttribute("href") ?? "").includes(written));
+      });
+    const walk = (box: Element): Node | null => {
+      let run: Node[] = [];
+      const flush = () => {
+        const hit = run.length > 0 && names(run) ? run[run.length - 1] : null;
+        run = [];
+        return hit;
+      };
+      for (const c of Array.from(box.childNodes)) {
+        if (c instanceof Element && (BLOCK.test(c.tagName) || c.classList.contains(FILE_ANCHOR_CLASS))) {
+          const hit = flush();
+          if (hit) return hit;
+          if (c.tagName === "P" && names([c])) return c;
+          if (c.tagName === "BLOCKQUOTE") {
+            const inner = walk(c);
+            if (inner) return inner;
+          }
+          continue;
+        }
+        run.push(c);
+      }
+      return flush();
+    };
+    return walk(node);
+  };
+  const anchor = () => {
+    const want = opts.anchored ?? [];
+    const keep = new Set(want.map((a) => a.path));
+    for (const path of Array.from(under.keys())) if (!keep.has(path)) unanchor(path);
+    for (const a of want) {
+      // A paragraph that no longer stands (redrawn), or a file the reply does not name there, is found again;
+      // one whose paragraph is gone goes at the reply's end — never lost.
+      const para = paraOf(a.written);
+      const key = `${a.label}\0${a.size}`;
+      const had = under.get(a.path);
+      if (had && had.key === key && had.para === para && had.wrap.isConnected && had.wrap.parentNode === (para?.parentNode ?? node)) continue;
+      unanchor(a.path);
+      const wrap = document.createElement("div");
+      wrap.className = FILE_ANCHOR_CLASS;
+      if (para) {
+        // After the paragraph and any cards already under it, in the order the reply names them.
+        let after: Node = para;
+        while (after.nextSibling instanceof Element && after.nextSibling.classList.contains(FILE_ANCHOR_CLASS)) after = after.nextSibling;
+        after.parentNode?.insertBefore(wrap, after.nextSibling);
+      } else node.appendChild(wrap);
+      const app = mount(ReplyFileCard, {
+        target: wrap,
+        props: {
+          path: a.path,
+          label: a.label,
+          caption: "",
+          size: a.size,
+          onopen: (p: string, e: MouseEvent) => opts.onopen(p, e),
+          onreveal: (p: string) => opts.onreveal(p),
+        },
+      });
+      under.set(a.path, { app, wrap, para, key });
+    }
+  };
   const dress = () => {
+    anchor();
     for (const el of Array.from(made.keys())) if (!node.contains(el)) drop(el);
     const ask: string[] = [];
     for (const el of Array.from(node.querySelectorAll(`.${FILE_CLASS}`))) {
@@ -128,6 +250,7 @@ export function replyFileInline(node: HTMLElement, options: ReplyFileInlineOptio
     update(next: ReplyFileInlineOptions) {
       const changed = next.roots.join("\0") !== opts.roots.join("\0");
       opts = next;
+      anchor();
       if (changed) {
         known.clear();
         for (const el of Array.from(made.keys())) drop(el);
@@ -138,6 +261,7 @@ export function replyFileInline(node: HTMLElement, options: ReplyFileInlineOptio
       alive = false;
       obs.disconnect();
       for (const el of Array.from(made.keys())) drop(el);
+      for (const path of Array.from(under.keys())) unanchor(path);
     },
   };
 }

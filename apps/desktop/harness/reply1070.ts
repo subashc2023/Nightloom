@@ -38,7 +38,17 @@ const placed = [
 const before = placed
   .replace(`![Library v0 generation prompt](${D}/.agents/notes/2026-11-30-library-v0-generation-prompt.md)`, `It is in \`.agents/notes/2026-11-30-library-v0-generation-prompt.md\`.`)
   .replace(` (![Retrieval paper](${D}/papers/retrieval.pdf))`, ` (\`papers/retrieval.pdf\`)`);
-const text = q.get("before") === "1" ? before : placed;
+// Item 1070b: the model forgot the marker — files named bare, mid-paragraph; the log only in a list.
+const named = [
+  `I wrote the generation prompt for your multi-model chats to ${D}/.agents/notes/2026-11-30-library-v0-generation-prompt.md, so you can read it before we curate.`,
+  "",
+  `It follows the structure of the retrieval paper (${D}/papers/retrieval.pdf), section 3 especially.`,
+  "",
+  "The question from my last message still stands: do you want the shelf grouped by year or by topic?",
+  "",
+  `- the full run's log: ${D}/logs/run.log`,
+].join("\n");
+const text = q.get("named") === "1" ? named : q.get("before") === "1" ? before : placed;
 document.title = "harness 1070";
 
 if (q.get("phone") === "1") {
@@ -65,5 +75,6 @@ setTimeout(() => {
   const inline = [...document.querySelectorAll("[data-reply-file]")].map((e) => e.getAttribute("data-reply-file")!.split("/").pop());
   const chips = document.querySelectorAll(".md-file").length;
   const under = [...document.querySelectorAll(".cards .card.file")].map((e) => e.textContent?.trim().split(/\s+/)[1]);
-  say(`${q.get("phone") === "1" ? "phone" : q.get("classic") === "1" ? "classic" : "jarvis"}${q.get("before") === "1" ? " (before)" : ""} · placed cards: ${inline.join(", ") || "none"} · chips: ${chips} · cards under the reply: ${under.join(", ") || "none"}`);
+  const anchored = [...document.querySelectorAll(".md-file-anchor [data-reply-file]")].map((e) => e.getAttribute("data-reply-file")!.split("/").pop());
+  say(`${q.get("phone") === "1" ? "phone" : q.get("classic") === "1" ? "classic" : "jarvis"}${q.get("before") === "1" ? " (before)" : ""} · placed cards: ${inline.join(", ") || "none"} · chips: ${chips} · under paragraphs: ${anchored.join(", ") || "none"} · cards under the reply: ${under.join(", ") || "none"}`);
 }, 1200);

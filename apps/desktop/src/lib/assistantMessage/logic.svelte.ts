@@ -21,8 +21,8 @@ import { type IconName } from "../icons";
 import { fmtTokens, sizeTitle, type TurnSize } from "../tokens";
 import { artifactLinks, displayPath, noteForPath, pathCandidates, type ArtifactLink } from "../cards";
 import * as api from "../api";
-import { inlineFileTargets } from "../markdown";
-import { placedPaths, type ReplyFileInlineOptions } from "../replyFileInline";
+import { inlineFileTargets, paragraphFileTargets } from "../markdown";
+import { placedPaths, splitNamed, type AnchoredFile, type ReplyFileInlineOptions } from "../replyFileInline";
 import { agentCallContent, isAgentCall } from "../subagentRows";
 import { type TabContent } from "../tabs";
 import { textId } from "../listen";
@@ -734,6 +734,7 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
   }
   const links = $derived<ArtifactLink[]>(streaming ? [] : artifactLinks(replyText));
   let files = $state<FileCard[]>([]);
+  let anchored = $state<AnchoredFile[]>([]);
   let checked = "";
   $effect(() => {
     if (streaming) return;
@@ -747,6 +748,7 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
     const candidates = pathCandidates(text, bases).filter((c) => !placed.has(c.path));
     if (candidates.length === 0) {
       files = [];
+      anchored = [];
       return;
     }
     let stale = false;
@@ -756,13 +758,24 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
         if (stale) return;
         // A memory file the hits below already link is not a second card.
         const mem = new Set(memHits.map((h) => h.path));
-        files = found.flatMap((f) =>
-          f && !mem.has(f.path) && !placed.has(f.path) ? [{ path: f.path, label: displayPath(f.path, bases), size: f.size }] : [],
+        // Item 1070b: a file first named in a prose paragraph stands under that paragraph
+        // (`use:replyFileInline`); one named only in a list or code keeps its card down here.
+        const { down, under } = splitNamed(
+          found,
+          candidates,
+          paragraphFileTargets(text),
+          (p) => mem.has(p) || placed.has(p),
+          (p) => displayPath(p, bases),
         );
+        files = down;
+        anchored = under;
       })
       .catch(() => {
         // The backend could not look; nothing to draw, nothing to say.
-        if (!stale) files = [];
+        if (!stale) {
+          files = [];
+          anchored = [];
+        }
       });
     return () => {
       stale = true;
@@ -961,6 +974,7 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
     get fileInline(): ReplyFileInlineOptions {
       return {
         roots,
+        anchored,
         lookup: (paths) => api.namedFiles(paths),
         label: (p) => displayPath(p, roots),
         onopen: (p, e) => void openFile(p, e),

@@ -58,3 +58,9 @@
 .md-file-mount {
   display: block;
 }
+
+/* Item 1070b: a file a paragraph names, its card under that paragraph rather than at the reply's end. */
+.md-file-anchor {
+  display: block;
+  margin: 4px 0 10px;
+}

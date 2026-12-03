@@ -1,5 +1,5 @@
 import { askTag } from "./askTag";
-import { Marked, marked, Renderer, type Tokens } from "marked";
+import { Marked, marked, Renderer, type Token, type Tokens } from "marked";
 import DOMPurify from "dompurify";
 import { math, openMathAt, renderMath } from "./math";
 import { tilde } from "./tilde";
@@ -12,7 +12,7 @@ import "katex/dist/katex.min.css";
 // Item 837: a formula keeps its case and spacing under any parent (desktop and phone both load this file).
 import "./mathBase.css";
 import { isLocalTarget, mediaKindOf } from "./replyMedia";
-import { extOf } from "./cards";
+import { extOf, pathCandidates } from "./cards";
 import { replyPage } from "./replyPage";
 import { diagramBlock } from "./diagramBlock";
 import { evidenceBlock } from "./evidenceBlock";
@@ -148,6 +148,35 @@ export function inlineFileTargets(src: string): string[] {
   }
   if (fileCache.size > 200) fileCache.delete(fileCache.keys().next().value!);
   fileCache.set(src, out);
+  return out;
+}
+
+const paraCache = new Map<string, { written: string; path: string }[]>();
+/**
+ * Item 1070b (his words, 2026-12-03: "show notes n shit in the middle of responses instead of just at the
+ * bottom"): the files a reply names by absolute path in a prose paragraph — not in a list, a table or code —
+ * as written, in the order first named, each once. Their cards stand under that paragraph
+ * (`replyFileInline.ts`), not at the end. Pictures and videos are 875's and 820's, and are left out.
+ */
+export function paragraphFileTargets(src: string): { written: string; path: string }[] {
+  const hit = paraCache.get(src);
+  if (hit) return hit;
+  const out: { written: string; path: string }[] = [];
+  if (src.includes("/")) {
+    const visit = (tokens: Token[]) => {
+      for (const t of tokens) {
+        if (t.type === "paragraph") {
+          for (const c of pathCandidates((t as Tokens.Paragraph).raw, [])) {
+            if (mediaKindOf(c.path) || out.some((o) => o.path === c.path)) continue;
+            out.push({ written: c.written, path: c.path });
+          }
+        } else if (t.type === "blockquote") visit((t as Tokens.Blockquote).tokens);
+      }
+    };
+    visit(replyMarked.lexer(src));
+  }
+  if (paraCache.size > 200) paraCache.delete(paraCache.keys().next().value!);
+  paraCache.set(src, out);
   return out;
 }
 
