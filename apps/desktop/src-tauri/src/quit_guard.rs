@@ -13,6 +13,13 @@
 //! - **The window's close button**: `WindowEvent::CloseRequested` on `main`
 //!   (`main.rs`'s run loop calls [`close_requested`]).
 //!
+//! Item 1119: the window's list is not the only witness. Every chat whose
+//! agent is held — its Claude Code process runs a turn (and with it every
+//! subagent and council seat of that turn: they live in its process, and a
+//! turn with a background subagent stays open until the subagent reports) or
+//! an aside — is added as a line of its own when the window's list does not
+//! name that chat ([`unlisted`]).
+//!
 //! With nothing on the list, both go ahead at once, exactly as before. With
 //! something on it, the quit is cancelled and the window gets
 //! `quit-requested` with the lines; its dialog's *Quit anyway* calls
@@ -31,7 +38,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// How long the window has to acknowledge an ask before a second quit
 /// stops waiting for it.
@@ -41,6 +48,8 @@ pub const ANSWER_WITHIN: Duration = Duration::from_secs(3);
 struct Guard {
     /// What a quit would stop, one line each; empty when nothing runs.
     lines: Vec<String>,
+    /// Item 1119: the chats the window's list names a run of.
+    chats: Vec<String>,
     /// *Quit anyway* was pressed: the next quit goes ahead.
     confirmed: bool,
     /// The last ask, and whether the window acknowledged it.
@@ -53,6 +62,21 @@ static APP: Mutex<Option<AppHandle>> = Mutex::new(None);
 fn with<T>(f: impl FnOnce(&mut Guard) -> T) -> T {
     let mut g = GUARD.lock().unwrap_or_else(|e| e.into_inner());
     f(g.get_or_insert_with(Guard::default))
+}
+
+/// Item 1119: a line for each chat whose Claude Code process runs a turn or
+/// an aside (its agent is held) that the window's list does not name — the
+/// window's list is drawn from its own state, and a process it does not know
+/// of (a chat it never loaded, a list not yet pushed) still dies with a quit.
+pub fn unlisted(running: &[String], listed: &[String]) -> Vec<String> {
+    running
+        .iter()
+        .filter(|c| !listed.contains(c))
+        .map(|c| {
+            let short: String = c.chars().take(8).collect();
+            format!("a chat ({short}…) · Claude Code is running in it")
+        })
+        .collect()
 }
 
 /// What a quit request does now.
@@ -96,8 +120,19 @@ pub fn asked_at(asked: Option<(Instant, bool)>, now: Instant) -> (Instant, bool)
 /// `true` when the quit may go ahead.
 fn request(app: Option<&AppHandle>) -> bool {
     let now = Instant::now();
+    let handle = app
+        .cloned()
+        .or_else(|| APP.lock().unwrap_or_else(|e| e.into_inner()).clone());
+    // Item 1119: every chat whose process runs, whether the window lists it or not.
+    let running = handle
+        .as_ref()
+        .and_then(|h| h.try_state::<crate::AppState>())
+        .map(|s| s.agents.running())
+        .unwrap_or_default();
     let d = with(|g| {
-        let d = decide(&g.lines, g.confirmed, g.asked, now);
+        let mut lines = g.lines.clone();
+        lines.extend(unlisted(&running, &g.chats));
+        let d = decide(&lines, g.confirmed, g.asked, now);
         if matches!(d, Decision::Ask(_)) {
             g.asked = Some(asked_at(g.asked, now));
         }
@@ -106,9 +141,6 @@ fn request(app: Option<&AppHandle>) -> bool {
     match d {
         Decision::Quit => true,
         Decision::Ask(lines) => {
-            let handle = app
-                .cloned()
-                .or_else(|| APP.lock().unwrap_or_else(|e| e.into_inner()).clone());
             match handle {
                 Some(h) => {
                     let _ = h.emit("quit-requested", lines);
@@ -126,10 +158,15 @@ pub fn close_requested(app: &AppHandle) -> bool {
     request(Some(app))
 }
 
-/// The window's list of what a quit would stop, pushed on every change.
+/// The window's list of what a quit would stop, pushed on every change;
+/// `chats`, the chats it names a run of (item 1119; absent from a window
+/// built before it, which then names none).
 #[tauri::command]
-pub fn set_running_work(lines: Vec<String>) {
-    with(|g| g.lines = lines);
+pub fn set_running_work(lines: Vec<String>, chats: Option<Vec<String>>) {
+    with(|g| {
+        g.lines = lines;
+        g.chats = chats.unwrap_or_default();
+    });
 }
 
 /// The window put the dialog up: a second quit waits for its answer.
@@ -235,6 +272,24 @@ mod tests {
 
     fn lines(n: usize) -> Vec<String> {
         (0..n).map(|i| format!("P · chat {i} · turn")).collect()
+    }
+
+    /// Item 1119: a chat whose process runs and that the window does not
+    /// name gets a line of its own, so the quit asks; one it names does not.
+    #[test]
+    fn a_running_chat_the_window_does_not_name_still_asks() {
+        let running = vec!["2d3881f4-6197".to_string(), "c1".to_string()];
+        let extra = unlisted(&running, &["c1".to_string()]);
+        assert_eq!(
+            extra,
+            vec!["a chat (2d3881f4…) · Claude Code is running in it".to_string()]
+        );
+        assert!(matches!(
+            decide(&extra, false, None, Instant::now()),
+            Decision::Ask(_)
+        ));
+        assert!(unlisted(&running, &running).is_empty());
+        assert!(unlisted(&[], &[]).is_empty());
     }
 
     #[test]

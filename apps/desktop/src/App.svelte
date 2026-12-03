@@ -70,7 +70,7 @@
   import NeedsYou from "./lib/NeedsYou.svelte";
   import { RunningHold } from "./lib/runningHold";
   import * as api from "./lib/api";
-  import { allRunning, cancelQuit, listenForQuit, pushQuitLines, quitAnyway, quitAsk } from "./lib/running.svelte";
+  import { allRunning, cancelQuit, listenForQuit, pushQuitLines, quitAnyway, quitAsk, quitFacts } from "./lib/running.svelte";
   import { quitBlockers } from "./lib/running";
   import { isMac } from "./lib/platform";
   import { toggleTranscriptPref } from "./lib/transcriptPrefs.svelte";
@@ -1187,14 +1187,14 @@
     <!-- Quitting while work runs (nightshift backlog 308): what a quit
          would stop, read live; Cancel keeps the app and every run going. -->
     {#if quitAsk.open}
-      {@const stops = quitBlockers(allRunning())}
+      {@const facts = quitFacts(quitBlockers(allRunning()), quitAsk.lines)}
       <ConfirmDialog
-        title={stops.length > 0 ? "Quit while work is running?" : "Quit Nightloom?"}
-        lead={stops.length > 0
-          ? `Quitting stops ${stops.length === 1 ? "this" : `these ${stops.length}`} where ${stops.length === 1 ? "it is" : "they are"}. Cancel keeps the app and all of it running. Drafts are kept either way.`
+        title={facts.length > 0 ? "Quit while work is running?" : "Quit Nightloom?"}
+        lead={facts.length > 0
+          ? `Quitting stops ${facts.length === 1 ? "this" : `these ${facts.length}`} where ${facts.length === 1 ? "it is" : "they are"}. Cancel keeps the app and all of it running. Drafts are kept either way.`
           : "Nothing is running any more."}
-        facts={stops.map((r) => [[r.where, r.chat].filter(Boolean).join(" · "), `${r.kind} — ${r.doing}`] as [string, string])}
-        confirmLabel={stops.length > 0 ? "Quit anyway" : "Quit"}
+        {facts}
+        confirmLabel={facts.length > 0 ? "Quit anyway" : "Quit"}
         busy={quitAsk.quitting}
         busyLabel="Quitting…"
         onconfirm={() => void quitAnyway()}

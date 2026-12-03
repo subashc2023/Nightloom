@@ -775,8 +775,9 @@ export function setUndoMenu(
  * menu Quit and close button read it and ask the window when it is not
  * empty (`quit_guard.rs`).
  */
-export function setRunningWork(lines: string[]): Promise<void> {
-  return invoke("set_running_work", { lines });
+export function setRunningWork(lines: string[], chats: string[] = []): Promise<void> {
+  // Item 1119: `chats`, the chats the lines name a run of — Rust adds a line for any other chat whose process runs.
+  return invoke("set_running_work", { lines, chats });
 }
 
 /** The quit dialog is up: a second quit waits for its answer. */

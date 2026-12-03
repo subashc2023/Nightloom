@@ -11,7 +11,7 @@ import * as api from "./api";
 import { app, runningWork } from "./state.svelte";
 import { noteEdits } from "./noteEdit.svelte";
 import { UNFILED } from "./drafts.svelte";
-import { quitLines, quoteLine, sortRuns, type RunEntry } from "./running";
+import { quitBlockers, quitLines, quoteLine, sortRuns, type RunEntry } from "./running";
 import { refRunEntries } from "./refRuns.svelte";
 
 /** A note edit's key is `noteDraftKey`'s: `<project>:<scope>:<name>` for a
@@ -60,17 +60,37 @@ export function allRunning(now: number = Date.now()): RunEntry[] {
   return sortRuns([...runningWork(now), ...noteEditRuns(), ...refRunEntries()]);
 }
 
-/** The quit dialog (308): open while a quit waits on his answer. */
-export const quitAsk = $state({ open: false, quitting: false });
+/** The quit dialog (308): open while a quit waits on his answer. `lines`: Rust's, which name
+ *  (item 1119) any chat whose process runs that the window's own list missed. */
+export const quitAsk = $state({ open: false, quitting: false, lines: [] as string[] });
+
+/** Item 1119: the chats the quit lines name a run of, for Rust's check against the processes it holds. */
+export function quitChats(runs: readonly RunEntry[]): string[] {
+  return [...new Set(quitBlockers(runs).flatMap((r) => (r.session ? [r.session] : [])))].sort();
+}
+
+/** How Rust's `quit_guard::unlisted` ends each line it adds (item 1119). */
+export const UNLISTED_TAIL = " · Claude Code is running in it";
+
+/** Item 1119: the dialog's rows — the window's own list, read live, then each line Rust added
+ *  for a chat whose process runs that the window's list missed. */
+export function quitFacts(stops: readonly RunEntry[], rustLines: readonly string[]): [string, string][] {
+  const own = stops.map((r) => [[r.where, r.chat].filter(Boolean).join(" · "), `${r.kind} — ${r.doing}`] as [string, string]);
+  const extra = rustLines
+    .filter((l) => l.endsWith(UNLISTED_TAIL))
+    .map((l) => [l.slice(0, -UNLISTED_TAIL.length), "Claude Code is running in it — a reply, subagent or aside"] as [string, string]);
+  return [...own, ...extra];
+}
 
 let pushed: string | null = null;
 /** Tell Rust what a quit would stop, when that changed. */
 export function pushQuitLines(runs: readonly RunEntry[]): void {
   const lines = quitLines(runs);
-  const key = JSON.stringify(lines);
+  const chats = quitChats(runs);
+  const key = JSON.stringify([lines, chats]);
   if (key === pushed) return;
   pushed = key;
-  void api.setRunningWork(lines).catch(() => {
+  void api.setRunningWork(lines, chats).catch(() => {
     // Outside the app (the suite, the phone page): nothing to tell.
     pushed = null;
   });
@@ -78,7 +98,8 @@ export function pushQuitLines(runs: readonly RunEntry[]): void {
 
 /** Rust cancelled a quit because work runs: put the dialog up. */
 export async function listenForQuit(): Promise<void> {
-  await listen<string[]>("quit-requested", () => {
+  await listen<string[]>("quit-requested", (e) => {
+    quitAsk.lines = Array.isArray(e.payload) ? e.payload : [];
     quitAsk.open = true;
     quitAsk.quitting = false;
     void api.quitDialogShown().catch(() => {});
