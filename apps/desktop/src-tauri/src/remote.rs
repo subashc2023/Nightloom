@@ -404,6 +404,55 @@ impl DesktopHost {
             .ok_or_else(|| format!("no project {id}"))
     }
 
+    /// Item 1120: a Codex chat runs on the Mac only in this build, so the
+    /// phone's send to one is refused in one line — and so is a new chat
+    /// while the Mac's rail is on Codex (`new`, or no chat named while New
+    /// chat is on the Mac's screen). The window is not asked.
+    async fn refuse_codex(&self, chat: Option<&str>, new: bool) -> Result<(), String> {
+        let state = self.state_of();
+        let named = if new {
+            None
+        } else {
+            chat.map(str::to_string).or_else(|| state.chats.focus())
+        };
+        let on_codex = match named {
+            None => None,
+            Some(id) => Some(self.chat_on_codex(&id).await),
+        };
+        if codex_refuses(on_codex, crate::commands::codex::live(&state)) {
+            return Err(nightloom_service::codex::PHONE_REFUSAL.into());
+        }
+        Ok(())
+    }
+
+    /// Whether `chat`'s log says it runs on Codex: the held chat when it
+    /// is one, else its log read from the open project's folder, then the
+    /// other projects'. A chat found nowhere is not one (the window's send
+    /// then says what is wrong with it).
+    async fn chat_on_codex(&self, chat: &str) -> bool {
+        let state = self.state_of();
+        if let Some(target) = state.chats.target_at(chat)
+            && crate::commands::codex::is_codex_target(&state, &target)
+        {
+            return true;
+        }
+        let mut dirs = vec![state.log_dir().await];
+        dirs.extend(
+            state
+                .workspaces
+                .lock()
+                .await
+                .registry
+                .projects()
+                .into_iter()
+                .map(|p| p.session_dir()),
+        );
+        let chat = chat.to_string();
+        crate::blocking(move || -> Result<bool, String> { Ok(log_on_codex(&dirs, &chat)) })
+            .await
+            .unwrap_or(false)
+    }
+
     /// Emit a `remote-send` carrying `payload` plus an id and wait up to
     /// `wait` for the window's answer (backlog 132).
     async fn hand(&self, mut payload: serde_json::Value, wait: Duration) -> Result<Handed, String> {
@@ -556,7 +605,12 @@ impl Host for DesktopHost {
         // 159 A2; the engine is live when a connection is, or a turn runs.
         let agent = state.agents.connected() || !state.agents.running().is_empty();
         let chat = state.chat.try_lock().map(|g| g.is_some()).unwrap_or(true);
-        let engine = if agent {
+        // The rail on Codex (item 1120) says so: the phone's header names
+        // it, and its send is refused in one line (`refuse_codex`).
+        let codex = crate::commands::codex::live(&state);
+        let engine = if codex {
+            Some(crate::commands::codex::ENGINE.to_string())
+        } else if agent {
             Some(crate::AGENT.to_string())
         } else if chat {
             Some("provider".to_string())
@@ -576,7 +630,7 @@ impl Host for DesktopHost {
             project,
             active_chat,
             busy,
-            connected: agent || chat,
+            connected: agent || chat || codex,
             engine,
             pending,
             voice: None,
@@ -635,11 +689,13 @@ impl Host for DesktopHost {
     }
 
     async fn send(&self, chat: Option<&str>, text: &str) -> Result<Handed, String> {
+        self.refuse_codex(chat, false).await?;
         self.hand(serde_json::json!({ "chat": chat, "text": text }), SEND_WAIT)
             .await
     }
 
     async fn new_chat(&self, project: Option<&str>, text: &str) -> Result<Handed, String> {
+        self.refuse_codex(None, true).await?;
         self.hand(
             serde_json::json!({ "chat": null, "text": text, "new": true, "project": project }),
             NEW_CHAT_WAIT,
@@ -1650,6 +1706,8 @@ impl DesktopHost {
         req: serde_json::Value,
     ) -> Result<Handed, String> {
         let mut payload = req;
+        let new = payload.get("new").and_then(|n| n.as_bool()) == Some(true);
+        self.refuse_codex(chat, new).await?;
         payload["chat"] = serde_json::json!(chat);
         let wait = if payload.get("project").is_some_and(|p| !p.is_null()) {
             NEW_CHAT_WAIT
@@ -1658,6 +1716,23 @@ impl DesktopHost {
         };
         self.hand(payload, wait).await
     }
+}
+
+/// Item 1120: whether a phone's send is refused as Codex's. `on_codex` is
+/// what the chat's log says, `None` for a chat that does not exist yet —
+/// that one would start on whatever the Mac's rail is on.
+pub(crate) fn codex_refuses(on_codex: Option<bool>, rail_on_codex: bool) -> bool {
+    on_codex.unwrap_or(rail_on_codex)
+}
+
+/// Whether the log of `chat` (an id or its prefix), in the first of `dirs`
+/// that has it, is a Codex chat's. Reads the log; `false` when it is found
+/// nowhere or does not load.
+pub(crate) fn log_on_codex(dirs: &[std::path::PathBuf], chat: &str) -> bool {
+    dirs.iter()
+        .find_map(|dir| store::find_by_prefix(dir, chat).ok())
+        .and_then(|path| nightloom_core::Session::load(path).ok())
+        .is_some_and(|session| nightloom_service::codex::is_codex_chat(&session))
 }
 
 /// The listener's switch and its settings, managed beside `AppState`.
@@ -2740,6 +2815,48 @@ pub async fn remote_self_test(remote: State<'_, Remote>) -> Result<SelfTest, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Item 1120: the phone's send to a Codex chat is refused, and so is a
+    /// chat that does not exist yet while the Mac's rail is on Codex; a
+    /// Claude Code chat is sent whatever the rail is on.
+    #[test]
+    fn a_phone_send_is_refused_for_a_codex_chat_and_a_new_chat_on_codex() {
+        assert!(codex_refuses(Some(true), false));
+        assert!(codex_refuses(Some(true), true));
+        assert!(!codex_refuses(Some(false), true));
+        assert!(!codex_refuses(Some(false), false));
+        assert!(codex_refuses(None, true), "a new chat while on Codex");
+        assert!(!codex_refuses(None, false));
+    }
+
+    /// Item 1120: the log on disk is what says a chat is Codex's — in the
+    /// open folder or another project's, by id or by prefix.
+    #[test]
+    fn a_chats_log_says_whether_it_runs_on_codex() {
+        use nightloom_core::{ChatKind, ChatMode, Session};
+        let root = std::env::temp_dir().join(format!(
+            "nightloom-1120-phone-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let (open, other) = (root.join("open"), root.join("other"));
+        let mut codex = Session::start(&other, ChatMode::Normal, ChatKind::Build).unwrap();
+        codex.record_user("hello");
+        codex.record_agent_session(nightloom_service::codex::AGENT, "thread-1");
+        let mut claude = Session::start(&open, ChatMode::Normal, ChatKind::Build).unwrap();
+        claude.record_user("hello");
+        claude.record_agent_session(crate::AGENT, "s-1");
+        let dirs = [open.clone(), other.clone()];
+        assert!(log_on_codex(&dirs, &codex.id));
+        assert!(log_on_codex(&dirs, &codex.id[..8]));
+        assert!(!log_on_codex(&dirs, &claude.id));
+        assert!(!log_on_codex(&dirs, "no-such-chat"));
+        assert!(!log_on_codex(&[open], &codex.id), "not in that folder");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// Item 588: no file, or a file from before, reads as on; a file in the
     /// new form keeps his switch as he set it.

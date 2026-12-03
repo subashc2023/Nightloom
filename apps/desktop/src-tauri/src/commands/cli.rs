@@ -39,6 +39,18 @@ pub(crate) async fn claude_auth_status(
     Ok(nightloom_service::cli_auth::status(&bin).await)
 }
 
+/// `claude auth logout` (item 1120, Settings → Accounts). Nothing the
+/// command prints is read or shown — it may name the account; a failure is
+/// a sentence with the exit code.
+#[tauri::command]
+pub(crate) async fn claude_auth_logout(binary: Option<String>) -> Result<(), String> {
+    let b = binary
+        .filter(|b| !b.trim().is_empty())
+        .unwrap_or_else(|| "claude".to_string());
+    let bin = nightloom_service::cli_auth::absolute_binary(&b);
+    nightloom_service::codex::status::run_quiet(&bin, &["auth", "logout"], "Claude Code").await
+}
+
 /// One `claude update` at a time, whatever asks.
 pub(crate) static CLI_UPDATING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);

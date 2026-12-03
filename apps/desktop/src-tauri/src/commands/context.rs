@@ -30,6 +30,12 @@ pub(crate) async fn context_view(state: State<'_, AppState>) -> Result<WireView,
             None,
         ));
     }
+    // Codex (item 1120) assembles its own prompt and keeps its own
+    // history: nothing of ours to itemize, said as an empty view rather
+    // than "not connected".
+    if commands::codex::live(&state) {
+        return Ok(WireView::assemble(None, &Session::new(), None, None));
+    }
     // Out of its lock (A4): another chat's provider turn does not hold it.
     let chat = state
         .chat

@@ -1,0 +1,580 @@
+//! The `codex` engine's commands (item 1120): a ChatGPT plan through
+//! OpenAI's Codex CLI — status, the model list, connect, a turn, sign out —
+//! and the backstops that keep a Codex chat off the paths built for the
+//! other two engines. The engine itself is [`nightloom_service::codex`].
+
+#[allow(unused_imports)]
+use crate::*;
+use nightloom_service::codex::{
+    self, CodexEngine, CodexModel, CodexOutcome, CodexSpec, CodexStatus, models, status,
+};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+/// The provider and engine name of a Codex connection.
+pub(crate) const ENGINE: &str = codex::AGENT;
+
+/// How long a chat's engine (its `codex app-server`) is kept after its
+/// last turn. Past it the process is let go at the next Codex send; the
+/// chat's next turn starts one and resumes the thread by id.
+pub(crate) const IDLE_LIMIT: Duration = Duration::from_secs(30 * 60);
+
+/// Whether the rail is on Codex.
+pub(crate) fn live(state: &AppState) -> bool {
+    state.codex_live.load(Ordering::SeqCst)
+}
+
+/// The rail left Codex (`connect`, `connect_agent`): one engine at a time.
+/// A running Codex turn finishes on the engine it holds.
+pub(crate) fn disconnect(state: &AppState) {
+    state.codex_live.store(false, Ordering::SeqCst);
+    *state.codex_spec.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
+/// Refuse `what` in a Codex chat, in [`codex::not_on_codex`]'s sentence:
+/// the backstop under the controls the window greys (rewind, fork,
+/// edit-and-resend, removing a turn, an aside, compaction).
+pub(crate) fn refuse_in_codex_chat(session: &Session, what: &str) -> Result<(), String> {
+    if codex::is_codex_chat(session) {
+        return Err(codex::not_on_codex(what));
+    }
+    Ok(())
+}
+
+/// Whether `target`'s chat is a Codex chat, without waiting on its turn:
+/// a chat with an engine here has run a Codex turn this launch; otherwise
+/// its log says, when no turn holds it (and a turn that holds it is then
+/// not a Codex one).
+pub(crate) fn is_codex_target(state: &AppState, target: &chats::Target) -> bool {
+    let Some(id) = target.id() else {
+        return false;
+    };
+    if state
+        .codex
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .contains_key(id)
+    {
+        return true;
+    }
+    target
+        .try_lock()
+        .ok()
+        .is_some_and(|open| open.as_ref().is_some_and(codex::is_codex_chat))
+}
+
+/// Whether the approval prompt `id` is a Codex turn's.
+pub(crate) fn is_codex_call(state: &AppState, id: &str) -> bool {
+    state
+        .codex_calls
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .contains(id)
+}
+
+/// Whether Codex is installed and signed in — booleans, the path and the
+/// version; never the account. Never fails.
+#[tauri::command]
+pub(crate) async fn codex_status() -> Result<CodexStatus, String> {
+    Ok(codex::codex_status().await)
+}
+
+/// The ChatGPT models Codex lists, cached; `force` asks the app-server
+/// again. `Err` is a sentence (not installed, signed out) when nothing is
+/// cached.
+#[tauri::command]
+pub(crate) async fn codex_models(force: Option<bool>) -> Result<Vec<CodexModel>, String> {
+    models::models(
+        &status::configured_binary(),
+        force.unwrap_or(false),
+        models::cache_path().as_deref(),
+    )
+    .await
+}
+
+/// `codex logout`. Nothing it prints is read.
+#[tauri::command]
+pub(crate) async fn codex_sign_out() -> Result<(), String> {
+    status::sign_out(&status::configured_binary()).await
+}
+
+/// What the window sends `connect_codex` as `args` (`api.ts`
+/// `CodexConnectArgs`): a field it leaves `undefined` is absent.
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct CodexConnectArgs {
+    #[serde(default)]
+    pub(crate) model: Option<String>,
+    #[serde(default)]
+    pub(crate) workspace: Option<String>,
+    /// Absent reads as asking: the careful side.
+    #[serde(default = "ask_by_default")]
+    pub(crate) approval: bool,
+    #[serde(default)]
+    pub(crate) effort: Option<String>,
+}
+
+fn ask_by_default() -> bool {
+    true
+}
+
+fn said(text: Option<String>) -> Option<String> {
+    text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+/// The folder a Codex thread works in: the open project's, as the other
+/// two connects have it; else the rail's folder when it exists; else the
+/// neutral chat folder — never the app's own working directory, which for
+/// a bundled app is `/`, and Codex may write in its workspace.
+pub(crate) fn workspace_for(project: Option<PathBuf>, rail: Option<&str>) -> PathBuf {
+    project
+        .or_else(|| {
+            rail.map(str::trim)
+                .filter(|w| !w.is_empty())
+                .map(PathBuf::from)
+                .filter(|p| p.is_dir())
+        })
+        .or_else(nightloom_service::prompt::chat_dir)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+}
+
+/// The spec `args` asks for.
+pub(crate) fn spec_of(args: CodexConnectArgs, binary: String, workspace: PathBuf) -> CodexSpec {
+    CodexSpec {
+        binary,
+        model: said(args.model),
+        effort: said(args.effort),
+        workspace,
+        approval: args.approval,
+    }
+}
+
+/// Connect the `codex` engine: turns run through the signed-in Codex CLI
+/// on the ChatGPT plan. Refused in a sentence when Codex is not installed
+/// (with the install hint) or signed out. Clears the other two engines, as
+/// each of their connects clears this one.
+#[tauri::command]
+pub(crate) async fn connect_codex(
+    state: State<'_, AppState>,
+    args: CodexConnectArgs,
+) -> Result<ConnectedInfo, String> {
+    let binary = status::configured_binary();
+    let found = status::status_of(&binary).await;
+    if !found.installed {
+        return Err(status::not_installed(&binary));
+    }
+    if found.signed_in == Some(false) {
+        return Err(status::SIGNED_OUT.into());
+    }
+    let active = state.active().await;
+    let workspace = workspace_for(
+        active.as_ref().map(Project::workspace_dir),
+        args.workspace.as_deref(),
+    );
+    let spec = spec_of(args, binary, workspace.clone());
+    let info = ConnectedInfo {
+        provider: ENGINE.into(),
+        model: spec.model.clone().unwrap_or_default(),
+        // Codex reports its window per turn (`CodexTurn.context_limit`).
+        context_limit: None,
+        workspace: workspace.to_string_lossy().into_owned(),
+        price: None,
+        mcp: Vec::new(),
+        reviewers: Vec::new(),
+        project: active.as_ref().map(ProjectInfo::of),
+        search: None,
+        knowledge: None,
+        engine: ENGINE.into(),
+        agent: None,
+        folders: Vec::new(),
+    };
+    *state.codex_spec.lock().unwrap_or_else(|p| p.into_inner()) = Some(spec);
+    state.codex_live.store(true, Ordering::SeqCst);
+    // One engine at a time, as `connect` and `connect_agent` keep it.
+    *state.chat.lock().await = None;
+    state.agents.disconnect();
+    state.agent_live.store(false, Ordering::SeqCst);
+    Ok(info)
+}
+
+/// Let go of every engine but `keep`'s that is idle past `limit` and not
+/// in a turn. Dropping one kills its app-server.
+pub(crate) fn let_go_idle(
+    engines: &mut HashMap<String, Arc<CodexEngine>>,
+    keep: &str,
+    limit: Duration,
+) {
+    engines.retain(|chat, engine| chat == keep || engine.busy() || engine.idle_for() < limit);
+}
+
+/// `chat`'s engine, made on its first Codex turn, with the rail's newest
+/// settings for the turn about to run.
+fn engine_for(state: &AppState, chat: &str, spec: CodexSpec) -> Arc<CodexEngine> {
+    let mut engines = state.codex.lock().unwrap_or_else(|p| p.into_inner());
+    let_go_idle(&mut engines, chat, IDLE_LIMIT);
+    let engine = engines
+        .entry(chat.to_string())
+        .or_insert_with(|| Arc::new(CodexEngine::new(spec.clone())))
+        .clone();
+    engine.set_spec(spec);
+    engine
+}
+
+/// A Codex turn's approvals, on the provider engine's window gate: the
+/// same `tool-approval` card and the same `approve_call`. Its own type
+/// rather than [`WindowApprover`]'s `approve` because that one names the
+/// chat and the Stop token of the one provider turn (`gate.turn`), which a
+/// Codex turn does not claim — two Codex chats may each have a card up.
+pub(crate) struct CodexApprover<'a, F> {
+    pub(crate) pending:
+        &'a std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<Decision>>>,
+    pub(crate) calls: &'a std::sync::Mutex<std::collections::HashSet<String>>,
+    pub(crate) chat: &'a str,
+    pub(crate) cancel: &'a CancellationToken,
+    /// Show the card; `false` when there is no window to show it in.
+    pub(crate) show: F,
+}
+
+#[async_trait::async_trait]
+impl<F> Approver for CodexApprover<'_, F>
+where
+    F: Fn(ApprovalRequest<'_>) -> bool + Send + Sync,
+{
+    async fn approve(&self, call: &PendingCall<'_>) -> Decision {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.pending
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(call.id.to_string(), tx);
+        self.calls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(call.id.to_string());
+        let forget = |pending: bool| {
+            if pending {
+                self.pending
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(call.id);
+            }
+            self.calls
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(call.id);
+        };
+        let shown = (self.show)(ApprovalRequest {
+            id: call.id,
+            name: call.name,
+            input: call.input,
+            effect: call.effect,
+            outside: None,
+            chat: Some(self.chat),
+        });
+        if !shown {
+            // No window to ask: refusing is the only safe reading.
+            forget(true);
+            return Decision::Deny("the app could not show an approval prompt".into());
+        }
+        let decision = tokio::select! {
+            _ = self.cancel.cancelled() => {
+                forget(true);
+                return Decision::Deny("the turn was interrupted before this was approved".into());
+            }
+            answer = rx => answer.unwrap_or_else(|_| {
+                Decision::Deny("the approval prompt was dismissed".into())
+            }),
+        };
+        forget(false);
+        decision
+    }
+}
+
+/// One turn on the `codex` engine, streaming the `turn-event`s `send`
+/// does. `turn-chat` names the chat as it starts; Stop is registered by
+/// chat and by `stop_key`, so the `cancel` command stops it; approvals go
+/// through the window gate ([`CodexApprover`]).
+///
+/// `Err` only when the turn may not run at all — the rail is not on
+/// Codex, or the chat has another engine's replies. Every other failure
+/// (not installed, signed out, the plan's limit, the server gone) is a
+/// `CodexTurn` with `is_error`, said in the transcript.
+#[tauri::command]
+pub(crate) async fn send_codex(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    power: State<'_, power::Holder>,
+    text: String,
+    stop_key: Option<String>,
+) -> Result<CodexOutcome, String> {
+    // The chat this message was typed into, read once, as `send` does.
+    let target = state.chats.target();
+    let spec = state
+        .codex_spec
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+        .ok_or_else(|| "not connected".to_string())?;
+    // The Mac stays awake for the turn, to the end of this function.
+    let _awake = power.acquire();
+
+    let away_project = state.active().await.map(|p| p.id);
+    let log_dir = state.log_dir().await;
+    let pending = *state.pending_mode.lock().await;
+    let pending_kind = *state.pending_kind.lock().await;
+    let (mut held, _) = state
+        .chats
+        .lock_or_start_at(&target, pending, pending_kind, &log_dir)
+        .await?;
+    let session: &mut Session = &mut held;
+    // Refused before anything is announced: a chat with another engine's
+    // replies gets no `turn-chat` and no row for a turn that cannot run.
+    codex::engine::can_run_in(session)?;
+    state.chats.mark_turn(&session.id);
+    let chat_id = session.id.clone();
+    if session.log_path().is_some() {
+        let _ = app.emit("turn-chat", session.id.clone());
+    }
+
+    let cancel = CancellationToken::new();
+    *state.cancel.lock().unwrap_or_else(|p| p.into_inner()) = cancel.clone();
+    let _stop = TurnStop::register(&state.turn_cancels, &chat_id, &cancel);
+    let _stop_key = stop_key
+        .as_deref()
+        .map(|k| TurnStop::register(&state.turn_cancels, k, &cancel));
+    if let Some(k) = &stop_key
+        && take_early_stop(&state.early_stops, k)
+    {
+        cancel.cancel();
+    }
+
+    let engine = engine_for(&state, &chat_id, spec);
+    let approver = CodexApprover {
+        pending: &state.gate.pending,
+        calls: &state.codex_calls,
+        chat: &chat_id,
+        cancel: &cancel,
+        show: |request: ApprovalRequest<'_>| app.emit("tool-approval", request).is_ok(),
+    };
+    let mut on_event = |e: TurnEvent| {
+        let _ = app.emit("turn-event", ChatEvent::new(&chat_id, &e));
+    };
+    let sealed_before = session.write_failure().is_some();
+    let outcome = engine
+        .run_turn(session, &text, &cancel, &approver, &mut on_event)
+        .await;
+    crate::away::after_turn(&app, away_project.as_deref());
+    if !sealed_before && let Some(failure) = session.write_failure() {
+        let _ = app.emit("turn-notice", failure.summary());
+    }
+    // `outcome.notices` ride on the answer: the window toasts them itself.
+    outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn codex_chat() -> Session {
+        let mut session = Session::new();
+        session.record_user("hello");
+        session.record_agent_session(codex::AGENT, "thread-1");
+        session
+    }
+
+    fn claude_chat() -> Session {
+        let mut session = Session::new();
+        session.record_user("hello");
+        session.record_agent_session(AGENT, "s-1");
+        session
+    }
+
+    /// The args as the window's `connectCodex` sends them: `undefined`
+    /// fields are absent from the JSON.
+    #[test]
+    fn connect_args_read_what_the_window_sends() {
+        let all: CodexConnectArgs = serde_json::from_value(serde_json::json!({
+            "model": "gpt-5.2-codex", "workspace": "/tmp", "approval": false, "effort": "high"
+        }))
+        .unwrap();
+        assert_eq!(all.model.as_deref(), Some("gpt-5.2-codex"));
+        assert_eq!(all.workspace.as_deref(), Some("/tmp"));
+        assert!(!all.approval);
+        assert_eq!(all.effort.as_deref(), Some("high"));
+
+        let bare: CodexConnectArgs =
+            serde_json::from_value(serde_json::json!({ "approval": true })).unwrap();
+        assert!(bare.model.is_none() && bare.workspace.is_none() && bare.effort.is_none());
+        assert!(bare.approval);
+
+        // A caller that says nothing about approvals is asked.
+        let silent: CodexConnectArgs = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(silent.approval);
+    }
+
+    #[test]
+    fn the_spec_drops_blank_fields_and_keeps_the_folder() {
+        let args: CodexConnectArgs = serde_json::from_value(serde_json::json!({
+            "model": "  ", "approval": true, "effort": " low "
+        }))
+        .unwrap();
+        let spec = spec_of(args, "codex".into(), PathBuf::from("/work"));
+        assert_eq!(spec.model, None, "blank is Codex's own default");
+        assert_eq!(spec.effort.as_deref(), Some("low"));
+        assert_eq!(spec.workspace, PathBuf::from("/work"));
+        assert!(spec.approval);
+        assert_eq!(spec.binary, "codex");
+    }
+
+    #[test]
+    fn the_open_project_wins_then_the_rails_folder_when_it_exists() {
+        let here = std::env::temp_dir();
+        let project = PathBuf::from("/a/project");
+        assert_eq!(
+            workspace_for(Some(project.clone()), Some(here.to_str().unwrap())),
+            project
+        );
+        assert_eq!(workspace_for(None, Some(here.to_str().unwrap())), here);
+        // A folder that is not there is not used.
+        let gone = "/nightloom-1120/not-a-folder";
+        assert_ne!(workspace_for(None, Some(gone)), PathBuf::from(gone));
+        assert_ne!(workspace_for(None, Some("  ")), PathBuf::from(""));
+    }
+
+    /// The window reads these field names (`types.ts` `CodexTurn`).
+    #[test]
+    fn the_turn_answer_has_the_windows_field_names() {
+        let out = serde_json::to_value(CodexOutcome::default()).unwrap();
+        for key in [
+            "interrupted",
+            "stop_reason",
+            "usage",
+            "model",
+            "context_limit",
+            "limit",
+            "is_error",
+            "notices",
+        ] {
+            assert!(out.get(key).is_some(), "{key} missing from {out}");
+        }
+    }
+
+    #[test]
+    fn edits_are_refused_in_a_codex_chat_only() {
+        let refused = refuse_in_codex_chat(&codex_chat(), "rewind").unwrap_err();
+        assert_eq!(refused, codex::not_on_codex("rewind"));
+        assert!(refuse_in_codex_chat(&claude_chat(), "rewind").is_ok());
+        assert!(refuse_in_codex_chat(&Session::new(), "rewind").is_ok());
+    }
+
+    /// Item 1120's pin on this side: a Codex thread id is never the
+    /// `--resume` of a Claude Code turn.
+    #[test]
+    fn a_codex_thread_id_is_never_a_claude_resume() {
+        assert_eq!(resume_of(&codex_chat()), None);
+        assert_eq!(resume_of(&claude_chat()).as_deref(), Some("s-1"));
+    }
+
+    #[test]
+    fn idle_engines_are_let_go_but_not_the_turns_own() {
+        let spec = CodexSpec {
+            binary: "codex".into(),
+            model: None,
+            effort: None,
+            workspace: PathBuf::from("/work"),
+            approval: true,
+        };
+        let mut engines = HashMap::new();
+        for chat in ["a", "b"] {
+            engines.insert(chat.to_string(), Arc::new(CodexEngine::new(spec.clone())));
+        }
+        let_go_idle(&mut engines, "a", IDLE_LIMIT);
+        assert_eq!(engines.len(), 2, "neither is idle past the limit");
+        let_go_idle(&mut engines, "a", Duration::ZERO);
+        assert_eq!(engines.keys().collect::<Vec<_>>(), ["a"]);
+    }
+
+    type Pending = std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<Decision>>>;
+
+    /// The card names the chat, the answer comes back through the gate's
+    /// map (what `approve_call` resolves), and nothing is left behind.
+    #[tokio::test]
+    async fn an_approval_goes_through_the_gate_and_names_its_chat() {
+        let pending = Pending::default();
+        let calls = std::sync::Mutex::new(std::collections::HashSet::new());
+        let cancel = CancellationToken::new();
+        let shown = std::sync::Mutex::new(Vec::new());
+        let approver = CodexApprover {
+            pending: &pending,
+            calls: &calls,
+            chat: "chat-1",
+            cancel: &cancel,
+            show: |request: ApprovalRequest<'_>| {
+                shown
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::to_value(&request).unwrap());
+                true
+            },
+        };
+        let input = serde_json::json!({ "command": "ls" });
+        let call = PendingCall {
+            id: "item-1",
+            name: "bash",
+            input: &input,
+            effect: Effect::Mutating,
+        };
+        let answer = async {
+            // Answered once the card is up, as `approve_call` does.
+            loop {
+                if let Some(tx) = pending.lock().unwrap().remove("item-1") {
+                    assert!(calls.lock().unwrap().contains("item-1"));
+                    let _ = tx.send(Decision::AllowAlways);
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        };
+        let (decision, ()) = tokio::join!(approver.approve(&call), answer);
+        assert_eq!(decision, Decision::AllowAlways);
+        let card = shown.lock().unwrap()[0].clone();
+        assert_eq!(card["id"], "item-1");
+        assert_eq!(card["chat"], "chat-1");
+        assert_eq!(card["name"], "bash");
+        assert!(calls.lock().unwrap().is_empty());
+        assert!(pending.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stop_refuses_a_waiting_approval_and_no_window_refuses_at_once() {
+        let pending = Pending::default();
+        let calls = std::sync::Mutex::new(std::collections::HashSet::new());
+        let input = serde_json::json!({});
+        let call = PendingCall {
+            id: "item-2",
+            name: "bash",
+            input: &input,
+            effect: Effect::Mutating,
+        };
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let stopped = CodexApprover {
+            pending: &pending,
+            calls: &calls,
+            chat: "c",
+            cancel: &cancel,
+            show: |_: ApprovalRequest<'_>| true,
+        };
+        assert!(matches!(stopped.approve(&call).await, Decision::Deny(_)));
+        assert!(pending.lock().unwrap().is_empty() && calls.lock().unwrap().is_empty());
+
+        let running = CancellationToken::new();
+        let windowless = CodexApprover {
+            pending: &pending,
+            calls: &calls,
+            chat: "c",
+            cancel: &running,
+            show: |_: ApprovalRequest<'_>| false,
+        };
+        assert!(matches!(windowless.approve(&call).await, Decision::Deny(_)));
+        assert!(pending.lock().unwrap().is_empty() && calls.lock().unwrap().is_empty());
+    }
+}

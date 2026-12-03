@@ -411,7 +411,8 @@ pub enum LayerChange {
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(default)]
 pub struct Rail {
-    /// `claude-code` or `provider`.
+    /// `claude-code`, `provider`, or `codex` (item 1120: shown, and a
+    /// send is refused — a Codex chat runs on the Mac only).
     pub engine: String,
     /// The API engine's provider (read only from the phone).
     pub provider: String,

@@ -134,3 +134,87 @@ pub(crate) mod testkit {
         }
     }
 }
+
+/// Item 1120's pin: a Codex thread id must never reach `claude --resume`.
+#[cfg(test)]
+mod claude_resume_pin {
+    use std::path::{Path, PathBuf};
+
+    fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Every reader of a chat's recorded agent session, in the service and
+    /// the desktop shell, names the engine it wants within a few lines —
+    /// `AGENT` (Claude Code's, outside this module) or the literal. A
+    /// reader that takes whatever id is there would hand a Codex thread id
+    /// to the Claude CLI. Test code is not read: a file is cut at its
+    /// first `#[cfg(test)]` / `#[cfg(all(test`, and test files are skipped.
+    ///
+    /// If this fails on a new reader: filter it on the agent name, or, if
+    /// it truly wants any engine's id, say so on the line with
+    /// `any-engine:` and a reason.
+    #[test]
+    fn every_reader_of_the_agent_session_names_its_engine() {
+        let service = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let desktop =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src-tauri/src");
+        assert!(desktop.is_dir(), "the desktop shell's source moved");
+        let mut files = Vec::new();
+        rust_files(&service, &mut files);
+        rust_files(&desktop, &mut files);
+        let mut readers = 0;
+        let mut unnamed = Vec::new();
+        for file in files {
+            let shown = file.display().to_string();
+            // This module reads its own engine's id (`engine::thread_of`).
+            if shown.contains("/src/codex/")
+                || shown.contains("/tests/")
+                || shown.ends_with("tests.rs")
+            {
+                continue;
+            }
+            let text = std::fs::read_to_string(&file).unwrap();
+            let lines: Vec<&str> = text
+                .lines()
+                .take_while(|l| {
+                    let l = l.trim_start();
+                    !(l.starts_with("#[cfg(test)]") || l.starts_with("#[cfg(all(test"))
+                })
+                .collect();
+            for (i, line) in lines.iter().enumerate() {
+                let reads = line.contains(".agent_session()")
+                    || line.contains("SessionEvent::AgentSession {");
+                if !reads || line.trim_start().starts_with("//") {
+                    continue;
+                }
+                readers += 1;
+                let near = lines[i..lines.len().min(i + 5)].join("\n");
+                let named = near.contains("AGENT")
+                    || near.contains("\"claude-code\"")
+                    || near.contains("any-engine:");
+                if !named {
+                    unnamed.push(format!("{shown}:{}", i + 1));
+                }
+            }
+        }
+        assert!(
+            readers >= 10,
+            "only {readers} readers found — the scan no longer sees them"
+        );
+        assert!(
+            unnamed.is_empty(),
+            "these read a chat's agent session without naming the engine: {unnamed:?}"
+        );
+    }
+}

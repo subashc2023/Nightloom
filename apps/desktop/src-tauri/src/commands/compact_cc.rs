@@ -420,6 +420,10 @@ async fn run(
     // ledger only with all five sections.
     let strict = auto_compact::is_auto(&trigger);
     let target = chat_target(state, chat, project).await?;
+    // A Codex chat's history is Codex's (item 1120): refused in a sentence.
+    if commands::codex::is_codex_target(state, &target) {
+        return Err(nightloom_service::codex::not_on_codex("compact"));
+    }
     let spec = chat_spec(state, chat, &target).await?;
     // Item 1114: the compaction the chat lives on (a rewind or an Undo
     // may have lifted the newest), whose ledger a merge extends.

@@ -30,6 +30,10 @@ pub(crate) async fn not_in_agent_mode(state: &AppState, what: &str) -> Result<()
     if state.agent_live.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(context_ops::not_on_claude_code(what));
     }
+    // Nor on Codex (item 1120), which keeps its own history as well.
+    if commands::codex::live(state) {
+        return Err(nightloom_service::codex::not_on_codex(what));
+    }
     Ok(())
 }
 
@@ -843,6 +847,8 @@ pub(crate) async fn connect_agent_body(
     state
         .agent_live
         .store(true, std::sync::atomic::Ordering::SeqCst);
+    // One engine at a time: this ends Codex mode too (item 1120).
+    commands::codex::disconnect(state);
     stage.set("the provider engine's chat and the built prompt (their locks)");
     *state.chat.lock().await = None;
     *state.prompt.lock().await = PromptBuilt {

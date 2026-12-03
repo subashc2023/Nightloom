@@ -188,6 +188,11 @@ pub(crate) async fn ask_aside(
         timing.set_chat(chat);
     }
     let _ended = timing.end_guard();
+    // A Codex chat has no asides in this build (item 1120): refused in a
+    // sentence, without waiting on its turn.
+    if commands::codex::is_codex_target(&state, &target) {
+        return Err(nightloom_service::codex::not_on_codex("ask an aside"));
+    }
     let carried = (
         images.as_ref().map_or(0, Vec::len),
         documents.as_ref().map_or(0, Vec::len),

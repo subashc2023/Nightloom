@@ -35,6 +35,7 @@ pub(crate) async fn rewind(
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "no active session".to_string())?;
+    commands::codex::refuse_in_codex_chat(session, "rewind")?;
     let to = match at {
         Some(at) => session.aim_user_message(to, at)?,
         None => to,
@@ -548,6 +549,7 @@ pub(crate) async fn unrewind(
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "no active session".to_string())?;
+    commands::codex::refuse_in_codex_chat(session, "undo a rewind")?;
     chat_ops::unrewind(session, agent_guard.as_mut().map(OnCli::of), of)?;
     Ok(session.events().to_vec())
 }
@@ -600,6 +602,10 @@ pub(crate) async fn edit_message(
     at: Option<chrono::DateTime<chrono::Utc>>,
     nth: Option<usize>,
 ) -> Result<MessageEdit, String> {
+    // Refused in a Codex chat (item 1120), whichever mode: `send` forks.
+    if let Some(session) = state.chats.lock_focused().await.as_ref() {
+        commands::codex::refuse_in_codex_chat(session, "edit a message")?;
+    }
     match mode.as_str() {
         "save" => {
             let (mut agent_guard, mut session_guard) = lock_agent_and_chat(&state).await;
@@ -645,6 +651,7 @@ pub(crate) async fn remove_message(
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "no active session".to_string())?;
+    commands::codex::refuse_in_codex_chat(session, "remove a message")?;
     // Backlog 364: aimed as `edit_message`'s save is.
     let index = chat_ops::aimed(session, index, at, nth)?;
     chat_ops::remove_message(session, agent_guard.as_mut().map(OnCli::of), index)?;
@@ -712,6 +719,7 @@ pub(crate) async fn remove_block(
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "no active session".to_string())?;
+    commands::codex::refuse_in_codex_chat(session, "remove part of a reply")?;
     // Backlog 364: the reply aimed as `edit_message`'s save is.
     let index = chat_ops::aimed(session, index, at, nth)?;
     chat_ops::remove_block(session, agent_guard.as_mut().map(OnCli::of), index, block)?;
@@ -764,6 +772,10 @@ pub(crate) async fn fork_session(
     at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<MessageEdit, String> {
     let target = state.chats.target();
+    // Refused in a Codex chat (item 1120), before the agent is taken.
+    if let Some(parent) = target.lock().await.as_ref() {
+        commands::codex::refuse_in_codex_chat(parent, "fork")?;
+    }
     let mut agent_guard = lock_agent_at(&state, &target).await;
     let log_dir = state.log_dir().await;
     let session_guard = target.lock().await;

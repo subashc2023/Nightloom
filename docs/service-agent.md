@@ -1541,3 +1541,76 @@ way the task must say what to do, what to read, where to write and what to
 report; and under Ask a child's calls run or are refused by the switch,
 never paused, so approvals are the parent's to make. His fallback, kept
 beside the mechanism.
+
+## Codex: a third engine, a ChatGPT plan through OpenAI's CLI (2026-12-03, nightshift item 1120)
+
+`crates/nightloom-service/src/codex/` is a third engine beside the provider
+loop and Claude Code: his ChatGPT plan through OpenAI's Codex CLI. Like
+Claude Code it is **not** a `Provider` — Codex owns its loop, runs its own
+tools and keeps its own history — so the seam is the same one: `TurnEvent`
+out, and a session log that is a *record* of the conversation, continued by
+the thread id written beside it (`record_agent_session("codex", <thread id>)`).
+
+Where Claude Code is one process per turn, Codex is a long-lived
+`codex app-server` speaking line-delimited JSON-RPC over stdio. One
+`CodexEngine` per chat keeps one process (the desktop's `AppState::codex`,
+by chat id), so two Codex chats run side by side and no notification has to
+be sorted by thread. An engine idle for 30 minutes is let go at the next
+Codex send; the chat's next turn starts a process and resumes its thread by
+the id on the log — the same path an app restart or a crashed server takes.
+
+**The seam for a second CLI** (Gemini, Antigravity — his note on the item):
+`client.rs` is the transport and knows no Codex method but the handshake;
+`translate.rs` is Codex's vocabulary in Nightloom's terms, as pure
+functions; `engine.rs` is the turn (start or resume, stream, approvals,
+Stop, failures, the log) and is where a trait would be cut once there is a
+second implementation to shape it; `status.rs` and `models.rs` are the
+Settings → Accounts row and the picker's list. No trait is cut now.
+
+**The desktop's commands** (`apps/desktop/src-tauri/src/commands/codex.rs`):
+`codex_status`, `codex_models`, `connect_codex`, `send_codex`,
+`codex_sign_out`, and `claude_auth_logout` in `cli.rs`. One engine at a
+time: `connect_codex` clears the provider's `Chat` and the agents, and
+`connect` / `connect_agent` clear Codex (`codex_live`, `codex_spec`). A
+Codex thread works in the open project's folder, else the rail's, else the
+neutral chat folder — never the app's own working directory. `send_codex`
+mirrors `send`: `turn-chat`, `turn-event`s naming the chat, Stop registered
+by chat and by the window's turn key, the Mac kept awake, the away push
+after. Approvals use the provider engine's window gate — the same
+`tool-approval` card, the same `approve_call` — through `CodexApprover`,
+which names its own chat and races its own Stop; an "always" on a Codex
+card is Codex's `acceptForSession` and is not written to the provider
+engine's always-allow list. There is no `codex_sign_in`: terminal tabs are
+the window's, which types `'<absolute codex>' login` itself.
+
+**What a Codex chat does not have in this build** (blocker 2448; parity is
+item 1121), and the backstop under each greyed control: rewind and its
+undo, edit-and-resend, removing a turn or a block, fork, an aside and
+compaction answer `codex::not_on_codex(what)`'s sentence in a Codex chat;
+`compact` and the context panel's edit refuse while the rail is on Codex.
+The phone: a send to a Codex chat, and a new chat while the Mac's rail is
+on Codex, are refused with `codex::PHONE_REFUSAL` before the window is
+asked (`remote.rs` `refuse_codex`); the away server refuses a send to a
+Codex chat the same way, before forking a copy. No reader of a chat's
+recorded agent session hands a Codex thread id to `claude --resume`: each
+filters on the agent name, pinned by
+`codex::claude_resume_pin::every_reader_of_the_agent_session_names_its_engine`.
+
+**Never read:** the signed-in account. `codex login status` is read for its
+exit code alone, the app-server's stderr is discarded, no code calls
+`account/read`, and a sign-out's output goes nowhere.
+
+**Inferred about the protocol, unverified until Codex is installed here**
+(everything was built against `codex/fake_app_server.py`; each is read
+leniently, absent reading as absent): delta params `{itemId, delta}`; the
+approval answer `{"decision": "accept" | "acceptForSession" | "decline" |
+"cancel"}`; the `thread/tokenUsage/updated` shape (`tokenUsage.last`,
+`modelContextWindow`); `codex login status` exiting 0 when signed in;
+`model/list` paging by `cursor`; that `thread/start`'s result may carry
+`model`. Three server requests are declined with a notice on the turn
+rather than built: `item/permissions/requestApproval` (answered
+`{"permissions": {}}`), `item/tool/requestUserInput` (a JSON-RPC error) and
+`mcpServer/elicitation/request` (`{"action": "decline", "content": null}`).
+Known gaps: a killed app-server's own child commands are not killed with
+it; an MCP row is named `mcp:<server>/<tool>`, which a provider refuses on
+replay, so a Codex log holding one may not replay on the provider engine.

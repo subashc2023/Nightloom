@@ -2452,6 +2452,17 @@ impl Host for ServeHost {
         // copy in this server's own folder (blocker 652); the original
         // stays byte-identical.
         if self.sync.layout().needs_fork(&path) {
+            // A Codex chat is the Mac's alone (item 1120): refused before
+            // a copy of it is made here.
+            let original = path.clone();
+            let on_codex = tokio::task::spawn_blocking(move || {
+                Session::load(original).is_ok_and(|s| crate::codex::is_codex_chat(&s))
+            })
+            .await
+            .unwrap_or(false);
+            if on_codex {
+                return Err(crate::codex::PHONE_REFUSAL.into());
+            }
             if self.busy() {
                 return Err("a turn is running in another chat; send again when it ends".into());
             }
@@ -2471,6 +2482,11 @@ impl Host for ServeHost {
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
+        // Item 1120: a Codex chat runs on the Mac only — never handed to
+        // the Claude CLI here.
+        if crate::codex::is_codex_chat(&session) {
+            return Err(crate::codex::PHONE_REFUSAL.into());
+        }
         let cancel = self.claim(&session.id)?;
         *lock(&self.active_chat) = Some(session.id.clone());
         *lock(&self.active_project) = project.as_ref().map(|p| p.id.clone());
@@ -5544,6 +5560,39 @@ mod job_hold_tests {
             "{}",
             ev.payload
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Item 1120: a Codex chat is the Mac's alone — a phone's send to it
+    /// here is refused in the one line, nothing is recorded, and its
+    /// thread id is never a Claude Code `--resume`.
+    #[tokio::test]
+    async fn a_send_to_a_codex_chat_is_refused_and_its_thread_is_no_resume() {
+        let root = std::env::temp_dir().join(format!("nightloom-codex-{}", uuid::Uuid::new_v4()));
+        let host = host(&root);
+        let mut session =
+            Session::start(root.join("unfiled"), ChatMode::Normal, ChatKind::Build).unwrap();
+        session.record_user("hello");
+        session.record_agent_session(crate::codex::AGENT, "thread-1");
+        let events = session.events().len();
+        let chat = session.id.clone();
+        let path = session.log_path().unwrap().to_path_buf();
+        assert_eq!(host.spec_for(None, &session).resume, None);
+        drop(session);
+
+        let refused = host
+            .send_with(
+                Some(&chat),
+                SendRequest {
+                    text: "from the phone".into(),
+                    ..SendRequest::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused, crate::codex::PHONE_REFUSAL);
+        assert!(!host.busy(), "no turn was claimed");
+        assert_eq!(Session::load(&path).unwrap().events().len(), events);
         let _ = std::fs::remove_dir_all(&root);
     }
 

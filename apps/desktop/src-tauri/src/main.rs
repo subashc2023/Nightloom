@@ -192,6 +192,23 @@ struct AppState {
     /// guard's — must not wait a turn for the answer. Written beside every
     /// write of `agent` (`connect`, `connect_agent`) and nowhere else.
     agent_live: std::sync::atomic::AtomicBool,
+    /// The `codex` engine (item 1120): a ChatGPT plan through OpenAI's
+    /// Codex CLI. One engine per chat, as `agents` — each keeps its own
+    /// `codex app-server`, so two Codex chats run side by side; an engine
+    /// idle past [`commands::codex::IDLE_LIMIT`] is let go at the next
+    /// Codex send (its thread resumes by the id on the chat's log).
+    codex: std::sync::Mutex<HashMap<String, Arc<nightloom_service::codex::CodexEngine>>>,
+    /// What the rail's Codex connection is made of — every Codex turn
+    /// runs with the newest. `None` while the rail is on another engine.
+    codex_spec: std::sync::Mutex<Option<nightloom_service::codex::CodexSpec>>,
+    /// Whether the rail is on Codex, readable without a lock, as
+    /// `agent_live`. Set by `connect_codex`; cleared by `connect` and
+    /// `connect_agent` (one engine at a time).
+    codex_live: std::sync::atomic::AtomicBool,
+    /// The approval prompts a Codex turn has up (their call ids): an
+    /// "always" on one is Codex's own `acceptForSession` and must not
+    /// become an always-allow of the provider engine's tool of that name.
+    codex_calls: std::sync::Mutex<std::collections::HashSet<String>>,
     /// ~~`agent_readopt`: the one agent re-pointed its `--resume` at the
     /// open chat before its next use (A1's bridge)~~ — gone 2026-09-25
     /// (A2): each chat's agent carries its own chat's resume.
@@ -1555,6 +1572,10 @@ fn main() {
                 chat: tokio::sync::Mutex::new(None),
                 agents: agents::Agents::default(),
                 agent_live: std::sync::atomic::AtomicBool::new(false),
+                codex: std::sync::Mutex::new(HashMap::new()),
+                codex_spec: std::sync::Mutex::new(None),
+                codex_live: std::sync::atomic::AtomicBool::new(false),
+                codex_calls: std::sync::Mutex::new(std::collections::HashSet::new()),
                 turn_cancels: std::sync::Mutex::new(HashMap::new()),
                 inboxes: std::sync::Mutex::new(HashMap::new()),
                 early_stops: std::sync::Mutex::new(std::collections::HashSet::new()),
@@ -1826,6 +1847,12 @@ fn main() {
             commands::retro::retro_save,
             commands::cli::cli_version_check,
             commands::cli::claude_auth_status,
+            commands::cli::claude_auth_logout,
+            commands::codex::codex_status,
+            commands::codex::codex_models,
+            commands::codex::connect_codex,
+            commands::codex::send_codex,
+            commands::codex::codex_sign_out,
             commands::cli::cli_update,
             commands::cli::flat_canary,
             commands::usage::turn_budget,

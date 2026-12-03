@@ -182,7 +182,8 @@ pub struct RemoteState {
     /// Whether an engine is connected on the desktop at all; without one a
     /// send has nowhere to go.
     pub connected: bool,
-    /// `claude-code` or the provider's kind, for the phone's header.
+    /// `claude-code`, the provider's kind, or `codex` (item 1120), for
+    /// the phone's header.
     pub engine: Option<String>,
     /// The approval prompts still waiting for an answer, each the desktop's
     /// own `tool-approval` payload (`id`, `name`, `input`, `effect`).

@@ -1118,7 +1118,12 @@ pub(crate) fn approve_call(
         "always" => {
             // Recorded on the policy, not the pending call: it has to outlive
             // this turn and every later re-connect.
-            state.approval.always_allow(&name);
+            // A Codex turn's "always" (item 1120) is Codex's own
+            // `acceptForSession`, never a rule for the provider engine's
+            // tool of the same name.
+            if !commands::codex::is_codex_call(&state, &id) {
+                state.approval.always_allow(&name);
+            }
             Decision::AllowAlways
         }
         "deny" => Decision::Deny(
