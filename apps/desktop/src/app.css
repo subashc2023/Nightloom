@@ -2407,6 +2407,88 @@ button,
 .nl-ask:not([data-state="open"]):not([data-state="closed"]) > .nl-ask-send {
   display: none;
 }
+/* Item 1116: an open or closed box's ways out, as the card has them — the X at its top right, an Other field
+   for his own words, and, once dismissed, one quiet line that brings it back. */
+.nl-ask:is([data-state="open"], [data-state="closed"]) {
+  position: relative;
+}
+.nl-ask:is([data-state="open"], [data-state="closed"]) > .nl-ask-x {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  font: 15px/1 var(--sans);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+.nl-ask:is([data-state="open"], [data-state="closed"]) > .nl-ask-x:hover {
+  background: var(--well);
+  color: var(--ink);
+}
+.nl-ask:is([data-state="open"], [data-state="closed"]) > .nl-ask-x:active {
+  transform: translateY(1px);
+}
+.nl-ask:is([data-state="open"], [data-state="closed"]) > .nl-ask-other {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 10px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--bg, transparent);
+  color: var(--ink);
+}
+.nl-ask:is([data-state="open"], [data-state="closed"]) > .nl-ask-other:focus {
+  outline: none;
+  border-color: var(--accent-ink);
+}
+.nl-ask:not([data-state="open"]):not([data-state="closed"]) > :is(.nl-ask-x, .nl-ask-other, .nl-ask-show),
+.nl-ask:not([data-dismissed]) > .nl-ask-show {
+  display: none;
+}
+.nl-ask[data-dismissed]:is([data-state="open"], [data-state="closed"]) {
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  padding: 0;
+  margin: 10px 0 4px;
+}
+.nl-ask[data-dismissed]:is([data-state="open"], [data-state="closed"]) > :not(.nl-ask-show),
+.nl-ask[data-dismissed]::after {
+  display: none !important;
+}
+.nl-ask[data-dismissed] > .nl-ask-show {
+  font: 12px var(--sans);
+  padding: 2px 8px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink2);
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+.nl-ask[data-dismissed] > .nl-ask-show:hover {
+  background: var(--well);
+  color: var(--ink);
+}
+.nl-ask[data-dismissed] > .nl-ask-show:active {
+  transform: translateY(1px);
+}
 .nl-ask[data-note]::after {
   content: attr(data-note);
   display: block;
