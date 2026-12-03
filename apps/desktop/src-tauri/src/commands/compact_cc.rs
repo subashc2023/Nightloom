@@ -480,8 +480,10 @@ async fn run(
     let ledger_spec = compact_ledger::ledger_spec(&pass, &scratch);
     let request = plan.request.clone();
     let figures: Mutex<Vec<telemetry::Request>> = Mutex::default();
-    let asked = auto_compact::ask_ledger(strict, |_| {
-        let (spec, request, figures) = (ledger_spec.clone(), &request, &figures);
+    let asked = auto_compact::ask_ledger(strict, |n| {
+        let (spec, figures) = (ledger_spec.clone(), &figures);
+        // Item 1111: attempts 3 and 4 ask for the ledger in two halves.
+        let request = compact_ledger::request_for(&request, n);
         async move {
             let sent = Instant::now();
             let outcome = ClaudeCodeAgent::new(spec)

@@ -12,6 +12,8 @@ use nightloom_core::{ChatKind, ChatMode, CompactMark, Usage};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const WHOLE: &str = "## 1. Now\nstate\n\n## 2. His standing instructions from this chat\nnone\n\n## 3. Topics\n- **a: b**\n\n## 4. Things said once\nnone\n\n## 5. Open questions\nnone\n";
+const HALF_A: &str = "## 1. Now\nstate\n\n## 2. His standing instructions from this chat\nnone\n\n## 5. Open questions\nnone\n";
+const HALF_B: &str = "## 3. Topics\n- **a: b**\n\n## 4. Things said once\nnone\n";
 const CUT: &str = "## 1. Now\nstate\n\n## 2. His standing instructions from this chat\nnone\n\n## 3. Topics\n- cut off by a safety classi";
 
 const CHAT: &str = "chat-1";
@@ -343,7 +345,30 @@ async fn a_cut_ledger_is_retried_once_then_rejected_and_the_kit_is_unchanged() {
     assert_eq!(r.cost_usd, Some(0.02), "both requests' cost");
     let _ = std::fs::remove_dir_all(&s.root);
 
-    // Cut twice: rejected.
+    // Item 1111: cut twice, then the two halves: kept, joined.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let s = setup(Mode::Off);
+    let st = s.server.state(CHAT);
+    let r = tick_with(
+        &s.server,
+        &s.kit,
+        &st,
+        AT,
+        &asker(vec![CUT, CUT, HALF_A, HALF_B], calls.clone()),
+    )
+    .await
+    .unwrap();
+    assert!(r.ok, "{:?}", r.reason);
+    assert_eq!((r.retries, calls.load(Ordering::SeqCst)), (3, 4));
+    assert!(r.sections_ok);
+    assert!(
+        r.reply
+            .as_deref()
+            .is_some_and(|t| t.contains("- **a: b**") && t.contains("## 5. Open questions"))
+    );
+    let _ = std::fs::remove_dir_all(&s.root);
+
+    // Cut twice, and cut in halves too: rejected.
     let calls = Arc::new(AtomicUsize::new(0));
     let s = setup(Mode::Off);
     let st = s.server.state(CHAT);
@@ -351,7 +376,13 @@ async fn a_cut_ledger_is_retried_once_then_rejected_and_the_kit_is_unchanged() {
     let r = tick_with(&s.server, &s.kit, &st, AT, &asker(vec![CUT], calls.clone()))
         .await
         .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 2, "asked at most twice");
+    // Item 1111: cut twice starts the two halves; the first half comes
+    // back cut too, so the second is never asked.
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        3,
+        "twice whole, then one half"
+    );
     assert!(!r.ok && r.finished && r.reply.is_none());
     assert!(
         r.reason

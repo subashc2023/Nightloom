@@ -838,6 +838,63 @@ pub fn merge_request(old_ledger: &str, span: &str) -> String {
     )
 }
 
+/// Item 1111 (fix 2): the sections each half of a split ledger request
+/// asks for, when the whole ledger came back cut twice.
+pub const PART_SECTIONS: [&[u32]; 2] = [&[1, 2, 5], &[3, 4]];
+
+/// The request for half `part` (1 or 2) of the ledger: a note saying which
+/// sections to write, then the whole request unchanged.
+pub fn part_request(request: &str, part: usize) -> String {
+    let (which, other) = match part {
+        1 => (
+            "sections 1, 2 and 5 (Now, His standing instructions, Open questions)",
+            "sections 3 and 4",
+        ),
+        _ => (
+            "sections 3 and 4 (Topics, Things said once)",
+            "sections 1, 2 and 5",
+        ),
+    };
+    format!(
+        "This request asks for part {part} of 2 of the ledger: the whole ledger was asked for twice and both replies came back cut short. In this reply write ONLY {which} as described below, with their headings exactly as written; a second request writes {other}. Every other rule below still holds.\n\n{request}"
+    )
+}
+
+/// The request to send on ledger attempt `n` (from 1): the whole request on
+/// the first two, then its two halves ([`part_request`]).
+pub fn request_for(request: &str, n: u32) -> String {
+    match n {
+        3 => part_request(request, 1),
+        4 => part_request(request, 2),
+        _ => request.to_string(),
+    }
+}
+
+/// Which of `want` the reply lacks.
+pub fn missing_of(reply: &str, want: &[u32]) -> Vec<u32> {
+    let have: HashSet<u32> = sections(reply).iter().map(|(n, _, _)| *n).collect();
+    want.iter().copied().filter(|n| !have.contains(n)).collect()
+}
+
+/// The two halves' replies as one ledger: sections 1, 2 and 5 from `a`,
+/// 3 and 4 from `b`, in number order; text outside them is dropped.
+pub fn join_parts(a: &str, b: &str) -> String {
+    let mut out: Vec<(u32, String, String)> = Vec::new();
+    for (text, want) in [(a, PART_SECTIONS[0]), (b, PART_SECTIONS[1])] {
+        for s in sections(text) {
+            if want.contains(&s.0) && !out.iter().any(|o| o.0 == s.0) {
+                out.push(s);
+            }
+        }
+    }
+    out.sort_by_key(|s| s.0);
+    out.iter()
+        .map(|(_, head, body)| format!("{head}\n{}", body.trim_end()))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+        + "\n"
+}
+
 /// Prepare a compaction of the CLI session text `jsonl` into `folder`.
 pub fn plan<Tz: TimeZone>(folder: Folder, jsonl: &str, tz: &Tz) -> Result<Plan, CompactError>
 where
@@ -2103,5 +2160,25 @@ mod tests {
             "no claim word, no flag: {out}"
         );
         assert!(out.starts_with("## 3. Topics\n"));
+    }
+
+    /// Item 1111 (fix 2): the halves' requests and their join.
+    #[test]
+    fn a_split_request_names_its_sections_and_the_halves_join_in_order() {
+        assert_eq!(request_for("R", 1), "R");
+        assert_eq!(request_for("R", 2), "R");
+        assert!(request_for("R", 3).starts_with("This request asks for part 1 of 2"));
+        assert!(request_for("R", 4).starts_with("This request asks for part 2 of 2"));
+        let a = "## 1. Now\nn\n## 5. Open questions\nq\n## 2. His standing instructions from this chat\ni\n## 3. Topics\nstray\n";
+        let b = "## 4. Things said once\no\n## 3. Topics\nt\n";
+        assert_eq!(missing_of(a, PART_SECTIONS[0]), Vec::<u32>::new());
+        assert_eq!(missing_of(b, PART_SECTIONS[1]), Vec::<u32>::new());
+        assert_eq!(missing_of("## 3. Topics\n", PART_SECTIONS[1]), vec![4]);
+        let j = join_parts(a, b);
+        assert_eq!(
+            j,
+            "## 1. Now\nn\n\n## 2. His standing instructions from this chat\ni\n\n## 3. Topics\nt\n\n## 4. Things said once\no\n\n## 5. Open questions\nq\n"
+        );
+        assert!(check_reply(&j, true).is_ok());
     }
 }

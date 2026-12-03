@@ -676,7 +676,8 @@ async fn compact(job: &Job, ask: &Asker, r: &mut FlyResult) -> Result<(), String
     let asked = auto_compact::ask_ledger(true, |n| {
         let job = LedgerJob {
             n,
-            request: request.clone(),
+            // Item 1111: attempts 3 and 4 ask for the ledger in two halves.
+            request: compact_ledger::request_for(&request, n),
             cancel: cancel.clone(),
         };
         let (ask, figures) = (ask.clone(), &figures);

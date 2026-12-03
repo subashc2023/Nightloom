@@ -339,7 +339,13 @@ impl Asked {
 /// only when it has all five sections, and asks once more when the first
 /// request fails or its reply is refused (1064: a retry of the same request
 /// succeeded both times Sonnet's first reply was a classifier's refusal).
-/// `ask` runs one request; it gets the attempt's number from 1.
+/// Item 1111 (fix 2): when both replies came back but were refused (cut
+/// short — 5 of 23 first tries in 1108), it asks once more in two halves
+/// (attempts 3 and 4, [`compact_ledger::request_for`]) and keeps the two
+/// joined when each half and the whole are complete. Two failed requests
+/// (no reply at all) do not start the halves.
+/// `ask` runs one request; it gets the attempt's number from 1 and sends
+/// `compact_ledger::request_for(request, n)`.
 pub async fn ask_ledger<F, Fut>(strict: bool, mut ask: F) -> Asked
 where
     F: FnMut(u32) -> Fut,
@@ -376,7 +382,59 @@ where
         why = refused.unwrap_or_default();
     }
     if strict {
-        why = format!("{why} (asked twice)");
+        let cut = attempts
+            .iter()
+            .any(|a| a.reply.is_ok() && a.refused.is_some());
+        if cut {
+            let mut parts = Vec::new();
+            for (i, want) in compact_ledger::PART_SECTIONS.iter().enumerate() {
+                let reply = ask(3 + i as u32).await;
+                let refused = match &reply {
+                    Ok(text) => {
+                        let missing = compact_ledger::missing_of(text, want);
+                        (!missing.is_empty()).then(|| {
+                            format!(
+                                "{} (part {} of 2)",
+                                CompactError::MissingSections(missing),
+                                i + 1
+                            )
+                        })
+                    }
+                    Err(e) => Some(format!(
+                        "The ledger request failed: {} — nothing changed (part {} of 2)",
+                        e.trim(),
+                        i + 1
+                    )),
+                };
+                attempts.push(Attempt {
+                    reply: reply.clone(),
+                    refused: refused.clone(),
+                });
+                match refused {
+                    Some(r) => {
+                        why = r;
+                        break;
+                    }
+                    None => parts.push(reply.unwrap_or_default()),
+                }
+            }
+            if let [a, b] = parts.as_slice() {
+                let joined = compact_ledger::join_parts(a, b);
+                match compact_ledger::check_reply(&joined, true) {
+                    Ok(()) => {
+                        return Asked {
+                            reply: Ok(joined),
+                            attempts,
+                            sections_ok: true,
+                        };
+                    }
+                    Err(e) => why = e.to_string(),
+                }
+            }
+            why = format!("{why} (asked twice, then in two parts)");
+        } else {
+            why = format!("{why} (asked twice)");
+        }
     }
     Asked {
         reply: Err(why),
@@ -623,14 +681,15 @@ mod tests {
         );
         assert!(asked.attempts[1].refused.is_none());
 
-        // Cut twice: no third request, no reply, and the reason says so.
+        // Cut twice, then the first half cut too (item 1111): three
+        // requests, no reply, and the reason says so.
         let mut n_calls = 0;
         let twice = ask_ledger(true, |_| {
             n_calls += 1;
             async { Ok(CUT.to_string()) }
         })
         .await;
-        assert_eq!(n_calls, 2);
+        assert_eq!(n_calls, 3);
         assert!(
             twice
                 .reply
@@ -661,6 +720,87 @@ mod tests {
         .await;
         assert_eq!(clicks, 1);
         assert!(click.reply.is_ok() && !click.sections_ok);
+    }
+
+    /// Item 1111 (fix 2): cut twice, then asked in two halves; the halves
+    /// joined are the ledger, in section order, and each half's request
+    /// names its sections ahead of the whole request.
+    #[tokio::test]
+    async fn a_ledger_cut_twice_is_asked_in_two_halves_and_joined() {
+        const A: &str = "## 1. Now\nstate\n\n## 2. His standing instructions from this chat\nnone\n\n## 5. Open questions\n- q (T0003)\n";
+        const B: &str = "Here are sections 3 and 4.\n\n## 3. Topics\n- **a: b**\n\n## 4. Things said once\n- x (T0002)\n";
+        let mut sent = Vec::new();
+        let asked = ask_ledger(true, |n| {
+            sent.push(compact_ledger::request_for("REQ", n));
+            async move {
+                Ok(match n {
+                    1 | 2 => CUT,
+                    3 => A,
+                    _ => B,
+                }
+                .to_string())
+            }
+        })
+        .await;
+        assert_eq!(sent.len(), 4);
+        assert_eq!(&sent[..2], &["REQ".to_string(), "REQ".to_string()]);
+        assert!(sent[2].contains("part 1 of 2") && sent[2].contains("ONLY sections 1, 2 and 5"));
+        assert!(sent[3].contains("part 2 of 2") && sent[3].contains("ONLY sections 3 and 4"));
+        assert!(sent[2].ends_with("\n\nREQ") && sent[3].ends_with("\n\nREQ"));
+        assert_eq!(asked.retries(), 3);
+        assert!(asked.sections_ok);
+        let ledger = asked.reply.unwrap();
+        assert!(compact_ledger::missing_sections(&ledger).is_empty());
+        let at = |h: &str| ledger.find(h).unwrap();
+        assert!(at("## 1.") < at("## 2.") && at("## 2.") < at("## 3."));
+        assert!(at("## 3.") < at("## 4.") && at("## 4.") < at("## 5."));
+        assert!(
+            !ledger.contains("Here are sections"),
+            "text outside the sections is dropped"
+        );
+        assert!(ledger.contains("- q (T0003)") && ledger.contains("- x (T0002)"));
+
+        // A half that comes back cut stops there: no reply, and it says which half.
+        let mut calls = 0;
+        let half = ask_ledger(true, |n| {
+            calls += 1;
+            async move {
+                Ok(if n == 3 {
+                    CUT
+                } else if n == 4 {
+                    B
+                } else {
+                    CUT
+                }
+                .to_string())
+            }
+        })
+        .await;
+        assert_eq!(calls, 3, "part 2 is not asked once part 1 failed");
+        let why = half.reply.unwrap_err();
+        assert!(
+            why.contains("part 1 of 2") && why.contains("asked twice, then in two parts"),
+            "{why}"
+        );
+
+        // Two failed requests (no reply at all) do not start the halves.
+        let mut down = 0;
+        let failed = ask_ledger(true, |_| {
+            down += 1;
+            async { Err("overloaded".to_string()) }
+        })
+        .await;
+        assert_eq!(down, 2);
+        assert!(failed.reply.is_err_and(|e| e.ends_with("(asked twice)")));
+
+        // His click never splits.
+        let mut clicks = 0;
+        let _ = ask_ledger(false, |_| {
+            clicks += 1;
+            async { Ok(String::new()) }
+        })
+        .await;
+        assert_eq!(clicks, 1);
     }
 
     /// Fix A, the other half: a ledger refused twice leaves the chat and
