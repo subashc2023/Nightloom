@@ -8,6 +8,10 @@ import { noteHandoffOpened, noteNextTurns, type HandoffOpened } from "./handoffL
 import { switchSameToChoose } from "./subagentSwitch";
 import { listen } from "@tauri-apps/api/event";
 import * as api from "./api";
+import { isCodex, offReason } from "./engineCaps";
+import { limitLine } from "./pickerGroups";
+import { setCodexLimit } from "./codexState.svelte";
+import type { CodexTurn } from "./types";
 import { replacesInPlace } from "./inPlaceEdit";
 import { wakeNotice } from "./capWake";
 import {
@@ -615,7 +619,7 @@ export const app = $state({
   noteFrom: null as null | "rail" | "settings",
   /** Which pane Settings opens on next time, then clears; the round trip
    *  back from a model's file lands on the Model instructions row. */
-  settingsOpenOn: null as null | "models" | "usage" | "claude-code" | "home" | "remote",
+  settingsOpenOn: null as null | "models" | "usage" | "claude-code" | "home" | "remote" | "accounts",
   /**
    * The library's unsaved edit, kept here rather than in the component so
    * that no way out of the modal loses typed text (memory never-lose-work):
@@ -1656,7 +1660,7 @@ export function historyFromMeta(m: api.ChatHistoryMeta | null | undefined): Hist
 /** The new linked chat and everything that goes with it: what `continueChat`
  *  and the card's button share. `prompted`: it starts from a prompt, so the
  *  thread's + does not hand that prompt out again. Throws what the call threw. */
-async function openContinuation(from: string | null, prompted: boolean): Promise<string> {
+export async function openContinuation(from: string | null, prompted: boolean): Promise<string> {
   const thread = threadFor(from);
   const res = await api.continueSession();
   // The aside thread stays with the chat being left (backlog 130).
@@ -2423,6 +2427,14 @@ export async function send(
   if (app.connection.engine === "claude-code") {
     return sendAgent(text, images, documents, council, spoken, files, target, goElsewhere);
   }
+  // Item 1120: a ChatGPT (Codex) turn takes text only in this build; the
+  // composer greys the attach controls, so this is a caller that did not
+  // ask. `app.error` puts the words back in the box (`dispatch`).
+  const onCodex = isCodex(app.connection.engine);
+  if (onCodex && images.length + documents.length + files.length > 0) {
+    app.error = offReason("codex", "attachments");
+    return;
+  }
   // A file for Claude Code cannot go on this engine (item 277); the
   // composer refuses before here, so this is a caller that did not ask.
   if (files.length > 0) {
@@ -2468,19 +2480,27 @@ export async function send(
   fg = turn;
   firstTurnChat.chat = null; // item 615: a new turn, no stand-in yet
   let failed: string | null = null;
+  // Item 1120: how a Codex turn ended — its plan limit and its notices.
+  let codexEnd: CodexTurn | null = null;
+  if (onCodex) setCodexLimit(turn.chat, null);
   try {
-    await api.send(
-      text,
-      images.length > 0 ? images : undefined,
-      documents.length > 0 ? documents : undefined,
-      turn.key,
-      spoken || undefined,
-    );
+    if (onCodex) {
+      codexEnd = await api.sendCodex(text, turn.key);
+    } else {
+      await api.send(
+        text,
+        images.length > 0 ? images : undefined,
+        documents.length > 0 ? documents : undefined,
+        turn.key,
+        spoken || undefined,
+      );
+    }
   } catch (e) {
     failed = String(e);
   }
   // Off screen at its end (A4): nothing below is about the chat on screen.
   if (turn.detached) {
+    if (codexEnd) noteCodexEnd(turn, turn.chat, codexEnd);
     endBackground(turn, failed, null);
     return;
   }
@@ -2499,6 +2519,8 @@ export async function send(
   app.busy = false;
   // Sessions are created lazily on first send; the id is picked up here.
   await settleTurnView(pendingKey, turn.chat, choice);
+  // Item 1120: after the settle, so a New chat's first turn has its id.
+  if (codexEnd) noteCodexEnd(turn, turn.chat ?? (app.parked ? null : app.activeSessionId), codexEnd);
   // Item 464: a thread chat's `<handoff>` prompt is kept on its thread.
   if (!app.parked) noteThreadHandoff(app.activeSessionId, app.events);
   // Item 757: a hand-off's next chat logs its first turns' file use.
@@ -2518,6 +2540,23 @@ export async function send(
   // Last, once the turn is fully over: was it sleep that ended it
   // (nightshift backlog 101)?
   sleepTurnEnded(failed !== null);
+}
+
+/**
+ * A Codex turn's end (item 1120): the plan-limit line, kept on the chat the
+ * turn ran in until its next message, and each notice as a toast. The
+ * window and model the turn reported go on the connection when it is still
+ * the one on screen.
+ */
+export function noteCodexEnd(t: Pick<TurnCtx, "detached">, chat: string | null, end: CodexTurn): void {
+  const line = limitLine(end.limit);
+  if (line) setCodexLimit(chat, line);
+  for (const n of end.notices ?? []) addToast(n);
+  const conn = app.connection;
+  if (!t.detached && conn && isCodex(conn.engine)) {
+    if (end.context_limit != null) conn.contextLimit = end.context_limit;
+    if (end.model) conn.model = end.model;
+  }
 }
 
 /**
@@ -3526,6 +3565,12 @@ export async function sendEdit(
   files: FileInput[] = [],
 ): Promise<boolean> {
   if (app.busy) return false;
+  // Item 1120: a ChatGPT chat's history is Codex's own thread; an edit
+  // would change the screen and nothing about the conversation.
+  if (isCodex(app.connection?.engine)) {
+    addToast(offReason("codex", "editResend")!);
+    return false;
+  }
   // Item 1117: no reply text to branch from (stopped or failed before
   // it, blocker 2446) — the message is replaced in this chat, ‹ 1/2 › on it.
   if (replacesInPlace(app.events, index)) return sendInPlace(index, text, images, documents, files);

@@ -1615,6 +1615,22 @@ export function claudeAuthStatus(binary: string | null): Promise<ClaudeAuthStatu
   return invoke("claude_auth_status", { binary });
 }
 
+/** Item 1120 (Settings → Accounts): `claude auth logout`. Its error is a sentence, never the CLI's output. */
+export function claudeAuthLogout(binary: string | null): Promise<void> {
+  return invoke("claude_auth_logout", { binary });
+}
+
+/** Item 1120: whether the Codex CLI (ChatGPT plan) is installed and signed in — booleans and the
+ *  install hint only; never an email, a token or a plan id. Never fails. */
+export function codexStatus(): Promise<import("./types").CodexStatus> {
+  return invoke("codex_status");
+}
+
+/** Item 1120: `codex logout`. */
+export function codexSignOut(): Promise<void> {
+  return invoke("codex_sign_out");
+}
+
 /** Run `claude update` (backlog 182) — only at a cold moment, or on "now"
  *  after its cost was shown. */
 export function cliUpdate(binary: string | null): Promise<CliUpdateResult> {
@@ -3091,4 +3107,31 @@ export interface ImageCallSummary {
 /** The image tool's count and its calls, from `~/.nightloom/logs/image-tool-calls.jsonl`. */
 export function imageToolCalls(): Promise<ImageCallSummary> {
   return invoke("image_tool_calls");
+}
+
+// ---- the `codex` engine (item 1120): a ChatGPT plan through OpenAI's Codex CLI ----
+
+/** The ChatGPT models the Codex CLI lists, cached by the backend; rejects with a sentence when Codex is
+ *  not installed or signed out and nothing is cached. */
+export function codexModels(force?: boolean): Promise<import("./types").CodexModel[]> {
+  return invoke("codex_models", { force });
+}
+
+export interface CodexConnectArgs {
+  model?: string;
+  workspace?: string;
+  approval: boolean;
+  effort?: string;
+}
+
+/** Connect the `codex` engine; the same answer `connect` gives, `engine: "codex"`. Rejects with a sentence:
+ *  not installed (with the install hint), or signed out. */
+export function connectCodex(args: CodexConnectArgs): Promise<ConnectResult> {
+  return invoke("connect_codex", { args });
+}
+
+/** One turn on the `codex` engine. It streams the `turn-event`s `send` does; `stopKey` names it for
+ *  `cancel` before its chat is known, as `send`'s. */
+export function sendCodex(text: string, stopKey?: string): Promise<import("./types").CodexTurn> {
+  return invoke("send_codex", { text, stopKey });
 }

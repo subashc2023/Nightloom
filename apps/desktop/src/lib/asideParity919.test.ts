@@ -81,6 +81,8 @@ const DECISIONS: Record<string, string> = {
     "n/a: the rewound files are the chat's checkpoints; an aside's changes go to the chat as a note (775)",
   "T.isChat && !app.connection && app.connectError && !app.connecting":
     "counterpart: lib/AsideTranscript.svelte :: An aside is answered by Claude Code — connect it to ask",
+  // Item 1120: a ChatGPT (Codex) chat's plan-limit line. Asides run on Claude only (`engineCaps` asides).
+  "T.isChat && codexLimitOf(app.activeSessionId)": "n/a: the line is a ChatGPT chat's turn stopped by its plan limit; an aside never runs on ChatGPT (engineCaps: asides)",
   "T.isChat > ChatDividers": "n/a: dividers mark the chat's log (its compactions and cuts); an aside has no log of its own",
   "T.isChat > SessionCutNotice": "n/a: the chat's own session cut; an aside forks whatever the chat has",
   "T.isChat > KeepWarmNotice": "counterpart: lib/Composer.svelte :: asideHit",

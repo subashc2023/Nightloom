@@ -24,6 +24,8 @@
 import { activeCompact, compactBlock, compactNow, compactShown, compacting, hasAgentSession, undoCompact } from "./compactCc.svelte";
 import { contextOf as usageContext } from "./warmWrap";
 import { invoke } from "@tauri-apps/api/core";
+import { actCap, isCodex, offReason } from "./engineCaps";
+import { chatChoice } from "./state/connection.svelte";
 import { briefHere } from "./listenHere";
 import { emit, listen } from "@tauri-apps/api/event";
 import { layout } from "./layout.svelte";
@@ -138,7 +140,7 @@ export interface ActReply {
 
 /** What the rail shows the phone (blocker 666: no keys, no folders). */
 export interface RemoteRail {
-  engine: "provider" | "claude-code";
+  engine: "provider" | "claude-code" | "codex";
   provider: string;
   model: string;
   /** The Claude Code picker's models (item 272, `model-list.json`). */
@@ -302,7 +304,18 @@ function takeFork(res: { events: SessionEvent[]; session: string }): void {
 /** One `ChatAction` on `chat`, as the Mac's own button runs it. `id` is
  *  the phone's call, claimed (132 (d)) before anything that starts a turn
  *  or cannot be taken back by the phone's retry: a fork, a delete, a send. */
+/** Item 1120: whether `chat` (null: a New chat) is on the `codex` engine —
+ *  its recorded choice, else what is connected or on the rail. */
+export function chatOnCodex(chat: string | null): boolean {
+  const own = chat ? chatChoice.choices.chats[chat]?.engine : undefined;
+  return isCodex(own ?? app.connection?.engine ?? app.draft.engine);
+}
+
 export async function runAct(chat: string, project: string | null, action: ChatAction, id?: number): Promise<ActReply> {
+  // Item 1120: a ChatGPT chat's log is a record of Codex's own thread, so
+  // every op that rewrites the log is refused, with the line the Mac shows.
+  const cap = actCap(action.op);
+  if (cap && chatOnCodex(chat)) throw new Error(offReason("codex", cap)!);
   // By id, no open needed: the delete and its undo work on the list, and
   // a budget answer on the running turn's own chat.
   switch (action.op) {
@@ -553,7 +566,7 @@ export function railOf(): RemoteRail {
   return {
     engine: d.engine,
     provider: d.provider,
-    model: d.engine === "claude-code" ? d.agentModel : d.model,
+    model: d.engine === "claude-code" ? d.agentModel : d.engine === "codex" ? d.codexModel : d.model,
     models: [...modelList.models],
     effort: d.agentEffort,
     fallback: d.agentFallback,
@@ -574,6 +587,9 @@ export function railOf(): RemoteRail {
 
 /** Check a patch before any of it lands, so a bad field changes nothing. */
 export function checkRail(p: RailPatch): void {
+  // Item 1120: a ChatGPT chat is Mac-only — the phone neither moves a chat
+  // to that engine nor changes one that is on it.
+  if ((p.engine as string | undefined) === "codex" || isCodex(app.draft.engine)) throw new Error("ChatGPT chats are set on the Mac");
   if (p.engine !== undefined && p.engine !== "claude-code" && p.engine !== "provider") throw new Error(`no engine ${p.engine}`);
   if (p.effort !== undefined && !(EFFORTS as readonly string[]).includes(p.effort)) throw new Error(`no effort level ${p.effort}`);
   if (p.model !== undefined && !p.model.trim()) throw new Error("a model must be named");
@@ -898,6 +914,7 @@ export async function runAsideOp(
   if (!text) throw new Error("an aside needs a question");
   await ensureChat(chat, project);
   if (app.connection?.engine !== "claude-code") {
+    if (isCodex(app.connection?.engine)) throw new Error(offReason("codex", "asides")!);
     throw new Error("an aside runs on the Claude Code engine — switch the Mac to it first");
   }
   const here = app.activeSessionId ?? chat;
@@ -1005,6 +1022,9 @@ export interface RemoteSendPayload {
  * chat runs a turn, since the Mac's queue holds text (the phone keeps it).
  */
 export async function runSend(p: RemoteSendPayload): Promise<"sent" | "queued"> {
+  // Item 1120 (contract): a ChatGPT chat is Mac-only; the phone shows its
+  // transcript and a send is refused in one line, before anything opens.
+  if (chatOnCodex(p.new ? null : (p.chat ?? null))) throw new Error(offReason("codex", "phone")!);
   if (p.new) {
     await mustClaim(p.id);
     return remoteNewChat(p.project ?? null, p.text);
@@ -1018,6 +1038,7 @@ export async function runSend(p: RemoteSendPayload): Promise<"sent" | "queued"> 
   const images = p.images ?? [];
   const documents = p.documents ?? [];
   const council = p.council ?? null;
+  if (council && isCodex(app.connection?.engine)) throw new Error(offReason("codex", "council")!);
   if (council && app.connection && app.connection.engine !== "claude-code") throw new Error("a council runs on the Claude Code engine — switch the Mac to it first");
   // Through `remoteSend` with its files (1B's patch note 1): the turn is
   // not his typed input, and a busy chat refuses rather than queues.

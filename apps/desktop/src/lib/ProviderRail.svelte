@@ -1,4 +1,9 @@
 <script lang="ts">
+  import { isHome } from "./home";
+  import { engineCard, codexModelLabel } from "./pickerGroups";
+  import { codex, refreshCodex } from "./codexState.svelte";
+  import { chatHasMessages, openAccounts, pickModelOn } from "./crossSwitch.svelte";
+  import { offReason } from "./engineCaps";
   import { tip } from "./tip";
   import { tick } from "svelte";
   import { MODEL_OTHER } from "./railEvents";
@@ -76,6 +81,20 @@
    */
 
   const agentMode = $derived(app.draft.engine === "claude-code");
+  /** Item 1120: the third engine — a ChatGPT plan through the Codex CLI.
+   *  `apiMode` is the Provider engine alone (it was "not the agent's"). */
+  const codexMode = $derived(app.draft.engine === "codex");
+  const apiMode = $derived(app.draft.engine === "provider");
+  $effect(() => {
+    void refreshCodex();
+  });
+  const codexCard = $derived(
+    engineCard({ status: codex.status, models: codex.models, engine: app.draft.engine, hasMessages: chatHasMessages(), inHome: isHome(app.project) }),
+  );
+  /** What a ChatGPT chat does not have in this build, each with its line. */
+  const codexOff = $derived(
+    (["rewind", "fork", "editResend", "asides", "compact", "handOff", "subagents", "attachments", "council"] as const).map((k) => offReason("codex", k)!),
+  );
 
   // Item 612 (his "this entire thing can be condensed"): the Filament tab
   // is the condensed one — one-line engine and kind, no status line or
@@ -930,10 +949,10 @@
   <div class="eng" role="radiogroup" aria-label="Engine">
     <button
       class="ecard"
-      class:on={!agentMode}
+      class:on={apiMode}
       role="radio"
-      aria-checked={!agentMode}
-      disabled={switching}
+      aria-checked={apiMode}
+      disabled={switching || (codexMode && chatHasMessages())}
       onclick={() => void useEngine("provider")}
     >
       <span class="radio"></span>
@@ -951,7 +970,7 @@
       role="radio"
       aria-checked={agentMode}
       disabled={switching}
-      onclick={() => void useEngine("claude-code")}
+      onclick={() => void pickModelOn("claude-code", app.draft.agentModel)}
     >
       <span class="radio"></span>
       <span class="ebody">
@@ -962,6 +981,29 @@
         <span class="ed">The signed-in <code>claude</code> CLI, billed to your plan. Its own loop, tools, permissions and history — a Claude Code or a Chat kind, below.</span>
       </span>
     </button>
+    <!-- Item 1120: a second subscription. Greyed, with why, while Codex is not installed or
+         signed out, in Home, and in a chat that already has messages (there the model button
+         moves it, by a linked chat with a brief). -->
+    <span class="ecard-wrap" use:tip={codexCard.disabled ?? "Your ChatGPT plan, through OpenAI's Codex CLI"}>
+      <button
+        class="ecard"
+        class:on={codexMode}
+        role="radio"
+        aria-checked={codexMode}
+        data-engine="codex"
+        disabled={switching || !!codexCard.disabled}
+        onclick={() => void pickModelOn("codex", app.draft.codexModel)}
+      >
+        <span class="radio"></span>
+        <span class="ebody">
+          <span class="et">
+            ChatGPT
+            <span class="ns-pill grey"><Icon name="term" size={11} />your ChatGPT plan</span>
+          </span>
+          <span class="ed">{codexCard.disabled ?? codexCard.line}</span>
+        </span>
+      </button>
+    </span>
   </div>
 
   <!-- The kind (nightshift backlog 102, boards 8a/8b; switchable since
@@ -1156,6 +1198,20 @@
         <p class="note">last turn ran <code>{app.agentTurn.model}</code></p>
       {/if}
       {@render instructionsRow()}
+    </section>
+  {:else if codexMode}
+    <!-- Item 1120: a ChatGPT chat's rail — its model (the model button's list), and what this
+         build leaves off, each line the hint its greyed control shows. -->
+    <section class="sect" data-codex-rail>
+      <div class="sect-h"><span class="ns-k">ChatGPT</span></div>
+      <p class="note">Model: <code>{codexModelLabel(codex.models, app.draft.codexModel)}</code>, picked from the model button in the box. Billed to your ChatGPT plan.</p>
+      <div class="ncard">
+        Not in a ChatGPT chat yet:
+        <ul class="off-list">
+          {#each codexOff as line (line)}<li>{line}</li>{/each}
+        </ul>
+      </div>
+      <button class="ns-btn ghost small" onclick={openAccounts}>Open Settings → Accounts</button>
     </section>
   {:else}
     <section class="sect">
@@ -1485,7 +1541,7 @@
     {/if}
 
     {#if app.draft.tools}
-      {#if !agentMode}
+      {#if apiMode}
         <label class="swq sub">
           <span class="t">Web access</span>
           <Hint text="web_fetch reads a URL, web_search finds one. Both leave this machine, and both ask first." />
@@ -1648,7 +1704,7 @@
       />
     </label>
 
-    {#if !agentMode}
+    {#if apiMode}
       <label class="swq">
         <span class="t">Per-turn status</span>
         <Hint text="Clock, context gauge and task list, appended to each turn." />
@@ -2141,6 +2197,16 @@
   }
 
   /* The blue fact card of the agent engine; red when the key is the API's. */
+  .ecard-wrap {
+    display: contents;
+  }
+  .off-list {
+    margin: 6px 0 0;
+    padding-left: 16px;
+  }
+  .off-list li {
+    margin: 2px 0;
+  }
   .ncard {
     padding: 7px 9px;
     border-radius: 6px;

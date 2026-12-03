@@ -1,5 +1,6 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
 import * as api from "../api";
+import { isCodex, offReason } from "../engineCaps";
 import { enqueueMessage, moveDraft, nextAttachmentId } from "../drafts.svelte";
 import { noteMade, type ChatChoice } from "../chatChoice";
 import { LIST_SCOPE } from "../undo";
@@ -280,6 +281,12 @@ async function openNow(id: string): Promise<void> {
 /** Compact the active session: earlier turns collapse into a summary. */
 export async function compactSession(): Promise<void> {
   if (!app.connection || app.busy) return;
+  // Item 1120: every caller (the button, /compact, a key) on a ChatGPT chat.
+  const off = isCodex(app.connection.engine) ? offReason("codex", "compact") : null;
+  if (off) {
+    addToast(off);
+    return;
+  }
   releaseStop(stopClock);
   app.busy = true;
   app.error = null;

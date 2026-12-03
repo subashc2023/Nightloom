@@ -669,6 +669,16 @@ export interface ClaudeAuthStatus {
   home: string | null;
 }
 
+/** Item 1120: the Codex CLI's status (`codex_status`). `signed_in` is null when not installed or the check
+ *  could not run; `install_hint` is the documented ways to install it, as text. No account detail. */
+export interface CodexStatus {
+  installed: boolean;
+  binary: string | null;
+  version: string | null;
+  signed_in: boolean | null;
+  install_hint: string;
+}
+
 /** What a run of `claude update` did (backlog 182). */
 export interface CliUpdateResult {
   ok: boolean;
@@ -2399,4 +2409,26 @@ export interface StoppedAgent {
   agent_id: string;
   description: string;
   status: string;
+}
+
+/** Item 1120: a ChatGPT model as the Codex CLI lists it (`codex_models`). */
+export interface CodexModel {
+  id: string;
+  display_name: string;
+  default_effort: string | null;
+  efforts: string[];
+  is_default: boolean;
+}
+
+/** Item 1120: how a turn on the `codex` engine ended (`send_codex`). `limit` is set when the ChatGPT
+ *  plan's usage limit stopped it; `resets_at` is Unix seconds, or null when Codex did not say. */
+export interface CodexTurn {
+  interrupted: boolean;
+  stop_reason: string | null;
+  usage: Usage;
+  model: string | null;
+  context_limit: number | null;
+  limit: { resets_at: number | null } | null;
+  is_error: boolean;
+  notices: string[];
 }

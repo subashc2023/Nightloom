@@ -1,5 +1,6 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
 import * as api from "../api";
+import { isCodex, offReason } from "../engineCaps";
 import { noteRewound } from "../handoff.svelte";
 import { bumpDraft, nextAttachmentId, readDraft, recordDraft, restoreComments, setDraftAttachments, setDraftText, withdrawComments } from "../drafts.svelte";
 import { sentComments } from "../sentComments";
@@ -165,6 +166,12 @@ export function answerRewindConfirm(answer: "files" | "messages" | null, ticks: 
  */
 export async function rewindTo(to: number, aim: boolean | string = false, choice?: RewindChoice | null): Promise<void> {
   if (app.busy) return;
+  // Item 1120: a ChatGPT chat's history is Codex's own thread; this would
+  // change the screen and nothing about the conversation. Said, not done.
+  if (isCodex(app.connection?.engine)) {
+    addToast(offReason("codex", "rewind")!);
+    return;
+  }
   if (choice === undefined) choice = await rewindChoice(to, aim);
   if (choice === null || app.busy) return;
   const chosen: RewindChoice = choice;

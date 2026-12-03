@@ -1,0 +1,206 @@
+/**
+ * Settings → Accounts' state and actions (nightshift item 1120). The rules
+ * are `accountsPane.ts`; the view is `AccountsPane.svelte`.
+ *
+ * - Claude's status is the app's own sign-in store (`claudeAuth.svelte.ts`):
+ *   the pane reads it through `probeAuth`, so the engine chip and the
+ *   signed-out notice see the same answer, and its Sign in is that store's
+ *   `signIn` (the terminal-tab route, unchanged).
+ * - Codex's status is `codex_status`; its Sign in takes the same route with
+ *   Codex's binary (`'<abs codex>' login` typed into a new terminal tab).
+ * - Both are re-read when the pane opens, on Check again, and when the
+ *   window regains focus (he signs in in a terminal or a browser and comes
+ *   back). Kept at module level, so a reopened pane shows the last answer
+ *   while it reads again.
+ */
+import * as api from "../api";
+import { auth, probeAuth, signIn as claudeSignIn } from "../claudeAuth.svelte";
+import {
+  SIGN_IN_POLL_LIMIT_MS,
+  SIGN_IN_POLL_MS,
+  type SignInPhase,
+} from "../claudeAuth";
+import { addToast, turnsRunning } from "../state.svelte";
+import type { ClaudeAuthStatus, CodexStatus } from "../types";
+import {
+  ReadGuard,
+  claudeRow,
+  codexLoginCommand,
+  codexRow,
+  signOutThenCheck,
+  type AccountId,
+  type Read,
+  type RowModel,
+} from "./accountsPane";
+
+export const accounts = $state({
+  /** Whether the pane's own read of Claude's status came back (the status itself is `auth`). */
+  claudeAt: "checking" as "checking" | "read" | "failed",
+  codex: { at: "checking" } as Read<CodexStatus>,
+  working: { claude: null, codex: null } as Record<
+    AccountId,
+    null | "sign-in" | "sign-out"
+  >,
+  errors: { claude: null, codex: null } as Record<AccountId, string | null>,
+  codexPhase: "idle" as SignInPhase,
+  /** A Check again is reading. */
+  checking: false,
+});
+
+const claudeGuard = new ReadGuard<true>();
+const codexGuard = new ReadGuard<CodexStatus>();
+
+function claudeRead(): Read<ClaudeAuthStatus> {
+  if (accounts.claudeAt !== "read") return { at: accounts.claudeAt };
+  return {
+    at: "read",
+    status: {
+      binary: auth.binary ?? "",
+      signed_in: auth.signedIn,
+      home: auth.home,
+    },
+  };
+}
+
+/** The two rows, as the pane shows them now. */
+export function rows(): { claude: RowModel; codex: RowModel } {
+  const running = turnsRunning();
+  return {
+    claude: claudeRow({
+      read: claudeRead(),
+      running,
+      working: accounts.working.claude,
+      error: accounts.errors.claude,
+      phase: auth.phase === "signed-in" ? "idle" : auth.phase,
+    }),
+    codex: codexRow({
+      read: accounts.codex,
+      running,
+      working: accounts.working.codex,
+      error: accounts.errors.codex,
+      phase: accounts.codexPhase,
+    }),
+  };
+}
+
+async function readClaude(): Promise<void> {
+  await claudeGuard.run(
+    async () => ((await probeAuth()) ? true : null),
+    (r) => (accounts.claudeAt = r.at),
+  );
+}
+
+async function readCodex(): Promise<void> {
+  await codexGuard.run(
+    () => api.codexStatus(),
+    (r) => {
+      accounts.codex = r;
+      if (
+        r.at === "read" &&
+        r.status.signed_in === true &&
+        accounts.codexPhase !== "idle"
+      )
+        accounts.codexPhase = "idle";
+    },
+  );
+}
+
+/** Read both statuses. `explicit` (Check again) clears the last failure's words and shows the button busy. */
+export async function refreshAccounts(explicit = false): Promise<void> {
+  if (explicit) {
+    if (accounts.checking) return;
+    accounts.checking = true;
+    accounts.errors.claude = null;
+    accounts.errors.codex = null;
+  }
+  try {
+    await Promise.all([readClaude(), readCodex()]);
+  } finally {
+    if (explicit) accounts.checking = false;
+  }
+}
+
+let codexPoll: ReturnType<typeof setTimeout> | null = null;
+
+/** While a Codex Sign in tab is open, look again every few seconds (Claude's store polls its own). */
+function pollCodex(started: number): void {
+  stopCodexPoll();
+  codexPoll = setTimeout(async () => {
+    codexPoll = null;
+    await readCodex();
+    const s = accounts.codex;
+    if (s.at === "read" && s.status.signed_in === true) return;
+    if (Date.now() - started < SIGN_IN_POLL_LIMIT_MS) pollCodex(started);
+  }, SIGN_IN_POLL_MS);
+}
+
+export function stopCodexPoll(): void {
+  if (codexPoll) clearTimeout(codexPoll);
+  codexPoll = null;
+}
+
+async function codexSignIn(): Promise<void> {
+  accounts.codexPhase = "opening";
+  await readCodex();
+  const s = accounts.codex.at === "read" ? accounts.codex.status : null;
+  if (!s?.installed || !s.binary) {
+    accounts.codexPhase = "idle";
+    accounts.errors.codex =
+      "Could not find Codex to sign in with. Press Check again.";
+    return;
+  }
+  if (s.signed_in === true) {
+    accounts.codexPhase = "idle";
+    return;
+  }
+  // Loaded here, as claudeAuth does: the terminal store reaches into `state.svelte` as it loads.
+  const { newShell } = await import("../terminal.svelte");
+  const row = await newShell(null, auth.home);
+  if (!row) {
+    accounts.codexPhase = "failed";
+    return;
+  }
+  try {
+    // Enter is a carriage return, as xterm sends it.
+    await api.terminalWrite(row.id, `${codexLoginCommand(s.binary)}\r`);
+  } catch (e) {
+    accounts.codexPhase = "failed";
+    addToast(`Could not type the sign-in into the terminal: ${String(e)}`);
+    return;
+  }
+  accounts.codexPhase = "typed";
+  pollCodex(Date.now());
+}
+
+/** Sign in: a terminal tab with the CLI's login typed in. A second press while one opens does nothing. */
+export async function signInTo(id: AccountId): Promise<void> {
+  if (accounts.working[id] !== null) return;
+  accounts.working[id] = "sign-in";
+  accounts.errors[id] = null;
+  try {
+    if (id === "claude") {
+      await claudeSignIn();
+    } else {
+      await codexSignIn();
+    }
+  } finally {
+    accounts.working[id] = null;
+  }
+}
+
+/** Sign out, after his confirm. Refused while a reply runs (the button is off then too). */
+export async function signOutOf(id: AccountId): Promise<void> {
+  if (accounts.working[id] !== null || turnsRunning()) return;
+  accounts.working[id] = "sign-out";
+  accounts.errors[id] = null;
+  try {
+    const logout =
+      id === "claude"
+        ? () => api.claudeAuthLogout(auth.binary)
+        : () => api.codexSignOut();
+    const recheck = id === "claude" ? readClaude : readCodex;
+    accounts.errors[id] = await signOutThenCheck(id, logout, recheck);
+  } finally {
+    accounts.working[id] = null;
+  }
+}

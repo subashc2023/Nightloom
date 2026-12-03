@@ -1,5 +1,6 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
 import { peekThreadHandoff, takeThreadHandoff } from "../threadHandoff.svelte";
+import { engineLabel } from "../engineCaps";
 import * as api from "../api";
 import { noteThread, noteThreadFlags } from "../handoff.svelte";
 import { boxForHandoff, replaceStartHere, threadOfEvents } from "../thread";
@@ -609,7 +610,8 @@ export function defaultKind(): ChatKind {
  */
 export function kindLabel(kind: ChatKind, engine: string | null | undefined): string {
   if (kind === "chat") return "Chat";
-  return engine === "claude-code" ? "Claude Code" : "Build";
+  // Item 1120: on the `codex` engine the Build kind goes by "ChatGPT".
+  return engineLabel(engine);
 }
 
 /** One line on what a kind means, for the places that offer it. */

@@ -1,5 +1,6 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
 import * as api from "../api";
+import { isCodex, offReason } from "../engineCaps";
 import { isMac } from "../platform";
 import { hasUsage } from "../replyFooter";
 import { liveCompaction } from "../autoCompact";
@@ -352,6 +353,12 @@ export async function removeTurn(index: number, aim?: Aim | null): Promise<void>
  */
 export async function restoreTurn(index: number, aim?: Aim | null): Promise<void> {
   if (app.busy) return;
+  // Item 1120: a ChatGPT chat's history is Codex's own thread; this would
+  // change the screen and nothing about the conversation. Said, not done.
+  if (isCodex(app.connection?.engine)) {
+    addToast(offReason("codex", "rewind")!);
+    return;
+  }
   const meant = aimFor(index, aim);
   try {
     // Another chat opened in the round trip (535f): done on disk, no undo here.

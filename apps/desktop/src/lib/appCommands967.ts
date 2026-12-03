@@ -16,6 +16,7 @@
  * ⌘. and Stop exist, and text typed mid-turn queues).
  */
 import { noteFileName, onOff, pickRow, scheduleArg, SCHEDULE_HINT, type TypedCommand } from "./appCommands";
+import { offReason } from "./engineCaps";
 
 /** Item 1056: a chat command an aside lists but cannot run yet — the blocker that asks him. (None since
  *  2026-12-01: /fork and /council run in an aside, blocker 2392's default; kept for the next such command.) */
@@ -86,10 +87,10 @@ export async function runBatch2({ cmd, arg }: TypedCommand, a: BoxActions): Prom
       // Item 1056: listed in an aside's / menu as in the chat's; ~~not built for an aside yet~~ — built 2026-12-01
       // (blocker 2392): its helpers fork from the chat plus the aside up to its newest exchange.
       if (a.aside) {
-        if (a.engine() !== "claude-code") a.toast("Helpers fork on the Claude Code engine");
+        if (offReason(a.engine(), "fork")) a.toast(offReason(a.engine(), "fork")!);
         else if (a.forkAsideHere()) a.clear();
         else a.toast("Nothing to fork from yet — ask something in this aside first");
-      } else if (a.engine() !== "claude-code") a.toast("Helpers fork on the Claude Code engine");
+      } else if (offReason(a.engine(), "fork")) a.toast(offReason(a.engine(), "fork")!);
       else if (!a.sessionId()) a.toast("Nothing to fork from yet — send a message first");
       else {
         const at = a.lastLiveUser();
@@ -127,7 +128,7 @@ export async function runBatch2({ cmd, arg }: TypedCommand, a: BoxActions): Prom
     }
     case "council": {
       // Item 1056 (blocker 2392): in an aside too — the aside's council (its box's `sendCouncil`, `busy`).
-      if (a.engine() !== "claude-code") a.toast("The council runs on the Claude Code engine");
+      if (offReason(a.engine(), "council")) a.toast(offReason(a.engine(), "council")!);
       else if (!arg) {
         a.clear();
         a.openCouncil();

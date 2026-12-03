@@ -9,6 +9,7 @@
  * sits (`updateAttachment`, the wave 5 review fix 51798f5).
  */
 import { app, addToast as toastNow } from "./state.svelte";
+import { isCodex, offReason } from "./engineCaps";
 import { officeConverter, pdfPages, prepareOfficeAttachment, pruneDraftFiles, readDraftFile, stashDraftFile } from "./api";
 import {
   convertedLabel,
@@ -370,6 +371,14 @@ export async function acceptFiles(
   addToast: (text: string) => void = toastNow,
 ): Promise<Attachment[]> {
   const added: Attachment[] = [];
+  // Item 1120: a ChatGPT (Codex) chat takes text only in this build — a
+  // paste, drop or pick of a file says so and adds nothing; the typed text
+  // is untouched.
+  const off = isCodex(app.connection?.engine) ? offReason("codex", "attachments") : null;
+  if (off) {
+    if ([...files].length > 0) addToast(off);
+    return added;
+  }
   for (const file of files) {
     const route = routeOf(file.name, file.type);
     if (route === "office") {

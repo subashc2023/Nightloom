@@ -37,6 +37,7 @@ export const PANE_TITLES: Record<string, string> = {
   [USAGE_PANE]: "Usage",
   [COST_PANE]: "Cost",
   "claude-code": "Subscription",
+  accounts: "Accounts",
   council: "Council",
   knowledge: "Knowledge base",
   models: "Model instructions",
@@ -60,6 +61,8 @@ const PANES: SettingEntry[] = [
   { pane: USAGE_PANE, section: "Usage", terms: "usage plan limit refresh now" },
   { pane: COST_PANE, section: "Cost", terms: "cost spend dollars price money" },
   { pane: "claude-code", section: "Subscription", terms: "subscription claude code engine max plan" },
+  // Item 1120: the sign-in of each subscription.
+  { pane: "accounts", section: "Accounts", terms: "accounts sign in sign out log in log out login logout signed account subscription" },
   { pane: "knowledge", section: "Knowledge base", terms: "knowledge memory vault" },
   { pane: "models", section: "Model instructions", terms: "model instructions system prompt" },
   { pane: "saved-prompts", section: "Saved prompts", terms: "saved prompts slash" },
@@ -87,6 +90,10 @@ export const CARDS: SettingEntry[] = [
   { pane: "appearance", section: "Pages in replies", label: "Show pages as a one-line card until I click Show" },
   { pane: "outside", section: "Outside control", help: "A terminal, a script or another agent on this Mac can list and read your chats through Nightloom's command and its MCP tools. Starting chats and sending messages is off until you switch it on here.", terms: "outside cli command line mcp script agent terminal start send external control" },
   { pane: "outside", section: "Outside control", label: "Let them start chats and send messages" },
+  // Item 1120: Settings → Accounts' card and its two rows (AccountsPane.svelte, a group per row by aria-label).
+  { pane: "accounts", section: "Your subscriptions", help: "Whether Nightloom is signed in to your Claude plan (through Claude Code) and your ChatGPT plan (through Codex), with Sign in and Sign out.", terms: "accounts sign in sign out login logout signed in signed out" },
+  { pane: "accounts", section: "Your subscriptions", label: "Claude account", terms: "claude code anthropic max plan sign in sign out login logout auth" },
+  { pane: "accounts", section: "Your subscriptions", label: "ChatGPT account", terms: "chatgpt codex openai plus pro plan sign in sign out login logout install" },
   { pane: "quick-entry", section: "Quick Entry", help: "A shortcut that works from any app: it opens a small box over what you are in, without bringing Nightloom forward. Send goes to the chat you last used, a new chat in a project, or an aside on the last chat; the box remembers which. It takes typing, dictation and ⌘V (the clipboard only, so macOS asks for no permission). Closing it keeps what you typed. It works only while Nightloom is running.", terms: "shortcut hotkey keyboard global system-wide box dictation clipboard" },
   { pane: "notifications", section: "Notifications", help: "A native banner while Nightloom is behind another window, on either engine. Never for the window in front — except the Refresh-now one, which you asked for by pressing the button. Clicking one brings Nightloom forward.", terms: "notify banner alert native macos" },
   { pane: "notifications", section: "Notifications", label: "When a turn finishes — files changed, tokens, time" },

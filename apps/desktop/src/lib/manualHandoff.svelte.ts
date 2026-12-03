@@ -13,6 +13,7 @@ import { app, addToast, send } from "./state.svelte";
 import { abortWrapUp, beginWrapUp, message, noteActivity, wrapUpToSend } from "./handoff.svelte";
 import { requestWrapUp } from "./wrapAsides.svelte";
 import { launch } from "./sendMotion";
+import { isCodex, offReason } from "./engineCaps";
 
 /** `/handoff`, alone in the box (spaces around it are fine). */
 export function isHandoffCommand(text: string): boolean {
@@ -23,6 +24,9 @@ export function isHandoffCommand(text: string): boolean {
 export function handOffBlock(): string | null {
   if (app.busy) return "A reply is running. Hand off when it ends.";
   if (!app.connection) return "No engine connected.";
+  // Item 1120: a ChatGPT chat has no hand-off by the model yet; the reason
+  // is the control's hint. (The API engine's wrap-up is as before.)
+  if (isCodex(app.connection.engine)) return offReason("codex", "handOff");
   return null;
 }
 
@@ -35,6 +39,10 @@ export function handOffBlock(): string | null {
 export async function handOffNow(dispatch?: (text: string) => Promise<void>, from?: Element | null): Promise<void> {
   const wrapUpText = message(app.activeSessionId);
   if (app.busy || !app.connection || !wrapUpText.trim()) return;
+  if (isCodex(app.connection.engine)) {
+    addToast(offReason("codex", "handOff")!);
+    return;
+  }
   noteActivity();
   const chat = app.activeSessionId;
   // Item 285: with open asides, their picker first; each ticked aside's

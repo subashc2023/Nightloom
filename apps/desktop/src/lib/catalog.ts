@@ -73,7 +73,12 @@ export interface CatalogPrefs {
  * than a sixth provider under the first, because Claude Code owns the loop,
  * the tools and the history — there is no request here for Nightloom to make.
  */
-export type Engine = "provider" | "claude-code";
+export type Engine = "provider" | "claude-code" | "codex";
+
+/** A stored engine, strictly (item 1120): a known one, else null. */
+export function readEngine(v: unknown): Engine | null {
+  return v === "provider" || v === "claude-code" || v === "codex" ? v : null;
+}
 
 /**
  * Model aliases the CLI accepts, in its own order, plus "" for whatever it
@@ -245,6 +250,13 @@ export interface ConnectionDraft {
    *  at `slowAt` percent of the five-hour window the per-turn cap drops to
    *  `slowTo`, at `stopAt` every spawn is refused with the reset time. */
   agentLimits: SubagentLimits;
+  /** The ChatGPT model on the `codex` engine (item 1120), an id from the
+   *  Codex CLI's own list; empty is its default. Apart from `model` and
+   *  `agentModel` for the reason those two are apart. */
+  codexModel: string;
+  /** The reasoning effort sent with it, one of that model's own levels;
+   *  empty leaves it to the model's default. */
+  codexEffort: string;
   provider: string;
   model: string;
   baseUrl: string;
@@ -324,6 +336,8 @@ export function defaultDraft(): ConnectionDraft {
     agentFallback: "",
     agentBudget: 0,
     agentLimits: { ...DEFAULT_LIMITS, off: allOn() },
+    codexModel: "",
+    codexEffort: "",
     provider: "anthropic",
     model: "",
     baseUrl: "",
@@ -938,7 +952,10 @@ export function loadLastConnection(): ConnectionDraft | null {
       // engine it was written on is the one that existed. Anything else is
       // read strictly, so a stray value cannot land the rail on an engine
       // with no controls showing.
-      engine: parsed.engine === "claude-code" ? "claude-code" : "provider",
+      // Item 1120: `"codex"` is read too, as strictly.
+      engine: readEngine(parsed.engine) ?? "provider",
+      codexModel: typeof parsed.codexModel === "string" ? parsed.codexModel : "",
+      codexEffort: typeof parsed.codexEffort === "string" ? parsed.codexEffort : "",
     };
   } catch {
     return null;

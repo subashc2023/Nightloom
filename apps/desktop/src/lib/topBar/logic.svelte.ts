@@ -28,6 +28,7 @@ import { asideRun, chatRun } from "../runGroups";
 import { threadChip } from "../thread";
 import { auth } from "../claudeAuth.svelte";
 import { chipWord } from "../claudeAuth";
+import { engineChipWord, isCodex, offReason } from "../engineCaps";
 import { asideFigures, asideSpendText } from "../asideFigures";
 import { openChatSpend, trackOpenChatFigures } from "../chatFigures.svelte";
 import { contextOf } from "../chatContext.svelte";
@@ -408,8 +409,18 @@ export function topBarLogic(props: () => TopBarLogicProps) {
     // Claude Code keeps. The button would change what this window shows and
     // nothing about the conversation, which is worse than not offering it.
     if (app.connection.engine === "claude-code") return false;
+    // Item 1120: nor on a ChatGPT chat, whose history is Codex's thread —
+    // there the button stays, greyed, with the reason (`compactOff`).
+    if (offReason(app.connection.engine, "compact")) return false;
     const live = liveFlags(app.events);
     return app.events.some((e, i) => live[i] && e.event === "assistant_message");
+  });
+  /** Item 1120: why Compact is greyed on this chat, when it would show on
+   *  the API engine; null otherwise (Claude Code has its own Compact). */
+  const compactOff = $derived.by(() => {
+    if (!app.connection || aside || !isCodex(app.connection.engine)) return null;
+    const live = liveFlags(app.events);
+    return app.events.some((e, i) => live[i] && e.event === "assistant_message") ? offReason("codex", "compact") : null;
   });
 
   // ~~`annotation`: the chip's `· thinking default · tools` tail~~ — gone
@@ -427,7 +438,7 @@ export function topBarLogic(props: () => TopBarLogicProps) {
   const engineName = $derived(
     app.connection?.engine === "claude-code"
       ? (signedOut ?? "subscription")
-      : (app.connection?.provider ?? ""),
+      : (engineChipWord(app.connection?.engine) ?? app.connection?.provider ?? ""),
   );
   /** Post-install 16c8e01: the gauge chip's hover, two short lines
    *  (shortTip.ts) — the spend carried always (backlog 129, step 2), so
@@ -665,6 +676,9 @@ export function topBarLogic(props: () => TopBarLogicProps) {
     },
     get bell() {
       return bell;
+    },
+    get compactOff() {
+      return compactOff;
     },
     get canCompact() {
       return canCompact;

@@ -10,6 +10,8 @@ import { undo, redo, inTextField } from "./edits.svelte";
 import { openProjectFolder, showNewProject, importFromClaude } from "./projects.svelte";
 import { usable, applyDraft, useEngine } from "./connection.svelte";
 import { app, newSession, cancelTurn, addToast } from "../state.svelte";
+import { codex } from "../codexState.svelte";
+import { codexModelLabel } from "../pickerGroups";
 
 /**
  * Panels that may take a menu command before `runMenuCommand`'s own
@@ -190,7 +192,8 @@ export function providerPills(): ProviderInfo[] {
  * nothing, since there is no provider to pick.
  */
 export async function switchProvider(n: number): Promise<void> {
-  if (app.busy || app.connecting || app.draft.engine === "claude-code") return;
+  // Nor on the `codex` engine (item 1120): a ChatGPT plan has no provider.
+  if (app.busy || app.connecting || app.draft.engine !== "provider") return;
   const p = providerPills()[n - 1];
   if (!p) return;
   if (!usable(p)) {
@@ -208,6 +211,12 @@ export async function switchProvider(n: number): Promise<void> {
 
 /** The other engine. */
 export async function toggleEngine(): Promise<void> {
+  // Item 1120: the key flips between the two engines it always did; a
+  // ChatGPT chat moves by the model button (a pick may start a linked chat).
+  if (app.draft.engine === "codex") {
+    addToast("This chat is on ChatGPT. Pick a model from the model button to move it.");
+    return;
+  }
   await useEngine(app.draft.engine === "claude-code" ? "provider" : "claude-code");
 }
 
@@ -233,6 +242,10 @@ export function pickerModels(): string[] {
 export async function switchModel(alias: string): Promise<void> {
   // ~~Refused while a turn or connect ran~~ — taken, for the next turn
   // (backlog 214; `applyDraft` defers the connect).
+  if (app.draft.engine === "codex") {
+    addToast("The letters pick Claude models. Use the model button to move this chat to Claude.");
+    return;
+  }
   if (app.draft.engine !== "claude-code") {
     addToast(`On the API engine models are ${keyMod()}${keyShift()}1–9; the letters are Claude Code's`);
     return;
@@ -246,6 +259,7 @@ export async function switchModel(alias: string): Promise<void> {
 export async function switchModelAt(n: number): Promise<void> {
   // As `switchModel`: a pick during a turn waits for it (backlog 214).
   if (app.draft.engine === "claude-code") return;
+  if (app.draft.engine === "codex") return switchCodexModel(codex.models[n - 1]?.id ?? null, n);
   const target = pickerModels()[n - 1];
   if (!target) {
     addToast(`${providerLabel(app.draft.provider)}'s picker has no model ${n}`);
@@ -255,6 +269,34 @@ export async function switchModelAt(n: number): Promise<void> {
   app.draft.model = target;
   sanitizeThinking(app.draft);
   await applyDraft();
+}
+
+/** A ChatGPT model on a ChatGPT chat (item 1120): the same-company pick,
+ *  as `switchModel` is Claude's. `n` is the digit pressed, for the toast. */
+export async function switchCodexModel(id: string | null, n?: number): Promise<void> {
+  if (app.draft.engine !== "codex") return;
+  if (id === null) {
+    addToast(`ChatGPT's list has no model ${n ?? ""}`.trim());
+    return;
+  }
+  if (app.draft.codexModel === id) return;
+  app.draft.codexModel = id;
+  // An effort the new model does not have goes back to its default.
+  const m = codex.models.find((x) => x.id === id);
+  if (app.draft.codexEffort && m && !m.efforts.includes(app.draft.codexEffort)) app.draft.codexEffort = "";
+  await applyDraft();
+}
+
+/** The effort of a ChatGPT chat; "" is the model's own. */
+export async function switchCodexEffort(effort: string): Promise<void> {
+  if (app.draft.engine !== "codex" || app.draft.codexEffort === effort) return;
+  app.draft.codexEffort = effort;
+  await applyDraft();
+}
+
+/** The name the model button shows on a ChatGPT chat. */
+export function codexChipLabel(): string {
+  return codexModelLabel(codex.models, app.draft.codexModel);
 }
 
 const keyMod = () => (isMac ? "⌘" : "Ctrl+");

@@ -15,7 +15,7 @@
 // by hand anywhere (blocker 400 holds that choice). Kept in localStorage,
 // beside `nightloom.last-connection` where the draft itself already lives.
 
-import type { ConnectionDraft, Engine } from "./catalog";
+import { readEngine, type ConnectionDraft, type Engine } from "./catalog";
 import { HOME_EFFORT, HOME_MODEL } from "./home";
 
 export const CHAT_CHOICE_KEY = "nightloom.chat-choice";
@@ -26,6 +26,9 @@ export interface ChatChoice {
   provider: string;
   model: string;
   agentModel: string;
+  /** The ChatGPT model on the `codex` engine (item 1120). Absent on a
+   *  choice stored before it, which reads as "" — Codex's default. */
+  codexModel?: string;
 }
 
 /** Every chat's choice, and the one a New chat starts on. */
@@ -42,20 +45,28 @@ export interface ChatChoices {
 }
 
 export function choiceOf(d: ConnectionDraft): ChatChoice {
-  return { engine: d.engine, provider: d.provider, model: d.model, agentModel: d.agentModel };
+  // `codexModel` only when one is picked (item 1120): a choice with none is
+  // the four fields it always was, so every stored choice compares as before.
+  const c: ChatChoice = { engine: d.engine, provider: d.provider, model: d.model, agentModel: d.agentModel };
+  if (d.codexModel) c.codexModel = d.codexModel;
+  return c;
 }
 
 export function sameChoice(a: ChatChoice, b: ChatChoice): boolean {
-  return a.engine === b.engine && a.provider === b.provider && a.model === b.model && a.agentModel === b.agentModel;
+  return a.engine === b.engine && a.provider === b.provider && a.model === b.model && a.agentModel === b.agentModel && (a.codexModel ?? "") === (b.codexModel ?? "");
 }
 
 /** A stored choice, strictly: anything malformed reads as none. */
 export function readChoice(v: unknown): ChatChoice | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
-  if (o.engine !== "provider" && o.engine !== "claude-code") return null;
+  // Item 1120: `"codex"` is an engine too (it was dropped as unknown).
+  const engine = readEngine(o.engine);
+  if (!engine) return null;
   if (typeof o.provider !== "string" || typeof o.model !== "string" || typeof o.agentModel !== "string") return null;
-  return { engine: o.engine, provider: o.provider, model: o.model, agentModel: o.agentModel };
+  const c: ChatChoice = { engine, provider: o.provider, model: o.model, agentModel: o.agentModel };
+  if (typeof o.codexModel === "string" && o.codexModel) c.codexModel = o.codexModel;
+  return c;
 }
 
 export function loadChoices(storage: Pick<Storage, "getItem">): ChatChoices {
@@ -120,6 +131,7 @@ export function applyChoice(d: ConnectionDraft, c: ChatChoice): boolean {
   d.provider = c.provider;
   d.model = c.model;
   d.agentModel = c.agentModel;
+  d.codexModel = c.codexModel ?? "";
   return true;
 }
 

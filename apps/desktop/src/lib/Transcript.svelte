@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { connectErrorAction } from "./pickerGroups";
+  import { codexLimitOf } from "./codexState.svelte";
+  import { openAccounts } from "./crossSwitch.svelte";
   import { HOW_RESTORE, shown } from "./rewindRestore";
   // Item 703: where a turn's end cut running agents.
   import SessionCutNotice from "./SessionCutNotice.svelte";
@@ -461,16 +464,22 @@
                        same restore an undo of the removal runs. -->
                   <button
                     class="tool-btn"
-                    use:tip={"Restore to the context"}
+                    disabled={!!T.off.rewind}
+                    use:tip={T.off.rewind ?? "Restore to the context"}
                     aria-label="Restore to the context"
                     onclick={() => void restoreTurn(item.index)}
                   >
                     <Icon name="refresh" size={14} />
                   </button>
                 {:else}
+                  <!-- Item 1120: on a ChatGPT chat Rewind, Redo, Edit, Remove and Fork stay,
+                       greyed; the row's tip (`controlsTitle`) and each button's say why. -->
                   <button
                     class="tool-btn"
-                    use:tip={T.src.words?.rewindTip ?? T.rewindTitle}
+                    disabled={!!T.off.rewind}
+                    data-off={T.off.rewind ? "rewind" : undefined}
+                    use:tip={T.off.rewind ?? T.src.words?.rewindTip ?? T.rewindTitle}
+                    data-why={T.off.rewind ?? undefined}
                     aria-label="Rewind to here"
                     onclick={() => void T.rewindHere(item.index)}
                   >
@@ -494,7 +503,8 @@
                          away; a half-typed draft follows him. -->
                     <button
                       class="tool-btn"
-                      use:tip={"Redo: Claude answers this message again, without retyping it. The old reply stays — ‹ › under your message flips between the two."}
+                      disabled={!!T.off.edit}
+                      use:tip={T.off.edit ?? "Redo: Claude answers this message again, without retyping it. The old reply stays — ‹ › under your message flips between the two."}
                       aria-label="Redo the reply to this message"
                       onclick={() => void retryReply(T.redo!.reply)}
                     >
@@ -504,7 +514,10 @@
                   {#if item.editable && (T.src.chatActions || T.src.actions.askEdited)}
                     <button
                       class="tool-btn"
-                      use:tip={T.src.words?.editTip ?? "Edit this message: Save keeps it here with the new text; Send starts a fork from here."}
+                      disabled={!!T.off.edit}
+                      data-off={T.off.edit ? "edit" : undefined}
+                      use:tip={T.off.edit ?? T.src.words?.editTip ?? "Edit this message: Save keeps it here with the new text; Send starts a fork from here."}
+                      data-why={T.off.edit ?? undefined}
                       aria-label="Edit this message"
                       onclick={() => T.beginEdit(item)}
                     >
@@ -515,7 +528,8 @@
                   {#if T.src.chatActions}
                   <button
                     class="tool-btn danger"
-                    use:tip={removeTip("message")}
+                    disabled={!!T.off.rewind}
+                    use:tip={T.off.rewind ?? removeTip("message")}
                     aria-label="Remove this message from the chat history"
                     onclick={() => (T.removing = { index: item.index, kind: "message", text: shownText(item.text), key: T.sessionKey })}
                   >
@@ -558,6 +572,10 @@
                       aria-label="Fork helpers from here"
                       onclick={() => void setCheckpoint(item.index)}
                     >
+                      <Icon name="branch" size={14} />
+                    </button>
+                  {:else if T.src.chatActions && T.off.fork}
+                    <button class="tool-btn" disabled data-off="fork" data-why={T.off.fork} use:tip={T.off.fork} aria-label="Fork from here">
                       <Icon name="branch" size={14} />
                     </button>
                   {/if}
@@ -913,8 +931,23 @@
         {:else}
           <div class="limit-actions">
             <button class="ns-btn accent small" use:tip={app.busy ? "Connect again when this turn ends" : "Connect again with the rail's settings"} onclick={() => void retryConnect()}>Retry</button>
+            <!-- Item 1120: a ChatGPT chat that cannot connect (Codex not installed, or signed
+                 out) is settled in Settings → Accounts; one press opens it there. -->
+            {#if connectErrorAction(app.draft.engine, app.connectError)}
+              <button class="ns-btn ghost small" data-open-accounts use:tip={"Open Settings → Accounts\nInstall or sign in to Codex there"} onclick={openAccounts}>{connectErrorAction(app.draft.engine, app.connectError)?.label}</button>
+            {/if}
           </div>
         {/if}
+      </div>
+    {/if}
+    <!-- Item 1120: a turn the ChatGPT plan's limit stopped — one plain line, with the
+         reset time when Codex gave one; it stays until the next message in this chat. -->
+    {#if T.isChat && codexLimitOf(app.activeSessionId)}
+      <div class="limit-card" role="status" data-codex-limit>
+        <div class="limit-head">
+          <span class="ns-chip mono">plan limit</span>
+        </div>
+        <div class="limit-text">{codexLimitOf(app.activeSessionId)}</div>
       </div>
     {/if}
     <!-- A turn paused by the usage limit (nightshift backlog 164): not

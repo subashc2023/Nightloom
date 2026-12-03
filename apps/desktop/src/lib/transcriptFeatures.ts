@@ -68,6 +68,8 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "budget stop card": mainOnly("the 85% hold is on the chat's turn"),
   "rewound-writes card": mainOnly("an aside writes nothing"),
   "rewind restore-files card (item 765)": mainOnly("an aside's exchanges have no turn snapshots; its rewind is the window's own"),
+  "message tools greyed on a ChatGPT chat, with the reason (item 1120)": mainOnly("an aside runs on Claude only, so its tools are never greyed by the engine"),
+  "ChatGPT plan-limit line (item 1120)": mainOnly("a turn stopped by the ChatGPT plan's limit is a ChatGPT chat's; an aside runs on Claude only"),
   "subagent groups, council chip, next-chat hand-off": mainOnly("chat-turn features"),
   "tool-result images, attachments opened as tabs": mainOnly("no session file to read them from"),
   "keep-warm notice": mainOnly("the chat's cache; the aside rides it"),
@@ -126,14 +128,16 @@ export const KIND_GUARDS = {
   // 17 since the merge of nightshift d5e4063b into dk-needs-you: each side added one chat-only guard
   // (TurnAskHost, SessionCutNotice), both classified above.
   // 18 since item 765: the rewind restore-files card, classified above.
-  isChat: 18,
+  // 19 since item 1120: the ChatGPT plan-limit line, classified above.
+  isChat: 19,
   inPane: 8,
   // 8 since item 799: the chapters' scope (an aside keys its renames by its fold name).
   // 9 since item 771: "left it?"'s Open at the newest reply, the chat's only.
   // 10 since item 1056: the aside's ~~disabled~~ Fork helpers (blocker 2392; built 2026-12-01, same guard).
   // 12 since item 1117: the in-place versions' ‹ n/N › and the bubble showing an earlier one (log versions; an aside has none).
   inAside: 12,
-  "src.chatActions": 10,
+  // 12 since item 1120: the greyed Fork button and the message tools' reasons on a ChatGPT chat, classified above.
+  "src.chatActions": 12,
 } as const;
 
 /** The table as markdown rows, for a report. */

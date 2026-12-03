@@ -208,6 +208,11 @@
       >
         {app.busy ? "…" : "Compact"}
       </button>
+    {:else if T.compactOff}
+      <!-- Item 1120: on a ChatGPT chat the control stays, greyed, and says why. -->
+      <span class="off-wrap" use:tip={T.compactOff} data-off="compact">
+        <button class="ns-btn ghost small" disabled aria-label={`Compact: ${T.compactOff}`}>Compact</button>
+      </span>
     {/if}
     <!-- New terminal (nightshift backlog 113, agent M's hunk): a shell
          docked under the chat, at the right end of the chips (board 12a). -->

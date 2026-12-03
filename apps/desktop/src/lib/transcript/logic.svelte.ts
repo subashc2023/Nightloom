@@ -2,6 +2,7 @@
 // `TranscriptClassic.svelte` mount this and keep only their markup and CSS; `logic.test.ts` beside it fails when
 // one look binds to something the other does not. Moved verbatim from Transcript.svelte's script.
 import { shown as shownPath, tickedAtFirst, type RestoreFile } from "../rewindRestore";
+import { isCodex, offReason } from "../engineCaps";
 import { fitToText } from "../boxGrow";
 import { CONTENTS_CLEAR, chaptersOf, placeChapters } from "../chapters";
 import { editsFor, syncChapterEdits, withEdits, type ShownChapter } from "../chapterEdits.svelte";
@@ -771,10 +772,23 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     return editPlaces.slice();
   }
   const onClaudeCode = $derived(app.connection?.engine === "claude-code");
+  /**
+   * Item 1120: the message controls that rewrite the log, on a ChatGPT
+   * (Codex) chat — its history is Codex's own thread, so each stays visible,
+   * greyed, with `engineCaps`' reason. Null on every other engine and in an
+   * aside (whose controls are its own).
+   */
+  const off = $derived.by((): { rewind: string | null; edit: string | null; fork: string | null } => {
+    const e = app.connection?.engine;
+    if (!isCodex(e) || !src.chatActions) return { rewind: null, edit: null, fork: null };
+    return { rewind: offReason(e, "rewind"), edit: offReason(e, "editResend"), fork: offReason(e, "fork") };
+  });
   const controlsTitle = $derived(
-    onClaudeCode
-      ? "The next turn resumes a rewritten copy of Claude Code's history; the original session file is kept."
-      : "",
+    off.rewind
+      ? `${off.rewind}\nEdit, Redo and Fork wait for it too`
+      : onClaudeCode
+        ? "The next turn resumes a rewritten copy of Claude Code's history; the original session file is kept."
+        : "",
   );
   // Rewind on this engine only edits the CLI's conversation history (backlog
   // 087): it does not touch anything a tool wrote to disk. A "code restore"
@@ -835,6 +849,10 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     }
   }
   function beginEdit(item: Item) {
+    if (off.edit) {
+      addToast(off.edit);
+      return;
+    }
     // Opening a second turn closes the first: ask before that drops a
     // changed edit (practices §7, item 336).
     if (editing && editing.index !== item.index && editDirty(editing, editChipsFor(editing))) {
@@ -919,6 +937,10 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   // plays once it lands; the state change itself is never held back, and a
   // refused or failed call lets the copy go on the next frame.
   async function rewindHere(index: number): Promise<void> {
+    if (off.rewind) {
+      addToast(off.rewind);
+      return;
+    }
     // An aside rewinds its own exchanges (item 674); false: nothing went.
     if (src.actions.rewind) {
       const m = prepareRewind(viewport, index);
@@ -2757,6 +2779,9 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     },
     get controlsTitle() {
       return controlsTitle;
+    },
+    get off() {
+      return off;
     },
     get copiedTurn() {
       return copiedTurn;

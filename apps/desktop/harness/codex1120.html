@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- Item 1120: a ChatGPT (Codex) chat in the real Transcript and Composer over a stubbed backend, for
+     nightshift-code bin/snap (WebKit). Jarvis. Not shipped.
+     ?s=picker       a Claude chat with messages, the model menu open: the Claude and ChatGPT groups
+     ?s=picker-none  the same, Codex not installed (the group's one row)
+     ?s=picker-gpt   a ChatGPT chat with messages, the menu open: Claude rows start a new chat
+     ?s=stream       a ChatGPT chat streaming (the turn events the fake app-server sends)
+     ?s=greyed       a ChatGPT chat: Rewind, Edit, Remove, Fork and Attach greyed, each with its reason
+     ?s=limit        a turn the plan limit stopped: the one line
+     ?s=error        signed out: the connect error and Open Accounts
+     The caption lists what the page read from the DOM. -->
+<html lang="en" data-palette="A">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Codex — 1120</title>
+    <style>
+      body { margin: 0; background: var(--paper, #111); }
+      #wrap { width: 900px; height: 640px; display: flex; flex-direction: column; }
+      #tr { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+      #root { position: relative; flex: none; padding: 0 20px 12px; }
+      #cap { font: 12px/1.5 ui-monospace, monospace; color: #ddd; background: #000; padding: 6px 8px; white-space: pre-wrap; width: 884px; }
+    </style>
+  </head>
+  <body>
+    <div id="wrap"><div id="tr"></div><div id="root"></div></div>
+    <div id="cap"></div>
+    <script>
+      try { localStorage.clear(); } catch {}
+      window.__NIGHTLOOM_PLATFORM__ = "macos";
+      window.addEventListener("error", (e) => (document.getElementById("cap").textContent += "\nerror: " + e.message));
+      window.addEventListener("unhandledrejection", (e) => (document.getElementById("cap").textContent += "\nrejection: " + e.reason));
+    </script>
+    <script type="module" src="./codex1120.ts"></script>
+  </body>
+</html>

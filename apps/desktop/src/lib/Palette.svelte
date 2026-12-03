@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { codexPaletteRows } from "./pickerGroups";
+  import { codex } from "./codexState.svelte";
+  import { switchCodexModel } from "./state/menu.svelte";
   import { homeFirst, paletteKeys } from "./home";
   import { browseFree, canLeaveProject } from "./state.svelte";
   import {
@@ -147,7 +150,19 @@
       const k = a ? MODEL_KEYS.find((m) => m.alias === a) : undefined;
       return k ? `${mod}${shift}${k.key}` : "";
     };
-    const rows: Row[] = agent
+    // Item 1120: on a ChatGPT chat, one row per ChatGPT model (⌘⇧1…9).
+    const rows: Row[] = app.draft.engine === "codex"
+      ? codexPaletteRows(codex.models, app.draft.codexModel).map((r, i) => ({
+          id: r.id,
+          label: r.label,
+          meta: r.on ? "current" : "ChatGPT",
+          icon: r.on ? "check" : "chevr",
+          key: i < 9 ? `${mod}${shift}${i + 1}` : "",
+          group: "Model",
+          run: () => go(() => void switchCodexModel(r.model)),
+          current: r.on,
+        }))
+      : agent
       ? familyRows(aliases, newestModels(app.modelLists["anthropic"]), modelSeen.byAlias, cliNow, app.draft.agentModel).map((f) => ({
           id: `model:${f.key}`,
           label: `Switch to ${f.label}`,
@@ -176,7 +191,7 @@
     rows.push({
       id: "engine",
       label: "Engine: Provider ⇄ Subscription",
-      meta: agent ? "on the subscription — back to an API key" : "on an API key — to your subscription",
+      meta: app.draft.engine === "codex" ? "on ChatGPT — move it from the model button" : agent ? "on the subscription — back to an API key" : "on an API key — to your subscription",
       icon: "term",
       key: `${mod}E`,
       group: "Model",

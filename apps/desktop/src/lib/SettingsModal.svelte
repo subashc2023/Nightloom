@@ -195,6 +195,10 @@
   import CliUpdateActions from "./CliUpdateActions.svelte";
   import SettingsGroup from "./settings/SettingsGroup.svelte";
   import SettingRow from "./settings/SettingRow.svelte";
+  // Item 1120: Settings → Accounts (Claude and ChatGPT sign-in).
+  import AccountsPane from "./settings/AccountsPane.svelte";
+  import { rows as accountRows } from "./settings/accounts.svelte";
+  import { navLine as accountsNavLine } from "./settings/accountsPane";
   // Item 800: saved message prompts with blanks.
   import { blankWords, AUTO_BLANKS } from "./savedPrompts";
   import {
@@ -1859,6 +1863,14 @@
     </button>
     <button
       class="nav-item"
+      class:active={selected === "accounts"}
+      onclick={() => select("accounts")}
+    >
+      <span class="nav-label">Accounts</span>
+      <span class="st">{accountsNavLine(accountRows().claude, accountRows().codex)}</span>
+    </button>
+    <button
+      class="nav-item"
       class:active={selected === "council"}
       onclick={() => select("council")}
     >
@@ -2451,6 +2463,20 @@
        Notifications, Quick Entry and Sleep were three cards at the foot of
        Appearance → Palette, where he did not look. Each is its own pane now,
        under a System group of the nav (⌘9), the cards unchanged. -->
+  {:else if selected === "accounts"}
+    <!-- Item 1120: which subscriptions Nightloom is signed in to, with Sign in and Sign out. The rows are AccountsPane. -->
+    <div class="pane" use:tabPlace={"settings:" + selected}>
+      <div class="pane-head">
+        <h2 class="pane-title">Accounts</h2>
+        <span class="slug">the subscriptions your chats run on</span>
+        <span class="spacer"></span>
+        <button class="close" use:tip={"Close"} aria-label="Close settings" onclick={close}><Icon name="x" size={14} /><span class="done4" aria-hidden="true">Done<kbd>esc</kbd></span></button>
+      </div>
+      <section class="card">
+        <div class="ch"><span class="t">Your subscriptions</span></div>
+        <AccountsPane />
+      </section>
+    </div>
   {:else if selected === "outside"}
     <div class="pane" use:tabPlace={"settings:" + selected}>
       <div class="pane-head">

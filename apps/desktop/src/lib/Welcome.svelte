@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { engineLabel } from "./engineCaps";
   import { tick, untrack } from "svelte";
   import { tip as tipAction } from "./tip";
   import { blockerCounts } from "./needsYou";
@@ -474,7 +475,7 @@
   const kinds = $derived<KindCard[]>([
     {
       id: "build",
-      name: engine === "claude-code" ? "Claude Code" : "Build",
+      name: engineLabel(engine),
       line: "The project folder · all tools · plans",
       tip: KIND_LINES.build,
       key: `${mod}N`,

@@ -104,7 +104,7 @@
 
 <div class="rs-title">Model and settings</div>
 <p class="rs-note">
-  {#if problem}{problem}{:else if !rail}Reading the settings…{:else}{rail.engine ? `${rail.engine === "claude-code" ? "Claude Code" : rail.engine} · ` : ""}A change applies {busy ? "from the next turn" : "at once"}.{/if}
+  {#if problem}{problem}{:else if !rail}Reading the settings…{:else}{rail.engine ? `${rail.engine === "claude-code" ? "Claude Code" : rail.engine === "codex" ? "ChatGPT" : rail.engine} · ` : ""}{rail.engine === "codex" ? "ChatGPT chats are set on the Mac." : `A change applies ${busy ? "from the next turn" : "at once"}.`}{/if}
 </p>
 {#if rail && !problem}
   {#if rail.error}<p class="rs-bad">{rail.error}</p>

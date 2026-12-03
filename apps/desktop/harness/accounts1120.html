@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- Item 1120: Settings → Accounts over a stubbed backend, for bin/snap. ?s=in-none | in-out | in-in | confirm. Jarvis. Not shipped. -->
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Accounts — 1120</title>
+    <script>
+      window.__NIGHTLOOM_PLATFORM__ = "macos";
+      const s = new URLSearchParams(location.search).get("s") || "in-none";
+      const HINT = "npm install -g @openai/codex\nbrew install --cask codex\nOr download a release from https://github.com/openai/codex/releases";
+      const codex = {
+        "in-none": { installed: false, binary: null, version: null, signed_in: null, install_hint: HINT },
+        "in-out": { installed: true, binary: "/opt/homebrew/bin/codex", version: "0.64.0", signed_in: false, install_hint: HINT },
+        "in-in": { installed: true, binary: "/opt/homebrew/bin/codex", version: "0.64.0", signed_in: true, install_hint: HINT },
+        confirm: { installed: false, binary: null, version: null, signed_in: null, install_hint: HINT },
+      }[s];
+      const answers = {
+        claude_auth_status: { binary: "/Users/me/.local/bin/claude", signed_in: true, home: "/Users/me" },
+        codex_status: codex,
+        search_backends: [],
+        list_notes: [],
+      };
+      window.__TAURI_INTERNALS__ = {
+        invoke: (cmd) => Promise.resolve(cmd in answers ? answers[cmd] : null),
+        transformCallback: () => 0,
+        unregisterCallback: () => {},
+        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+      };
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+    </script>
+    <style>body { margin: 0; } #root { position: fixed; inset: 0; display: grid; place-items: center; }</style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div id="cap" style="position:fixed;left:0;bottom:0;font:11px ui-monospace,monospace;color:#f88"></div>
+    <script>
+      window.addEventListener("error", (e) => (document.getElementById("cap").textContent = "error: " + e.message));
+      window.addEventListener("unhandledrejection", (e) => (document.getElementById("cap").textContent = "rejection: " + e.reason));
+    </script>
+    <script type="module" src="./accounts1120.ts"></script>
+  </body>
+</html>

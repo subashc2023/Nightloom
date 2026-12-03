@@ -7,6 +7,7 @@
  * Held messages stay queued in the chat they were meant for.
  */
 import { app, addToast, sendEdit } from "./state.svelte";
+import { isCodex, offReason } from "./engineCaps";
 import { carryDraft, draftKey } from "./drafts.svelte";
 import { retryPrompt } from "./retry";
 
@@ -21,6 +22,12 @@ let forking: object | null = null;
 
 export async function retryReply(reply: number): Promise<boolean> {
   if (app.busy || forking) return false;
+  // Item 1120: a ChatGPT chat's history is Codex's own thread; this would
+  // change the screen and nothing about the conversation. Said, not done.
+  if (isCodex(app.connection?.engine)) {
+    addToast(offReason("codex", "editResend")!);
+    return false;
+  }
   const p = retryPrompt(app.events, reply);
   if (!p) {
     addToast("Nothing to retry: no message of yours before this reply");

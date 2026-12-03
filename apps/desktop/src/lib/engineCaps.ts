@@ -1,0 +1,160 @@
+// What each engine can do in a chat (item 1120).
+//
+// Until this item the window asked one question in ~200 places:
+// `engine === "claude-code"`, and the other answer meant the API engine. A
+// third engine — `codex`, a ChatGPT plan through OpenAI's Codex CLI — is
+// neither: it streams and asks approval like the API engine, but its
+// history lives in Codex's own thread, so every control that rewrites
+// Nightloom's log (rewind, edit, fork, compact) would change the screen and
+// nothing about the conversation. This table is the one place that says
+// what a Codex chat has in this build (blocker 2448: the reduced engine;
+// parity is item 1121). Every greyed control reads it: `true`, or the one
+// line the control shows as its hint.
+
+import type { Engine } from "./catalog";
+
+/** `true`: it works. A string: greyed, and this is the reason shown. */
+export type Cap = true | string;
+
+export interface EngineCaps {
+  rewind: Cap;
+  fork: Cap;
+  editResend: Cap;
+  asides: Cap;
+  compact: Cap;
+  keepWarm: Cap;
+  cacheChip: Cap;
+  handOff: Cap;
+  subagents: Cap;
+  attachments: Cap;
+  council: Cap;
+  home: Cap;
+  phone: Cap;
+  planGauges: Cap;
+  /** A turn cut by a restart resumes by itself. */
+  autoResume: Cap;
+}
+
+const ALL: EngineCaps = {
+  rewind: true,
+  fork: true,
+  editResend: true,
+  asides: true,
+  compact: true,
+  keepWarm: true,
+  cacheChip: true,
+  handOff: true,
+  subagents: true,
+  attachments: true,
+  council: true,
+  home: true,
+  phone: true,
+  planGauges: true,
+  autoResume: true,
+};
+
+const CC_ONLY = "runs on the Claude Code engine";
+
+/** The API engine, in words it already uses elsewhere; nothing here is new
+ *  behaviour — these sites tested `=== "claude-code"` before this item. */
+const PROVIDER: EngineCaps = {
+  ...ALL,
+  fork: `Helpers fork on the Claude Code engine`,
+  asides: "Asides run on the Claude Code engine",
+  keepWarm: `Keep-warm ${CC_ONLY}`,
+  handOff: `The hand-off ${CC_ONLY}`,
+  subagents: `Subagents run on the Claude Code engine`,
+  council: "The council runs on the Claude Code engine",
+  home: `Home ${CC_ONLY}`,
+  planGauges: "The plan gauges are the Claude plan's",
+  autoResume: "Only a Claude Code turn resumes by itself",
+};
+
+const LATER = "not built for ChatGPT chats yet (item 1121)";
+
+const CODEX: EngineCaps = {
+  rewind: `Rewind is ${LATER}`,
+  fork: `Fork is ${LATER}`,
+  editResend: `Edit and Redo are ${LATER}`,
+  asides: "Asides run on Claude. This chat is on ChatGPT.",
+  compact: "Compact is not built for ChatGPT chats yet. Codex trims its own history.",
+  keepWarm: "Keep-warm is for Claude's prompt cache",
+  cacheChip: "ChatGPT plan: tokens only, no cache timer or cost",
+  handOff: "Hand-off is not built for ChatGPT chats yet. Pick a Claude model to move the chat with a brief.",
+  subagents: "Subagents run on Claude",
+  attachments: "ChatGPT chats take text only in this build",
+  council: "The council runs on Claude. This chat is on ChatGPT.",
+  home: "Home runs on Claude",
+  phone: "This chat is on ChatGPT, which runs on the Mac only. Send from the Mac.",
+  planGauges: "The plan gauges are the Claude plan's",
+  autoResume: "A ChatGPT reply cut by a restart is not resumed; the next message continues its thread",
+};
+
+/** What a chat on `engine` can do. An unknown or absent engine reads as the
+ *  API engine's, the answer every `!== "claude-code"` test gave before. */
+export function engineCaps(engine: Engine | string | null | undefined): EngineCaps {
+  if (engine === "claude-code") return ALL;
+  if (engine === "codex") return CODEX;
+  return PROVIDER;
+}
+
+/** The reason a cap is off, or null when it works. */
+export function offReason(engine: Engine | string | null | undefined, cap: keyof EngineCaps): string | null {
+  const c = engineCaps(engine)[cap];
+  return c === true ? null : c;
+}
+
+/** Whether `engine` is the Codex one: for the few places that route (which
+ *  connect, which send, which model field) rather than gate. Gates read
+ *  `engineCaps`. */
+export function isCodex(engine: Engine | string | null | undefined): boolean {
+  return engine === "codex";
+}
+
+/** The cap a phone action on a chat needs (`remoteHandlers.runAct`'s ops):
+ *  every op that rewrites Nightloom's log. Null for the rest. */
+export function actCap(op: string): keyof EngineCaps | null {
+  switch (op) {
+    case "edit":
+      return "editResend";
+    case "remove":
+    case "restore":
+    case "remove_block":
+    case "restore_block":
+    case "rewind":
+    case "unrewind":
+      return "rewind";
+    case "fork":
+    case "checkpoint":
+      return "fork";
+    case "compact":
+    case "uncompact":
+      return "compact";
+    default:
+      return null;
+  }
+}
+
+/** The account a chat's engine bills: the picker's group, and what decides
+ *  "same company" (item 1120). The API engine is its own, by key. */
+export type Company = "claude" | "chatgpt" | "api";
+export function companyOf(engine: Engine | string | null | undefined): Company {
+  return engine === "claude-code" ? "claude" : engine === "codex" ? "chatgpt" : "api";
+}
+export const COMPANY_LABEL: Readonly<Record<Company, string>> = Object.freeze({
+  claude: "Claude",
+  chatgpt: "ChatGPT",
+  api: "API key",
+});
+
+/** The engine by the name he reads: the New chat page's kind card, the
+ *  phone's status line, a toast. */
+export function engineLabel(engine: Engine | string | null | undefined): string {
+  return engine === "claude-code" ? "Claude Code" : engine === "codex" ? "ChatGPT" : "Build";
+}
+
+/** The top bar chip's second word on a subscription engine; null on the API
+ *  engine, whose chip names its provider. */
+export function engineChipWord(engine: Engine | string | null | undefined): string | null {
+  return engine === "claude-code" ? "subscription" : engine === "codex" ? "ChatGPT" : null;
+}

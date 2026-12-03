@@ -29,7 +29,7 @@
     switchModelAt,
     turnWasStopped,
   } from "./state.svelte";
-  import { MODEL_KEYS, modelChipLabel, thinkingSupport } from "./catalog";
+  import { MODEL_KEYS, modelChipLabel, providerLabel, thinkingSupport } from "./catalog";
   import { modelList } from "./modelList.svelte";
   import { modelSeen } from "./modelSeen.svelte";
   import { aliasView, currentCliVersion, displayName, familyRows, newestModels, otherOnRows } from "./modelSeen";
@@ -126,6 +126,12 @@
   import { composerRow } from "./composerRow.svelte";
   // Item 644: the box takes the chat's model family (Opus Copper, Fable Lilac glass, others today's).
   import { composerModelId, modelFamily } from "./modelFamily";
+  import { COMPANY_LABEL, isCodex, offReason } from "./engineCaps";
+  import { chatgptGroup, claudeRowFrom, codexEffortLabel, codexEffortRows, codexModelLabel } from "./pickerGroups";
+  import { codex, refreshCodex } from "./codexState.svelte";
+  import { chatHasMessages, openAccounts, pickModelOn } from "./crossSwitch.svelte";
+  import { switchCodexEffort } from "./state/menu.svelte";
+  import { isHome } from "./home";
   import { cacheFrame, cacheLook } from "./cacheLook.svelte";
   import ThreadPicker from "./ThreadPicker.svelte";
   import HandoffGoal from "./HandoffGoal.svelte";
@@ -2923,7 +2929,7 @@
       }
       case "aside": {
         if (!arg) addToast("Type the question after /aside");
-        else if (app.connection?.engine !== "claude-code") addToast("Asides run on the Claude Code engine");
+        else if (offReason(app.connection?.engine, "asides")) addToast(offReason(app.connection?.engine, "asides")!);
         else if (app.events.length === 0) addToast("Ask aside once the chat has a reply — an empty chat has no context to ask");
         else if (app.busy) addToast("A reply is running — ask aside when it ends");
         else {
@@ -3236,6 +3242,16 @@
   // An aside runs on Claude Code only (081), so its pickers are always
   // the subscription engine's model and effort.
   const agentMode = $derived(!!aside || app.draft.engine === "claude-code");
+  /** Item 1120: the chat's box on a ChatGPT (Codex) chat — its own model
+   *  list and effort levels; never an aside's (asides run on Claude). */
+  const codexMode = $derived(!aside && app.draft.engine === "codex");
+  // The Codex CLI's state and models, for the picker's ChatGPT group: read
+  // when the box mounts and again when the model menu opens (cheap, cached).
+  $effect(() => {
+    if (!aside) void refreshCodex();
+  });
+  /** The attach controls on this engine: null, or the reason they are off. */
+  const attachOff = $derived(aside ? null : isCodex(app.connection?.engine) ? offReason("codex", "attachments") : null);
   /** The engine a chip's route is decided for at Send (item 491): the
    *  connection's, as `splitChips` reads it; an aside is always Claude Code. */
   const chipEngine = $derived<Engine>(aside || app.connection?.engine === "claude-code" ? "claude-code" : "api");
@@ -3255,6 +3271,7 @@
    *  on Claude Code the alias picked, never the id a turn's end resolved
    *  (backlog 204, 2026-09-25; `modelChipLabel`). */
   const modelLabel = $derived(
+    codexMode ? codexModelLabel(codex.models, app.draft.codexModel) :
     modelChipLabel({
       agentMode,
       agentModel: app.draft.agentModel,
@@ -3266,6 +3283,7 @@
     const ran = app.agentTurn?.model ? ` — last turn ran ${app.agentTurn.model}` : "";
     // Backlog 214: open during a turn, and says when a pick lands.
     const next = locked ? " — a pick now applies from the next turn" : "";
+    if (codexMode) return `Model: a ChatGPT model, or a Claude one (it starts a linked chat)\n${mod}${shift}1…9 pick a ChatGPT model${next}`;
     return agentMode
       ? `Model — ${mod}${shift}F / O / S / H pick an alias from anywhere; ${mod}M opens the rail${ran}${next}`
       : `Model — ${mod}${shift}1…9 pick from the picker anywhere; ${mod}M opens the rail${next}`;
@@ -3328,6 +3346,10 @@
     title?: string;
     /** A thin rule above the row. */
     sep?: boolean;
+    /** Item 1120: the account group's heading above the row. */
+    group?: string;
+    /** Visible, not pressable; `title` says why. */
+    disabled?: boolean;
     run: () => void;
   }
   /*
@@ -3362,14 +3384,58 @@
     const rest = detail.replace(/^·\s*/, "").trim();
     return rest ? `· ${price} · ${rest}` : `· ${price}`;
   };
+  /** Item 1120: the picker's "ChatGPT" group — the Codex CLI's models, or
+   *  the one row saying why there are none (`pickerGroups.chatgptGroup`). */
+  function chatgptRows(): MenuRow[] {
+    return chatgptGroup({
+      status: codex.status,
+      models: codex.models,
+      engine: app.draft.engine,
+      codexModel: app.draft.codexModel,
+      hasMessages: chatHasMessages(),
+      inHome: isHome(app.project),
+      busy: locked,
+    }).map((r, i) => ({
+      id: r.id,
+      label: r.label,
+      detail: r.detail,
+      title: r.title,
+      on: r.on,
+      group: r.group,
+      disabled: r.disabled,
+      cap: codexMode && r.model && i < 9 ? `${mod}${shift}${i + 1}` : null,
+      run: () => (r.accounts ? openAccounts() : r.model != null ? void pickModelOn("codex", r.model) : undefined),
+    }));
+  }
+  /** The "Claude" group as a ChatGPT chat shows it: one row per family,
+   *  each pick the other company's (`claudeRowFrom` says what it does). */
+  function claudeRowsFromCodex(): MenuRow[] {
+    const how = claudeRowFrom({ engine: app.draft.engine, hasMessages: chatHasMessages(), busy: locked });
+    return familyRows(AGENT_PILLS, newestIds, modelSeen.byAlias, cliNow, "").map((f, i) => ({
+      id: `claude:${f.key}`,
+      label: f.label,
+      detail: how?.detail || undefined,
+      title: how?.title,
+      disabled: how?.disabled,
+      group: i === 0 ? COMPANY_LABEL.claude : undefined,
+      run: () => void pickModelOn("claude-code", f.pick),
+    }));
+  }
   const modelRows = $derived.by((): MenuRow[] => {
     const rows: MenuRow[] = [];
+    if (codexMode) {
+      // Item 1120: one list, grouped by account. On a ChatGPT chat its own
+      // group leads; a Claude row moves the chat (a linked one with a brief
+      // once anything has been said).
+      rows.push(...chatgptRows(), ...claudeRowsFromCodex());
+      return rows;
+    }
     if (agentMode) {
       const cur = app.draft.agentModel.trim();
       // ~~"whatever the CLI defaults to" / "current · the CLI resolves it"~~
       // — item 511: the model each resolved to on this CLI, or not yet.
       const dv = aliasRow("", cur);
-      rows.push({ id: "default", label: "default", detail: withPrice(switchPrice(""), dv.detail), title: dv.title, on: cur === "", run: () => void switchModel("") });
+      rows.push({ id: "default", label: "default", detail: withPrice(switchPrice(""), dv.detail), title: dv.title, on: cur === "", group: COMPANY_LABEL.claude, run: () => void switchModel("") });
       // ~~One row per alias (`fable · Fable 5.1`), then each family's newest
       // by full id unless an alias already shows it (511)~~ — item 518: one
       // row per family, `Fable 5.2`, picking the full id, the alias noted
@@ -3386,6 +3452,9 @@
       // no row at all is on (518).
       const other = otherOnRows(cur, full);
       rows.push({ id: "other", label: other ? cur : "other…", detail: other ? "a full id — the rail's field" : "a full id, typed in the rail", on: other, run: openRailOther });
+      // Item 1120: the other account's models, under Claude's. (The chat's
+      // box only: an aside's menu is `asideModelRows`, Claude's alone.)
+      rows.push(...chatgptRows());
     } else {
       models.forEach((m, i) =>
         rows.push({
@@ -3397,12 +3466,34 @@
         }),
       );
       if (models.length === 0) rows.push({ id: "none", label: "no models in the picker", detail: "type an id in the rail", run: openRail });
+      // Item 1120: API-key models stay as they were, as the first group; the
+      // two accounts' groups follow (a Claude pick switches the engine, as
+      // the rail's card does).
+      if (rows[0]) rows[0].group = `${COMPANY_LABEL.api} · ${providerLabel(app.draft.provider)}`;
+      rows.push(
+        ...familyRows(AGENT_PILLS, newestIds, modelSeen.byAlias, cliNow, "").map((f, i) => ({
+          id: `claude:${f.key}`,
+          label: f.label,
+          title: "Switches this chat to your Claude plan (the Subscription engine)",
+          group: i === 0 ? COMPANY_LABEL.claude : undefined,
+          run: () => void pickModelOn("claude-code", f.pick),
+        })),
+        ...chatgptRows(),
+      );
     }
     rows.push({ id: "rail", label: "Model and tasks…", detail: "the rail", cap: `${mod}M`, run: openRail });
     return rows;
   });
   const effortRows = $derived.by((): MenuRow[] =>
-    agentMode
+    codexMode
+      ? codexEffortRows(codex.models, app.draft.codexModel, app.draft.codexEffort).map((r) => ({
+          id: r.id,
+          label: r.label,
+          detail: r.detail,
+          on: r.on,
+          run: () => void switchCodexEffort(r.effort),
+        }))
+      : agentMode
       ? EFFORTS.map((e) => ({
           id: e || "default",
           label: e || "default",
@@ -3540,7 +3631,7 @@
     asideBlock === "not-open"
       ? `Sends only while ${asideChatName} is the open chat — an aside answers from its context`
       : asideBlock === "engine"
-        ? "Asides run on the Claude Code engine"
+        ? (offReason(app.connection?.engine, "asides") ?? "Asides run on the Claude Code engine")
         : aside?.draft
           ? "Ask this off the chat's context: no changes to the chat, recorded nowhere"
           : "Continue the aside: the exchanges above go with this question, off the chat's context; recorded nowhere",
@@ -3742,6 +3833,8 @@
   function openMenu(which: "model" | "effort" | "history") {
     menu = menu === which ? null : which;
     if (!menu) return;
+    // Item 1120: the ChatGPT group reads Codex's state as the menu opens.
+    if (which === "model" && !aside) void refreshCodex();
     requestAnimationFrame(() => {
       const rows = menuEl?.querySelectorAll<HTMLElement>("[role=menuitemradio]") ?? [];
       const i = Math.max(0, menuRows.findIndex((r) => r.on));
@@ -3755,6 +3848,7 @@
     else if (back === "box") ta?.focus();
   }
   function runRow(r: MenuRow) {
+    if (r.disabled) return;
     closeMenu("box");
     r.run();
   }
@@ -4969,6 +5063,19 @@
       <!-- Item 607 (his "remove the word attach on the button so that it's
            just like the plus icon thing"): under Filament the plus alone,
            named by its tooltip and label; Classic keeps its word. -->
+      {#if attachOff}
+        <!-- Item 1120: on a ChatGPT chat Attach stays, greyed, and says why (hint, label, and a toast on a press). -->
+        <button
+          class="ns-btn ghost small attach off"
+          aria-label={`Attach files: ${attachOff}`}
+          data-off="attachments"
+          use:tip={attachOff}
+          aria-disabled="true"
+          onclick={() => addToast(attachOff ?? "")}
+        >
+          <Icon name="plus" /><span class="fold-word">Attach</span>
+        </button>
+      {:else}
       <button
         class="ns-btn ghost small attach"
         aria-label="Attach files"
@@ -4978,6 +5085,7 @@
       >
         <Icon name="plus" /><span class="fold-word">Attach</span>
       </button>
+      {/if}
   {/snippet}
   <!-- Item 1069: `withAttach` false in a small aside's ⋯ menu, where Attach sits with the other actions. -->
   {#snippet boxPicks(withAttach = true)}
@@ -4993,7 +5101,7 @@
           class="pick-btn"
           class:open={menu === "model"}
           bind:this={modelBtn}
-          disabled={!app.connection}
+          disabled={!app.connection && !codexMode}
           aria-haspopup="menu"
           aria-expanded={menu === "model"}
           use:tip={aside ? asideModelTitle : modelTitle}
@@ -5009,7 +5117,7 @@
           <span class="pick-chev" aria-hidden="true"><Icon name="chev" size={11} /></span>
         </button>
         {#if menu === "model"}
-          {@render pickMenu(aside ? "This aside's model" : "Model", aside ? "the chat's unless picked here" : agentMode ? "one row per family, its newest" : `${models.length} in the picker · Settings picks which`)}
+          {@render pickMenu(aside ? "This aside's model" : "Model", aside ? "the chat's unless picked here" : codexMode ? "by account" : agentMode ? "by account · one row per family" : `${models.length} in the picker · Settings picks which`)}
         {/if}
       </span>
       <span class="pick-wrap">
@@ -5022,21 +5130,23 @@
           aria-expanded={menu === "effort"}
           use:tip={aside
             ? `This aside's effort (--effort): ${asideEffortLabel} — the chat's unless picked here; kept on this aside`
+            : codexMode
+              ? "Effort: how hard the ChatGPT model reasons per turn\nThe levels are this model's own"
             : agentMode
               ? "Effort (--effort) — how hard the model thinks per turn; default sends no flag and leaves it to the model. Kept on this chat."
               : `Thinking — ${thinkingSup.note}`}
           onclick={() => openMenu("effort")}
         >
-          <span class="pick-k">{agentMode ? "effort" : "thinking"}</span>
+          <span class="pick-k">{agentMode || codexMode ? "effort" : "thinking"}</span>
           {#if aside}
             <span class="pick-name has-short"><span class="pick-long">{asideEffortLabel}</span><span class="pick-short">{asideEffortShort}</span></span>
           {:else}
-            <span class="pick-name">{agentMode ? effortLabel : thinkingLabel}</span>
+            <span class="pick-name">{codexMode ? codexEffortLabel(codex.models, app.draft.codexModel, app.draft.codexEffort) : agentMode ? effortLabel : thinkingLabel}</span>
           {/if}
           <span class="pick-chev" aria-hidden="true"><Icon name="chev" size={11} /></span>
         </button>
         {#if menu === "effort"}
-          {@render pickMenu(aside ? "This aside's effort" : agentMode ? "Effort" : "Thinking", aside ? "--effort · kept on this aside" : agentMode ? "--effort · kept on this chat" : "kept on this chat")}
+          {@render pickMenu(aside ? "This aside's effort" : agentMode || codexMode ? "Effort" : "Thinking", aside ? "--effort · kept on this aside" : agentMode ? "--effort · kept on this chat" : "kept on this chat")}
         {/if}
       </span>
       <!-- Earlier drafts (nightshift backlog 158): the ring of texts that
@@ -5274,7 +5384,7 @@
       Sends only while <em>{asideChatName}</em> is open.
       <button class="ns-btn ghost small" onclick={() => asideOwner && void openContent({ kind: "chat", session: asideOwner }, "new")}>Open the chat</button>
     {:else if asideBlock === "engine"}
-      Asides run on the Claude Code engine; the box keeps what is typed.
+      {offReason(app.connection?.engine, "asides") ?? "Asides run on the Claude Code engine"} The box keeps what is typed.
     {/if}
   {/snippet}
   {#snippet formatChip()}
@@ -5384,15 +5494,20 @@
     onkeydown={onMenuKey}
   >
     <div class="pick-head"><span>{head}</span><span class="pick-sub">{sub}</span></div>
-    {#each menuRows as r (r.id)}
+    {#each menuRows as r, ri (r.id)}
       {#if r.id === "rail" || r.sep}<div class="pick-sep"></div>{/if}
+      <!-- Item 1120: the account a run of rows belongs to (Claude, ChatGPT, API key). -->
+      {#if r.group}<div class="pick-group" class:first={ri === 0} role="presentation">{r.group}</div>{/if}
+      <!-- A greyed row stays in the list and says why (aria-disabled, so its tip still shows). -->
       <button
         type="button"
         class="pick-row"
+        class:off={r.disabled}
         use:tip={r.title}
         class:on={r.on}
         role="menuitemradio"
         aria-checked={r.on ?? false}
+        aria-disabled={r.disabled ? "true" : undefined}
         tabindex="-1"
         onclick={() => runRow(r)}
       >
@@ -5573,6 +5688,42 @@
     height: 1px;
     background: var(--line);
     margin: 4px 2px;
+  }
+  /* Item 1120: the account a run of rows belongs to — the head's ruled
+     title again (Jarvis), a small caps line (Classic). */
+  .pick-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 8px 4px;
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink2, var(--dim));
+    white-space: nowrap;
+  }
+  .pick-group.first {
+    padding-top: 2px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .pick-group {
+    font-family: var(--mono);
+    font-weight: 500;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .pick-group::after {
+    content: "";
+    flex: 1 1 12px;
+    min-width: 12px;
+    height: 1px;
+    background: var(--line2);
+  }
+  /* A greyed row or control: in place, readable, not pressable. */
+  .pick-row.off {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .attach.off {
+    opacity: 0.5;
+    cursor: default;
   }
   /* Filament IV stage 6 (item 570, f4-menus.png): the head is a ruled
      group title (the sub after the rule), a row with a detail is two

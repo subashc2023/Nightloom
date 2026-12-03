@@ -61,7 +61,8 @@ export function openingPane(asked: string | null | undefined, recent: string | n
 export function settingsGroups(providerKinds: string[], searchBackendNames: string[]): NavGroup[] {
   return [
     { title: USAGE_COST_GROUP, panes: [USAGE_PANE, COST_PANE] },
-    { title: "Subscription", panes: ["claude-code", "council"] },
+    // Item 1120: Accounts (Claude and ChatGPT sign-in) after Subscription; ⌘2 still lands on Subscription.
+    { title: "Subscription", panes: ["claude-code", "accounts", "council"] },
     { title: "Knowledge", panes: ["knowledge", "models", "saved-prompts"] },
     { title: "Projects", panes: ["home", "projects"] },
     { title: "Providers", panes: [...providerKinds] },

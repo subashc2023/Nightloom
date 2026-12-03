@@ -26,7 +26,8 @@ export function usable(p: ProviderInfo): boolean {
 export async function autoConnect(): Promise<void> {
   // The agent engine has no key to check and no model list to fall back
   // through — the binary either runs or the rail says why not.
-  if (app.draft.engine === "claude-code") {
+  // Nor has the `codex` engine (item 1120): its CLI answers or says why not.
+  if (app.draft.engine === "claude-code" || app.draft.engine === "codex") {
     await applyDraft();
     return;
   }
@@ -260,6 +261,7 @@ export async function applyDraft(): Promise<void> {
     return;
   }
   if (d.engine === "claude-code") return applyAgentDraft();
+  if (d.engine === "codex") return applyCodexDraft();
   if (!d.provider) {
     app.applyPending = applyTimer !== null; // nothing to connect (item 222)
     return;
@@ -428,6 +430,61 @@ export async function applyAgentDraft(updateNow: PromptLayer[] = [], take = true
     // connection on screen still works. Only a connect with no agent
     // connection before it reads as not connected.
     if (app.connection?.engine !== "claude-code") app.connection = null;
+  } finally {
+    app.connecting = false;
+  }
+}
+
+/**
+ * Connect the `codex` engine (item 1120): a ChatGPT plan through OpenAI's
+ * Codex CLI. The provider connect's shape — one connect per rail change,
+ * the backend's answer read back — with four arguments, since Codex owns
+ * its loop, tools and history as Claude Code does. A failure (not
+ * installed, signed out) is the backend's sentence on `connectError`; the
+ * card under the transcript offers Settings → Accounts
+ * (`pickerGroups.connectErrorAction`).
+ */
+export async function applyCodexDraft(): Promise<void> {
+  const d = app.draft;
+  const chat = app.activeSessionId;
+  const projectAtStart = app.project?.id ?? null;
+  const sent = choiceOf(d);
+  connectStarting();
+  app.connecting = true;
+  app.connectError = null;
+  try {
+    const res = await withDeadline(api.connectCodex({
+      model: d.codexModel.trim() || undefined,
+      workspace: d.workspace.trim() || undefined,
+      approval: d.approval,
+      effort: d.codexEffort.trim() || undefined,
+    }), CONNECT_DEADLINE_MS, "Connecting to Codex");
+    app.connection = {
+      provider: res.provider,
+      model: res.model,
+      thinking: "default",
+      tools: true,
+      contextLimit: res.context_limit ?? null,
+      price: res.price ?? null,
+      mcp: res.mcp ?? [],
+      reviewers: res.reviewers ?? [],
+      workspace: res.workspace,
+      search: res.search ?? null,
+      knowledge: res.knowledge ?? null,
+      engine: "codex",
+      agent: null,
+      folders: res.folders ?? [],
+    };
+    if ((app.project?.id ?? null) === projectAtStart) app.project = res.project ?? null;
+    saveLastConnection({ ...d });
+    app.connectedFor = { chat, choice: sent };
+    chatConnected(chat, sent);
+  } catch (e) {
+    app.connectError = String(e);
+    // As the agent engine's (item 941): the backend changes nothing when a
+    // connect fails, so a Codex connection already up still works; any
+    // other engine's is not this chat's.
+    if (app.connection?.engine !== "codex") app.connection = null;
   } finally {
     app.connecting = false;
   }
