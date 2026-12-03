@@ -37,6 +37,8 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use nightloom_core::CompactMark;
+
 use crate::agent::{AgentSpec, PassSpec};
 
 /// The four search rules the continued chat starts with — the lab's
@@ -716,16 +718,73 @@ pub struct Compaction {
     pub ledger_chars: usize,
     /// `first` or `merge`.
     pub mode: String,
+    /// Item 1114: the lines of `record-ids.txt` and `his-messages.txt`
+    /// once this compaction was written — what a chat living on it has
+    /// seen. Absent on a compaction made before 1114.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ids: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub his: Option<usize>,
+}
+
+/// Item 1114: which of the folder's compactions the chat lives on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum On {
+    /// The newest one (every caller before 1114, and the away server,
+    /// whose kit the Mac already cut to the compaction the chat lives on).
+    #[default]
+    Newest,
+    /// The chat log's live compaction ([`nightloom_core::Session::active_compact`]),
+    /// `None` when a rewind or an Undo lifted every one: the chat lives on
+    /// its full session again.
+    Live(Option<CompactMark>),
+}
+
+/// Item 1114: what the chat lives on, read from the folder — the ledger a
+/// merge extends, and how many lines of the ids and his messages it saw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Base {
+    /// The compactions it lives on (0: none).
+    pub k: usize,
+    pub ledger: Option<String>,
+    /// `None`: the whole file.
+    pub ids: Option<usize>,
+    pub his: Option<usize>,
+}
+
+fn first_lines(text: &str, n: Option<usize>) -> Vec<&str> {
+    let lines = text.lines();
+    match n {
+        Some(n) => lines.take(n).collect(),
+        None => lines.collect(),
+    }
 }
 
 /// The files of one chat's compaction folder.
 pub struct Folder {
     pub dir: PathBuf,
+    /// Item 1114: which compaction the chat lives on.
+    pub on: On,
 }
 
 impl Folder {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            on: On::Newest,
+        }
+    }
+    /// Item 1114: the folder of a chat whose log's live compaction is
+    /// `live` (`Session::active_compact`).
+    pub fn live(dir: impl Into<PathBuf>, live: Option<&CompactMark>) -> Self {
+        Self {
+            dir: dir.into(),
+            on: On::Live(live.cloned()),
+        }
+    }
+    /// Item 1114: the ledger as compaction `k` (from 1) wrote it.
+    pub fn ledger_of(&self, k: usize) -> PathBuf {
+        self.dir.join(format!("ledger-{k}.md"))
     }
     pub fn record(&self) -> PathBuf {
         self.dir.join("record.txt")
@@ -761,17 +820,81 @@ impl Folder {
             })
     }
 
+    /// The CLI lines already in the record, as far as the chat lives on
+    /// it (item 1114: a compaction a rewind lifted does not count).
     pub fn seen(&self) -> HashSet<String> {
+        self.seen_of(self.base().ids)
+    }
+
+    fn seen_of(&self, ids: Option<usize>) -> HashSet<String> {
         std::fs::read_to_string(self.ids())
-            .map(|s| s.lines().map(str::to_string).collect())
+            .map(|s| {
+                first_lines(&s, ids)
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
-    /// The ledger as it stands on disk (his edits included), if any.
+    /// The ledger the chat lives on (his edits included), if any. Item
+    /// 1114: not one a rewind or an Undo lifted — the newest ledger on
+    /// disk only while the newest compaction is live; an older live one's
+    /// own copy; none when none is live.
     pub fn current_ledger(&self) -> Option<String> {
-        std::fs::read_to_string(self.ledger())
+        self.base().ledger
+    }
+
+    /// Item 1114: what the chat lives on ([`Base`]). A live compaction
+    /// older than the newest whose copy or counts are missing (made before
+    /// 1114) reads as none: the next compaction starts over from the whole
+    /// session rather than merge a ledger the chat left.
+    pub fn base(&self) -> Base {
+        let state = self.state();
+        let n = state.compactions.len();
+        let k = match &self.on {
+            On::Newest => n,
+            On::Live(None) => 0,
+            On::Live(Some(m)) => state
+                .compactions
+                .iter()
+                .rposition(|c| c.session == m.from_session && c.last_turn == m.turn)
+                .map_or(n, |i| i + 1),
+        };
+        let none = Base {
+            k: 0,
+            ledger: None,
+            ids: Some(0),
+            his: Some(0),
+        };
+        // The newest (or a folder with no compaction listed): as before
+        // 1114, the ledger on disk and every id.
+        if k == n {
+            return Base {
+                k,
+                ledger: std::fs::read_to_string(self.ledger())
+                    .ok()
+                    .filter(|s| !s.trim().is_empty()),
+                ids: None,
+                his: None,
+            };
+        }
+        if k == 0 {
+            return none;
+        }
+        let c = &state.compactions[k - 1];
+        let ledger = std::fs::read_to_string(self.ledger_of(k))
             .ok()
-            .filter(|s| !s.trim().is_empty())
+            .filter(|s| !s.trim().is_empty());
+        match (ledger, c.ids, c.his) {
+            (Some(ledger), Some(ids), Some(his)) => Base {
+                k,
+                ledger: Some(ledger),
+                ids: Some(ids),
+                his: Some(his),
+            },
+            _ => none,
+        }
     }
 }
 
@@ -787,6 +910,9 @@ pub struct Plan {
     pub request: String,
     /// Item 1063 (fix B): the files the chat last read or edited.
     pub working: Vec<WorkFile>,
+    /// Item 1114: the lines of `his-messages.txt` the chat lives on
+    /// (`None`: all); the seed copies those and the span's.
+    pub his_lines: Option<usize>,
 }
 
 /// Why a compaction did not happen.
@@ -915,11 +1041,15 @@ where
     Tz::Offset: Display,
 {
     let state = folder.state();
-    let span = render(jsonl, state.next_turn.max(1), &folder.seen(), tz);
+    // Item 1114: the turn ids go on from the newest compaction whatever
+    // the chat lives on (an id is never used twice); what is skipped as
+    // already rendered, and the ledger merged, are the live one's.
+    let base = folder.base();
+    let span = render(jsonl, state.next_turn.max(1), &folder.seen_of(base.ids), tz);
     if span.is_empty() {
         return Err(CompactError::NothingNew);
     }
-    let old_ledger = folder.current_ledger();
+    let old_ledger = base.ledger;
     let text = span.text();
     let request = match &old_ledger {
         Some(old) => merge_request(old, &text),
@@ -932,6 +1062,7 @@ where
         old_ledger,
         request,
         working: working_set_with(jsonl, helpers),
+        his_lines: base.his,
     })
 }
 
@@ -1588,6 +1719,23 @@ impl Plan {
                 .map_err(io)?;
             file.write_all(text.as_bytes()).map_err(io)
         };
+        // Item 1114: the files' line counts once this one is written, and
+        // the his messages the chat lives on (its base's, then the span's).
+        let lines = |p: PathBuf| {
+            std::fs::read_to_string(p)
+                .map(|t| t.lines().count())
+                .unwrap_or(0)
+        };
+        let ids_total = lines(f.ids()) + self.span.ids.len();
+        let his_before = std::fs::read_to_string(f.his()).unwrap_or_default();
+        let his_total = his_before.lines().count() + self.span.his.len();
+        let mut his_live: Vec<&str> = first_lines(&his_before, self.his_lines);
+        his_live.extend(self.span.his.iter().map(String::as_str));
+        let his_live = if his_live.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", his_live.join("\n"))
+        };
         let mut state = self.state;
         state.next_turn = self.span.next_turn;
         state.compactions.push(Compaction {
@@ -1602,7 +1750,10 @@ impl Plan {
             } else {
                 "first".into()
             },
+            ids: Some(ids_total),
+            his: Some(his_total),
         });
+        let snapshot = f.ledger_of(state.compactions.len());
         let json =
             serde_json::to_string_pretty(&state).map_err(|e| CompactError::Io(e.to_string()))?;
         // Review 2026-12-01: a write that fails part way puts every file
@@ -1614,7 +1765,7 @@ impl Plan {
             .iter()
             .map(|p| std::fs::metadata(p).ok().map(|m| m.len()))
             .collect();
-        let replaced = [f.state_path(), f.ledger()];
+        let replaced = [f.state_path(), f.ledger(), snapshot.clone()];
         let texts: Vec<Option<Vec<u8>>> = replaced.iter().map(|p| std::fs::read(p).ok()).collect();
         let written = (|| -> Result<(), CompactError> {
             append(f.record(), &self.span.text())?;
@@ -1625,6 +1776,7 @@ impl Plan {
                 append(f.ids(), &format!("{}\n", self.span.ids.join("\n")))?;
             }
             std::fs::write(f.state_path(), &json).map_err(io)?;
+            std::fs::write(&snapshot, &ledger).map_err(io)?;
             std::fs::write(f.ledger(), &ledger).map_err(io)
         })();
         if let Err(e) = written {
@@ -1654,10 +1806,9 @@ impl Plan {
             }
             return Err(e);
         }
-        let his = std::fs::read_to_string(f.his()).unwrap_or_default();
         let record = f.record();
         Ok(Done {
-            seed: seed(&ledger, &his, &record, chat_id, &self.working),
+            seed: seed(&ledger, &his_live, &record, chat_id, &self.working),
             record,
             turn: last,
             ledger_chars: ledger.chars().count(),
@@ -2579,5 +2730,147 @@ mod tests {
         let s = find_slips("", &rec);
         assert_eq!(s.len(), 1);
         assert_eq!((s[0].holds.as_str(), s[0].at.as_str()), ("47131", "T0500"));
+    }
+
+    /// Item 1114 (found in 1113): PoC 6 was compacted at 8:00 AM, a rewind
+    /// at 8:11 lifted it, and the 9:29 compaction merged the 8:00 ledger
+    /// anyway. A compaction a rewind lifted lends the next one nothing: no
+    /// ledger, no lines counted as already rendered.
+    #[test]
+    fn a_compaction_a_rewind_lifted_is_not_merged_by_the_next() {
+        use nightloom_core::{ChatKind, ChatMode, Session, SessionEvent};
+        let dir = scratch();
+        let folder = dir.join("c");
+        let mut s = Session::start(dir.join("log"), ChatMode::Normal, ChatKind::Build).unwrap();
+        s.record_user("one");
+        s.record_agent_session("claude-code", "s0");
+        s.record_user("two");
+        let two = s
+            .live_events()
+            .iter()
+            .rev()
+            .find(|(_, e)| matches!(e, SessionEvent::UserMessage { .. }))
+            .unwrap()
+            .0;
+        // Compaction 1, as compact_cc records it.
+        let first = plan(
+            Folder::live(&folder, s.active_compact()),
+            &fixture(),
+            &pst(),
+        )
+        .unwrap();
+        assert!(first.old_ledger.is_none());
+        let done = first.finish(&ledger_reply(), "s0", &s.id).unwrap();
+        let mark = CompactMark {
+            from_session: "s0".into(),
+            record: done.record.to_string_lossy().into_owned(),
+            turn: done.turn.clone(),
+            trigger: Some("auto-cold".into()),
+        };
+        s.record_compact(done.seed, 300_000, mark.clone());
+        s.record_agent_session("claude-code", "s1");
+        assert_eq!(s.active_compact(), Some(&mark));
+        assert!(
+            Folder::live(&folder, s.active_compact())
+                .current_ledger()
+                .is_some(),
+            "while it is live, the next compaction merges it"
+        );
+        // He rewinds to before it: the chat is back on s0, the full chat.
+        s.rewind(two).unwrap();
+        assert!(s.active_compact().is_none());
+        assert_eq!(s.agent_session(), Some(("claude-code", "s0")));
+        let more = format!(
+            "{}\n{}\n{}",
+            fixture(),
+            serde_json::json!({"type":"user","uuid":"u3","timestamp":"2026-11-30T20:00:00Z",
+                "message":{"role":"user","content":"Now ship it"}}),
+            serde_json::json!({"type":"assistant","uuid":"a3","timestamp":"2026-11-30T20:00:05Z",
+                "message":{"role":"assistant","content":[{"type":"text","text":"Shipped."}]}})
+        );
+        // Before 1114 (the newest on disk, whatever the log says): a merge.
+        let stale = plan(Folder::new(&folder), &more, &pst()).unwrap();
+        assert!(stale.old_ledger.is_some() && stale.request.starts_with(MERGE_PROMPT));
+        // Now: a first compaction of the whole session, turn ids going on.
+        let next = plan(Folder::live(&folder, s.active_compact()), &more, &pst()).unwrap();
+        assert!(next.old_ledger.is_none(), "the lifted ledger is not merged");
+        assert!(
+            next.request
+                .starts_with(LEDGER_PROMPT.trim_end_matches('\n'))
+        );
+        assert!(!next.request.contains("- **build: the CI fix**"));
+        assert_eq!(
+            next.span.lines[0],
+            "T0006 HIM [Nov 30 11:05 AM]| Fix the build"
+        );
+        assert!(next.request.contains("| Now ship it"));
+        let reply = "## 1. Now\nShipped.\n\n## 2. His standing instructions from this chat\nnone\n\n## 3. Topics\n- **ship**\n  - State now: shipped (T0011)\n\n## 4. Things said once\n- none\n\n## 5. Open questions\n- none\n";
+        let done2 = next.finish(reply, "s0", &s.id).unwrap();
+        let ledger = std::fs::read_to_string(folder.join("ledger.md")).unwrap();
+        assert!(
+            !ledger.contains("no stash"),
+            "nothing of the lifted ledger: {ledger}"
+        );
+        assert_eq!(
+            done2.seed.matches("Fix the build").count(),
+            1,
+            "his messages once, not the lifted copy and the new one"
+        );
+        let state = Folder::new(&folder).state();
+        assert_eq!(state.compactions[1].mode, "first");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Item 1114: a rewind past the second of two compactions leaves the
+    /// chat on the first — the next merges the first's ledger, counts only
+    /// the lines the first had rendered, and the away kit carries the same.
+    #[test]
+    fn a_rewind_past_the_second_compaction_merges_the_first_ledger() {
+        let dir = scratch();
+        let folder = dir.join("c");
+        let first = plan(Folder::new(&folder), &fixture(), &pst()).unwrap();
+        let d1 = first.finish(&ledger_reply(), "s0", "chat").unwrap();
+        let ledger1 = std::fs::read_to_string(folder.join("ledger.md")).unwrap();
+        let mark1 = CompactMark {
+            from_session: "s0".into(),
+            record: d1.record.to_string_lossy().into_owned(),
+            turn: d1.turn.clone(),
+            trigger: None,
+        };
+        let s1 = serde_json::json!({"type":"user","uuid":"v1","timestamp":"2026-11-30T20:00:00Z",
+            "message":{"role":"user","content":"Second topic"}})
+        .to_string();
+        let second = plan(Folder::new(&folder), &s1, &pst()).unwrap();
+        let delta =
+            "## 1. Now\nSECOND-NOW\n\n## 3. Topics\n- **second**\n  - State now: x (T0006)\n";
+        second.finish(delta, "s1", "chat").unwrap();
+        let newest = std::fs::read_to_string(folder.join("ledger.md")).unwrap();
+        assert!(newest.contains("SECOND-NOW"));
+        // Live: the first (the rewind lifted the second).
+        let on_first = Folder::live(&folder, Some(&mark1));
+        let base = on_first.base();
+        assert_eq!(base.k, 1);
+        assert_eq!(base.ledger.as_deref(), Some(ledger1.as_str()));
+        assert!(!on_first.seen().contains("v1"));
+        let again = format!(
+            "{s1}\n{}",
+            serde_json::json!({"type":"user","uuid":"v2","timestamp":"2026-11-30T20:05:00Z",
+                "message":{"role":"user","content":"Third"}})
+        );
+        let p = plan(Folder::live(&folder, Some(&mark1)), &again, &pst()).unwrap();
+        assert!(p.request.starts_with(MERGE_PROMPT));
+        assert!(!p.request.contains("SECOND-NOW"), "not the lifted ledger");
+        assert!(p.request.contains("| Second topic") && p.request.contains("| Third"));
+        assert_eq!(p.span.first_turn, 7, "turn ids are never reused");
+        // The away server's kit: the same ledger and ids, so its plan is this one.
+        let x: crate::fly_compact::Extra = serde_json::from_value(
+            crate::fly_compact::kit_extra_on(Folder::live(&folder, Some(&mark1)), &[], false, true),
+        )
+        .unwrap();
+        assert_eq!(x.ledger, base.ledger);
+        assert!(!x.ids.unwrap_or_default().contains("v1"));
+        // A newest that is live reads as before: the ledger on disk.
+        assert_eq!(Folder::new(&folder).current_ledger(), Some(newest));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

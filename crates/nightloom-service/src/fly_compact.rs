@@ -126,7 +126,24 @@ pub fn kit_extra_with(
     safe_mode: bool,
     use_subscription: bool,
 ) -> serde_json::Value {
-    let folder = Folder::new(compact_ledger::compact_dir(workspace, chat));
+    kit_extra_on(
+        Folder::new(compact_ledger::compact_dir(workspace, chat)),
+        helpers,
+        safe_mode,
+        use_subscription,
+    )
+}
+
+/// [`kit_extra_with`] for the folder as the chat lives on it (item 1114:
+/// [`Folder::live`] with the chat log's live compaction): the kit carries
+/// that compaction's ledger and the record ids it had seen, so the
+/// server's plan is the Mac's ([`replan`] with the same folder).
+pub fn kit_extra_on(
+    folder: Folder,
+    helpers: &[String],
+    safe_mode: bool,
+    use_subscription: bool,
+) -> serde_json::Value {
     let read = |p: PathBuf| -> Result<Option<String>, String> {
         match std::fs::read_to_string(&p) {
             Ok(t) => Ok(Some(t)),
@@ -156,7 +173,18 @@ pub fn kit_extra_with(
                     EXTRA_MAX >> 10
                 ));
             } else {
-                (x.state, x.ids, x.ledger) = (state, ids, ledger);
+                // Item 1114: what the chat lives on, not a lifted newest.
+                let base = folder.base();
+                let ids = match (ids, base.ids) {
+                    (Some(t), Some(n)) => Some(
+                        t.lines()
+                            .take(n)
+                            .map(|l| format!("{l}\n"))
+                            .collect::<String>(),
+                    ),
+                    (t, _) => t,
+                };
+                (x.state, x.ids, x.ledger) = (state, ids, base.ledger);
                 let calls = compact_ledger::helper_calls(helpers);
                 if size + calls.iter().map(String::len).sum::<usize>() <= EXTRA_MAX {
                     x.helpers = Some(calls);

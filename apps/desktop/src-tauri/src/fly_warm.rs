@@ -589,16 +589,14 @@ fn home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// `(replies, his messages)` from the chat's log on disk (`facts.dir` is
-/// `<log dir>/ask/<chat>`).
-fn counts_on_disk(dir: &Path, chat: &str) -> Result<(usize, usize), String> {
+/// The chat's log on disk (`facts.dir` is `<log dir>/ask/<chat>`).
+fn log_on_disk(dir: &Path, chat: &str) -> Result<Session, String> {
     let log_dir = dir
         .parent()
         .and_then(Path::parent)
         .ok_or("the chat's folder has no log folder")?;
     let path = store::find_by_prefix(log_dir, chat).map_err(|e| e.to_string())?;
-    let session = Session::load(path).map_err(|e| e.to_string())?;
-    Ok(fly_compact::counts(&session))
+    Session::load(path).map_err(|e| e.to_string())
 }
 
 /// A kit, its files' sources (same order as `kit.files`), and why it goes
@@ -631,9 +629,18 @@ fn make_kit(
     drop(bytes);
     let cli_version = cli_update::cached_version(Path::new(&command.binary))
         .ok_or("claude --version gave no version")?;
-    let counts = match counts {
-        Some(c) => c,
-        None => counts_on_disk(&facts.dir, chat)?,
+    // `(replies, his messages)`, and (item 1114) the compaction the chat
+    // lives on, from its log on disk; unread with counts given, the newest.
+    let log = log_on_disk(&facts.dir, chat);
+    let counts = match (counts, &log) {
+        (Some(c), _) => c,
+        (None, Ok(s)) => fly_compact::counts(s),
+        (None, Err(e)) => return Err(e.clone()),
+    };
+    let folder_dir = compact_ledger::compact_dir(&facts.spec.workspace, chat);
+    let folder = match &log {
+        Ok(s) => compact_ledger::Folder::live(folder_dir, s.active_compact()),
+        Err(_) => compact_ledger::Folder::new(folder_dir),
     };
     let config = config();
     let compact = KitCompact {
@@ -644,9 +651,8 @@ fn make_kit(
         floor: auto_compact::FLOOR,
         replies: counts.0,
         his_messages: counts.1,
-        extra: fly_compact::kit_extra_with(
-            &facts.spec.workspace,
-            chat,
+        extra: fly_compact::kit_extra_on(
+            folder,
             &helpers,
             facts.spec.safe_mode,
             facts.spec.use_subscription,

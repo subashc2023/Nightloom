@@ -421,10 +421,13 @@ async fn run(
     let strict = auto_compact::is_auto(&trigger);
     let target = chat_target(state, chat, project).await?;
     let spec = chat_spec(state, chat, &target).await?;
-    let (session_id, replies_before, context) = {
+    // Item 1114: the compaction the chat lives on (a rewind or an Undo
+    // may have lifted the newest), whose ledger a merge extends.
+    let (session_id, replies_before, context, live) = {
         let open = target.try_lock().map_err(|_| BUSY.to_string())?;
         let session = open.as_ref().ok_or("no chat is open")?;
-        read_chat(session, draft)?
+        let (id, before, context) = read_chat(session, draft)?;
+        (id, before, context, session.active_compact().cloned())
     };
     tell(
         app,
@@ -450,9 +453,13 @@ async fn run(
         // counts — found by the ids this session recorded, in any session
         // folder of the project (a resumed chat's stay under the old one).
         let helpers = compact_ledger::helper_logs(&file, &text);
-        let plan =
-            compact_ledger::plan_with(Folder::new(folder_dir), &text, &helpers, &chrono::Local)
-                .map_err(|e| e.to_string())?;
+        let plan = compact_ledger::plan_with(
+            Folder::live(folder_dir, live.as_ref()),
+            &text,
+            &helpers,
+            &chrono::Local,
+        )
+        .map_err(|e| e.to_string())?;
         Ok((plan, source))
     })
     .await?;
@@ -690,6 +697,8 @@ async fn fly_run(
         .as_mut()
         .ok_or_else(|| Drop("discarded: no chat is open".into()))?;
     let (session_id, now_counts, context) = read_chat(session, draft).map_err(gone)?;
+    // Item 1114: the kit carried this compaction's ledger (fly_warm).
+    let live = session.active_compact().cloned();
     // What the server made, for the line whatever happens next.
     draft.line.context_before = r.context;
     draft.line.from_session = r.session_id.clone();
@@ -765,7 +774,8 @@ async fn fly_run(
         // Item 1101: helpers counted as the Mac's own compaction counts
         // them (the working set kept is this plan's).
         let helpers = compact_ledger::helper_logs(&file, &text);
-        let plan = fly_compact::replan(&made, Folder::new(folder_dir), &text, &helpers)?;
+        let folder = Folder::live(folder_dir, live.as_ref());
+        let plan = fly_compact::replan(&made, folder, &text, &helpers)?;
         Ok((plan, source))
     })
     .await
