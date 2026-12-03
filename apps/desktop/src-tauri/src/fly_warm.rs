@@ -638,7 +638,9 @@ fn make_kit(
     let config = config();
     let compact = KitCompact {
         on: auto_compact::load_default(config.as_deref())
-            && !auto_compact::ChatFile::load(&facts.dir).never,
+            && !auto_compact::ChatFile::load(&facts.dir).never
+            // Item 1113: nor on the away server, a chat already handed off.
+            && !keep_warm::handed_off_once(&facts.dir),
         floor: auto_compact::FLOOR,
         replies: counts.0,
         his_messages: counts.1,

@@ -560,7 +560,7 @@ const awaySent = new Set<string>();
  */
 export function waitingCards(): string[] {
   const waits = (chat: string, s: Pick<HandoffState, "stage" | "dismissedAt" | "queuedId">) =>
-    s.stage === "due" && s.dismissedAt === 0 && s.queuedId === 0 && !awaySent.has(chat) && !neverHandsOff(chat);
+    s.stage === "due" && s.dismissedAt === 0 && s.queuedId === 0 && !awaySent.has(chat) && !neverHandsOff(chat) && !handedOff(chat);
   const out: string[] = [];
   if (handoff.chat && waits(handoff.chat, handoff)) out.push(handoff.chat);
   for (const [chat, s] of stages) if (chat !== handoff.chat && waits(chat, s)) out.push(chat);
@@ -604,6 +604,54 @@ export function undoAwayWrapUp(chat: string): void {
 /** The suite's reset. */
 export function clearAwaySent(): void {
   awaySent.clear();
+}
+
+// ---- item 1113: compaction and hand-off exclude each other ----
+
+/** Whether a next chat continues `chat` (its hand-off is done). The window
+ *  sets the reader (`resumes.svelte.ts`: the chat list's `handoffChildren`,
+ *  the same truth as the composer's "Handed off — this chat continues in …"
+ *  line); until then, and in a suite that sets none, nothing is handed off. */
+let handedOffReader: (chat: string) => boolean = () => false;
+
+export function setHandedOffReader(read: (chat: string) => boolean): void {
+  handedOffReader = read;
+}
+
+/** Item 1113 (c): a chat already handed off is never wrapped up again — no
+ *  card waits in it for the away check, and no reading queues its wrap-up. */
+export function handedOff(chat: string | null): boolean {
+  return chat !== null && handedOffReader(chat);
+}
+
+/**
+ * Item 1113 (his bug, 2026-12-02 5:49 PM, PoC 6: "so it first compacted n
+ * then handed off based on the compacted history???"): a compaction of
+ * `chat` — his click, the clock's (1063) or the away server's — puts its
+ * hand-off card away. The chat now starts from the ledger, well under the
+ * mark: the card's "this chat is filling" is no longer true, and a wrap-up
+ * sent from here would write the hand-off from the ledger while the full
+ * history sits on disk. The compaction wins (his answer, item 1110). A
+ * wrap-up Nightloom queued goes, a *Stay here* is forgotten (the next
+ * crossing asks afresh, as under the mark), the away check may wrap up a
+ * later card, and a *wrapped* card (a start prompt not yet continued) goes
+ * too. The card comes back only when a reading passes the mark again: the
+ * compacted chat's own replies, or an Undo or rewind that brings the full
+ * history back (`noteRewound`).
+ */
+export function noteCompacted(chat: string): void {
+  awaySent.delete(chat);
+  if (handoff.chat === chat) {
+    dropAutoQueued();
+    handoff.stage = "idle";
+    handoff.dismissedAt = 0;
+    handoff.startPrompt = null;
+    handoff.noStartPromptChat = null;
+    return;
+  }
+  const kept = stages.get(chat);
+  if (kept?.queuedId) dropQueued(chat, kept.queuedId);
+  stages.delete(chat);
 }
 
 // ---- unattended chats (544) ----
@@ -767,8 +815,9 @@ export function noteFill(
   // Item 914: a wrap-up answered in the log is done, even one `beginWrapUp`
   // never saw (sent while the notice was about another chat, or queued).
   if (events && wrappedByLog(events)) after = "wrapped";
-  // 545: a chat whose mark is "never" is not wrapped up by Nightloom.
-  if (!chat || neverHandsOff(chat)) return;
+  // 545: a chat whose mark is "never" is not wrapped up by Nightloom; 1113:
+  // nor one a next chat already continues.
+  if (!chat || neverHandsOff(chat) || handedOff(chat)) return;
   const crossing = autoQueues(before, after, away, handoff.dismissedAt);
   if (
     crossing ||

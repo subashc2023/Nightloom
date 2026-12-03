@@ -482,6 +482,8 @@ pub fn decide(server: &FlyWarm, kit: &Kit, st: &KitState, now: i64) -> Decision 
         &Facts {
             on: kit.compact.on,
             never: false,
+            // The Mac folds a hand-off into `kit.compact.on` (item 1113).
+            handed_off: false,
             // `fly_warm::eligible`: a kit is a Claude Code chat, never
             // incognito or ephemeral.
             claude_code: true,

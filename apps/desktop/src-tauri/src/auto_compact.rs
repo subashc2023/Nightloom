@@ -124,6 +124,36 @@ pub fn watch(app: AppHandle) {
     });
 }
 
+/// The rule's facts for a remembered chat, as they stand at `now`.
+#[allow(clippy::too_many_arguments)]
+fn facts_of(
+    app: &AppHandle,
+    state: &AppState,
+    holder: &crate::keep_warm::Holder,
+    policy: &keep_warm::Policy,
+    on: bool,
+    chat: &str,
+    t: &Tracked,
+    now: i64,
+) -> Facts {
+    let file = ChatFile::load(&t.dir);
+    let warm = holder.0.status(chat, Some(&t.dir), policy, now);
+    Facts {
+        on,
+        never: file.never,
+        // Item 1113: a chat a next chat continues is never compacted.
+        handed_off: keep_warm::handed_off_once(&t.dir),
+        claude_code: t.claude_code,
+        ordinary: t.ordinary,
+        reply: Some(t.reply),
+        touched_ms: warm.touched_ms,
+        kept_warm: warm.scheduled,
+        busy: state.agents.busy(chat) || crate::commands::compact_cc::running(chat),
+        queued: queued_for(app, state, chat),
+        tried: file.tried_reply_ms == Some(t.reply.sent_ms),
+    }
+}
+
 async fn tick(app: &AppHandle) {
     let (Some(auto), Some(state), Some(holder)) = (
         app.try_state::<Auto>(),
@@ -144,20 +174,7 @@ async fn tick(app: &AppHandle) {
     let policy = keep_warm::Policy::load(config_dir().as_deref());
     let now = now_ms();
     for (chat, t) in chats {
-        let file = ChatFile::load(&t.dir);
-        let warm = holder.0.status(&chat, Some(&t.dir), &policy, now);
-        let facts = Facts {
-            on,
-            never: file.never,
-            claude_code: t.claude_code,
-            ordinary: t.ordinary,
-            reply: Some(t.reply),
-            touched_ms: warm.touched_ms,
-            kept_warm: warm.scheduled,
-            busy: state.agents.busy(&chat) || crate::commands::compact_cc::running(&chat),
-            queued: queued_for(app, &state, &chat),
-            tried: file.tried_reply_ms == Some(t.reply.sent_ms),
-        };
+        let facts = facts_of(app, &state, &holder, &policy, on, &chat, &t, now);
         if auto_compact::decide(&facts, now) != Decision::Compact {
             continue;
         }
@@ -229,6 +246,28 @@ pub async fn auto_compact_set_default(on: bool) -> Result<DefaultReply, String> 
 #[derive(serde::Serialize)]
 pub struct ChatReply {
     never: bool,
+    /// Item 1113 (1110): the clock will compact this chat before its cache
+    /// goes cold, so the away wrap-up yields to it (`will_compact`).
+    takes: bool,
+}
+
+/// Whether the clock will compact `chat` (`auto_compact::will_compact`):
+/// `false` for a chat this run does not remember a reply in.
+fn takes(app: &AppHandle, state: &AppState, chat: &str) -> bool {
+    let (Some(auto), Some(holder)) = (
+        app.try_state::<Auto>(),
+        app.try_state::<crate::keep_warm::Holder>(),
+    ) else {
+        return false;
+    };
+    let Some(t) = auto.map().get(chat).cloned() else {
+        return false;
+    };
+    let on = auto_compact::load_default(config_dir().as_deref());
+    let policy = keep_warm::Policy::load(config_dir().as_deref());
+    let now = now_ms();
+    let facts = facts_of(app, state, &holder, &policy, on, chat, &t, now);
+    auto_compact::will_compact(&facts, now)
 }
 
 /// The chat's `ask/<id>` folder; asking also remembers its newest reply,
@@ -263,6 +302,7 @@ pub async fn auto_compact_chat(
     let dir = chat_dir(&app, &state, &chat, project.as_deref()).await?;
     Ok(ChatReply {
         never: ChatFile::load(&dir).never,
+        takes: takes(&app, &state, &chat),
     })
 }
 
@@ -275,8 +315,10 @@ pub async fn auto_compact_chat_set(
     never: bool,
 ) -> Result<ChatReply, String> {
     let dir = chat_dir(&app, &state, &chat, project.as_deref()).await?;
+    let never = auto_compact::set_never(&dir, never)?.never;
     Ok(ChatReply {
-        never: auto_compact::set_never(&dir, never)?.never,
+        never,
+        takes: takes(&app, &state, &chat),
     })
 }
 
