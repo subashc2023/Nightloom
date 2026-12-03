@@ -26,7 +26,11 @@ export function upsertSubagentRow(ev: Extract<TurnEvent, { type: "subagent_statu
       closeRun(ended);
       row.runs = ended.runs;
     }
+    // Item 1119: a later turn's process may know a helper only by its lines, with no name — what
+    // the row already says (from the log or an earlier status) is kept rather than blanked.
+    const named = { description: row.description, subagent_type: row.subagent_type, prompt: row.prompt, task_id: row.task_id };
     Object.assign(row, status, { updatedAt: now, heardAt: now, restored: false });
+    for (const k of Object.keys(named) as (keyof typeof named)[]) if (!row[k] && named[k]) row[k] = named[k];
     row.session ??= session;
     // Item 752: a Restart's mark goes once the CLI says it is no longer running.
     if (row.status !== "running") row.restarting = false;

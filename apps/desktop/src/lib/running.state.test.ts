@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { app, asideStash, openRun, runningWork, send, switchAside, useProject, type Aside, type SubagentRow } from "./state.svelte";
 import { REFRESH_LIMIT_MS } from "./afterWrite";
-import { allRunning, cancelQuit, listenForQuit, pushQuitLines, quitAsk } from "./running.svelte";
+import { allRunning, cancelQuit, listenForQuit, pushQuitLines, quitAsk, quitChats, quitFacts, UNLISTED_TAIL } from "./running.svelte";
+import { upsertSubagentRow } from "./state/segments.svelte";
 import { noteEdits } from "./noteEdit.svelte";
 import { quitLines } from "./running";
 import * as api from "./api";
@@ -223,6 +224,32 @@ describe("the quit guard's window side (308)", () => {
     app.live = { segments: [{ kind: "text", text: "Hi" }] }; // doing changed, the line did not
     pushQuitLines(allRunning());
     expect(set.mock.calls.map((c) => c[0])).toEqual([[], ["Alpha · Plan the week · turn"]]);
+    // Item 1119: and the chats those lines name, for Rust's check against the processes it holds.
+    expect(set.mock.calls.map((c) => c[1])).toEqual([[], ["c1"]]);
+  });
+
+  it("names every chat a quit would stop — a turn, a subagent of an off-screen turn, an aside (1119)", () => {
+    app.busy = true;
+    offScreenInB();
+    app.subagents = [agent({})];
+    asideStash.set("c3", [asking(4, "why?")]);
+    expect(quitChats(allRunning())).toEqual(["c1", "c2", "c3"]);
+  });
+
+  it("lists a chat Rust says runs that the window's list missed, and nothing it already lists (1119)", () => {
+    app.busy = true;
+    const facts = quitFacts(allRunning(), ["Alpha · Plan the week · turn", `a chat (2d3881f4…)${UNLISTED_TAIL}`]);
+    expect(facts.map((f) => f[0])).toEqual(["Alpha · Plan the week", "a chat (2d3881f4…)"]);
+    app.busy = false;
+    expect(quitFacts(allRunning(), [`a chat (2d3881f4…)${UNLISTED_TAIL}`])).toHaveLength(1);
+    expect(quitFacts(allRunning(), ["Alpha · Plan the week · turn"])).toEqual([]);
+  });
+
+  it("keeps a helper's name when a later turn's status for it comes without one (1119)", () => {
+    app.subagents = [agent({ status: "completed", task_id: "a6262", description: "Research compression" })];
+    const { session: _s, turn: _t, startedAt: _a, updatedAt: _u, segments: _g, ...status } = agent({ status: "running", task_id: "", description: "", subagent_type: "" });
+    upsertSubagentRow({ type: "subagent_status", ...status }, "c2");
+    expect(app.subagents[0]).toMatchObject({ status: "running", description: "Research compression", task_id: "a6262", subagent_type: "general-purpose" });
   });
 
   it("puts the dialog up on Rust's ask, acknowledges it, and Cancel leaves the run going", async () => {
@@ -230,6 +257,7 @@ describe("the quit guard's window side (308)", () => {
     app.busy = true;
     fake.listeners.get("quit-requested")?.({ payload: ["Alpha · Plan the week · turn"] });
     expect(quitAsk.open).toBe(true);
+    expect(quitAsk.lines).toEqual(["Alpha · Plan the week · turn"]);
     expect(api.quitDialogShown).toHaveBeenCalled();
     cancelQuit();
     expect(quitAsk.open).toBe(false);

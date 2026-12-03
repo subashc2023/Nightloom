@@ -226,6 +226,29 @@ pub struct Translator {
     /// Item 1057: the main-thread messages whose input transformations
     /// were counted, once per id.
     transformed_ids: HashSet<String>,
+    /// Item 1119: every SendMessage call seen, by id.
+    send_calls: HashSet<String>,
+    /// Item 1119: a resume by SendMessage of an agent spawned in an earlier
+    /// turn's process, by its `task_id`, until one of its own lines names
+    /// the spawning call. Until then it is no row: a row keyed by the
+    /// SendMessage call would be a second, nameless one, and the spawning
+    /// call's row — revived by the child's lines — was never closed by the
+    /// notification, which went to the other (PoC 6, 2026-12-01 4:09 PM:
+    /// "Session cut — 1 agent was stopped: a subagent" after a resume that
+    /// finished).
+    unplaced: HashMap<String, Unplaced>,
+    /// Item 1119: each agent id a child's line named, → its spawning call.
+    agent_parent: HashMap<String, String>,
+}
+
+/// Item 1119: a resume's `task_started` line, held until its child names
+/// the spawning call.
+#[derive(Debug, Default)]
+struct Unplaced {
+    call: String,
+    description: String,
+    subagent_type: String,
+    background: bool,
 }
 
 /// The context a reply has built so far, as the stream lets it be known
@@ -569,13 +592,17 @@ impl Translator {
                     self.events_since_line = 0;
                     self.note_transformations(&t.message);
                 }
-                self.blocks(t.message, t.parent_tool_use_id, whole)
+                let mut out = self.place(t.parent_tool_use_id.as_deref(), t.agent_id.as_deref());
+                out.extend(self.blocks(t.message, t.parent_tool_use_id, whole));
+                out
             }
             Line::User(t) => {
                 if t.parent_tool_use_id.is_none() {
                     self.events_since_line = 0;
                 }
-                self.blocks(t.message, t.parent_tool_use_id, false)
+                let mut out = self.place(t.parent_tool_use_id.as_deref(), t.agent_id.as_deref());
+                out.extend(self.blocks(t.message, t.parent_tool_use_id, false));
+                out
             }
             Line::System(s) => self.system(s),
             Line::Result(r) => self.result(r),
@@ -707,6 +734,54 @@ impl Translator {
             .or_else(|| self.aliases.get(&tool_use_id))
             .cloned()
             .unwrap_or(tool_use_id)
+    }
+
+    /// Item 1119: a child's line names its spawning call and its agent id.
+    /// A resume held in [`Self::unplaced`] for that agent is placed on the
+    /// spawning call's row now, which runs again under its own name; the
+    /// SendMessage call becomes its alias, so the resume's progress and end
+    /// reach that row.
+    fn place(&mut self, parent: Option<&str>, agent_id: Option<&str>) -> Vec<TurnEvent> {
+        let (Some(parent), Some(agent)) = (parent, agent_id) else {
+            return Vec::new();
+        };
+        if parent.is_empty() || agent.is_empty() {
+            return Vec::new();
+        }
+        self.agent_parent
+            .entry(agent.to_string())
+            .or_insert_with(|| parent.to_string());
+        let Some(u) = self.unplaced.remove(agent) else {
+            return Vec::new();
+        };
+        self.spawned_by
+            .insert(agent.to_string(), parent.to_string());
+        self.aliases.insert(u.call, parent.to_string());
+        let ledger = self.ledger(parent);
+        if ledger.task_id.is_empty() {
+            ledger.task_id = agent.to_string();
+        }
+        if ledger.description.is_empty() {
+            ledger.description = u.description;
+        }
+        if ledger.subagent_type.is_empty() {
+            ledger.subagent_type = u.subagent_type;
+        }
+        ledger.background |= u.background;
+        ledger.status = "running".into();
+        vec![ledger.event(parent)]
+    }
+
+    /// Item 1119: the held resume a task line names, by its agent id or,
+    /// when it names none, by its SendMessage call.
+    fn unplaced_key(&self, task_id: &str, tool_use_id: &str) -> Option<String> {
+        if self.unplaced.contains_key(task_id) {
+            return Some(task_id.to_string());
+        }
+        self.unplaced
+            .iter()
+            .find(|(_, u)| !tool_use_id.is_empty() && u.call == tool_use_id)
+            .map(|(k, _)| k.clone())
     }
 
     /// The ledger of the child spawned by `id`, opened on first sight.
@@ -846,6 +921,9 @@ impl Translator {
             let event = match block {
                 Block::ToolUse { id, name, input } => {
                     self.pending.insert(id.clone(), name.clone());
+                    if name == "SendMessage" {
+                        self.send_calls.insert(id.clone());
+                    }
                     TurnEvent::ToolCall { id, name, input }
                 }
                 Block::ToolResult {
@@ -1006,15 +1084,47 @@ impl Translator {
                     return Vec::new();
                 }
                 // A resume of an agent already seen (406): the original
-                // row runs again; the resuming call is not a row.
-                if let Some(origin) = self.spawned_by.get(&task_id).cloned()
+                // row runs again; the resuming call is not a row. Item
+                // 1119: seen also when only its child's line named it.
+                if let Some(origin) = self
+                    .spawned_by
+                    .get(&task_id)
+                    .or_else(|| self.agent_parent.get(&task_id))
+                    .cloned()
                     && origin != tool_use_id
                 {
                     self.aliases.insert(tool_use_id, origin.clone());
+                    self.spawned_by
+                        .entry(task_id.clone())
+                        .or_insert_with(|| origin.clone());
                     let ledger = self.ledger(&origin);
+                    if ledger.task_id.is_empty() {
+                        ledger.task_id = task_id;
+                    }
+                    if ledger.description.is_empty() {
+                        ledger.description = description;
+                    }
+                    if ledger.subagent_type.is_empty() {
+                        ledger.subagent_type = subagent_type;
+                    }
                     ledger.status = "running".into();
                     ledger.background |= is_backgrounded;
                     return vec![ledger.event(&origin)];
+                }
+                // Item 1119: a SendMessage resuming an agent this process
+                // never saw spawned (an earlier turn's): held until its
+                // child's first line names the spawning call (`place`).
+                if !task_id.is_empty() && self.send_calls.contains(&tool_use_id) {
+                    self.unplaced.insert(
+                        task_id,
+                        Unplaced {
+                            call: tool_use_id,
+                            description,
+                            subagent_type,
+                            background: is_backgrounded,
+                        },
+                    );
+                    return Vec::new();
                 }
                 if !task_id.is_empty() {
                     self.spawned_by
@@ -1039,6 +1149,25 @@ impl Translator {
             SystemLine::TaskProgress { tool_use_id, .. }
                 if self.not_agents.contains(&tool_use_id) =>
             {
+                return Vec::new();
+            }
+            // Item 1119: a held resume's progress or end before its child
+            // spoke: no row to give it to; an end lets it go.
+            SystemLine::TaskProgress {
+                task_id,
+                tool_use_id,
+                ..
+            } if self.unplaced_key(&task_id, &tool_use_id).is_some() => {
+                return Vec::new();
+            }
+            SystemLine::TaskNotification {
+                task_id,
+                tool_use_id,
+                ..
+            } if self.unplaced_key(&task_id, &tool_use_id).is_some() => {
+                if let Some(k) = self.unplaced_key(&task_id, &tool_use_id) {
+                    self.unplaced.remove(&k);
+                }
                 return Vec::new();
             }
             SystemLine::TaskProgress {
@@ -2506,6 +2635,58 @@ mod tests {
         assert_eq!(per_line[7].last().unwrap().1, "completed");
         let outcome = t.finish();
         assert!(outcome.limit.is_none());
+    }
+
+    /// Item 1119: the resume in a later turn's process, which never saw the
+    /// spawn (PoC 6, 2026-12-01): the spawning call's row runs under its
+    /// own name and is closed by the resume's notification; the SendMessage
+    /// call is never a row. Before, the child's lines revived the spawning
+    /// row nameless and the end went to a second row, so the turn's end
+    /// read "Session cut — 1 agent was stopped: a subagent".
+    #[test]
+    fn a_resume_in_a_later_process_closes_the_spawning_row() {
+        const ORIGIN: &str = "toolu_0167io1Y9jPZHdt16w6e2dkQ";
+        let mut t = Translator::new();
+        let mut all = Vec::new();
+        for line in [
+            R_SENDMESSAGE,
+            R_RESUMED,
+            R_CHILD_THINKING,
+            R_CHILD_TWO,
+            R_DONE_TWO,
+        ] {
+            all.extend(statuses(&t.push(line)));
+        }
+        assert!(!all.is_empty());
+        assert!(all.iter().all(|(id, _, _)| id == ORIGIN), "{all:?}");
+        assert!(all.iter().all(|(_, _, d)| d == "Reply with ONE"), "{all:?}");
+        assert_eq!(all.first().unwrap().1, "running");
+        assert_eq!(all.last().unwrap().1, "completed");
+    }
+
+    /// Item 1119: the child's line before the resume's `task_started`.
+    #[test]
+    fn a_resume_whose_child_spoke_first_still_names_and_closes_the_spawning_row() {
+        const ORIGIN: &str = "toolu_0167io1Y9jPZHdt16w6e2dkQ";
+        let mut t = Translator::new();
+        let mut all = Vec::new();
+        for line in [R_SENDMESSAGE, R_CHILD_TWO, R_RESUMED, R_DONE_TWO] {
+            all.extend(statuses(&t.push(line)));
+        }
+        assert!(all.iter().all(|(id, _, _)| id == ORIGIN), "{all:?}");
+        assert_eq!(all.last().unwrap().1, "completed");
+        assert_eq!(all.last().unwrap().2, "Reply with ONE");
+    }
+
+    /// Item 1119: a resume that ended before its child spoke opens no row.
+    #[test]
+    fn a_resume_that_ends_unplaced_opens_no_row() {
+        let mut t = Translator::new();
+        let mut all = Vec::new();
+        for line in [R_SENDMESSAGE, R_RESUMED, R_DONE_TWO] {
+            all.extend(statuses(&t.push(line)));
+        }
+        assert!(all.is_empty(), "{all:?}");
     }
 
     #[test]

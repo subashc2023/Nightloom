@@ -247,6 +247,12 @@ pub(super) struct TurnLine {
     /// The `task` call that spawned this, or `None` for the main thread.
     #[serde(default)]
     pub parent_tool_use_id: Option<String>,
+    /// A subagent's line: its agent id (the `task_id` its task lines carry;
+    /// `external`, 406's measured line on 2.1.309). Item 1119: what ties a
+    /// resume narrated under a SendMessage call to the spawning call this
+    /// process never saw.
+    #[serde(default)]
+    pub agent_id: Option<String>,
     /// A request the API refused, as the CLI's own log records it
     /// (nightshift backlog 164; `external`, read from
     /// `~/.claude/projects/…/agent-ad35855f8406e281e.jsonl` on 2.1.263):
