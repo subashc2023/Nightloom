@@ -57,6 +57,7 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "usage-limit pause card": shared,
   "drop files on the transcript": shared,
   "versions of an edited message": mainOnly("versions are session forks; an aside's edit replaces in place"),
+  "in-place versions of a message stopped before reply text (item 1117)": mainOnly("read from the chat's log rewinds; an aside's Ask again already replaces in place"),
   "edit a reply's text, remove a block or a turn, restore": mainOnly("an aside keeps no context of its own to edit"),
   "save an edit in place": mainOnly("an aside's exchanges travel as text; Ask again replaces them"),
   "fork helpers from here, checkpoint line": mainOnly("an aside has no session of its own"),
@@ -130,7 +131,8 @@ export const KIND_GUARDS = {
   // 8 since item 799: the chapters' scope (an aside keys its renames by its fold name).
   // 9 since item 771: "left it?"'s Open at the newest reply, the chat's only.
   // 10 since item 1056: the aside's ~~disabled~~ Fork helpers (blocker 2392; built 2026-12-01, same guard).
-  inAside: 10,
+  // 12 since item 1117: the in-place versions' ‹ n/N › and the bubble showing an earlier one (log versions; an aside has none).
+  inAside: 12,
   "src.chatActions": 10,
 } as const;
 

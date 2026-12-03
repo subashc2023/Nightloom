@@ -89,6 +89,11 @@ vi.mock("./api", () => ({
     return { events: [{ event: "fork" }], session: "fork-2", forked: true };
   },
   unrewind: async () => [{ event: "unrewind" }],
+  rewind: async (to: number, at?: string) => {
+    aims.push(["rewind", to, at]);
+    calls.push(`rewind ${to}`);
+    return [{ event: "user_message", text: "hi" }, { event: "rewind", to }];
+  },
   restoreSession: async (id: string) => `${id}-full`,
   budgetOverride: async (s: string, d: string) => calls.push(`budget ${s} ${d}`),
   remoteSent: async (id: number, queued: boolean, error: string | null) => calls.push(`remoteSent ${id} ${queued} ${error}`),
@@ -136,6 +141,12 @@ vi.mock("./state.svelte", () => {
   const turn = (q: string): T => ({ seq: ++fake.aside.seq, question: q, partial: "", answer: null, error: null, cancelled: false, cacheRead: 0 });
   return {
     app: a,
+    // Item 1117: what `inPlaceEdit` and the phone's in-place Send read.
+    liveFlags: (evs: unknown[]) => evs.map(() => true),
+    adoptOpen: async (call: () => Promise<unknown[]>) => {
+      a.events = await call();
+      return true;
+    },
     askAside: (q: string, quote: unknown = null, draft: (typeof a.asides)[number] | null = null) => {
       const t = turn(q);
       if (draft) {
@@ -287,7 +298,8 @@ beforeEach(() => {
     connecting: false,
     activeSessionId: "c1",
     project: { id: "p1" },
-    events: [{ event: "user_message", text: "hi" }],
+    // Item 1117: answered — with no output after it, Send replaces it in place.
+    events: [{ event: "user_message", text: "hi" }, { event: "assistant_message", blocks: [{ type: "text", text: "hello" }] }],
     error: null,
     toasts: [],
     connection: { engine: "claude-code" },
@@ -396,6 +408,16 @@ describe("a chat action from the phone", () => {
     expect(calls).toContain("editMessage 0 again send");
     expect(calls).toContain("remoteSend null again");
     expect(r.chat).toBe("fork-2");
+  });
+
+  it("edit and send with no output after the message replaces it in place: rewind, then the send here (item 1117)", async () => {
+    fake.app.events = [{ event: "user_message", text: "hi", at: "2026-12-03T10:23:00Z" }];
+    const r = await runAct("c1", null, { op: "edit", index: 0, text: "again", mode: "send", at: "2026-12-03T10:23:00Z" });
+    expect(calls).toContain("rewind 0");
+    expect(aims).toContainEqual(["rewind", 0, "2026-12-03T10:23:00Z"]);
+    expect(calls.some((c) => c.startsWith("editMessage"))).toBe(false);
+    expect(calls).toContain("remoteSend null again");
+    expect(r.chat).toBe("c1");
   });
 
   it("delete goes by id without opening; a refused delete says why", async () => {

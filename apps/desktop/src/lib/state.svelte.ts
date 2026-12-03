@@ -8,6 +8,7 @@ import { noteHandoffOpened, noteNextTurns, type HandoffOpened } from "./handoffL
 import { switchSameToChoose } from "./subagentSwitch";
 import { listen } from "@tauri-apps/api/event";
 import * as api from "./api";
+import { replacesInPlace } from "./inPlaceEdit";
 import { wakeNotice } from "./capWake";
 import {
   carryReadOrder,
@@ -3467,6 +3468,43 @@ export function chatAgentSessions(events: SessionEvent[]): string[] {
 }
 
 /**
+ * Item 1117: edit and send when the turn after his message showed no reply text
+ * (`replacesInPlace`): a rewind to before the message — the CLI resumes
+ * from before it, as on every rewind, so the model never reads the
+ * abandoned words — then the edited words sent in this same chat. No fork,
+ * no "Make main"; the earlier words stay behind ‹ 1/2 › on the message
+ * (`inPlaceVersions`). What the stopped turn's tools did (a file edit)
+ * stays on disk: this is the bare rewind, never the Rewind dialog's file
+ * restore (his answer on blocker 2446). He opened another chat in the rewind's round trip:
+ * the rewind stands on disk and the words go to that chat off screen, as
+ * a fork's do (559).
+ */
+async function sendInPlace(
+  index: number,
+  text: string,
+  images: ImageInput[],
+  documents: DocumentInput[],
+  files: FileInput[],
+): Promise<boolean> {
+  const mark = viewMark();
+  const chat = app.activeSessionId;
+  const meant = app.events[index];
+  const at = meant?.event === "user_message" ? meant.at : undefined;
+  try {
+    if (!(await adoptOpen(() => (at ? api.rewind(index, at) : api.rewind(index))))) {
+      if (chat) sendInFork(chat, mark.project, text, images, documents, files, true);
+      return true;
+    }
+    app.error = null;
+  } catch (e) {
+    addToast(String(e));
+    return false;
+  }
+  await send(text, images, documents, null, files);
+  return true;
+}
+
+/**
  * Edit and send: fork this chat before the user turn at `index`, open the
  * fork, and send `text` as its next turn — with the original turn's
  * attachments, since the words changed and the file did not. The parent
@@ -3488,6 +3526,9 @@ export async function sendEdit(
   files: FileInput[] = [],
 ): Promise<boolean> {
   if (app.busy) return false;
+  // Item 1117: no reply text to branch from (stopped or failed before
+  // it, blocker 2446) — the message is replaced in this chat, ‹ 1/2 › on it.
+  if (replacesInPlace(app.events, index)) return sendInPlace(index, text, images, documents, files);
   // 559 (blocker 1750, default applied): the chat he edited, before the
   // fork call — he may open another chat or project in its round trip.
   const mark = viewMark();

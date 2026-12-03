@@ -295,11 +295,15 @@ export function sendInFork(
   images: ImageInput[],
   documents: DocumentInput[],
   files: FileInput[],
+  /** Item 1117: the edit replaced his message in place in `fork`, the chat
+   *  he edited — no new branch to name. */
+  inPlace = false,
 ): void {
   const attachments = editAttachments(images, documents, files);
+  const where = inPlace ? "in the chat you edited" : "in its new branch";
   if (app.connection?.engine !== "claude-code") {
     enqueueMessage(fork, text, attachments);
-    addToast("Your edit is queued in its new branch — open it from the sidebar to send it");
+    addToast(`Your edit is queued ${where} — open it from the sidebar to send it`);
     return;
   }
   void runInChat(
@@ -308,7 +312,7 @@ export function sendInFork(
     { pendingMode: "normal", pendingKind: app.pendingKind, project, projectName: null, name: null },
     { contextLimit: contextOf(fork)?.limit || null },
   );
-  addToast("Your edit was sent in its new branch, off screen — it is in the sidebar");
+  addToast(`Your edit was sent ${where}, off screen — it is in the sidebar`);
 }
 
 /**

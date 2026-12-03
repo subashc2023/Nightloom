@@ -65,6 +65,8 @@ beforeEach(() => {
   app.events = [
     { event: "session_created", id: A },
     { event: "user_message", text: "first words", at: "2026-11-13T01:00:00Z" },
+    // Item 1117: a few words of reply came first — with none, the edit replaces the message in place (inPlaceEdit1117.test.ts).
+    { event: "assistant_message", blocks: [{ type: "text", text: "Part of a" }] },
   ] as never[];
   vi.mocked(api.sendAgent).mockReset();
   vi.mocked(api.sendAgent).mockImplementation(
@@ -104,6 +106,7 @@ describe("691 — editing a chat's first message never draws the new chat page",
       { event: "user_message", text: "one", at: "2026-11-13T01:00:00Z" },
       { event: "assistant_message", text: "reply" },
       { event: "user_message", text: "two", at: "2026-11-13T01:01:00Z" },
+      { event: "assistant_message", blocks: [{ type: "text", text: "Part of a" }] },
     ] as never[];
     vi.mocked(api.editMessage).mockResolvedValue({
       events: app.events.slice(0, 3),

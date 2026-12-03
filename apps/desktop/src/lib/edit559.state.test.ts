@@ -53,6 +53,8 @@ beforeEach(() => {
   app.events = [
     { event: "session_created", id: A },
     { event: "user_message", text: "old words", at: "2026-11-10T01:00:00Z" },
+    // Item 1117: a few words of reply came first — with none, the edit replaces the message in place (inPlaceEdit1117.test.ts).
+    { event: "assistant_message", blocks: [{ type: "text", text: "Part of a" }] },
   ] as never[];
   vi.mocked(api.sendAgent).mockReset();
   vi.mocked(api.sendAgent).mockImplementation(() => new Promise((r) => (finish = r as never)) as never);

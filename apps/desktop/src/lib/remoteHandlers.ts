@@ -87,8 +87,9 @@ import { MAX_SEATS, MIN_SEATS, type CouncilPrefs, type CouncilRequest } from "./
 import type { ApprovalDecision, ChatKind, DocumentInput, EditableLayer, ImageInput, LayerChoice, PromptLayer, SessionEvent } from "./types";
 import type { SubagentLimits } from "./catalog";
 import { modelList } from "./modelList.svelte";
-import type { Aim } from "./aim";
+import { indexOfAim, type Aim } from "./aim";
 import { dismissAsk, reopenAsk } from "./askDismiss.svelte";
+import { replacesInPlace } from "./inPlaceEdit";
 
 // ---- the wire shapes (design §4; 1A's `remote/api.rs` is the contract) ----
 
@@ -375,6 +376,16 @@ export async function runAct(chat: string, project: string | null, action: ChatA
       // answer comes back now and not at the turn's end.
       if (!app.connection) throw new Error("no engine is connected on the Mac — connect one there first");
       await mustClaim(id);
+      // Item 1117: nothing shown after the message (stopped before any
+      // output) — replaced in place, as the Mac's own Send does: a rewind
+      // to before it, then the send in this chat. The phone's index is its
+      // own list's: found here by its send time, never guessed.
+      const here = action.at ? indexOfAim(app.events, { at: action.at }, action.index) : action.index;
+      if (here !== null && replacesInPlace(app.events, here)) {
+        await adoptOpen(() => (action.at ? api.rewind(action.index, action.at) : api.rewind(action.index)));
+        const sent = await remoteSend(null, action.text);
+        return sent === "queued" ? { ...reply(), note: "queued — it goes when the Mac's running turn ends" } : reply();
+      }
       const res = action.at
         ? await api.editMessage(action.index, action.text, "send", null, action.at)
         : await api.editMessage(action.index, action.text, "send");

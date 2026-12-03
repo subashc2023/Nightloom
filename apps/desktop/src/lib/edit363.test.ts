@@ -36,6 +36,8 @@ describe("item 363: edit a stopped first message and send", () => {
       { event: "session_created", id: "parent-363", at: "2026-10-13T21:12:53Z" } as never,
       // The backend's own send time, nanoseconds and all: it rides back as sent.
       { event: "user_message", text: "Lecture 4 & 5", at: "2026-10-13T21:12:54.123456789Z" } as never,
+      // Item 1117: a few words of reply came first — with none, the edit replaces the message in place (inPlaceEdit1117.test.ts).
+      { event: "assistant_message", blocks: [{ type: "text", text: "Part of a" }] } as never,
     ];
     const docs = [{ media_type: "application/pdf", name: "lecture4.pdf", data: "JVBE" }] as never[];
     const files = [{ name: "lecture5.pdf", path: "/tmp/lecture5.pdf" }] as never[];

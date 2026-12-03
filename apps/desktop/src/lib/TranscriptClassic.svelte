@@ -52,6 +52,9 @@
   import { openVersion, versionsOf } from "./versions.svelte";
   import { retryReply } from "./retry.svelte";
   import { versionPlace } from "./versions";
+  // Item 1117: ‹ n/N › over a message replaced in place (stopped before any output).
+  import { inPlaceVersions, replacesInPlace, versionAttachments, versionText } from "./inPlaceEdit";
+  import { shownVersion, showVersion } from "./inPlaceView.svelte";
   import { handoffIsPlain } from "./handoffBubble";
   import { arrive } from "./sendMotion";
   import { transcriptLogic, type TranscriptLogicProps } from "./transcript/logic.svelte";
@@ -260,7 +263,9 @@
                   disabled={!editButtons(T.editing, T.editChips).send || !!T.src.words?.sendBlocked}
                   use:tip={T.src.words
                     ? (T.src.words.sendBlocked ?? T.src.words.sendTip)
-                    : "Start a fork from here with this text as its next message; this chat stays as it is"}
+                    : replacesInPlace(T.evs, item.index)
+                      ? "Send this text in place of the message — nothing was answered yet, so no fork; the earlier words stay behind ‹ ›"
+                      : "Start a fork from here with this text as its next message; this chat stays as it is"}
                   onclick={() => void T.commitSend(item)}
                 >
                   {T.src.words?.sendLabel ?? "Send"}
@@ -290,34 +295,43 @@
                  stay in the log. -->
             {@const adoptedMsg = splitAdopted(item.text)}
             {@const diffShown = T.isDiffOpen(item.index) && item.original !== null && !item.removed}
+            {@const ipv = T.chatId && !T.inAside ? inPlaceVersions(T.evs, item.index) : null}
+            {@const shownAt = ipv && T.chatId ? shownVersion(ipv, T.chatId, item.index) : item.index}
+            {@const earlier = shownAt !== item.index ? versionText(T.evs, shownAt) : null}
+            {@const shownSet = earlier !== null ? versionAttachments(T.evs, shownAt) : { images: item.images, documents: item.documents }}
             <UserBubble
-              images={item.images}
-              documents={item.documents}
+              images={shownSet.images}
+              documents={shownSet.documents}
               text={item.text}
               sending={item.sending ?? []}
               keep={T.turnFold(item.index, "bubble")}
-              custom={diffShown || !!adoptedMsg.carried}
+              custom={earlier !== null || diffShown || !!adoptedMsg.carried}
               plain={handoffIsPlain(item.original, T.chatId ? (versionPlace(versionsOf(T.chatId, item.index), T.chatId)?.n ?? null) : null)}
               onopenimage={T.inAside ? undefined : (j, rect, size) => {
                 if (!app.activeSessionId) return;
                 openAttachment(
-                  { kind: "attachment", session: app.activeSessionId, turn: item.index, index: j, media: "image", name: "image" },
+                  { kind: "attachment", session: app.activeSessionId, turn: shownAt, index: j, media: "image", name: "image" },
                   rect,
                   size,
                 );
               }}
               onopendoc={T.inAside ? undefined : (j, rect) => {
                 if (!app.activeSessionId) return;
-                const doc = item.documents[j];
+                const doc = shownSet.documents[j];
                 if (!doc) return;
                 openAttachment(
-                  { kind: "attachment", session: app.activeSessionId, turn: item.index, index: j, media: "document", name: doc.name },
+                  { kind: "attachment", session: app.activeSessionId, turn: shownAt, index: j, media: "document", name: doc.name },
                   rect,
                 );
               }}
             >
               {#snippet body()}
-                {#if diffShown && item.original !== null}
+                {#if earlier !== null}
+                  <!-- Item 1117: an earlier version of this message, replaced in
+                       place before any reply text; the session no longer holds it. -->
+                  <div class="user-text earlier-version"><MathText text={splitAttachNote(earlier).said} links /></div>
+                  <div class="earlier-note">Earlier version — stopped before any reply; the chat goes on from the newer one</div>
+                {:else if diffShown && item.original !== null}
                   <!-- The edit as a diff over the current text (backlog 105):
                        the bubble's own face, the code diff view's colours. -->
                   <div class="user-text textdiff">
@@ -383,6 +397,34 @@
                     aria-label="Next version"
                     use:tip={"Open the next version of this message"}
                     onclick={() => openVersion(vlist[vplace.n])}>›</button
+                  >
+                </span>
+              {/if}
+            {/if}
+            {#if T.chatId && !T.inAside && T.editing?.index !== item.index}
+              {@const ipl = inPlaceVersions(T.evs, item.index)}
+              {#if ipl}
+                {@const chat = T.chatId}
+                {@const at = shownVersion(ipl, chat, item.index)}
+                {@const n = ipl.indexOf(at) + 1}
+                <!-- Item 1117: the versions of a message replaced in place
+                     (stopped before any output): ‹ n/N › shows each one's
+                     words here, in this chat; the newest is the one sent. -->
+                <span class="versions" role="group" aria-label="Versions of this message">
+                  <button
+                    class="ver-btn"
+                    disabled={n <= 1}
+                    aria-label="Previous version"
+                    use:tip={"Show the earlier version of this message — it was stopped before any reply"}
+                    onclick={() => showVersion(chat, item.index, ipl[n - 2])}>‹</button
+                  >
+                  <span class="ver-count">{n}/{ipl.length}</span>
+                  <button
+                    class="ver-btn"
+                    disabled={n >= ipl.length}
+                    aria-label="Next version"
+                    use:tip={"Show the next version of this message"}
+                    onclick={() => showVersion(chat, item.index, ipl[n])}>›</button
                   >
                 </span>
               {/if}
@@ -1320,6 +1362,16 @@
   .ver-btn:focus-visible {
     color: var(--ink);
     border-color: var(--line2);
+  }
+  /* Item 1117: an earlier in-place version's words, and the line under them. */
+  .earlier-version {
+    opacity: 0.75;
+  }
+  .earlier-note {
+    margin-top: 4px;
+    font-family: var(--sans);
+    font-size: 11px;
+    color: var(--dim);
   }
   .ver-btn:disabled {
     opacity: 0.35;
