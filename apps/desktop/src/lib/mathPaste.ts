@@ -29,7 +29,7 @@ export interface El {
   children: Child[];
   parent: El | null;
 }
-type Child = El | string;
+export type Child = El | string;
 
 const VOID = new Set(["br", "img", "meta", "link", "hr", "input", "col", "area", "base", "wbr", "source", "embed", "param", "track"]);
 const RAW = new Set(["script", "style", "textarea", "title"]);
@@ -287,7 +287,7 @@ export function mathmlToTex(e: Child): string {
 
 // ---- finding the formulas ---------------------------------------------------
 
-interface Formula {
+export interface Formula {
   tex: string;
   display: boolean;
 }
@@ -333,7 +333,7 @@ function texOfUnit(e: El, visible: () => string): string {
 }
 
 /** `{\displaystyle x}` (Wikipedia) → `x`; inline TeX on one line. */
-function cleanTex(tex: string, display: boolean): string {
+export function cleanTex(tex: string, display: boolean): string {
   let t = tex.trim();
   const w = /^\{\\(displaystyle|textstyle)\s*([\s\S]*)\}$/.exec(t);
   if (w) t = w[2].trim();
@@ -341,7 +341,7 @@ function cleanTex(tex: string, display: boolean): string {
 }
 
 /** The element is one formula: which, and whether it is display math. */
-function formulaOf(e: El, scripts: Map<string, El>): Formula | null | "skip" {
+export function formulaOf(e: El, scripts: Map<string, El>): Formula | null | "skip" {
   const cls = classes(e);
   if (cls.includes("katex-display") || (cls.includes("katex") && !(e.parent && hasClass(e.parent, "katex-display")))) {
     const display = cls.includes("katex-display");

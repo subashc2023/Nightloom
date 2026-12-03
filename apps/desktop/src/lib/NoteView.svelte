@@ -32,7 +32,9 @@
   import { loadNoteMarkdown, saveNoteMarkdown } from "./noteMode";
   import { attachmentsFolder, imageAlt, imageNoteName, insertImage, linkPath, relativeToNote } from "./noteFormat";
   import { readBase64 } from "./attachFiles.svelte";
-  import { planFilePaste, planNotePaste, saveNotePasteImages, type NotePastePlan } from "./notePaste";
+  import { planFilePaste, planNoteMarkdownPaste, saveNotePasteImages, type NotePastePlan } from "./notePaste";
+  import { bareFence, imageUrls, looksLikeMarkdown, plainBullets, vscodeMode } from "./noteMarkdown";
+  import { findFences } from "./codeDetect";
   import { fetchPasteImage, rasterize } from "./pasteImages";
   import NoteEditPanel from "./NoteEditPanel.svelte";
   import { noteEditUi, onLanded, runningTurn } from "./noteEdit.svelte";
@@ -831,18 +833,39 @@
     const target = open;
     const key = bufferKey;
     const cd = e.clipboardData;
-    if (!target || !key || !canImage || !cd || !formatted) return false;
+    if (!target || !key || !cd || !formatted) return false;
     const html = cd.getData("text/html");
-    const plan = planNotePaste(html, target.name);
-    if (plan) {
-      expectLanding(plan, target);
-      formatted.insertAtCaret(plan.text, true);
-      void landPaste(plan, target, key);
+    const plain = cd.getData("text/plain");
+    // Item 1115: code copied in VS Code goes in fenced with its language (its
+    // HTML is only colours); Markdown or plain text from it as it came.
+    const mode = vscodeMode(cd.getData("vscode-editor-data"));
+    if (mode) {
+      const at = formatted.head();
+      const inFence = findFences(text).some((f) => at > f.start && (f.close === null || at <= f.bodyTo + 1));
+      if (inFence || !plain.includes("\n") || /^(markdown|plaintext|latex|tex|log)$/i.test(mode)) return false;
+      const lang = VSCODE_LANG[mode] ?? mode.toLowerCase();
+      formatted.insertAtCaret("```" + lang + "\n" + plain.replace(/\r\n?/g, "\n").replace(/\n+$/, "") + "\n```", true);
       return true;
     }
+    // Item 1115: any formatted copy as the note's Markdown; item 860: its
+    // images saved beside the note (where the note can hold files).
+    let plan = planNoteMarkdownPaste(html, target.name, canImage);
+    // Markdown source shown raw on a page (one unlabelled `<pre>`): its source, drawn.
+    if (plan && plan.images.length === 0 && bareFence(plan.text) && looksLikeMarkdown(plain)) return pasteBullets(plain);
+    // An image's address copied as text: the image itself.
+    const urls = canImage && !plan ? imageUrls(plain) : null;
+    if (urls) plan = planNoteMarkdownPaste(urls.map((u) => `<p><img src="${u.replace(/"/g, "%22")}"></p>`).join(""), target.name);
+    if (plan) {
+      const p = plan;
+      if (p.images.length) expectLanding(p, target);
+      formatted.insertAtCaret(p.text, true);
+      if (p.images.length) void landPaste(p, target, key);
+      return true;
+    }
+    if (!canImage) return pasteBullets(plain);
     // A bare image (a screenshot copied, an image file copied in Finder).
     const files = [...cd.files].filter((f) => f.type.startsWith("image/"));
-    if (files.length === 0 || cd.getData("text/plain").trim() !== "") return false;
+    if (files.length === 0 || plain.trim() !== "") return pasteBullets(plain);
     void (async () => {
       try {
         const got = await Promise.all(
@@ -857,6 +880,22 @@
         addToast(`Could not paste the image: ${String(err)}`);
       }
     })();
+    return true;
+  }
+  /** Item 1115: VS Code's language ids as a fence names them. */
+  const VSCODE_LANG: Record<string, string> = {
+    shellscript: "bash",
+    javascriptreact: "jsx",
+    typescriptreact: "tsx",
+    csharp: "cs",
+    "objective-c": "objc",
+  };
+  /** Item 1115: plain text whose list marks are glyphs (a PDF's `•`) as a
+   *  Markdown list; false (the editor's own paste) when it has none. */
+  function pasteBullets(plain: string): boolean {
+    const t = plainBullets(plain);
+    if (t === null || !formatted) return false;
+    formatted.insertAtCaret(t, true);
     return true;
   }
   /** Item 860: images of a paste still landing, by `scope:name`; the editor

@@ -25,6 +25,7 @@
 import { classify, CONVERTIBLE_TYPES, decodeDataUrl, failedMarker, fetchFailure, resolveSrc, type FetchedImage } from "./pasteImages";
 import { htmlNoteText, type El } from "./mathPaste";
 import { attachmentsFolder, linkPath, relativeToNote } from "./noteFormat";
+import { htmlToNoteMarkdown } from "./noteMarkdown";
 
 export interface NotePasteImage {
   /** 1-based place in the paste. */
@@ -151,6 +152,36 @@ export function noteImageLink(noteName: string, folder: string, file: string, al
  */
 export function planNotePaste(html: string, noteName: string): NotePastePlan | null {
   if (!html || !/<img\b/i.test(html)) return null;
+  return planWith(html, noteName, htmlNoteText, true);
+}
+
+/**
+ * Item 1115: any formatted paste as the note's Markdown (`noteMarkdown.ts`:
+ * headings, emphasis, code, lists, task boxes, tables, quotes, links, math),
+ * images linked and saved as in `planNotePaste`. Where the note cannot hold
+ * files (`saveImages` false), a web image stays a link to its address and
+ * any other image its alt text. Null when the paste is plain lines, so it
+ * goes in as the clipboard's plain text.
+ */
+export function planNoteMarkdownPaste(html: string, noteName: string, saveImages = true): NotePastePlan | null {
+  if (!html) return null;
+  if (saveImages) return planWith(html, noteName, htmlToNoteMarkdown, false);
+  const text = htmlToNoteMarkdown(html, (img) => {
+    const c = classify(img);
+    if (c.kind === "none") return null;
+    if (c.kind === "text") return c.text;
+    const alt = cleanAlt(img.attrs.alt ?? "");
+    return /^https?:\/\//i.test(c.src) ? `![${alt}](${c.src.replace(/ /g, "%20")})` : alt ? `[image: ${alt}]` : null;
+  });
+  return text === null ? null : { text, folder: attachmentsFolder(noteName), images: [] };
+}
+
+function planWith(
+  html: string,
+  noteName: string,
+  toText: (html: string, onImage: (img: El) => string | null) => string | null,
+  needImage: boolean,
+): NotePastePlan | null {
   const base = /<base\b[^>]*\bhref\s*=\s*["']([^"']+)["']/i.exec(html)?.[1];
   const folder = attachmentsFolder(noteName);
   const stem = noteStem(noteName);
@@ -158,7 +189,7 @@ export function planNotePaste(html: string, noteName: string): NotePastePlan | n
   // The walk gives each image a token; the names need the total count (the
   // index's width), so the links go in after.
   const token = (i: number) => `\u0000nlimg${i}\u0000`;
-  const text = htmlNoteText(html, (img) => {
+  const text = toText(html, (img) => {
     const c = classify(img);
     if (c.kind === "none") return null;
     if (c.kind === "text") return c.text;
@@ -167,7 +198,7 @@ export function planNotePaste(html: string, noteName: string): NotePastePlan | n
     found.push({ src: resolveSrc(c.src, base), words, alt });
     return token(found.length - 1);
   });
-  if (text === null || found.length === 0) return null;
+  if (text === null || (needImage && found.length === 0)) return null;
   const width = Math.max(2, String(found.length).length);
   const images: NotePasteImage[] = found.map((f, i) => {
     const n = i + 1;
