@@ -137,7 +137,7 @@
   import LeftItCard from "./lib/LeftItCard.svelte";
   import { launch } from "./lib/launch.svelte";
   import { startScheduleRuntime } from "./lib/scheduleRuntime";
-  import { watchAutoCompactQueued } from "./lib/autoCompact.svelte";
+  import { startAutoCompactNotices, watchAutoCompactQueued } from "./lib/autoCompact.svelte";
 
   onMount(() => {
     // The pickers' models from `model-list.json` (item 272); the built-in
@@ -161,6 +161,8 @@
       .finally(() => startScheduleRuntime());
     // Item 1063: from app start, Rust hears which chats have a message waiting (never auto-compacted).
     watchAutoCompactQueued();
+    // Item 1113: every compaction puts its chat's hand-off card away, rail drawn or not.
+    startAutoCompactNotices();
     // The stored zoom back on the window, and the View menu's zoom items
     // (nightshift backlog 108).
     void initZoom();

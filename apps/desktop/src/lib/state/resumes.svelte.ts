@@ -3,7 +3,9 @@ import { takeThreadHandoff } from "../threadHandoff.svelte";
 import { noteHandoffOpened } from "../handoffLog";
 import { hasHiddenChars } from "../shellRun";
 import * as api from "../api";
-import { carryReadOrder, clearAwaySent, firstMessage, awayNow, extractStartPrompt, handoff, idleAway, isUnattended, markUnattended, neverHandsOff, noteAwayWrapUp, noteChatProject, noteSystemIdle, noteThread, leaveHandoff, projectFor, threadFor, undoAwayWrapUp, waitingCards, warmForAwayWrapUp, withHistory, wrapUpToSend } from "../handoff.svelte";
+import { carryReadOrder, clearAwaySent, firstMessage, awayNow, extractStartPrompt, handoff, idleAway, isUnattended, markUnattended, neverHandsOff, noteAwayWrapUp, noteChatProject, noteCompacted, noteSystemIdle, noteThread, leaveHandoff, projectFor, setHandedOffReader, threadFor, undoAwayWrapUp, waitingCards, warmForAwayWrapUp, withHistory, wrapUpToSend } from "../handoff.svelte";
+import { handoffChildren } from "../chatList";
+import { freshlyCompacted } from "../autoCompact";
 import { setDraftText } from "../drafts.svelte";
 import { isFolded } from "../handoffFold.svelte";
 import { chatName, notifyTurnEnd } from "../notify";
@@ -342,6 +344,23 @@ export function awayChains(): Record<string, string | null> {
   return Object.fromEntries([...chains].map(([k, v]) => [k, v.next]));
 }
 
+// Item 1113 (c): the hand-off state reads "handed off" from the chat list —
+// a chat a next chat continues (`forked_from` with reason "handoff").
+setHandedOffReader((chat) => handoffChildren(app.sessions ?? []).has(chat));
+
+/** Item 1113 (b), his answer in item 1110 ("when he has left a chat past the
+ *  mark, compact instead of hand off"): whether the auto-compact clock will
+ *  compact `chat` before its cache goes cold — then the away wrap-up yields
+ *  and the compaction puts the card away (`noteCompacted`). An older
+ *  backend, or a failed ask, says nothing: the wrap-up goes as before. */
+async function compactionTakes(chat: string, project: string | null): Promise<boolean> {
+  try {
+    return (await api.autoCompactChat(chat, project)).takes === true;
+  } catch {
+    return false;
+  }
+}
+
 /** The cards this check may wrap up (912): the open chat's, and an
  *  unattended chat's (544: Nightloom sent its last message). A chat he
  *  was driving and left in the background is not wrapped up for him.
@@ -381,6 +400,13 @@ export async function checkAwayHandoffs(): Promise<void> {
       resumeLog(`away wrap-up ${chat.slice(0, 8)} skipped: cache cold, waits for him`);
       continue;
     }
+    // Item 1113 (a): the open chat lives on a compaction with no reply since
+    // — its card is stale (a compaction event this window missed).
+    if (onScreen && freshlyCompacted(app.events)) {
+      noteCompacted(chat);
+      resumeLog(`away wrap-up ${chat.slice(0, 8)} skipped: compacted, card put away`);
+      continue;
+    }
     const text = wrapUpToSend(chat);
     if (!text.trim()) continue;
     // Off screen, only where this launch knows it lives — `homeFor` would
@@ -390,6 +416,14 @@ export async function checkAwayHandoffs(): Promise<void> {
       resumeLog(`away wrap-up ${chat.slice(0, 8)} skipped: its project is not known`);
       continue;
     }
+    // Item 1113 (b): the compaction wins over the hand-off.
+    if (await compactionTakes(chat, home.id)) {
+      resumeLog(`away wrap-up ${chat.slice(0, 8)} skipped: auto-compact takes it before its cache goes cold`);
+      continue;
+    }
+    // The ask was awaited: the chat may have started a turn, been compacted
+    // or been wrapped up meanwhile.
+    if (!waitingCards().includes(chat) || chatRuns(chat) || (onScreen && app.busy)) continue;
     noteAwayWrapUp(chat);
     markUnattended(chat);
     holdChain(chat);

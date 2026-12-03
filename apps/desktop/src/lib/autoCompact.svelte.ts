@@ -10,7 +10,9 @@
 import * as api from "./api";
 import { addToast, app, loadPaneLog } from "./state.svelte";
 import type { SessionEvent } from "./types";
-import { listenCompact, onCompactEvent, undoCompact } from "./compactCc.svelte";
+import { listenCompact, onCompactEvent, onCompactUndone, undoCompact } from "./compactCc.svelte";
+import { noteCompacted, noteRewound } from "./handoff.svelte";
+import { contextUsed } from "./state/edits.svelte";
 import { autoCompactNotice, waitingChats } from "./autoCompact";
 import { drafts } from "./drafts.svelte";
 import { scheduled } from "./scheduled.svelte";
@@ -30,6 +32,9 @@ export function startAutoCompactNotices(): void {
   if (!started) {
     started = true;
     onCompactEvent((e) => {
+      // Item 1113 (a): any compaction — his click, the clock's, the away
+      // server's — puts the chat's hand-off card away.
+      if (e.stage === "done") noteCompacted(e.chat);
       // Another chat than the open one is named (its title, cut to ~40 characters).
       const open = e.chat === app.activeSessionId;
       const meta = open ? null : app.sessions.find((s) => s.id === e.chat);
@@ -37,6 +42,13 @@ export function startAutoCompactNotices(): void {
       if (!n) return;
       if (n.reload) void reloadChat(e.chat).catch(() => {});
       addToast(n.toast);
+    });
+    // Item 1113 (d): an Undo brings the full chat back, and its reading
+    // with it: the card returns if that is past the mark (read as a rewind
+    // is — never as away, so nothing is queued). The open chat is read
+    // here; another chat at its next showing (the composer's `noteShown`).
+    onCompactUndone((chat) => {
+      if (chat === app.activeSessionId) noteRewound(chat, contextUsed(), app.connection?.contextLimit ?? null);
     });
   }
   void listenCompact();

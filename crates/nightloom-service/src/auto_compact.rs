@@ -17,8 +17,11 @@
 //! never with a message queued or scheduled for the chat, never a chat on
 //! the 5-minute cache (it would compact five minutes after every reply),
 //! once per reply (a failure, or his Undo, is not tried again until the
-//! chat has a new reply), never a chat he marked "never auto-compact", and
-//! not at all with his Settings switch off.
+//! chat has a new reply), never a chat he marked "never auto-compact",
+//! never a chat already handed off to a next chat (item 1113: PoC 6 was
+//! compacted at 9:29 AM an hour after it continued in PoC 7 — a ledger for
+//! a chat nobody will send in again), and not at all with his Settings
+//! switch off.
 //!
 //! **Safe by 1064's two fixes.** A: an automatic compaction asks for the
 //! ledger at most twice and keeps a reply only when it has all five
@@ -166,6 +169,9 @@ pub struct Facts {
     pub on: bool,
     /// His "never auto-compact this chat".
     pub never: bool,
+    /// Item 1113: the chat was handed off — a next chat continues it
+    /// (`keep_warm::handed_off_once`, the hand-off's mark in its folder).
+    pub handed_off: bool,
     /// The chat runs on Claude Code with a session to compact (Codex and
     /// the API engine have none).
     pub claude_code: bool,
@@ -192,6 +198,8 @@ pub struct Facts {
 pub enum Why {
     Off,
     Never,
+    /// Item 1113: a next chat continues it.
+    HandedOff,
     NotClaudeCode,
     NotOrdinary,
     NoReply,
@@ -233,6 +241,9 @@ pub fn decide(f: &Facts, now: i64) -> Decision {
     if f.never {
         return Decision::No(Why::Never);
     }
+    if f.handed_off {
+        return Decision::No(Why::HandedOff);
+    }
     if !f.claude_code {
         return Decision::No(Why::NotClaudeCode);
     }
@@ -271,6 +282,28 @@ pub fn decide(f: &Facts, now: i64) -> Decision {
         return Decision::No(Why::Busy);
     }
     Decision::Compact
+}
+
+/// Item 1113 (his rule, item 1110: when he has left a chat past the
+/// hand-off mark, compact it instead of handing it off): whether this rule
+/// will compact the chat before its cache goes cold, whatever the clock,
+/// keep-warm or a running turn says now — the away wrap-up yields to it.
+/// What [`decide`] would refuse for good (off, never, handed off, not a
+/// Claude Code chat, small, the 5-minute cache, already tried, already
+/// cold) is `false`; what passes (busy, queued, kept warm, not yet time)
+/// is `true`.
+pub fn will_compact(f: &Facts, now: i64) -> bool {
+    let Some(reply) = f.reply else {
+        return false;
+    };
+    f.on && !f.never
+        && !f.handed_off
+        && f.claude_code
+        && f.ordinary
+        && reply.context > FLOOR
+        && reply.one_hour
+        && !f.tried
+        && now < cold_at(&reply, f.touched_ms)
 }
 
 /// One ledger request's answer, as [`ask_ledger`] saw it.
@@ -370,6 +403,7 @@ mod tests {
         Facts {
             on: true,
             never: false,
+            handed_off: false,
             claude_code: true,
             ordinary: true,
             reply: Some(reply(context, 0)),
@@ -415,6 +449,14 @@ mod tests {
         let f = facts(200_000);
         assert_eq!(no(Facts { on: false, ..f }), Some(Why::Off));
         assert_eq!(no(Facts { never: true, ..f }), Some(Why::Never));
+        // Item 1113: a chat that continues in a next chat is left alone.
+        assert_eq!(
+            no(Facts {
+                handed_off: true,
+                ..f
+            }),
+            Some(Why::HandedOff)
+        );
         assert_eq!(
             no(Facts {
                 claude_code: false,
@@ -456,6 +498,61 @@ mod tests {
         assert_eq!(no(Facts { busy: true, ..f }), Some(Why::Busy));
         assert_eq!(no(Facts { queued: true, ..f }), Some(Why::Queued));
         assert_eq!(no(Facts { tried: true, ..f }), Some(Why::Tried));
+    }
+
+    #[test]
+    fn will_compact_says_whether_the_away_wrap_up_yields() {
+        // Item 1113 (1110): a chat the rule will compact before its cache
+        // goes cold — now, or once keep-warm, a turn or a queued message is
+        // done — is compacted rather than wrapped up while he is away.
+        let f = facts(200_000);
+        assert!(will_compact(&f, 0));
+        assert!(will_compact(
+            &Facts {
+                kept_warm: true,
+                ..f
+            },
+            0
+        ));
+        assert!(will_compact(&Facts { busy: true, ..f }, 0));
+        assert!(will_compact(&Facts { queued: true, ..f }, 0));
+        assert!(will_compact(&f, TTL_MS - 1));
+        // What the rule refuses for good, the wrap-up does not wait on.
+        assert!(!will_compact(&f, TTL_MS), "already cold");
+        assert!(!will_compact(&Facts { on: false, ..f }, 0));
+        assert!(!will_compact(&Facts { never: true, ..f }, 0));
+        assert!(!will_compact(
+            &Facts {
+                handed_off: true,
+                ..f
+            },
+            0
+        ));
+        assert!(!will_compact(&Facts { tried: true, ..f }, 0));
+        assert!(!will_compact(
+            &Facts {
+                claude_code: false,
+                ..f
+            },
+            0
+        ));
+        assert!(!will_compact(
+            &Facts {
+                ordinary: false,
+                ..f
+            },
+            0
+        ));
+        assert!(!will_compact(&Facts { reply: None, ..f }, 0));
+        assert!(!will_compact(&facts(FLOOR), 0));
+        let five_min = Facts {
+            reply: Some(Reply {
+                one_hour: false,
+                ..reply(200_000, 0)
+            }),
+            ..f
+        };
+        assert!(!will_compact(&five_min, 0));
     }
 
     #[test]

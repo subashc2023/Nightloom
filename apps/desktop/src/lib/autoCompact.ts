@@ -39,6 +39,15 @@ export function liveCompaction(events: readonly SessionEvent[]): HandOff | null 
   return null;
 }
 
+/** Item 1113: the chat lives on a compaction it has had no reply since — its next request carries the
+ *  ledger, so no hand-off card is due in it whatever the full chat's last reading said. */
+export function freshlyCompacted(events: readonly SessionEvent[]): boolean {
+  const h = liveCompaction(events);
+  if (!h) return false;
+  for (let i = h.index + 1; i < events.length; i++) if (events[i].event === "assistant_message") return false;
+  return true;
+}
+
 /** The phone's notice for the live compaction: its divider line, or null when none is live. */
 export function liveCompactLine(events: readonly SessionEvent[]): string | null {
   const h = liveCompaction(events);

@@ -143,11 +143,18 @@ export async function undoCompact(
     await api.uncompactClaude(chat, project);
     toast(undoneToast(goesTo));
     await after();
+    onUndone?.(chat);
     return true;
   } catch (e) {
     toast(`Not undone: ${String(e)}`);
     return false;
   }
+}
+
+/** Item 1113: the window's reader of every Undo that went through (the hand-off card's re-reading). */
+let onUndone: ((chat: string) => void) | null = null;
+export function onCompactUndone(fn: (chat: string) => void): void {
+  onUndone = fn;
 }
 
 let listening = false;
