@@ -409,6 +409,33 @@ pub(crate) async fn ask_aside(
             council_run = Some((request, results));
         }
     }
+    // Item 1118: what changed in the Notes tab since this aside last
+    // answered (its own record), or — on its first question, a fork of the
+    // chat — since the chat's last turn; after the question (and after the
+    // chair's prompt), on the wire only. Recorded in the aside's own place
+    // when it answers, never in the chat's.
+    use nightloom_service::notes_since;
+    let notes_places = notes_since::Places::for_workspace(&workspace);
+    let aside_record = seat
+        .as_ref()
+        .map(|s| s.dir.join(notes_since::MANIFEST_FILE));
+    let baseline = aside_record.clone().filter(|r| r.is_file()).or_else(|| {
+        record_dir
+            .as_ref()
+            .map(|d| d.join(notes_since::MANIFEST_FILE))
+    });
+    if let Some(baseline) = baseline {
+        let places = notes_places.clone();
+        let skip = notes_since::aside_paths(&input.text);
+        let note =
+            tokio::task::spawn_blocking(move || notes_since::note_for(&baseline, &places, &skip))
+                .await
+                .ok()
+                .flatten();
+        if let Some(note) = note {
+            input.text = format!("{}\n\n{note}", input.text);
+        }
+    }
     let outcome = agent
         .ask_aside_at(
             input,
@@ -438,6 +465,12 @@ pub(crate) async fn ask_aside(
         _ => None,
     };
     let changes = collector.finish(&workspace, before.as_ref().zip(after.as_ref()));
+    if let (Some(record), Some(Ok(o))) = (aside_record, outcome.as_ref())
+        && o.session_id.is_some()
+    {
+        let _ = tokio::task::spawn_blocking(move || notes_since::mark_seen(&record, &notes_places))
+            .await;
+    }
     let mut outcome = outcome
         .ok_or_else(|| {
             "this chat has no Claude Code session to ask beside yet — send a message first"
