@@ -71,7 +71,10 @@ import { type ApprovalRequest, type Attachment, type DocumentInput, type ImageIn
 import { keptGet, keptSet, type FoldScope } from "../keptFolds.svelte";
 import { touchedUntil } from "../keepWarm";
 import { keepWarm } from "../keepWarm.svelte";
-import { ASK_ANSWER_EVENT, type AskAnswerDetail } from "../askSettled";
+import { ASK_ANSWER_EVENT, ASK_DISMISS_EVENT, ASK_DISMISSED_QUERY, ASK_REOPEN_EVENT, type AskAnswerDetail, type AskDismissDetail } from "../askSettled";
+// Item 1116: a reply's open question box has the card's X — the same dismissal store (1032; blocker 2379).
+import { dismissAsk, isDismissed, reopenAsk } from "../askDismiss.svelte";
+import { pendingAsk } from "../askTag";
 import { answerAsk as answerTurnAsk, hereTarget as askTarget } from "../needsBoard.svelte";
 import { afterWrapTurn, wrapAsk } from "../budgetWrap.svelte";
 import { PROSE_BLOCKS, nearestDelta, proseHolds, settledTop, type BlockEl, type Hold } from "../readingPlace";
@@ -1492,6 +1495,48 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     };
     v.addEventListener(ASK_ANSWER_EVENT, take);
     return () => v.removeEventListener(ASK_ANSWER_EVENT, take);
+  });
+  // Item 1116: the box's X, "show" and the drawn box's question — kept where the card keeps them: the open
+  // chat's dismissal (his next message tells the model, blocker 2379), an aside's under its own key. A pane
+  // keeps none (the box hides there for the moment only).
+  const dismissKey = (): string | null => (src.kind === "chat" ? app.activeSessionId : (src.turnAsk?.key ?? null));
+  $effect(() => {
+    const v = viewport;
+    if (!v) return;
+    // Only this transcript's own boxes (an aside's transcript may sit inside the chat's).
+    const own = (e: Event) => ((e.target as HTMLElement | null)?.closest?.(".transcript") ?? null) === v;
+    const dismiss = (e: Event) => {
+      const d = (e as CustomEvent<AskDismissDetail>).detail;
+      const key = dismissKey();
+      if (!own(e) || !d?.ask?.question || !key || e.defaultPrevented) return;
+      e.preventDefault();
+      const box = (e.target as HTMLElement | null)?.closest?.<HTMLElement>(".nl-ask") ?? null;
+      const index = src.kind === "chat" ? (pendingAsk(app.events)?.index ?? -1) : (src.turnAsk?.pending?.index ?? -1);
+      dismissAsk(key, d.ask, index);
+      addToast(`Question dismissed — your next message tells Claude${src.kind === "chat" ? "" : " in this aside"} you skipped it.`, {
+        label: "Undo",
+        run: () => {
+          if (isDismissed(key, d.ask)) reopenAsk(key);
+          if (box) delete box.dataset.dismissed;
+        },
+      });
+    };
+    const reopen = (e: Event) => {
+      const key = dismissKey();
+      if (own(e) && key) reopenAsk(key);
+    };
+    const query = (e: Event) => {
+      const d = (e as CustomEvent<AskDismissDetail>).detail;
+      if (own(e) && d?.ask && isDismissed(dismissKey(), d.ask)) e.preventDefault();
+    };
+    v.addEventListener(ASK_DISMISS_EVENT, dismiss);
+    v.addEventListener(ASK_REOPEN_EVENT, reopen);
+    v.addEventListener(ASK_DISMISSED_QUERY, query);
+    return () => {
+      v.removeEventListener(ASK_DISMISS_EVENT, dismiss);
+      v.removeEventListener(ASK_REOPEN_EVENT, reopen);
+      v.removeEventListener(ASK_DISMISSED_QUERY, query);
+    };
   });
   // Item 621: the canvas behind the scroller that draws its dot ground
   // while the field runs (`dotField` decides; it drops the CSS tile then).

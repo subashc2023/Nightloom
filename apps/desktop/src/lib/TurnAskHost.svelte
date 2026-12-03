@@ -6,7 +6,9 @@
    */
   import TurnAsk from "./TurnAsk.svelte";
   import { app } from "./state.svelte";
-  import { answerAsk, hereAsk, hereTarget, queuedAnswerOf } from "./needsBoard.svelte";
+  import { answerAsk, hereTarget, queuedAnswerOf } from "./needsBoard.svelte";
+  import { chatRuns } from "./state.svelte";
+  import { pendingAsk } from "./askTag";
   // Item 983: files on the answer, kept in the drafts store per card; they go with the answer's message.
   import { readDraft, removeAttachment, setDraftAttachments } from "./drafts.svelte";
   import { acceptFiles } from "./attachFiles.svelte";
@@ -24,7 +26,15 @@
 
   // Item 922: an answer queued while the chat runs keeps its card (the pick shown, "queued") until the row goes.
   const queued = $derived(of ? null : queuedAnswerOf(app.activeSessionId));
-  const pending = $derived(of ? of.pending : (hereAsk() ?? (queued ? { ask: queued.ask, index: queued.index } : null)));
+  // Item 1116: ~~`hereAsk()`~~ — it also asks `app.view === "chat"`, a question about the window, not this
+  // card: the host is drawn only inside the open chat's transcript, so with `app.view` left elsewhere (say "note")
+  // while the chat is drawn, the card vanished and the reply's box was left with no X and no Other. Drawn ⇒ the chat
+  // is on screen; only a running turn holds the card back.
+  const here = $derived.by(() => {
+    const id = app.activeSessionId;
+    return !id || chatRuns(id) ? null : pendingAsk(app.events);
+  });
+  const pending = $derived(of ? of.pending : (here ?? (queued ? { ask: queued.ask, index: queued.index } : null)));
   /** Whose question it is: the chat's id, or the aside's key. */
   const whose = $derived(of ? of.key : app.activeSessionId);
   let sending = $state(false);

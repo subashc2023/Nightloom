@@ -62,7 +62,37 @@ export const ASK_CLOSED_LATER_WORDS = "Closed without your answer — Claude car
 /** Item 1081: the box's own Send button (added to an open or closed box; gone once it is live or answered). */
 export const ASK_SEND_CLASS = "nl-ask-send";
 
-/** The box's Send button: added once, enabled only while an answer is chosen. Idempotent. */
+/**
+ * Item 1116 (his words: "the x no longer exists on the questionasking card and there's no other option"): a box
+ * left open with no card drawn for it was a dead end — options only, no X, no way to type his own answer. An
+ * open or closed box now carries the card's two ways out as well: an Other field (his own words; Enter or
+ * Send ↵ sends them) and an X that dismisses it (ASK_DISMISS_EVENT — the transcript files it as 1032's
+ * dismissal, so his next message tells the model per blocker 2379; untaken, the box still hides here), with a
+ * "show" that brings it back (ASK_REOPEN_EVENT).
+ */
+export const ASK_OTHER_CLASS = "nl-ask-other";
+export const ASK_X_CLASS = "nl-ask-x";
+export const ASK_SHOW_CLASS = "nl-ask-show";
+export const ASK_OTHER_PLACEHOLDER = "Other — type your own answer";
+export const ASK_DISMISS_EVENT = "nl-ask-dismiss";
+export const ASK_REOPEN_EVENT = "nl-ask-reopen";
+/** Asked of the transcript as a box is drawn: is this question dismissed there? (`preventDefault` = yes.) */
+export const ASK_DISMISSED_QUERY = "nl-ask-dismissed-query";
+export interface AskDismissDetail {
+  ask: { question: string; options: string[] };
+}
+
+function boxAsk(box: HTMLElement): { question: string; options: string[] } {
+  const options = Array.from(box.querySelectorAll<HTMLElement>(".nl-ask-o > li")).map((x) => (x.textContent ?? "").trim());
+  const question = (box.querySelector(".nl-ask-q")?.textContent ?? "").trim();
+  return { question, options };
+}
+
+function otherText(box: HTMLElement): string {
+  return (box.querySelector<HTMLInputElement>(`:scope > .${ASK_OTHER_CLASS}`)?.value ?? "").trim();
+}
+
+/** The box's Send button: added once, enabled only while an answer is chosen or typed. Idempotent. */
 function ensureSend(box: HTMLElement): void {
   let b = box.querySelector<HTMLButtonElement>(`:scope > .${ASK_SEND_CLASS}`);
   if (!b) {
@@ -70,16 +100,52 @@ function ensureSend(box: HTMLElement): void {
     b.type = "button";
     b.className = ASK_SEND_CLASS;
     b.textContent = "Send ↵";
-    const list = box.querySelector(":scope > .nl-ask-o");
-    if (list) list.after(b);
+    const after = box.querySelector(`:scope > .${ASK_OTHER_CLASS}`) ?? box.querySelector(":scope > .nl-ask-o");
+    if (after) after.after(b);
     else box.appendChild(b);
   }
-  const off = !box.querySelector(".nl-ask-o > li[data-chosen]") || !!box.dataset.sending;
+  const off = (!box.querySelector(".nl-ask-o > li[data-chosen]") && !otherText(box)) || !!box.dataset.sending;
   if (b.disabled !== off) b.disabled = off;
+}
+
+/** Item 1116: the X, the Other field and the dismissed line's "show" on an open or closed box. Idempotent. */
+function ensureWaysOut(box: HTMLElement): void {
+  const doc = box.ownerDocument;
+  if (!box.querySelector(`:scope > .${ASK_X_CLASS}`)) {
+    const x = doc.createElement("button");
+    x.type = "button";
+    x.className = ASK_X_CLASS;
+    x.setAttribute("aria-label", "Dismiss this question without answering");
+    x.title = "Dismiss — no answer sent\nShow brings it back";
+    x.textContent = "×";
+    box.prepend(x);
+  }
+  if (!box.querySelector(`:scope > .${ASK_OTHER_CLASS}`)) {
+    const input = doc.createElement("input");
+    input.type = "text";
+    input.className = ASK_OTHER_CLASS;
+    input.placeholder = ASK_OTHER_PLACEHOLDER;
+    input.setAttribute("aria-label", "Your own answer");
+    const list = box.querySelector(":scope > .nl-ask-o");
+    if (list) list.after(input);
+    else box.appendChild(input);
+  }
+  if (!box.querySelector(`:scope > .${ASK_SHOW_CLASS}`)) {
+    const show = doc.createElement("button");
+    show.type = "button";
+    show.className = ASK_SHOW_CLASS;
+    show.textContent = "1 question dismissed · show";
+    show.title = "Show the question again\nNothing was sent";
+    box.appendChild(show);
+  }
 }
 
 function dropSend(box: HTMLElement): void {
   box.querySelector(`:scope > .${ASK_SEND_CLASS}`)?.remove();
+  box.querySelector(`:scope > .${ASK_X_CLASS}`)?.remove();
+  box.querySelector(`:scope > .${ASK_OTHER_CLASS}`)?.remove();
+  box.querySelector(`:scope > .${ASK_SHOW_CLASS}`)?.remove();
+  if (box.dataset.dismissed !== undefined) delete box.dataset.dismissed;
 }
 
 /** Which state a box is in, and its note. */
@@ -131,8 +197,16 @@ function markUnanswered(box: HTMLElement, state: Exclude<AskBoxState, "answered"
       li.removeAttribute("aria-pressed");
     }
   }
-  if (pickable) ensureSend(box);
-  else dropSend(box);
+  if (pickable) {
+    ensureWaysOut(box);
+    ensureSend(box);
+    // Item 1116: a question dismissed in this transcript stays dismissed when its reply is drawn again.
+    if (box.dataset.dismissed === undefined) {
+      const q = new CustomEvent<AskDismissDetail>(ASK_DISMISSED_QUERY, { bubbles: true, cancelable: true, detail: { ask: boxAsk(box) } });
+      box.dispatchEvent(q);
+      if (q.defaultPrevented) box.dataset.dismissed = "1";
+    }
+  } else dropSend(box);
 }
 
 /** Words of Claude's after `box`: a later sibling in its reply with text, or a later reply's words. */
@@ -286,16 +360,19 @@ function askPicks(node: HTMLElement): { destroy(): void } {
         x.setAttribute("aria-pressed", "false");
       }
     }
+    // Item 1116: one answer at a time — a picked option clears his typed one.
+    const other = box.querySelector<HTMLInputElement>(`:scope > .${ASK_OTHER_CLASS}`);
+    if (other && other.value) other.value = "";
     ensureSend(box);
   };
-  const send = (box: HTMLElement) => {
+  const send =(box: HTMLElement) => {
     if (box.dataset.sending) return;
+    // Item 1116: his own words in Other win over a chosen option (typing clears the choice anyway).
+    const typed = otherText(box);
     const li = box.querySelector<HTMLElement>(".nl-ask-o > li[data-chosen]");
-    if (!li) return;
-    const options = Array.from(box.querySelectorAll<HTMLElement>(".nl-ask-o > li")).map((x) => (x.textContent ?? "").trim());
-    const answer = (li.textContent ?? "").trim();
-    const question = (box.querySelector(".nl-ask-q")?.textContent ?? "").trim();
-    if (!answer || !sendAskAnswer(box, { answer, ask: { question, options } })) return;
+    if (!typed && !li) return;
+    const answer = typed || (li?.textContent ?? "").trim();
+    if (!answer || !sendAskAnswer(box, { answer, ask: boxAsk(box) })) return;
     box.dataset.sending = "1";
     ensureSend(box);
     const t = setTimeout(() => {
@@ -313,6 +390,27 @@ function askPicks(node: HTMLElement): { destroy(): void } {
     if (!box || !node.contains(box)) return;
     if (box.dataset.state !== "open" && box.dataset.state !== "closed") return;
     const key = e instanceof KeyboardEvent ? e : null;
+    // Item 1116: the X dismisses (the transcript files it; untaken, it hides here all the same); "show" undoes.
+    if (!key && target?.closest(`.${ASK_X_CLASS}`)) {
+      e.preventDefault();
+      box.dispatchEvent(new CustomEvent<AskDismissDetail>(ASK_DISMISS_EVENT, { bubbles: true, cancelable: true, detail: { ask: boxAsk(box) } }));
+      box.dataset.dismissed = "1";
+      return;
+    }
+    if (!key && target?.closest(`.${ASK_SHOW_CLASS}`)) {
+      e.preventDefault();
+      delete box.dataset.dismissed;
+      box.dispatchEvent(new CustomEvent<AskDismissDetail>(ASK_REOPEN_EVENT, { bubbles: true, cancelable: true, detail: { ask: boxAsk(box) } }));
+      return;
+    }
+    // Item 1116: keys typed in Other are words, not number picks; Enter sends them.
+    if (target?.closest(`.${ASK_OTHER_CLASS}`)) {
+      if (key?.key === "Enter" && !key.isComposing && !key.shiftKey) {
+        e.preventDefault();
+        send(box);
+      }
+      return;
+    }
     if (key && (key.metaKey || key.ctrlKey || key.altKey)) return;
     if (!key && target?.closest(`.${ASK_SEND_CLASS}`)) {
       e.preventDefault();
@@ -338,12 +436,27 @@ function askPicks(node: HTMLElement): { destroy(): void } {
     if (box.dataset.sending) return;
     choose(box, li);
   };
+  // Item 1116: typing in Other clears a chosen option (one answer at a time) and wakes Send.
+  const typed = (e: Event) => {
+    const input = (e.target as HTMLElement | null)?.closest?.<HTMLInputElement>(`.${ASK_OTHER_CLASS}`);
+    const box = input?.closest<HTMLElement>(".nl-ask");
+    if (!input || !box || !node.contains(box)) return;
+    if (input.value.trim()) {
+      for (const x of Array.from(box.querySelectorAll<HTMLElement>(".nl-ask-o > li[data-chosen]"))) {
+        delete x.dataset.chosen;
+        x.setAttribute("aria-pressed", "false");
+      }
+    }
+    ensureSend(box);
+  };
   node.addEventListener("click", pick);
   node.addEventListener("keydown", pick);
+  node.addEventListener("input", typed);
   return {
     destroy() {
       node.removeEventListener("click", pick);
       node.removeEventListener("keydown", pick);
+      node.removeEventListener("input", typed);
       for (const t of timers) clearTimeout(t);
     },
   };
