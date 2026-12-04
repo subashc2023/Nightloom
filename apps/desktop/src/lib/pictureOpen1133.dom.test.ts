@@ -19,6 +19,19 @@ vi.mock("dompurify", async (orig) => {
   return { default: new Proxy(m.default, { get: (t, k) => (k === "isSupported" ? false : Reflect.get(t, k)) }) };
 });
 
+// Item 1162: since 1161 the viewer has an in-transition only, so a viewer closed while it opens has its open motion
+// cancelled (Svelte calls `animation.cancel()`). The Web Animations spec marks the rejected `finished` promise as
+// handled on cancel (WebKit and Chrome do, so the app raises nothing); happy-dom rejects it unhandled, which vitest
+// counts as 10 errors. Mark it handled here, as a browser would — only the cancel's AbortError, nothing else.
+const animate = Element.prototype.animate;
+Element.prototype.animate = function (this: Element, ...args: Parameters<Element["animate"]>) {
+  const a = animate.apply(this, args);
+  a.finished.catch((e: unknown) => {
+    if (!(e instanceof Error && e.name === "AbortError")) throw e;
+  });
+  return a;
+};
+
 // Item 1138: a closed viewer plays its close (140 ms) marked `data-closing`; the open one is the other.
 const viewer = () => document.querySelector<HTMLElement>(".pv-over:not([data-closing])");
 const click = (el: Element) => {
@@ -61,6 +74,29 @@ describe("item 1133: every picture opens in the one viewer", () => {
     flushSync();
     expect(viewer()).toBeNull();
     expect(pictureOpen()).toBe(false);
+  });
+
+  it("item 1162: Escape, a click outside and Close each unmount the viewer at once, mid-open", () => {
+    const opened = () => {
+      openPicture({ src: "data:image/png;base64,DDDD", label: "mid" });
+      flushSync(); // the open motion has just started (200 ms): closing now cancels it
+      expect(viewer()).toBeTruthy();
+    };
+    const gone = () => {
+      expect(document.querySelector(".pv-over")).toBeNull();
+      expect(pictureOpen()).toBe(false);
+    };
+    opened();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    flushSync();
+    gone();
+    opened();
+    click(viewer()!); // the dark layer around the picture
+    gone();
+    opened();
+    const close = Array.from(viewer()!.querySelectorAll("button")).find((b) => b.textContent === "Close")!;
+    click(close);
+    gone();
   });
 
   it("a drawn SVG block: a click on the drawing opens it full size, on paper as drawn; Source and Copy do not", () => {
