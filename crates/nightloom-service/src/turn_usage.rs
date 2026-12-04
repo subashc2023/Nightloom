@@ -642,6 +642,45 @@ mod tests {
     }
 
     #[test]
+    fn fable_5_2_at_its_own_row_against_the_fable_window() {
+        // Item 1126 finish: the 1128 re-fit (5h: Fable $71.5, Opus $154).
+        use nightloom_core::Usage;
+        use nightloom_providers::{ProviderKind, pricing::price};
+        let w: Windows = serde_json::from_str(
+            r#"{"five_hour_usd":{"opus":154.0,"fable":71.5},"intervals":517}"#,
+        )
+        .unwrap();
+        // 1M fresh input + 100K output.
+        let u = Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 100_000,
+            reasoning_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            cache_write_5m_tokens: None,
+            cache_write_1h_tokens: None,
+        };
+        let close = |a: Option<f64>, b: f64| (a.unwrap() - b).abs() < 1e-9;
+        // Fable 5.2's own row: $8 + $4 = $12 of a $71.5 window.
+        let fable = price(ProviderKind::Anthropic, "claude-fable-5-2").unwrap();
+        let cost = fable.cost(&u);
+        assert!((cost - 12.0).abs() < 1e-9, "{cost}");
+        let e = w.estimate(Some(cost), Some("claude-fable-5-2")).unwrap();
+        assert!(close(e.five_hour, 12.0 / 71.5 * 100.0), "{:?}", e.five_hour);
+        // Fable 5's row ($15) would have read 20.98%, not 16.78%.
+        let old = price(ProviderKind::Anthropic, "claude-fable-5")
+            .unwrap()
+            .cost(&u);
+        assert!((old - 15.0).abs() < 1e-9);
+        // The same turn on Opus 5.5 ($6) against the Opus window.
+        let opus = price(ProviderKind::Anthropic, "claude-opus-5-5")
+            .unwrap()
+            .cost(&u);
+        let o = w.estimate(Some(opus), Some("claude-opus-5-5")).unwrap();
+        assert!(close(o.five_hour, 6.0 / 154.0 * 100.0), "{:?}", o.five_hour);
+    }
+
+    #[test]
     fn the_window_fit_prices_by_model_family_and_falls_back() {
         let w: Windows = serde_json::from_str(
             r#"{"five_hour_usd":{"opus":150.0,"fable":90.0},"seven_day_usd":{"opus":1000.0},"intervals":517}"#,

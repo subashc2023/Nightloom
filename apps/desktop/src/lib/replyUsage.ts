@@ -100,10 +100,10 @@ export function replyUsageView(line: TurnUsageLine | null | undefined): ReplyUsa
 
 /** Which fit an estimate came from (item 1126): this model's window size,
  *  fitted over all of this Mac's Claude use, else the lone-reply rate. */
-export function fitWords(est: { replies: number; intervals?: number | null }): string {
+export function fitWords(est: { replies: number; intervals?: number | null }, replies = "replies"): string {
   return est.intervals != null
     ? `this model's window size, fitted over ${est.intervals} stretches of all this Mac's Claude use`
-    : `the rate fitted over ${est.replies} replies that ran alone`;
+    : `the rate fitted over ${est.replies} ${replies} that ran alone`;
 }
 
 /** The lines by the reply they belong to; the latest wins on a repeat. */
@@ -134,7 +134,7 @@ export function estimateView(
   return {
     text,
     title: [
-      `This answer's share of the plan, estimated from its API-equivalent cost${cost} at ${fitWords(est)}.`,
+      `This answer's share of the plan, estimated from its API-equivalent cost${cost} at ${fitWords(est, "chat replies")}.`,
       "An aside takes no plan readings of its own (it runs beside the chat's turns), so there is no measured rise to show.",
     ].join("\n"),
   };
