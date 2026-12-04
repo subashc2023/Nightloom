@@ -50,6 +50,10 @@ Scenarios (the word names what the next turn does):
     nodelta          a reply that arrives only as the completed item (no deltas)
     compacts         a plain reply during which Codex compacts the thread (a `contextCompaction`
                      item and `thread/compacted`)
+    unkept           `turn/start` names a turn that the thread never keeps (not in `thread/turns/list`,
+                     refused as a fork's `lastTurnId`), and the turn fails before anything is written
+                     (the 1121 review's finding 4)
+    turns_refused    `thread/turns/list` is refused (finding 3); turns run as `plain`
 
 Item 1121 (shapes from the real 0.173.0 server, nightshift-code/notes/runner-design/
 1121-usage-pass-2026-12-03.md): each thread's turn ids are kept in FAKE_CODEX_DIR/threads.json, so
@@ -129,11 +133,12 @@ def store(change=None):
         return STORE
 
 
-def new_turn(thread):
+def new_turn(thread, kept=True):
     def add(st):
         st["next"] += 1
         turn = "turn_%d" % st["next"]
-        st["threads"].setdefault(thread, []).append(turn)
+        if kept:
+            st["threads"].setdefault(thread, []).append(turn)
         return turn
     return store(add)
 
@@ -306,6 +311,10 @@ class Server:
             error = {"message": said, "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 401}},
                      "additionalDetails": None, "misalignment": None}
             notify("error", {"threadId": thread, "turnId": turn, "error": error, "willRetry": False})
+            return self.done(thread, turn, "failed", error)
+        if kind == "unkept":
+            error = {"message": "stream disconnected before completion",
+                     "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 503}}}
             return self.done(thread, turn, "failed", error)
         if kind == "failed":
             self.agent_message(thread, turn, "msg_1", ["Half a"])
@@ -512,7 +521,7 @@ class Server:
                 return err("threadId is required")
             unwritten(drop=thread)
             self.turns += 1
-            turn = new_turn(thread)
+            turn = new_turn(thread, kept=kind != "unkept")
             self.interrupts[turn] = threading.Event()
             self.running.add(turn)
             ok({"turn": {"id": turn, "status": "inProgress", "items": [], "error": None}})
@@ -526,6 +535,8 @@ class Server:
                 stop.set()
             return ok({})
         if method == "thread/turns/list":
+            if kind == "turns_refused":
+                return err("Unknown method: thread/turns/list", code=-32601)
             turns = list(store()["threads"].get(params.get("threadId"), []))
             if params.get("sortDirection") == "desc":
                 turns.reverse()

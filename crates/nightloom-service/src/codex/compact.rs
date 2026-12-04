@@ -124,6 +124,8 @@ async fn run(
 ) -> Result<(), (String, bool)> {
     let fail = |e: ClientError| (refused(&e), e == ClientError::Closed);
     // Where the log stands (after a rewind the thread is forked first).
+    // An earlier mark taken because Codex never kept the newest one is
+    // recorded; the compaction runs from there (its notice is a turn's).
     thread_sync::follow_log(client, loaded, spec, session)
         .await
         .map_err(fail)?;

@@ -102,6 +102,12 @@ async fn a_rewind_forks_the_thread_at_the_next_turn_and_its_undo_goes_back() {
     // The next turn forks at turn_1 and runs in the fork.
     send(&engine, &mut s, "two again").await;
     assert_eq!(forks(&fake), [(main.clone(), "turn_1".to_string())]);
+    // The chat's own fork stays saved: it is the chat.
+    assert!(
+        fake.requests("thread/fork")[0]["params"]
+            .get("ephemeral")
+            .is_none()
+    );
     let fork = at(&s).thread;
     assert_ne!(fork, main);
     assert_eq!(turn_threads(&fake).last().unwrap(), &fork);
@@ -302,6 +308,68 @@ async fn a_steer_is_logged_where_codex_put_it_into_the_thread() {
     assert_eq!(rows[3].1, "STEERED");
     // His message is logged once.
     assert_eq!(rows.iter().filter(|(_, t)| t == "stop now").count(), 1);
+    // 1121 review, finding 1: the steer cannot be cut to; the turn's
+    // opening message can.
+    assert!(thread_sync::sent_mid_turn(&s, message(&s, "stop now")));
+    assert_eq!(
+        thread_sync::refuse_cut(&s, message(&s, "stop now")).unwrap_err(),
+        thread_sync::MID_TURN_REFUSAL
+    );
+    assert!(!thread_sync::sent_mid_turn(&s, message(&s, "list")));
+    assert_eq!(thread_sync::refuse_cut(&s, message(&s, "list")), Ok(()));
+}
+
+/// 1121 review, finding 4: a mark naming a turn Codex never kept. The next
+/// turn's fork there is refused; the chat goes on from the turn before it,
+/// says so, and is not stuck.
+#[tokio::test]
+async fn a_turn_codex_never_kept_falls_back_to_the_turn_before_it() {
+    let fake = Fake::new("plain");
+    let engine = engine(&fake);
+    let mut s = Session::new();
+    send(&engine, &mut s, "one").await;
+    let main = at(&s).thread;
+    fake.set("unkept");
+    let failed = send(&engine, &mut s, "two").await;
+    assert!(failed.is_error);
+    assert_eq!(at(&s).id(), format!("{main}#turn_2"));
+
+    fake.set("plain");
+    let out = send(&engine, &mut s, "three").await;
+    assert!(!out.is_error, "{:?}", out.stop_reason);
+    assert!(
+        out.notices.iter().any(|n| n == thread_sync::FELL_BACK),
+        "{:?}",
+        out.notices
+    );
+    // The one fork asked for was the refused one; the turn ran on the
+    // thread itself, from turn_1.
+    assert_eq!(forks(&fake), [(main.clone(), "turn_2".to_string())]);
+    assert_eq!(turn_threads(&fake).last().unwrap(), &main);
+    assert_eq!(at(&s).id(), format!("{main}#turn_3"));
+    // And the next one carries on there, asking nothing more.
+    let out = send(&engine, &mut s, "four").await;
+    assert!(out.notices.is_empty(), "{:?}", out.notices);
+    assert_eq!(forks(&fake).len(), 1);
+    assert_eq!(turn_threads(&fake).last().unwrap(), &main);
+}
+
+/// 1121 review, finding 3: a server that refuses `thread/turns/list` gets
+/// the fork at the mark, never a turn at the thread's end.
+#[tokio::test]
+async fn a_refused_turn_list_forks_at_the_mark() {
+    let fake = Fake::new("plain");
+    let engine = engine(&fake);
+    let mut s = Session::new();
+    send(&engine, &mut s, "one").await;
+    send(&engine, &mut s, "two").await;
+    let main = at(&s).thread;
+    s.rewind(message(&s, "two")).unwrap();
+    fake.set("turns_refused");
+    send(&engine, &mut s, "two again").await;
+    assert!(!fake.requests("thread/turns/list").is_empty());
+    assert_eq!(forks(&fake), [(main.clone(), "turn_1".to_string())]);
+    assert_ne!(turn_threads(&fake).last().unwrap(), &main);
 }
 
 #[tokio::test]
@@ -457,6 +525,8 @@ async fn an_aside_runs_in_a_fork_and_never_touches_the_chat() {
         forks(&fake),
         [(main.thread.clone(), main.turn.clone().unwrap())]
     );
+    // 1121 review, finding 9: an aside's fork is not saved to his history.
+    assert_eq!(fake.requests("thread/fork")[0]["params"]["ephemeral"], true);
     let turns = fake.requests("turn/start");
     assert_eq!(turns.len(), 3);
     let fork = turns[1]["params"]["threadId"].as_str().unwrap().to_string();

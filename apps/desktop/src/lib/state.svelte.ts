@@ -83,7 +83,7 @@ import {
   type Parked,
 } from "./browse";
 import * as tabs from "./tabs";
-import { deliveredNotice } from "./midTurn";
+import { CODEX_DELIVERED_AFTER, deliveredNotice } from "./midTurn";
 import { answerLanded, clearHandBack, handedHow, noteAnswered } from "./handBack.svelte";
 import { recordRelay } from "./relay.svelte";
 import { closeRunningRows, rowsOf } from "./subagentRows";
@@ -3424,7 +3424,9 @@ export function applyTurnEventTo(host: TurnHost, ev: TurnEvent & { chat?: string
       // message.
       markDelivered(ev.id);
       closeThinking(segments);
-      segments.push({ kind: "notice", text: deliveredNotice(ev.after, ev.text), delivered: { text: ev.text, after: ev.after } });
+      // 1121 review, finding 7: a ChatGPT chat's steer says so (its `after` is Codex's own).
+      const codex = ev.after === CODEX_DELIVERED_AFTER;
+      segments.push({ kind: "notice", text: deliveredNotice(ev.after, ev.text, codex), delivered: { text: ev.text, after: ev.after } });
       break;
     }
     default:

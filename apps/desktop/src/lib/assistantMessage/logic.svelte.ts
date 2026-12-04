@@ -101,6 +101,10 @@ export type AssistantMessageLogicProps = {
     /** Remove this whole reply from the context, from the footer row;
      *  null when the turn cannot be acted on. */
     onremoveturn?: (() => void) | null;
+    /** 1121 review, finding 8: on a ChatGPT chat, why removing one block or this reply is greyed. */
+    removeOff?: string | null;
+    /** The same for the reply's in-place Edit (Save only), as Rust refuses it. */
+    editOff?: string | null;
     /** Run this reply's prompt again in a fork from it (item 333), on a
      *  turn's last reply; null where Retry is not offered. */
     onretry?: (() => void) | null;
@@ -180,6 +184,8 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
   const headed = $derived(props().headed ?? true);
   const onedit = $derived(props().onedit ?? null);
   const onremoveturn = $derived(props().onremoveturn ?? null);
+  const removeOff = $derived(props().removeOff ?? null);
+  const editOff = $derived(props().editOff ?? null);
   const planUsage = $derived(props().planUsage ?? null);
   const onretry = $derived(props().onretry ?? null);
   const cliSession = $derived(props().cliSession ?? null);
@@ -942,6 +948,12 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
     },
     get onremove() {
       return onremove;
+    },
+    get removeOff() {
+      return removeOff;
+    },
+    get editOff() {
+      return editOff;
     },
     get onremoveturn() {
       return onremoveturn;

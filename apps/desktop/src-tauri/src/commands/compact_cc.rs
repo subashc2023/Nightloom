@@ -429,7 +429,8 @@ async fn run(
     if commands::codex::is_codex_target(state, &target) {
         // Nightloom's automatic compaction is a Claude Code chat's (its
         // cache going cold); a ChatGPT chat's is Codex's own, which its
-        // auto-compact setting turns on or off (`model_auto_compact_token_limit`).
+        // auto-compact setting sets (`model_auto_compact_token_limit`): on,
+        // Codex's own limit; off, only when the context is full.
         if strict {
             return Err("A ChatGPT chat compacts by itself, by Codex's own limit".into());
         }

@@ -22,6 +22,8 @@ export interface EngineCaps {
   removeOne: Cap;
   /** Item 1121: a rewind also puts the files its turns changed back (item 1087's confirm, 765's card). */
   rewindFiles: Cap;
+  /** 1121 review, finding 8: Edit's Save — reword a message or a reply in place, in the middle of the log. */
+  saveEdit: Cap;
   /** Where helper subagents fork from (the transcript's "Fork helpers from here", `/fork`). */
   fork: Cap;
   editResend: Cap;
@@ -44,6 +46,7 @@ const ALL: EngineCaps = {
   rewind: true,
   removeOne: true,
   rewindFiles: true,
+  saveEdit: true,
   fork: true,
   editResend: true,
   asides: true,
@@ -79,6 +82,13 @@ const PROVIDER: EngineCaps = {
 
 /** Item 1121: the sentence Rust refuses a middle cut with (contract `1121-contract-2026-12-03.md`). */
 export const CODEX_REMOVE_ONE = "Codex's history can only be cut from its end, so one message in the middle cannot be removed.";
+/** 1121 review, finding 8: the sentence Rust refuses Edit's Save with on a ChatGPT chat (`edits.rs` `edit_message`). */
+export const CODEX_SAVE_EDIT =
+  "Codex's history can only be cut from its end, so a message in the middle cannot be reworded. Edit and send it again instead.";
+/** 1121 review, finding 1: Rewind, Edit and Redo at a message sent into a running reply
+ *  (`codexMidTurn.ts`; Rust's `thread_sync::MID_TURN_REFUSAL`). */
+export const CODEX_MID_TURN =
+  "Codex's history can only be cut where a reply starts, so a message sent into a running reply cannot be rewound to, edited or forked from — use the message that started that reply.";
 /** Item 1121: what a rewind on a ChatGPT chat does not do. */
 export const CODEX_REWIND_FILES = "Rewind on a ChatGPT chat restores the conversation only, not files";
 /** Item 1121: where a Claude chat's compaction divider shows the ledger. */
@@ -90,6 +100,7 @@ const CODEX: EngineCaps = {
   ...ALL,
   removeOne: CODEX_REMOVE_ONE,
   rewindFiles: CODEX_REWIND_FILES,
+  saveEdit: CODEX_SAVE_EDIT,
   fork: "Helpers fork for subagents, which run on Claude",
   keepWarm: "Keep-warm is for Claude's prompt cache",
   cacheChip: "ChatGPT plan: tokens only, no cache timer or cost",

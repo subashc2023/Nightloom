@@ -2,7 +2,8 @@
 // `TranscriptClassic.svelte` mount this and keep only their markup and CSS; `logic.test.ts` beside it fails when
 // one look binds to something the other does not. Moved verbatim from Transcript.svelte's script.
 import { shown as shownPath, tickedAtFirst, type RestoreFile } from "../rewindRestore";
-import { isCodex, offReason } from "../engineCaps";
+import { CODEX_MID_TURN, isCodex, offReason } from "../engineCaps";
+import { codexMidTurn } from "../codexMidTurn";
 import { fitToText } from "../boxGrow";
 import { CONTENTS_CLEAR, chaptersOf, placeChapters } from "../chapters";
 import { editsFor, syncChapterEdits, withEdits, type ShownChapter } from "../chapterEdits.svelte";
@@ -780,11 +781,28 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
    */
   // Item 1121: Rewind, Edit and Redo run on a ChatGPT chat; Remove and Restore of one message stay greyed
   // (`remove`: Codex's history is cut from its end only), and Fork helpers (subagents) too.
-  const off = $derived.by((): { rewind: string | null; edit: string | null; fork: string | null; remove: string | null } => {
-    const e = app.connection?.engine;
-    if (!isCodex(e) || !src.chatActions) return { rewind: null, edit: null, fork: null, remove: null };
-    return { rewind: offReason(e, "rewind"), edit: offReason(e, "editResend"), fork: offReason(e, "fork"), remove: offReason(e, "removeOne") };
-  });
+  // 1121 review, finding 8: `save` — Edit's Save (and a reply's in-place Edit, Save only) greyed as Rust refuses it.
+  const off = $derived.by(
+    (): { rewind: string | null; edit: string | null; fork: string | null; remove: string | null; save: string | null } => {
+      const e = app.connection?.engine;
+      if (!isCodex(e) || !src.chatActions) return { rewind: null, edit: null, fork: null, remove: null, save: null };
+      return {
+        rewind: offReason(e, "rewind"),
+        edit: offReason(e, "editResend"),
+        fork: offReason(e, "fork"),
+        remove: offReason(e, "removeOne"),
+        save: offReason(e, "saveEdit"),
+      };
+    },
+  );
+  /** 1121 review, finding 1: a ChatGPT chat's messages sent into a running reply (`codexMidTurn`). */
+  const midTurn = $derived(
+    isCodex(app.connection?.engine) && src.chatActions ? codexMidTurn(evs, liveFlags(evs)) : new Set<number>(),
+  );
+  /** Why Rewind, Edit and Redo are greyed on the message at `index`, beyond `off`: sent into a running reply. */
+  function midTurnOff(index: number): string | null {
+    return midTurn.has(index) ? CODEX_MID_TURN : null;
+  }
   const controlsTitle = $derived(
     off.rewind
       ? `${off.rewind}\nEdit, Redo and Fork wait for it too`
@@ -1362,6 +1380,11 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   }
   async function commitSave() {
     if (!editing || !editButtons(editing, editChipsFor(editing)).save) return;
+    // 1121 review, finding 8: said, not sent (the button is greyed; Enter can still reach here).
+    if (off.save) {
+      addToast(off.save);
+      return;
+    }
     if (!editing.parts) {
       // Item 336: a converting chip is waited for; a file for Claude Code
       // has no place in a past turn (the log keeps none), so it goes by Send.
@@ -2790,6 +2813,7 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     get off() {
       return off;
     },
+    midTurnOff,
     get copiedTurn() {
       return copiedTurn;
     },

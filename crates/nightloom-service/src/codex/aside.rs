@@ -80,7 +80,12 @@ impl CodexEngine {
             None => {
                 let made = async {
                     thread_sync::load(server, thread, &ask.at.thread, &spec).await?;
-                    thread_sync::fork(server, &ask.at, &spec, false).await
+                    // Ephemeral (1121 review, finding 9): an aside's fork
+                    // is not saved to his Codex history; its follow-ups
+                    // run in this process, which keeps it loaded. The
+                    // chat's own forks (rewind, edit, a forked chat) stay
+                    // saved — they are the chat.
+                    thread_sync::fork(server, &ask.at, &spec, true).await
                 }
                 .await;
                 match made {

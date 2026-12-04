@@ -69,6 +69,9 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "rewound-writes card": mainOnly("an aside writes nothing"),
   "rewind restore-files card (item 765)": mainOnly("an aside's exchanges have no turn snapshots; its rewind is the window's own"),
   "message tools greyed on a ChatGPT chat, with the reason (item 1120)": mainOnly("an aside runs on Claude only, so its tools are never greyed by the engine"),
+  "Rewind, Edit and Redo greyed at a message sent into a running reply on a ChatGPT chat (1121 review)": mainOnly(
+    "an aside's messages are its own questions, never sent into a running reply of the chat",
+  ),
   "ChatGPT plan-limit line (item 1120)": mainOnly("a turn stopped by the ChatGPT plan's limit is a ChatGPT chat's; an aside runs on Claude only"),
   "subagent groups, council chip, next-chat hand-off": mainOnly("chat-turn features"),
   "tool-result images, attachments opened as tabs": mainOnly("no session file to read them from"),
@@ -137,7 +140,8 @@ export const KIND_GUARDS = {
   // 12 since item 1117: the in-place versions' ‹ n/N › and the bubble showing an earlier one (log versions; an aside has none).
   inAside: 12,
   // 12 since item 1120: the greyed Fork button and the message tools' reasons on a ChatGPT chat, classified above.
-  "src.chatActions": 12,
+  // 13 since the 1121 review: a ChatGPT chat's messages sent into a running reply (Rewind, Edit, Redo greyed), classified above.
+  "src.chatActions": 13,
 } as const;
 
 /** The table as markdown rows, for a report. */

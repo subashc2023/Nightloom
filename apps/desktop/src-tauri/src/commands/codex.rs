@@ -68,20 +68,35 @@ pub(crate) fn forget(state: &AppState, chat: &str) {
 /// `chat`'s engine for something that is not a turn of the rail's (an
 /// aside, a compaction): the one it has, else one made from the rail's
 /// settings when the rail is on Codex. `None` when neither.
-pub(crate) fn engine_of(state: &AppState, chat: &str) -> Option<Arc<CodexEngine>> {
+///
+/// `auto_compact` is the chat's own setting ([`auto_compact_of`]), read as
+/// `send_codex` reads it (1121 review, finding 6): an aside or a Compact
+/// before any send this launch would otherwise resume the chat's thread
+/// with Codex's default, and a loaded thread is not resumed again.
+pub(crate) fn engine_of(
+    state: &AppState,
+    chat: &str,
+    auto_compact: bool,
+) -> Option<Arc<CodexEngine>> {
     let spec = state
         .codex_spec
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .clone();
     match spec {
-        Some(spec) => Some(engine_for(state, chat, spec, None)),
-        None => state
-            .codex
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(chat)
-            .cloned(),
+        Some(spec) => Some(engine_for(state, chat, spec, Some(auto_compact))),
+        None => {
+            let engine = state
+                .codex
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(chat)
+                .cloned()?;
+            let mut spec = engine.spec();
+            spec.auto_compact = auto_compact;
+            engine.set_spec(spec);
+            Some(engine)
+        }
     }
 }
 
@@ -93,11 +108,14 @@ pub(crate) async fn compact(
     chat: &str,
     target: &chats::Target,
 ) -> Result<String, String> {
+    // Read before the chat's lock is taken, as `send_codex` reads it.
+    let log_dir = state.log_dir().await;
     let mut open = target
         .try_lock()
         .map_err(|_| "A reply is running in this chat — compact when it ends".to_string())?;
     let session = open.as_mut().ok_or("no chat is open")?;
-    let engine = engine_of(state, chat).ok_or("not connected")?;
+    let auto_compact = auto_compact_of(session, &log_dir);
+    let engine = engine_of(state, chat, auto_compact).ok_or("not connected")?;
     let cancel = CancellationToken::new();
     let _stop = TurnStop::register(&state.turn_cancels, chat, &cancel);
     engine.compact(session, &cancel).await?;
@@ -221,7 +239,7 @@ pub(crate) fn spec_of(args: CodexConnectArgs, binary: String, workspace: PathBuf
 /// Item 1121: the chat's auto-compact — his Settings default, unless the
 /// chat's own "never" is set — which a ChatGPT chat hands to Codex's own
 /// automatic compaction (`model_auto_compact_token_limit`).
-fn auto_compact_of(session: &Session, log_dir: &std::path::Path) -> bool {
+pub(crate) fn auto_compact_of(session: &Session, log_dir: &std::path::Path) -> bool {
     nightloom_service::auto_compact::load_default(
         nightloom_service::project::config_dir().as_deref(),
     ) && !nightloom_service::auto_compact::ChatFile::load(&crate::keep_warm::ask_dir(
@@ -524,7 +542,14 @@ pub(crate) async fn steer_codex(
         .get(&chat)
         .cloned()
         .ok_or_else(|| codex::steer::NOT_RUNNING.to_string())?;
-    let input = codex::attach::CodexInput::prepare(
+    // 1121 review, finding 11: a refused Send-now goes again as a normal
+    // message, which saves its files itself — so none are saved for a
+    // reply that has ended, and the ones saved for a reply that ended in
+    // between are taken back.
+    if !engine.takes_steers() {
+        return Err(codex::steer::NOT_RUNNING.to_string());
+    }
+    let mut input = codex::attach::CodexInput::prepare(
         &engine.spec().workspace,
         &chat,
         text,
@@ -532,8 +557,13 @@ pub(crate) async fn steer_codex(
         documents.unwrap_or_default(),
         &files.unwrap_or_default(),
     )?;
+    let saved = std::mem::take(&mut input.saved);
     let id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    engine.steer(&id, input).await
+    let answer = engine.steer(&id, input).await;
+    if matches!(&answer, Err(why) if why == codex::steer::NOT_RUNNING) {
+        codex::attach::CodexInput::discard(&saved);
+    }
+    answer
 }
 
 #[cfg(test)]

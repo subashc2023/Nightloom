@@ -41,7 +41,13 @@ pub(crate) async fn rewind(
     };
     // A ChatGPT chat (item 1121): the log only. Its next turn forks the
     // Codex thread where the log then stands (`codex::thread_sync`).
-    let cli = match commands::codex::in_codex_chat(session) {
+    let codex = commands::codex::in_codex_chat(session);
+    // Refused where Codex's history cannot be cut (1121 review, findings
+    // 1-2): a message sent into a running reply, or a mark with no turn.
+    if codex {
+        nightloom_service::codex::thread_sync::refuse_cut(session, to)?;
+    }
+    let cli = match codex {
         true => None,
         false => agent_guard.as_mut().map(OnCli::of),
     };
@@ -812,6 +818,10 @@ pub(crate) async fn fork_session(
     // the mark that makes its first turn fork the Codex thread there, so
     // the two chats never write to one thread.
     let codex = commands::codex::in_codex_chat(parent);
+    // Edit-and-send and Retry come here too (1121 review, findings 1-2).
+    if codex {
+        nightloom_service::codex::thread_sync::refuse_cut(parent, upto)?;
+    }
     let cli = match codex {
         true => None,
         false => agent_guard.as_mut().map(OnCli::of),

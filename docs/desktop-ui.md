@@ -2845,7 +2845,13 @@ message; nothing is sent to Codex at the moment of a rewind). So on a ChatGPT ch
   its `hand_off` line through the log; the window draws nothing extra.
 - **Send now mid-reply** on a waiting bubble steers the running turn (`steer_codex`, `state/queue.svelte.ts`
   `steerRow`): taken, the row leaves the queue; "no reply is running" (the turn just ended) puts it first and
-  sends it at once; any other failure keeps it queued and says why.
+  sends it at once; any other failure keeps it queued and says why. Its transcript line reads "Delivered
+  mid-reply — ChatGPT reads it at its next step: “…”". Codex's history can only be cut where a turn starts, so
+  Rewind, Edit and Redo at a message sent this way are greyed with that sentence (`codexMidTurn.ts`) and Rust
+  refuses them (`thread_sync::refuse_cut`), as it refuses a cut in a chat from item 1120's build whose marks
+  name no turn. Edit's Save, a reply's in-place Edit and Remove of one block or reply are greyed too
+  (`engineCaps` `saveEdit`, `removeOne`). Codex's own automatic compaction with the chat's auto-compact off
+  runs only when the context is full.
 - **Attachments** (images, PDFs, office files, other files; +, paste, drop) are taken as on Claude Code
   (`attachFiles.svelte.ts` `takesFiles`) and go to `send_codex` / `steer_codex` / `ask_aside`.
 - A reply's header reads "ChatGPT" and the model's display name (`pickerGroups.ts` `codexWho`).

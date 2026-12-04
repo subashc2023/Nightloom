@@ -23,6 +23,9 @@ pub struct CodexInput {
     /// For the log, so the transcript shows the chips.
     pub images: Vec<ImageInput>,
     pub documents: Vec<DocumentInput>,
+    /// The files [`prepare`](Self::prepare) saved, so a Send-now the turn
+    /// refused can take them back ([`discard`](Self::discard)).
+    pub saved: Vec<std::path::PathBuf>,
 }
 
 fn image_name(i: usize, media_type: &str) -> String {
@@ -74,8 +77,9 @@ impl CodexInput {
                 pages: None,
             })
             .collect();
-        let items = save_chat_files(workspace, folder, &pictures)?
-            .into_iter()
+        let mut saved = save_chat_files(workspace, folder, &pictures)?;
+        let items = saved
+            .iter()
             .map(|path| json!({ "type": "localImage", "path": path.to_string_lossy() }))
             .collect();
         let mut named: Vec<FileInput> = documents
@@ -90,6 +94,7 @@ impl CodexInput {
         if !named.is_empty() {
             let paths = save_chat_files(workspace, folder, &named)?;
             let note = files_note_for(&paths, &named);
+            saved.extend(paths);
             text = if text.trim().is_empty() {
                 note
             } else {
@@ -101,7 +106,17 @@ impl CodexInput {
             items,
             images,
             documents,
+            saved,
         })
+    }
+
+    /// Remove the files a message saved (its `saved`): it was not sent (1121 review,
+    /// finding 11 — a Send-now refused because the reply had ended goes
+    /// again as a normal message, which saves them itself).
+    pub fn discard(saved: &[std::path::PathBuf]) {
+        for path in saved {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 

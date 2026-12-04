@@ -1120,6 +1120,8 @@ async fn ask_codex(
     use nightloom_service::codex::{aside::AsideAsk, attach::CodexInput, thread_sync};
     let seq = ask.seq;
     let stopped = || "the aside was cancelled".to_string();
+    // Read before the chat's lock is taken, as `send_codex` reads it.
+    let log_dir = state.log_dir().await;
     // Where the chat stands, read once its turn (if one runs) lets go.
     let lock = target.lock();
     tokio::pin!(lock);
@@ -1136,14 +1138,15 @@ async fn ask_codex(
             }
         }
     };
-    let (chat, at) = {
+    let (chat, at, auto_compact) = {
         let session = open.as_ref().ok_or("no chat is open")?;
         let at =
             thread_sync::mark(session).ok_or(nightloom_service::codex::aside::NOTHING_TO_READ)?;
-        (session.id.clone(), at)
+        let auto_compact = commands::codex::auto_compact_of(session, &log_dir);
+        (session.id.clone(), at, auto_compact)
     };
     drop(open);
-    let engine = commands::codex::engine_of(state, &chat).ok_or("not connected")?;
+    let engine = commands::codex::engine_of(state, &chat, auto_compact).ok_or("not connected")?;
     let _ = app.emit(
         "aside-phase",
         AsidePhase {

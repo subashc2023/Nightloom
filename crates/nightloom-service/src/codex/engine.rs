@@ -368,12 +368,16 @@ pub const CONTEXT_CEILING: u64 = 1_000_000;
 
 /// What `model_auto_compact_token_limit` is set to when the chat's
 /// auto-compact is off: Codex compacts by itself once the context passes
-/// it, and no context reaches this.
+/// it, and no context reaches this — so Codex compacts **only when the
+/// context is full**: it forces a compaction at the model's whole window
+/// whatever this limit says (1121 review, finding 6; `external`,
+/// openai/codex main `core/src/session/context_window.rs`, not checked
+/// against 0.173.0).
 pub const NEVER_AUTO_COMPACT: i64 = i64::MAX;
 
 /// The `config` every thread is started, resumed and forked with: the
-/// largest window, and Codex's own automatic compaction off when the
-/// chat's auto-compact is.
+/// largest window, and Codex's own automatic compaction only when the
+/// context is full when the chat's auto-compact is off.
 pub(super) fn thread_config(spec: &CodexSpec) -> Value {
     let mut config = json!({ "model_context_window": CONTEXT_CEILING });
     if !spec.auto_compact {
@@ -749,16 +753,19 @@ pub(super) async fn turn(
     // Item 1121: the thread follows the log — after a rewind, an undone
     // compaction or in a forked chat, the thread is forked where the log's
     // newest live mark stands and the chat carries on in the fork.
-    if let Err(e) = super::thread_sync::follow_log(client, loaded, spec, session).await {
-        let gone = e == ClientError::Closed;
-        if says_signed_out(&e) {
-            unanswered(session, spec, out, status::SIGNED_OUT, true);
-        } else {
-            let why = format!("Codex could not go back to where this chat stands: {e}");
-            unanswered(session, spec, out, &why, false);
+    let fell_back = match super::thread_sync::follow_log(client, loaded, spec, session).await {
+        Ok(fell_back) => fell_back,
+        Err(e) => {
+            let gone = e == ClientError::Closed;
+            if says_signed_out(&e) {
+                unanswered(session, spec, out, status::SIGNED_OUT, true);
+            } else {
+                let why = format!("Codex could not go back to where this chat stands: {e}");
+                unanswered(session, spec, out, &why, false);
+            }
+            return gone;
         }
-        return gone;
-    }
+    };
 
     // The thread: the one the log names, resumed when this process has not
     // loaded it (a new process after a restart or a crash); else a new one,
@@ -898,6 +905,9 @@ pub(super) async fn turn(
             .map(String::from),
         ..Stream::default()
     };
+    if let Some(note) = &fell_back {
+        st.notice(note);
+    }
 
     let mut interrupted_at: Option<tokio::time::Instant> = None;
     let mut gone = false;

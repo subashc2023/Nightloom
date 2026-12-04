@@ -88,6 +88,12 @@ impl Inbox {
 }
 
 impl CodexEngine {
+    /// Whether a turn of this chat is taking steers now — asked before a
+    /// Send-now saves its files, so one refused at once saves nothing.
+    pub fn takes_steers(&self) -> bool {
+        self.steers.open.load(Ordering::SeqCst)
+    }
+
     /// Send `input` into the running turn. `Err(NOT_RUNNING)` when no turn
     /// of this chat is streaming; any other `Err` is Codex's refusal in
     /// words. `id` is the window's id for the message.

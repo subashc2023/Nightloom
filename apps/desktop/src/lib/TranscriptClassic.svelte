@@ -276,8 +276,9 @@
                 {#if T.src.chatActions}
                 <button
                   class="ns-btn ghost small"
-                  disabled={!editButtons(T.editing, T.editChips).save}
-                  use:tip={"Keep this chat, with this message reworded from here on"}
+                  disabled={!!T.off.save || !editButtons(T.editing, T.editChips).save}
+                  data-off={T.off.save ? "save" : undefined}
+                  use:tip={T.off.save ?? "Keep this chat, with this message reworded from here on"}
                   onclick={() => void T.commitSave()}
                 >
                   Save
@@ -472,10 +473,10 @@
                        greyed; the row's tip (`controlsTitle`) and each button's say why. -->
                   <button
                     class="tool-btn"
-                    disabled={!!T.off.rewind}
-                    data-off={T.off.rewind ? "rewind" : undefined}
-                    use:tip={T.off.rewind ?? T.src.words?.rewindTip ?? T.rewindTitle}
-                    data-why={T.off.rewind ?? undefined}
+                    disabled={!!(T.off.rewind ?? T.midTurnOff(item.index))}
+                    data-off={T.off.rewind ? "rewind" : T.midTurnOff(item.index) ? "mid-turn" : undefined}
+                    use:tip={T.off.rewind ?? T.midTurnOff(item.index) ?? T.src.words?.rewindTip ?? T.rewindTitle}
+                    data-why={T.off.rewind ?? T.midTurnOff(item.index) ?? undefined}
                     aria-label="Rewind to here"
                     onclick={() => void T.rewindHere(item.index)}
                   >
@@ -499,8 +500,8 @@
                          away; a half-typed draft follows him. -->
                     <button
                       class="tool-btn"
-                      disabled={!!T.off.edit}
-                      use:tip={T.off.edit ?? "Redo: Claude answers this message again, without retyping it. The old reply stays — ‹ › under your message flips between the two."}
+                      disabled={!!(T.off.edit ?? T.midTurnOff(item.index))}
+                      use:tip={T.off.edit ?? T.midTurnOff(item.index) ?? "Redo: Claude answers this message again, without retyping it. The old reply stays — ‹ › under your message flips between the two."}
                       aria-label="Redo the reply to this message"
                       onclick={() => void retryReply(T.redo!.reply)}
                     >
@@ -510,10 +511,10 @@
                   {#if item.editable && (T.src.chatActions || T.src.actions.askEdited)}
                     <button
                       class="tool-btn"
-                      disabled={!!T.off.edit}
-                      data-off={T.off.edit ? "edit" : undefined}
-                      use:tip={T.off.edit ?? T.src.words?.editTip ?? "Edit this message: Save keeps it here with the new text; Send starts a fork from here."}
-                      data-why={T.off.edit ?? undefined}
+                      disabled={!!(T.off.edit ?? T.midTurnOff(item.index))}
+                      data-off={T.off.edit ? "edit" : T.midTurnOff(item.index) ? "mid-turn" : undefined}
+                      use:tip={T.off.edit ?? T.midTurnOff(item.index) ?? T.src.words?.editTip ?? "Edit this message: Save keeps it here with the new text; Send starts a fork from here."}
+                      data-why={T.off.edit ?? T.midTurnOff(item.index) ?? undefined}
                       aria-label="Edit this message"
                       onclick={() => T.beginEdit(item)}
                     >
@@ -657,8 +658,9 @@
               <div class="editor-row">
                 <button
                   class="ns-btn small"
-                  disabled={!editButtons(T.editing).save}
-                  use:tip={"Keep this chat, with this reply reworded from here on"}
+                  disabled={!!T.off.save || !editButtons(T.editing).save}
+                  data-off={T.off.save ? "save" : undefined}
+                  use:tip={T.off.save ?? "Keep this chat, with this reply reworded from here on"}
                   onclick={() => void T.commitSave()}
                 >
                   Save
@@ -684,6 +686,8 @@
               controlsTitle={T.controlsTitle}
               onremove={editable && T.src.chatActions ? (block) => void removeBlock(item.index, block) : null}
               onrestore={editable && T.src.chatActions ? (block) => void restoreBlock(item.index, block) : null}
+              removeOff={T.off.remove}
+              editOff={T.off.save}
               originals={item.originals ?? null}
               diff={T.isDiffOpen(item.index)}
               clock={T.now}
