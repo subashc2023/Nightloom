@@ -594,6 +594,8 @@ async fn turn_body(
     let mut recorder = Recorder::new(session, seed);
     // What a change would lose this turn's cache to (backlog 408).
     recorder.key_cache_from(agent.spec());
+    // Item 1153: a message he sends mid-turn gets its own start snapshot.
+    recorder.snapshot_messages(agent.spec().workspace.clone(), chat_id.to_string());
     // Item 766: the secrets he typed on a card for this chat — every line
     // the CLI prints and every block logged is scrubbed of them, and the
     // CLI's own files at the turn's end. Values past their day go first.

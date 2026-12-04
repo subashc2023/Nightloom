@@ -55,7 +55,9 @@ vi.mock("./api", async (importOriginal) => ({
   transcript: vi.fn(async () => base),
   setUndoMenu: vi.fn(async () => {}),
 }));
-const { app, rewindTo, rewindChoice, answerRewindConfirm, runToastAction } = await import("./state.svelte");
+const { app, rewindTo, rewindChoice, answerRewindConfirm, runToastAction, askBeforeRewindingFiles } = await import("./state.svelte");
+// Item 1153: the confirm is off by default; these tests of it turn it on.
+askBeforeRewindingFiles(true);
 
 const full: Plan = {
   git: true,
@@ -163,9 +165,9 @@ describe("item 1087: a rewind after file changes asks, and restores by default",
     ]);
     // his.md changed after the turn: not sent, not overwritten.
     expect(JSON.stringify(restores())).not.toContain("his.md");
-    expect(app.rewindRestore!.done).toContain("Restored 2 files");
-    expect(app.rewindRestore!.done).toContain("moved 1 the turns made");
-    expect(app.toasts.some((t) => t.text.includes("files restored"))).toBe(true);
+    // Item 1153: no card stays; the rewind's line says what happened.
+    expect(app.rewindRestore).toBeNull();
+    expect(app.toasts.some((t) => t.text.includes("2 files put back, 1 new file to the trash, 1 file you changed since left as it is"))).toBe(true);
     // The folder was read once: no second plan after the rewind.
     expect(calls.filter((c) => c.cmd === "rewind_files")).toHaveLength(1);
   });
@@ -209,7 +211,7 @@ describe("item 1087: a rewind after file changes asks, and restores by default",
     answerRewindConfirm("files", { "his.md": true });
     await going;
     expect(restores()[0].args).toEqual({ chat: "chat-1", root: "/proj", from: "S", guard: "E", paths: ["notes.md", "his.md"], added: [], overwrite: ["his.md"] });
-    expect(app.rewindRestore!.done).toContain("1 changed-since copy kept in /cfg/rewound/x/overwritten");
+    expect(app.rewindRestore).toBeNull();
   });
   it("every file unticked is Messages only", async () => {
     const going = rewindTo(2, true);
@@ -235,13 +237,13 @@ describe("item 1087: a rewind after file changes asks, and restores by default",
     expect(rewindCall).toHaveBeenCalledTimes(1);
     expect(calls.filter((c) => c.cmd === "rewind_files")).toHaveLength(1);
   });
-  it("a rewind from the phone is not asked on the Mac: messages only, and the card offers the files", async () => {
+  it("a rewind from the phone is not asked on the Mac, and its files go back with it (item 1153)", async () => {
     await rewindTo(2, AT);
     await settle();
     expect(app.rewindConfirm).toBeNull();
     expect(rewindCall).toHaveBeenCalledTimes(1);
-    expect(restores()).toHaveLength(0);
-    expect(app.rewindRestore?.files).toHaveLength(4);
+    expect(restores()).toHaveLength(2);
+    expect(app.rewindRestore).toBeNull();
   });
   it("a folder slow to read does not hold the rewind: messages go, the card offers the files after", async () => {
     vi.useFakeTimers();
@@ -255,7 +257,9 @@ describe("item 1087: a rewind after file changes asks, and restores by default",
     expect(restores()).toHaveLength(0);
     open();
     await vi.advanceTimersByTimeAsync(1);
-    expect(app.rewindRestore?.files).toHaveLength(4);
+    // Item 1153: when the folder answers, its files go back, with a line.
+    expect(restores()).toHaveLength(2);
+    expect(app.toasts.some((t) => t.text.startsWith("Rewound files: 2 files put back"))).toBe(true);
   });
   it("another chat opened while the confirm stood: nothing is rewound there", async () => {
     const choice = rewindChoice(2, true);
@@ -377,9 +381,9 @@ describe("item 1103: no snapshot holds a written file", () => {
     rewindCall.mockImplementationOnce(async () => [...app.events, { event: "rewind", to: 2, at: AT }] as SessionEvent[]);
     await rewindTo(2, AT);
     await settle();
+    // Item 1153: the card names the file in plain words, no note.
     const note = app.rewoundWrites?.note ?? "";
     expect(app.rewoundWrites?.files).toHaveLength(1);
     expect(note).not.toMatch(/changed no files/);
-    expect(note).toMatch(/No snapshot holds/);
   });
 });

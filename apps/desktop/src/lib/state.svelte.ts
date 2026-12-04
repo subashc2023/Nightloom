@@ -190,7 +190,7 @@ import { peekNew, viewMark, sameView, adoptOpen, settleTurnView, openSession, co
 import { loadLastProject, loadLastProjectName, saveLastProject, loadDreamPrefs, loadPalette, loadLayout, viewport, loadReadPages, DREAM_ENGINE, DREAM_PREFS_VERSION, parseDreamPrefs, saveDreamPrefs, PALETTES, applyPalette, setPalette, SIDEBAR_MIN, SIDEBAR_MAX, toggleSidebar, sidebarColumn, SIDEBAR_SHARE, fitSidebar, sidebarShown, setSidebarWidth, paneWidth, setPaneWidth, READ_KEY, type Palette, type DreamPrefs, type Layout } from "./state/prefs.svelte";
 import { nextModel } from "./nextChatModel.svelte";
 import { runMenuCommand, menuInterceptors, providerPills, switchProvider, toggleEngine, pickerModels, switchModel, switchModelAt, loadContextLimits } from "./state/menu.svelte";
-import { rewindTo, rewindChoice, answerRewindConfirm, setAsideRewound, keepRewound, restoreRewound, keepRewindFiles, undoRestore } from "./state/rewind.svelte";
+import { rewindTo, rewindChoice, answerRewindConfirm, setAsideRewound, keepRewound, restoreRewound, keepRewindFiles, undoRestore, untrashRewound, askBeforeRewindingFiles } from "./state/rewind.svelte";
 import { addToast, TOAST_MS, ACTION_TOAST_MS, IMPORTANT_TOAST_MS, dismissToast, runToastAction, holdToast, releaseToast, copyToast, progressToast, updateToast, settleToast } from "./state/toasts.svelte";
 import { turnMissToast } from "./cacheCost";
 import { inViewLane } from "./viewLane";
@@ -203,7 +203,7 @@ import { restoreDismiss, takeDismissNote } from "./askDismiss.svelte";
 import { resolveAsideApproval } from "./asideAsk.svelte";
 import { loadCentreMode, loadNeedsSeen, type CentreMode } from "./oneButton";
 export { TOAST_MS, ACTION_TOAST_MS, IMPORTANT_TOAST_MS, addToast, dismissToast, runToastAction, holdToast, releaseToast, copyToast, progressToast, updateToast, settleToast };
-export { rewindTo, rewindChoice, answerRewindConfirm, setAsideRewound, keepRewound, restoreRewound, keepRewindFiles, undoRestore };
+export { rewindTo, rewindChoice, answerRewindConfirm, setAsideRewound, keepRewound, restoreRewound, keepRewindFiles, undoRestore, untrashRewound, askBeforeRewindingFiles };
 export { menuInterceptors, runMenuCommand, providerPills, switchProvider, toggleEngine, pickerModels, switchModel, switchModelAt, loadContextLimits };
 export { saveLastProject, DREAM_ENGINE, DREAM_PREFS_VERSION, parseDreamPrefs, saveDreamPrefs, PALETTES, applyPalette, setPalette, SIDEBAR_MIN, SIDEBAR_MAX, toggleSidebar, sidebarColumn, SIDEBAR_SHARE, fitSidebar, sidebarShown, setSidebarWidth, paneWidth, setPaneWidth, READ_KEY };
 export type { DreamPrefs, Palette, Layout };

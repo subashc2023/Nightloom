@@ -78,6 +78,12 @@ pub(crate) async fn set_aside_files(
         .map(|w| PathBuf::from(w.trim()))
         .filter(|w| !w.as_os_str().is_empty());
     blocking(move || -> Result<_, String> {
+        // Item 1153: the rewound folder is a trash that forgets after 30 days.
+        set_aside::purge_old(
+            &root,
+            chrono::Local::now().date_naive(),
+            set_aside::KEEP_DAYS,
+        );
         Ok(set_aside::set_aside(
             &root,
             &stamp,
@@ -86,6 +92,47 @@ pub(crate) async fn set_aside_files(
         ))
     })
     .await
+}
+
+/// Item 1153: put back the files a rewound turn edited when no snapshot
+/// holds them, from the turn's own Edit calls (`set_aside::undo_edits`);
+/// each file's text before the undo is kept in the rewound folder.
+#[tauri::command]
+pub(crate) async fn undo_tool_edits(
+    chat: Option<String>,
+    workspace: Option<String>,
+    edits: Vec<set_aside::ToolEdit>,
+) -> Result<set_aside::Undone, String> {
+    let root = project::config_dir()
+        .ok_or("no config folder to keep the files' text in")?
+        .join("rewound");
+    let short: String = chat.unwrap_or_default().chars().take(8).collect();
+    let mut stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S").to_string();
+    if !short.is_empty() {
+        stamp = format!("{stamp}-{short}");
+    }
+    let stamp = fresh_stamp(&root, &stamp);
+    let workspace = workspace
+        .map(|w| PathBuf::from(w.trim()))
+        .filter(|w| !w.as_os_str().is_empty());
+    blocking(move || -> Result<_, String> {
+        Ok(set_aside::undo_edits(
+            &root,
+            &stamp,
+            workspace.as_deref(),
+            &edits,
+        ))
+    })
+    .await
+}
+
+/// Item 1153: the Undo of a rewind's files that no snapshot held
+/// (`set_aside::put_back`).
+#[tauri::command]
+pub(crate) async fn put_back_files(
+    items: Vec<set_aside::PutBack>,
+) -> Result<set_aside::Undone, String> {
+    blocking(move || -> Result<_, String> { Ok(set_aside::put_back(&items)) }).await
 }
 
 /// What Rewind's "restore files too" would put back (item 765): the files
@@ -217,6 +264,12 @@ pub(crate) async fn restore_rewound_files(
     }
     let stamp = fresh_stamp(&aside_root, &stamp);
     blocking(move || {
+        // Item 1153: the rewound folder is a trash that forgets after 30 days.
+        set_aside::purge_old(
+            &aside_root,
+            chrono::Local::now().date_naive(),
+            set_aside::KEEP_DAYS,
+        );
         restore_files(
             &aside_root,
             &stamp,

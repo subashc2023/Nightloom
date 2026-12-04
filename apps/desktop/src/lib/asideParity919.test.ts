@@ -75,9 +75,10 @@ const DECISIONS: Record<string, string> = {
     "n/a: the 85% stop line holds the chat's turn (189); an aside runs only while the chat's turn does not (the agent lock)",
   "T.isChat && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms > BudgetStopCard": "n/a: as its branch",
   "T.isChat && app.error": "counterpart: lib/AsideTranscript.svelte :: aside-stalled",
-  "T.isChat && app.rewindRestore && app.rewindRestore.session === app.activeSessionId":
+  "T.isChat && app.rewindRestore && !app.rewindRestore.auto && app.rewindRestore.session === app.activeSessionId":
     "counterpart: lib/AsideTranscript.svelte :: rewind",
-  "T.isChat && app.rewoundWrites && app.rewoundWrites.session === app.activeSessionId":
+  // Item 1153: the card is its own component now (same decision as before).
+  "T.isChat > RewoundFilesCard":
     "n/a: the rewound files are the chat's checkpoints; an aside's changes go to the chat as a note (775)",
   "T.isChat && !app.connection && app.connectError && !app.connecting":
     "counterpart: lib/AsideTranscript.svelte :: An aside is answered by Claude Code — connect it to ask",

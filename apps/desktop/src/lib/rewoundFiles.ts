@@ -38,6 +38,9 @@ export interface RewoundWrites {
   /** Item 765: why the files cannot be restored instead (not a git
    *  folder, or no snapshot of the turn). */
   note?: string | null;
+  /** Item 1153: where the card's trash went, and how its Undo puts them back. */
+  folder?: string | null;
+  back?: PutBack[];
 }
 
 const FILE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
@@ -237,4 +240,157 @@ export interface SetAsideResult {
 /** Move `paths` into a dated folder outside the project (never deleted). */
 export function setAsideFiles(chat: string | null, workspace: string | null, paths: string[]): Promise<SetAsideResult> {
   return invoke("set_aside_files", { chat, workspace, paths });
+}
+
+/** Item 1153: Nightloom's own bookkeeping — a chat's thread notes and logs
+ *  under `.agents/threads/`, and anything under `~/.nightloom/`. Rewound
+ *  with the turn like any file when a snapshot holds it; never put to him
+ *  as a question. */
+export function isBookkeeping(path: string): boolean {
+  return /(^|\/)\.agents\/threads\//.test(path) || /(^|\/)\.nightloom\//.test(path);
+}
+
+/** One Edit a rewound turn made, as its tool call named it (item 1153). */
+export interface ToolEdit {
+  path: string;
+  old: string;
+  new: string;
+  all: boolean;
+}
+
+/**
+ * Item 1153: the rewound turns' Edit and MultiEdit calls in the order they
+ * ran (failed calls left out), and the files a Write or NotebookEdit
+ * replaced — those cannot be undone from the calls, which do not carry the
+ * text that was there.
+ */
+export function rewoundEdits(events: SessionEvent[], live: boolean[], to: number): { edits: ToolEdit[]; whole: string[] } {
+  const failed = new Set<string>();
+  for (let i = to; i < events.length; i++) {
+    const e = events[i];
+    if (live[i] && e.event === "tool_result" && e.is_error === true) failed.add(e.tool_use_id);
+  }
+  const edits: ToolEdit[] = [];
+  const whole: string[] = [];
+  for (let i = to; i < events.length; i++) {
+    const e = events[i];
+    if (!live[i] || e.event !== "assistant_message") continue;
+    for (const b of e.blocks) {
+      if (b.type !== "tool_use" || failed.has(b.id) || !FILE_TOOLS.has(b.name)) continue;
+      const path = inputPath(b.input);
+      if (!path) continue;
+      const o = (b.input ?? {}) as Record<string, unknown>;
+      const one = (x: Record<string, unknown>) =>
+        typeof x.old_string === "string" && typeof x.new_string === "string"
+          ? { path, old: x.old_string, new: x.new_string, all: x.replace_all === true }
+          : null;
+      if (b.name === "Edit") {
+        const ed = one(o);
+        if (ed) edits.push(ed);
+        else if (!whole.includes(path)) whole.push(path);
+      } else if (b.name === "MultiEdit" && Array.isArray(o.edits)) {
+        for (const x of o.edits) {
+          const ed = x && typeof x === "object" ? one(x as Record<string, unknown>) : null;
+          if (ed) edits.push(ed);
+          else if (!whole.includes(path)) whole.push(path);
+        }
+      } else if (!whole.includes(path)) whole.push(path);
+    }
+  }
+  return { edits, whole };
+}
+
+/** What a rewind with no snapshot does with the files (item 1153). */
+export interface FallbackPlan {
+  /** Made by the turn: moved to the trash. */
+  trash: string[];
+  /** Edited by the turn's Edit calls: undone from them. */
+  undo: ToolEdit[];
+  /** His files nothing can put back: the card asks about these only. */
+  left: RewoundWrite[];
+}
+
+/** Whether `path` is in the chat's folder (a relative path is). */
+function inside(path: string, workspace: string | null): boolean {
+  if (!path.startsWith("/")) return true;
+  if (!workspace) return false;
+  const w = workspace.replace(/\/+$/, "");
+  return path === w || path.startsWith(`${w}/`);
+}
+
+/**
+ * Item 1153: with no snapshot of the turn, what can still be rewound from
+ * the transcript: files the turn made go to the trash; files its Edit
+ * calls changed are undone from them. What is left — a file a Write
+ * replaced, or one a shell command looks like it wrote — is his to decide,
+ * unless it is Nightloom's own bookkeeping (left alone, never asked about).
+ * A shell guess outside the chat's folder is not listed.
+ */
+export function fallbackPlan(written: RewoundWrite[], edits: { edits: ToolEdit[]; whole: string[] }, workspace: string | null): FallbackPlan {
+  const trash: string[] = [];
+  const undo: ToolEdit[] = [];
+  const left: RewoundWrite[] = [];
+  for (const w of written) {
+    if (w.how === "created") {
+      trash.push(w.path);
+      continue;
+    }
+    const mine = edits.edits.filter((e) => e.path === w.path);
+    if (w.how === "edited" && mine.length > 0 && !edits.whole.includes(w.path)) {
+      undo.push(...mine);
+      continue;
+    }
+    if (isBookkeeping(w.path)) continue;
+    if (w.how === "shell" && !inside(w.path, workspace)) continue;
+    left.push(w);
+  }
+  return { trash, undo, left };
+}
+
+/** What `undo_tool_edits` did (item 1153). */
+export interface UndoneEdits {
+  restored: string[];
+  skipped: { path: string; why: string }[];
+  /** Each file's text before the undo, kept (its own undo's source). */
+  kept?: { from: string; to: string }[];
+}
+
+/** Item 1153: one file the rewind's Undo puts back — `copy` to `to`;
+ *  `over` writes over what is there (an undone edit's kept text). */
+export interface PutBack {
+  to: string;
+  copy: string;
+  over: boolean;
+}
+
+export function putBackFiles(items: PutBack[]): Promise<UndoneEdits> {
+  return invoke("put_back_files", { items });
+}
+
+export function undoToolEdits(chat: string | null, workspace: string | null, edits: ToolEdit[]): Promise<UndoneEdits> {
+  return invoke("undo_tool_edits", { chat, workspace, edits });
+}
+
+/** Item 1153: a file as the card shows it — its name, and the folder it is
+ *  in (the full path rides on hover). */
+export function shortName(path: string): { name: string; folder: string } {
+  const parts = path.replace(/\/+$/, "").split("/").filter(Boolean);
+  const name = parts.pop() ?? path;
+  return { name, folder: parts.pop() ?? "" };
+}
+
+/** Item 1153: the card's one sentence — what happened, and what each
+ *  choice does. No jargon. */
+export function leftSentence(n: number): string {
+  const files = n === 1 ? "1 file" : `${n} files`;
+  const them = n === 1 ? "it" : "them";
+  return `The undone turn changed ${files} Nightloom can't put back. Keep ${them} as ${n === 1 ? "it is" : "they are"}, or move ${them} to the trash (kept 30 days)?`;
+}
+
+/** Item 1153: the rewind's quiet line — what happened to the files. */
+export function filesLine(put: number, trashed: number): string {
+  const out: string[] = [];
+  if (put > 0) out.push(put === 1 ? "1 file put back" : `${put} files put back`);
+  if (trashed > 0) out.push(trashed === 1 ? "1 new file to the trash" : `${trashed} new files to the trash`);
+  return out.join(", ");
 }
