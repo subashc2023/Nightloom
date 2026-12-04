@@ -71,6 +71,15 @@ describe("the Gemini picker group", () => {
   });
 });
 
+describe("names before a list is cached (shots finding 1)", () => {
+  it("a raw Gemini id reads as a name", async () => {
+    const { geminiModelLabel } = await import("./geminiState.svelte");
+    expect(geminiModelLabel([], "gemini-3-pro")).toBe("Gemini 3 Pro");
+    expect(geminiModelLabel([], "")).toBe("Antigravity's default");
+    expect(geminiModelLabel(models, "gemini-3-flash")).toBe("Gemini 3 Flash");
+  });
+});
+
 describe("the Gemini Accounts row", () => {
   const input = { running: false, working: null, error: null, phase: "idle" as const };
   it("not installed: Sign in greyed with the install-first line, the install hint shown", () => {

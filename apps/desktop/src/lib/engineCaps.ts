@@ -236,5 +236,5 @@ export function engineLabel(engine: Engine | string | null | undefined): string 
 /** The top bar chip's second word on a subscription engine; null on the API
  *  engine, whose chip names its provider. */
 export function engineChipWord(engine: Engine | string | null | undefined): string | null {
-  return engine === "claude-code" ? "subscription" : engine === "codex" ? "ChatGPT" : engine === "gemini" ? "Gemini" : null;
+  return engine === "claude-code" ? "subscription" : engine === "codex" ? "ChatGPT" : engine === "gemini" ? "Google AI Pro" : null;
 }

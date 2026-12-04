@@ -48,5 +48,15 @@ export function geminiLimitOf(chat: string | null): string | null {
 export function geminiModelLabel(models: readonly GeminiModel[], id: string): string {
   const t = id.trim();
   if (!t) return "Antigravity's default";
-  return models.find((m) => m.id === t)?.display_name ?? t;
+  return models.find((m) => m.id === t)?.display_name ?? prettyGeminiId(t);
+}
+
+/** An id no cached list names, as he reads it: `gemini-3-pro` → "Gemini 3 Pro" (1125w2 shots, finding 1:
+ *  before the first turn caches the list, the raw id showed). Anything else is returned as is. */
+export function prettyGeminiId(id: string): string {
+  if (!/^gemini-/i.test(id)) return id;
+  return id
+    .split("-")
+    .map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1) : w))
+    .join(" ");
 }
