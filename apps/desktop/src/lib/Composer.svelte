@@ -286,6 +286,7 @@
   import { forkAsideAt } from "./state/asides.svelte";
   import { composerShows } from "./asideControls";
   import { pickText } from "./pick";
+  import { INLINE_TOOLS, TOOL_GAP, TOOL_GUESS, inlineToolCount, inlineToolRoom, type InlineTool } from "./asideInlineTools";
   import { scheduleAsideSave } from "./asides.svelte";
   import {
     prewarmAfterTurn,
@@ -3770,9 +3771,42 @@
   });
   let rowEl = $state<HTMLElement | null>(null);
   let rowFold = $state("0");
+  // Item 1124: a small aside's line holds as many of the row's left tools as fit beside ⋯ (asideInlineTools.ts);
+  // the rest stay in the ⋯ menu. Widths are measured once drawn (a first guess before), so the count settles.
+  let inlineEl = $state<HTMLElement | null>(null);
+  let inlineN = $state(0);
+  let linePad = $state(128);
+  const toolW: Record<InlineTool, number> = { ...TOOL_GUESS };
+  const lineTools = $derived(INLINE_TOOLS.filter((t) => t !== "drafts" || history.length > 0));
+  const inlineShown = $derived<InlineTool[]>(fit < 2 ? lineTools.slice(0, inlineN) : []);
+  const menuPicks = $derived(lineTools.filter((t) => t !== "attach" && !inlineShown.includes(t)));
+  function refitLine(row: HTMLElement): void {
+    for (const el of inlineEl ? [...inlineEl.querySelectorAll<HTMLElement>(":scope > [data-tool]")] : []) {
+      const t = el.dataset.tool as InlineTool;
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) toolW[t] = Math.ceil(w);
+    }
+    const rowW = row.getBoundingClientRect().width;
+    const toolsW = inlineEl && inlineShown.length > 0 ? inlineEl.getBoundingClientRect().width + TOOL_GAP : 0;
+    const boxW = root?.getBoundingClientRect().width ?? 0;
+    if (!(boxW > 0)) return;
+    const n = inlineToolCount(
+      lineTools.map((t) => toolW[t]),
+      inlineToolRoom(boxW, rowW - toolsW),
+    );
+    if (n !== inlineN) inlineN = n;
+    linePad = Math.max(128, Math.ceil(rowW) + 12);
+  }
   function refoldRow(): void {
     const row = rowEl;
     if (!row) return;
+    if (fit < 2) {
+      // The line is absolute (sized by what it holds), so nothing overflows to measure: the tools take their
+      // compact forms (fold 4: Attach's icon, the pickers' short values) and the count does the fitting.
+      rowFold = "4";
+      refitLine(row);
+      return;
+    }
     rowFold = String(
       foldToFit(row, () => [...row.children].filter((e) => !e.classList.contains("spacer")), ROW_FOLD_MAX),
     );
@@ -3782,6 +3816,8 @@
     if (!row || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => refoldRow());
     ro.observe(row);
+    // Item 1124: the box's own width decides how many tools the small aside's line holds.
+    if (root) ro.observe(root);
     return () => ro.disconnect();
   });
   $effect(() => {
@@ -4794,6 +4830,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="ta-wrap"
+      style:padding-right={fit < 2 ? `${linePad}px` : undefined}
       onkeyup={recordCaret}
       onmouseup={() => {
         recordCaret();
@@ -4897,6 +4934,15 @@
         <!-- Item 1055 (his "when it's this small … all those options as drop down menu … at most one line"): a small
              aside's box keeps Send ▾ / Stop in its one row (or in the box's own line, `fit` 0); every other control is
              in this menu, the same buttons the full row draws. -->
+        <!-- Item 1124: ~~every other control~~ — the left tools that fit (Attach, model, effort, drafts, in order)
+             sit here beside ⋯; the menu holds the rest. -->
+        {#if inlineShown.length > 0}
+          <span class="inline-tools" bind:this={inlineEl} data-inline-tools={inlineShown.length}>
+            {#each inlineShown as t (t)}
+              <span class="it" data-tool={t}>{#if t === "attach"}{@render attachBtn()}{:else}{@render boxPicks(false, [t])}{/if}</span>
+            {/each}
+          </span>
+        {/if}
         <span class="pick-wrap more-wrap">
           <button
             class="pick-btn more-btn"
@@ -5088,8 +5134,10 @@
       {/if}
   {/snippet}
   <!-- Item 1069: `withAttach` false in a small aside's ⋯ menu, where Attach sits with the other actions. -->
-  {#snippet boxPicks(withAttach = true)}
+  <!-- Item 1124: `only` draws just the named pickers (a small aside's line, or what its ⋯ menu still holds). -->
+  {#snippet boxPicks(withAttach = true, only: readonly string[] | null = null)}
       {#if withAttach}{@render attachBtn()}{/if}
+      {#if !only || only.includes("model")}
       <!-- The model and effort buttons (backlog 112, board 10's A): each
            opens its menu above; the top bar's chip no longer names the
            model (blocker 141). ~~Disabled while a turn runs or a connect
@@ -5120,6 +5168,8 @@
           {@render pickMenu(aside ? "This aside's model" : "Model", aside ? "the chat's unless picked here" : codexMode ? "by account" : agentMode ? "by account · one row per family" : `${models.length} in the picker · Settings picks which`)}
         {/if}
       </span>
+      {/if}
+      {#if !only || only.includes("effort")}
       <span class="pick-wrap">
         <button
           class="pick-btn"
@@ -5152,7 +5202,8 @@
       <!-- Earlier drafts (nightshift backlog 158): the ring of texts that
            left this box. Shown only once there is one; never locked, since
            a lost draft is wanted most while a turn runs. -->
-      {#if history.length > 0}
+      {/if}
+      {#if history.length > 0 && (!only || only.includes("drafts"))}
         <span class="pick-wrap">
           <button
             class="pick-btn"
@@ -5237,10 +5288,12 @@
            shows (three equal switches), the actions (attach, Queue, Ask aside, Council, Hand off), and the cache
            (keep warm, the cache line; hidden when there is neither). The token estimate is the menu's foot. -->
       {#if asideBlock}<div class="more-line" role="status">{@render asideLine()}</div>{/if}
+      {#if menuPicks.length > 0}
       <section class="more-sec more-model" aria-label="Model">
         <div class="more-k" aria-hidden="true">model</div>
-        <div class="more-picks">{@render boxPicks(false)}</div>
+        <div class="more-picks">{@render boxPicks(false, menuPicks)}</div>
       </section>
+      {/if}
       {#if fit !== 1}
       <section class="more-sec more-show" aria-label="Show">
         <div class="more-k" aria-hidden="true">show</div>
@@ -5253,7 +5306,7 @@
       <section class="more-sec more-act" aria-label="Actions">
         <div class="more-k" aria-hidden="true">actions</div>
         <div class="more-acts">
-          {@render attachBtn()}
+          {#if !inlineShown.includes("attach")}{@render attachBtn()}{/if}
           {#if fit < 2 && busy}
             <button
               class="ns-btn ghost small act"
@@ -6081,6 +6134,17 @@
   }
   .composer.aside.fit-inline .ta-wrap {
     padding-right: 128px;
+  }
+  /* Item 1124: the tools the small aside's line holds, beside ⋯ — one line, never wrapping. */
+  .inline-tools {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .inline-tools > .it {
+    display: inline-flex;
+    align-items: center;
   }
   .composer.aside.fit-inline .card {
     min-height: 44px;
