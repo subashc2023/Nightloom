@@ -653,6 +653,59 @@ function texOfRun(run: Item[]): string {
   return parts.join(" ");
 }
 
+/**
+ * Item 1167 (his "not sure why only one of these lines got math formatted"):
+ * a line that is nothing but algebra — numbers (decimals, negatives), one-letter
+ * variables and coefficients (0.5x, -4.5x, 4ac), function and Greek names,
+ * operators, parentheses — with a relation (=, <, >, <=, >=, !=, ≤, ≥, ≠) or at
+ * least two arithmetic operators, at least one digit and one variable. The token
+ * reader alone saw "0.5x", "0.05(10", "-3.95" and "3.95/4.5" as words, so such a
+ * line was plain or, where a run survived, half wrapped. Any word (two or more
+ * letters that are not a name, a coefficient's letters or a unit) leaves the line
+ * to the token reader: "x-ray in 3 - 4 days", "B-52", "5 - 6pm".
+ */
+function wholeLineMath(line: string): { from: number; to: number; src: string; tex: string } | null {
+  // A list marker before the formula ("c. ", "2) ", "- ") stays outside it.
+  const lead = /^\s*(?:(?:[A-Za-z]|\d{1,2})[.)]\s+|[-*•]\s+)?/.exec(line)![0].length;
+  let core = line.slice(lead).replace(/\s+$/, "");
+  // A sentence's full stop or comma after the formula stays outside it.
+  core = core.replace(/[.,;:]$/, "");
+  if (!core || !/^[0-9A-Za-z.\s+\-*/^=<>!≤≥≠()]+$/.test(core)) return null;
+  if (!/\d/.test(core) || !balanced(core)) return null;
+  const relation = /<=|>=|!=|[=<>≤≥≠]/.test(core);
+  const arith = (core.replace(/\s+/g, "").match(/[\w)][+\-*/^](?=[\w(.])/g) ?? []).length;
+  if (!relation && arith < 2) return null;
+  // Code, not algebra: "i++", "x--", "a ** b", "==", "->", "<<".
+  if (/!(?!=)/.test(core) || /->|=>|==|<<|>>|\+\+|--|\*\*|\/\//.test(core)) return null;
+  // A named call ("T(n)", "f(x)") is the token reader's to judge (item 1152's
+  // "T(n) = 2T(n/2) + n" stays plain); a number before a paren is a product.
+  for (const m of core.matchAll(/([A-Za-z]+)\s*\(/g)) if (!FUNCS.has(m[1]) && !GREEK.has(m[1]) && m[1] !== "sqrt") return null;
+  let variable = false;
+  for (const m of core.matchAll(/(\d*\.?\d*)([A-Za-z]+)/g)) {
+    const [, num, letters] = m;
+    if (FUNCS.has(letters) || GREEK.has(letters) || letters === "sqrt") {
+      variable = true;
+      continue;
+    }
+    if (letters.length === 1) {
+      if (!WEAK.has(letters) || num) variable = true;
+      continue;
+    }
+    // "4ac": a coefficient's two letters; never a unit ("6pm", "10km").
+    if (letters.length === 2 && num && isCoef(num.replace(/^.*\./, "1") + letters)) {
+      variable = true;
+      continue;
+    }
+    return null;
+  }
+  if (!variable) return null;
+  // Read as typed; "≤ ≥ ≠" (item 1166 types them) as their AsciiMath pairs.
+  const src = core.replace(/≤/g, "<=").replace(/≥/g, ">=").replace(/≠/g, "!=");
+  const tex = texOf(src);
+  if (!rendersAsTex(tex)) return null;
+  return { from: lead, to: lead + core.length, src: core, tex };
+}
+
 /** Every span of typed maths in `text`, in order — and, since item 479,
  *  every run of bare LaTeX (`bareLatex.ts`), which wins where they overlap. */
 export function findTypedMath(text: string): TypedMathSpan[] {
@@ -670,6 +723,16 @@ export function findTypedMath(text: string): TypedMathSpan[] {
       const lp = prot
         .filter(([p, q]) => p < end && q > base)
         .map(([p, q]): [number, number] => [Math.max(p, base) - base, Math.min(q, end) - base]);
+      // Item 1167: a line that is all algebra is one formula, whole — never its
+      // tail alone ("0.5x + 5 - 5x <= 1.05" rendered only "5 - 5x <= 1.05").
+      // A number over a number ("3.95/4.5") is read as a path or a date and
+      // protected; inside a line of algebra it is a fraction.
+      const whole = lp.every(([p, q]) => /^[\d./]+$/.test(line.slice(p, q))) ? wholeLineMath(line) : null;
+      if (whole) {
+        typed.push({ from: base + whole.from, to: base + whole.to, src: whole.src, tex: whole.tex });
+        base = end + 1;
+        continue;
+      }
       for (const run of spansOf(items(line, lp))) {
         const from = base + run[0].from;
         const to = base + run[run.length - 1].to;
