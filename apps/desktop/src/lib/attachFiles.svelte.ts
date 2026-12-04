@@ -430,7 +430,7 @@ export async function acceptFiles(
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const isText = looksLikeText(bytes);
-      const d = decide(describe(file), file.size, isText, engineNow());
+      const d = decide(describe(file), file.size, isText, engineNow(), app.connection?.engine === "codex" ? "ChatGPT" : "Claude Code");
       if (d.as === "refuse") {
         addToast(d.why);
         continue;

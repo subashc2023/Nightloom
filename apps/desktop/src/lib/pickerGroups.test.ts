@@ -1,3 +1,4 @@
+import { CODEX_HOME } from "./engineCaps";
 import { describe, expect, it } from "vitest";
 import {
   ACCOUNTS_HINT, briefPrompt, chatgptGroup, claudeRowFrom, codexEffortLabel, codexEffortRows, codexModelLabel, codexPaletteRows, codexStateOf, connectErrorAction,
@@ -77,7 +78,7 @@ describe("the ChatGPT group", () => {
   });
   it("Home disables ChatGPT rows, with the reason", () => {
     const rows = chatgptGroup(args({ inHome: true }));
-    expect(rows.every((r) => r.disabled && r.title === "Home runs on Claude")).toBe(true);
+    expect(rows.every((r) => r.disabled && r.title === CODEX_HOME)).toBe(true);
   });
 });
 
@@ -129,7 +130,7 @@ describe("names, effort, ⌘K, the rail card", () => {
     expect(engineCard(base).disabled).toBeNull();
     expect(engineCard({ ...base, status: ST({ installed: false }), models: [] }).disabled).toBe(`Codex is not installed. ${ACCOUNTS_HINT}`);
     expect(engineCard({ ...base, status: ST({ signed_in: false }), models: [] }).disabled).toBe(`ChatGPT is signed out. ${ACCOUNTS_HINT}`);
-    expect(engineCard({ ...base, inHome: true }).disabled).toBe("Home runs on Claude");
+    expect(engineCard({ ...base, inHome: true }).disabled).toBe(CODEX_HOME);
     expect(engineCard({ ...base, hasMessages: true }).disabled).toMatch(/^Pick a ChatGPT model from the model button/);
     // The chat's own engine: its card is never off (it is the lit one).
     expect(engineCard({ ...base, engine: "codex", hasMessages: true }).disabled).toBeNull();

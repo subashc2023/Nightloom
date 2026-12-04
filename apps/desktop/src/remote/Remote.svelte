@@ -111,7 +111,7 @@
   import { keyPicks } from "../lib/cardKeys";
   import { filterToolRows, phoneTools } from "./toolView.svelte";
   // Wave 8B F2 (item 300): replies in order, code blocks, the keyboard.
-  import { aimAction, checkpointAction, liveSegments, retryStopping, sentOf } from "./client";
+  import { aimAction, checkpointAction, liveSegments, queuedNote, retryStopping, sentOf } from "./client";
   // Item 966: the app's slash commands, the table the Mac's boxes read.
   import { effortLevel, newKind, parseCommand, pickRow, type TypedCommand } from "../lib/appCommands";
   import { retryText } from "../lib/retryLine";
@@ -2143,7 +2143,8 @@
         // The Mac has it behind the running turn (backlog 132): it lands
         // in the transcript when its own turn runs, so nothing is drawn
         // yet — a row drawn now would vanish on the re-read.
-        note("The Mac is mid-turn — Claude takes your message as soon as it can");
+        // Item 1121 wave 2 (d): a ChatGPT reply takes no message mid-reply from here; it goes when the reply ends.
+        note(queuedNote(remote.engine));
         return;
       }
       live = emptyTurn();

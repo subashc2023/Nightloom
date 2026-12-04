@@ -1136,6 +1136,12 @@ impl ServeHost {
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
+        // Item 1121 wave 2 (d): a ChatGPT chat's aside forks its Codex
+        // thread, which only the Mac can reach — Away's one line, not the
+        // "no session yet" one below.
+        if crate::codex::is_codex_chat(&session) {
+            return Err(crate::codex::PHONE_REFUSAL.into());
+        }
         match session.agent_session() {
             Some((agent, _)) if agent == AGENT => {}
             _ => {
@@ -5593,6 +5599,37 @@ mod job_hold_tests {
         assert_eq!(refused, crate::codex::PHONE_REFUSAL);
         assert!(!host.busy(), "no turn was claimed");
         assert_eq!(Session::load(&path).unwrap().events().len(), events);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Item 1121 wave 2 (d): an aside on a ChatGPT chat, asked on Away, is
+    /// refused with Away's one line (it said "no Claude Code session to ask
+    /// beside yet — send a message first", which sending could not fix).
+    #[tokio::test]
+    async fn an_aside_on_a_codex_chat_away_says_away_cannot_reach_chatgpt() {
+        let root = std::env::temp_dir().join(format!("nightloom-codex-{}", uuid::Uuid::new_v4()));
+        let host = host(&root);
+        let mut session =
+            Session::start(root.join("unfiled"), ChatMode::Normal, ChatKind::Build).unwrap();
+        session.record_user("hello");
+        session.record_agent_session(crate::codex::AGENT, "thread-1");
+        let chat = session.id.clone();
+        drop(session);
+        let refused = host
+            .ask_aside(
+                &chat,
+                AsideRequest {
+                    text: "why?".into(),
+                    thread: None,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused, crate::codex::PHONE_REFUSAL);
+        assert!(
+            refused.contains("Away") && refused.contains("Mac"),
+            "{refused}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

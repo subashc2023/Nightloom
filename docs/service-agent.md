@@ -1588,10 +1588,14 @@ item 1121), and the backstop under each greyed control: rewind and its
 undo, edit-and-resend, removing a turn or a block, fork, an aside and
 compaction answer `codex::not_on_codex(what)`'s sentence in a Codex chat;
 `compact` and the context panel's edit refuse while the rail is on Codex.
-The phone: a send to a Codex chat, and a new chat while the Mac's rail is
+The phone: ~~a send to a Codex chat, and a new chat while the Mac's rail is
 on Codex, are refused with `codex::PHONE_REFUSAL` before the window is
-asked (`remote.rs` `refuse_codex`); the away server refuses a send to a
-Codex chat the same way, before forking a copy. No reader of a chat's
+asked (`remote.rs` `refuse_codex`)~~ — since item 1121 wave 2 (d) the Mac
+path hands a Codex chat's send, new chat, council and actions to the window
+like a Claude chat's (`remoteHandlers.ts`, which waits for the chat's own
+engine to connect, `settleEngine`); the away server, which has no ChatGPT
+sign-in, refuses a send or an aside on a Codex chat with
+`codex::PHONE_REFUSAL`, before forking a copy. No reader of a chat's
 recorded agent session hands a Codex thread id to `claude --resume`: each
 filters on the agent name, pinned by
 `codex::claude_resume_pin::every_reader_of_the_agent_session_names_its_engine`.

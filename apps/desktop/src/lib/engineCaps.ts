@@ -26,6 +26,8 @@ export interface EngineCaps {
   saveEdit: Cap;
   /** Where helper subagents fork from (the transcript's "Fork helpers from here", `/fork`). */
   fork: Cap;
+  /** Item 1121 wave 2 (d): Fork from here — a new chat that starts from a message (the phone's `fork` op). */
+  forkChat: Cap;
   editResend: Cap;
   asides: Cap;
   compact: Cap;
@@ -48,6 +50,7 @@ const ALL: EngineCaps = {
   rewindFiles: true,
   saveEdit: true,
   fork: true,
+  forkChat: true,
   editResend: true,
   asides: true,
   compact: true,
@@ -94,6 +97,14 @@ export const CODEX_REWIND_FILES = "Rewind on a ChatGPT chat restores the convers
 /** Item 1121: where a Claude chat's compaction divider shows the ledger. */
 export const CODEX_COMPACT_SUMMARY = "Codex keeps its summary to itself (it compacts on OpenAI's server).";
 
+/** Item 1121 wave 2 (c): the chat's council runs on a ChatGPT chat (ChatGPT seats, the chat chairs); an aside's
+ *  council is not built there yet — its question would go as a plain aside. */
+export const CODEX_ASIDE_COUNCIL = "An aside's council is not built for ChatGPT chats yet. Send to the council from the chat's own box.";
+
+/** Item 1121 wave 2 (c): why Home's chat stays on Claude — it reads his mail and calendar through his Claude
+ *  account's connectors (item 804), which Codex cannot reach. */
+export const CODEX_HOME = "Home reads your mail and calendar through your Claude account, which a ChatGPT chat cannot use.";
+
 /** Item 1121: rewind, edit, redo, asides, compaction and attachments run on a ChatGPT chat (the Codex thread
  *  follows Nightloom's log); what stays greyed says why. Item 1120's "not built yet" lines are gone. */
 const CODEX: EngineCaps = {
@@ -104,11 +115,10 @@ const CODEX: EngineCaps = {
   fork: "Helpers fork for subagents, which run on Claude",
   keepWarm: "Keep-warm is for Claude's prompt cache",
   cacheChip: "ChatGPT plan: tokens only, no cache timer or cost",
-  handOff: "Hand-off is not built for ChatGPT chats yet. Pick a Claude model to move the chat with a brief.",
   subagents: "Subagents run on Claude",
-  council: "The council runs on Claude. This chat is on ChatGPT.",
-  home: "Home runs on Claude",
-  phone: "This chat is on ChatGPT, which runs on the Mac only. Send from the Mac.",
+  home: CODEX_HOME,
+  // ~~"This chat is on ChatGPT, which runs on the Mac only. Send from the Mac."~~ — item 1121 wave 2 (d): the
+  // phone with the Mac reachable runs a ChatGPT chat as the window does; Away alone refuses (Rust's `PHONE_REFUSAL`).
   planGauges: "The plan gauges are the Claude plan's",
   autoResume: "A ChatGPT reply cut by a restart is not resumed; the next message continues its thread",
 };
@@ -134,6 +144,12 @@ export function isCodex(engine: Engine | string | null | undefined): boolean {
   return engine === "codex";
 }
 
+/** Item 1121 wave 2 (c): whether the context-full hand-off reads the fill on this engine — Claude Code and,
+ *  since this item, ChatGPT. The API engine's chats keep their own wrap-up path (unchanged). */
+export function handsOffOn(engine: Engine | string | null | undefined): boolean {
+  return engine === "claude-code" || engine === "codex";
+}
+
 /** The cap a phone action on a chat needs (`remoteHandlers.runAct`'s ops):
  *  every op that rewrites Nightloom's log. Null for the rest. */
 export function actCap(op: string): keyof EngineCaps | null {
@@ -148,7 +164,9 @@ export function actCap(op: string): keyof EngineCaps | null {
     case "rewind":
     case "unrewind":
       return "rewind";
+    // Item 1121 wave 2 (d): the phone's fork is Fork from here (a new chat); the checkpoint is the helpers' fork point.
     case "fork":
+      return "forkChat";
     case "checkpoint":
       return "fork";
     case "compact":

@@ -243,5 +243,28 @@ export function startPlanUsageClock(): void {
   if (planUsageClock) return;
   planUsageClock = setInterval(() => {
     if (app.connection?.engine === "claude-code") void refreshPlanUsage(true);
+    // Item 1121 wave 2: the ChatGPT plan's windows, on the same five-minute clock.
+    else if (app.connection?.engine === "codex") void refreshCodexPlan();
   }, PLAN_USAGE_LIVE_EVERY_MS);
+}
+
+let codexPlanReading = false;
+
+/**
+ * Item 1121 wave 2: re-read the ChatGPT plan's usage windows (a short-lived
+ * Codex app-server's `account/rateLimits/read`: no turn, nothing spent) — at
+ * connect to ChatGPT, at each ChatGPT reply's end, and on the five-minute
+ * clock. A failed read (signed out, not installed) clears the reading, so no
+ * old figure is shown as current; one read at a time.
+ */
+export async function refreshCodexPlan(): Promise<void> {
+  if (codexPlanReading) return;
+  codexPlanReading = true;
+  try {
+    app.codexPlan = await api.codexPlanUsage();
+  } catch {
+    app.codexPlan = null;
+  } finally {
+    codexPlanReading = false;
+  }
 }

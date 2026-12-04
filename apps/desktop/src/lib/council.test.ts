@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_COUNCIL,
+  codexSeats,
   councilOfTurn,
   lastCouncil,
   parseCouncilPrefs,
@@ -146,5 +147,16 @@ describe("parseCouncilPrefs", () => {
       { model: "fable", engine: "api" },
     ]);
     expect(rosterLabel(p.seats)).toBe("sonnet + fable");
+  });
+});
+
+describe("codexSeats (item 1121 wave 2 (c))", () => {
+  const S = (model: string) => ({ model, engine: "subscription" as const });
+  it("a Claude alias sits on this chat's ChatGPT model; a ChatGPT id stays; the count stays", () => {
+    expect(codexSeats([S("opus"), S("gpt-6"), S("fable")], ["gpt-6", "gpt-6-luna"], "gpt-6-luna")).toEqual([S("gpt-6-luna"), S("gpt-6"), S("gpt-6-luna")]);
+  });
+  it("a chat model not on the list falls to the list's first; no list leaves the roster as it is", () => {
+    expect(codexSeats([S("opus")], ["gpt-6"], "")).toEqual([S("gpt-6")]);
+    expect(codexSeats([S("opus"), S("fable")], [], "gpt-6")).toEqual([S("opus"), S("fable")]);
   });
 });

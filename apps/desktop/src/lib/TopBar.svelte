@@ -149,7 +149,7 @@
              five-hour dial takes the rail's colour for it (amber), so the
              two read as one pair; the context arc turns orange past the
              hand-off mark as before. -->
-        {#if T.gauge || T.plan}
+        {#if T.gauge || T.plan || T.chatgptPlan}
           {#if T.gauge}
             <span class="reading" data-reading="context" use:tip={T.gaugeTip}>
               {#if T.gauge.ratio != null}
@@ -181,6 +181,14 @@
               <span class="figure">{T.plan.five_hour}%</span>
               {#if T.weekHot}<span class="of week-hot">wk {T.plan.seven_day}%</span>{/if}
               <span class="of plan-age">{T.planAgeMark}</span>
+            </span>
+          {/if}
+          {#if T.chatgptPlan}
+            <!-- Item 1121 wave 2: a ChatGPT chat's plan, where Claude's chip sits; the window named by its length. -->
+            <span class="reading" data-reading="chatgpt-plan" use:tip={T.chatgptPlan.tip}>
+              <ContextDial size={14} stroke={2.5} pad={2} minor={0} major={0} share={T.chatgptPlan.share} label={T.chatgptPlan.label} />
+              <span class="figure" class:week-hot={T.chatgptPlan.limit}>{T.chatgptPlan.figure}</span>
+              <span class="of">{T.chatgptPlan.mark}</span>
             </span>
           {/if}
         {:else}

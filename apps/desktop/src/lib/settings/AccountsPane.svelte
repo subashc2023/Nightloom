@@ -10,7 +10,7 @@
   import SettingRow from "./SettingRow.svelte";
   import { copyText } from "../clipRing.svelte";
   import { confirmFor, type AccountId, type Tone } from "./accountsPane";
-  import { accounts, refreshAccounts, rows, signInTo, signOutOf, stopCodexPoll } from "./accounts.svelte";
+  import { accounts, cancelCodexSignIn, followCodexLogin, refreshAccounts, rows, signInTo, signOutOf, stopCodexPoll } from "./accounts.svelte";
 
   const r = $derived(rows());
   let confirming = $state<AccountId | null>(null);
@@ -24,6 +24,7 @@
   // signed in in a terminal or the browser and returned).
   onMount(() => {
     void refreshAccounts();
+    void followCodexLogin();
     const again = () => void refreshAccounts();
     window.addEventListener("focus", again);
     return () => window.removeEventListener("focus", again);
@@ -33,8 +34,9 @@
     clearTimeout(copiedTimer);
   });
 
-  function act(id: AccountId, action: "sign-in" | "sign-out") {
-    if (action === "sign-in") void signInTo(id);
+  function act(id: AccountId, action: "sign-in" | "sign-out" | "cancel") {
+    if (action === "cancel") void cancelCodexSignIn();
+    else if (action === "sign-in") void signInTo(id);
     else confirming = id;
   }
 
@@ -70,7 +72,7 @@
           <button
             class="ns-btn small"
             class:accent={a.id === "sign-in"}
-            class:ghost={a.id === "sign-out"}
+            class:ghost={a.id === "sign-out" || a.id === "cancel"}
             disabled={a.disabled}
             use:tip={a.tip}
             onclick={() => act(row.id, a.id)}>{a.label}</button

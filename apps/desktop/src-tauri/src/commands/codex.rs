@@ -56,13 +56,19 @@ pub(crate) fn refuse_middle(session: &Session) -> Result<(), String> {
 }
 
 /// A deleted chat's engine goes at once (item 1121): dropped here, its
-/// app-server is killed.
+/// app-server is killed. Wave 2: an aside or a council seat still holding
+/// the engine kept the process alive until it ended — the engine's own
+/// `shutdown` now lets the server go whoever holds it (an aside or seat
+/// in flight ends with "the app-server exited", as on a quit).
 pub(crate) fn forget(state: &AppState, chat: &str) {
-    state
+    let gone = state
         .codex
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .remove(chat);
+    if let Some(engine) = gone {
+        tauri::async_runtime::spawn(async move { engine.shutdown().await });
+    }
 }
 
 /// `chat`'s engine for something that is not a turn of the rail's (an
@@ -181,6 +187,104 @@ pub(crate) async fn codex_models(force: Option<bool>) -> Result<Vec<CodexModel>,
 #[tauri::command]
 pub(crate) async fn codex_sign_out() -> Result<(), String> {
     status::sign_out(&status::configured_binary()).await
+}
+
+/// What the `codex-login` event carries: where the sign-in stands, and a
+/// sentence when it ended without signing in.
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct CodexLoginPhase {
+    /// `waiting`, `signed-in`, `canceled`, `timed-out` or `failed`.
+    pub(crate) phase: &'static str,
+    pub(crate) message: Option<String>,
+}
+
+/// Sign in to ChatGPT inside Nightloom (item 1121 wave 2): Codex's own
+/// login opens his browser; `codex-login` events say where it stands.
+/// `Ok(false)` when one is already waiting (a second press does nothing).
+#[tauri::command]
+pub(crate) async fn codex_sign_in(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let configured = status::configured_binary();
+    let binary =
+        status::find_binary(&configured).ok_or_else(|| status::not_installed(&configured))?;
+    let cancel = {
+        let mut slot = state.codex_login.lock().unwrap_or_else(|p| p.into_inner());
+        if slot.is_some() {
+            return Ok(false);
+        }
+        let token = CancellationToken::new();
+        *slot = Some(token.clone());
+        token
+    };
+    let _ = app.emit(
+        "codex-login",
+        CodexLoginPhase {
+            phase: "waiting",
+            message: None,
+        },
+    );
+    tauri::async_runtime::spawn(async move {
+        let end = codex::login::sign_in(
+            &binary,
+            |url| nightloom_service::project::open_url(url).map_err(|e| e.to_string()),
+            &cancel,
+            codex::login::WAIT_LIMIT,
+        )
+        .await;
+        let state = app.state::<AppState>();
+        *state.codex_login.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        let (phase, message) = match end {
+            codex::login::LoginEnd::SignedIn => ("signed-in", None),
+            codex::login::LoginEnd::Canceled => ("canceled", None),
+            codex::login::LoginEnd::TimedOut => (
+                "timed-out",
+                Some(
+                    "The browser was not finished within 10 minutes. Press Sign in to try again."
+                        .to_string(),
+                ),
+            ),
+            codex::login::LoginEnd::Failed(why) => ("failed", Some(why)),
+        };
+        let _ = app.emit("codex-login", CodexLoginPhase { phase, message });
+    });
+    Ok(true)
+}
+
+/// Cancel the ChatGPT sign-in that waits for the browser; nothing when none does.
+#[tauri::command]
+pub(crate) fn codex_sign_in_cancel(state: State<'_, AppState>) {
+    if let Some(token) = state
+        .codex_login
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+    {
+        token.cancel();
+    }
+}
+
+/// Whether a ChatGPT sign-in is waiting for the browser (a reopened
+/// Settings pane draws its state from this).
+#[tauri::command]
+pub(crate) fn codex_sign_in_waiting(state: State<'_, AppState>) -> bool {
+    state
+        .codex_login
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .is_some()
+}
+
+/// The ChatGPT plan's usage windows (item 1121 wave 2), read from a
+/// short-lived app-server: no turn, nothing spent. `Err` is a sentence
+/// (signed out, not installed).
+#[tauri::command]
+pub(crate) async fn codex_plan_usage() -> Result<codex::limits::CodexPlan, String> {
+    let configured = status::configured_binary();
+    let binary =
+        status::find_binary(&configured).ok_or_else(|| status::not_installed(&configured))?;
+    codex::limits::read(&binary).await
 }
 
 /// What the window sends `connect_codex` as `args` (`api.ts`
@@ -433,6 +537,9 @@ pub(crate) async fn send_codex(
     images: Option<Vec<ImageInput>>,
     documents: Option<Vec<DocumentInput>>,
     files: Option<Vec<nightloom_service::attach::FileInput>>,
+    // Item 1121 wave 2 (c): a council turn, as `send_agent` takes it — the
+    // seats ChatGPT models on forks of the chat's thread, the chat chairs.
+    council: Option<nightloom_service::council::CouncilRequest>,
 ) -> Result<CodexOutcome, String> {
     // The chat this message was typed into, read once, as `send` does.
     let target = state.chats.target();
@@ -500,9 +607,18 @@ pub(crate) async fn send_codex(
         let _ = app.emit("turn-event", ChatEvent::new(&chat_id, &e));
     };
     let sealed_before = session.write_failure().is_some();
-    let outcome = engine
-        .run_turn_with(session, input, &cancel, &approver, &mut on_event)
-        .await;
+    let outcome = match council {
+        Some(request) => {
+            engine
+                .run_council(session, input, request, &cancel, &approver, &mut on_event)
+                .await
+        }
+        None => {
+            engine
+                .run_turn_with(session, input, &cancel, &approver, &mut on_event)
+                .await
+        }
+    };
     crate::away::after_turn(&app, away_project.as_deref());
     if !sealed_before && let Some(failure) = session.write_failure() {
         let _ = app.emit("turn-notice", failure.summary());

@@ -480,6 +480,28 @@ async fn codex_compacting_mid_reply_leaves_the_line_and_says_so() {
     assert!(s.events().iter().any(
         |e| matches!(e, SessionEvent::Compaction { summary, .. } if summary == compact::NO_SUMMARY)
     ));
+    // Wave 2, review finding 10: the line sits where Codex compacted — after
+    // his message, before the reply — once, and the reply's usage follows it,
+    // so the context dial reads at once (it read nothing until the next reply).
+    let at = |pred: &dyn Fn(&SessionEvent) -> bool| s.events().iter().position(pred);
+    let line = at(&|e| matches!(e, SessionEvent::Compaction { .. })).unwrap();
+    let user = at(&|e| matches!(e, SessionEvent::UserMessage { .. })).unwrap();
+    let reply = at(&|e| matches!(e, SessionEvent::AssistantMessage { .. })).unwrap();
+    assert!(
+        user < line && line < reply,
+        "user {user}, line {line}, reply {reply}"
+    );
+    assert_eq!(
+        s.events()
+            .iter()
+            .filter(|e| matches!(e, SessionEvent::Compaction { .. }))
+            .count(),
+        1
+    );
+    assert!(
+        s.context_usage().is_some(),
+        "the dial has the reply's reading"
+    );
     // Not his Compact: nothing to undo, and no divider with an Undo.
     assert!(!compact::on_compaction(&s));
     assert!(s.active_compact().is_none());
@@ -620,4 +642,40 @@ async fn the_auto_compact_setting_reaches_codex_on_start_and_fork() {
             }
         }
     }
+}
+
+/// Wave 2 (f): a deleted chat's app-server goes at once — `shutdown` kills
+/// it even while another holder (an aside, a council seat) keeps the engine.
+#[tokio::test]
+async fn shutdown_kills_the_server_while_another_holder_keeps_the_engine() {
+    let fake = Fake::new("plain");
+    let engine = std::sync::Arc::new(engine(&fake));
+    let mut s = Session::new();
+    send(&engine, &mut s, "one").await;
+    let pid = fake
+        .calls()
+        .iter()
+        .find_map(|c| c.get("pid").and_then(serde_json::Value::as_i64))
+        .expect("the server's pid");
+    let alive = |pid: i64| {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    assert!(alive(pid));
+    let held = engine.clone();
+    engine.shutdown().await;
+    drop(engine);
+    let mut gone = false;
+    for _ in 0..50 {
+        if !alive(pid) {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(gone, "the app-server outlived shutdown");
+    drop(held);
 }

@@ -457,6 +457,17 @@ impl<'a> Recorder<'a> {
         self.blocks.push(block);
     }
 
+    /// A compaction the engine made in the middle of this reply (item 1121
+    /// wave 2, review finding 10): what streamed before it closes as its own
+    /// message (its usage is the context before the compaction), then the
+    /// `Compaction` line — so the reply after it, with its usage, follows the
+    /// line, and the context dial reads the reply rather than nothing.
+    pub fn compaction(&mut self, summary: &str) {
+        self.flush_assistant(None);
+        self.session.record_compaction(summary);
+        self.wrote = true;
+    }
+
     /// Close the turn: the final assistant message, plus a result for any
     /// call left open.
     ///

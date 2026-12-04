@@ -85,6 +85,28 @@ impl Inbox {
         self.open.store(false, Ordering::SeqCst);
         refuse_all(rx);
     }
+
+    /// 1121 review finding 5: a steer sent just as the turn closed (the
+    /// `open` check passed, then [`close`](Self::close) ran, then the send)
+    /// would sit in the channel until the chat's next turn, the Send-now
+    /// control in flight all that while. Called after a send: while the
+    /// inbox is closed, refuse what is left as soon as the closing turn lets
+    /// the receiver go. A turn that opens meanwhile takes it (or its
+    /// `open` refuses it), so this stops at once.
+    async fn refuse_if_closed(&self) {
+        for _ in 0..500 {
+            if self.open.load(Ordering::SeqCst) {
+                return;
+            }
+            if let Ok(mut rx) = self.rx.try_lock() {
+                if !self.open.load(Ordering::SeqCst) {
+                    refuse_all(&mut rx);
+                }
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
 }
 
 impl CodexEngine {
@@ -114,6 +136,7 @@ impl CodexEngine {
             .tx
             .send(steer)
             .map_err(|_| NOT_RUNNING.to_string())?;
+        self.steers.refuse_if_closed().await;
         answer
             .await
             .unwrap_or_else(|_| Err(NOT_RUNNING.to_string()))
@@ -219,5 +242,76 @@ pub(super) async fn deliver(
             let _ = done.send(Err(why));
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod race_tests {
+    use super::*;
+
+    fn steer() -> (Steer, oneshot::Receiver<Result<(), String>>) {
+        let (done, answer) = oneshot::channel();
+        (
+            Steer {
+                id: "m1".into(),
+                text: "now".into(),
+                input: Vec::new(),
+                images: Vec::new(),
+                documents: Vec::new(),
+                done,
+            },
+            answer,
+        )
+    }
+
+    #[tokio::test]
+    async fn a_steer_sent_just_after_the_turn_closed_is_refused_at_once() {
+        let inbox = Inbox::new();
+        {
+            let mut rx = inbox.open().await;
+            inbox.close(&mut rx);
+        }
+        // The race: the open check passed before close, the send lands after it.
+        let (s, answer) = steer();
+        inbox.tx.send(s).ok().unwrap();
+        inbox.refuse_if_closed().await;
+        let got = tokio::time::timeout(Duration::from_secs(1), answer)
+            .await
+            .expect("answered at once, not at the next turn")
+            .unwrap();
+        assert_eq!(got, Err(NOT_RUNNING.to_string()));
+    }
+
+    #[tokio::test]
+    async fn one_sent_while_the_closing_turn_still_holds_the_receiver_waits_for_it() {
+        let inbox = std::sync::Arc::new(Inbox::new());
+        let mut rx = inbox.open().await;
+        inbox.close(&mut rx);
+        let (s, answer) = steer();
+        inbox.tx.send(s).ok().unwrap();
+        let held = inbox.clone();
+        let reaper = tokio::spawn(async move { held.refuse_if_closed().await });
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        drop(rx);
+        reaper.await.unwrap();
+        let got = tokio::time::timeout(Duration::from_secs(1), answer)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(got, Err(NOT_RUNNING.to_string()));
+    }
+
+    #[tokio::test]
+    async fn an_open_turn_keeps_the_steer() {
+        let inbox = Inbox::new();
+        let mut rx = inbox.open().await;
+        let (s, mut answer) = steer();
+        inbox.tx.send(s).ok().unwrap();
+        inbox.refuse_if_closed().await;
+        assert!(
+            answer.try_recv().is_err(),
+            "not answered: the turn takes it"
+        );
+        assert!(rx.try_recv().is_ok());
     }
 }

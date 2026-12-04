@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { actCap, companyOf, engineCaps, engineChipWord, engineLabel, isCodex, offReason, type EngineCaps } from "./engineCaps";
+import { CODEX_ASIDE_COUNCIL, CODEX_HOME, actCap, companyOf, engineCaps, engineChipWord, engineLabel, handsOffOn, isCodex, offReason, type EngineCaps } from "./engineCaps";
 
 // Item 1120, usage pass group B: what a ChatGPT (Codex) chat has in this
 // build. One row of the pass per test; the string is the hint he reads.
 
-const KEYS: (keyof EngineCaps)[] = ["rewind", "removeOne", "rewindFiles", "fork", "editResend", "asides", "compact", "keepWarm", "cacheChip", "handOff", "subagents", "attachments", "council", "home", "phone", "planGauges", "autoResume"];
+const KEYS: (keyof EngineCaps)[] = ["rewind", "removeOne", "rewindFiles", "fork", "forkChat", "editResend", "asides", "compact", "keepWarm", "cacheChip", "handOff", "subagents", "attachments", "council", "home", "phone", "planGauges", "autoResume"];
 // Item 1121: what a ChatGPT chat runs now (the Codex thread follows Nightloom's log), and what stays greyed.
-const ON_1121: (keyof EngineCaps)[] = ["rewind", "editResend", "asides", "compact", "attachments"];
+// Item 1121 wave 2 (c): and the hand-off.
+// Item 1121 wave 2 (d): Fork from here and the phone (with the Mac reachable).
+const ON_1121: (keyof EngineCaps)[] = ["rewind", "editResend", "asides", "compact", "attachments", "handOff", "council", "forkChat", "phone"];
 
 describe("engineCaps", () => {
   it("Claude Code has everything", () => {
@@ -29,11 +31,23 @@ describe("engineCaps", () => {
   it("fork (helpers): subagents run on Claude", () => expect(offReason("codex", "fork")).toBe("Helpers fork for subagents, which run on Claude"));
   it("keepWarm", () => expect(offReason("codex", "keepWarm")).toBe("Keep-warm is for Claude's prompt cache"));
   it("cacheChip", () => expect(offReason("codex", "cacheChip")).toBe("ChatGPT plan: tokens only, no cache timer or cost"));
-  it("handOff", () => expect(offReason("codex", "handOff")).toMatch(/Pick a Claude model to move the chat with a brief\.$/));
+  it("handOff: 1121 wave 2 (c) — a ChatGPT chat hands off; the fill is read on Claude Code and ChatGPT only", () => {
+    expect(offReason("codex", "handOff")).toBeNull();
+    expect([handsOffOn("claude-code"), handsOffOn("codex"), handsOffOn("provider"), handsOffOn(null)]).toEqual([true, true, false, false]);
+  });
   it("subagents", () => expect(offReason("codex", "subagents")).toBe("Subagents run on Claude"));
-  it("council", () => expect(offReason("codex", "council")).toBe("The council runs on Claude. This chat is on ChatGPT."));
-  it("home", () => expect(offReason("codex", "home")).toBe("Home runs on Claude"));
-  it("phone", () => expect(offReason("codex", "phone")).toBe("This chat is on ChatGPT, which runs on the Mac only. Send from the Mac."));
+  it("council: 1121 wave 2 (c) — runs on a ChatGPT chat; an aside's council says why it is not built there", () => {
+    expect(offReason("codex", "council")).toBeNull();
+    expect(CODEX_ASIDE_COUNCIL).toMatch(/from the chat's own box/);
+  });
+  it("home: 1121 wave 2 (c) — says why (his Claude account's connectors)", () => {
+    expect(offReason("codex", "home")).toBe(CODEX_HOME);
+    expect(CODEX_HOME).toMatch(/through your Claude account/);
+  });
+  it("phone: 1121 wave 2 (d) — the phone runs a ChatGPT chat through the Mac (Away's refusal is Rust's)", () => {
+    expect(offReason("codex", "phone")).toBeNull();
+    expect(offReason("codex", "forkChat")).toBeNull();
+  });
   it("planGauges", () => expect(offReason("codex", "planGauges")).toBeTruthy());
   it("resume: a restart does not resume a ChatGPT reply by itself", () => expect(offReason("codex", "autoResume")).toMatch(/next message continues its thread/));
 
@@ -57,7 +71,7 @@ describe("engineCaps", () => {
 
   it("the phone's log-rewriting ops each name their cap; the rest none", () => {
     expect(["edit", "remove", "restore", "remove_block", "restore_block", "rewind", "unrewind", "fork", "checkpoint", "compact", "uncompact"].map(actCap)).toEqual([
-      "editResend", "removeOne", "removeOne", "removeOne", "removeOne", "rewind", "rewind", "fork", "fork", "compact", "compact",
+      "editResend", "removeOne", "removeOne", "removeOne", "removeOne", "rewind", "rewind", "forkChat", "fork", "compact", "compact",
     ]);
     expect(["delete", "undelete", "continue", "kind", "budget"].map(actCap)).toEqual([null, null, null, null, null]);
   });

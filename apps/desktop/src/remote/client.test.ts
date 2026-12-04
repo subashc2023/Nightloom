@@ -878,3 +878,13 @@ describe("files a reply sent", () => {
     expect(sentOf(refused.tools)).toEqual([]);
   });
 });
+
+describe("queuedNote (item 1121 wave 2 (d))", () => {
+  it("on a ChatGPT rail it says the message goes when the reply ends, and names no Claude", async () => {
+    const { queuedNote } = await import("./client");
+    expect(queuedNote("codex")).toBe("The Mac is mid-reply — your message goes to ChatGPT when this reply ends");
+    expect(queuedNote("codex")).not.toMatch(/Claude/);
+    expect(queuedNote("claude-code")).toBe("The Mac is mid-turn — Claude takes your message as soon as it can");
+    expect(queuedNote(null)).toMatch(/Claude takes/);
+  });
+});

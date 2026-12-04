@@ -182,6 +182,26 @@
       </div>
     </section>
 
+    {#if T.chatgptPlan}
+      <!-- Item 1121 wave 2: a ChatGPT chat's plan use — each window by its own length (a free plan has one 30-day window). -->
+      <section data-chatgpt-plan>
+        <h4>
+          Plan use
+          {#if T.chatgptPlan.limit}<span use:tip={"Replies wait until the window resets"}>limit reached</span>{/if}
+        </h4>
+        {#each T.chatgptPlan.rows as r (r.name)}
+          <div class="kv wk" use:tip={`ChatGPT, account-wide${T.chatgptPlan.plan ? ` · ${T.chatgptPlan.plan} plan` : ""}`}>
+            <span>{r.name}</span><b>{r.percent}%</b>
+          </div>
+          <div class="bar" class:ok={r.percent / 100 <= WEEK_HOT} class:ht={r.percent / 100 > WEEK_HOT}>
+            <i style:width="{Math.min(100, r.percent)}%"></i>
+          </div>
+          <div class="scale"></div>
+          {#if r.resets}<div class="rs">resets {r.resets}</div>{/if}
+        {/each}
+      </section>
+    {/if}
+
     {#if T.plan}
       <section>
         <h4>

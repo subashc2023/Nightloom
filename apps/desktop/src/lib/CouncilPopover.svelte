@@ -13,7 +13,11 @@
   import { app, councilFor, setCouncilFor } from "./state.svelte";
   import { modelList } from "./modelList.svelte";
   import { councilBudgetLine } from "./budget";
-  import { MAX_SEATS, MIN_SEATS, lastCouncil, type CouncilMode, type CouncilPrefs, type Seat } from "./council";
+  import { MAX_SEATS, MIN_SEATS, codexSeats, lastCouncil, type CouncilMode, type CouncilPrefs, type Seat } from "./council";
+  import { isCodex } from "./engineCaps";
+  import { codex } from "./codexState.svelte";
+  import { codexModelLabel, codexStateLine, codexStateOf } from "./pickerGroups";
+  import { codexChatModel } from "./state.svelte";
 
   let {
     anchor = null,
@@ -32,12 +36,28 @@
 
   // A copy of the chat's remembered roster, written back on every change
   // so reopening shows what was last set here.
-  let prefs = $state<CouncilPrefs>(structuredClone(councilFor(app.activeSessionId)));
+  // Item 1121 wave 2 (c): on a ChatGPT chat the seats are ChatGPT models (`codex_models`); a remembered roster of
+  // Claude aliases sits on this chat's model, seat for seat.
+  const onCodex = isCodex(app.connection?.engine);
+  const codexIds = $derived(codex.models.map((m) => m.id));
+  function opening(): CouncilPrefs {
+    const p = structuredClone(councilFor(app.activeSessionId));
+    return onCodex ? { ...p, seats: codexSeats(p.seats, codex.models.map((m) => m.id), codexChatModel()) } : p;
+  }
+  let prefs = $state<CouncilPrefs>(opening());
   function keep(): void {
     setCouncilFor(app.activeSessionId, prefs);
   }
   // Item 272: the list Settings edits (`model-list.json`), not a constant.
-  const models = $derived(modelList.models);
+  const models = $derived(onCodex ? codexIds : modelList.models);
+  /** A seat's name: a ChatGPT model by its display name. */
+  const nameOf = (m: string): string => (onCodex ? codexModelLabel(codex.models, m) : m);
+  /** No ChatGPT list (signed out, not installed): why, and Send is off. */
+  const codexOff = $derived.by((): string | null => {
+    if (!onCodex || codex.models.length > 0) return null;
+    const st = codexStateOf(codex.status, codex.models);
+    return st === "ready" ? "ChatGPT's models could not be read" : codexStateLine(st);
+  });
   function setModel(i: number, model: string): void {
     prefs.seats[i] = { ...prefs.seats[i], model };
     keep();
@@ -50,7 +70,7 @@
   function add(): void {
     if (prefs.seats.length >= MAX_SEATS) return;
     const last = prefs.seats[prefs.seats.length - 1];
-    const seat: Seat = { model: last?.model ?? "opus", engine: "subscription" };
+    const seat: Seat = { model: last?.model ?? (onCodex ? codexChatModel() : "opus"), engine: "subscription" };
     prefs.seats.push(seat);
     keep();
   }
@@ -89,10 +109,10 @@
         <span class="council-n">seat {i + 1}</span>
         <select class="council-select" value={seat.model} onchange={(e) => setModel(i, e.currentTarget.value)} aria-label="seat {i + 1} model">
           {#each models as m (m)}
-            <option value={m}>{m}</option>
+            <option value={m}>{nameOf(m)}</option>
           {/each}
         </select>
-        <span class="council-engine">subscription</span>
+        <span class="council-engine">{onCodex ? "ChatGPT" : "subscription"}</span>
         <button
           class="remove"
           use:tip={prefs.seats.length <= MIN_SEATS ? `A council needs ${MIN_SEATS} seats` : "Remove this seat"}
@@ -105,7 +125,11 @@
   </div>
   <div class="council-line">
     <button class="ns-btn ghost small" disabled={prefs.seats.length >= MAX_SEATS} onclick={add}>+ seat</button>
-    <span class="council-hint">the chair is this chat's model; a seat on it reads the chat's cache, the others start cold</span>
+    <span class="council-hint"
+      >{onCodex
+        ? "the chair is this chat's model; each seat reads a copy of this chat's ChatGPT conversation and only reads files"
+        : "the chair is this chat's model; a seat on it reads the chat's cache, the others start cold"}</span
+    >
   </div>
   <div class="council-line council-mode" role="radiogroup" aria-label="Mode">
     <button class="ns-chip" class:on={prefs.mode === "answer"} role="radio" aria-checked={prefs.mode === "answer"} onclick={() => setMode("answer")}
@@ -132,7 +156,9 @@
        its seats against the message's share of the window like
        subagents, so the number is here before the send. -->
   <div class="council-line council-budget">
-    <span class="council-hint">{app.draft.agentLimits.off.budget_pct
+    <span class="council-hint">{onCodex
+        ? (codexOff ?? "Each seat is a ChatGPT reply on your ChatGPT plan")
+        : app.draft.agentLimits.off.budget_pct
         ? "No per-message budget (switched off)"
         : councilBudgetLine(
             app.draft.agentLimits.budget_pct,
@@ -143,7 +169,7 @@
   <div class="council-line council-send">
     <button class="ns-btn ghost small" onclick={onclose}>Cancel</button>
     <span class="spacer"></span>
-    <button class="ns-btn accent small" {disabled} onclick={() => onsend(prefs)}>Send to the council</button>
+    <button class="ns-btn accent small" disabled={disabled || codexOff !== null} onclick={() => onsend(prefs)}>Send to the council</button>
   </div>
 </div>
 

@@ -9,7 +9,7 @@ import { probeAuth } from "../claudeAuth.svelte";
 import { chatIsCold } from "../promptVersions";
 import { CONNECT_DEADLINE_MS, withDeadline } from "../deadline";
 import type { PromptLayer, ProviderInfo } from "../types";
-import { refreshPlanUsage } from "./usage.svelte";
+import { refreshCodexPlan, refreshPlanUsage } from "./usage.svelte";
 import { cli } from "../cliUpdate.svelte";
 import { currentCliVersion } from "../modelSeen";
 import { modelSeen } from "../modelSeen.svelte";
@@ -479,6 +479,8 @@ export async function applyCodexDraft(): Promise<void> {
     saveLastConnection({ ...d });
     app.connectedFor = { chat, choice: sent };
     chatConnected(chat, sent);
+    // Item 1121 wave 2: the ChatGPT plan's windows for the top bar and the right rail.
+    void refreshCodexPlan();
   } catch (e) {
     app.connectError = String(e);
     // As the agent engine's (item 941): the backend changes nothing when a

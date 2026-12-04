@@ -128,7 +128,7 @@
   import { composerRow } from "./composerRow.svelte";
   // Item 644: the box takes the chat's model family (Opus Copper, Fable Lilac glass, others today's).
   import { composerModelId, modelFamily } from "./modelFamily";
-  import { COMPANY_LABEL, isCodex, offReason } from "./engineCaps";
+  import { CODEX_ASIDE_COUNCIL, COMPANY_LABEL, handsOffOn, isCodex, offReason } from "./engineCaps";
   import { ACCOUNTS_HINT, chatgptGroup, claudeRowFrom, codexEffortLabel, codexEffortRows, codexModelLabel, codexStateLine, codexStateOf } from "./pickerGroups";
   import { codex, refreshCodex } from "./codexState.svelte";
   import { chatHasMessages, openAccounts, pickModelOn } from "./crossSwitch.svelte";
@@ -1150,7 +1150,7 @@
   );
   const handoffHere = $derived(
     composerShows("handoff", !!aside) &&
-      app.connection?.engine === "claude-code" &&
+      handsOffOn(app.connection?.engine) &&
       handoff.chat === app.activeSessionId &&
       handoff.chat !== null,
   );
@@ -1295,7 +1295,8 @@
    * again from `state.svelte.ts`.
    */
   $effect(() => {
-    if (aside || !app.busy || app.connection?.engine !== "claude-code" || !app.activeSessionId) return;
+    // Item 1121 wave 2 (c): a ChatGPT chat's fill is read too (its turn's usage, its model's window).
+    if (aside || !app.busy || !handsOffOn(app.connection?.engine) || !app.activeSessionId) return;
     const used = contextUsed();
     const limit = app.connection?.contextLimit ?? null;
     if (used == null || !limit) return;
@@ -1309,7 +1310,7 @@
    * relaunch). Read from the log; never queues, never lowers the stage.
    */
   $effect(() => {
-    if (aside || app.busy || app.connection?.engine !== "claude-code" || !app.activeSessionId) return;
+    if (aside || app.busy || !handsOffOn(app.connection?.engine) || !app.activeSessionId) return;
     if (handoff.chat === app.activeSessionId) return;
     const chat = app.activeSessionId;
     const used = contextUsed();
@@ -2906,6 +2907,11 @@
     councilOpen = false;
     const a = aside;
     if (!a) return;
+    // Item 1121 wave 2 (c): Rust would answer it as a plain aside; say so and keep the words in the box.
+    if (isCodex(app.connection?.engine)) {
+      addToast(CODEX_ASIDE_COUNCIL);
+      return;
+    }
     const t = text.trim();
     if ((!t && attachments.length === 0) || asideBlock || asideBusy) return;
     const sendKey = key;
@@ -5154,7 +5160,9 @@
              the aside — Ask aside (a new aside off the same chat), Council (blocker 2392: shown, not yet built for
              an aside), and Send with its schedule ▾, which sends into this aside at its time. -->
         {#if fit === 2}
-          {#if app.connection?.engine === "claude-code"}
+          <!-- Item 1121 wave 2 (c): on a ChatGPT aside too (asides run there since 1121); its Council is greyed with
+               its line (`CODEX_ASIDE_COUNCIL`). -->
+          {#if asideOnEngine}
             <button
               class="ns-btn ghost small act fil-btn fil-ghost"
               data-aside-ask-aside
@@ -5178,7 +5186,7 @@
           </button><ScheduleMenu {key} {text} {attachments} blocked={scheduleBlocked} onscheduled={scheduled} bind:this={scheduleMenu} />
         </span>
       {:else}
-        {#if app.connection?.engine === "claude-code" && app.events.length > 0}
+        {#if (app.connection?.engine === "claude-code" || isCodex(app.connection?.engine)) && app.events.length > 0}
           <!-- Ask aside (nightshift backlog 081): the typed question goes
                to the chat's context off its warm cache and is recorded
                nowhere — the CLI's /btw. ~~Text only; attachments are a
@@ -5194,9 +5202,10 @@
             <FilamentMark kind="aside" /><span class="fold-word">Ask aside</span><span class="short-word">Aside</span>
           </button>
         {/if}
-        {#if app.connection?.engine === "claude-code"}
+        {#if app.connection?.engine === "claude-code" || isCodex(app.connection?.engine)}
           <!-- The council (nightshift backlog 149): the popover's roster
-               and mode for this turn, then Send to the council. -->
+               and mode for this turn, then Send to the council. Item 1121
+               wave 2 (c): on a ChatGPT chat too — ChatGPT seats, the chat chairs. -->
           <span class="council-wrap act" bind:this={councilWrap}>
             <button
               class="ns-btn ghost small fil-btn fil-ghost"
@@ -5378,8 +5387,8 @@
       class:on={councilOpen}
       data-aside-council
       bind:this={councilBtn}
-      disabled={asideBlock !== null || asideBusy}
-      use:tip={"Send this question to a council: several models answer it from the chat's context and this aside's exchanges, then the aside chairs their answers"}
+      disabled={asideBlock !== null || asideBusy || isCodex(app.connection?.engine)}
+      use:tip={isCodex(app.connection?.engine) ? CODEX_ASIDE_COUNCIL : "Send this question to a council: several models answer it from the chat's context and this aside's exchanges, then the aside chairs their answers"}
       aria-haspopup="dialog"
       aria-expanded={councilOpen}
       aria-label="Council"

@@ -5,6 +5,7 @@ import { hasHiddenChars } from "../shellRun";
 import * as api from "../api";
 import { carryReadOrder, clearAwaySent, firstMessage, awayNow, extractStartPrompt, handoff, idleAway, isUnattended, markUnattended, neverHandsOff, noteAwayWrapUp, noteChatProject, noteCompacted, noteSystemIdle, noteThread, leaveHandoff, projectFor, setHandedOffReader, threadFor, undoAwayWrapUp, waitingCards, warmForAwayWrapUp, withHistory, wrapUpToSend } from "../handoff.svelte";
 import { handoffChildren } from "../chatList";
+import { handsOffOn, isCodex } from "../engineCaps";
 import { freshlyCompacted } from "../autoCompact";
 import { setDraftText } from "../drafts.svelte";
 import { isFolded } from "../handoffFold.svelte";
@@ -236,11 +237,14 @@ const handedOff = new Set<string>();
  * click, as before. A chat whose mark is "never" (545) is left alone.
  */
 async function handOffUnattended(chat: string, prompt: string, home: { id: string | null; name: string | null }): Promise<string | null> {
-  if (app.connection?.engine !== "claude-code" || hasHiddenChars(prompt) || neverHandsOff(chat)) return null;
+  if (!handsOffOn(app.connection?.engine) || hasHiddenChars(prompt) || neverHandsOff(chat)) return null;
   const once = `${chat}|${prompt}`;
   if (handedOff.has(once)) return null;
   await readIdle();
   const onScreen = chat === app.activeSessionId && (app.project?.id ?? null) === home.id;
+  // Item 1121 wave 2 (c): a ChatGPT chat hands off by itself on screen only — the off-screen route sends
+  // the next chat's prompt by id on the Claude Code engine (`sendInChat`); off screen its card waits for him.
+  if (!onScreen && isCodex(app.connection?.engine)) return null;
   if (!awayNow(onScreen)) return null;
   if (handedOff.has(once) || chatRuns(chat)) return null;
   handedOff.add(once);
@@ -294,6 +298,14 @@ async function handOffUnattended(chat: string, prompt: string, home: { id: strin
   });
   void refreshSessions();
   return next;
+}
+
+/** Item 1121 wave 2 (c): a ChatGPT turn's end in `chat` — no limit pause (a ChatGPT reply cut by the plan's
+ *  limit is not resumed at the reset), but a reply holding the next chat's prompt hands off by itself while
+ *  he is away, as `noteTurnLimit`'s does on a Claude chat. */
+export function noteCodexHandOff(chat: string | null, failed: boolean, reply: string | null, home: { id: string | null; name: string | null }): void {
+  const prompt = chat && !failed && reply ? extractStartPrompt(reply) : null;
+  if (chat && prompt) void handOffUnattended(chat, prompt, home);
 }
 
 // ---- 912: the card that waits while he is away ----
@@ -606,7 +618,7 @@ export function bannerChat(): string {
  * time. Whether it is posted at all (the window's focus, the setting) is
  * `notify.ts`'s decision.
  */
-export function notifyTurnEnded(error: string | null): void {
+export function notifyTurnEnded(error: string | null, own?: { cliError: boolean; limit: boolean }): void {
   const ranIn = app.parked ? app.parked.session : app.activeSessionId;
   // The running chat's own state when he browsed away (A4: the parked
   // chat's reply, not the empty one of the chat on screen).
@@ -618,8 +630,9 @@ export function notifyTurnEnded(error: string | null): void {
     usage: host.liveUsage,
     ranIn,
     error,
-    cliError: app.agentTurn?.is_error === true,
-    limit: !!app.agentTurn?.limit,
+    // Item 1121 wave 2 (c): `own` is a turn that is not the agent's (a ChatGPT one), its own end.
+    cliError: own ? own.cliError : app.agentTurn?.is_error === true,
+    limit: own ? own.limit : !!app.agentTurn?.limit,
     stopped: turnWasStopped(),
   });
 }

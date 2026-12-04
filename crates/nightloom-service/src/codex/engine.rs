@@ -97,6 +97,10 @@ pub struct CodexOutcome {
     /// Codex compacted its context during this turn (item 1121); the log
     /// already has the line.
     pub compacted: bool,
+    /// Item 1121 wave 2 (c): a council turn's seat blocks and record, pushed
+    /// into the chair's reply before it closes (`council.rs`). Not sent.
+    #[serde(skip)]
+    pub council: Option<super::council::CouncilTail>,
 }
 
 /// Whether a chat's log says it runs on Codex.
@@ -262,6 +266,7 @@ impl CodexEngine {
         );
         let mut out = CodexOutcome {
             model: spec.model.clone(),
+            council: input.council.clone(),
             ..CodexOutcome::default()
         };
         let Live { client, thread } = &mut *live;
@@ -603,7 +608,7 @@ impl Stream {
                     self.resets_at = Some(at);
                 }
             }
-            "thread/compacted" => self.compacted = true,
+            "thread/compacted" => self.compacted_now(sink),
             "warning" => {
                 if let Some(m) = params.get("message").and_then(Value::as_str) {
                     self.notice(&format!("Codex: {m}"));
@@ -619,6 +624,17 @@ impl Stream {
             _ => {}
         }
         None
+    }
+
+    /// Codex compacted the thread in the middle of this reply (either
+    /// signal, once): the log's line goes in now, where it happened (1121
+    /// review finding 10), not after the reply.
+    fn compacted_now(&mut self, sink: &mut Sink<'_, '_>) {
+        if self.compacted {
+            return;
+        }
+        self.compacted = true;
+        sink.rec.compaction(super::compact::NO_SUMMARY);
     }
 
     /// Codex put a steer into the thread: the model reads it here, so the
@@ -672,7 +688,7 @@ impl Stream {
                 let summary = translate::reasoning_summary(item);
                 self.thinking(id, &summary, sink);
             }
-            Some("contextCompaction") => self.compacted = true,
+            Some("contextCompaction") => self.compacted_now(sink),
             _ => {}
         }
     }
@@ -1059,6 +1075,13 @@ pub(super) async fn turn(
     for taken in std::mem::take(&mut st.steered) {
         sink.rec.push(&taken.event);
     }
+    // Item 1121 wave 2 (c): a council's seat blocks and record, blocks of
+    // the chair's reply, whichever way it ended (as `agent_turn` writes them).
+    if let Some(tail) = out.council.take() {
+        for block in tail.blocks() {
+            sink.rec.push_block(block);
+        }
+    }
     let Sink { rec, .. } = sink;
     let wrote = rec.finish(Some(&reason));
     if !wrote {
@@ -1074,11 +1097,9 @@ pub(super) async fn turn(
             None => {}
         }
     }
-    if st.compacted {
-        // Codex compacted mid-turn: the same line his Compact leaves.
-        session.record_compaction(super::compact::NO_SUMMARY);
-        out.compacted = true;
-    }
+    // Codex compacted mid-turn: its line was written when it happened
+    // (`compacted_now`), before the rest of the reply.
+    out.compacted = st.compacted;
     out.interrupted = reason == "stopped";
     out.is_error = failure.is_some();
     out.stop_reason = Some(reason);

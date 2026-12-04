@@ -121,6 +121,14 @@ export function rulesQuery(chat: string | null, project: string | null): string 
 }
 
 /** Whether the host serves `name` (design §4's `features`). */
+/** The phone's note when the Mac queued its message behind a running reply (backlog 132). Item 1121 wave 2 (d):
+ *  a ChatGPT reply cannot take it mid-reply from the phone, so it says when it goes, and names no Claude. */
+export function queuedNote(engine: string | null | undefined): string {
+  return engine === "codex"
+    ? "The Mac is mid-reply — your message goes to ChatGPT when this reply ends"
+    : "The Mac is mid-turn — Claude takes your message as soon as it can";
+}
+
 export function hasFeature(state: RemoteState, name: string): boolean {
   return Array.isArray(state.features) && state.features.includes(name);
 }

@@ -127,14 +127,15 @@ export type Decision =
  * After the bytes are read: what a `text` or `maybe-text` file becomes on
  * this engine. Text that fits goes as text; text too long, or bytes that
  * are not text, go as a file on the Claude Code engine and are refused on
- * the API engine with the reason.
+ * the API engine with the reason. `reader` names who opens a file in the
+ * refusal: a ChatGPT chat's files go to Codex the same way (item 1121 wave 2).
  */
-export function decide(name: string, size: number, isText: boolean, engine: Engine): Decision {
+export function decide(name: string, size: number, isText: boolean, engine: Engine, reader: "Claude Code" | "ChatGPT" = "Claude Code"): Decision {
   const mb = (n: number) => `${Math.round((n / 1024 / 1024) * 10) / 10} MB`;
   if (isText && size <= MAX_TEXT_BYTES) return { as: "text" };
   if (engine === "claude-code") {
     if (size > MAX_FILE_BYTES)
-      return { as: "refuse", why: `${name} is ${mb(size)} — the limit for a file Claude Code opens itself is ${mb(MAX_FILE_BYTES)}` };
+      return { as: "refuse", why: `${name} is ${mb(size)} — the limit for a file ${reader} opens itself is ${mb(MAX_FILE_BYTES)}` };
     return { as: "file" };
   }
   if (isText)
