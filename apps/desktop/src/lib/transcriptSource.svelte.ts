@@ -146,6 +146,8 @@ export interface TurnAskSource {
   send: (answer: string, files: Attachment[]) => Promise<boolean>;
   /** The line under the card. */
   note: string;
+  /** Item 1151: the drafts-store key of the aside's box, where *Add to reply* stages the answer. */
+  box?: string;
 }
 
 export interface LimitCard {

@@ -17,6 +17,9 @@
   // Item 1032: the card's X — hidden in this chat (across a reload) until Show, Undo, or his next message.
   import { dismissAsk, isDismissed, reopenAsk } from "./askDismiss.svelte";
   import { tip } from "./tip";
+  // Item 1151: Add to reply — the answer staged into the box as a chip, sent with his next message.
+  import { stageAnswer, stagedFor, unstage } from "./stagedAnswers.svelte";
+  import { seedAskDraft } from "./TurnAsk.svelte";
 
   import type { TurnAskSource } from "./transcriptSource.svelte";
 
@@ -42,6 +45,61 @@
   const filesKey = $derived(turnAskFilesKey(idBase));
   const chips = $derived(idBase ? readDraft(filesKey).attachments : []);
   const dismissed = $derived(!!pending && !queued && isDismissed(whose, pending.ask));
+  /** Item 1151: the box its answer is staged into — the aside's, or the open chat's. */
+  const boxKey = $derived(of ? (of.box ?? null) : app.activeSessionId);
+  const stagedHere = $derived(pending && whose && !queued ? stagedFor(whose, pending.index, pending.ask.question) : null);
+  function stage(answer: string, held: { picks: string[]; other: string; notes: Record<string, string> }): void {
+    const key = boxKey;
+    if (!pending || !whose || !key) return;
+    const ask = pending.ask;
+    const files = readDraft(filesKey).attachments;
+    if (!chipsReady(files)) {
+      addToast("A file is still converting — add it when it is ready");
+      return;
+    }
+    // An answer to a question he had dismissed is an answer: its message carries no "dismissed" note.
+    if (isDismissed(whose, ask)) reopenAsk(whose);
+    // The card's files go into the box with it (they go with the message, as the card's Send sends them).
+    const moved = files.map((f) => ({ ...f }));
+    if (moved.length) {
+      setDraftAttachments(key, [...readDraft(key).attachments, ...moved]);
+      setDraftAttachments(filesKey, []);
+    }
+    // Its place: the box's remembered caret (the end of a selection), else the end of his text.
+    const d = readDraft(key);
+    const at = d.sel ? Math.min(d.sel.end, d.text.length) : d.text.length;
+    const t = of ? null : hereTarget();
+    stageAnswer(key, {
+      whose,
+      index: pending.index,
+      question: ask.question,
+      options: [...ask.options],
+      answer,
+      picks: held.picks,
+      other: held.other,
+      notes: held.notes,
+      files: moved.map((f) => f.id),
+      at,
+      file: t && t.project ? { chat: t.chat, name: t.name, project: t.project, projectName: t.projectName } : null,
+    });
+  }
+  /** "change" on the staged line: the chip leaves the box and the card is back with his pick. */
+  function unstageHere(): void {
+    const s = stagedHere;
+    if (!s) return;
+    const a = unstage(s.key, s.a.id, false);
+    if (!a) return;
+    const box = readDraft(s.key).attachments;
+    const mine = box.filter((f) => a.files.includes(f.id));
+    if (mine.length) {
+      setDraftAttachments(
+        s.key,
+        box.filter((f) => !a.files.includes(f.id)),
+      );
+      setDraftAttachments(filesKey, [...readDraft(filesKey).attachments, ...mine]);
+    }
+    seedAskDraft(idBase, a);
+  }
   function dismiss() {
     const chat = whose;
     if (!chat || !pending) return;
@@ -84,7 +142,15 @@
   }
 </script>
 
-{#if pending && whose && dismissed}
+{#if pending && whose && stagedHere}
+  <!-- Item 1151: staged with Add to reply — in the card's place one quiet line; the chip is over the message box.
+       It carries data-turn-ask so the reply's own <ask> box stays hidden, as the dismissed line's does. -->
+  <div class="ta-dismissed" data-turn-ask={idBase} data-staged="1">
+    <span class="ta-d-words">Answer added to your reply</span>
+    <span class="ta-d-dot" aria-hidden="true">·</span>
+    <button type="button" class="ta-d-show" use:tip={"Change the answer\nIt leaves your reply until you add it again"} onclick={unstageHere}>change</button>
+  </div>
+{:else if pending && whose && dismissed}
   <!-- Item 1032: in the card's place, one quiet line that brings it back (with any half-typed answer). It
        carries data-turn-ask so the reply's own <ask> box stays hidden (askSettled's "live"), never shown again. -->
   <div class="ta-dismissed" data-turn-ask={idBase} data-dismissed="1">
@@ -104,6 +170,7 @@
       onfiles={(list) => void acceptFiles(filesKey, list)}
       onunfile={(id) => removeAttachment(filesKey, id)}
       ondismiss={dismiss}
+      onstage={boxKey ? stage : undefined}
       onsend={(answer) => void send(answer)}
     />
   {/key}

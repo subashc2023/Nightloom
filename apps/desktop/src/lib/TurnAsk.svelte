@@ -7,6 +7,11 @@
     notes: Record<number, Record<string, string>>;
   }
   const drafts = new Map<string, AskDraft>();
+
+  /** Item 1151: a staged answer's chip clicked — its card comes back with his pick, comment and Other words. */
+  export function seedAskDraft(idBase: string, d: { picks: string[]; other: string; notes: Record<string, string> }): void {
+    drafts.set(idBase, { picks: { 0: [...d.picks] }, others: { 0: d.other }, notes: { 0: { ...d.notes } } });
+  }
 </script>
 
 <script lang="ts">
@@ -40,6 +45,7 @@
     onfiles,
     onunfile,
     ondismiss,
+    onstage,
   }: {
     ask: Ask;
     /** Unique per card (chat + reply): element ids, and the key his unsent words are kept under. */
@@ -59,6 +65,9 @@
     /** Item 1032: the X at the card's top right — hide it without answering (the host keeps the dismissal and
      *  offers it back). Without it, no X. */
     ondismiss?: () => void;
+    /** Item 1151: *Add to reply* (Shift+Enter) — the answer goes into his next message as a chip, not sent now.
+     *  Given what the card holds, to reopen it as it was. Without it, no button. */
+    onstage?: (answer: string, held: { picks: string[]; other: string; notes: Record<string, string> }) => void;
   } = $props();
 
   // (Read once, at mount: a function, so the prop is not captured as a stale value.)
@@ -120,13 +129,32 @@
     flyAnswer(shell, pickedRow(), answer);
     onsend(answer);
   }
+
+  /** Item 1151: *Add to reply* — the card folds and shrinks into the message box, where its chip lands. */
+  function onstageClick() {
+    if (sending || !onstage) return;
+    const answer = answerText(picks[0], others[0], notes[0]);
+    if (!answer) return;
+    const held = { picks: [...(picks[0] ?? [])], other: others[0] ?? "", notes: { ...(notes[0] ?? {}) } };
+    drafts.delete(idBase);
+    flyAnswer(shell, pickedRow(), answer, { stamp: "Added to reply", land: true });
+    onstage(answer, held);
+  }
+  /** Shift+Enter anywhere on the card: Add to reply (Enter alone still sends). */
+  function onShiftEnter(e: KeyboardEvent) {
+    if (!onstage || e.key !== "Enter" || !e.shiftKey || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+    if ((e.target as HTMLElement | null)?.closest(".aq-cmin")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (ready) onstageClick();
+  }
 </script>
 
 {#snippet dismissX()}
   <button type="button" class="ta-x" aria-label="Dismiss this question without answering" use:tip={"Dismiss — no answer sent\nShow brings it back"} onclick={() => ondismiss?.()}><Icon name="x" size={12} /></button>
 {/snippet}
 
-<div class="turn-ask lk-shell" class:sending={sending || queued !== null} data-queued={queued !== null ? "1" : undefined} data-turn-ask={idBase} data-stack={stack ? "1" : undefined} aria-busy={sending || queued !== null} bind:this={shell}>
+<div class="turn-ask lk-shell" class:sending={sending || queued !== null} data-queued={queued !== null ? "1" : undefined} data-turn-ask={idBase} data-stack={stack ? "1" : undefined} aria-busy={sending || queued !== null} bind:this={shell} onkeydowncapture={onShiftEnter}>
   <AskLock />
   <AskQuestions
     {questions}
@@ -148,6 +176,15 @@
   {:else}
     <div class="ta-foot">
       {#if note}<div class="ta-note">{note}</div>{/if}
+      {#if onstage}
+        <button
+          type="button"
+          class="ta-stage"
+          disabled={!ready || sending}
+          use:tip={"Add to reply — goes into your message, not sent yet\nShift+Enter"}
+          onclick={onstageClick}>Add to reply <span class="ta-k">⇧↵</span></button
+        >
+      {/if}
       <button type="button" class="ta-send" disabled={!ready || sending} onclick={onquick}>{sending ? "Sending…" : "Send ↵"}</button>
     </div>
   {/if}
@@ -164,6 +201,12 @@
   }
   /* A narrow column (390): Jarvis's tracked uppercase header clipped to "NEEDS YO" beside the button;
      tighter tracking keeps it whole on one line (Classic's header is sentence case and already fits). */
+  /* Item 1151: a narrow card (an aside's 390) drops the key hint from Add to reply, so both buttons fit beside the note. */
+  @container (max-width: 440px) {
+    .ta-k {
+      display: none;
+    }
+  }
   @container (max-width: 400px) {
     :global(:where(:root:not([data-layout="classic"]))) .turn-ask :global(.aq-one) {
       letter-spacing: 0.04em;
@@ -239,6 +282,64 @@
   }
   .ta-foot .ta-send {
     margin-left: auto;
+  }
+  /* Item 1151: Add to reply sits left of Send (Send stays the primary): the pair right-aligned together. */
+  .ta-foot .ta-stage + .ta-send {
+    margin-left: 0;
+  }
+  .ta-stage {
+    margin-left: auto;
+    font: inherit;
+    font-size: 12.5px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--line2);
+    background: transparent;
+    color: var(--ink2);
+    cursor: pointer;
+    white-space: nowrap;
+    flex: none;
+    transition:
+      background 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease,
+      box-shadow 180ms ease;
+  }
+  .ta-stage:hover:not(:disabled) {
+    background: var(--well);
+    color: var(--ink);
+  }
+  .ta-stage:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+  .ta-stage:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .ta-stage:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  /* Jarvis: Send's outline twin — same 32 px, corner and type; an amber edge and amber words on the dark
+     glass; a faint amber wash and glow on hover. */
+  :global(:where(:root:not([data-layout="classic"]))) .ta-stage {
+    min-height: 32px;
+    padding: 0 14px;
+    border-radius: var(--r1);
+    border: 1px solid color-mix(in srgb, var(--accent) 70%, var(--line2));
+    background: transparent;
+    color: var(--accent-ink);
+    font: 600 13px var(--sans);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .ta-stage:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+    box-shadow: var(--glow-main, none);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .ta-stage:disabled {
+    border-color: color-mix(in srgb, var(--accent) 22%, var(--line2));
+    color: color-mix(in srgb, var(--accent-ink) 45%, var(--dim));
   }
   /* Item 884, both looks (884b: Settings → Appearance → Question cards, askCardLook.svelte.ts): in Jarvis the
      card is the question box's and the hand-off card's glass — the amber-tinted top and thin amber edge.

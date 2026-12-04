@@ -30,6 +30,9 @@ export const FLASH = { from: 300, to: 900 } as const;
 export const FOLD = { from: 380, to: 740 } as const;
 export const FADE = { from: 1400, to: 1660 } as const;
 export const CALM_MS = 200;
+/** Item 1151: *Add to reply*'s landing — after the fold holds briefly, the receipt shrinks into the box. */
+export const LAND = { from: 900, to: 1300 } as const;
+export const LAND_SCALE = 0.35;
 export const RECEIPT_H = 38;
 
 export type Look = "jarvis" | "classic" | "none";
@@ -134,7 +137,14 @@ export function clearFlights(): void {
  * answer's row (null: Other, or several questions — the thread leaves from the card's head), `receipt` the
  * receipt's words. Returns the overlay's nodes (for the harness), or [] when nothing is drawn.
  */
-export function flyAnswer(card: HTMLElement | null, pick: HTMLElement | null, receipt: string): HTMLElement[] {
+export function flyAnswer(
+  card: HTMLElement | null,
+  pick: HTMLElement | null,
+  receipt: string,
+  /** Item 1151: *Add to reply* — the receipt says so, and after it folds it shrinks into the message box
+   *  (where its chip lands) instead of fading in place. */
+  opts: { stamp?: string; land?: boolean } = {},
+): HTMLElement[] {
   if (!card || typeof document === "undefined") return [];
   const kind = look();
   if (kind === "none") return [];
@@ -229,7 +239,8 @@ export function flyAnswer(card: HTMLElement | null, pick: HTMLElement | null, re
   // The fold: the copy's contents fade, a receipt line fades in, the copy shrinks to the receipt and turns green.
   const rc = document.createElement("div");
   rc.className = "ask-receipt";
-  rc.innerHTML = `<span class="ask-stamp">Answered</span><span class="ask-rt"></span>`;
+  rc.innerHTML = `<span class="ask-stamp"></span><span class="ask-rt"></span>`;
+  (rc.querySelector(".ask-stamp") as HTMLElement).textContent = opts.stamp ?? "Answered";
   (rc.querySelector(".ask-rt") as HTMLElement).textContent = receipt;
   ghost.appendChild(rc);
   const fold = { duration: FOLD.to - FOLD.from, delay: FOLD.from, easing: "cubic-bezier(.4,0,.2,1)", fill: "both" as const };
@@ -241,6 +252,23 @@ export function flyAnswer(card: HTMLElement | null, pick: HTMLElement | null, re
   ghost.animate([{ height: `${r.height}px` }, { height: `${RECEIPT_H}px` }], fold);
   ghost.animate([{ borderColor: getComputedStyle(card).borderTopColor }, { borderColor: doneInk }], fold);
   ghost.querySelectorAll<HTMLElement>(".lk-br").forEach((br) => br.animate([{ borderColor: accent }, { borderColor: doneInk }], fold));
+  if (opts.land && box) {
+    // Item 1151: the receipt shrinks down into the box's top-left corner, where the answer chip sits.
+    const b = (document.querySelector<HTMLElement>("[data-answer-chips]") ?? box).getBoundingClientRect();
+    const dx = b.left + 8 - r.left;
+    const dy = b.top + 4 - r.top;
+    ghost.style.transformOrigin = "0 0";
+    ghost.animate(
+      [
+        { transform: "translate(0,0) scale(1)", opacity: 1 },
+        { transform: `translate(${dx}px,${dy}px) scale(${LAND_SCALE})`, opacity: 0 },
+      ],
+      { duration: LAND.to - LAND.from, delay: LAND.from, easing: "cubic-bezier(.5,0,.2,1)", fill: "forwards" },
+    );
+    live = nodes;
+    done(nodes, LAND.to);
+    return nodes;
+  }
   ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE.to - FADE.from, delay: FADE.from, easing: "ease-in", fill: "forwards" });
   live = nodes;
   done(nodes, FADE.to);

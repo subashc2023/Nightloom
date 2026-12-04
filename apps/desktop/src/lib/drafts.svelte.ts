@@ -90,6 +90,7 @@ import type { EditState } from "./edit";
 import type { BoxPlace } from "./boxPlace";
 import { copyComments, offsetAnchors, readComments, shiftAnchors, type CommentSource, type PassageComment } from "./passageComments";
 import { sentComments } from "./sentComments";
+import { shiftStaged } from "./stagedAnswers.svelte";
 
 export interface Draft {
   text: string;
@@ -501,6 +502,8 @@ export function setDraftText(key: string, text: string): void {
   if (d.text.length >= HISTORY_MIN_CHARS && retained(d.text, text) * 2 < d.text.length) recordDraft(key, d.text);
   // Item 1147: each comment's place in the text moves with the edit.
   shiftAnchors(d.comments, d.text, text, d.sel?.start);
+  // Item 1151: a staged answer's place in the text moves with the edit.
+  shiftStaged(key, d.text, text, d.sel?.start);
   d.text = text;
   schedule();
 }

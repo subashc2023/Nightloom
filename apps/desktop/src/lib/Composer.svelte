@@ -211,6 +211,10 @@
   import { chipLabel, chipLabels, commentsMessage, sendableComments, shownQuote, commentLabel, commentWhere, type PassageComment } from "./passageComments";
   import { draftSendTokens } from "./draftCost";
   import { sendWithComments, sentComments } from "./sentComments";
+  // Item 1151: answers staged from a question card (Add to reply), sent with this box's message.
+  import AnswerChips from "./AnswerChips.svelte";
+  import { stagedIn, stagedMessage, takeStaged, type StagedAnswer } from "./stagedAnswers.svelte";
+  import { fileAnswered } from "./needsBoard.svelte";
   import { commentRequest, takeCommentFocus } from "./commentRequest.svelte";
   import type { Attachment } from "./types";
   import { isChipTag } from "./chipSteps";
@@ -400,8 +404,20 @@
   const commentWords = $derived(chipLabels(comments, undefined, { math: true }));
   /** Item 1146: how many quotes would go (a comment with no words does not; one passage is one quote). */
   const sentCount = $derived(sendableComments(comments).length);
-  /** Nothing to send: no words, no chip, no comment. */
-  const boxEmpty = $derived(!text.trim() && draft.attachments.length === 0 && sentCount === 0);
+  /** Item 1151: answers staged into this box from a question card. */
+  const stagedCount = $derived(stagedIn(key).length);
+  /** Nothing to send: no words, no chip, no comment, no staged answer. */
+  const boxEmpty = $derived(!text.trim() && draft.attachments.length === 0 && sentCount === 0 && stagedCount === 0);
+  /** Item 1151: the box's staged answers leave it, placed in `words` (the question quoted, his answer). */
+  function withStaged(words: string): { words: string; list: StagedAnswer[] } {
+    const list = takeStaged(key);
+    return { words: stagedMessage(list, words), list };
+  }
+  /** Item 1151: once the message went (or was queued), each staged answer is filed as an answered blocker
+   *  where its chat's project keeps them — at send, never at staging. */
+  function fileStaged(list: StagedAnswer[], queued = false): void {
+    for (const a of list) if (a.file) void fileAnswered(a.file, { question: a.question, options: a.options }, a.answer, queued);
+  }
   /** The chip whose comment line is open (view state). */
   let openComment = $state<number | null>(null);
   const openC = $derived(comments.find((c) => c.id === openComment) ?? null);
@@ -2765,11 +2781,13 @@
   async function enqueue(): Promise<void> {
     if (openComment !== null) dropIfUnsaved(key, openComment);
     const t = text.trim();
-    if (!t && attachments.length === 0 && sentCount === 0) return;
+    if (!t && attachments.length === 0 && sentCount === 0 && stagedCount === 0) return;
     // A held message carries finished chips only (item 277).
     if (!(await conversionsDone(key))) return;
-    // Item 754: the comments go with it, as one message.
-    const held = enqueueMessage(key, sendWithComments(readDraft(key).comments, readDraft(key).text), readDraft(key).attachments.slice());
+    // Item 754: the comments go with it, as one message. Item 1151: and his staged answers, at their places.
+    const st = withStaged(readDraft(key).text);
+    const held = enqueueMessage(key, sendWithComments(readDraft(key).comments, st.words), readDraft(key).attachments.slice());
+    fileStaged(st.list, true);
     // Item 924: a message sent mid-reply flies from the box into its
     // waiting bubble, as a plain send flies into its turn (backlog 194);
     // measured before the box clears. No bubble takes it (Classic's tray
@@ -2862,7 +2880,7 @@
     const a = aside;
     if (!a) return;
     const t = text.trim();
-    if (!t && attachments.length === 0) return;
+    if (!t && attachments.length === 0 && stagedCount === 0) return;
     if (asideBlock) return;
     recordText("sent", text);
     if (asideBusy) {
@@ -2877,7 +2895,8 @@
         if (sendKey !== key || aside !== a || asideBlock) return;
         if (queue.length === 0 && asideRestartable(asideAsking(a))) {
           const pending = attachments.map((c) => $state.snapshot(c) as Attachment);
-          const typed = text;
+          // Item 1151: his staged answers, at their places.
+          const typed = withStaged(text).words;
           launch("aside", boxElement(ta));
           clearDraft(key);
           afterSend(key);
@@ -2897,7 +2916,8 @@
     if (!(await conversionsDone(sendKey))) return;
     if (sendKey !== key || asideBusy || asideBlock) return;
     const pending = attachments.map((c) => $state.snapshot(c) as Attachment);
-    const typed = text;
+    // Item 1151: his staged answers, at their places.
+    const typed = withStaged(text).words;
     launch("aside", boxElement(ta));
     clearDraft(key);
     afterSend(key);
@@ -3237,7 +3257,7 @@
   async function submitNow() {
     if (openComment !== null) dropIfUnsaved(key, openComment);
     const t = text.trim();
-    const empty = !t && attachments.length === 0 && sentCount === 0;
+    const empty = !t && attachments.length === 0 && sentCount === 0 && stagedCount === 0;
     if (empty || !app.connection) return;
     // Item 694: a plain turn does not take the held passage; Send drops it.
     dropHeld(key);
@@ -3265,13 +3285,16 @@
     if (filesBlocked(attachments)) return;
     const pending = attachments.slice();
     // Item 754: each comment's passage quoted with his words, then the box's.
-    const typed = sendWithComments(comments, text);
+    // Item 1151: his staged answers placed in the box's words first.
+    const st = withStaged(text);
+    const typed = sendWithComments(comments, st.words);
     // Where the words were, for the send motion (backlog 194): measured
     // before the box clears.
     launch("chat", boxElement(ta));
     clearDraft(key, true);
     afterSend(key);
     await dispatch(typed, pending);
+    if (!app.error) fileStaged(st.list);
   }
 
   /**
@@ -3290,19 +3313,21 @@
     councilOpen = false;
     if (openComment !== null) dropIfUnsaved(key, openComment);
     const t = text.trim();
-    if ((!t && attachments.length === 0 && sentCount === 0) || !app.connection || app.busy || sendHeld()) return;
+    if ((!t && attachments.length === 0 && sentCount === 0 && stagedCount === 0) || !app.connection || app.busy || sendHeld()) return;
     const sendKey = key;
     if (!(await conversionsDone(sendKey))) return;
     if (sendKey !== key || sendKey !== liveKey() || !app.connection || app.busy) return;
     if (filesBlocked(attachments)) return;
     noteActivity();
     const pending = attachments.slice();
-    const typed = sendWithComments(comments, text);
+    const st = withStaged(text);
+    const typed = sendWithComments(comments, st.words);
     recordText("sent", typed);
     launch("chat", boxElement(ta));
     clearDraft(key, true);
     afterSend(key);
     await dispatch(typed, pending, false, prefs);
+    if (!app.error) fileStaged(st.list);
   }
   function onCouncilDocClick(e: MouseEvent) {
     const t = e.target as Node;
@@ -4841,6 +4866,8 @@
   {#if mathShown}
     <TypedMathBar spans={mathSpans} onaccept={acceptMath} ondeny={denyMath} />
   {/if}
+  <!-- Item 1151: answers staged from a question card's Add to reply. -->
+  <AnswerChips boxKey={key} />
   {#if comments.length > 0}
     <!-- Item 754: his comments on passages; each chip opens its comment
          line, × asks first, Send sends them all with the box's words. -->

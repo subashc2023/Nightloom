@@ -194,6 +194,7 @@
     pending: asking || aside.draft ? null : pendingAsk(ev.events),
     send: (answer, files) => answerPick(answer, files),
     note: "Your answer is sent as this aside's next question.",
+    box: asideDraftKey(aside),
   });
   const chipsOfTurn = (at: number): Attachment[] =>
     (aside.turns[at]?.attachments ?? []).filter((c) => c.data).map((c) => ({ ...c }));
