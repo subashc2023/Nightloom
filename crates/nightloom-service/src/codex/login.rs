@@ -248,4 +248,30 @@ mod tests {
         assert!(said(Some("a\nb")).ends_with(": a"));
         assert!(said(Some(&"x".repeat(500))).chars().count() < 200);
     }
+
+    /// Live, signed out: the real `codex app-server` with a temp `CODEX_HOME`
+    /// (set on the command line; never ~/.codex), the binary named by
+    /// `CODEX_BINARY`. The address is recorded, never opened; Cancel ends it.
+    /// `CODEX_HOME=$(mktemp -d) CODEX_BINARY=… cargo test … live_signed_out -- --ignored`
+    #[tokio::test]
+    #[ignore = "live: the real Codex, signed out, temp CODEX_HOME"]
+    async fn live_signed_out_sign_in_and_plan_read() {
+        let home = std::env::var("CODEX_HOME").expect("a temp CODEX_HOME");
+        assert!(!home.ends_with(".codex"), "never his own Codex home");
+        let binary = std::path::PathBuf::from(std::env::var("CODEX_BINARY").expect("CODEX_BINARY"));
+        let cancel = CancellationToken::new();
+        let c = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            c.cancel();
+        });
+        let (seen, open) = opened();
+        let end = sign_in(&binary, open, &cancel, Duration::from_secs(60)).await;
+        assert_eq!(end, LoginEnd::Canceled);
+        let urls = seen.lock().unwrap().clone();
+        assert!(urls[0].starts_with("https://auth.openai.com/"), "{urls:?}");
+        let err = super::super::limits::read(&binary).await.unwrap_err();
+        eprintln!("signed-out plan read: {err}");
+        assert!(err.contains("authentication required"), "{err}");
+    }
 }

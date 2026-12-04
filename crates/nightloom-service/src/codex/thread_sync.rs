@@ -177,8 +177,10 @@ pub fn sent_mid_turn(session: &Session, at: usize) -> bool {
             SessionEvent::AgentSession { .. }
             | SessionEvent::UserMessage { .. }
             | SessionEvent::HandOff { .. }
-            | SessionEvent::AutoHandOff { .. }
-            | SessionEvent::Compaction { .. } => return false,
+            | SessionEvent::AutoHandOff { .. } => return false,
+            // Codex's own compaction is written where it happened, inside a
+            // reply (1121 review finding 10): it does not start a turn.
+            SessionEvent::Compaction { .. } => {}
             SessionEvent::AssistantMessage {
                 blocks,
                 stop_reason,

@@ -480,6 +480,28 @@ async fn codex_compacting_mid_reply_leaves_the_line_and_says_so() {
     assert!(s.events().iter().any(
         |e| matches!(e, SessionEvent::Compaction { summary, .. } if summary == compact::NO_SUMMARY)
     ));
+    // Wave 2, review finding 10: the line sits where Codex compacted — after
+    // his message, before the reply — once, and the reply's usage follows it,
+    // so the context dial reads at once (it read nothing until the next reply).
+    let at = |pred: &dyn Fn(&SessionEvent) -> bool| s.events().iter().position(|e| pred(e));
+    let line = at(&|e| matches!(e, SessionEvent::Compaction { .. })).unwrap();
+    let user = at(&|e| matches!(e, SessionEvent::UserMessage { .. })).unwrap();
+    let reply = at(&|e| matches!(e, SessionEvent::AssistantMessage { .. })).unwrap();
+    assert!(
+        user < line && line < reply,
+        "user {user}, line {line}, reply {reply}"
+    );
+    assert_eq!(
+        s.events()
+            .iter()
+            .filter(|e| matches!(e, SessionEvent::Compaction { .. }))
+            .count(),
+        1
+    );
+    assert!(
+        s.context_usage().is_some(),
+        "the dial has the reply's reading"
+    );
     // Not his Compact: nothing to undo, and no divider with an Undo.
     assert!(!compact::on_compaction(&s));
     assert!(s.active_compact().is_none());

@@ -608,7 +608,7 @@ impl Stream {
                     self.resets_at = Some(at);
                 }
             }
-            "thread/compacted" => self.compacted = true,
+            "thread/compacted" => self.compacted_now(sink),
             "warning" => {
                 if let Some(m) = params.get("message").and_then(Value::as_str) {
                     self.notice(&format!("Codex: {m}"));
@@ -630,6 +630,17 @@ impl Stream {
     /// log closes the reply so far and writes his message (the order the
     /// model saw, as for a Claude Code turn). Its own turn's message, and a
     /// steer already logged by its `item/started`, match nothing.
+    /// Codex compacted the thread in the middle of this reply (either
+    /// signal, once): the log's line goes in now, where it happened (1121
+    /// review finding 10), not after the reply.
+    fn compacted_now(&mut self, sink: &mut Sink<'_, '_>) {
+        if self.compacted {
+            return;
+        }
+        self.compacted = true;
+        sink.rec.compaction(super::compact::NO_SUMMARY);
+    }
+
     fn read_steer(&mut self, item: &Value, sink: &mut Sink<'_, '_>) {
         if let Some(at) = self.steered.iter().position(|t| t.is(item)) {
             let taken = self.steered.remove(at);
@@ -677,7 +688,7 @@ impl Stream {
                 let summary = translate::reasoning_summary(item);
                 self.thinking(id, &summary, sink);
             }
-            Some("contextCompaction") => self.compacted = true,
+            Some("contextCompaction") => self.compacted_now(sink),
             _ => {}
         }
     }
@@ -1086,11 +1097,9 @@ pub(super) async fn turn(
             None => {}
         }
     }
-    if st.compacted {
-        // Codex compacted mid-turn: the same line his Compact leaves.
-        session.record_compaction(super::compact::NO_SUMMARY);
-        out.compacted = true;
-    }
+    // Codex compacted mid-turn: its line was written when it happened
+    // (`compacted_now`), before the rest of the reply.
+    out.compacted = st.compacted;
     out.interrupted = reason == "stopped";
     out.is_error = failure.is_some();
     out.stop_reason = Some(reason);

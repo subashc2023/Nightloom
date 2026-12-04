@@ -448,6 +448,17 @@ impl<'a> Recorder<'a> {
     ///
     /// Returns whether anything was recorded, so a caller can tell a turn
     /// that failed before it said anything from one that merely said little.
+    /// A compaction the engine made in the middle of this reply (item 1121
+    /// wave 2, review finding 10): what streamed before it closes as its own
+    /// message (its usage is the context before the compaction), then the
+    /// `Compaction` line — so the reply after it, with its usage, follows the
+    /// line, and the context dial reads the reply rather than nothing.
+    pub fn compaction(&mut self, summary: &str) {
+        self.flush_assistant(None);
+        self.session.record_compaction(summary);
+        self.wrote = true;
+    }
+
     pub fn finish(mut self, stop_reason: Option<&str>) -> bool {
         self.flush_prose();
         let orphans: Vec<(String, String)> = std::mem::take(&mut self.open);
