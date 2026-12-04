@@ -12,7 +12,8 @@
  */
 import { mount, unmount } from "svelte";
 import ReplyFileCard from "./ReplyFileCard.svelte";
-import { FILE_CLASS, localMediaTarget } from "./markdown";
+import { FILE_CLASS, inlineFileTargets, inlineMediaTargets, localMediaTarget } from "./markdown";
+import { pathCandidates } from "./cards";
 import { resolveMedia } from "./replyMedia";
 import "./replyMediaInline.css";
 
@@ -93,6 +94,17 @@ export function splitNamed(
 /** The resolved paths of the files a reply's text places (for the cards under it to leave out). */
 export function placedPaths(written: string[], roots: string[]): Set<string> {
   return new Set(written.map((w) => resolveMedia(w, roots)));
+}
+
+/**
+ * The paths a reply's cards under it ask the disk about: every path the text names (`pathCandidates`) but those
+ * the reply draws where it stands — a file placed with `![caption](path)` (1070) and, item 1132, a picture or
+ * video placed the same way (875 draws it there). Without the second, `![slide](/abs/fig.png)` under a heading
+ * was drawn in place and again as a card under the last paragraph.
+ */
+export function cardCandidates(text: string, roots: string[]): { placed: Set<string>; candidates: { written: string; path: string }[] } {
+  const placed = placedPaths([...inlineFileTargets(text), ...inlineMediaTargets(text)], roots);
+  return { placed, candidates: pathCandidates(text, roots).filter((c) => !placed.has(c.path)) };
 }
 
 export function replyFileInline(node: HTMLElement, options: ReplyFileInlineOptions) {

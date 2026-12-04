@@ -19,10 +19,10 @@ import { flipOverride, resolveOpen, segmentIds, toolHidden, transcript, type Blo
 import { groupSegments, modelOmitsThinking, resolveFolded, waitingLabel } from "../activity";
 import { type IconName } from "../icons";
 import { fmtTokens, sizeTitle, type TurnSize } from "../tokens";
-import { artifactLinks, displayPath, noteForPath, pathCandidates, type ArtifactLink } from "../cards";
+import { artifactLinks, displayPath, noteForPath, type ArtifactLink } from "../cards";
 import * as api from "../api";
-import { inlineFileTargets, paragraphFileTargets } from "../markdown";
-import { placedPaths, splitNamed, type AnchoredFile, type ReplyFileInlineOptions } from "../replyFileInline";
+import { paragraphFileTargets } from "../markdown";
+import { cardCandidates, splitNamed, type AnchoredFile, type ReplyFileInlineOptions } from "../replyFileInline";
 import { agentCallContent, isAgentCall } from "../subagentRows";
 import { type TabContent } from "../tabs";
 import { textId } from "../listen";
@@ -743,9 +743,9 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
     const key = `${bases.join("\0")}\0${text}`;
     if (key === checked) return;
     checked = key;
-    // Item 1070: a file the reply placed (`![caption](path)`) is drawn where it stands, not again down here.
-    const placed = placedPaths(inlineFileTargets(text), bases);
-    const candidates = pathCandidates(text, bases).filter((c) => !placed.has(c.path));
+    // Item 1070: a file the reply placed (`![caption](path)`) is drawn where it stands, not again down here;
+    // item 1132: nor a picture or video placed that way (875 draws it in place).
+    const { placed, candidates } = cardCandidates(text, bases);
     if (candidates.length === 0) {
       files = [];
       anchored = [];
