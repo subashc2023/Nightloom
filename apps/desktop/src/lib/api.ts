@@ -3169,3 +3169,40 @@ export function steerCodex(text: string, images: ImageInput[] = [], documents: D
   if (files.length) extra.files = files;
   return invoke("steer_codex", { text, ...extra });
 }
+
+/** Item 1121 wave 2: ChatGPT's sign-in inside Nightloom — Codex's own login opens his browser; the
+ *  `codex-login` event says where it stands. `false` when one is already waiting. */
+export function codexSignIn(): Promise<boolean> {
+  return invoke("codex_sign_in");
+}
+
+/** Cancel the ChatGPT sign-in that waits for the browser. */
+export function codexSignInCancel(): Promise<void> {
+  return invoke("codex_sign_in_cancel");
+}
+
+/** Whether a ChatGPT sign-in waits for the browser (a reopened pane's state). */
+export function codexSignInWaiting(): Promise<boolean> {
+  return invoke("codex_sign_in_waiting");
+}
+
+/** One window of the ChatGPT plan (item 1121 wave 2), labelled by its own length. */
+export interface CodexPlanWindow {
+  label: string;
+  minutes: number | null;
+  used_percent: number;
+  resets_at: string | null;
+}
+
+/** The ChatGPT plan's usage (`account/rateLimits/read`): shortest window first. */
+export interface CodexPlan {
+  windows: CodexPlanWindow[];
+  plan: string | null;
+  limit_reached: boolean;
+  sampled_at_ms: number;
+}
+
+/** Read the ChatGPT plan's usage (a read; no turn, nothing spent). Rejects with a sentence when signed out. */
+export function codexPlanUsage(): Promise<CodexPlan> {
+  return invoke("codex_plan_usage");
+}

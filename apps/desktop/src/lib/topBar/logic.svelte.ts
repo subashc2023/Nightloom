@@ -3,6 +3,7 @@
 // one look binds to something the other does not. Moved verbatim from TopBar.svelte's script.
 import { paceWarn, WARN_PCT } from "../pace";
 import { dialWindow, staleTag, stopLine, type DialFigures } from "../planDials";
+import { codexChip } from "../codexPlan";
 import { addToast, app, chatMode, contextUsed, currentTodos, liveFlags, latestSubagents, subagentsOfTurn, liveChats, openSession, chatThread, asideReads, type Aside } from "../state.svelte";
 import { touchedUntil } from "../keepWarm";
 import { keepWarm } from "../keepWarm.svelte";
@@ -393,6 +394,8 @@ export function topBarLogic(props: () => TopBarLogicProps) {
    *  window (shortTip.ts); the source, age and stale note are on the gauge
    *  card's foot, which a click opens. */
   const planTip = $derived(plan ? planReadingTip(plan, app.planPace, now) : "");
+  /** Item 1121 wave 2: on a ChatGPT chat, the ChatGPT plan's chip in the same place (each window by its own length). */
+  const chatgptPlan = $derived(app.connection?.engine === "codex" ? codexChip(app.codexPlan, now) : null);
 
   function tokens(n: number): string {
     if (n >= 1_000_000) return `${parseFloat((n / 1_000_000).toFixed(2))}M`;
@@ -771,6 +774,9 @@ export function topBarLogic(props: () => TopBarLogicProps) {
     },
     get planAgeMark() {
       return planAgeMark;
+    },
+    get chatgptPlan() {
+      return chatgptPlan;
     },
     get planTip() {
       return planTip;

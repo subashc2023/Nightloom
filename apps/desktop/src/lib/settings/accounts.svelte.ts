@@ -6,8 +6,9 @@
  *   the pane reads it through `probeAuth`, so the engine chip and the
  *   signed-out notice see the same answer, and its Sign in is that store's
  *   `signIn` (the terminal-tab route, unchanged).
- * - Codex's status is `codex_status`; its Sign in takes the same route with
- *   Codex's binary (`'<abs codex>' login` typed into a new terminal tab).
+ * - Codex's status is `codex_status`; its Sign in runs inside Nightloom
+ *   (item 1121 wave 2): `codex_sign_in` starts Codex's own login, which
+ *   opens his browser; `codex-login` events move the row; Cancel stops it.
  * - Both are re-read when the pane opens, on Check again, and when the
  *   window regains focus (he signs in in a terminal or a browser and comes
  *   back). Kept at module level, so a reopened pane shows the last answer
@@ -20,13 +21,13 @@ import {
   SIGN_IN_POLL_MS,
   type SignInPhase,
 } from "../claudeAuth";
-import { addToast, turnsRunning } from "../state.svelte";
+import { turnsRunning } from "../state.svelte";
 import type { ClaudeAuthStatus, CodexStatus } from "../types";
 import {
   ReadGuard,
   claudeRow,
-  codexLoginCommand,
   codexRow,
+  errorSentence,
   signOutThenCheck,
   type AccountId,
   type Read,
@@ -129,7 +130,10 @@ function pollCodex(started: number): void {
     codexPoll = null;
     await readCodex();
     const s = accounts.codex;
-    if (s.at === "read" && s.status.signed_in === true) return;
+    if (s.at === "read" && s.status.signed_in === true) {
+      accounts.codexPhase = "idle";
+      return;
+    }
     if (Date.now() - started < SIGN_IN_POLL_LIMIT_MS) pollCodex(started);
   }, SIGN_IN_POLL_MS);
 }
@@ -139,11 +143,59 @@ export function stopCodexPoll(): void {
   codexPoll = null;
 }
 
+/** Where a `codex-login` event says the sign-in stands (item 1121 wave 2). */
+export function applyCodexLogin(e: {
+  phase: string;
+  message: string | null;
+}): void {
+  switch (e.phase) {
+    case "waiting":
+      accounts.codexPhase = "typed";
+      return;
+    case "signed-in":
+      accounts.codexPhase = "idle";
+      stopCodexPoll();
+      void readCodex();
+      return;
+    case "canceled":
+      accounts.codexPhase = "idle";
+      stopCodexPoll();
+      return;
+    default:
+      accounts.codexPhase = "failed";
+      accounts.errors.codex = e.message ?? null;
+      stopCodexPoll();
+  }
+}
+
+let loginListening = false;
+
+/** Hear the sign-in's events once, and pick up one that already waits (a reopened pane). */
+export async function followCodexLogin(): Promise<void> {
+  if (!loginListening) {
+    loginListening = true;
+    try {
+      const { listen } = await import("@tauri-apps/api/event");
+      await listen<{ phase: string; message: string | null }>(
+        "codex-login",
+        (ev) => applyCodexLogin(ev.payload),
+      );
+    } catch {
+      loginListening = false;
+    }
+  }
+  try {
+    if (await api.codexSignInWaiting()) accounts.codexPhase = "typed";
+  } catch {
+    /* an older backend: nothing waits */
+  }
+}
+
 async function codexSignIn(): Promise<void> {
   accounts.codexPhase = "opening";
   await readCodex();
   const s = accounts.codex.at === "read" ? accounts.codex.status : null;
-  if (!s?.installed || !s.binary) {
+  if (!s?.installed) {
     accounts.codexPhase = "idle";
     accounts.errors.codex =
       "Could not find Codex to sign in with. Press Check again.";
@@ -153,23 +205,27 @@ async function codexSignIn(): Promise<void> {
     accounts.codexPhase = "idle";
     return;
   }
-  // Loaded here, as claudeAuth does: the terminal store reaches into `state.svelte` as it loads.
-  const { newShell } = await import("../terminal.svelte");
-  const row = await newShell(null, auth.home);
-  if (!row) {
-    accounts.codexPhase = "failed";
-    return;
-  }
+  await followCodexLogin();
   try {
-    // Enter is a carriage return, as xterm sends it.
-    await api.terminalWrite(row.id, `${codexLoginCommand(s.binary)}\r`);
+    await api.codexSignIn();
   } catch (e) {
     accounts.codexPhase = "failed";
-    addToast(`Could not type the sign-in into the terminal: ${String(e)}`);
+    accounts.errors.codex = errorSentence(e, "Signing in to ChatGPT");
     return;
   }
-  accounts.codexPhase = "typed";
+  // The event sets "waiting"; a status poll is the backstop if an event is missed.
+  if (accounts.codexPhase === "opening") accounts.codexPhase = "typed";
   pollCodex(Date.now());
+}
+
+/** Stop waiting for the browser (the row's Cancel). */
+export async function cancelCodexSignIn(): Promise<void> {
+  try {
+    await api.codexSignInCancel();
+  } finally {
+    accounts.codexPhase = "idle";
+    stopCodexPoll();
+  }
 }
 
 /** Sign in: a terminal tab with the CLI's login typed in. A second press while one opens does nothing. */

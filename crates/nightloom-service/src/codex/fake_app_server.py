@@ -36,6 +36,9 @@ Scenarios (the word names what the next turn does):
     signed_out       as the real server signed out: `login status` exits 1, model/list still answers,
                      a turn starts, retries on 401 (`error` with willRetry, a `warning`), then fails
                      with codexErrorInfo {"httpConnectionFailed": {"httpStatusCode": 401}}
+    login_ok         account/login/start answers an address, then account/login/completed success
+    login_fail       the same, then completed with success false and Codex's words
+    login_wait       the address only; the login ends on account/login/cancel
     list_refused     `login status` exits 1 and model/list is refused (not seen from the real
                      server, which lists models signed out; kept for the cache fallback)
     failed           the turn fails with a plain message after one delta
@@ -489,6 +492,21 @@ class Server:
             if kind == "list_refused":
                 return err("Not signed in", data={"type": "unauthorized"})
             return ok({"data": MODELS, "nextCursor": None})
+        if method == "account/login/start":
+            # Item 1121 wave 2: the shapes measured live, signed out, 2026-12-04.
+            ok({"type": "chatgpt", "loginId": "login-1",
+                "authUrl": "https://auth.openai.com/oauth/authorize?fake=1"})
+            if kind == "login_ok":
+                notify("account/login/completed", {"loginId": "login-1", "success": True, "error": None})
+            elif kind == "login_fail":
+                notify("account/login/completed", {"loginId": "login-1", "success": False,
+                                                   "error": "Login server error: Login was not completed"})
+            return
+        if method == "account/login/cancel":
+            ok({"status": "canceled"})
+            notify("account/login/completed", {"loginId": params.get("loginId"), "success": False,
+                                               "error": "Login server error: Login was not completed"})
+            return
         if method == "account/rateLimits/read":
             if kind == "limit_noreset":
                 return err("rate limits are unavailable")

@@ -45,6 +45,8 @@ pub mod compact;
 /// Item 1121 wave 2 (c): the council on a ChatGPT chat.
 pub mod council;
 pub mod engine;
+pub mod limits;
+pub mod login;
 pub mod models;
 pub mod status;
 pub mod steer;

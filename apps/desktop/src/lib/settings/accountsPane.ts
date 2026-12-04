@@ -28,7 +28,7 @@ export type Read<T> =
 export type Tone = "ok" | "warn" | "muted" | "checking";
 
 export interface ActionModel {
-  id: "sign-in" | "sign-out";
+  id: "sign-in" | "sign-out" | "cancel";
   label: string;
   disabled: boolean;
   /** The tooltip: what it does, or why it is off. */
@@ -213,7 +213,6 @@ export function codexRow(i: RowInput<CodexStatus>): RowModel {
   if (i.read.at === "checking") return checking("codex", name, via);
   if (i.read.at === "failed") return failed("codex", name, via, i.error);
   const s = i.read.status;
-  const line = "codex login";
   if (!s.installed) {
     return {
       id: "codex",
@@ -247,13 +246,46 @@ export function codexRow(i: RowInput<CodexStatus>): RowModel {
       via,
       state: "Signed out",
       tone: "warn",
-      actions: [signInAction(i.working, i.phase, line)],
-      hint: i.error ?? signInHint(i.phase, line),
+      actions: [codexSignInAction(i.working, i.phase)],
+      hint: i.error ?? codexSignInHint(i.phase),
       install: [],
     };
   }
   return failed("codex", name, via, i.error);
 }
+
+/**
+ * Item 1121 wave 2 (his "shouldnt this be done thru the nightloom app tho?"): ChatGPT's Sign in runs inside
+ * Nightloom — Codex's own login opens the browser, no terminal. "opening" is the press until Codex answers;
+ * "typed" is reused as "waiting for the browser" (the Codex row has no terminal tab).
+ */
+function codexSignInAction(working: RowInput<unknown>["working"], phase: SignInPhase): ActionModel {
+  if (phase === "typed") {
+    return { id: "cancel", label: "Cancel", disabled: false, tip: "Stop waiting for the browser\nYou stay signed out" };
+  }
+  const opening = working === "sign-in" || phase === "opening";
+  return {
+    id: "sign-in",
+    label: opening ? "Opening…" : "Sign in",
+    disabled: working !== null || phase === "opening",
+    tip: `Opens ChatGPT's sign-in in your browser\nThis row updates when you finish`,
+  };
+}
+
+function codexSignInHint(phase: SignInPhase): string {
+  switch (phase) {
+    case "opening":
+      return "Starting the sign-in…";
+    case "typed":
+      return "Waiting for the browser… Finish signing in to ChatGPT there; this row updates by itself.";
+    case "failed":
+      return "The sign-in did not finish. Press Sign in to try again.";
+    default:
+      return `Sign in opens ChatGPT's sign-in page in ${BROWSER_NAME}; no terminal needed.`;
+  }
+}
+
+const BROWSER_NAME = "your browser";
 
 /** The Sign out confirm: one sentence of what it does. */
 export function confirmFor(id: AccountId): {

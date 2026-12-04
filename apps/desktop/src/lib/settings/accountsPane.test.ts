@@ -133,8 +133,24 @@ describe("the ChatGPT row", () => {
     const r = codexRow(input(codex(true, false)));
     expect(r.state).toBe("Signed out");
     expect(r.actions.map((a) => a.id)).toEqual(["sign-in"]);
-    expect(r.actions[0].tip).toContain("codex login");
+    // Item 1121 wave 2: in Nightloom, no terminal.
+    expect(r.actions[0].tip).toContain("browser");
+    expect(r.actions[0].tip).not.toContain("terminal");
+    expect(r.hint).toContain("no terminal needed");
     expect(r.install).toEqual([]);
+  });
+
+  it("item 1121 wave 2: pressed, then waiting for the browser with Cancel, then a failure in words", () => {
+    const opening = codexRow(input(codex(true, false), { phase: "opening" }));
+    expect(opening.actions.map((a) => [a.id, a.label, a.disabled])).toEqual([["sign-in", "Opening…", true]]);
+    expect(opening.hint).toBe("Starting the sign-in…");
+    const waiting = codexRow(input(codex(true, false), { phase: "typed" }));
+    expect(waiting.actions.map((a) => [a.id, a.label, a.disabled])).toEqual([["cancel", "Cancel", false]]);
+    expect(waiting.hint).toContain("Waiting for the browser");
+    const failed = codexRow(input(codex(true, false), { phase: "failed", error: "ChatGPT did not finish the sign-in: x" }));
+    expect(failed.actions.map((a) => a.id)).toEqual(["sign-in"]);
+    expect(failed.hint).toBe("ChatGPT did not finish the sign-in: x");
+    expect(codexRow(input(codex(true, false), { phase: "failed" })).hint).toContain("try again");
   });
 
   it("signed in: Sign out; off while a reply runs", () => {

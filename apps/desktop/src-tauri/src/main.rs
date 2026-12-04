@@ -209,6 +209,9 @@ struct AppState {
     /// "always" on one is Codex's own `acceptForSession` and must not
     /// become an always-allow of the provider engine's tool of that name.
     codex_calls: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Item 1121 wave 2: the ChatGPT sign-in waiting for the browser, if
+    /// one is — its Cancel. One at a time.
+    codex_login: std::sync::Mutex<Option<CancellationToken>>,
     /// ~~`agent_readopt`: the one agent re-pointed its `--resume` at the
     /// open chat before its next use (A1's bridge)~~ — gone 2026-09-25
     /// (A2): each chat's agent carries its own chat's resume.
@@ -1576,6 +1579,7 @@ fn main() {
                 codex_spec: std::sync::Mutex::new(None),
                 codex_live: std::sync::atomic::AtomicBool::new(false),
                 codex_calls: std::sync::Mutex::new(std::collections::HashSet::new()),
+                codex_login: std::sync::Mutex::new(None),
                 turn_cancels: std::sync::Mutex::new(HashMap::new()),
                 inboxes: std::sync::Mutex::new(HashMap::new()),
                 early_stops: std::sync::Mutex::new(std::collections::HashSet::new()),
@@ -1854,6 +1858,10 @@ fn main() {
             commands::codex::send_codex,
             commands::codex::steer_codex,
             commands::codex::codex_sign_out,
+            commands::codex::codex_sign_in,
+            commands::codex::codex_sign_in_cancel,
+            commands::codex::codex_sign_in_waiting,
+            commands::codex::codex_plan_usage,
             commands::cli::cli_update,
             commands::cli::flat_canary,
             commands::usage::turn_budget,

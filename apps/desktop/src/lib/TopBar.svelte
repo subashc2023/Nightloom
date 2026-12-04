@@ -183,6 +183,14 @@
               <span class="of plan-age">{T.planAgeMark}</span>
             </span>
           {/if}
+          {#if T.chatgptPlan}
+            <!-- Item 1121 wave 2: a ChatGPT chat's plan, where Claude's chip sits; the window named by its length. -->
+            <span class="reading" data-reading="chatgpt-plan" use:tip={T.chatgptPlan.tip}>
+              <ContextDial size={14} stroke={2.5} pad={2} minor={0} major={0} share={T.chatgptPlan.share} label={T.chatgptPlan.label} />
+              <span class="figure" class:week-hot={T.chatgptPlan.limit}>{T.chatgptPlan.figure}</span>
+              <span class="of">{T.chatgptPlan.mark}</span>
+            </span>
+          {/if}
         {:else}
           <span class="figure sans">Context</span>
         {/if}
