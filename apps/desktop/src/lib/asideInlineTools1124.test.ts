@@ -1,7 +1,7 @@
 // Item 1124: a small aside's box (fit 0/1) showed only ⋯ at every width; slightly bigger (fit 2) it showed every
 // tool. Now its line holds as many of the left tools as fit beside ⋯, in the full row's order; the menu the rest.
 import { describe, expect, it } from "vitest";
-import { INLINE_TOOLS, MIN_TEXT, TOOL_GAP, inlineToolCount, inlineToolRoom } from "./asideInlineTools";
+import { INLINE_TOOLS, MIN_TEXT, TOOL_GAP, inlineToolCount, inlineToolRoom, pickShort } from "./asideInlineTools";
 
 // Measured-like widths in compact form: Attach's icon, the model's and effort's short values.
 const W = [30, 110, 80];
@@ -30,5 +30,17 @@ describe("1124: how many tools the small aside's line holds", () => {
   it("the text keeps MIN_TEXT", () => {
     expect(inlineToolRoom(BASE + MIN_TEXT + 12, BASE)).toBe(0);
     expect(INLINE_TOOLS).toEqual(["attach", "model", "effort", "drafts"]);
+  });
+});
+
+describe("1124 review: the line's pickers say which is which", () => {
+  it("at their defaults the model and effort pickers no longer both read \"default\"", () => {
+    expect(pickShort("model", "default")).toBe("default model");
+    expect(pickShort("effort", "default")).toBe("default effort");
+    expect(pickShort("model", "default")).not.toBe(pickShort("effort", "default"));
+  });
+  it("a picked value stays the value alone", () => {
+    expect(pickShort("model", "Opus 5.5")).toBe("Opus 5.5");
+    expect(pickShort("effort", "medium")).toBe("medium");
   });
 });

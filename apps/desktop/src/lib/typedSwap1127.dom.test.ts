@@ -148,11 +148,11 @@ describe("a box with no history of its own (Quick Entry): the browser's editing"
 });
 
 describe("the CodeMirror boxes (formatted message box, edit box, note editor)", () => {
-  function editor(doc = "") {
+  function editor(doc = "", opts: { bullets?: boolean } = {}) {
     const parent = document.createElement("div");
     document.body.append(parent);
     const view = new EditorView({
-      state: EditorState.create({ doc, selection: { anchor: doc.length }, extensions: [history(), typedSwapExtension()] }),
+      state: EditorState.create({ doc, selection: { anchor: doc.length }, extensions: [history(), typedSwapExtension(opts)] }),
       parent,
     });
     const handlers = view.state.facet(EditorView.inputHandler);
@@ -181,6 +181,12 @@ describe("the CodeMirror boxes (formatted message box, edit box, note editor)", 
     expect(view.state.doc.toString()).toBe(`${BULLET}item\n1. one\n\`\`\`\nx ->`);
     view.destroy();
   });
+  it("the note editor's way (bullets off): * item stays a markdown list mark, the arrow still swaps", () => {
+    const { view, typeCm } = editor("", { bullets: false });
+    typeCm("* a\n* b ->");
+    expect(view.state.doc.toString()).toBe(`* a\n* b ${ARROW}`);
+    view.destroy();
+  });
 });
 
 import composerEditorSrc from "./composerEditor.ts?raw";
@@ -190,7 +196,7 @@ import quickSrc from "../quick/main.ts?raw";
 describe("every box is wired", () => {
   it("the CodeMirror boxes carry the extension; Quick Entry listens", () => {
     expect(composerEditorSrc).toContain("typedSwapExtension(),");
-    expect(noteEditorSrc).toContain("typedSwapExtension(),");
+    expect(noteEditorSrc).toContain("typedSwapExtension({ bullets: false }),");
     expect(quickSrc).toContain("swapNative(e)");
   });
 });

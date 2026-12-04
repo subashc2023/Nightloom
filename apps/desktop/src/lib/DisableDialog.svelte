@@ -9,7 +9,7 @@
   import { scrimClose } from "./scrimClose";
   import type { NightshiftRow } from "./types";
   import Icon from "./Icon.svelte";
-  import { pressConfirmOnEnter } from "./confirmEnter";
+  import { confirmCard, pressConfirmOnEnter } from "./confirmEnter";
 
   let {
     row,
@@ -50,6 +50,7 @@
     aria-labelledby="disable-title"
     tabindex="-1"
     bind:this={card}
+    use:confirmCard
   >
     <div class="head">
       <span class="warn"><Icon name="moon" size={20} /></span>

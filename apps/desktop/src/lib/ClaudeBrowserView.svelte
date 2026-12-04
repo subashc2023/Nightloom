@@ -357,7 +357,7 @@
       {#if !addrFocused && parts.scheme}
         <span class="scheme mono" aria-hidden="true">{parts.scheme}</span>
       {/if}
-      <input
+      <input data-no-swap
         autocorrect="off"
         autocapitalize="off"
         spellcheck="false"
@@ -461,7 +461,7 @@
       </div>
     {/if}
     {#if live}
-      <textarea
+      <textarea data-no-swap
         class="sink"
         bind:this={sink}
         aria-label="Keys to Claude's browser"

@@ -182,7 +182,7 @@
     />
     {#if loading}<span class="spin" use:tip={"Loading"}>…</span>{/if}
     {#if finding}
-      <input autocorrect="off" autocapitalize="off" spellcheck="false"
+      <input data-no-swap autocorrect="off" autocapitalize="off" spellcheck="false"
         class="find"
         class:miss
         bind:this={field}

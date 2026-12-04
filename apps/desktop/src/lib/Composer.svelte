@@ -287,7 +287,7 @@
   import { composerShows } from "./asideControls";
   import { pickText } from "./pick";
   import { swapInField } from "./typedSwap";
-  import { INLINE_TOOLS, TOOL_GAP, TOOL_GUESS, inlineToolCount, inlineToolRoom, type InlineTool } from "./asideInlineTools";
+  import { INLINE_TOOLS, TOOL_GAP, TOOL_GUESS, inlineToolCount, inlineToolRoom, pickShort, type InlineTool } from "./asideInlineTools";
   import { scheduleAsideSave } from "./asides.svelte";
   import {
     prewarmAfterTurn,
@@ -3570,12 +3570,19 @@
   // narrow aside card): the pickers' compact form, the value alone —
   // `Opus 5.5`, `medium` — drawn from fold level 4 instead of cutting the
   // long label at 72 / 48 px. The long label leads each tooltip.
-  const asideModelShort = $derived(aside?.model ? displayName(aside.model) : chatModelName);
-  const asideEffortShort = $derived(
-    aside && aside.effort != null
-      ? aside.effort || "default"
-      : app.draft.agentEffort || (effortDefaultText === "?" ? "default" : effortDefaultText),
-  );
+  // Review of 1124: two pickers side by side both read "default ⌄" with their key words folded; a bare
+  // "default" names which.
+  const asideModelShort = $derived.by(() => {
+    const m = aside?.model ? displayName(aside.model) : chatModelName;
+    return pickShort("model", m);
+  });
+  const asideEffortShort = $derived.by(() => {
+    const v =
+      aside && aside.effort != null
+        ? aside.effort || "default"
+        : app.draft.agentEffort || (effortDefaultText === "?" ? "default" : effortDefaultText);
+    return pickShort("effort", v);
+  });
   const asideModelTitle = $derived(
     `This aside's model: ${asideModelLabel} — the chat's (${chatModelName}) unless picked here. Another model cannot read the chat's prompt cache, so its first answer reads the whole context fresh.`,
   );
@@ -3811,7 +3818,9 @@
     if (fit < 2) {
       // The line is absolute (sized by what it holds), so nothing overflows to measure: the tools take their
       // compact forms (fold 4: Attach's icon, the pickers' short values) and the count does the fitting.
-      rowFold = "4";
+      // Review of 1124: the fold sits on the line's tools (`.inline-tools`, data-fold="4"), not on the row, so the ⋯
+      // menu drawn inside the row keeps its full labels (model/effort, "Ask aside", Council).
+      rowFold = "0";
       refitLine(row);
       return;
     }
@@ -4945,7 +4954,7 @@
         <!-- Item 1124: ~~every other control~~ — the left tools that fit (Attach, model, effort, drafts, in order)
              sit here beside ⋯; the menu holds the rest. -->
         {#if inlineShown.length > 0}
-          <span class="inline-tools" bind:this={inlineEl} data-inline-tools={inlineShown.length}>
+          <span class="inline-tools" bind:this={inlineEl} data-inline-tools={inlineShown.length} data-fold="4">
             {#each inlineShown as t (t)}
               <span class="it" data-tool={t}>{#if t === "attach"}{@render attachBtn()}{:else}{@render boxPicks(false, [t])}{/if}</span>
             {/each}
@@ -6674,27 +6683,27 @@
     display: none;
   }
   /* The fold levels (item 289: six, the floor last). */
-  .row:not([data-fold="0"]) .pick-k {
+  :is(.row, .inline-tools):not([data-fold="0"]) .pick-k {
     display: none;
   }
-  .row:is([data-fold="5"], [data-fold="6"]) .draft-tokens {
+  :is(.row, .inline-tools):is([data-fold="5"], [data-fold="6"]) .draft-tokens {
     display: none;
   }
   /* Item 716: Council's icon and the Attach square — moved, verbatim and re-rooted on `.composer`, to src/composerControls.css. */
-  .row:is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .fold-word,
-  .row:is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .council-word {
+  :is(.row, .inline-tools):is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .fold-word,
+  :is(.row, .inline-tools):is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .council-word {
     display: none;
   }
-  .row:is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .short-word {
+  :is(.row, .inline-tools):is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .short-word {
     display: inline;
   }
-  .row:is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .council-ico {
+  :is(.row, .inline-tools):is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .council-ico {
     display: inline-flex;
   }
-  .row:is([data-fold="4"]) .pick-name {
+  :is(.row, .inline-tools):is([data-fold="4"]) .pick-name {
     max-width: 72px;
   }
-  .row:is([data-fold="5"], [data-fold="6"]) .pick-name {
+  :is(.row, .inline-tools):is([data-fold="5"], [data-fold="6"]) .pick-name {
     max-width: 48px;
   }
   /* Item 833: an aside's pickers have a compact form — the value alone
@@ -6703,13 +6712,13 @@
   .pick-short {
     display: none;
   }
-  .row:is([data-fold="4"], [data-fold="5"], [data-fold="6"]) .pick-name.has-short {
+  :is(.row, .inline-tools):is([data-fold="4"], [data-fold="5"], [data-fold="6"]) .pick-name.has-short {
     max-width: none;
   }
-  .row:is([data-fold="4"], [data-fold="5"], [data-fold="6"]) .has-short .pick-long {
+  :is(.row, .inline-tools):is([data-fold="4"], [data-fold="5"], [data-fold="6"]) .has-short .pick-long {
     display: none;
   }
-  .row:is([data-fold="4"], [data-fold="5"], [data-fold="6"]) .has-short .pick-short {
+  :is(.row, .inline-tools):is([data-fold="4"], [data-fold="5"], [data-fold="6"]) .has-short .pick-short {
     display: inline;
   }
   /* The floor: the pickers keep row one at the left; a zero-height break

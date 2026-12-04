@@ -1097,6 +1097,15 @@
   $effect(() => {
     if (away) moreOpen = false;
   });
+  // Item 1130 review: a card left open in a tab behind another must not take
+  // that tab's keys (Enter would confirm it unseen). Cancelling loses nothing:
+  // the outside version and the proposal stay, their buttons ask again.
+  $effect(() => {
+    if (away) {
+      confirmTake = false;
+      confirmDismiss = false;
+    }
+  });
   function moreKeys(e: KeyboardEvent) {
     if (e.key === "Escape") {
       e.preventDefault();

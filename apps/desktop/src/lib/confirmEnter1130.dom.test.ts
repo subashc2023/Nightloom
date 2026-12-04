@@ -166,3 +166,76 @@ describe("confirmOnEnter rule (RevertDialog shares it; its card needs a backend 
     expect(isTextField(document.createElement("button"))).toBe(false);
   });
 });
+
+describe("review of 1130: hidden cards and stacked cards", () => {
+  function mountIn(target: HTMLElement, title: string, confirmLabel: string) {
+    const onconfirm = vi.fn();
+    const onclose = vi.fn();
+    const m = mount(ConfirmDialog, { target, props: { title, confirmLabel, onconfirm, onclose } });
+    mounted.push(m);
+    flushSync();
+    return { m, onconfirm, onclose };
+  }
+
+  it("a card in a kept tab behind another (inert) does not take Enter typed in the front tab", () => {
+    const away = document.createElement("div");
+    away.setAttribute("inert", "");
+    document.body.append(away);
+    const { onconfirm } = mountIn(away, "Take the outside version?", "Take theirs");
+    const box = document.createElement("textarea");
+    document.body.append(box);
+    box.focus();
+    const e = press("Enter", {}, box);
+    expect(onconfirm).not.toHaveBeenCalled();
+    expect(e.defaultPrevented).toBe(false);
+  });
+
+  it("a card hidden by visibility: hidden does not take Enter", () => {
+    const away = document.createElement("div");
+    away.style.visibility = "hidden";
+    document.body.append(away);
+    const { onconfirm } = mountIn(away, "Dismiss this proposal?", "Dismiss");
+    press("Enter");
+    expect(onconfirm).not.toHaveBeenCalled();
+  });
+
+  it("aside-discard card then the quit card over it: one Enter presses only Quit anyway", () => {
+    const discard = mountIn(document.body, "Discard the unsent aside text?", "Discard");
+    const quit = mountIn(document.body, "Quit while a reply is running?", "Quit anyway");
+    press("Enter");
+    expect(quit.onconfirm).toHaveBeenCalledTimes(1);
+    expect(discard.onconfirm).not.toHaveBeenCalled();
+  });
+
+  it("once the top card closes, Enter goes to the one beneath", () => {
+    const discard = mountIn(document.body, "Discard the unsent aside text?", "Discard");
+    const quit = mountIn(document.body, "Quit while a reply is running?", "Quit anyway");
+    unmount(quit.m);
+    mounted = mounted.filter((x) => x !== quit.m);
+    flushSync();
+    press("Enter");
+    expect(discard.onconfirm).toHaveBeenCalledTimes(1);
+    expect(quit.onconfirm).not.toHaveBeenCalled();
+  });
+
+  it("a hidden card on top does not block the visible one beneath", () => {
+    const front = mountIn(document.body, "Discard the unsent aside text?", "Discard");
+    const away = document.createElement("div");
+    away.setAttribute("inert", "");
+    document.body.append(away);
+    const hidden = mountIn(away, "Take the outside version?", "Take theirs");
+    press("Enter");
+    expect(front.onconfirm).toHaveBeenCalledTimes(1);
+    expect(hidden.onconfirm).not.toHaveBeenCalled();
+  });
+
+  it("an Enter already taken (defaultPrevented) does not confirm", () => {
+    const c = document.createElement("div");
+    const go = document.createElement("button");
+    c.append(go);
+    document.body.append(c);
+    const e = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+    e.preventDefault();
+    expect(confirmOnEnter(e, c, go)).toBe(false);
+  });
+});

@@ -40,3 +40,11 @@ export function inlineToolCount(widths: readonly number[], room: number, gap: nu
 export function inlineToolRoom(boxWidth: number, base: number, pad = 12): number {
   return Math.max(0, Math.floor(boxWidth - base - MIN_TEXT - pad));
 }
+
+/**
+ * Review of 1124: a picker's compact value. The key words ("model", "effort") are folded in the line, so two
+ * pickers at their defaults both read "default ⌄"; a bare "default" says which.
+ */
+export function pickShort(kind: "model" | "effort", value: string): string {
+  return value === "default" ? `default ${kind}` : value;
+}

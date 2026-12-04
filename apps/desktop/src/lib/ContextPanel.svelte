@@ -1624,7 +1624,7 @@
             {#each markRows as r (r.scope)}
               <label class="mark-row">
                 <span class="mark-label" use:tip={r.label}>{r.label}</span>
-                <input
+                <input data-no-swap
                   class="mark-input mono"
                   class:bad={markBad === `${r.scope}:${r.key}`}
                   type="text"

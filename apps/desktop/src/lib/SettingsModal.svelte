@@ -1779,7 +1779,7 @@
          with the matches; a pick opens its pane, scrolled to it and lit. -->
     <div class="set-search">
       <Icon name="search" size={13} />
-      <input
+      <input data-no-swap
         bind:this={searchEl}
         type="text"
         autocorrect="off"
@@ -3044,7 +3044,7 @@
 
       <div class="sub-filter">
         <Icon name="search" size={13} />
-        <input
+        <input data-no-swap
           type="text"
           autocorrect="off"
           autocapitalize="off"
@@ -3211,7 +3211,7 @@
             <span class="sub-tag">{hasOwnDefaultMessage() ? "edited" : "built-in"}</span>
           {/snippet}
           {#snippet control()}
-            <textarea
+            <textarea data-no-swap
               class="handoff-msg"
               rows="9"
               autocorrect="off"
@@ -3252,7 +3252,7 @@
             <span class="sub-tag">{hasOwnDefaultReadOrder() ? "edited" : "built-in"}</span>
           {/snippet}
           {#snippet control()}
-            <textarea
+            <textarea data-no-swap
               class="handoff-msg"
               rows="6"
               autocorrect="off"
@@ -3313,7 +3313,7 @@
           {#snippet label()}<span>Add a model</span>{/snippet}
           {#snippet control()}
             <div class="model-row">
-              <input
+              <input data-no-swap
                 class="model-add"
                 type="text"
                 autocorrect="off"
@@ -3432,7 +3432,7 @@
         <SettingRow fold="subscription/updates-binary" shown={subShown("updates-binary")}>
           {#snippet label()}<span>Claude Code binary</span>{/snippet}
           {#snippet control()}
-            <input
+            <input data-no-swap
               autocorrect="off"
               autocapitalize="off"
               spellcheck="false"
@@ -4702,7 +4702,7 @@
             {#if promptDraftDirty()}<span class="sub-tag">not saved</span>{/if}
           </div>
           <label class="sp-label" for="sp-name">Name — what you type after the slash</label>
-          <input
+          <input data-no-swap
             id="sp-name"
             class="sp-name"
             value={d.name}
@@ -4975,7 +4975,7 @@
             <option value={OTHER}>Other — type an id…</option>
           </select>
           {#if pickOther}
-            <input autocorrect="off" autocapitalize="off" spellcheck="false"
+            <input data-no-swap autocorrect="off" autocapitalize="off" spellcheck="false"
               type="text"
               class="pick-id"
               placeholder="model id, exactly as the provider names it"
@@ -5077,7 +5077,7 @@
           <span class="spacer"></span>
           <span class="filter-wrap">
             <Icon name="search" size={13} />
-            <input autocorrect="off" autocapitalize="off" spellcheck="false"
+            <input data-no-swap autocorrect="off" autocapitalize="off" spellcheck="false"
               class="filter"
               type="text"
               bind:value={filter}
@@ -5212,7 +5212,7 @@
             addCustom();
           }}
         >
-          <input autocorrect="off" autocapitalize="off" spellcheck="false" type="text" bind:value={addDraft} placeholder="add a model id…" aria-label="Model id to add" />
+          <input data-no-swap autocorrect="off" autocapitalize="off" spellcheck="false" type="text" bind:value={addDraft} placeholder="add a model id…" aria-label="Model id to add" />
           <button type="submit" class="ns-btn" disabled={!addDraft.trim()}>
             <Icon name="plus" size={13} />
             Add

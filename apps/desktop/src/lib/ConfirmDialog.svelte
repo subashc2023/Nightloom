@@ -8,7 +8,7 @@
    */
   import { scrimClose } from "./scrimClose";
   import Icon from "./Icon.svelte";
-  import { pressConfirmOnEnter } from "./confirmEnter";
+  import { confirmCard, pressConfirmOnEnter } from "./confirmEnter";
 
   let {
     title,
@@ -48,7 +48,8 @@
   role="presentation"
   use:scrimClose={onclose}
 >
-  <div class="ns-card dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title" tabindex="-1" bind:this={card}>
+  <div class="ns-card dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title" tabindex="-1" bind:this={card}
+    use:confirmCard>
     <div class="head">
       <span class="warn" class:danger><Icon name="moon" size={20} /></span>
       <h2 id="confirm-title">{title}</h2>

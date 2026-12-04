@@ -1375,7 +1375,7 @@
         </button>
       {:else}
         <!-- svelte-ignore a11y_autofocus -->
-        <input
+        <input data-no-swap
           class="new-name move-filter"
           autofocus
           autocorrect="off"

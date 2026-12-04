@@ -829,7 +829,7 @@ export function noteExtensions(hooks: NoteEditorHooks): Extension[] {
   return [
     history(),
     // Item 1127: `->` to →, `* ` at a line's start to a bullet, as typed.
-    typedSwapExtension(),
+    typedSwapExtension({ bullets: false }),
     formatKeymap,
     keymap.of([...defaultKeymap, ...historyKeymap]),
     EditorView.lineWrapping,

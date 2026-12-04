@@ -728,7 +728,7 @@
                   <label class="enable-label" for="ns-runner-{T.openRow.id}">
                     Runner — the folder holding bin/nightshift.sh
                   </label>
-                  <input autocorrect="off" autocapitalize="off"
+                  <input data-no-swap autocorrect="off" autocapitalize="off"
                     id="ns-runner-{T.openRow.id}"
                     class="ns-fld enable-input"
                     type="text"

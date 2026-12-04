@@ -13,9 +13,15 @@ function upTo(view: EditorView, pos: number): string {
   return view.state.doc.sliceString(0, view.state.doc.lineAt(pos).to);
 }
 
-export function typedSwapExtension(): Extension {
+/**
+ * `bullets` false: the arrow only. The note editor passes false (review of 1127): it already draws `* ` list marks
+ * as bullets, and a `•` there would stop being a markdown list in the saved file.
+ */
+export function typedSwapExtension(opts: { bullets?: boolean } = {}): Extension {
+  const bullets = opts.bullets ?? true;
   return EditorView.inputHandler.of((view, from, to, text) => {
     if (view.composing || from !== to || (text !== ">" && text !== " ")) return false;
+    if (text === " " && !bullets) return false;
     // Cheap first look on the line, so the common space costs nothing.
     const line = view.state.doc.lineAt(from);
     const head = line.text.slice(0, from - line.from) + text;
@@ -27,7 +33,7 @@ export function typedSwapExtension(): Extension {
       scrollIntoView: true,
     });
     const caret = from + text.length;
-    const s = typedSwap(upTo(view, caret), caret);
+    const s = typedSwap(upTo(view, caret), caret, bullets);
     if (s) {
       view.dispatch({
         changes: { from: s.from, to: s.to, insert: s.insert },

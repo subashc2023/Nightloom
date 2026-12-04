@@ -11,7 +11,7 @@
   import { revertShift } from "./state.svelte";
   import { short } from "./nightshift";
   import Icon from "./Icon.svelte";
-  import { pressConfirmOnEnter } from "./confirmEnter";
+  import { confirmCard, pressConfirmOnEnter } from "./confirmEnter";
 
   let {
     shiftId,
@@ -62,6 +62,7 @@
     aria-labelledby="revert-title"
     tabindex="-1"
     bind:this={card}
+    use:confirmCard
   >
     <div class="head">
       <span class="warn"><Icon name="revert" size={20} /></span>
