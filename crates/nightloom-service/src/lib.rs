@@ -44,6 +44,8 @@ pub mod fly_compact;
 pub mod fly_warm;
 pub mod fly_warm_env;
 pub mod fly_warm_server;
+/// Item 1125: Gemini (Google AI Pro) through the Antigravity CLI.
+pub mod gemini;
 pub mod grounding;
 pub mod hand_off;
 pub mod helper_figures;

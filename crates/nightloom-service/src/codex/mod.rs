@@ -53,7 +53,7 @@ pub mod steer;
 pub mod thread_sync;
 pub mod translate;
 
-pub use client::{Client, ClientError, ClientInfo, Incoming};
+pub use client::{Client, ClientError, ClientInfo, Handshake, Incoming};
 pub use engine::{AGENT, CodexEngine, CodexLimit, CodexOutcome, CodexSpec, is_codex_chat};
 pub use models::CodexModel;
 pub use status::{CodexStatus, codex_status};

@@ -1,0 +1,896 @@
+//! One chat's Gemini engine: the turn, over a long-lived `agy acp` (item
+//! 1125).
+//!
+//! A turn: start the server if it is not running; decide from the log
+//! whether the chat's session continues or a new one is seeded
+//! ([`super::seed`]); reopen a session this process has not loaded
+//! (`session/resume`, else `session/load` with its replay dropped); write
+//! the mark down **before** the prompt (a kill mid-reply still resumes);
+//! set the model and thinking level when they differ; `session/prompt`,
+//! and map what streams back onto [`TurnEvent`] and into the log through
+//! the same [`Recorder`] the other engines use.
+//!
+//! Method names and shapes are the Agent Client Protocol's (`external`:
+//! agentclientprotocol.com/protocol/schema, fetched 2026-12-04); that
+//! Antigravity speaks it is antigravity.google/docs/cli/acp.md's claim.
+//! Approvals are ACP's own `session/request_permission`, asked of
+//! Nightloom — so the blocking-hook workaround the item names is not
+//! needed (usage pass, "Design decision").
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use nightloom_core::{Effect, Session, SessionEvent, Usage};
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+use super::models;
+use super::seed::{self, Plan};
+use super::status;
+use super::translate::{self, ErrorKind};
+use crate::codex::{Client, ClientError, ClientInfo, Handshake, Incoming};
+use crate::{Approver, Decision, PendingCall, Recorder, TurnEvent};
+
+/// The agent name a Gemini chat's log carries beside its session mark.
+pub const AGENT: &str = "gemini";
+
+/// The ACP version spoken (antigravity.google/docs/ide/extensions/acp.md:
+/// "protocol version 1").
+pub const PROTOCOL_VERSION: u64 = 1;
+
+/// How long `session/new`, `/resume`, `/load` may take.
+const START_LIMIT: Duration = Duration::from_secs(90);
+/// How long a model or thinking-level change may take.
+const CONFIG_LIMIT: Duration = Duration::from_secs(15);
+/// How long a cancelled turn has to end before the server is killed.
+const CANCEL_GRACE: Duration = Duration::from_secs(10);
+
+/// What a chat's Gemini connection is made of.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GeminiSpec {
+    /// The CLI: a name resolved like `codex` is, or a path.
+    pub binary: String,
+    /// `None` is Antigravity's own default.
+    pub model: Option<String>,
+    /// A thinking level (`low` … `max`); `None` is the CLI's.
+    pub effort: Option<String>,
+    pub workspace: PathBuf,
+    /// `true`: every permission request is put to him; `false`: each is
+    /// allowed once without a card (his own deny rules in Antigravity's
+    /// settings still stand — no `--dangerously-skip-permissions`).
+    pub approval: bool,
+    /// Where the model list is cached ([`models::FILE`]); `None` skips it.
+    pub home: Option<PathBuf>,
+}
+
+/// The plan's quota stopped the turn.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct GeminiLimit {
+    /// Not given by ACP or the docs read; kept for the window's shape.
+    pub resets_at: Option<i64>,
+}
+
+/// How a Gemini turn ended — the window's `GeminiTurn`.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct GeminiOutcome {
+    pub interrupted: bool,
+    /// `end_turn`, `stopped`, ACP's other stop reasons, or `error: <why>`
+    /// (the signed-out mark when it is signed out).
+    pub stop_reason: Option<String>,
+    pub usage: Usage,
+    pub model: Option<String>,
+    pub context_limit: Option<u64>,
+    pub limit: Option<GeminiLimit>,
+    pub is_error: bool,
+    pub notices: Vec<String>,
+    /// This turn started a new session given the chat's history as text
+    /// (a rewind, an edit, a fork, a session the CLI lost).
+    pub reseeded: bool,
+}
+
+/// Whether a chat's log says it runs on Gemini.
+pub fn is_gemini_chat(session: &Session) -> bool {
+    matches!(session.agent_session(), Some((agent, _)) if agent == AGENT)
+}
+
+/// Whether a Gemini turn may run in this chat: a new chat, or one already
+/// on Gemini. Another engine's replies are refused, as Codex refuses them.
+pub fn can_run_in(session: &Session) -> Result<(), String> {
+    match session.agent_session() {
+        Some((agent, _)) if agent == AGENT => return Ok(()),
+        Some(_) => {
+            return Err("This chat runs on another engine; Gemini starts in a new chat.".into());
+        }
+        None => {}
+    }
+    let answered = session.live_events().into_iter().any(|(_, e)| match e {
+        SessionEvent::AssistantMessage {
+            blocks,
+            stop_reason,
+            usage,
+            ..
+        } => !nightloom_core::is_unanswered_stand_in(blocks, stop_reason.as_deref(), usage),
+        SessionEvent::ToolResult { .. } => true,
+        _ => false,
+    });
+    if answered {
+        return Err(
+            "This chat already has replies from another engine; Gemini starts in a new chat."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// The process and what it has loaded.
+#[derive(Default)]
+pub(super) struct Live {
+    pub(super) client: Option<Client>,
+    /// `agentCapabilities` from `initialize`.
+    caps: Value,
+    /// Sessions this process has started or reopened.
+    loaded: HashSet<String>,
+    /// The newest `configOptions` seen, by session.
+    options: HashMap<String, Value>,
+}
+
+/// One chat's engine. Cheap until its first turn (no process).
+pub struct GeminiEngine {
+    spec: Mutex<GeminiSpec>,
+    pub(super) live: tokio::sync::Mutex<Live>,
+    /// Each aside's session, by the aside's key, while this server lives.
+    pub(super) asides: Mutex<HashMap<String, String>>,
+}
+
+/// Why a step failed, for the stand-in under his message.
+pub(super) struct Fail {
+    pub(super) why: String,
+    pub(super) signed_out: bool,
+    /// The process is gone: let it go.
+    pub(super) gone: bool,
+}
+
+impl Fail {
+    fn from(e: &ClientError, doing: &str) -> Self {
+        match e {
+            ClientError::Rpc { code, message, .. }
+                if translate::error_kind(*code, message) == ErrorKind::SignedOut =>
+            {
+                Self {
+                    why: status::SIGNED_OUT.into(),
+                    signed_out: true,
+                    gone: false,
+                }
+            }
+            other => Self {
+                why: format!("Antigravity could not {doing}: {other}"),
+                signed_out: false,
+                gone: *other == ClientError::Closed,
+            },
+        }
+    }
+}
+
+impl GeminiEngine {
+    pub fn new(spec: GeminiSpec) -> Self {
+        Self {
+            spec: Mutex::new(spec),
+            live: tokio::sync::Mutex::new(Live::default()),
+            asides: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn spec(&self) -> GeminiSpec {
+        self.spec.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// The settings the next turn runs with (model and thinking level are
+    /// set on the session before each prompt; a new binary or folder takes
+    /// effect at the next start).
+    pub fn set_spec(&self, spec: GeminiSpec) {
+        *self.spec.lock().unwrap_or_else(|p| p.into_inner()) = spec;
+    }
+
+    /// Whether a turn is running on it.
+    pub fn busy(&self) -> bool {
+        self.live.try_lock().is_err()
+    }
+
+    /// Let the server go. The next turn starts one and reopens the session.
+    pub async fn shutdown(&self) {
+        let mut live = self.live.lock().await;
+        *live = Live::default();
+        self.asides
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
+    }
+
+    /// Run one turn of `text` in `session`. `Err` only when the turn may
+    /// not run in this chat at all ([`can_run_in`]); every other failure is
+    /// an outcome with `is_error`, his message recorded and the reason
+    /// under it.
+    pub async fn run_turn(
+        &self,
+        session: &mut Session,
+        text: &str,
+        cancel: &CancellationToken,
+        approver: &dyn Approver,
+        on_event: &mut (dyn FnMut(TurnEvent) + Send),
+    ) -> Result<GeminiOutcome, String> {
+        can_run_in(session)?;
+        let spec = self.spec();
+        let mut live = self.live.lock().await;
+        let plan = seed::plan(session);
+        // Rendered before his message is recorded: the history it carries
+        // must not hold this message twice.
+        let seeded = seed::seeded_text(session, text);
+        session.record_user(text);
+        let mut out = GeminiOutcome {
+            model: spec.model.clone(),
+            ..GeminiOutcome::default()
+        };
+        if let Err(why) = self.ensure_server(&mut live, &spec).await {
+            unanswered(session, &spec, &mut out, &why, false);
+            return Ok(out);
+        }
+        let (sid, k, fresh) = match open_session(&mut live, &spec, &plan, &mut out).await {
+            Ok(opened) => opened,
+            Err(fail) => {
+                if fail.gone {
+                    self.forget(&mut live);
+                }
+                unanswered(session, &spec, &mut out, &fail.why, fail.signed_out);
+                return Ok(out);
+            }
+        };
+        out.reseeded = fresh && seeded != text;
+        if out.reseeded && matches!(plan, Plan::Reseed) {
+            out.notices.push(
+                "Gemini cannot go back in a conversation, so this message started a new one \
+                 given the chat so far as text."
+                    .into(),
+            );
+        }
+        seed::record_turn(session, &sid, k);
+        configure(&mut live, &spec, &sid, &mut out).await;
+        let prompt = if fresh { seeded } else { text.to_string() };
+        let client = live.client.as_mut().expect("started above");
+        let gone = turn(
+            client, &sid, &spec, session, &prompt, cancel, approver, on_event, &mut out,
+        )
+        .await;
+        if gone {
+            self.forget(&mut live);
+        }
+        Ok(out)
+    }
+
+    pub(super) fn forget(&self, live: &mut Live) {
+        *live = Live::default();
+        self.asides
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
+    }
+
+    /// Start `agy acp` when it is not running (first turn, or it exited).
+    pub(super) async fn ensure_server(
+        &self,
+        live: &mut Live,
+        spec: &GeminiSpec,
+    ) -> Result<(), String> {
+        if live.client.as_mut().is_some_and(|c| !c.is_closed()) {
+            return Ok(());
+        }
+        self.forget(live);
+        let (client, answer) = start_server(spec).await?;
+        live.caps = answer
+            .get("agentCapabilities")
+            .cloned()
+            .unwrap_or(Value::Null);
+        live.client = Some(client);
+        Ok(())
+    }
+}
+
+/// Start `agy acp` in the chat's folder, or say why not in words.
+pub(super) async fn start_server(spec: &GeminiSpec) -> Result<(Client, Value), String> {
+    let Some(binary) = status::find_binary(&spec.binary) else {
+        return Err(status::not_installed(&spec.binary));
+    };
+    let info = ClientInfo::nightloom();
+    let handshake = Handshake {
+        initialize: json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            // Nightloom serves no files or terminals: the CLI uses its own.
+            "clientCapabilities": {
+                "fs": { "readTextFile": false, "writeTextFile": false },
+                "terminal": false,
+            },
+            "clientInfo": { "name": info.name, "title": info.title, "version": info.version },
+        }),
+        initialized: false,
+        jsonrpc: true,
+    };
+    Client::spawn_with(&binary, &["acp"], Some(&spec.workspace), &handshake)
+        .await
+        .map_err(|e| match e {
+            ClientError::NotFound(_) => status::not_installed(&spec.binary),
+            other => format!("Antigravity's ACP server did not start: {other}"),
+        })
+}
+
+/// The session the prompt goes to: `(id, its prompt number, new)`.
+pub(super) async fn open_session(
+    live: &mut Live,
+    spec: &GeminiSpec,
+    plan: &Plan,
+    out: &mut GeminiOutcome,
+) -> Result<(String, u32, bool), Fail> {
+    let cwd = spec.workspace.to_string_lossy().into_owned();
+    if let Plan::Continue { session, next } = plan {
+        if live.loaded.contains(session) {
+            return Ok((session.clone(), *next, false));
+        }
+        let method = if live.caps.pointer("/sessionCapabilities/resume").is_some() {
+            Some("session/resume")
+        } else if live.caps.get("loadSession").and_then(Value::as_bool) == Some(true) {
+            Some("session/load")
+        } else {
+            None
+        };
+        let client = live.client.as_mut().expect("started");
+        let reopened = match method {
+            Some(method) => Some(
+                client
+                    .request_within(
+                        method,
+                        json!({ "sessionId": session, "cwd": cwd, "mcpServers": [] }),
+                        START_LIMIT,
+                    )
+                    .await,
+            ),
+            None => None,
+        };
+        match reopened {
+            Some(Ok(answer)) => {
+                if method == Some("session/load") {
+                    // The history it replays is the log's already.
+                    client.drain();
+                }
+                if let Some(options) = answer.get("configOptions").filter(|o| !o.is_null()) {
+                    live.options.insert(session.clone(), options.clone());
+                }
+                live.loaded.insert(session.clone());
+                return Ok((session.clone(), *next, false));
+            }
+            Some(Err(ClientError::Rpc { code, message, .. }))
+                if translate::error_kind(code, &message) == ErrorKind::NoSession =>
+            {
+                out.notices.push(
+                    "Antigravity no longer has this chat's conversation, so a new one was \
+                     given the chat so far as text."
+                        .into(),
+                );
+            }
+            Some(Err(e)) => return Err(Fail::from(&e, "reopen this chat's conversation")),
+            None => out.notices.push(
+                "This Antigravity cannot reopen a conversation, so a new one was given the \
+                 chat so far as text."
+                    .into(),
+            ),
+        }
+    }
+    let id = new_session(live, &cwd).await?;
+    Ok((id, 1, true))
+}
+
+/// `session/new` in `cwd`; the id, its options kept.
+pub(super) async fn new_session(live: &mut Live, cwd: &str) -> Result<String, Fail> {
+    let client = live.client.as_mut().expect("started");
+    let answer = client
+        .request_within(
+            "session/new",
+            json!({ "cwd": cwd, "mcpServers": [] }),
+            START_LIMIT,
+        )
+        .await
+        .map_err(|e| Fail::from(&e, "start a conversation"))?;
+    let id = answer
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .ok_or_else(|| Fail {
+            why: "Antigravity started a conversation without naming it".into(),
+            signed_out: false,
+            gone: false,
+        })?;
+    if let Some(options) = answer.get("configOptions").filter(|o| !o.is_null()) {
+        live.options.insert(id.clone(), options.clone());
+    }
+    live.loaded.insert(id.clone());
+    Ok(id)
+}
+
+/// Put the picked model and thinking level on the session when they
+/// differ; cache the model list. A refusal is a notice, not a failure.
+pub(super) async fn configure(
+    live: &mut Live,
+    spec: &GeminiSpec,
+    sid: &str,
+    out: &mut GeminiOutcome,
+) {
+    for (category, wanted, what) in [
+        ("model", spec.model.as_deref(), "model"),
+        ("thought_level", spec.effort.as_deref(), "thinking level"),
+    ] {
+        let Some(wanted) = wanted else { continue };
+        let options = live.options.get(sid).cloned().unwrap_or(Value::Null);
+        let Some((id, current, _)) = translate::select_option(&options, category) else {
+            out.notices.push(format!(
+                "Antigravity offers no {what} choice here, so it used its own."
+            ));
+            continue;
+        };
+        if current == wanted {
+            continue;
+        }
+        let client = live.client.as_ref().expect("started");
+        match client
+            .request_within(
+                "session/set_config_option",
+                json!({ "sessionId": sid, "configId": id, "value": wanted }),
+                CONFIG_LIMIT,
+            )
+            .await
+        {
+            Ok(answer) => {
+                if let Some(o) = answer.get("configOptions").filter(|o| !o.is_null()) {
+                    live.options.insert(sid.to_string(), o.clone());
+                }
+            }
+            Err(e) => out
+                .notices
+                .push(format!("Antigravity kept its {what} ({current}): {e}")),
+        }
+    }
+    let options = live.options.get(sid).cloned().unwrap_or(Value::Null);
+    if let Some((_, current, _)) = translate::select_option(&options, "model")
+        && !current.is_empty()
+    {
+        out.model = Some(current);
+    }
+    if let Some(home) = &spec.home {
+        models::save(home, &models::from_options(&options));
+    }
+}
+
+/// The label a reply is logged under: the model in use, else `gemini`.
+pub(super) fn label(spec: &GeminiSpec, reported: Option<&str>) -> String {
+    reported
+        .map(String::from)
+        .or_else(|| spec.model.clone())
+        .unwrap_or_else(|| AGENT.to_string())
+}
+
+/// A turn that ended before any reply: the stand-in, and why.
+pub(super) fn unanswered(
+    session: &mut Session,
+    spec: &GeminiSpec,
+    out: &mut GeminiOutcome,
+    why: &str,
+    signed_out: bool,
+) {
+    let model = label(spec, out.model.as_deref());
+    if signed_out {
+        crate::agent_turn::record_signed_out(session, model, why);
+        out.stop_reason = Some(format!("{}{why}", nightloom_core::SIGNED_OUT_REASON));
+    } else {
+        crate::agent_turn::record_unanswered(session, model, Some(why));
+        out.stop_reason = Some(format!("error: {why}"));
+    }
+    out.is_error = true;
+}
+
+/// The events of a turn, to the window and to the log.
+struct Sink<'s, 'e> {
+    rec: Recorder<'s>,
+    on_event: &'e mut (dyn FnMut(TurnEvent) + Send),
+}
+
+impl Sink<'_, '_> {
+    fn emit(&mut self, event: TurnEvent) {
+        self.rec.push(&event);
+        (self.on_event)(event);
+    }
+}
+
+/// What a turn has seen so far.
+#[derive(Default)]
+struct Stream {
+    text_open: bool,
+    message: Option<String>,
+    thinking_open: bool,
+    /// Rows announced and not finished: id → name.
+    open: HashMap<String, String>,
+    inputs: HashMap<String, Value>,
+    declined: HashSet<String>,
+    usage: Usage,
+    window: Option<u64>,
+}
+
+impl Stream {
+    fn text(&mut self, message: Option<&str>, delta: &str, sink: &mut Sink<'_, '_>) {
+        if delta.is_empty() {
+            return;
+        }
+        if self.text_open && message.is_some() && self.message.as_deref() != message {
+            sink.emit(TurnEvent::TextBoundary);
+        }
+        self.message = message.map(String::from);
+        self.text_open = true;
+        self.thinking_open = false;
+        sink.emit(TurnEvent::TextDelta {
+            text: delta.to_string(),
+        });
+    }
+
+    fn thinking(&mut self, delta: &str, sink: &mut Sink<'_, '_>) {
+        if delta.is_empty() {
+            return;
+        }
+        if self.text_open {
+            sink.emit(TurnEvent::TextBoundary);
+            self.text_open = false;
+            self.message = None;
+        }
+        self.thinking_open = true;
+        sink.emit(TurnEvent::ThinkingDelta {
+            text: delta.to_string(),
+        });
+    }
+
+    fn announce(&mut self, call: &Value, sink: &mut Sink<'_, '_>) -> String {
+        let id = call
+            .get("toolCallId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .unwrap_or_else(|| format!("gemini-call-{}", uuid::Uuid::new_v4()));
+        if self.open.contains_key(&id) {
+            return id;
+        }
+        let name = translate::tool_name(call);
+        let input = translate::tool_input(call);
+        self.open.insert(id.clone(), name.clone());
+        self.inputs.insert(id.clone(), input.clone());
+        self.text_open = false;
+        self.message = None;
+        self.thinking_open = false;
+        sink.emit(TurnEvent::ToolCall {
+            id: id.clone(),
+            name,
+            input,
+        });
+        id
+    }
+
+    /// A call's update: a result when it finished, a tail while it runs.
+    fn tool_update(&mut self, update: &Value, sink: &mut Sink<'_, '_>) {
+        let id = self.announce(update, sink);
+        let status = update.get("status").and_then(Value::as_str).unwrap_or("");
+        let content = translate::content_text(update);
+        match status {
+            "completed" | "failed" => {
+                let Some(name) = self.open.remove(&id) else {
+                    return;
+                };
+                self.inputs.remove(&id);
+                if self.declined.remove(&id) {
+                    return;
+                }
+                sink.emit(TurnEvent::ToolResult {
+                    tool_use_id: id,
+                    name,
+                    content,
+                    is_error: status == "failed",
+                });
+            }
+            _ if !content.trim().is_empty() => {
+                let mut lines: Vec<String> = content
+                    .lines()
+                    .rev()
+                    .filter(|l| !l.trim().is_empty())
+                    .take(5)
+                    .map(String::from)
+                    .collect();
+                lines.reverse();
+                (sink.on_event)(TurnEvent::ToolOutput {
+                    tool_use_id: id,
+                    lines,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// One `session/update`.
+    fn update(&mut self, update: &Value, sink: &mut Sink<'_, '_>, notices: &mut Vec<String>) {
+        let chunk = || {
+            update
+                .pointer("/content/text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+        };
+        match update.get("sessionUpdate").and_then(Value::as_str) {
+            Some("agent_message_chunk") => {
+                let message = update.get("messageId").and_then(Value::as_str);
+                self.text(message, chunk(), sink);
+            }
+            Some("agent_thought_chunk") => self.thinking(chunk(), sink),
+            Some("tool_call") | Some("tool_call_update") => self.tool_update(update, sink),
+            Some("usage_update") => {
+                if let Some(size) = update.get("size").and_then(Value::as_u64) {
+                    self.window = Some(size);
+                }
+                if let Some(used) = update.get("used").and_then(Value::as_u64) {
+                    let usage = Usage {
+                        input_tokens: used,
+                        ..Usage::default()
+                    };
+                    self.usage.input_tokens = used;
+                    sink.emit(TurnEvent::Usage { usage });
+                }
+            }
+            Some("notice") => {
+                let said = update
+                    .get("message")
+                    .or_else(|| update.pointer("/content/text"))
+                    .and_then(Value::as_str);
+                if let Some(said) = said {
+                    let line = format!("Antigravity: {said}");
+                    if !notices.contains(&line) {
+                        notices.push(line);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The prompt and its stream. Returns whether the server is gone.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn turn(
+    client: &mut Client,
+    sid: &str,
+    spec: &GeminiSpec,
+    session: &mut Session,
+    prompt: &str,
+    cancel: &CancellationToken,
+    approver: &dyn Approver,
+    on_event: &mut (dyn FnMut(TurnEvent) + Send),
+    out: &mut GeminiOutcome,
+) -> bool {
+    let params = json!({
+        "sessionId": sid,
+        "prompt": [{ "type": "text", "text": prompt }],
+    });
+    let mut answer = match client.start_request("session/prompt", params).await {
+        Ok(rx) => rx,
+        Err(e) => {
+            let fail = Fail::from(&e, "send the message");
+            unanswered(session, spec, out, &fail.why, fail.signed_out);
+            return fail.gone;
+        }
+    };
+
+    let model = label(spec, out.model.as_deref());
+    let mut rec = Recorder::new(&mut *session, model.clone());
+    rec.default_cache_ttl(None);
+    let mut sink = Sink { rec, on_event };
+    let mut st = Stream::default();
+    let mut notices = std::mem::take(&mut out.notices);
+
+    let mut cancelled_at: Option<tokio::time::Instant> = None;
+    let mut gone = false;
+    let ended: Option<Result<Value, ClientError>> = loop {
+        let grace = cancelled_at.unwrap_or_else(tokio::time::Instant::now) + CANCEL_GRACE;
+        let next = tokio::select! {
+            biased;
+            _ = cancel.cancelled(), if cancelled_at.is_none() => {
+                cancelled_at = Some(tokio::time::Instant::now());
+                let _ = client.notify("session/cancel", json!({ "sessionId": sid })).await;
+                continue;
+            }
+            _ = tokio::time::sleep_until(grace), if cancelled_at.is_some() => {
+                gone = true;
+                break None;
+            }
+            next = client.next() => next,
+            done = &mut answer => break Some(done.unwrap_or(Err(ClientError::Closed))),
+        };
+        match next {
+            None => {
+                // The process ended; its answer may have come first.
+                break match answer.try_recv() {
+                    Ok(done) => Some(done),
+                    Err(_) => {
+                        gone = true;
+                        None
+                    }
+                };
+            }
+            Some(Incoming::Notification { method, params }) => {
+                if method == "session/update"
+                    && params.get("sessionId").and_then(Value::as_str) == Some(sid)
+                {
+                    st.update(
+                        params.get("update").unwrap_or(&Value::Null),
+                        &mut sink,
+                        &mut notices,
+                    );
+                }
+            }
+            Some(Incoming::Request { id, method, params }) => {
+                let answered = if method == "session/request_permission" {
+                    let outcome = if spec.approval {
+                        ask(&params, &mut st, &mut sink, approver, cancel).await
+                    } else {
+                        st.announce(params.get("toolCall").unwrap_or(&Value::Null), &mut sink);
+                        let options = params.get("options").unwrap_or(&Value::Null);
+                        selected(translate::option_for(
+                            options,
+                            &["allow_once", "allow_always"],
+                        ))
+                    };
+                    client.respond(id, json!({ "outcome": outcome })).await
+                } else {
+                    // `fs/*` and `terminal/*`: not offered in `initialize`.
+                    client
+                        .respond_error(id, -32601, "this client does not serve that request")
+                        .await
+                };
+                if answered.is_err() {
+                    gone = true;
+                    break None;
+                }
+            }
+        }
+    };
+
+    let stopped = cancelled_at.is_some();
+    let mut failure: Option<(String, bool)> = None;
+    let reason = match &ended {
+        Some(Ok(v)) => match v.get("stopReason").and_then(Value::as_str) {
+            Some("cancelled") => "stopped".to_string(),
+            _ if stopped => "stopped".to_string(),
+            Some(other) => other.to_string(),
+            None => "end_turn".to_string(),
+        },
+        _ if stopped => "stopped".to_string(),
+        Some(Err(ClientError::Rpc { code, message, .. })) => {
+            match translate::error_kind(*code, message) {
+                ErrorKind::SignedOut => {
+                    failure = Some((status::SIGNED_OUT.to_string(), true));
+                    format!(
+                        "{}{}",
+                        nightloom_core::SIGNED_OUT_REASON,
+                        status::SIGNED_OUT
+                    )
+                }
+                ErrorKind::Limit => {
+                    out.limit = Some(GeminiLimit::default());
+                    let why = format!("Your Google AI Pro quota ran out: {message}");
+                    failure = Some((why.clone(), false));
+                    format!("error: {why}")
+                }
+                _ => {
+                    let why = format!("Antigravity: {message}");
+                    failure = Some((why.clone(), false));
+                    format!("error: {why}")
+                }
+            }
+        }
+        _ => {
+            gone = true;
+            let why = "Antigravity exited mid-reply. What arrived is kept; the next message \
+                       restarts it and resumes this conversation."
+                .to_string();
+            failure = Some((why.clone(), false));
+            format!("error: {why}")
+        }
+    };
+
+    let Sink { rec, .. } = sink;
+    let wrote = rec.finish(Some(&reason));
+    if !wrote {
+        match &failure {
+            Some((why, true)) => crate::agent_turn::record_signed_out(session, model, why),
+            Some((why, false)) => crate::agent_turn::record_unanswered(session, model, Some(why)),
+            None if reason == "stopped" => {
+                crate::agent_turn::record_unanswered(session, model, None);
+            }
+            None => {}
+        }
+    }
+    out.interrupted = reason == "stopped";
+    out.is_error = failure.is_some();
+    out.stop_reason = Some(reason);
+    out.usage = st.usage;
+    out.context_limit = st.window;
+    out.notices = notices;
+    gone
+}
+
+fn selected(option: Option<&str>) -> Value {
+    match option {
+        Some(id) => json!({ "outcome": "selected", "optionId": id }),
+        None => json!({ "outcome": "cancelled" }),
+    }
+}
+
+/// Put one permission request to him; ACP's outcome for his answer
+/// (`cancelled` when the turn was stopped while the card stood).
+async fn ask(
+    params: &Value,
+    st: &mut Stream,
+    sink: &mut Sink<'_, '_>,
+    approver: &dyn Approver,
+    cancel: &CancellationToken,
+) -> Value {
+    let call = params.get("toolCall").unwrap_or(&Value::Null);
+    let options = params.get("options").unwrap_or(&Value::Null);
+    let id = st.announce(call, sink);
+    let name = st.open.get(&id).cloned().unwrap_or_else(|| "tool".into());
+    let input = st.inputs.get(&id).cloned().unwrap_or_else(|| json!({}));
+    let pending = PendingCall {
+        id: &id,
+        name: &name,
+        input: &input,
+        effect: Effect::Mutating,
+    };
+    let decision = tokio::select! {
+        d = approver.approve(&pending) => Some(d),
+        _ = cancel.cancelled() => None,
+    };
+    match decision {
+        Some(Decision::Allow) => selected(translate::option_for(
+            options,
+            &["allow_once", "allow_always"],
+        )),
+        Some(Decision::AllowAlways) => selected(translate::option_for(
+            options,
+            &["allow_always", "allow_once"],
+        )),
+        Some(Decision::Deny(reason)) => {
+            (sink.on_event)(TurnEvent::ToolDenied {
+                tool_use_id: id.clone(),
+                name: name.clone(),
+                reason: reason.clone(),
+            });
+            let mut content = "[declined: you refused this, so it did not run]".to_string();
+            if !reason.trim().is_empty() {
+                content.push_str("\nYou said: ");
+                content.push_str(reason.trim());
+            }
+            sink.rec.push(&TurnEvent::ToolResult {
+                tool_use_id: id.clone(),
+                name,
+                content,
+                is_error: true,
+            });
+            st.declined.insert(id);
+            selected(translate::option_for(
+                options,
+                &["reject_once", "reject_always"],
+            ))
+        }
+        None => selected(None),
+    }
+}
