@@ -55,8 +55,8 @@
 <svelte:window onkeydown={onkey} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
-<div class="pv-over" use:portal role="dialog" aria-modal="true" aria-label={label ? `${label}, full size` : "Picture, full size"} tabindex="-1" onclick={onclose} in:pvLayer|global out:pvLayer|global>
-  <div class="pv-stage" data-picture-viewer use:zoomable={{ onoutside: onclose }} in:pvStage|global={{ from }} out:pvStage|global={{ from }}>
+<div class="pv-over" use:portal role="dialog" aria-modal="true" aria-label={label ? `${label}, full size` : "Picture, full size"} tabindex="-1" onclick={onclose} in:pvLayer|global>
+  <div class="pv-stage" data-picture-viewer use:zoomable={{ onoutside: onclose }} in:pvStage|global={{ from }}>
     <img class:svg {src} {alt} draggable="false" use:paperIfDarkInk />
   </div>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
