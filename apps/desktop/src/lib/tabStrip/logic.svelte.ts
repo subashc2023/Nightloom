@@ -9,6 +9,9 @@ import { TAB_DRAG, TERM_DRAG, type Pane } from "../tabs";
 import { type ForkMark } from "../forkMark";
 import { draggedShell } from "../terminal.svelte";
 import { TabFreeze } from "../tabFreeze";
+import { TabRelease } from "../tabRelease";
+import { reducedMotion } from "../sendMotion";
+import { tick } from "svelte";
 import { isMac } from "../platform";
 import { plan, startTabDrag } from "../tabDrag";
 import { tabDrag } from "../tabDrag.svelte";
@@ -163,10 +166,35 @@ export function tabStripLogic(props: () => TabStripLogicProps) {
   // pointer leaves it or rests a few seconds. ⌘W (pointer elsewhere) does not
   // freeze: nothing is under the pointer to keep in place.
   let frozenW = $state<number | null>(null);
-  const freeze = new TabFreeze((w) => (frozenW = w));
-  $effect(() => () => freeze.thaw());
+  // Item 1136 (his add): when the hold lets go, the tabs ease to the strip's
+  // width (`tabRelease.ts`) instead of jumping; a close during the ease
+  // holds them where they are.
+  const release = new TabRelease((w) => (frozenW = w));
+  const freeze = new TabFreeze((w) => {
+    if (w !== null) {
+      release.cancel();
+      frozenW = w;
+      return;
+    }
+    const from = frozenW;
+    frozenW = null;
+    if (from === null || reducedMotion() || !stripEl) return;
+    // The width the strip gives each tab, measured before the frame paints,
+    // then the ease from the held width to it.
+    void tick().then(() => {
+      if (freeze.width !== null || frozenW !== null) return; // a new close came first
+      const to = stripEl?.querySelector<HTMLElement>(".tab")?.getBoundingClientRect().width;
+      if (to) release.run(from, to);
+    });
+  });
+  $effect(() => () => {
+    freeze.thaw();
+    release.cancel();
+  });
   function closeFromStrip(e: MouseEvent, t: tabs.Tab): void {
     const el = (e.currentTarget as Element | null)?.closest<HTMLElement>(".tab");
+    // Mid-ease, the width on screen is the one held (the hold's first close
+    // stops the ease, `release.cancel()` above).
     freeze.closed(el?.getBoundingClientRect().width ?? 0);
     void closeTab(t.id);
   }
