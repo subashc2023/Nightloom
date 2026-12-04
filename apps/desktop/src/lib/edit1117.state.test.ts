@@ -77,6 +77,20 @@ describe("1117 — Stop before any output, edit, Send: replaced in place", () =>
     expect(await done).toBe(true);
   });
 
+  it("item 1150: Stop logged the service's stand-in (\"Stopped before any reply arrived.\") — still in place, no fork", async () => {
+    app.events = [
+      ...app.events.slice(0, 4),
+      { event: "assistant_message", blocks: [{ type: "text", text: "Stopped before any reply arrived." }], stop_reason: "stopped", usage: { input_tokens: 0, output_tokens: 0 } },
+    ] as never[];
+    const done = sendEdit(3, "p, properly", [], []);
+    await settle();
+    expect(api.editMessage).not.toHaveBeenCalled();
+    expect(api.rewind).toHaveBeenCalledWith(3, SENT);
+    expect(app.activeSessionId).toBe(A);
+    finish(DONE);
+    expect(await done).toBe(true);
+  });
+
   it("with a few words of reply it still forks (blocker 2446)", async () => {
     app.events = [...app.events, { event: "assistant_message", blocks: [{ type: "text", text: "The mid" }] }] as never[];
     vi.mocked(api.editMessage).mockResolvedValue({ events: app.events.slice(0, 3), session: "fork", forked: true } as never);

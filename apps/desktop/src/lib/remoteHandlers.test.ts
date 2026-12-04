@@ -420,6 +420,17 @@ describe("a chat action from the phone", () => {
     expect(r.chat).toBe("c1");
   });
 
+  it("edit and send after Stop logged the stand-in reply replaces it in place too (item 1150)", async () => {
+    fake.app.events = [
+      { event: "user_message", text: "hi", at: "2026-12-03T10:23:00Z" },
+      { event: "assistant_message", blocks: [{ type: "text", text: "Stopped before any reply arrived." }], stop_reason: "stopped", usage: { input_tokens: 0, output_tokens: 0 } },
+    ];
+    const r = await runAct("c1", null, { op: "edit", index: 0, text: "again", mode: "send", at: "2026-12-03T10:23:00Z" });
+    expect(calls).toContain("rewind 0");
+    expect(calls.some((c) => c.startsWith("editMessage"))).toBe(false);
+    expect(r.chat).toBe("c1");
+  });
+
   it("delete goes by id without opening; a refused delete says why", async () => {
     expect(await runAct("c5", null, { op: "delete" })).toEqual({ chat: "c5", events: [] });
     expect(calls).toEqual(["delete c5"]);

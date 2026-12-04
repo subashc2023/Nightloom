@@ -18,8 +18,23 @@
  * Also not in place: a later message of his, a compaction or a hand-off
  * after it.
  */
+import { isStandIn } from "./replyFooter";
 import { liveFlags } from "./state.svelte";
 import type { SessionEvent } from "./types";
+
+/** Whether a reply is item 361's stand-in — Nightloom's own "Stopped before
+ *  any reply arrived." / "No reply: …", written when a turn ends before the
+ *  model said anything — and so no output (item 1150: Stop ~2 s after Send
+ *  logged it, and its text block made the edit fork). The same test as
+ *  `is_unanswered_stand_in` in nightloom-core: the words, a stopped or
+ *  failed end, and no usage — the model's own text with those words is
+ *  still output. */
+function standIn(e: Extract<SessionEvent, { event: "assistant_message" }>): boolean {
+  const blocks = e.blocks ?? [];
+  const texts = blocks.flatMap((b) => (b.type === "text" ? [b.text] : []));
+  if (texts.length !== blocks.length || !isStandIn(texts, e.stop_reason)) return false;
+  return !e.usage || (e.usage.input_tokens === 0 && e.usage.output_tokens === 0);
+}
 
 /** Events after his message that are not part of what he reads. */
 const SILENT = new Set<SessionEvent["event"]>([
@@ -50,7 +65,7 @@ function showsOutput(events: SessionEvent[], from: number, to: number, live: boo
     const e = events[i];
     if (!e) continue;
     if (!SILENT.has(e.event)) return true;
-    if (e.event !== "assistant_message") continue;
+    if (e.event !== "assistant_message" || standIn(e)) continue;
     for (const b of e.blocks ?? []) if (b.type === "text" && b.text.trim()) return true;
   }
   return false;
