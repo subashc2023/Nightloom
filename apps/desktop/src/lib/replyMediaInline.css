@@ -64,3 +64,8 @@
   display: block;
   margin: 4px 0 10px;
 }
+
+/* Item 1133: a reply's pictures open full size on a click (a linked one opens its link). */
+:where(.markdown, .md, .as-md) img:not(a img) {
+  cursor: zoom-in;
+}

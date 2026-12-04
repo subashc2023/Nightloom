@@ -17,6 +17,7 @@
     attachPageShot,
   } from "./feedback.svelte";
   import { MAX_FEEDBACK_IMAGES } from "./feedbackText";
+  import { viewable } from "./pictureOpen";
 
   /**
    * His feedback to the agent (nightshift item 805): his words, what will
@@ -101,6 +102,7 @@
               <img
                 src={`data:${img.media_type};base64,${feedback.imageData[img.stash]}`}
                 alt={img.kind === "page" ? `Shot of the page (image ${i + 1})` : `Pasted image ${i + 1}`}
+                use:viewable
               />
             {:else}
               <span class="shot-wait">…</span>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { isImeKey } from "../lib/imeKey";
+  import { viewable } from "../lib/pictureOpen";
   import { BY_HOME_TIP } from "../lib/homeRoutes";
   import { takeBlockKey } from "../lib/codeBlockKeys";
   /**
@@ -4651,7 +4652,7 @@
                 {#if p.doc}
                   <span class="photo-file"><b>{badgeOf({ kind: "document", ...p.doc })}</b>{p.doc.name}</span>
                 {:else}
-                  <img src={p.url} alt="" />
+                  <img src={p.url} alt="" use:viewable={{ label: "Photo" }} />
                 {/if}
                 <button class="photo-x" onclick={() => (photos = photos.filter((q) => q.id !== p.id))} aria-label="Remove the photo">{@render icon("x")}</button>
               </div>

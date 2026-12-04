@@ -16,6 +16,7 @@
   import { FEEDBACK_PHONE_KEY, loadPhoneFeedback, savePhoneFeedback, sentSentence } from "./feedbackDraft";
   import { afterSend } from "../lib/feedbackText";
   import { loadPhoneImages, MAX_PHONE_IMAGES, savePhoneImages, sendable, type PhoneImage } from "./feedbackImages";
+  import { viewable } from "../lib/pictureOpen";
 
   interface Props {
     client: Pick<Client, "feedback">;
@@ -154,7 +155,7 @@
     <div class="fb-shots" role="list" aria-label="Attached images">
       {#each images as img, i (img)}
         <div class="fb-shot" role="listitem">
-          <img src={`data:${img.type};base64,${img.data}`} alt={`Image ${i + 1}`} />
+          <img src={`data:${img.type};base64,${img.data}`} alt={`Image ${i + 1}`} use:viewable />
           <button class="fb-shot-x" aria-label={`Remove image ${i + 1}`} onclick={() => removeImage(i)}>×</button>
         </div>
       {/each}

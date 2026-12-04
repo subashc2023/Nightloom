@@ -19,6 +19,7 @@ import { DIAGRAM_CLASS, DIAGRAM_MOUNT_CLASS, diagramOf, mermaidError, sourceKey,
 import { viewGet, viewSet, textKey } from "./viewState";
 import { HTML_CSP_KIT, HTML_SANDBOX, type Scheme } from "./htmlPage";
 import { inlineScript, loadKit, mermaidConfig, type KitTheme } from "./pageKit";
+import { openPicture } from "./pictureOpen";
 import { readKitTheme } from "./pageTheme";
 import "./diagramBlock.css";
 
@@ -281,6 +282,16 @@ export function dress(el: Element, opts: DiagramOptions = {}): void {
       if (r.picture.height !== null) img.style.aspectRatio = `${r.picture.width} / ${r.picture.height}`;
     } else img.style.width = "100%";
     img.src = r.picture.url;
+    // Item 1133: a click opens the drawing full size in the one picture viewer (zoom, pinch, pan), on white paper
+    // when the block drew it on paper. Source and Copy are the head's buttons, outside the picture.
+    img.style.cursor = "zoom-in";
+    img.title = "Click to see it full size";
+    img.addEventListener("mousedown", (e) => e.stopPropagation());
+    img.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openPicture({ src: img.src, alt: img.alt, label: d.kind === "mermaid" ? "Diagram" : "SVG", svg: backing === "paper" });
+    });
     if (backing === "paper") {
       const paper = document.createElement("span");
       paper.className = "md-diagram-paper";
