@@ -6,6 +6,7 @@ import { mount, flushSync, tick } from "svelte";
 import { app, draftAside, type Aside } from "../src/lib/state.svelte";
 import { setLayout } from "../src/lib/layout.svelte";
 import { installFieldUndo } from "../src/lib/fieldUndo";
+import { installSumGhost } from "../src/lib/sumGhostField";
 
 const q = new URLSearchParams(location.search);
 const s = q.get("s") ?? "aside";
@@ -14,7 +15,9 @@ const root = document.getElementById("root")!;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
-  invoke: async (cmd: string) => (cmd === "turn_usage" || cmd === "list_notes" || cmd === "search_backends" ? [] : null),
+  // ask_aside never answers here: the aside stays "reading the chat" (1134's shot).
+  invoke: async (cmd: string) =>
+    cmd === "ask_aside" ? new Promise(() => {}) : cmd === "turn_usage" || cmd === "list_notes" || cmd === "search_backends" ? [] : null,
   transformCallback: () => 0,
   unregisterCallback: () => {},
   metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
@@ -23,6 +26,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 setLayout("filament");
 installFieldUndo();
+installSumGhost();
 app.sessions = [{ id: "chat-a", title: "ICS exam 4" }] as unknown as typeof app.sessions;
 app.activeSessionId = "chat-a";
 app.connection = {
@@ -79,6 +83,58 @@ async function main(): Promise<void> {
     }
     await tick();
     lines.push(`box: ${JSON.stringify(ta.value)}`);
+  } else if (s === "sum" || s === "row") {
+    // 1135: his sum typed key by key into the real message box; the options row below it ("math" where "thinking" was).
+    const { default: Composer } = await import("../src/lib/Composer.svelte");
+    root.style.cssText = "width:760px;padding:20px";
+    mount(Composer, { target: root, props: {} });
+    flushSync();
+    await tick();
+    const ta = document.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    ta.focus();
+    if (s === "sum") {
+      for (const ch of "30 + 20 + 200 + 600 + 150 + 35 =") {
+        const at = ta.selectionStart;
+        ta.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: ch }));
+        ta.value = ta.value.slice(0, at) + ch + ta.value.slice(ta.selectionEnd);
+        ta.setSelectionRange(at + 1, at + 1);
+        ta.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: ch }));
+        flushSync();
+      }
+      await tick();
+      lines.push(`box: ${JSON.stringify(ta.value)} · ghost: ${JSON.stringify(document.querySelector(".sum-ghost")?.textContent ?? null)}`);
+    } else {
+      const row = [...document.querySelectorAll(".bottom-row button.bottom-toggle")].map((b) => b.textContent?.trim());
+      lines.push(`options row: ${row.join(" · ")}`);
+    }
+  } else if (s === "join") {
+    // 1134: a question, then a second sent before any text arrived — one exchange asks both.
+    const { askAside } = await import("../src/lib/state.svelte");
+    const { joinAsideAsking } = await import("../src/lib/state/asides.svelte");
+    const d: Aside = draftAside({ text: "In the datapath figure, this is the Sign Extend box.", role: "assistant", ordinal: 5 }, null)!;
+    void askAside("why does it sign-extend here?", d.quote, d);
+    await wait(50);
+    void joinAsideAsking(d, "and what breaks if it zero-extends instead?");
+    await wait(50);
+    const { default: AsideCard } = await import("../src/lib/AsideCard.svelte");
+    mount(AsideCard, { target: root, props: { aside: d, placement: { top: 10, left: 10, width: 650, maxHeight: 420, side: "below" } } as never });
+    flushSync();
+    await wait(500);
+    lines.push(`exchanges: ${d.turns.length} · asked: ${JSON.stringify(d.turns.map((t) => t.question))} · queued rows: ${document.querySelectorAll("[data-queue-id]").length}`);
+  } else if (s === "menu") {
+    // 1124 review: the small aside's ⋯ menu keeps its full labels while the line shows compact ones.
+    const a: Aside = draftAside({ text: "In the datapath figure, this is the Sign Extend box.", role: "assistant", ordinal: 5 }, null)!;
+    a.draft = false;
+    const { default: AsideCard } = await import("../src/lib/AsideCard.svelte");
+    mount(AsideCard, { target: root, props: { aside: a, placement: { top: 10, left: 10, width: Number(q.get("w") ?? 470), maxHeight: 300, side: "below" } } as never });
+    flushSync();
+    await wait(400);
+    document.querySelector<HTMLButtonElement>("[data-aside-more]")?.click();
+    flushSync();
+    await wait(300);
+    const line = [...document.querySelectorAll(".inline-tools .pick-btn")].map((b) => (b as HTMLElement).innerText.trim());
+    const menu = [...document.querySelectorAll(".more-menu .pick-btn, .more-menu .more-acts .ns-btn")].map((b) => (b as HTMLElement).innerText.replace(/\s+/g, " ").trim());
+    lines.push(`line: ${line.join(" | ")}\nmenu: ${menu.join(" | ")}`);
   } else if (s === "confirm") {
     const { default: ConfirmDialog } = await import("../src/lib/ConfirmDialog.svelte");
     let n = 0;

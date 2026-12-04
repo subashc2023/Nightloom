@@ -187,6 +187,6 @@ describe("1069: ⋯ and Send never move between the small sizes; the ⋯ menu is
     expect(acts.querySelector("[data-aside-ask-aside]")).toBeTruthy();
     expect(acts.querySelector('[aria-label="Council"]')).toBeTruthy();
     const show = menu.querySelector(".more-show")!;
-    expect([...show.querySelectorAll("button.bottom-toggle")].map((b) => b.textContent?.trim())).toEqual(["✦thinking", "⚒tools", "∑format"]);
+    expect([...show.querySelectorAll("button.bottom-toggle")].map((b) => b.textContent?.trim())).toEqual(["±math", "⚒tools", "∑format"]);
   });
 });

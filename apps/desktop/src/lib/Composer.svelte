@@ -64,7 +64,10 @@
   import { handedOffOff, holdPress, holdTail, isKeeping, isOn, switchLabel, switchTitle, touchedUntil } from "./keepWarm";
   import { holdKeepWarm, keepWarm, loadKeepWarm, setKeepWarm } from "./keepWarm.svelte";
   import KeepWarmHold from "./KeepWarmHold.svelte";
-  import { HIDDEN_THINKING_TITLE, thinkingToggleDead } from "./activity";
+  import { thinkingToggleDead } from "./activity";
+  // Item 1135: the "math" switch and the sum test the maths bar defers to.
+  import { sumAnswers, toggleSumAnswers } from "./sumPrefs.svelte";
+  import { sumGhost } from "./sumAnswer";
   import { toggleTranscriptPref, transcript } from "./transcriptPrefs.svelte";
   import { composerFormat, toggleComposerFormat } from "./composerFormat.svelte";
   import { hasTable } from "./mdTable";
@@ -284,11 +287,11 @@
   import { asideDraftKey, asideLabel } from "./asides";
   // Item 1056 (blocker 2392): Fork helpers from here, on an aside.
   import { forkAsideAt } from "./state/asides.svelte";
+  // Item 1134: a message sent before the answer shows text joins it.
+  import { asideRestartable, joinAsideAsking } from "./state/asides.svelte";
   import { composerShows } from "./asideControls";
   import { pickText } from "./pick";
   import { swapInField } from "./typedSwap";
-  // Item 1134: a message sent before the answer shows text joins it.
-  import { asideRestartable, joinAsideAsking } from "./state/asides.svelte";
   import { INLINE_TOOLS, TOOL_GAP, TOOL_GUESS, inlineToolCount, inlineToolRoom, pickShort, type InlineTool } from "./asideInlineTools";
   import { scheduleAsideSave } from "./asides.svelte";
   import {
@@ -1593,8 +1596,10 @@
    */
   const boxIsLocked = $derived(boxLocked(!!app.connection, app.connecting));
   // Item 456: the typed-maths bar shows only when no other offer owns the keys.
+  // Item 1135: a sum's answer showing at the caret owns Tab; the maths bar waits.
+  const sumShowing = $derived(sumAnswers.on && sumGhost(text, text.length) !== null);
   const mathShown = $derived(
-    typedMathPrefs.on && mathSpans.length > 0 && !slashOpen && !ghost && !boxIsLocked && !clipOpen,
+    typedMathPrefs.on && mathSpans.length > 0 && !slashOpen && !ghost && !boxIsLocked && !clipOpen && !sumShowing,
   );
   const lockFocus = new FocusThroughLock();
   let wasLocked = untrack(() => boxIsLocked);
@@ -2804,11 +2809,6 @@
     if (asideBlock) return;
     recordText("sent", text);
     if (asideBusy) {
-      await enqueue();
-      return;
-    }
-    const sendKey = key;
-    if (!(await conversionsDone(sendKey))) return;
       // Item 1134: before the answer has shown any text it takes this message too — it restarts with both
       // questions, in order (nothing queued, nothing lost). Once text has arrived: queued, with Send now, as before.
       // Only with nothing already queued, so the order he sent in holds.
@@ -2830,6 +2830,11 @@
           return;
         }
       }
+      await enqueue();
+      return;
+    }
+    const sendKey = key;
+    if (!(await conversionsDone(sendKey))) return;
     if (sendKey !== key || asideBusy || asideBlock) return;
     const pending = attachments.map((c) => $state.snapshot(c) as Attachment);
     const typed = text;
@@ -3986,14 +3991,8 @@
    * to fold and no turn to have cached.
    */
   const shiftKey = isMac ? "⌘⇧" : "Ctrl+Shift+";
-  // What a prior turn's thinking costs (nightshift backlog 066, measured
-  // 2026-09-16 on his account, CLI 2.1.263): on Haiku 4.5 the thinking of
-  // an earlier turn is sent and billed with every later request; on Opus 5
-  // one turn could not separate it (nightshift blocker 079). There is no
-  // thinking editor; this is the one place the transcript says what the
-  // folded block costs.
-  const THINKING_COST_NOTE =
-    ". A prior turn's thinking is still sent and billed on later turns (measured on Haiku 4.5 via Claude Code; unverified on Opus 5).";
+  // Item 1135: the row's "thinking" chip (and its cost note, backlog 066) left the row for the "math" switch — his
+  // "i never rly would evr toggle that". The transcript setting it flipped stays as kept, on ⌘⇧T and the palette.
   // The chip reads disabled when the toggle has nothing to open (nightshift
   // backlog 097, 2026-09-16): every recorded thinking block is empty, or
   // nothing has thought yet and the Claude Code engine is on a model that
@@ -5390,20 +5389,18 @@
     </div>
   {/snippet}
   {#snippet transcriptToggles()}
+      <!-- Item 1135: "math" where "thinking" stood — a sum ending in = shows its answer in every text box. -->
       <button
         class="ns-chip bottom-toggle"
-        class:on={transcript.thinking}
-        aria-pressed={transcript.thinking}
-        disabled={thinkingDead}
-        use:tip={thinkingDead
-          ? HIDDEN_THINKING_TITLE + " The toggle has nothing to open in this chat."
-          : (transcript.thinking
-              ? `Thinking shown in every reply — click to fold it to a pill (${shiftKey}T)`
-              : `Thinking folded to a pill — click to show it in every reply (${shiftKey}T)`) +
-            THINKING_COST_NOTE}
-        onclick={() => toggleTranscriptPref("thinking")}
+        class:on={sumAnswers.on}
+        aria-pressed={sumAnswers.on}
+        data-sum-switch
+        use:tip={sumAnswers.on
+          ? "Math on: 30 + 20 = shows 50; Tab takes it\nClick to turn off"
+          : "Math off: sums get no answer\nClick to turn on"}
+        onclick={toggleSumAnswers}
       >
-        <span class="bottom-mark" aria-hidden="true">✦</span>thinking
+        <span class="bottom-mark" aria-hidden="true">±</span>math
       </button>
       <button
         class="ns-chip bottom-toggle"

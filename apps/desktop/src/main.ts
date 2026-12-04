@@ -31,6 +31,7 @@ import { app as state, applyPalette } from "./lib/state.svelte";
 import { applyLayout } from "./lib/layout.svelte";
 import { installMathCopy, installMathSelection } from "./lib/mathCopy";
 import { installFieldUndo } from "./lib/fieldUndo";
+import { installSumGhost } from "./lib/sumGhostField";
 import { installSelectScope } from "./lib/selectScope";
 import { installDiagrams } from "./lib/diagrams";
 import { installEvidence } from "./lib/evidenceTables";
@@ -47,6 +48,8 @@ installMathSelection();
 
 // Item 421: ⌘Z in a plain field undoes that field, never another box.
 installFieldUndo();
+// Item 1135: a sum ending in = shows its answer in every text box (Tab takes it).
+installSumGhost();
 
 // Item 821: a ```mermaid or ```svg block draws as its diagram, wherever markdown is shown.
 installDiagrams({ copy: (t) => void copyText(t) });

@@ -30,6 +30,7 @@
  * measurable; the parse is bounded by `ensureSyntaxTree`'s time budget.
  */
 import { typedSwapExtension } from "./typedSwapCm";
+import { sumGhostExtension } from "./sumGhostCm";
 import {
   Compartment,
   EditorSelection,
@@ -830,6 +831,8 @@ export function noteExtensions(hooks: NoteEditorHooks): Extension[] {
     history(),
     // Item 1127: `->` to →, `* ` at a line's start to a bullet, as typed.
     typedSwapExtension({ bullets: false }),
+    // Item 1135: a sum ending in = shows its answer (Tab takes it).
+    sumGhostExtension(),
     formatKeymap,
     keymap.of([...defaultKeymap, ...historyKeymap]),
     EditorView.lineWrapping,
