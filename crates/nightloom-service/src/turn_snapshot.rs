@@ -123,22 +123,35 @@ fn shadow_for(dir: &Path) -> Option<PathBuf> {
 /// Make `dir`'s private repository (item 1087), for a folder that is in
 /// no git repository. Refused for a folder that holds Nightloom's own
 /// (his home, `/`): the snapshot would copy itself.
+/// `p` canonical, without Windows' verbatim `\\?\` prefix (item 1163):
+/// `canonicalize` adds it there, so a canonical path never `starts_with` a
+/// plain one and a folder would not be seen holding his home. A no-op on Unix.
+fn real(p: &Path) -> PathBuf {
+    let c = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let text = c.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => c,
+    }
+}
+
+/// His home: `HOME`, else Windows' `USERPROFILE` (item 1163: Windows has
+/// no `HOME`, so the guard below never saw his home there).
+fn his_home() -> Option<PathBuf> {
+    ["HOME", "USERPROFILE"]
+        .iter()
+        .find_map(|k| std::env::var_os(k).filter(|h| !h.is_empty()))
+        .map(PathBuf::from)
+}
+
 fn shadow_init(dir: &Path) -> Result<PathBuf, Skip> {
     let s = shadow_dir(dir).ok_or(Skip::NotGit)?;
     if s.join("HEAD").is_file() {
         return Ok(s);
     }
-    let dir_real = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    let holds = |p: Option<PathBuf>| {
-        p.is_some_and(|p| {
-            let p = p.canonicalize().unwrap_or(p);
-            p.starts_with(&dir_real)
-        })
-    };
-    if holds(Some(s.clone()))
-        || holds(crate::project::config_dir())
-        || holds(std::env::var_os("HOME").map(PathBuf::from))
-    {
+    let dir_real = real(dir);
+    let holds = |p: Option<PathBuf>| p.is_some_and(|p| real(&p).starts_with(&dir_real));
+    if holds(Some(s.clone())) || holds(crate::project::config_dir()) || holds(his_home()) {
         return Err(Skip::NotGit);
     }
     std::fs::create_dir_all(&s).map_err(|e| Skip::Failed(e.to_string()))?;
@@ -226,6 +239,12 @@ fn git(
     // A folder outside git: its private repository (item 1087).
     if let Some(shadow) = shadow_for(dir) {
         cmd.env("GIT_DIR", shadow).env("GIT_WORK_TREE", dir);
+        // Nightloom's own copies, byte for byte: Git for Windows turns
+        // `autocrlf` on system-wide, which would restore `\n` files as
+        // `\r\n` (item 1163). His own repositories keep his settings.
+        cmd.env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "core.autocrlf")
+            .env("GIT_CONFIG_VALUE_0", "false");
     }
     for (k, v) in env {
         cmd.env(k, v);
@@ -547,7 +566,7 @@ fn common_dir(dir: &Path, until: Instant) -> Option<PathBuf> {
     let out = git(dir, &["rev-parse", "--git-common-dir"], &[], None, until).ok()?;
     let p = PathBuf::from(out.trim());
     let p = if p.is_absolute() { p } else { dir.join(p) };
-    Some(p.canonicalize().unwrap_or(p))
+    Some(real(&p))
 }
 
 /// The repositories nested in `root` that keep refs of their own (review

@@ -204,7 +204,9 @@ mod claude_resume_pin {
         let mut readers = 0;
         let mut unnamed = Vec::new();
         for file in files {
-            let shown = file.display().to_string();
+            // `/` on every OS: Windows paths use `\`, and the skips below
+            // name folders by `/` (item 1163: Windows CI flagged src\codex\).
+            let shown = file.display().to_string().replace('\\', "/");
             // This module reads its own engine's id (`engine::thread_of`).
             if shown.contains("/src/codex/")
                 || shown.contains("/tests/")

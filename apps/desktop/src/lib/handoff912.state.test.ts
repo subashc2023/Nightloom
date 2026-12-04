@@ -147,12 +147,15 @@ describe("912 — a card that waits is wrapped up once he has left the Mac", () 
   });
 
   it("1105: never on a chat whose cache has gone cold — his PoC 6 case: the card waited past the hour, he left, nothing is sent", async () => {
-    look(A, COLLEGE);
-    noteAgentTurnEnd(A, PAST, LIMIT, [], true);
-    expect(handoff.stage).toBe("due");
+    // The clock is pinned before the turn ends (item 1163): t0 taken after it drifted a millisecond or more
+    // under load, so "one minute just inside the window" fell outside it.
     const t0 = Date.now();
-    const now = vi.spyOn(Date, "now").mockReturnValue(t0 + AWAY_WARM_MS);
+    const now = vi.spyOn(Date, "now").mockReturnValue(t0);
     try {
+      look(A, COLLEGE);
+      noteAgentTurnEnd(A, PAST, LIMIT, [], true);
+      expect(handoff.stage).toBe("due");
+      now.mockReturnValue(t0 + AWAY_WARM_MS);
       leave();
       await checkAwayHandoffs();
       await settle();

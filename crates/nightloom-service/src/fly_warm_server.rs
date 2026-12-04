@@ -1291,6 +1291,7 @@ pub fn watch(server: Arc<FlyWarm>) {
     });
 }
 
-#[cfg(test)]
+// Fly runs on a Linux server for a Mac's chats: Unix paths throughout (item 1163: Windows CI).
+#[cfg(all(test, unix))]
 #[path = "fly_warm_server_tests.rs"]
 mod tests;

@@ -1816,6 +1816,7 @@ fn prune(scratch: &Path, now_ms: i64, keep: &HashSet<PathBuf>) {
     }
 }
 
-#[cfg(test)]
+// Fly runs on a Linux server for a Mac's chats: Unix paths throughout (item 1163: Windows CI).
+#[cfg(all(test, unix))]
 #[path = "fly_warm_env_tests.rs"]
 mod tests;
