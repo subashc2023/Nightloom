@@ -18,7 +18,7 @@
  * Kept in localStorage, newest first, at most `SENT_MAX` entries and
  * `SENT_CHARS` characters in all, so a rewind after a relaunch still finds it.
  */
-import { commentsMessage, copyComments, readComments, type PassageComment } from "./passageComments";
+import { commentsMessage, copyComments, readComments, sendableComments, type PassageComment } from "./passageComments";
 
 export interface SentComments {
   /** The text as it went (`commentsMessage(comments, typed)`). */
@@ -80,7 +80,7 @@ export function withSent(list: readonly SentComments[], rec: SentComments): Sent
  */
 export function sendWithComments(comments: readonly PassageComment[] | undefined, typed: string, s: Store | null = store()): string {
   const text = commentsMessage(comments, typed);
-  const list = (comments ?? []).filter((c) => c.quote.trim() !== "");
+  const list = sendableComments(comments);
   if (list.length === 0 || !s) return text;
   try {
     const next = withSent(readSent(s.getItem(SENT_KEY)), { text, typed, comments: copyComments(list) });

@@ -32,7 +32,7 @@ export interface PassageComment {
   source: CommentSource;
   /** Its 1-based place among the chat's replies or his messages; 0 when not known. */
   ordinal: number;
-  /** What he wrote about it; may be empty (the quote alone goes then). */
+  /** What he wrote about it; empty only while its card is open (no words, not sent — item 1146). */
   note: string;
 }
 
@@ -116,20 +116,58 @@ function quotedPassage(c: PassageComment): string {
   return quoteBlock("```diff\n" + body + "\n```");
 }
 
+const squash = (q: string): string => q.replace(/\s+/g, " ").trim();
+
+/** Item 1146: the same or an overlapping passage: one quote holds the other
+ *  (whitespace aside), from the same kind of place. Pure. */
+export function samePassage(a: Pick<PassageComment, "quote" | "source" | "ordinal">, b: Pick<PassageComment, "quote" | "source" | "ordinal">): boolean {
+  if (a.source !== b.source) return false;
+  if (a.ordinal > 0 && b.ordinal > 0 && a.ordinal !== b.ordinal) return false;
+  const x = squash(a.quote);
+  const y = squash(b.quote);
+  if (!x || !y) return false;
+  return x.includes(y) || y.includes(x);
+}
+
+/**
+ * Item 1146: the comments that go, as they go. A comment with no words of
+ * his is never sent (a card opened and left empty sent its table a second
+ * time, his report 2026-12-03); comments on the same or an overlapping
+ * passage become one, the wider passage quoted once with their notes in
+ * the order he made them. Pure; the input is not changed.
+ */
+export function sendableComments(comments: readonly PassageComment[] | undefined): PassageComment[] {
+  const out: PassageComment[] = [];
+  for (const c of comments ?? []) {
+    const note = c.note.trim();
+    if (c.quote.trim() === "" || note === "") continue;
+    const at = out.findIndex((o) => samePassage(o, c));
+    if (at < 0) {
+      out.push({ ...c, note });
+      continue;
+    }
+    const o = out[at]!;
+    out[at] = {
+      ...o,
+      quote: squash(c.quote).length > squash(o.quote).length ? c.quote : o.quote,
+      ordinal: o.ordinal > 0 ? o.ordinal : c.ordinal,
+      note: `${o.note}\n\n${note}`,
+    };
+  }
+  return out;
+}
+
 /**
  * The one message Send sends: each comment as its passage quoted, his
  * comment under it, a blank line between comments; then the box's own
  * text. With no comments it is `typed` unchanged — a plain send is not
- * touched. Pure.
+ * touched. Comments without words are left out and comments on one
+ * passage are one quote (`sendableComments`). Pure.
  */
 export function commentsMessage(comments: readonly PassageComment[] | undefined, typed: string): string {
-  const list = (comments ?? []).filter((c) => c.quote.trim() !== "");
+  const list = sendableComments(comments);
   if (list.length === 0) return typed;
-  const parts = list.map((c) => {
-    const q = quotedPassage(c);
-    const note = c.note.trim();
-    return note ? `${q}\n\n${note}` : q;
-  });
+  const parts = list.map((c) => `${quotedPassage(c)}\n\n${c.note}`);
   const rest = typed.trim();
   return rest ? `${parts.join("\n\n")}\n\n${rest}` : parts.join("\n\n");
 }
