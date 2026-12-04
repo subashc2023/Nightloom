@@ -10,7 +10,8 @@ import { listen } from "@tauri-apps/api/event";
 import * as api from "./api";
 import { isCodex } from "./engineCaps";
 import { limitLine } from "./pickerGroups";
-import { setCodexLimit } from "./codexState.svelte";
+import { codex, setCodexLimit } from "./codexState.svelte";
+import { codexSeats } from "./council";
 import type { CodexTurn } from "./types";
 import { replacesInPlace } from "./inPlaceEdit";
 import { wakeNotice } from "./capWake";
@@ -2497,7 +2498,10 @@ export async function send(
   if (onCodex) setCodexLimit(turn.chat, null);
   try {
     if (onCodex) {
-      codexEnd = await api.sendCodex(text, turn.key, images, documents, files);
+      // Item 1121 wave 2 (c): a council turn seats ChatGPT models (`codexSeats`: a Claude alias from Settings sits
+      // on this chat's model); the chat chairs. Rust refuses one before the chat's first reply, in a sentence.
+      const codexCouncil = council ? { ...council, seats: codexSeats(council.seats, codex.models.map((m) => m.id), codexChatModel()) } : null;
+      codexEnd = await api.sendCodex(text, turn.key, images, documents, files, codexCouncil);
     } else {
       await api.send(
         text,
@@ -2572,6 +2576,14 @@ export async function send(
   // Last, once the turn is fully over: was it sleep that ended it
   // (nightshift backlog 101)?
   sleepTurnEnded(failed !== null);
+}
+
+/** Item 1121 wave 2 (c): the ChatGPT model this chat runs on, as an id of `codex_models` — the draft's pick, else
+ *  the list's default, else what the connection reported. */
+export function codexChatModel(): string {
+  const picked = app.draft.codexModel.trim();
+  if (picked) return picked;
+  return codex.models.find((m) => m.is_default)?.id ?? app.connection?.model ?? "";
 }
 
 /**

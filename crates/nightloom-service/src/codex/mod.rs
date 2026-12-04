@@ -42,6 +42,8 @@ pub mod aside;
 pub mod attach;
 pub mod client;
 pub mod compact;
+/// Item 1121 wave 2 (c): the council on a ChatGPT chat.
+pub mod council;
 pub mod engine;
 pub mod models;
 pub mod status;
@@ -147,6 +149,9 @@ pub(crate) mod testkit {
 
 #[cfg(all(test, unix))]
 mod tests_1121;
+
+#[cfg(all(test, unix))]
+mod tests_1121c;
 
 /// Item 1121: live runs on his login, `#[ignore]` and env-gated.
 #[cfg(all(test, unix))]

@@ -26,6 +26,11 @@ pub struct CodexInput {
     /// The files [`prepare`](Self::prepare) saved, so a Send-now the turn
     /// refused can take them back ([`discard`](Self::discard)).
     pub saved: Vec<std::path::PathBuf>,
+    /// Item 1121 wave 2 (c): what goes to Codex instead of `text` — a
+    /// council's chair prompt; the log keeps `text` as he typed it.
+    pub wire: Option<String>,
+    /// Item 1121 wave 2 (c): a council turn's seats, for the chair's reply.
+    pub council: Option<super::council::CouncilTail>,
 }
 
 fn image_name(i: usize, media_type: &str) -> String {
@@ -49,8 +54,9 @@ impl CodexInput {
     /// The turn's `input` array.
     pub fn user_input(&self) -> Vec<Value> {
         let mut input = Vec::new();
-        if !self.text.is_empty() || self.items.is_empty() {
-            input.push(json!({ "type": "text", "text": self.text }));
+        let text = self.wire.as_deref().unwrap_or(&self.text);
+        if !text.is_empty() || self.items.is_empty() {
+            input.push(json!({ "type": "text", "text": text }));
         }
         input.extend(self.items.iter().cloned());
         input
@@ -107,6 +113,7 @@ impl CodexInput {
             images,
             documents,
             saved,
+            ..Self::default()
         })
     }
 

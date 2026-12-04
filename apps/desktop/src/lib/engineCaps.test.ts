@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CODEX_HOME, actCap, companyOf, engineCaps, engineChipWord, engineLabel, handsOffOn, isCodex, offReason, type EngineCaps } from "./engineCaps";
+import { CODEX_ASIDE_COUNCIL, CODEX_HOME, actCap, companyOf, engineCaps, engineChipWord, engineLabel, handsOffOn, isCodex, offReason, type EngineCaps } from "./engineCaps";
 
 // Item 1120, usage pass group B: what a ChatGPT (Codex) chat has in this
 // build. One row of the pass per test; the string is the hint he reads.
@@ -7,7 +7,7 @@ import { CODEX_HOME, actCap, companyOf, engineCaps, engineChipWord, engineLabel,
 const KEYS: (keyof EngineCaps)[] = ["rewind", "removeOne", "rewindFiles", "fork", "editResend", "asides", "compact", "keepWarm", "cacheChip", "handOff", "subagents", "attachments", "council", "home", "phone", "planGauges", "autoResume"];
 // Item 1121: what a ChatGPT chat runs now (the Codex thread follows Nightloom's log), and what stays greyed.
 // Item 1121 wave 2 (c): and the hand-off.
-const ON_1121: (keyof EngineCaps)[] = ["rewind", "editResend", "asides", "compact", "attachments", "handOff"];
+const ON_1121: (keyof EngineCaps)[] = ["rewind", "editResend", "asides", "compact", "attachments", "handOff", "council"];
 
 describe("engineCaps", () => {
   it("Claude Code has everything", () => {
@@ -35,7 +35,10 @@ describe("engineCaps", () => {
     expect([handsOffOn("claude-code"), handsOffOn("codex"), handsOffOn("provider"), handsOffOn(null)]).toEqual([true, true, false, false]);
   });
   it("subagents", () => expect(offReason("codex", "subagents")).toBe("Subagents run on Claude"));
-  it("council", () => expect(offReason("codex", "council")).toBe("The council runs on Claude. This chat is on ChatGPT."));
+  it("council: 1121 wave 2 (c) — runs on a ChatGPT chat; an aside's council says why it is not built there", () => {
+    expect(offReason("codex", "council")).toBeNull();
+    expect(CODEX_ASIDE_COUNCIL).toMatch(/from the chat's own box/);
+  });
   it("home: 1121 wave 2 (c) — says why (his Claude account's connectors)", () => {
     expect(offReason("codex", "home")).toBe(CODEX_HOME);
     expect(CODEX_HOME).toMatch(/through your Claude account/);

@@ -97,6 +97,10 @@ pub struct CodexOutcome {
     /// Codex compacted its context during this turn (item 1121); the log
     /// already has the line.
     pub compacted: bool,
+    /// Item 1121 wave 2 (c): a council turn's seat blocks and record, pushed
+    /// into the chair's reply before it closes (`council.rs`). Not sent.
+    #[serde(skip)]
+    pub council: Option<super::council::CouncilTail>,
 }
 
 /// Whether a chat's log says it runs on Codex.
@@ -262,6 +266,7 @@ impl CodexEngine {
         );
         let mut out = CodexOutcome {
             model: spec.model.clone(),
+            council: input.council.clone(),
             ..CodexOutcome::default()
         };
         let Live { client, thread } = &mut *live;
@@ -1058,6 +1063,13 @@ pub(super) async fn turn(
     // after the reply.
     for taken in std::mem::take(&mut st.steered) {
         sink.rec.push(&taken.event);
+    }
+    // Item 1121 wave 2 (c): a council's seat blocks and record, blocks of
+    // the chair's reply, whichever way it ended (as `agent_turn` writes them).
+    if let Some(tail) = out.council.take() {
+        for block in tail.blocks() {
+            sink.rec.push_block(block);
+        }
     }
     let Sink { rec, .. } = sink;
     let wrote = rec.finish(Some(&reason));

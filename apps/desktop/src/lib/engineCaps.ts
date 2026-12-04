@@ -94,6 +94,10 @@ export const CODEX_REWIND_FILES = "Rewind on a ChatGPT chat restores the convers
 /** Item 1121: where a Claude chat's compaction divider shows the ledger. */
 export const CODEX_COMPACT_SUMMARY = "Codex keeps its summary to itself (it compacts on OpenAI's server).";
 
+/** Item 1121 wave 2 (c): the chat's council runs on a ChatGPT chat (ChatGPT seats, the chat chairs); an aside's
+ *  council is not built there yet — its question would go as a plain aside. */
+export const CODEX_ASIDE_COUNCIL = "An aside's council is not built for ChatGPT chats yet. Send to the council from the chat's own box.";
+
 /** Item 1121 wave 2 (c): why Home's chat stays on Claude — it reads his mail and calendar through his Claude
  *  account's connectors (item 804), which Codex cannot reach. */
 export const CODEX_HOME = "Home reads your mail and calendar through your Claude account, which a ChatGPT chat cannot use.";
@@ -109,7 +113,6 @@ const CODEX: EngineCaps = {
   keepWarm: "Keep-warm is for Claude's prompt cache",
   cacheChip: "ChatGPT plan: tokens only, no cache timer or cost",
   subagents: "Subagents run on Claude",
-  council: "The council runs on Claude. This chat is on ChatGPT.",
   home: CODEX_HOME,
   phone: "This chat is on ChatGPT, which runs on the Mac only. Send from the Mac.",
   planGauges: "The plan gauges are the Claude plan's",

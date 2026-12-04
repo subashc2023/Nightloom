@@ -3143,12 +3143,15 @@ export function sendCodex(
   images: ImageInput[] = [],
   documents: DocumentInput[] = [],
   files: FileInput[] = [],
+  council: import("./council").CouncilRequest | null = null,
 ): Promise<import("./types").CodexTurn> {
   // Item 1121: only what is set crosses, so a text-only turn stays `{ text, stopKey }`.
   const extra: Record<string, unknown> = {};
   if (images.length) extra.images = images;
   if (documents.length) extra.documents = documents;
   if (files.length) extra.files = files;
+  // Item 1121 wave 2 (c): a council turn, as `sendAgent` sends one.
+  if (council) extra.council = council;
   return invoke("send_codex", { text, stopKey, ...extra });
 }
 

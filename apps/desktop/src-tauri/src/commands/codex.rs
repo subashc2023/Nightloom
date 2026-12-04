@@ -433,6 +433,9 @@ pub(crate) async fn send_codex(
     images: Option<Vec<ImageInput>>,
     documents: Option<Vec<DocumentInput>>,
     files: Option<Vec<nightloom_service::attach::FileInput>>,
+    // Item 1121 wave 2 (c): a council turn, as `send_agent` takes it — the
+    // seats ChatGPT models on forks of the chat's thread, the chat chairs.
+    council: Option<nightloom_service::council::CouncilRequest>,
 ) -> Result<CodexOutcome, String> {
     // The chat this message was typed into, read once, as `send` does.
     let target = state.chats.target();
@@ -500,9 +503,18 @@ pub(crate) async fn send_codex(
         let _ = app.emit("turn-event", ChatEvent::new(&chat_id, &e));
     };
     let sealed_before = session.write_failure().is_some();
-    let outcome = engine
-        .run_turn_with(session, input, &cancel, &approver, &mut on_event)
-        .await;
+    let outcome = match council {
+        Some(request) => {
+            engine
+                .run_council(session, input, request, &cancel, &approver, &mut on_event)
+                .await
+        }
+        None => {
+            engine
+                .run_turn_with(session, input, &cancel, &approver, &mut on_event)
+                .await
+        }
+    };
     crate::away::after_turn(&app, away_project.as_deref());
     if !sealed_before && let Some(failure) = session.write_failure() {
         let _ = app.emit("turn-notice", failure.summary());

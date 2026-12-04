@@ -49,6 +49,18 @@ export const DEFAULT_COUNCIL: CouncilPrefs = {
   mode: "answer",
 };
 
+/**
+ * Item 1121 wave 2 (c): a council on a ChatGPT chat seats ChatGPT models. A roster remembered from Settings (Claude
+ * aliases) or another chat keeps its seat count and mode; each seat whose model is not one of `ids` (the ChatGPT
+ * list) sits on `chat` — this chat's model — so the copies take the angle step. With no list (signed out, not
+ * installed) the roster is returned as it is (the popover's Send is off then).
+ */
+export function codexSeats(seats: readonly Seat[], ids: readonly string[], chat: string): Seat[] {
+  if (ids.length === 0) return seats.map((s) => ({ ...s }));
+  const fallback = ids.includes(chat) ? chat : ids[0];
+  return seats.map((s) => ({ model: ids.includes(s.model) ? s.model : fallback, engine: "subscription" }));
+}
+
 export const MIN_SEATS = 2;
 export const MAX_SEATS = 6;
 

@@ -28,6 +28,7 @@ vi.mock("./api", async (importOriginal) => ({
 const api = await import("./api");
 const { app, send } = await import("./state.svelte");
 const { handoff, beginWrapUp, resetHandoff } = await import("./handoff.svelte");
+const { codex } = await import("./codexState.svelte");
 
 const sendCodex = vi.mocked(api.sendCodex);
 const transcript = vi.mocked(api.transcript);
@@ -115,5 +116,25 @@ describe("Home's feed and the phone hear a ChatGPT turn's own end", () => {
     sendCodex.mockResolvedValueOnce(TURN());
     await send("c");
     expect(pushNote.mock.calls.map((c) => c[0])).toEqual(["limit", "failed", "done"]);
+  });
+});
+
+describe("the council on a ChatGPT chat", () => {
+  it("send_codex gets the council, its seats ChatGPT models (a Claude alias sits on this chat's model)", async () => {
+    codex.models = [
+      { id: "gpt-6-luna", display_name: "GPT-6 Luna", default_effort: null, efforts: [], is_default: true },
+      { id: "gpt-6", display_name: "GPT-6", default_effort: null, efforts: [], is_default: false },
+    ] as never;
+    app.draft.codexModel = "";
+    sendCodex.mockResolvedValueOnce(TURN());
+    transcript.mockResolvedValue(LOG(10));
+    const S = (model: string) => ({ model, engine: "subscription" as const });
+    await send("what now?", [], [], { seats: [S("opus"), S("gpt-6")], mode: "answer", areas: [] });
+    const council = sendCodex.mock.calls[0][5];
+    expect(council).toEqual({ seats: [S("gpt-6-luna"), S("gpt-6")], mode: "answer", areas: [] });
+    // An ordinary send carries none.
+    sendCodex.mockResolvedValueOnce(TURN());
+    await send("thanks");
+    expect(sendCodex.mock.calls[1][5]).toBeNull();
   });
 });
