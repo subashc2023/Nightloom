@@ -1649,10 +1649,14 @@ mod tests {
 
     #[test]
     fn his_home_never_gets_a_private_repository() {
-        // `/` holds his home and Nightloom's own folder: refused before
-        // anything is made.
-        assert_eq!(shadow_init(Path::new("/")).err(), Some(Skip::NotGit));
-        assert!(shadow_for(Path::new("/")).is_none());
+        // The root of his home's drive (`/` on a Mac, `C:\` on Windows)
+        // holds his home and Nightloom's own folder: refused before
+        // anything is made. (Item 1163: Windows CI ran from `D:\`, whose
+        // `/` holds neither.)
+        let home = his_home().expect("a home");
+        let root = home.ancestors().last().unwrap();
+        assert_eq!(shadow_init(root).err(), Some(Skip::NotGit));
+        assert!(shadow_for(root).is_none());
     }
 
     /// Review of item 1087, blocker 2: a file the turn changed that he
