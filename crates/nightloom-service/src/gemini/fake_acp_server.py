@@ -1,7 +1,18 @@
 #!/usr/bin/env python3
 """A stand-in for `agy acp` (item 1125): the Agent Client Protocol shapes the
-docs show (agentclientprotocol.com/protocol/schema; antigravity.google
-/docs/ide/extensions/acp.md), nothing more. No network, no account.
+real `agy acp` 1.5.24 sent on 2026-12-04 (notes/runner-design/1125-live-logs
+in nightshift-code; first built from agentclientprotocol.com/protocol/schema
+and antigravity.google/docs/ide/extensions/acp.md). No network, no account.
+
+Measured and copied here: the thinking option's id is `thought_level`
+(Low/Medium/High/Extra = low/medium/high/xhigh); `session/new` also sends
+`models` and `modes` and a `mode` option; every prompt answer that ends a
+turn carries `usage`; permission requests have string ids and offer Allow
+and Deny only (flag `offer-always` adds the ACP "always" option); a command
+call is `run_command` with `rawInput.CommandLine`, announced `in_progress`
+then `pending` before the request; a denied call ends `failed` with the
+refusal as `rawOutput`; a second prompt mid-turn answers the first at once
+(`end_turn`, no usage) and the stream carries on under the second.
 
 FAKE_GEMINI_DIR holds `scenario` (what the next prompt does), `calls.jsonl`
 (every line received, a {"pid"} per process, a {"decision"} per permission
@@ -63,17 +74,48 @@ MODELS = [
     {"value": "gemini-4-neon", "name": "Gemini 4 Neon"},
     {"value": "gemini-4-carbon", "name": "Gemini 4 Carbon"},
 ]
-EFFORTS = [{"value": v, "name": v.title()} for v in ["low", "medium", "high", "xhigh", "max"]]
-config = {"model": "gemini-4-neon", "thinking": "medium"}
+EFFORTS = [{"value": v, "name": n} for v, n in
+           [("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra")]]
+MODES = [{"value": v, "name": v.title()} for v in ["default", "accept-edits", "auto", "plan"]]
+config = {"model": "gemini-4-neon", "thought_level": "high", "mode": "default"}
+PERM = [0]
 
 
 def options():
     return [
         {"id": "model", "name": "Model", "category": "model", "type": "select",
          "currentValue": config["model"], "options": MODELS},
-        {"id": "thinking", "name": "Thinking level", "category": "thought_level",
-         "type": "select", "currentValue": config["thinking"], "options": EFFORTS},
+        {"id": "thought_level", "name": "Thinking Level", "category": "thought_level",
+         "type": "select", "currentValue": config["thought_level"], "options": EFFORTS},
+        {"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+         "currentValue": config["mode"], "options": MODES},
     ]
+
+
+def session_result(sid):
+    return {"sessionId": sid,
+            "models": {"availableModels": [{"modelId": m["value"] + "-high", "name": m["name"] + " (High)"}
+                                           for m in MODELS],
+                       "currentModelId": config["model"] + "-high"},
+            "modes": {"currentModeId": config["mode"],
+                      "availableModes": [{"id": m["value"], "name": m["name"]} for m in MODES]},
+            "configOptions": options()}
+
+
+USED = [0]
+
+
+def usage(sid, out):
+    USED[0] += 1000 + out
+    update(sid, {"sessionUpdate": "usage_update", "used": USED[0], "size": 1048576})
+    return {"inputTokens": 900, "outputTokens": out, "cachedReadTokens": 100,
+            "cachedWriteTokens": 0, "thoughtTokens": out // 2, "totalTokens": 1000 + out}
+
+
+def run_command(sid, cid, line, status):
+    raw = {"CommandLine": line, "WaitMsBeforeAsync": 5000, "toolSummary": line}
+    return {"sessionUpdate": "tool_call_update", "toolCallId": cid, "name": "run_command",
+            "args": raw, "status": status, "kind": "execute", "title": line, "rawInput": raw}
 
 
 def lines():
@@ -107,6 +149,11 @@ def prompt(msg):
     sid = msg["params"]["sessionId"]
     rid = msg["id"]
     sc = scenario()
+    # Sent before every turn by the real one; the client ignores them.
+    update(sid, {"sessionUpdate": "available_commands_update",
+                 "availableCommands": [{"name": "compact", "description": "Compact the conversation now"}]})
+    update(sid, {"sessionUpdate": "config_option_update", "configOptions": options()})
+    update(sid, {"sessionUpdate": "session_info_update", "title": "A Title"})
     if sc == "quota":
         send({"id": rid, "error": {"code": -32603, "message": "RESOURCE_EXHAUSTED: You have exhausted your quota for this period."}})
         return
@@ -117,7 +164,6 @@ def prompt(msg):
         chunk(sid, "Thinking it over.", "agent_thought_chunk")
         chunk(sid, "Hello ")
         chunk(sid, "there.")
-        update(sid, {"sessionUpdate": "usage_update", "used": 1234, "size": 512000})
     elif sc == "tool":
         update(sid, {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "echo hi",
                      "kind": "execute", "status": "pending", "rawInput": {"command": "echo hi"}})
@@ -125,19 +171,22 @@ def prompt(msg):
                      "content": [{"type": "content", "content": {"type": "text", "text": "hi\n"}}]})
         chunk(sid, "Done.")
     elif sc == "approve":
-        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "t2", "title": "rm build.log",
-                     "kind": "execute", "status": "pending", "rawInput": {"command": "rm build.log"}})
-        send({"id": "perm-1", "method": "session/request_permission", "params": {
-            "sessionId": sid,
-            "toolCall": {"toolCallId": "t2", "title": "rm build.log", "kind": "execute"},
-            "options": [
-                {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
-                {"optionId": "always", "name": "Always allow", "kind": "allow_always"},
-                {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
-            ]}})
+        call = run_command(sid, "t2", "rm build.log", "in_progress")
+        call["sessionUpdate"] = "tool_call"
+        update(sid, call)
+        update(sid, run_command(sid, "t2", "rm build.log", "pending"))
+        opts = [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]
+        if flag("offer-always"):
+            opts.append({"optionId": "always", "name": "Always allow", "kind": "allow_always"})
+        opts.append({"optionId": "deny", "name": "Deny", "kind": "reject_once"})
+        PERM[0] += 1
+        pid = str(PERM[0])
+        ask = dict(run_command(sid, "t2", "rm build.log", "pending"), sessionUpdate="tool_call")
+        send({"id": pid, "method": "session/request_permission", "params": {
+            "sessionId": sid, "toolCall": ask, "options": opts}})
         while True:
             m = next_msg()
-            if m.get("id") == "perm-1" and "method" not in m:
+            if m.get("id") == pid and "method" not in m:
                 break
             if m.get("method") == "session/cancel":
                 # The answer to the permission still comes (cancelled).
@@ -148,16 +197,24 @@ def prompt(msg):
             send({"id": rid, "result": {"stopReason": "cancelled"}})
             return
         if outcome.get("optionId") in ("allow", "always"):
-            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "t2", "status": "completed",
-                         "content": [{"type": "content", "content": {"type": "text", "text": "removed"}}]})
+            update(sid, run_command(sid, "t2", "rm build.log", "in_progress"))
+            done = run_command(sid, "t2", "rm build.log", "completed")
+            done["rawOutput"] = {"output": "removed", "exit_code": 0}
+            done["content"] = [{"type": "content", "content": {"type": "text", "text": "removed"}}]
+            update(sid, done)
             chunk(sid, "Removed it.")
         else:
-            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "t2", "status": "failed"})
+            update(sid, run_command(sid, "t2", "rm build.log", "in_progress"))
+            failed = run_command(sid, "t2", "rm build.log", "failed")
+            why = "permission check failed for unsandboxed \"rm build.log\": user denied permission"
+            failed["rawOutput"] = why
+            failed["content"] = [{"type": "content", "content": {"type": "text", "text": why}}]
+            update(sid, failed)
             chunk(sid, "Left it alone.")
     elif sc == "hang":
         chunk(sid, "Working")
         wait_cancel(sid)
-        send({"id": rid, "result": {"stopReason": "cancelled"}})
+        send({"id": rid, "result": {"stopReason": "cancelled", "usage": usage(sid, 7)}})
         return
     elif sc == "deaf":
         chunk(sid, "Working")
@@ -180,13 +237,15 @@ def prompt(msg):
                 send({"id": m["id"], "error": {"code": -32603, "message": "a prompt is already running"}})
                 chunk(sid, " and done.")
                 break
-            # The doc's claim, as an ACP server might do it: the first
-            # prompt ends cancelled, the second carries on and ends the turn.
-            send({"id": rid, "result": {"stopReason": "cancelled"}})
+            # As the real one did (2026-12-04): the first prompt is
+            # answered at once, `end_turn` with no usage; the stream carries
+            # on and the second prompt's answer ends the turn.
+            send({"id": rid, "result": {"stopReason": "end_turn"}})
+            chunk(sid, " still going")
             chunk(sid, "Heard: " + said)
-            send({"id": m["id"], "result": {"stopReason": "end_turn"}})
+            send({"id": m["id"], "result": {"stopReason": "end_turn", "usage": usage(sid, 11)}})
             return
-    send({"id": rid, "result": {"stopReason": "end_turn"}})
+    send({"id": rid, "result": {"stopReason": "end_turn", "usage": usage(sid, 42)}})
 
 
 def main():
@@ -204,18 +263,25 @@ def main():
         method = msg.get("method")
         rid = msg.get("id")
         if method == "initialize":
-            caps = {"loadSession": True, "promptCapabilities": {"image": not flag("no-image")}}
+            caps = {"loadSession": True, "load_session": True,
+                    "promptCapabilities": {"image": not flag("no-image"), "audio": False,
+                                           "embeddedContext": True},
+                    "auth": {"logout": {}}}
+            sc_caps = {"close": {}, "load": {}, "list": {}, "additionalDirectories": {}, "fork": {}}
             if not flag("no-resume"):
-                caps["sessionCapabilities"] = {"resume": {}}
+                sc_caps["resume"] = {}
+            caps["sessionCapabilities"] = sc_caps
             send({"id": rid, "result": {"protocolVersion": 1, "agentCapabilities": caps,
-                                        "authMethods": [{"id": "oauth-personal", "name": "Log in with Google"}]}})
+                                        "agentInfo": {"name": "Antigravity ACP Server", "version": "1.5.24"},
+                                        "authMethods": [{"id": "oauth-personal", "name": "Log in with Google",
+                                                         "description": "Log in with your Google account"}]}})
         elif method == "session/new":
             if scenario() == "signed-out":
                 send({"id": rid, "error": {"code": -32000, "message": "Authentication required"}})
                 continue
             sid = str(uuid.uuid4())
             remember(sid)
-            send({"id": rid, "result": {"sessionId": sid, "configOptions": options()}})
+            send({"id": rid, "result": session_result(sid)})
         elif method in ("session/resume", "session/load"):
             sid = msg["params"]["sessionId"]
             if sid not in known():
@@ -224,10 +290,11 @@ def main():
             if method == "session/load":
                 update(sid, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "old"}})
                 chunk(sid, "replayed answer")
-            send({"id": rid, "result": {"configOptions": options()}})
+            send({"id": rid, "result": session_result(sid)})
         elif method == "session/set_config_option":
             p = msg["params"]
-            values = [o["value"] for o in (MODELS if p["configId"] == "model" else EFFORTS)]
+            pick = {"model": MODELS, "thought_level": EFFORTS, "mode": MODES}.get(p["configId"], [])
+            values = [o["value"] for o in pick]
             if p["value"] not in values:
                 send({"id": rid, "error": {"code": -32602, "message": "unknown value " + str(p["value"])}})
                 continue

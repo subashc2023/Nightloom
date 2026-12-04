@@ -25,7 +25,13 @@ use super::*;
 /// takes an absolute path, and both shells expose it.
 #[cfg(unix)]
 fn candidate_dirs() -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    candidate_dirs_in(std::env::var_os("HOME").map(PathBuf::from))
+}
+
+/// [`candidate_dirs`] for a given home folder (item 1125: a test of the
+/// GUI's minimal `PATH` without touching the process's environment).
+#[cfg(unix)]
+fn candidate_dirs_in(home: Option<PathBuf>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(h) = &home {
         // The native installer's location, and so the one that matters.
@@ -72,13 +78,19 @@ pub fn searched_locations() -> Vec<String> {
 /// job. So is a name nothing resolves, so the error names what was asked
 /// for rather than something invented here.
 pub fn resolve_binary(binary: &str) -> String {
+    resolve_binary_with(binary, which_on_path(binary).is_some(), candidate_dirs())
+}
+
+/// [`resolve_binary`] given whether `PATH` resolves the name and the
+/// directories tried after it.
+fn resolve_binary_with(binary: &str, on_path: bool, candidates: Vec<PathBuf>) -> String {
     if binary.chars().any(std::path::is_separator) {
         return binary.to_string();
     }
-    if which_on_path(binary).is_some() {
+    if on_path {
         return binary.to_string();
     }
-    for dir in candidate_dirs() {
+    for dir in candidates {
         let candidate = dir.join(binary);
         if candidate.is_file() {
             return candidate.to_string_lossy().into_owned();
@@ -262,4 +274,36 @@ cat >/dev/null
     .await
     .expect("the stand-in turn ended")
     .expect("the stand-in turn ran");
+}
+
+#[cfg(all(test, unix))]
+mod resolve_1125_tests {
+    use super::*;
+
+    /// Item 1125: an app opened from the Dock has launchd's `PATH`, which
+    /// lacks `~/.local/bin`, where the Antigravity installer puts `agy`
+    /// (measured: `~/.local/bin/agy` 1.5.24, 2026-12-04). The name still
+    /// resolves there, as `claude`'s does.
+    #[test]
+    fn a_bare_name_off_the_gui_path_is_found_in_the_home_local_bin() {
+        let home =
+            std::env::temp_dir().join(format!("nightloom-1125-home-{}", uuid::Uuid::new_v4()));
+        let bin = home.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("agy"), "").unwrap();
+        let found = resolve_binary_with("agy", false, candidate_dirs_in(Some(home.clone())));
+        assert_eq!(PathBuf::from(&found), bin.join("agy"));
+        // PATH still wins when it resolves; a path is never second-guessed.
+        assert_eq!(
+            resolve_binary_with("agy", true, candidate_dirs_in(Some(home.clone()))),
+            "agy"
+        );
+        assert_eq!(resolve_binary_with("/x/agy", false, Vec::new()), "/x/agy");
+        // Nothing found: the name as asked.
+        assert_eq!(
+            resolve_binary_with("agy-none", false, candidate_dirs_in(Some(home.clone()))),
+            "agy-none"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

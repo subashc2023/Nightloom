@@ -6,6 +6,7 @@
 //! 2026-12-04). What Antigravity puts in them (its tool kinds, its option
 //! ids, its quota error's words) is not documented and read leniently.
 
+use nightloom_core::Usage;
 use serde_json::{Value, json};
 
 use crate::codex::translate::{APPLY_PATCH, SHELL, WEB_SEARCH};
@@ -34,6 +35,13 @@ pub fn tool_input(call: &Value) -> Value {
         Some(v) if !v.is_null() => json!({ "input": v }),
         _ => json!({}),
     };
+    // Antigravity 1.5.24's `run_command` names its command line
+    // `CommandLine` (measured against the real `agy acp`, 2026-12-04).
+    if input.get("command").is_none()
+        && let Some(line) = input.get("CommandLine").and_then(Value::as_str)
+    {
+        input["command"] = json!(line);
+    }
     if let Some(title) = text(call, "title") {
         input["title"] = json!(title);
         if text(call, "kind") == Some("execute") && input.get("command").is_none() {
@@ -99,6 +107,26 @@ pub fn option_for<'a>(options: &'a Value, kinds: &[&str]) -> Option<&'a str> {
             .iter()
             .find(|o| text(o, "kind") == Some(kind))
             .and_then(|o| text(o, "optionId"))
+    })
+}
+
+/// A `session/prompt` answer's `usage` (Antigravity 1.5.24 sends one on
+/// every answer that ends a turn: `{inputTokens, outputTokens,
+/// cachedReadTokens, cachedWriteTokens, thoughtTokens, totalTokens}`,
+/// measured 2026-12-04). Its input side adds up every model call of the
+/// turn, so it is not the context: the input here is `context` (the last
+/// `usage_update`'s `used`), the output and the thinking are the answer's
+/// (`outputTokens` counts the thinking: 221 out with 213 thought for a
+/// five-word reply). `None` when the answer carries no usage (a prompt a
+/// Send-now overtook).
+pub fn prompt_usage(answer: &Value, context: u64) -> Option<Usage> {
+    let usage = answer.get("usage").filter(|u| u.is_object())?;
+    let n = |key: &str| usage.get(key).and_then(Value::as_u64);
+    Some(Usage {
+        input_tokens: context,
+        output_tokens: n("outputTokens")?,
+        reasoning_tokens: n("thoughtTokens"),
+        ..Usage::default()
     })
 }
 
@@ -198,6 +226,27 @@ mod tests {
             "locations": [{"path": "/tmp/a"}]}));
         assert_eq!(input["command"], "ls -la");
         assert_eq!(input["paths"][0], "/tmp/a");
+    }
+
+    #[test]
+    fn the_real_agy_shapes_read_as_rows_and_usage() {
+        // As `agy acp` 1.5.24 sent them (notes/runner-design/1125-live-logs).
+        let call = json!({"sessionUpdate": "tool_call", "toolCallId": "call_1",
+            "name": "run_command", "status": "in_progress", "kind": "execute",
+            "title": "echo hi > a.txt",
+            "rawInput": {"CommandLine": "echo hi > a.txt", "WaitMsBeforeAsync": 5000,
+                         "toolSummary": "Write hi to a.txt"}});
+        assert_eq!(tool_name(&call), SHELL);
+        assert_eq!(tool_input(&call)["command"], "echo hi > a.txt");
+        let answer = json!({"stopReason": "end_turn", "usage": {"inputTokens": 12042,
+            "outputTokens": 99, "cachedReadTokens": 7827, "cachedWriteTokens": 0,
+            "thoughtTokens": 50, "totalTokens": 19968}});
+        let u = prompt_usage(&answer, 10009).unwrap();
+        assert_eq!(
+            (u.input_tokens, u.output_tokens, u.reasoning_tokens),
+            (10009, 99, Some(50))
+        );
+        assert_eq!(prompt_usage(&json!({"stopReason": "end_turn"}), 5), None);
     }
 
     #[test]

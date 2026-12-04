@@ -109,8 +109,12 @@ async fn a_turn_streams_thinking_and_text_writes_the_mark_and_caches_models() {
     let (out, events) = run(&engine, &mut s, "hi", &ok).await;
     assert!(!out.is_error, "{out:?}");
     assert_eq!(out.stop_reason.as_deref(), Some("end_turn"));
-    assert_eq!(out.context_limit, Some(512_000));
-    assert_eq!(out.usage.input_tokens, 1234);
+    // The real CLI's window and its answer's usage (1125 live check): the
+    // context from `usage_update`, the output and thinking from the answer.
+    assert_eq!(out.context_limit, Some(1_048_576));
+    assert_eq!(out.usage.input_tokens, 1042);
+    assert_eq!(out.usage.output_tokens, 42);
+    assert_eq!(out.usage.reasoning_tokens, Some(21));
     assert_eq!(out.model.as_deref(), Some("gemini-4-neon"));
     let text: String = events
         .iter()
@@ -167,12 +171,24 @@ async fn a_tool_call_is_a_row_with_its_result() {
 
 #[tokio::test]
 async fn an_approval_is_his_card_and_each_answer_reaches_the_cli() {
-    for (answer, option, reply) in [
-        (Decision::Allow, "allow", "Removed it."),
-        (Decision::AllowAlways, "always", "Removed it."),
-        (Decision::Deny("not that".into()), "deny", "Left it alone."),
+    // The real CLI offers Allow and Deny only (1125 live check): an
+    // "always" there is once, with a notice; where "always" is offered it
+    // is taken.
+    for (answer, option, reply, offer_always) in [
+        (Decision::Allow, "allow", "Removed it.", false),
+        (Decision::AllowAlways, "allow", "Removed it.", false),
+        (Decision::AllowAlways, "always", "Removed it.", true),
+        (
+            Decision::Deny("not that".into()),
+            "deny",
+            "Left it alone.",
+            false,
+        ),
     ] {
         let fake = Fake::new("approve");
+        if offer_always {
+            fake.flag("offer-always");
+        }
         let engine = GeminiEngine::new(spec(&fake));
         let mut s = Session::new();
         let approver = Scripted::new(answer.clone());
@@ -189,6 +205,13 @@ async fn an_approval_is_his_card_and_each_answer_reaches_the_cli() {
             .unwrap();
         assert_eq!(decision["optionId"], option);
         assert_eq!(last_reply(&s), reply);
+        let fell_back = out.notices.iter().any(|n| n.contains("no \"always\""));
+        assert_eq!(
+            fell_back,
+            matches!(answer, Decision::AllowAlways) && !offer_always,
+            "{:?}",
+            out.notices
+        );
         if matches!(answer, Decision::Deny(_)) {
             assert!(
                 events
@@ -339,7 +362,7 @@ async fn the_model_and_thinking_level_are_set_on_the_session_and_a_refusal_is_a_
     let fake = Fake::new("text");
     let mut sp = spec(&fake);
     sp.model = Some("gemini-4-carbon".into());
-    sp.effort = Some("high".into());
+    sp.effort = Some("low".into());
     let engine = GeminiEngine::new(sp.clone());
     let mut s = Session::new();
     let ok = Scripted::new(Decision::Allow);
@@ -348,7 +371,8 @@ async fn the_model_and_thinking_level_are_set_on_the_session_and_a_refusal_is_a_
     let set = fake.requests("session/set_config_option");
     assert_eq!(set.len(), 2);
     assert_eq!(set[0]["params"]["configId"], "model");
-    assert_eq!(set[1]["params"]["value"], "high");
+    assert_eq!(set[1]["params"]["configId"], "thought_level");
+    assert_eq!(set[1]["params"]["value"], "low");
     // Unchanged on the next turn: nothing is sent again.
     run(&engine, &mut s, "again", &ok).await;
     assert_eq!(fake.requests("session/set_config_option").len(), 2);
@@ -576,7 +600,9 @@ async fn send_now_goes_into_the_running_turn_and_is_logged_after_the_reply_so_fa
     );
     assert_eq!(texts[1].1, "Working");
     assert_eq!(texts[2].1, "also this");
-    assert_eq!(texts[3].1, "Heard: also this");
+    // The real CLI keeps streaming the first reply after it took the
+    // Send-now (1125 live check), so that rest follows his message.
+    assert_eq!(texts[3].1, " still goingHeard: also this");
     // The mark counts both prompts; a rewind to the Send-now re-seeds.
     let mark = seed::mark(&s).unwrap();
     assert_eq!(mark.turn, 2);

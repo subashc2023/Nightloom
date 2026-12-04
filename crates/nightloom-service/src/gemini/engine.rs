@@ -599,6 +599,10 @@ struct Stream {
     declined: HashSet<String>,
     usage: Usage,
     window: Option<u64>,
+    /// He chose "Always allow" where the CLI offered no "always" option
+    /// (Antigravity 1.5.24 offers Allow and Deny only, measured
+    /// 2026-12-04), so it was allowed once.
+    always_once: bool,
 }
 
 impl Stream {
@@ -827,6 +831,18 @@ pub(super) async fn turn(
             (at, done) = first_answer(&mut answers) => {
                 answers.remove(at);
                 let was_steer = steered.remove(at);
+                // Each answer that ends a prompt carries that prompt's
+                // output (a prompt a Send-now overtook carries none).
+                if let Ok(v) = &done
+                    && let Some(usage) = translate::prompt_usage(v, st.usage.input_tokens)
+                {
+                    st.usage.output_tokens += usage.output_tokens;
+                    if let Some(r) = usage.reasoning_tokens {
+                        st.usage.reasoning_tokens =
+                            Some(st.usage.reasoning_tokens.unwrap_or(0) + r);
+                    }
+                    sink.emit(TurnEvent::Usage { usage });
+                }
                 match done {
                     Err(ClientError::Rpc { message, .. })
                         if was_steer && cancelled_at.is_none() =>
@@ -917,7 +933,14 @@ pub(super) async fn turn(
             Some(Incoming::Request { id, method, params }) => {
                 let answered = if method == "session/request_permission" {
                     let outcome = if spec.approval {
-                        ask(&params, &mut st, &mut sink, approver, cancel).await
+                        let outcome = ask(&params, &mut st, &mut sink, approver, cancel).await;
+                        let line = "Antigravity offers no \"always\" for this, so it was allowed \
+                                    once; it will ask again next time."
+                            .to_string();
+                        if std::mem::take(&mut st.always_once) && !notices.contains(&line) {
+                            notices.push(line);
+                        }
+                        outcome
                     } else {
                         st.announce(params.get("toolCall").unwrap_or(&Value::Null), &mut sink);
                         let options = params.get("options").unwrap_or(&Value::Null);
@@ -1044,10 +1067,13 @@ async fn ask(
             options,
             &["allow_once", "allow_always"],
         )),
-        Some(Decision::AllowAlways) => selected(translate::option_for(
-            options,
-            &["allow_always", "allow_once"],
-        )),
+        Some(Decision::AllowAlways) => {
+            st.always_once = translate::option_for(options, &["allow_always"]).is_none();
+            selected(translate::option_for(
+                options,
+                &["allow_always", "allow_once"],
+            ))
+        }
         Some(Decision::Deny(reason)) => {
             (sink.on_event)(TurnEvent::ToolDenied {
                 tool_use_id: id.clone(),
