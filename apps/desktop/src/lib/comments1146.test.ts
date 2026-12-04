@@ -22,9 +22,19 @@ describe("what is sent", () => {
     expect(m.split(TABLE.split("\n")[0]!).length - 1).toBe(1);
     expect(m.match(/^> \| Bits/gm)?.length).toBe(1);
   });
-  it("a comment with no words is never sent", () => {
-    expect(commentsMessage([c({ quote: "A", note: "   " })], "hi")).toBe("hi");
-    expect(sendableComments([c({ quote: "A", note: "" })])).toEqual([]);
+  it("Reply-style bare quote on a paragraph + an Escape-discarded empty card on the same table -> table once", () => {
+    const bare = c({ id: 1, quote: WITH_TEXT, note: "" });
+    const card = addComment("r", TABLE, "reply", 3);
+    removeComment("r", card); // Escape
+    expect(draftComments("r")).toEqual([]);
+    const m = commentsMessage([bare], "my words");
+    expect(m.match(/^> \| Bits/gm)?.length).toBe(1);
+    // And if the empty card were still there, merging keeps the table once.
+    expect(commentsMessage([bare, c({ id: 2, quote: TABLE, note: "" })], "").match(/^> \| Bits/gm)?.length).toBe(1);
+  });
+  it("a saved comment with no words still goes as a bare quote; merged with a noted one it adds nothing", () => {
+    expect(commentsMessage([c({ quote: "A", note: "" })], "hi")).toBe("> A\n\nhi");
+    expect(sendableComments([c({ quote: "A", note: "" }), c({ quote: "A", note: "n" })]).map((x) => x.note)).toEqual(["n"]);
   });
   it("the same or an overlapping passage is one quote with the notes in order", () => {
     const list = sendableComments([
@@ -44,7 +54,7 @@ describe("what is sent", () => {
     const d: Record<string, string> = {};
     const store = { getItem: (k: string) => d[k] ?? null, setItem: (k: string, v: string) => void (d[k] = v) };
     const text = sendWithComments([c({ quote: TABLE, note: "a" }), c({ quote: WITH_TEXT, note: "" })], "typed", store);
-    expect(text).toBe(commentsMessage([c({ quote: TABLE, note: "a" })], "typed"));
+    expect(text).toBe(commentsMessage([c({ quote: WITH_TEXT, note: "a" })], "typed"));
     const rec = JSON.parse(d["nightloom.sentComments.v1"]!) as { comments: unknown[] }[];
     expect(rec[0]!.comments.length).toBe(1);
   });

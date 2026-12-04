@@ -415,19 +415,29 @@
     openComment = id;
     void tick().then(() => commentTa?.focus());
   });
-  // Item 1146: a card closed with no words leaves no chip (Enter, the chip,
-  // another chip, a chat switch, unmounting); a comment with no words is
-  // never sent either (`sendableComments`).
+  // Item 1146: a card that was never saved (Enter) and has no words leaves no
+  // chip however it closes (Escape, the chip, another chip, a chat switch,
+  // unmounting, Send). A comment saved with Enter and no words stays and goes
+  // as a bare quote.
+  const savedCards = new Set<number>();
+  function dropIfUnsaved(k: string, id: number): void {
+    if (!savedCards.has(id)) dropCommentIfEmpty(k, id);
+  }
   $effect(() => {
     const id = openComment;
     const k = key;
     return () => {
-      if (id !== null) dropCommentIfEmpty(k, id);
+      if (id !== null) dropIfUnsaved(k, id);
     };
   });
   function closeComment(): void {
     openComment = null;
     ta?.focus();
+  }
+  /** Enter on an open card: saved, with or without words. */
+  function saveComment(): void {
+    if (openComment !== null) savedCards.add(openComment);
+    closeComment();
   }
   /** Escape on an open card: the comment is discarded, chip and words; ⌘Z brings it back. */
   function discardOpenComment(): void {
@@ -2749,6 +2759,7 @@
    *  a chat that is not the running one (backlog 159), the toast says
    *  where the turn is; the message goes here when it ends. */
   async function enqueue(): Promise<void> {
+    if (openComment !== null) dropIfUnsaved(key, openComment);
     const t = text.trim();
     if (!t && attachments.length === 0 && sentCount === 0) return;
     // A held message carries finished chips only (item 277).
@@ -3215,6 +3226,7 @@
     }
   }
   async function submitNow() {
+    if (openComment !== null) dropIfUnsaved(key, openComment);
     const t = text.trim();
     const empty = !t && attachments.length === 0 && sentCount === 0;
     if (empty || !app.connection) return;
@@ -3267,6 +3279,7 @@
   let councilWrap = $state<HTMLElement | null>(null);
   async function submitCouncil(prefs: CouncilPrefs) {
     councilOpen = false;
+    if (openComment !== null) dropIfUnsaved(key, openComment);
     const t = text.trim();
     if ((!t && attachments.length === 0 && sentCount === 0) || !app.connection || app.busy || sendHeld()) return;
     const sendKey = key;
@@ -4883,7 +4896,7 @@
               if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
                 e.preventDefault();
                 e.stopPropagation();
-                closeComment();
+                saveComment();
               } else if (e.key === "Escape") {
                 e.preventDefault();
                 e.stopPropagation();
