@@ -85,6 +85,10 @@ describe("decide: text, a file for Claude Code, or a refusal that says why", () 
   it("refuses a file over the cap even on Claude Code", () => {
     const d = decide("huge.bin", MAX_FILE_BYTES + 1, false, "claude-code");
     expect(d.as).toBe("refuse");
+    // Item 1121 wave 2: on a ChatGPT chat the refusal names ChatGPT, not Claude Code.
+    const g = decide("huge.bin", MAX_FILE_BYTES + 1, false, "claude-code", "ChatGPT");
+    expect(g.as === "refuse" && g.why).toContain("the limit for a file ChatGPT opens itself");
+    expect(g.as === "refuse" && g.why).not.toContain("Claude Code");
   });
 });
 

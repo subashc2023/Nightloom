@@ -56,13 +56,19 @@ pub(crate) fn refuse_middle(session: &Session) -> Result<(), String> {
 }
 
 /// A deleted chat's engine goes at once (item 1121): dropped here, its
-/// app-server is killed.
+/// app-server is killed. Wave 2: an aside or a council seat still holding
+/// the engine kept the process alive until it ended — the engine's own
+/// `shutdown` now lets the server go whoever holds it (an aside or seat
+/// in flight ends with "the app-server exited", as on a quit).
 pub(crate) fn forget(state: &AppState, chat: &str) {
-    state
+    let gone = state
         .codex
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .remove(chat);
+    if let Some(engine) = gone {
+        tauri::async_runtime::spawn(async move { engine.shutdown().await });
+    }
 }
 
 /// `chat`'s engine for something that is not a turn of the rail's (an

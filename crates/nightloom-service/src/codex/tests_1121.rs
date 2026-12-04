@@ -643,3 +643,39 @@ async fn the_auto_compact_setting_reaches_codex_on_start_and_fork() {
         }
     }
 }
+
+/// Wave 2 (f): a deleted chat's app-server goes at once — `shutdown` kills
+/// it even while another holder (an aside, a council seat) keeps the engine.
+#[tokio::test]
+async fn shutdown_kills_the_server_while_another_holder_keeps_the_engine() {
+    let fake = Fake::new("plain");
+    let engine = std::sync::Arc::new(engine(&fake));
+    let mut s = Session::new();
+    send(&engine, &mut s, "one").await;
+    let pid = fake
+        .calls()
+        .iter()
+        .find_map(|c| c.get("pid").and_then(serde_json::Value::as_i64))
+        .expect("the server's pid");
+    let alive = |pid: i64| {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    assert!(alive(pid));
+    let held = engine.clone();
+    engine.shutdown().await;
+    drop(engine);
+    let mut gone = false;
+    for _ in 0..50 {
+        if !alive(pid) {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(gone, "the app-server outlived shutdown");
+    drop(held);
+}

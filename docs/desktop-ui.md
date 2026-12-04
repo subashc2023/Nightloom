@@ -2855,5 +2855,34 @@ message; nothing is sent to Codex at the moment of a rewind). So on a ChatGPT ch
 - **Attachments** (images, PDFs, office files, other files; +, paste, drop) are taken as on Claude Code
   (`attachFiles.svelte.ts` `takesFiles`) and go to `send_codex` / `steer_codex` / `ask_aside`.
 - A reply's header reads "ChatGPT" and the model's display name (`pickerGroups.ts` `codexWho`).
-- Still Claude's: keep-warm, the cache chip, the model's hand-off, subagents, the council, Home, the plan
-  gauges; the phone only reads a ChatGPT chat (wave 2).
+- ~~Still Claude's: keep-warm, the cache chip, the model's hand-off, subagents, the council, Home, the plan
+  gauges; the phone only reads a ChatGPT chat (wave 2).~~ (struck 2026-12-04: wave 2 below.) Still Claude's:
+  keep-warm, the cache chip, subagents, Home's own chat.
+
+### Wave 2 (item 1121, 2026-12-04)
+- **Sign in without a terminal** (Settings → Accounts → ChatGPT, `accountsPane.ts` `codexRow`,
+  `accounts.svelte.ts`): Sign in calls `codex_sign_in`, which starts `codex app-server` and asks
+  `account/login/start {type: "chatgpt"}` (`codex/login.rs`); Rust opens the answer's `authUrl` in his browser
+  (`project::open_url`) and emits `codex-login {phase: "waiting"}`. The row then reads "Waiting for the browser…"
+  with **Cancel** (`codex_sign_in_cancel` → `account/login/cancel`). `account/login/completed` ends it:
+  `signed-in` re-reads the status; `failed` / `timed-out` (10 minutes) put Codex's words, cut to one line, under
+  the row. The login lives in Rust (`AppState.codex_login`), so closing Settings does not stop it and a reopened
+  pane asks `codex_sign_in_waiting`. One at a time. Nothing reads a token, an email or an account id.
+- **The ChatGPT plan's usage** (`codex_plan_usage` → `codex/limits.rs`, `account/rateLimits/read` on a
+  short-lived app-server: no turn) is `app.codexPlan`, read at connect to ChatGPT, at each ChatGPT reply's end
+  and on the five-minute plan clock (`state/usage.svelte.ts` `refreshCodexPlan`). Each window is named by its own
+  length (a free plan has one 30-day window, measured 2026-12-04), never as Claude's five hours and week. The top
+  bar's chip (`TopBar.svelte` `data-reading="chatgpt-plan"`, `codexPlan.ts` `codexChip`) shows the fullest
+  window, its mark (`30d`, `5h`, `wk`) and a two-line tip; at the limit it reads "limit" and the tip says when it
+  resets. The right rail's "Plan use" (`RightRail.svelte`, `RightRailClassic.svelte` `data-chatgpt-plan`) lists
+  every window with its reset; "limit reached" in its head. A failed read (signed out) clears it.
+- **Send-now race** (1121 review finding 5): a steer that lands just as the reply ends is refused at once
+  (`steer.rs` `refuse_if_closed`), so the window sends it as a normal message rather than waiting for the next turn.
+- **Codex's own mid-reply compaction** (finding 10) is logged when it happens (`engine.rs` `compacted_now`,
+  `Recorder::compaction`): his message, the part of the reply before it, the compaction line, the rest of the
+  reply — so the context dial reads the reply at once.
+- **A deleted (or moved) chat's app-server** goes at once (`commands::codex::forget` → `CodexEngine::shutdown`),
+  even while an aside or council seat still holds the engine.
+- **A file over the size limit** on a ChatGPT chat is refused naming ChatGPT, not Claude Code (`attachKinds.decide`).
+- **Hand-off, council, Home** (piece c, `notes/runner-design/1121w2c-report-2026-12-03.md` in nightshift-code) and
+  **the phone** (piece d, `1121w2d-report-2026-12-03.md`; `docs/service-agent.md`).
