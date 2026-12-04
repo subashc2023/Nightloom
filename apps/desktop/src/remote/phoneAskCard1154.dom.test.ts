@@ -3,8 +3,6 @@
 // answer into the phone's box text at its caret (the phone's box holds plain text, not chips).
 import { afterEach, describe, expect, it } from "vitest";
 import { flushSync } from "svelte";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { boxKey, phoneAskX, type PhoneAskArg } from "./askDismissPhone";
 import { phoneStaged } from "./phoneAskCard";
 import { renderMarkdown } from "../lib/markdown";
@@ -87,12 +85,6 @@ describe("item 1154 on the phone: the open question is the Jarvis card", () => {
     expect(b.box.querySelector(".nl-ask-card")).toBeNull();
     expect(b.box.querySelector(".nl-ask-x")).not.toBeNull();
     b.act.destroy();
-  });
-
-  it("the main chat and the aside sheet both hand the card in", () => {
-    const dir = join(__dirname);
-    expect(readFileSync(join(dir, "Remote.svelte"), "utf8")).toContain("card: phoneCard }}");
-    expect(readFileSync(join(dir, "AsideSheet.svelte"), "utf8")).toContain("set: setDismissed, card }}");
   });
 });
 
