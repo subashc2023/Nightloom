@@ -60,6 +60,12 @@ pub struct CodexSpec {
     /// of (`approvalPolicy: "on-request"`); `false`: it never asks
     /// (`"never"`). Either way the sandbox is `workspace-write`.
     pub approval: bool,
+    /// Item 1121: Nightloom's auto-compact setting for this chat (his
+    /// Settings default and the chat's own "never"). `true` leaves Codex's
+    /// own automatic compaction as it is; `false` turns it off
+    /// (`model_auto_compact_token_limit` past any context). Read when a
+    /// thread is started, resumed or forked into this process.
+    pub auto_compact: bool,
 }
 
 impl CodexSpec {
@@ -360,8 +366,20 @@ pub(super) fn unanswered(
 /// which is what the window's dial shows.
 pub const CONTEXT_CEILING: u64 = 1_000_000;
 
-fn largest_window() -> Value {
-    json!({ "model_context_window": CONTEXT_CEILING })
+/// What `model_auto_compact_token_limit` is set to when the chat's
+/// auto-compact is off: Codex compacts by itself once the context passes
+/// it, and no context reaches this.
+pub const NEVER_AUTO_COMPACT: i64 = i64::MAX;
+
+/// The `config` every thread is started, resumed and forked with: the
+/// largest window, and Codex's own automatic compaction off when the
+/// chat's auto-compact is.
+pub(super) fn thread_config(spec: &CodexSpec) -> Value {
+    let mut config = json!({ "model_context_window": CONTEXT_CEILING });
+    if !spec.auto_compact {
+        config["model_auto_compact_token_limit"] = json!(NEVER_AUTO_COMPACT);
+    }
+    config
 }
 
 /// Whether `thread/resume` was refused because the thread was never
@@ -736,7 +754,7 @@ pub(super) async fn turn(
                     json!({
                         "threadId": id,
                         "excludeTurns": true,
-                        "config": largest_window(),
+                        "config": thread_config(spec),
                     }),
                     START_LIMIT,
                 )
@@ -771,7 +789,7 @@ pub(super) async fn turn(
                 "cwd": cwd,
                 "approvalPolicy": spec.approval_policy(),
                 "sandbox": "workspace-write",
-                "config": largest_window(),
+                "config": thread_config(spec),
             });
             if let Some(model) = &spec.model {
                 params["model"] = json!(model);
@@ -1163,6 +1181,7 @@ mod tests {
             effort: Some("high".into()),
             workspace: fake.dir.clone(),
             approval,
+            auto_compact: true,
         }
     }
 

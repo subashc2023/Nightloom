@@ -148,6 +148,10 @@ pub(crate) mod testkit {
 #[cfg(all(test, unix))]
 mod tests_1121;
 
+/// Item 1121: live runs on his login, `#[ignore]` and env-gated.
+#[cfg(all(test, unix))]
+mod live_1121;
+
 /// Item 1120's pin: a Codex thread id must never reach `claude --resume`.
 #[cfg(test)]
 mod claude_resume_pin {

@@ -2583,6 +2583,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tokio",
  "tokio-util",
+ "uuid",
 ]
 
 [[package]]

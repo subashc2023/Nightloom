@@ -4,9 +4,11 @@
 //! and then runs **as a turn** (`turn/started`, an item
 //! `contextCompaction`, `thread/compacted`, `turn/completed` — `external`:
 //! the real app-server 0.173.0, run 2026-12-03). Codex compacts on OpenAI's
-//! server, so there is no summary text: the log gets a
-//! [`SessionEvent::Compaction`] whose text is [`NO_SUMMARY`], then the mark
-//! of the compaction turn. A failed or stopped compaction leaves the log's
+//! server, so there is no summary text: the log gets the line a Claude Code
+//! chat's Compact leaves — a `compact` [`SessionEvent::HandOff`] (item
+//! 1058), here with no brief and no record, whose `from_session` is the
+//! mark before the compaction — then the mark of the compaction turn. The
+//! window draws its divider and Undo from that line alone. A failed or stopped compaction leaves the log's
 //! conversation as it was and says why in words.
 //!
 //! Undo ([`undo`]) is the log's: the mark in force before the compaction is
@@ -14,13 +16,15 @@
 //! ([`super::thread_sync`]) — before the compaction turn. Nothing is
 //! deleted and the line stays, as a Claude Code chat's divider does.
 //!
-//! Codex's own compaction in the middle of a reply leaves the same line
-//! (`engine.rs`) and cannot be undone: the turn it happened in is the one
+//! Codex's own compaction in the middle of a reply leaves a
+//! [`SessionEvent::Compaction`] line whose text is [`NO_SUMMARY`]
+//! (`engine.rs`; drawn as a compaction note, as the Claude CLI's own is)
+//! and cannot be undone: the turn it happened in is the one
 //! the chat stands on.
 
 use std::time::Duration;
 
-use nightloom_core::{Session, SessionEvent};
+use nightloom_core::{CompactMark, Session, SessionEvent};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -41,36 +45,12 @@ const ANSWER: Duration = Duration::from_secs(90);
 const INTERRUPT_ANSWER: Duration = Duration::from_secs(5);
 const INTERRUPT_GRACE: Duration = Duration::from_secs(10);
 
-/// The compaction of his the chat is living on: the log index of the
-/// newest live `Compaction` line that his Compact wrote (the compaction
-/// turn's mark follows it) and that no undo has lifted, with the mark to
-/// go back to.
-fn active(session: &Session) -> Option<(usize, Mark)> {
-    let live = session.live_events();
-    let mut end = live.len();
-    loop {
-        let at = live[..end]
-            .iter()
-            .rposition(|(_, e)| matches!(e, SessionEvent::Compaction { .. }))?;
-        let index = live[at].0;
-        // His Compact: the compaction turn's mark is the next line.
-        let his = matches!(
-            live.get(at + 1),
-            Some((_, SessionEvent::AgentSession { agent, .. })) if agent == AGENT
-        );
-        if !his {
-            return None;
-        }
-        let before = thread_sync::mark_before(session, index)?;
-        let id = before.id();
-        let undone = live[at + 2..].iter().any(
-            |(_, e)| matches!(e, SessionEvent::AgentSession { agent, id: later, .. } if agent == AGENT && *later == id),
-        );
-        if !undone {
-            return Some((index, before));
-        }
-        end = at;
-    }
+/// The compaction of his the chat is living on, as a Claude Code chat's
+/// is read ([`Session::active_compact`]: the newest live `compact`
+/// hand-off that no later mark took back), with the mark to go back to.
+/// In a ChatGPT chat its `from_session` is a Codex mark.
+fn active(session: &Session) -> Option<Mark> {
+    Mark::parse(&session.active_compact()?.from_session)
 }
 
 /// Whether the chat is on a compaction his Undo can lift.
@@ -82,7 +62,7 @@ pub fn on_compaction(session: &Session) -> bool {
 /// stood before its newest compaction. The next turn forks the thread
 /// there. Returns the mark gone back to.
 pub fn undo(session: &mut Session) -> Result<Mark, String> {
-    let (_, before) = active(session).ok_or_else(|| NOT_COMPACTED.to_string())?;
+    let before = active(session).ok_or_else(|| NOT_COMPACTED.to_string())?;
     session.record_agent_session(AGENT, before.id());
     Ok(before)
 }
@@ -148,7 +128,7 @@ async fn run(
         .await
         .map_err(fail)?;
     let at = thread_sync::mark(session).expect("checked by the caller");
-    thread_sync::load(client, loaded, &at.thread)
+    thread_sync::load(client, loaded, &at.thread, spec)
         .await
         .map_err(fail)?;
     client
@@ -244,12 +224,31 @@ async fn run(
     Ok(())
 }
 
-/// The log after the compaction turn: its line when it compacted, and the
-/// turn's mark either way — a failed or stopped compaction is still a turn
-/// of the thread, and the chat stands after it.
+/// The log after the compaction turn: when it compacted, the divider his
+/// Compact leaves on any chat — a `compact` hand-off (item 1058's line)
+/// with no brief and no record (Codex keeps the summary on OpenAI's
+/// server), naming the mark before it so Undo can go back there — and the
+/// turn's mark either way: a failed or stopped compaction is still a turn
+/// of the thread, and the chat stands after it. The hand-off comes first:
+/// the mark after it is where the chat stands.
 fn mark_turn(session: &mut Session, at: &Mark, turn: Option<&str>, compacted: bool) {
     if compacted {
-        session.record_compaction(NO_SUMMARY);
+        let context = context_now(session);
+        let his = session
+            .live_events()
+            .iter()
+            .filter(|(_, e)| matches!(e, SessionEvent::UserMessage { .. }))
+            .count();
+        session.record_compact(
+            String::new(),
+            context,
+            CompactMark {
+                from_session: at.id(),
+                record: String::new(),
+                turn: crate::compact_ledger::turn_id(u32::try_from(his).unwrap_or(u32::MAX)),
+                trigger: None,
+            },
+        );
     }
     let after = Mark {
         thread: at.thread.clone(),
@@ -258,4 +257,20 @@ fn mark_turn(session: &mut Session, at: &Mark, turn: Option<&str>, compacted: bo
         must_fork: false,
     };
     session.record_agent_session(AGENT, after.id());
+}
+
+/// The context (tokens) of the chat's newest reply, as the hand-off line
+/// records it.
+fn context_now(session: &Session) -> u64 {
+    session
+        .live_events()
+        .into_iter()
+        .rev()
+        .find_map(|(_, e)| match e {
+            SessionEvent::AssistantMessage { usage, .. } => {
+                Some(usage.input_tokens + usage.output_tokens)
+            }
+            _ => None,
+        })
+        .unwrap_or(0)
 }

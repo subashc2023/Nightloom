@@ -522,6 +522,7 @@ class Server:
             self.threads += 1
             thread = "thr_fork_%d_%d" % (os.getpid(), self.threads)
             store(lambda st: st["threads"].__setitem__(thread, turns))
+            self.windows[thread] = (params.get("config") or {}).get("model_context_window")
             return ok({"thread": {"id": thread, "sessionId": thread, "forkedFromId": parent,
                                   "ephemeral": bool(params.get("ephemeral")),
                                   "turns": [{"id": t, "status": "completed", "items": []} for t in turns]},

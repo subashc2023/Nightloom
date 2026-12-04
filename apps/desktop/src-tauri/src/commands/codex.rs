@@ -75,7 +75,7 @@ pub(crate) fn engine_of(state: &AppState, chat: &str) -> Option<Arc<CodexEngine>
         .unwrap_or_else(|p| p.into_inner())
         .clone();
     match spec {
-        Some(spec) => Some(engine_for(state, chat, spec)),
+        Some(spec) => Some(engine_for(state, chat, spec, None)),
         None => state
             .codex
             .lock()
@@ -92,7 +92,7 @@ pub(crate) async fn compact(
     state: &AppState,
     chat: &str,
     target: &chats::Target,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let mut open = target
         .try_lock()
         .map_err(|_| "A reply is running in this chat — compact when it ends".to_string())?;
@@ -100,7 +100,12 @@ pub(crate) async fn compact(
     let engine = engine_of(state, chat).ok_or("not connected")?;
     let cancel = CancellationToken::new();
     let _stop = TurnStop::register(&state.turn_cancels, chat, &cancel);
-    engine.compact(session, &cancel).await
+    engine.compact(session, &cancel).await?;
+    // The turn the hand-off line names, for the window's "Compacted at …".
+    Ok(session
+        .active_compact()
+        .map(|m| m.turn.clone())
+        .unwrap_or_default())
 }
 
 /// Whether `target`'s chat is a Codex chat, without waiting on its turn:
@@ -207,7 +212,22 @@ pub(crate) fn spec_of(args: CodexConnectArgs, binary: String, workspace: PathBuf
         effort: said(args.effort),
         workspace,
         approval: args.approval,
+        // Each chat's own: read from its log folder at each send
+        // ([`auto_compact_of`]); an engine keeps the last read.
+        auto_compact: true,
     }
+}
+
+/// Item 1121: the chat's auto-compact — his Settings default, unless the
+/// chat's own "never" is set — which a ChatGPT chat hands to Codex's own
+/// automatic compaction (`model_auto_compact_token_limit`).
+fn auto_compact_of(session: &Session, log_dir: &std::path::Path) -> bool {
+    nightloom_service::auto_compact::load_default(
+        nightloom_service::project::config_dir().as_deref(),
+    ) && !nightloom_service::auto_compact::ChatFile::load(&crate::keep_warm::ask_dir(
+        session, log_dir,
+    ))
+    .never
 }
 
 /// Connect the `codex` engine: turns run through the signed-in Codex CLI
@@ -270,13 +290,21 @@ pub(crate) fn let_go_idle(
 
 /// `chat`'s engine, made on its first Codex turn, with the rail's newest
 /// settings for the turn about to run.
-fn engine_for(state: &AppState, chat: &str, spec: CodexSpec) -> Arc<CodexEngine> {
+/// The chat's engine with `spec`. `auto_compact`: the chat's setting when
+/// the caller read it (a send); `None` keeps the engine's last reading.
+fn engine_for(
+    state: &AppState,
+    chat: &str,
+    mut spec: CodexSpec,
+    auto_compact: Option<bool>,
+) -> Arc<CodexEngine> {
     let mut engines = state.codex.lock().unwrap_or_else(|p| p.into_inner());
     let_go_idle(&mut engines, chat, IDLE_LIMIT);
     let engine = engines
         .entry(chat.to_string())
         .or_insert_with(|| Arc::new(CodexEngine::new(spec.clone())))
         .clone();
+    spec.auto_compact = auto_compact.unwrap_or_else(|| engine.spec().auto_compact);
     engine.set_spec(spec);
     engine
 }
@@ -375,6 +403,8 @@ pub(crate) fn card_key<V>(pending: &HashMap<String, V>, item: &str, chat: &str) 
 /// Codex, or the chat has another engine's replies. Every other failure
 /// (not installed, signed out, the plan's limit, the server gone) is a
 /// `CodexTurn` with `is_error`, said in the transcript.
+// The same args `send_agent` takes (item 1121: images, documents, files).
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn send_codex(
     app: AppHandle,
@@ -439,7 +469,8 @@ pub(crate) async fn send_codex(
         documents.unwrap_or_default(),
         &files.unwrap_or_default(),
     )?;
-    let engine = engine_for(&state, &chat_id, spec);
+    let auto_compact = auto_compact_of(session, &log_dir);
+    let engine = engine_for(&state, &chat_id, spec, Some(auto_compact));
     let approver = CodexApprover {
         pending: &state.gate.pending,
         calls: &state.codex_calls,
@@ -617,6 +648,7 @@ mod tests {
             effort: None,
             workspace: PathBuf::from("/work"),
             approval: true,
+            auto_compact: true,
         };
         let mut engines = HashMap::new();
         for chat in ["a", "b"] {

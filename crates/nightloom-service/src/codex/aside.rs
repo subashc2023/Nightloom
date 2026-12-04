@@ -79,7 +79,7 @@ impl CodexEngine {
             Some(fork) => fork,
             None => {
                 let made = async {
-                    thread_sync::load(server, thread, &ask.at.thread).await?;
+                    thread_sync::load(server, thread, &ask.at.thread, &spec).await?;
                     thread_sync::fork(server, &ask.at, &spec, false).await
                 }
                 .await;

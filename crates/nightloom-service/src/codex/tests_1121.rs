@@ -31,6 +31,7 @@ fn engine(fake: &Fake) -> CodexEngine {
         effort: None,
         workspace: fake.dir.clone(),
         approval: false,
+        auto_compact: true,
     })
 }
 
@@ -233,9 +234,27 @@ async fn compact_leaves_its_line_and_mark_and_its_undo_forks_before_it() {
         fake.requests("thread/compact/start")[0]["params"]["threadId"],
         main.as_str()
     );
-    assert!(s.events().iter().any(
-        |e| matches!(e, SessionEvent::Compaction { summary, .. } if summary == compact::NO_SUMMARY)
-    ));
+    // The seam with the window (item 1121): the divider and its Undo are
+    // drawn from a `compact` hand-off naming the mark before it, exactly as
+    // on a Claude Code chat — not from a `Compaction` line.
+    let compact_mark = s.active_compact().cloned().expect("a compact hand-off");
+    assert_eq!(compact_mark.from_session, format!("{main}#turn_1"));
+    assert_eq!(compact_mark.turn, "T0001");
+    assert!(compact_mark.record.is_empty() && compact_mark.trigger.is_none());
+    assert!(s.events().iter().any(|e| matches!(
+        e,
+        SessionEvent::HandOff { reason, brief, .. } if reason == "compact" && brief.is_empty()
+    )));
+    assert!(
+        !s.events()
+            .iter()
+            .any(|e| matches!(e, SessionEvent::Compaction { .. }))
+    );
+    assert_eq!(
+        s.pending_hand_off(),
+        None,
+        "the compaction turn's mark follows it"
+    );
     assert_eq!(at(&s).id(), format!("{main}#turn_2"));
     assert!(compact::on_compaction(&s));
     // A turn on the compacted thread: no fork.
@@ -247,6 +266,10 @@ async fn compact_leaves_its_line_and_mark_and_its_undo_forks_before_it() {
     let back = compact::undo(&mut s).expect("an undo");
     assert_eq!(back.id(), format!("{main}#turn_1"));
     assert!(!compact::on_compaction(&s));
+    assert!(
+        s.active_compact().is_none(),
+        "the window's Undo goes away too"
+    );
     assert_eq!(
         compact::undo(&mut s),
         Err(compact::NOT_COMPACTED.to_string())
@@ -283,11 +306,10 @@ async fn a_failed_or_stopped_compaction_says_why_and_leaves_no_line() {
     let why = engine.compact(&mut s, &stop).await.unwrap_err();
     assert!(why.starts_with("Compaction stopped"), "{why}");
     assert_eq!(fake.requests("turn/interrupt").len(), 1);
-    assert!(
-        !s.events()
-            .iter()
-            .any(|e| matches!(e, SessionEvent::Compaction { .. }))
-    );
+    assert!(!s.events().iter().any(|e| matches!(
+        e,
+        SessionEvent::Compaction { .. } | SessionEvent::HandOff { .. }
+    )));
     assert!(!compact::on_compaction(&s));
     // The chat still stands at the thread's end: the next turn forks nothing.
     fake.set("plain");
@@ -305,8 +327,9 @@ async fn codex_compacting_mid_reply_leaves_the_line_and_says_so() {
     assert!(s.events().iter().any(
         |e| matches!(e, SessionEvent::Compaction { summary, .. } if summary == compact::NO_SUMMARY)
     ));
-    // Not his Compact: nothing to undo.
+    // Not his Compact: nothing to undo, and no divider with an Undo.
     assert!(!compact::on_compaction(&s));
+    assert!(s.active_compact().is_none());
     fake.set("plain");
     assert!(!send(&engine, &mut s, "two").await.compacted);
 }
@@ -363,4 +386,83 @@ async fn an_aside_runs_in_a_fork_and_never_touches_the_chat() {
     send(&engine, &mut s, "two").await;
     assert_eq!(forks(&fake).len(), 1);
     assert_eq!(turn_threads(&fake).last().unwrap(), &main.thread);
+}
+
+/// The seam with the window (item 1121): the line his Compact leaves is the
+/// JSON the window's `activeCompact` / `handOffsOf` read
+/// (`codexParity1121.state.test.ts`, "the seam").
+#[tokio::test]
+async fn the_compact_line_is_the_json_the_window_reads() {
+    let fake = Fake::new("plain");
+    let engine = engine(&fake);
+    let mut s = Session::new();
+    send(&engine, &mut s, "one").await;
+    let main = at(&s).thread;
+    engine
+        .compact(&mut s, &CancellationToken::new())
+        .await
+        .expect("it compacts");
+    let line = s
+        .events()
+        .iter()
+        .find(|e| matches!(e, SessionEvent::HandOff { .. }))
+        .expect("the compact line");
+    let json = serde_json::to_value(line).unwrap();
+    assert_eq!(json["event"], "hand_off");
+    assert_eq!(json["reason"], "compact");
+    assert_eq!(json["brief"], "");
+    assert_eq!(
+        json["compact"]["from_session"],
+        format!("{main}#turn_1").as_str()
+    );
+    assert_eq!(json["compact"]["turn"], "T0001");
+    assert_eq!(json["compact"]["record"], "");
+    assert!(json["compact"].get("trigger").is_none(), "his click");
+}
+
+/// The auto-compact setting (item 1121): off, every thread this process
+/// starts or forks asks Codex for no automatic compaction
+/// (`model_auto_compact_token_limit` past any context); on, Codex's own
+/// limit is left alone. The window is asked for either way.
+#[tokio::test]
+async fn the_auto_compact_setting_reaches_codex_on_start_and_fork() {
+    for on in [true, false] {
+        let fake = Fake::new("plain");
+        let engine = engine(&fake);
+        let mut spec = engine.spec();
+        spec.auto_compact = on;
+        engine.set_spec(spec);
+        let mut s = Session::new();
+        send(&engine, &mut s, "one").await;
+        let ask = AsideAsk {
+            key: Some("aside-1".into()),
+            at: at(&s),
+            input: CodexInput::text("a side question"),
+            model: None,
+            effort: None,
+        };
+        engine
+            .run_aside(
+                ask,
+                &CancellationToken::new(),
+                &Allow,
+                &mut |_e: TurnEvent| {},
+            )
+            .await
+            .expect("the aside ran");
+        for method in ["thread/start", "thread/fork"] {
+            let config = &fake.requests(method)[0]["params"]["config"];
+            assert_eq!(
+                config["model_context_window"],
+                super::engine::CONTEXT_CEILING,
+                "{method}"
+            );
+            let limit = &config["model_auto_compact_token_limit"];
+            if on {
+                assert!(limit.is_null(), "{method}: Codex's own limit stays");
+            } else {
+                assert_eq!(*limit, super::engine::NEVER_AUTO_COMPACT, "{method}");
+            }
+        }
+    }
 }

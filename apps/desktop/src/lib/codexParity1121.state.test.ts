@@ -34,8 +34,9 @@ const restore = await import("./rewindRestore");
 const { app, rewindTo, removeTurn, removeBlock, restoreBlock, stopSend } = await import("./state.svelte");
 const { steerRow, STEER_KEPT } = await import("./state/queue.svelte");
 const { enqueueMessage, readDraft } = await import("./drafts.svelte");
-const { compactShown, compactBlock, compactTip, compactNow } = await import("./compactCc.svelte");
-const { dividerWords } = await import("./home");
+const { compactShown, compactBlock, compactTip, compactNow, activeCompact } = await import("./compactCc.svelte");
+const { dividerWords, handOffsOf } = await import("./home");
+const { undoOffered } = await import("./autoCompact");
 const { takesFiles, splitChips } = await import("./attachFiles.svelte");
 const { draftAside, blankAside } = await import("./state/asides.svelte");
 
@@ -90,7 +91,7 @@ describe("send now mid-reply", () => {
     const q = enqueueMessage(k, "also check b", [img]);
     vi.mocked(api.steerCodex).mockResolvedValueOnce(undefined);
     expect(await steerRow(k, q.id)).toBe("sent");
-    expect(api.steerCodex).toHaveBeenCalledWith("also check b", [{ media_type: "image/png", data: "AAAA" }], [], []);
+    expect(api.steerCodex).toHaveBeenCalledWith("also check b", [{ media_type: "image/png", data: "AAAA" }], [], [], expect.stringMatching(/^codex-steer-\d+$/));
     expect(readDraft(k).queue).toHaveLength(0);
   });
   it("Send now as the turn ends: 'no reply is running' sends it at once as a normal message (first in the queue, forced)", async () => {
@@ -136,6 +137,36 @@ describe("compaction", () => {
     expect(w.line).toContain("→ compacted by Codex");
     expect(w.body).toBe("Codex keeps its summary to itself (it compacts on OpenAI's server).");
     expect(dividerWords({ ...h, brief: "the ledger" }, false)).toMatchObject({ head: "What the fresh start was given", body: "the ledger" });
+  });
+});
+
+describe("the seam: a Codex Compact in the log, as Rust writes it", () => {
+  // `codex/compact.rs` `mark_turn` (resume of wave 1): his Compact leaves a `compact` hand-off with no brief
+  // and no record, `from_session` the Codex mark before it, then the compaction turn's mark. Pinned on the
+  // Rust side by `compact_leaves_its_line_and_mark_and_its_undo_forks_before_it` and
+  // `the_compact_line_is_the_json_the_window_reads`.
+  const T = "thr_1";
+  const log = [
+    { event: "user_message", text: "one", at: AT },
+    { event: "agent_session", agent: "codex", id: `${T}#turn_1`, at: AT },
+    { event: "assistant_message", text: "hi", at: AT },
+    { event: "hand_off", brief: "", context: 1234, reason: "compact", compact: { from_session: `${T}#turn_1`, record: "", turn: "T0001" }, at: AT },
+    { event: "agent_session", agent: "codex", id: `${T}#turn_2`, at: AT },
+  ] as never as import("./types").SessionEvent[];
+  it("draws the divider with its Undo while the chat lives on the compaction", () => {
+    const live = activeCompact(log);
+    expect(live).toMatchObject({ from_session: `${T}#turn_1`, turn: "T0001", index: 3 });
+    const [h] = handOffsOf(log);
+    expect(h).toMatchObject({ index: 3, reason: "compact", trigger: "click", undone: false });
+    expect(undoOffered(h, live?.index)).toBe(true);
+    expect(dividerWords(h, true).line).toContain("→ compacted by Codex");
+  });
+  it("takes the Undo away once Undo wrote the mark before it back", () => {
+    const undone = [...log, { event: "agent_session", agent: "codex", id: `${T}#turn_1`, at: AT }] as never as import("./types").SessionEvent[];
+    expect(activeCompact(undone)).toBeNull();
+    const [h] = handOffsOf(undone);
+    expect(h.undone).toBe(true);
+    expect(undoOffered(h, null)).toBe(false);
   });
 });
 

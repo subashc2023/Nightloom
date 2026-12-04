@@ -427,6 +427,12 @@ async fn run(
     // A ChatGPT chat (item 1121): Codex compacts its own thread, as a turn
     // Stop reaches; the log gets the line and the compaction turn's mark.
     if commands::codex::is_codex_target(state, &target) {
+        // Nightloom's automatic compaction is a Claude Code chat's (its
+        // cache going cold); a ChatGPT chat's is Codex's own, which its
+        // auto-compact setting turns on or off (`model_auto_compact_token_limit`).
+        if strict {
+            return Err("A ChatGPT chat compacts by itself, by Codex's own limit".into());
+        }
         tell(
             app,
             chat,
@@ -434,11 +440,11 @@ async fn run(
             "running",
             "Compacting — Codex is compacting this chat",
         );
-        commands::codex::compact(state, chat, &target).await?;
+        let turn = commands::codex::compact(state, chat, &target).await?;
         return Ok(CompactReply {
             record: String::new(),
             ledger: String::new(),
-            turn: String::new(),
+            turn,
             ledger_chars: 0,
         });
     }

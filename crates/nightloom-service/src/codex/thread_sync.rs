@@ -177,6 +177,8 @@ pub(super) async fn fork(
         "cwd": spec.workspace.to_string_lossy(),
         "approvalPolicy": if spec.approval { "on-request" } else { "never" },
         "sandbox": "workspace-write",
+        // A fork is configured as start and resume are.
+        "config": super::engine::thread_config(spec),
     });
     if let Some(turn) = &at.turn {
         params["lastTurnId"] = json!(turn);
@@ -204,6 +206,7 @@ pub(super) async fn load(
     client: &Client,
     loaded: &mut Option<String>,
     thread: &str,
+    spec: &CodexSpec,
 ) -> Result<(), ClientError> {
     if loaded.as_deref() == Some(thread) {
         return Ok(());
@@ -211,7 +214,11 @@ pub(super) async fn load(
     client
         .request_within(
             "thread/resume",
-            json!({ "threadId": thread, "excludeTurns": true }),
+            json!({
+                "threadId": thread,
+                "excludeTurns": true,
+                "config": super::engine::thread_config(spec),
+            }),
             LIMIT,
         )
         .await?;
@@ -240,7 +247,7 @@ pub(super) async fn follow_log(
     if at.turn.is_none() && !at.must_fork {
         return Ok(());
     }
-    match load(client, loaded, &at.thread).await {
+    match load(client, loaded, &at.thread, spec).await {
         Ok(()) => {}
         Err(e) if super::engine::never_written(&e) => return Ok(()),
         Err(e) => return Err(e),

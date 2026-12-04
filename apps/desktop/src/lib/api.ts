@@ -3152,8 +3152,10 @@ export function sendCodex(
  * (`turn/steer`). Rejects with "no reply is running" when the turn has ended (the caller then sends it
  * as a normal message); any other rejection leaves it queued.
  */
-export function steerCodex(text: string, images: ImageInput[] = [], documents: DocumentInput[] = [], files: FileInput[] = []): Promise<void> {
+/** `id`: the queued row's id, which comes back on the turn's `message_delivered` event (Rust makes one when absent). */
+export function steerCodex(text: string, images: ImageInput[] = [], documents: DocumentInput[] = [], files: FileInput[] = [], id?: string): Promise<void> {
   const extra: Record<string, unknown> = {};
+  if (id) extra.id = id;
   if (images.length) extra.images = images;
   if (documents.length) extra.documents = documents;
   if (files.length) extra.files = files;

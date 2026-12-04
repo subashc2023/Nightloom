@@ -427,7 +427,7 @@ export async function steerRow(key: string, qid: number): Promise<SendNowResult 
   }
   const wire = splitChips(q.attachments, "claude-code");
   try {
-    await api.steerCodex(q.text, wire.images, wire.documents, wire.files);
+    await api.steerCodex(q.text, wire.images, wire.documents, wire.files, `codex-steer-${qid}`);
   } catch (e) {
     const why = String(e).replace(/^Error:\s*/, "");
     if (/no reply is running/i.test(why)) {
