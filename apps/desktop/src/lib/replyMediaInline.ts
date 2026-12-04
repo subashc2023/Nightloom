@@ -18,6 +18,7 @@ import ReplyMedia from "./ReplyMedia.svelte";
 import { inlineMediaTargets, localMediaTarget, MEDIA_CLASS } from "./markdown";
 import { mediaCandidates, mediaKindOf, resolveMedia, type MediaCandidate } from "./replyMedia";
 import { openPicture } from "./pictureOpen";
+import { fromOf } from "./pictureMotion";
 import "./replyMediaInline.css";
 
 export const MEDIA_MOUNT_CLASS = "md-media-mount";
@@ -111,7 +112,7 @@ export function replyMediaInline(node: HTMLElement, options: ReplyMediaInlineOpt
     if (!img || !webPicture(img)) return;
     e.preventDefault();
     e.stopPropagation();
-    openPicture({ src: img.currentSrc || img.src, alt: img.alt, label: img.alt || undefined });
+    openPicture({ src: img.currentSrc || img.src, alt: img.alt, label: img.alt || undefined, from: fromOf(img) });
   };
   node.addEventListener("click", onclick);
   return {

@@ -15,6 +15,7 @@
   import { paperIfDarkInk } from "./rasterBacking";
   // Item 885: full size is the shared viewer — a click on the picture zooms there, pinch zooms, only outside/Esc/Close leaves.
   import PictureViewer from "./PictureViewer.svelte";
+  import { fromOf, type PictureFrom } from "./pictureMotion";
 
   let {
     items,
@@ -36,7 +37,8 @@
   // A bare path that is not there, or that the Mac would not read, is just
   // text in the reply; only a markdown image says it meant to be shown.
   const shown = $derived(rows.filter(({ c, s }) => s.status !== "failed" || c.explicit));
-  let big = $state<{ url: string; c: MediaCandidate } | null>(null);
+  // Item 1138: `from`, the thumbnail clicked, so the viewer grows out of it.
+  let big = $state<{ url: string; c: MediaCandidate; from?: PictureFrom } | null>(null);
 
   const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 </script>
@@ -48,7 +50,7 @@
         {#if s.status === "loading"}
           <div class="rm-wait">Loading {nameOf(c.written)}…</div>
         {:else if s.status === "done" && s.kind === "image"}
-          <button class="rm-thumb" use:tip={"Click to see it full size"} aria-label={`Show ${nameOf(c.written)} full size`} onclick={() => (big = { url: s.url, c })}>
+          <button class="rm-thumb" use:tip={"Click to see it full size"} aria-label={`Show ${nameOf(c.written)} full size`} onclick={(e) => (big = { url: s.url, c, from: fromOf(e.currentTarget) })}>
             <img src={s.url} alt={label(c)} loading="lazy" decoding="async" use:paperIfDarkInk />
           </button>
         {:else if s.status === "done"}
@@ -78,7 +80,7 @@
 
 {#if big}
   {@const p = big.c.path}
-  <PictureViewer src={big.url} alt={label(big.c)} label={label(big.c)} svg={/\.svg$/i.test(p)} onclose={() => (big = null)}>
+  <PictureViewer src={big.url} alt={label(big.c)} label={label(big.c)} svg={/\.svg$/i.test(p)} from={big.from} onclose={() => (big = null)}>
     {#snippet actions()}
       {#if onopen}
         <button

@@ -8,11 +8,14 @@
   import { paperIfDarkInk } from "./rasterBacking";
   // Item 885: full size is the shared viewer (click zooms at the spot, pinch zooms; outside/Esc/Close leaves).
   import PictureViewer from "./PictureViewer.svelte";
+  import { fromOf, type PictureFrom } from "./pictureMotion";
 
   let { session, id, name }: { session: string | null; id: string; name: string } = $props();
 
   const info = $derived(toolImages(session, id));
   let big = $state<string | null>(null);
+  // Item 1138: the thumbnail clicked, so the viewer grows out of it.
+  let bigFrom = $state<PictureFrom | undefined>(undefined);
 
 </script>
 
@@ -26,7 +29,10 @@
         class="ti-thumb"
         use:tip={"Click to enlarge"}
         aria-label={`Enlarge image ${k + 1} from ${name}`}
-        onclick={() => (big = src)}
+        onclick={(e) => {
+          bigFrom = fromOf(e.currentTarget);
+          big = src;
+        }}
       >
         <img {src} alt={`What ${name} returned, image ${k + 1}`} use:paperIfDarkInk />
       </button>
@@ -40,7 +46,7 @@
 {/if}
 
 {#if big}
-  <PictureViewer src={big} alt={`What ${name} returned, full size`} label={name} onclose={() => (big = null)} />
+  <PictureViewer src={big} alt={`What ${name} returned, full size`} label={name} from={bigFrom} onclose={() => (big = null)} />
 {/if}
 
 <style>

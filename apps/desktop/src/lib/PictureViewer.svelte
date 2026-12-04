@@ -11,6 +11,8 @@
   import { keyCloses } from "./pictureZoom";
   // Item 879: a transparent picture with dark ink sits on white paper.
   import { paperIfDarkInk } from "./rasterBacking";
+  // Item 1138: a short open/close motion out of (and back into) the clicked picture.
+  import { pvLayer, pvStage, type PictureFrom } from "./pictureMotion";
 
   let {
     src,
@@ -19,6 +21,7 @@
     svg = false,
     onclose,
     actions,
+    from,
   }: {
     src: string;
     alt: string;
@@ -29,6 +32,8 @@
     onclose: () => void;
     /** Buttons beside Close (the Mac's "Open as a tab"). */
     actions?: Snippet;
+    /** Item 1138: the clicked picture's rectangle — the viewer grows out of it and shrinks back into it. */
+    from?: PictureFrom;
   } = $props();
 
   // Drawn on <body>: a row's entrance animation leaves a transform on an
@@ -50,8 +55,8 @@
 <svelte:window onkeydown={onkey} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
-<div class="pv-over" use:portal role="dialog" aria-modal="true" aria-label={label ? `${label}, full size` : "Picture, full size"} tabindex="-1" onclick={onclose}>
-  <div class="pv-stage" data-picture-viewer use:zoomable={{ onoutside: onclose }}>
+<div class="pv-over" use:portal role="dialog" aria-modal="true" aria-label={label ? `${label}, full size` : "Picture, full size"} tabindex="-1" onclick={onclose} in:pvLayer|global out:pvLayer|global>
+  <div class="pv-stage" data-picture-viewer use:zoomable={{ onoutside: onclose }} in:pvStage|global={{ from }} out:pvStage|global={{ from }}>
     <img class:svg {src} {alt} draggable="false" use:paperIfDarkInk />
   </div>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
