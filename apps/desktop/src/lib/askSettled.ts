@@ -11,6 +11,7 @@
  * patch (which tolerates decorated nodes) and a redraw both leave it consistent: a redraw drops them and the
  * observer puts them back.
  */
+import { mountAskCard, type MountedAskCard } from "./askCardMount.svelte";
 
 /** Which option his answer picked: the longest label his words are, or begin with (a note may follow);
  *  -1 when his words are none of them. */
@@ -55,7 +56,9 @@ export interface AskBoxFacts {
 
 /** The note a box in each state carries (the line under its options); empty for none. */
 // Item 1081: a pick only selects; Send ↵ (or Enter) sends — the notes say so.
-export const ASK_OPEN_NOTE = "Pick an answer, then Send ↵ (or Enter) sends it as your next message.";
+// Item 1154: ~~"Pick an answer, then Send ↵ (or Enter) sends it as your next message."~~ — the old box's line; the
+// box now holds the question card, whose line is the card's own.
+export const ASK_OPEN_NOTE = "Your answer is sent as your next message.";
 export const ASK_CLOSED_LATER_QUESTION = "Closed without your answer — a later question replaced it. Pick one, then Send ↵ to send it now.";
 export const ASK_CLOSED_LATER_WORDS = "Closed without your answer — Claude carried on past it. Pick one, then Send ↵ to send it now.";
 
@@ -172,6 +175,60 @@ export function sendAskAnswer(from: HTMLElement, detail: AskAnswerDetail): boole
   return e.defaultPrevented;
 }
 
+/** Item 1154: the question card mounted in each open or closed box (`askCardMount`). */
+const cards = new WeakMap<HTMLElement, MountedAskCard>();
+
+/** Item 1154: an open or closed box holds the one question card; idempotent (its note follows the state). */
+function ensureCard(box: HTMLElement, note: string): void {
+  const have = cards.get(box);
+  const host = box.querySelector<HTMLElement>(":scope > .nl-ask-card");
+  if (have && host) {
+    have.setNote(note);
+    have.setSending(!!box.dataset.sending);
+    return;
+  }
+  have?.destroy();
+  const ask = boxAsk(box);
+  if (!ask.question) return;
+  const el = host ?? box.ownerDocument.createElement("div");
+  el.className = "nl-ask-card";
+  if (!host) box.appendChild(el);
+  box.dataset.card = "1";
+  cards.set(
+    box,
+    mountAskCard(el, ask, note, {
+      send: (answer) => {
+        if (box.dataset.sending || !sendAskAnswer(box, { answer, ask })) return false;
+        box.dataset.sending = "1";
+        setTimeout(() => {
+          if (box.dataset.state !== "answered") {
+            delete box.dataset.sending;
+            cards.get(box)?.setSending(false);
+          }
+        }, 5000);
+        return true;
+      },
+      dismiss: () => {
+        box.dispatchEvent(new CustomEvent<AskDismissDetail>(ASK_DISMISS_EVENT, { bubbles: true, cancelable: true, detail: { ask } }));
+        box.dataset.dismissed = "1";
+      },
+    }),
+  );
+}
+
+/** Item 1154: the box is live or answered — its card goes. */
+function dropCard(box: HTMLElement): void {
+  cards.get(box)?.destroy();
+  cards.delete(box);
+  box.querySelector(":scope > .nl-ask-card")?.remove();
+  if (box.dataset.card !== undefined) delete box.dataset.card;
+}
+
+/** Item 1154: every card mounted under `node` goes (its action ends). */
+function dropCards(node: HTMLElement): void {
+  for (const b of Array.from(node.querySelectorAll<HTMLElement>(".nl-ask"))) if (cards.has(b)) dropCard(b);
+}
+
 /** Put one unanswered box in `state` (live, open or closed): its attributes and its options' button roles. */
 function markUnanswered(box: HTMLElement, state: Exclude<AskBoxState, "answered">, note: string): void {
   if (box.dataset.answered) delete box.dataset.answered;
@@ -200,13 +257,17 @@ function markUnanswered(box: HTMLElement, state: Exclude<AskBoxState, "answered"
   if (pickable) {
     ensureWaysOut(box);
     ensureSend(box);
+    ensureCard(box, note);
     // Item 1116: a question dismissed in this transcript stays dismissed when its reply is drawn again.
     if (box.dataset.dismissed === undefined) {
       const q = new CustomEvent<AskDismissDetail>(ASK_DISMISSED_QUERY, { bubbles: true, cancelable: true, detail: { ask: boxAsk(box) } });
       box.dispatchEvent(q);
       if (q.defaultPrevented) box.dataset.dismissed = "1";
     }
-  } else dropSend(box);
+  } else {
+    dropSend(box);
+    dropCard(box);
+  }
 }
 
 /** Words of Claude's after `box`: a later sibling in its reply with text, or a later reply's words. */
@@ -226,6 +287,7 @@ export function settleBox(box: HTMLElement, said: string | null): void {
   if (box.dataset.note !== undefined) delete box.dataset.note;
   if (box.dataset.sending !== undefined) delete box.dataset.sending;
   dropSend(box);
+  dropCard(box);
   const items = Array.from(box.querySelectorAll<HTMLElement>(".nl-ask-o > li"));
   markStack(box, items);
   const pick = said === null ? -1 : pickedOption(
@@ -299,7 +361,8 @@ export function askSettled(node: HTMLElement) {
       // Only this transcript's own (an aside's transcript may sit inside the chat's).
       const mine = (el: Element) => (el.closest(".transcript") ?? el.ownerDocument.body) === scope;
       const all = Array.from(scope.querySelectorAll<HTMLElement>(".nl-ask")).filter(mine);
-      const cardDrawn = Array.from(scope.querySelectorAll("[data-turn-ask]")).some(mine);
+      // Item 1154: a card mounted in a box (`ensureCard`) is not the transcript's card.
+      const cardDrawn = Array.from(scope.querySelectorAll("[data-turn-ask]")).some((el) => mine(el) && !el.closest(".nl-ask"));
       for (const b of boxes) {
         const { state, note } = askBoxState({ said, last: all[all.length - 1] === b, cardDrawn, laterWords: wordsAfter(b, node, scope) });
         markUnanswered(b, state as Exclude<AskBoxState, "answered">, note);
@@ -338,6 +401,7 @@ export function askSettled(node: HTMLElement) {
       watch?.disconnect();
       own.disconnect();
       picks.destroy();
+      dropCards(node);
     },
   };
 }
@@ -388,6 +452,8 @@ function askPicks(node: HTMLElement): { destroy(): void } {
     const target = e.target as HTMLElement | null;
     const box = target?.closest?.<HTMLElement>(".nl-ask");
     if (!box || !node.contains(box)) return;
+    // Item 1154: the mounted card handles its own clicks and keys (its Send and X raise the box's events).
+    if (target?.closest(".nl-ask-card")) return;
     if (box.dataset.state !== "open" && box.dataset.state !== "closed") return;
     const key = e instanceof KeyboardEvent ? e : null;
     // Item 1116: the X dismisses (the transcript files it; untaken, it hides here all the same); "show" undoes.
@@ -496,6 +562,7 @@ export function askInStrip(node: HTMLElement, cardDrawn: boolean) {
     destroy() {
       own.disconnect();
       picks.destroy();
+      dropCards(node);
     },
   };
 }

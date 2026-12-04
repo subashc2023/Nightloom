@@ -1,4 +1,5 @@
 import { Marked, type MarkedExtension, type Token, type Tokens } from "marked";
+import { liveFlags } from "./liveFlags";
 import type { SessionEvent } from "./types";
 import { refPlain } from "./refTag";
 
@@ -149,11 +150,20 @@ export function replyText(e: Extract<SessionEvent, { event: "assistant_message" 
  * `index` is that reply's place in the log (the card's key).
  */
 export function pendingAsk(events: readonly SessionEvent[]): { ask: Ask; index: number } | null {
+  // Item 1154 (his words: "why does the question keep reverting to the odl version"): read the *live* log, as
+  // the transcript draws it. A rewind (an edit of his answer, a stop and resend) leaves the reply with the
+  // question last on screen while the raw log's last reply is a rewound one — the card was not drawn, and the
+  // reply's own box fell back to its open state (the old-looking box). And a reply with no words (a tool call
+  // alone) is not the question's answer: the box's own rule (`laterWords`) reads words only, so this does too.
+  const live = liveFlags(events as SessionEvent[]);
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
+    if (!live[i]) continue;
     if (e.event === "user_message") return null;
     if (e.event === "assistant_message") {
-      const ask = extractAsk(replyText(e));
+      const text = replyText(e);
+      if (!text.trim()) continue;
+      const ask = extractAsk(text);
       return ask ? { ask, index: i } : null;
     }
   }

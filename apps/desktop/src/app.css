@@ -2492,6 +2492,23 @@ button,
 .nl-ask[data-dismissed] > .nl-ask-show:active {
   transform: translateY(1px);
 }
+/* Item 1154: an open or closed box holds the one question card (askCardMount.svelte.ts) — the box's own head,
+   rows, Other bar, Send and note are not drawn (they stay in the DOM for askSettled's plumbing); its "show"
+   line still is once dismissed. */
+.nl-ask[data-card]:not([data-dismissed]) {
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.nl-ask[data-card]:not([data-dismissed]) > :not(.nl-ask-card),
+.nl-ask[data-card]::after {
+  display: none !important;
+}
+.nl-ask[data-card][data-dismissed] > .nl-ask-card {
+  display: none;
+}
 .nl-ask[data-note]::after {
   content: attr(data-note);
   display: block;

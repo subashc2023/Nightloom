@@ -68,6 +68,8 @@ function drawStrip(busy = false) {
 function shownQuestions(): Element[] {
   return [...document.body.querySelectorAll(".nl-ask-q, .aq-q, .aq-title, [data-turn-ask] *")]
     .filter((el) => el.children.length === 0 && el.textContent?.trim() === Q)
+    // Item 1154: a box holding the question card draws only the card (app.css `.nl-ask[data-card]`, not loaded here).
+    .filter((el) => !(el.closest(".nl-ask[data-card]") && !el.closest(".nl-ask-card")))
     .filter((el) => {
       for (let n: Element | null = el; n; n = n.parentElement) if (getComputedStyle(n).display === "none") return false;
       return true;
