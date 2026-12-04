@@ -5714,8 +5714,15 @@
        Send waits is left (the chat is not open, or not on Claude Code). -->
   {#snippet asideLine()}
     {#if asideBlock === "not-open"}
-      Sends only while <em>{asideChatName}</em> is open.
-      <button class="ns-btn ghost small" onclick={() => asideOwner && void openContent({ kind: "chat", session: asideOwner }, "new")}>Open the chat</button>
+      <!-- Item 1165 (his "that bottom sends only thing looks ugly and formatted wrong"): ~~plain small text, the
+           name in italics cut mid-word, a ghost "Open the chat"~~ — one line: a dot, "sends from", the name cut
+           cleanly, and the chat's button as one of the row's switches. -->
+      <span class="aside-off" use:tip={`Sends only while ${asideChatName} is the open chat — an aside answers from its context`}>
+        <span class="aside-off-dot" aria-hidden="true"></span><span class="aside-off-k">sends from</span><span class="aside-off-chat">{asideChatName}</span>
+      </span>
+      <button class="ns-chip bottom-toggle aside-off-open" onclick={() => asideOwner && void openContent({ kind: "chat", session: asideOwner }, "new")}>
+        <span class="aside-off-go" aria-hidden="true">↗</span>open chat
+      </button>
     {:else if asideBlock === "engine"}
       {offReason(app.connection?.engine, "asides") ?? "Asides run on the Claude Code engine"} The box keeps what is typed.
     {/if}
@@ -6576,6 +6583,60 @@
   }
   .aside-line .ns-btn {
     margin-left: 4px;
+  }
+  /* Item 1165: the not-open line — one row, aligned with the switches beside it; the name cut with an ellipsis,
+     never wrapped mid-word; the button drawn as the row's switches are. */
+  .aside-line:has(.aside-off) {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 1 auto;
+    min-height: 24px;
+    max-width: 100%;
+  }
+  .aside-off {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .aside-off-dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    opacity: 0.8;
+  }
+  .aside-off-k {
+    flex: none;
+    font: 500 10.5px var(--mono);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+  .aside-off-chat {
+    min-width: 0;
+    max-width: 26ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--ink2);
+    font-style: normal;
+  }
+  .aside-line .aside-off-open,
+  .more-line .aside-off-open {
+    flex: none;
+  }
+  .aside-off-go {
+    flex: none;
+    color: var(--accent);
+    font: 500 12px var(--mono);
+  }
+  .more-line:has(.aside-off) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   .composer.aside.compact textarea {
     font-size: inherit;

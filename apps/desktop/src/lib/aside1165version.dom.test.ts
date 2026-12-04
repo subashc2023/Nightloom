@@ -86,7 +86,7 @@ describe("1165: an aside of the open chat sends after an edit made a new version
     expect(props.aside).not.toBeNull();
     expect(app.asides.map((a) => a.id)).toEqual([41, 42]);
     expect(asideStash.has(P)).toBe(false);
-    expect(document.body.textContent).not.toContain("Sends only while");
+    expect(document.body.textContent).not.toContain("sends from");
     expect(document.body.textContent).not.toContain("Asides run on");
   });
 
@@ -102,7 +102,7 @@ describe("1165: an aside of the open chat sends after an edit made a new version
     mounted.push(mount(Composer, { target: document.body, props: props as never }));
     await settle();
     expect(app.asides).toEqual([]);
-    expect(document.body.textContent).toContain("Sends only while");
+    expect(document.body.textContent).toContain("sends from");
   });
 
   it("a hand-off is another chat: its parent's asides stay", async () => {
