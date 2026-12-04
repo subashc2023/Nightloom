@@ -8,7 +8,6 @@
   import { activateTab, app, closeTab, moveTab, splitTab } from "./state.svelte";
   import { UNSAVED_TIP } from "./unsavedCue";
   import { selectAllOnMount } from "./renameField";
-  import * as tabs from "./tabs";
   import { FORK_GLYPH } from "./forkMark";
   import Icon from "./Icon.svelte";
   import { tabIn, tabOut } from "./tabMotion";
@@ -16,7 +15,6 @@
   import RunningBadge from "./RunningBadge.svelte";
   import NeedsYouBadge from "./NeedsYouBadge.svelte";
   import { isMac } from "./platform";
-  import { web, webLabel } from "./webtabs.svelte";
   import { tabDrag } from "./tabDrag.svelte";
   // Item 299: Make main on a fork's tab, as on its sidebar row.
   import { canMakeMain } from "./versions";
@@ -43,7 +41,6 @@
   onpointerleave={() => T.freeze.thaw()}
 >
   {#each T.pane.tabs as t, i (t.id)}
-    {@const favicon = t.content.kind === "web" ? web.live[webLabel(t.id)]?.favicon : undefined}
     {#if T.dropAt === i || T.dragMark === i}<span class="tab-drop"></span>{/if}
     <!-- A div, not a button: a button cannot hold the close button, and
          the strip's keys are the window's (⌘⇧] / ⌘⇧[). Focusable so the
@@ -52,6 +49,7 @@
     <div
       class="tab"
       class:active={T.pane.active === t.id}
+      class:drafted={T.draft(t)}
       class:dragging={app.draggingTab === t.id}
       role="tab"
       tabindex="0"
@@ -75,12 +73,8 @@
       }}
       oncontextmenu={(e) => T.openMenu(e, t)}
     >
-      <span class="glyph" aria-hidden="true"
-        >{#if favicon}<img class="favicon" src={favicon} alt="" width="12" height="12" referrerpolicy="no-referrer" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = "none")} />{:else}<Icon
-            name={tabs.tabGlyph(t.content)}
-            size={12}
-          />{/if}</span
-      >
+      <!-- Item 1136 (his direction): no kind glyph; the name has the tab. The
+           kind is in the name ("Aside · …", "Agent · …") and the hover. -->
       {#if T.renamingTab === t.id}
         <input autocorrect="off" autocapitalize="off" spellcheck="false"
           class="name rename"
@@ -99,17 +93,17 @@
         />
       {:else}
         {@const f = T.fork(t)}
-        <!-- Item 534: the state dot before the title, as the mockup's live
-             tab — the signal while a turn runs, the accent while it waits
-             on him. -->
-        {#if T.needsYou(t)}
-          <span class="dot needs" use:tip={"Waiting on you"}></span>
-        {:else if T.running(t)}
-          <span class="dot run" use:tip={"A turn is running"}></span>
-        {/if}
+        {@const u = t.content.kind === "chat" && t.content.session ? chatUnread(t.content.session) : null}
+        <!-- Item 534: the state dot — the signal while a turn runs, the accent
+             while it waits on him. Item 1136: in the tab's left padding, over
+             no column of its own; the unread dot (1034) takes the same place
+             when neither holds. -->
+        <span class="state">{#if T.needsYou(t)}<span class="dot needs" use:tip={"Waiting on you"}></span>{:else if T.running(t)}<span class="dot run" use:tip={"A turn is running"}></span>{:else if u}<UnreadDot on={u.on} hint={u.hint} />{/if}</span>
         {#if f}<span class="fork" role="img" aria-label={f.tip} use:tip={f.tip}>{FORK_GLYPH}</span>{/if}
-        {#if t.content.kind === "chat" && t.content.session}{@const u = chatUnread(t.content.session)}<UnreadDot on={u.on} hint={u.hint} /><FuelLine session={t.content.session} inline live={T.running(t)} />{:else if t.content.kind === "aside"}<FuelLine session={t.content.session} thread={t.content.thread ?? null} inline live={T.running(t)} />{/if}
         <span class="name">{T.title(t)}</span>
+        <!-- Item 1136: the fuel line (1034b) as the tab's underline, under the
+             name's start, in no column. -->
+        {#if t.content.kind === "chat" && t.content.session}<span class="fuel-at"><FuelLine session={t.content.session} inline live={T.running(t)} /></span>{:else if t.content.kind === "aside"}<span class="fuel-at"><FuelLine session={t.content.session} thread={t.content.thread ?? null} inline live={T.running(t)} /></span>{/if}
       {/if}
       <!-- Item 867: on a note's tab the ring says its edits are not on disk yet. -->
       {#if T.draft(t)}{@const words = t.content.kind === "note" ? UNSAVED_TIP : "has a draft"}<span
@@ -178,7 +172,6 @@
     style:top="{T.ghost.home ? T.ghost.home.top : tabDrag.y - T.ghost.dy}px"
     style:transition-duration="{T.SNAP_MS}ms"
   >
-    <span class="glyph"><Icon name={tabs.tabGlyph(T.ghost.tab.content)} size={12} /></span>
     {#if T.fork(T.ghost.tab)}<span class="fork" aria-hidden="true">{FORK_GLYPH}</span>{/if}
     <span class="name">{T.title(T.ghost.tab)}</span>
   </div>
@@ -238,31 +231,67 @@
   .tab-strip::-webkit-scrollbar {
     display: none;
   }
+  /* Item 1136 (his direction, Obsidian's strip as a starting point): no
+     glyph, the name fills the tab in a larger face, a short rule between
+     tabs instead of a full-height one; the marks sit in the padding, the
+     underline and the close's place, so none takes a column. */
   .tab {
+    --tab-bg: var(--sheet);
     position: relative;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 0 10px 0 14px;
+    gap: 0;
+    padding: 0 12px 0 17px;
     max-width: 240px;
-    min-width: 0;
+    /* Item 1136: past ~12 tabs the strip scrolls rather than cut every name to a letter. */
+    min-width: 96px;
     /* Item 603: one width for every tab, as Chrome's — a share of the strip
        up to 240 px, not the title's length. A close from the strip holds
        it (`frozenW`, inline) until the pointer leaves. */
     flex: 1 1 0;
-    border-right: 1px solid var(--line);
+    background: var(--tab-bg);
     color: var(--dim);
-    font-size: 12.5px;
+    font-size: 13.5px;
     cursor: default;
     user-select: none;
   }
+  /* The rule between tabs: 1 px, ~40% of the bar, gone beside the active
+     and the hovered tab, whose ground already parts them. */
+  .tab::before {
+    content: "";
+    position: absolute;
+    left: -1px;
+    top: 30%;
+    height: 40%;
+    width: 1px;
+    background: var(--line2);
+    opacity: 0.7;
+    pointer-events: none;
+  }
+  .tab:first-child::before,
+  .tab.active::before,
+  .tab.active + .tab::before,
+  .tab:hover::before,
+  .tab:hover + .tab::before {
+    opacity: 0;
+  }
   .tab:hover {
-    background: var(--raised);
+    --tab-bg: var(--raised);
     color: var(--ink2);
   }
+  /* The press, as every button's (his rule). */
+  .tab:not(.active):active {
+    --tab-bg: var(--well);
+  }
   .tab.active {
-    background: var(--paper);
+    --tab-bg: var(--paper);
     color: var(--ink);
+  }
+  /* The close (or the draft ring) always shows here: keep its room — on the
+     name, not the tab, whose padding would change its flex share. */
+  .tab.active .name,
+  .tab.drafted .name {
+    padding-right: 16px;
   }
   /* The accent rule on the focused pane's active tab (board 9d). */
   .tab-strip.focused .tab.active::after {
@@ -279,26 +308,40 @@
     opacity: 0.4;
     border-style: dashed;
   }
-  .glyph {
-    display: inline-flex;
-    color: var(--dim);
-    flex-shrink: 0;
+  /* Item 1136: the state dot's place, in the tab's left padding. */
+  .state {
+    position: absolute;
+    left: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    align-items: center;
+    line-height: 0;
   }
-  /* A web tab's page icon (backlog 172), in the glyph's square. */
-  .favicon {
-    width: 12px;
-    height: 12px;
-    object-fit: contain;
+  .state :global(.unread-dot) {
+    margin: 0;
+  }
+  /* Item 1136: the fuel line as an underline under the name's start. */
+  .fuel-at {
+    position: absolute;
+    left: 17px;
+    bottom: 6px;
+    line-height: 0;
+  }
+  .fuel-at :global(.fuel.inline) {
+    margin: 0;
   }
   /* The fork mark (backlog 379): never shrinks, so a narrow tab
      truncates the title and keeps the mark. */
   .fork {
     flex-shrink: 0;
+    margin-right: 5px;
     color: var(--dim);
     font-size: 0.95em;
     line-height: 1;
   }
   .name {
+    flex: 1 1 auto;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -321,8 +364,8 @@
      his. The running dot is lit in IV+ (`--glow-live`) and pulses only
      with motion allowed. */
   .dot {
-    width: 7px;
-    height: 7px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
     flex-shrink: 0;
   }
@@ -347,7 +390,13 @@
      fine"): ~~a ✎ glyph, which he found clunky~~ — a hollow accent ring,
      kin to the sidebar's filled draft dot (208) and hollow so it cannot be
      read as the filled, pulsing running dot beside it. */
+  /* Item 1136: in the close's place at the tab's right, as an editor's
+     unsaved dot; the × takes it on hover. */
   .mark {
+    position: absolute;
+    right: 11px;
+    top: 50%;
+    margin-top: -3px;
     box-sizing: border-box;
     width: 6px;
     height: 6px;
@@ -362,6 +411,13 @@
     height: 7px;
     box-shadow: var(--glow-accent, none);
   }
+  .mark.unsaved {
+    margin-top: -3.5px;
+    right: 10.5px;
+  }
+  .tab:hover .mark {
+    opacity: 0;
+  }
   .close {
     display: inline-flex;
     align-items: center;
@@ -375,14 +431,19 @@
     padding: 0;
     cursor: pointer;
     opacity: 0;
-    flex-shrink: 0;
     /* Item 603: at the tab's right edge whatever the title's length, so
        every tab's × sits at the same place in its tab — the one that
-       slides in under the pointer is under it. */
-    margin-left: auto;
+       slides in under the pointer is under it. Item 1136: laid over the
+       tab, so a hidden × keeps no room; on a hovered tab its ground fades
+       the name's end out under it. */
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    margin-top: -8px;
+    box-shadow: -8px 0 8px 2px var(--tab-bg);
   }
   .tab:hover .close,
-  .tab.active .close {
+  .tab.active:not(.drafted) .close {
     opacity: 1;
   }
   .close:hover {
@@ -422,7 +483,7 @@
     border-top: 2px solid var(--accent);
     background: var(--paper);
     color: var(--ink);
-    font-size: 12.5px;
+    font-size: 13.5px;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
     opacity: 0.92;
     pointer-events: none;
