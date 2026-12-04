@@ -4,13 +4,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // (`1121-contract-2026-12-03.md`), the backend mocked. One test per row of the usage pass's
 // "Window half" table (`notes/runner-design/1121-usage-pass-2026-12-03.md`).
 
+vi.mock("./rewindRestore", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./rewindRestore")>()),
+  rewindFiles: vi.fn(async () => ({ files: [] })),
+}));
+
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
   sendCodex: vi.fn(),
   steerCodex: vi.fn(),
   rewind: vi.fn(async () => []),
-  rewindFiles: vi.fn(async () => ({ files: [] })),
-  removeTurn: vi.fn(async () => ({ events: [] })),
+  removeMessage: vi.fn(async () => ({ events: [] })),
+  removeBlock: vi.fn(async () => ({ events: [] })),
   transcript: vi.fn(async () => []),
   listSessions: vi.fn(async () => []),
   planUsage: vi.fn(async () => null),
@@ -25,6 +30,7 @@ vi.mock("./api", async (importOriginal) => ({
 }));
 
 const api = await import("./api");
+const restore = await import("./rewindRestore");
 const { app, rewindTo, removeTurn, removeBlock, restoreBlock, stopSend } = await import("./state.svelte");
 const { steerRow, STEER_KEPT } = await import("./state/queue.svelte");
 const { enqueueMessage, readDraft } = await import("./drafts.svelte");
@@ -60,7 +66,7 @@ describe("rewind on a ChatGPT chat", () => {
   it("Rewind: the log rewinds by the same command, with no files confirm, and the toast says files stay", async () => {
     await rewindTo(0, true);
     expect(api.rewind).toHaveBeenCalledTimes(1);
-    expect(api.rewindFiles).not.toHaveBeenCalled();
+    expect(restore.rewindFiles).not.toHaveBeenCalled();
     expect(app.rewindConfirm).toBeNull();
     expect(app.rewindRestore).toBeNull();
     expect(app.rewoundWrites).toBeNull();
@@ -70,7 +76,8 @@ describe("rewind on a ChatGPT chat", () => {
     await removeTurn(0);
     expect(await removeBlock(1, 0)).toBe(false);
     await restoreBlock(1, 0);
-    expect(api.removeTurn).not.toHaveBeenCalled();
+    expect(api.removeMessage).not.toHaveBeenCalled();
+    expect(api.removeBlock).not.toHaveBeenCalled();
     expect(toastTexts().filter((t) => t.startsWith("Codex's history can only be cut from its end"))).toHaveLength(3);
   });
 });

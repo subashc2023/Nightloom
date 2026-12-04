@@ -4,6 +4,8 @@
 // Every Copy button goes through the in-app clipboard ring (backlog 173).
 import { copyText } from "../clipRing.svelte";
 import { refPlain } from "../refTag";
+import { codex } from "../codexState.svelte";
+import { codexWho } from "../pickerGroups";
 import { type Segment, addToast, app, endContentDrag, openContent, startContentDrag, type SubagentRow } from "../state.svelte";
 import { gapLead, gapPhase, liveFor } from "../liveContext";
 import { shortTokens } from "../contextDial";
@@ -633,6 +635,9 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
     return w;
   });
   function whoOf(m: string): { name: string; model: string } {
+    // Item 1121: a ChatGPT model by its display name (`codex_models`).
+    const c = codexWho(codex.models, m);
+    if (c) return c;
     const x = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(m);
     if (x) return { name: "Claude", model: `${x[1][0].toUpperCase()}${x[1].slice(1)} ${x[2]}.${x[3]}` };
     return m.startsWith("claude") || !m ? { name: "Claude", model: m.replace(/^claude-?/, "") } : { name: m, model: "" };

@@ -2814,3 +2814,40 @@ card's row carries *Review this chat* beside *Continue with this prompt*
 
 A chat with no Claude Code session (the API engine) has no transcript and
 shows no button; a pane shows none, as it shows no *Continue*.
+
+## A ChatGPT chat (items 1120 and 1121, 2026-12-03)
+
+A chat on the `codex` engine runs on his ChatGPT plan through OpenAI's Codex CLI (`codex app-server`). In
+everything he reads it is a "ChatGPT chat"; "Codex" names only the CLI. What a ChatGPT chat can do is one
+table, `src/lib/engineCaps.ts`: every control reads its cap, and a greyed control stays visible, disabled,
+with the cap's one line as its hint.
+
+**The rule (item 1121): a ChatGPT chat calls the command a Claude chat calls**, with the same arguments, and
+the Codex thread follows Nightloom's log (Rust forks the thread at the log's newest live turn at the next
+message; nothing is sent to Codex at the moment of a rewind). So on a ChatGPT chat:
+- **Rewind, its Undo, Edit → Send, Redo** run as on any chat; the resend goes by `send` → `send_codex`. A
+  rewind asks nothing about files (no item-1087 confirm, no 765/259 card): its toast says "Rewind on a ChatGPT
+  chat restores the conversation only, not files", and the ↺ button's tip says the same.
+- **Remove or restore one message or one block** stays greyed: "Codex's history can only be cut from its end,
+  so one message in the middle cannot be removed." (`removeOne`; the trash, the placeholder's Restore, the
+  block controls and ⌘Z of one say it).
+- **Fork helpers from here, `/fork`** stay greyed: they set where subagents fork from, and subagents run on
+  Claude (`fork`).
+- **Asides** (the selection pill's Ask aside, `/aside`, an aside's box and follow-ups, Stop, attachments) run
+  on `ask_aside` as on a Claude chat. The aside's model and effort pickers list the ChatGPT models from
+  `codex_models` and the picked model's own levels (`Composer.svelte` `asideCodexModelRows`). No cache chip or
+  dollar figure: Codex reports neither.
+- **Compact** is the right panel's, as on a Claude chat (`compactCc.svelte.ts`, `compact_claude`); its tips
+  read "Codex compacts on OpenAI's server / The next message continues the thread". The compaction's divider
+  says "→ compacted by Codex", and where a Claude chat folds the ledger it says "Codex keeps its summary to
+  itself (it compacts on OpenAI's server)." (`home.ts` `dividerWords`). The top bar's API-engine Compact is
+  never shown on a ChatGPT chat. A compaction Codex ran by itself mid-turn (`CodexTurn.compacted`) arrives as
+  its `hand_off` line through the log; the window draws nothing extra.
+- **Send now mid-reply** on a waiting bubble steers the running turn (`steer_codex`, `state/queue.svelte.ts`
+  `steerRow`): taken, the row leaves the queue; "no reply is running" (the turn just ended) puts it first and
+  sends it at once; any other failure keeps it queued and says why.
+- **Attachments** (images, PDFs, office files, other files; +, paste, drop) are taken as on Claude Code
+  (`attachFiles.svelte.ts` `takesFiles`) and go to `send_codex` / `steer_codex` / `ask_aside`.
+- A reply's header reads "ChatGPT" and the model's display name (`pickerGroups.ts` `codexWho`).
+- Still Claude's: keep-warm, the cache chip, the model's hand-off, subagents, the council, Home, the plan
+  gauges; the phone only reads a ChatGPT chat (wave 2).

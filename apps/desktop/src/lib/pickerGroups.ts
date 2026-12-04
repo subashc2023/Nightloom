@@ -273,3 +273,10 @@ export function briefPrompt(to: Engine): string {
     "Do not edit files or run commands for this; write the brief and stop."
   );
 }
+
+/** Item 1121: a reply's header on a ChatGPT chat — "ChatGPT" and the model's display name from
+ *  `codex_models`, never the raw id; null when the id is not a listed ChatGPT model. */
+export function codexWho(models: readonly CodexModel[], id: string): { name: string; model: string } | null {
+  const m = id ? models.find((x) => x.id === id) : undefined;
+  return m ? { name: "ChatGPT", model: m.display_name || m.id } : null;
+}

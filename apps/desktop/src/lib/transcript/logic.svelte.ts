@@ -788,7 +788,7 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   const controlsTitle = $derived(
     off.rewind
       ? `${off.rewind}\nEdit, Redo and Fork wait for it too`
-      : isCodex(app.connection?.engine) && src.chatActions
+      : off.remove
         ? "Rewind and Edit change the log\nCodex continues from it at the next message"
       : onClaudeCode
         ? "The next turn resumes a rewritten copy of Claude Code's history; the original session file is kept."

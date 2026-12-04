@@ -165,3 +165,13 @@ describe("a turn's end and a failed connect", () => {
     expect(briefPrompt("codex")).toContain("Do not edit files");
   });
 });
+
+describe("1121: a ChatGPT reply's header", () => {
+  it("reply header names the model by its display name, not the raw id", async () => {
+    const { codexWho } = await import("./pickerGroups");
+    const models = [{ id: "gpt-6-luna", display_name: "GPT-6 Luna", default_effort: null, efforts: [], is_default: true }];
+    expect(codexWho(models, "gpt-6-luna")).toEqual({ name: "ChatGPT", model: "GPT-6 Luna" });
+    expect(codexWho(models, "claude-opus-5-5")).toBeNull();
+    expect(codexWho(models, "")).toBeNull();
+  });
+});

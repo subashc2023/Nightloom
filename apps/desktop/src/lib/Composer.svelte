@@ -3543,13 +3543,10 @@
     nextModelMenu.families = fams;
   });
   const chatEffortName = $derived(app.draft.agentEffort || `default · ${effortDefaultText}`);
-  const asideModelLabel = $derived(
-    aside?.model
-      ? isCodex(app.connection?.engine)
-        ? codexModelLabel(codex.models, aside.model)
-        : displayName(aside.model)
-      : `chat's · ${isCodex(app.connection?.engine) ? codexModelLabel(codex.models, app.draft.codexModel) : chatModelName}`,
-  );
+  // Item 1121: on a ChatGPT chat the names are `codex_models`' display names (`asideName`).
+  const asideName = (id: string): string => (isCodex(app.connection?.engine) ? codexModelLabel(codex.models, id) : displayName(id));
+  const asideChatModel = $derived(isCodex(app.connection?.engine) ? codexModelLabel(codex.models, app.draft.codexModel) : chatModelName);
+  const asideModelLabel = $derived(aside?.model ? asideName(aside.model) : `chat's · ${asideChatModel}`);
   // Item 644: the family of the model this box sends to, live with the pickers (the chip's choice).
   const family = $derived(
     modelFamily(
