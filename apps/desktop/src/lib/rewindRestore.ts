@@ -91,6 +91,10 @@ export interface RewindRestore {
   /** Item 1087: the undo for the nested repositories' files. */
   undoMore?: { root: string; from: string; guard: string; paths: string[] }[];
   busy: boolean;
+  /** Item 1153: what the restore put back, and what it moved to the trash. */
+  counts?: { put: number; trashed: number };
+  /** Item 1153: restored at once by the rewind, never drawn as a card. */
+  auto?: boolean;
 }
 
 export interface Restored {

@@ -48,7 +48,7 @@ vi.mock("./api", async (importOriginal) => ({
   transcript: vi.fn(async () => base),
   setUndoMenu: vi.fn(async () => {}),
 }));
-const { app, rewindTo, answerRewindConfirm, restoreRewound, undoRestore, keepRewindFiles, runToastAction } = await import("./state.svelte");
+const { app, rewindTo, restoreRewound, undoRestore, keepRewindFiles, runToastAction } = await import("./state.svelte");
 
 const full: Plan = {
   git: true,
@@ -109,11 +109,17 @@ describe("the restore card's rules (item 765)", () => {
 
 describe("Rewind offers restore files too / keep files (item 765)", () => {
   it("a rewind in a git folder with snapshots offers the restore; Restore, then Undo", async () => {
+    // Item 1153: a rewind restores at once; the card's own Restore and
+    // Undo are tested on a card set by hand.
     await rewindTo(2);
     await settle();
     expect(calls[0]).toEqual({ cmd: "rewind_files", args: { workspace: "/repo", chat: "chat-1", to: 2 } });
-    const r = app.rewindRestore!;
-    expect(r.files).toHaveLength(4);
+    expect(calls[1].cmd).toBe("restore_rewound_files");
+    expect(app.rewindRestore).toBeNull();
+    calls.length = 0;
+    calls.push({ cmd: "rewind_files", args: {} });
+    const p = (await import("./rewindRestore")).planParts(plan, "/repo", []);
+    app.rewindRestore = { session: "chat-1", chat: "chat-1", root: "/repo", start: "S", end: "E", now: "N", parts: p!.parts, files: p!.files, done: null, undo: null, busy: false };
     await restoreRewound((f) => tickedAtFirst(f));
     expect(calls[1]).toEqual({
       cmd: "restore_rewound_files",
@@ -139,11 +145,10 @@ describe("Rewind offers restore files too / keep files (item 765)", () => {
     expect(app.rewindRestore).toBeNull();
   });
   it("Keep files closes the card and touches nothing", async () => {
-    await rewindTo(2);
-    await settle();
+    app.rewindRestore = { session: "chat-1", chat: "chat-1", root: "/repo", start: "S", end: "E", now: "N", files: [], done: null, undo: null, busy: false };
     keepRewindFiles();
     expect(app.rewindRestore).toBeNull();
-    expect(calls.map((c) => c.cmd)).toEqual(["rewind_files"]);
+    expect(calls.map((c) => c.cmd)).toEqual([]);
   });
   it("a folder that is not git says so on item 259's card; no restore card", async () => {
     plan = { git: false, root: null, start: null, end: null, now: null, files: [], note: "This folder is not in a git repository, so its files cannot be restored." };
@@ -160,14 +165,12 @@ describe("Rewind offers restore files too / keep files (item 765)", () => {
         at: AT,
       } as SessionEvent,
     ];
-    // Item 1103: no snapshot holds the file — the confirm stands first; its one answer rewinds.
-    const going = rewindTo(2);
+    // Item 1153: no confirm; no snapshot holds the file and a Write that
+    // may have replaced it cannot be undone from its call — the card asks.
+    await rewindTo(2);
     await settle();
-    expect(app.rewindConfirm?.unrestorable).toEqual(["/repo/x.md"]);
-    answerRewindConfirm("messages");
-    await going;
-    await settle();
+    expect(app.rewindConfirm).toBeNull();
     expect(app.rewindRestore).toBeNull();
-    expect(app.rewoundWrites?.note).toContain("not in a git repository");
+    expect(app.rewoundWrites?.files.map((f) => f.path)).toEqual(["/repo/x.md"]);
   });
 });

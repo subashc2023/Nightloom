@@ -191,6 +191,9 @@ pub struct Recorder<'a> {
     /// engine's measured hour, unless another engine records through here
     /// (item 1120: Codex's cache is not Nightloom's to time, so `None`).
     default_ttl: Option<CacheTtl>,
+    /// Item 1153: the folder and chat a message taken mid-turn is
+    /// snapshotted for, so a rewind to it can put its files back.
+    snap: Option<(std::path::PathBuf, String)>,
 }
 
 /// The cache-relevant settings of a Claude Code spawn (nightshift backlog
@@ -230,7 +233,14 @@ impl<'a> Recorder<'a> {
             cache_key: None,
             scrub: crate::secret::Scrub::default(),
             default_ttl: Some(CLAUDE_CODE_CACHE_TTL),
+            snap: None,
         }
+    }
+
+    /// Item 1153: snapshot `workspace` for `chat` whenever his message is
+    /// taken mid-turn, as a turn's own start is.
+    pub fn snapshot_messages(&mut self, workspace: std::path::PathBuf, chat: impl Into<String>) {
+        self.snap = Some((workspace, chat.into()));
     }
 
     /// The cache lifetime recorded when a reply's usage names none (item
@@ -345,6 +355,10 @@ impl<'a> Recorder<'a> {
                     images.clone(),
                     documents.clone(),
                 );
+                if let Some((ws, chat)) = &self.snap {
+                    let index = self.session.events().len().saturating_sub(1);
+                    crate::turn_snapshot::snapshot_mid(ws.clone(), chat.clone(), index);
+                }
                 self.wrote = true;
                 self.sent_at = Utc::now();
             }

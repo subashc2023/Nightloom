@@ -1731,6 +1731,8 @@ fn main() {
             commands::edits::rewind,
             commands::edits::unrewind,
             commands::edits::set_aside_files,
+            commands::edits::undo_tool_edits,
+            commands::edits::put_back_files,
             commands::edits::rewind_files,
             commands::edits::canonical_paths,
             commands::edits::restore_rewound_files,

@@ -12,9 +12,10 @@
   import ScanCard from "./ScanCard.svelte";
   import { isScanMessage } from "./home";
   import { tip } from "./tip";
+  import RewoundFilesCard from "./RewoundFilesCard.svelte";
   import { exactTime, relativeTimeLong } from "./time";
   import { tick } from "svelte";
-  import { app, removeBlock, restoreBlock, restoreTurn, setCheckpoint, openSession, retryConnect, runningChatName, setAsideRewound, keepRewound, restoreRewound, keepRewindFiles, undoRestore } from "./state.svelte";
+  import { app, removeBlock, restoreBlock, restoreTurn, setCheckpoint, openSession, retryConnect, runningChatName, restoreRewound, keepRewindFiles, undoRestore } from "./state.svelte";
   import { checkpointLine, checkpointOwner } from "./checkpoint";
   import { editButtons, editReduce } from "./edit";
   import { splitAdopted } from "./subagentAsk";
@@ -842,7 +843,7 @@
          snapshots — Restore puts the ticked ones back as they were before
          the turn (files the turns made move aside, never deleted); a file
          changed since the turn ended is left alone; Undo puts them back. -->
-    {#if T.isChat && app.rewindRestore && app.rewindRestore.session === app.activeSessionId}
+    {#if T.isChat && app.rewindRestore && !app.rewindRestore.auto && app.rewindRestore.session === app.activeSessionId}
       {@const rr = app.rewindRestore}
       <div class="limit-card" role="status">
         <div class="limit-head">
@@ -884,47 +885,8 @@
         {/if}
       </div>
     {/if}
-    {#if T.isChat && app.rewoundWrites && app.rewoundWrites.session === app.activeSessionId}
-      {@const rw = app.rewoundWrites}
-      <div class="limit-card" role="status">
-        <div class="limit-head">
-          <span class="ns-chip mono">rewound turn wrote {rw.files.length === 1 ? "1 file" : `${rw.files.length} files`}</span>
-          <span class="limit-sub">still on disk — the next run reads them as real</span>
-        </div>
-        {#if rw.note}
-          <div class="limit-sub">{rw.note}</div>
-        {/if}
-        {#if rw.done === null}
-          <div class="aside-files">
-            {#each rw.files as f (f.path)}
-              <label class="aside-file">
-                <input
-                  type="checkbox"
-                  checked={T.asideTicked(f.path, f.how)}
-                  onchange={(e) => (T.asideTicks[f.path] = (e.currentTarget as HTMLInputElement).checked)}
-                />
-                <span class="mono">{f.path}</span>
-                <span class="limit-sub">{T.HOW_LABEL[f.how] ?? f.how}</span>
-              </label>
-            {/each}
-          </div>
-          <div class="limit-actions">
-            <button
-              class="ns-btn accent small"
-              disabled={T.asidePaths.length === 0}
-              use:tip={"Move the ticked files to a dated folder outside the project (~/.nightloom/rewound); nothing is deleted"}
-              onclick={() => void setAsideRewound(T.asidePaths)}
-            >Set aside {T.asidePaths.length === 1 ? "1 file" : `${T.asidePaths.length} files`}</button>
-            <button class="ns-btn ghost small" onclick={keepRewound}>Keep them</button>
-          </div>
-        {:else}
-          <div class="limit-text">{rw.done}</div>
-          <div class="limit-actions">
-            <button class="ns-btn ghost small" onclick={keepRewound}>Done</button>
-          </div>
-        {/if}
-      </div>
-    {/if}
+    <!-- Item 1153: only his files nothing could put back; plain words, short names. -->
+    {#if T.isChat}<RewoundFilesCard />{/if}
     <!-- Not connected, and why (item 261): a failed connect used to leave
          every chat saying "not connected" with nothing to press but a
          relaunch. One Retry connects again with the rail as it is. -->

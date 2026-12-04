@@ -700,6 +700,15 @@ fn head_move(root: &Path, start: &str, end: &str, until: Instant) -> Option<Head
     })
 }
 
+/// When a snapshot commit was made, in seconds (item 1153).
+fn commit_time(root: &Path, sha: &str, until: Instant) -> Option<i64> {
+    git(root, &["show", "-s", "--format=%ct", sha], &[], None, until)
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 fn rev(root: &Path, name: &str, until: Instant) -> Option<String> {
     git(
         root,
@@ -801,10 +810,21 @@ fn plan_at(root: &Path, chat: &str, first: usize, until: Instant) -> (Plan, Vec<
             ..Plan::default()
         };
         let start = rev(&root, &ref_name(chat, first, Edge::Start), until);
-        let end = saved(&root, chat, Edge::End, until)
-            .into_iter()
-            .rfind(|&i| i >= first)
-            .and_then(|i| rev(&root, &ref_name(chat, i, Edge::End), until));
+        let ends = saved(&root, chat, Edge::End, until);
+        let end = ends
+            .iter()
+            .rfind(|&&i| i >= first)
+            .and_then(|&i| rev(&root, &ref_name(chat, i, Edge::End), until))
+            // Item 1153: a message taken mid-turn (backlog 328) has no turn
+            // of its own; the turn it joined ended under an earlier index.
+            // That end counts when it was taken after this message's start.
+            .or_else(|| {
+                let start = start.as_deref()?;
+                let i = *ends.iter().rfind(|&&i| i < first)?;
+                let sha = rev(&root, &ref_name(chat, i, Edge::End), until)?;
+                (commit_time(&root, &sha, until)? >= commit_time(&root, start, until)?)
+                    .then_some(sha)
+            });
         let (Some(start), Some(end)) = (start, end) else {
             p.note = Some(
             "No file snapshot for this turn (it ran before snapshots, or its snapshot was skipped), so its files cannot be restored."
@@ -1025,6 +1045,19 @@ fn prune_due(workspace: &Path) -> bool {
     due
 }
 
+/// Item 1153: the folder as a message taken mid-turn (backlog 328) found
+/// it, saved as that message's start, off the turn's path. Before this, a
+/// rewind to such a message had no snapshot to restore from (his rewind of
+/// 2026-12-04 12:00 AM: "No file snapshot for this turn").
+pub fn snapshot_mid(workspace: PathBuf, chat: String, index: usize) {
+    if slow().contains(&workspace) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let _ = snapshot_turn(&workspace, &chat, index, Edge::Start);
+    });
+}
+
 /// Snapshot a turn's edge off the async runtime. `Some(sentence)` when the
 /// turn should be told it was skipped (once per slow folder per run).
 pub async fn snapshot_edge(
@@ -1146,6 +1179,27 @@ mod tests {
         sh(&d, &["add", "kept.txt", "gone.txt", ".gitignore"]);
         sh(&d, &["commit", "-q", "-m", "base"]);
         d
+    }
+
+    /// Item 1153: a message taken mid-turn has its own start; a rewind to
+    /// it restores what came after it, from the end of the turn it joined,
+    /// and leaves what the turn did before it alone.
+    #[test]
+    fn a_rewind_to_a_message_taken_mid_turn_restores_only_what_followed_it() {
+        let d = repo("mid");
+        snapshot_turn(&d, "chat-m", 4, Edge::Start).unwrap();
+        std::fs::write(d.join("kept.txt"), "before his message\n").unwrap();
+        snapshot_turn(&d, "chat-m", 8, Edge::Start).unwrap();
+        std::fs::write(d.join("thread.md"), "after\n").unwrap();
+        snapshot_turn(&d, "chat-m", 4, Edge::End).unwrap();
+        let p = plan(&d, "chat-m", 8);
+        assert!(p.note.is_none(), "{p:?}");
+        let files: Vec<(&str, &str)> = p.files.iter().map(|f| (f.path.as_str(), f.how)).collect();
+        assert_eq!(files, [("thread.md", "added")], "{p:?}");
+        // No start of its own (before this build): still no snapshot.
+        let q = plan(&d, "chat-m", 6);
+        assert!(q.note.unwrap().contains("No file snapshot"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
