@@ -4,6 +4,7 @@
   import { renderReply } from "./markdown";
   // Every Copy button goes through the in-app clipboard ring (backlog 173).
   import { copyText } from "./clipRing.svelte";
+  import { symbolizeSource } from "./symbolText";
   import {
     app,
     asideAsking,
@@ -489,7 +490,7 @@
         : (last?.partial ?? "");
     if (!text.trim()) return;
     try {
-      await copyText(text);
+      await copyText(symbolizeSource(text));
       copied = true;
       setTimeout(() => (copied = false), COPIED_MS);
     } catch {

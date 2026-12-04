@@ -41,17 +41,52 @@ export function inCode(text: string, pos: number): boolean {
 }
 
 /**
+ * Item 1166 (extends 1127): more pairs, same behaviour — `>=` ≥, `<=` ≤, `!=` ≠, `<-` ←, `<->` ↔, `=>` ⇒, `<=>` ⇔,
+ * `~=` ≈, `+-` ±. Longest match wins by chaining: `<-` swaps to ← the moment it completes, and a `>` typed right
+ * after ← (or after ≤ from `<=`) widens it to ↔ (⇔); one ⌘Z gives back the step before. `...` is never touched.
+ */
+const SYMBOL_PAIRS: Record<string, string> = {
+  ">=": "≥",
+  "<=": "≤",
+  "!=": "≠",
+  "~=": "≈",
+  "<-": "←",
+  "+-": "±",
+};
+/** The characters whose typing can complete a pair. */
+export const TRIGGERS = new Set([">", "=", "-"]);
+/** The last two characters of a line that a typed key may have just completed (for a cheap first look). */
+export const PAIR_TAIL = /(->|>=|<=|!=|~=|<-|\+-|=>|←>|≤>)$/;
+
+/**
  * The swap the character just typed at `caret - 1` makes, in the box's text after it landed; null for none.
  * `bullets` is false in a one-line field.
  */
 export function typedSwap(text: string, caret: number, bullets = true): Swap | null {
   const ch = text[caret - 1];
-  if (ch === ">") {
-    if (text[caret - 2] !== "-") return null;
+  if (ch === ">" || ch === "=" || ch === "-") {
+    const a = text[caret - 2];
     const p = text[caret - 3];
-    if (p === "-" || p === "<") return null;
-    if (inCode(text, caret - 2)) return null;
-    return { from: caret - 2, to: caret, insert: ARROW };
+    if (a === undefined) return null;
+    let insert: string | undefined;
+    if (ch === ">") {
+      if (a === "-") {
+        if (p === "-" || p === "<") return null;
+        insert = ARROW;
+      } else if (a === "=") {
+        if (p === "=" || p === ">" || p === "<") return null;
+        insert = "⇒";
+      } else if (a === "←") insert = "↔";
+      else if (a === "≤") insert = "⇔";
+    } else if (ch === "=") {
+      if (p === "=" || p === ">" || p === "<") return null;
+      insert = SYMBOL_PAIRS[a + "="];
+    } else {
+      if (p === "<" || p === "-") return null;
+      insert = SYMBOL_PAIRS[a + "-"];
+    }
+    if (!insert || inCode(text, caret - 2)) return null;
+    return { from: caret - 2, to: caret, insert };
   }
   if (ch === " " && bullets) {
     const ls = text.lastIndexOf("\n", caret - 2) + 1;
@@ -72,7 +107,7 @@ export function applySwap(text: string, s: Swap): { text: string; caret: number 
 export function typedKey(e: Event): boolean {
   const ie = e as InputEvent;
   if (ie.inputType !== "insertText" || ie.isComposing) return false;
-  return ie.data === ">" || ie.data === " ";
+  return ie.data === " " || (ie.data !== null && ie.data !== undefined && TRIGGERS.has(ie.data));
 }
 
 /** A text box a swap may act on, and how: `<textarea>` with bullets, a text `<input>` without; null for none. */

@@ -3,6 +3,7 @@
 // one look binds to something the other does not. Moved verbatim from AssistantMessage.svelte's script.
 // Every Copy button goes through the in-app clipboard ring (backlog 173).
 import { copyText } from "../clipRing.svelte";
+import { symbolizeSource } from "../symbolText";
 import { refPlain } from "../refTag";
 import { codex } from "../codexState.svelte";
 import { codexWho, geminiWho } from "../pickerGroups";
@@ -209,7 +210,7 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
   async function copy(): Promise<void> {
     try {
       // Item 993a: a typed link is copied as its name, not its tag.
-      await copyText(refPlain(textOf()));
+      await copyText(symbolizeSource(refPlain(textOf())));
       copied = true;
       setTimeout(() => (copied = false), COPIED_MS);
     } catch {

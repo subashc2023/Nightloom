@@ -150,7 +150,7 @@
           oninput={(e) => setFoldText(aside, (e.currentTarget as HTMLTextAreaElement).value)}
         ></textarea>
       {:else}
-        <div class="fold-text markdown">{@html renderMarkdown(fold.text)}</div>
+        <div class="fold-text markdown">{@html renderMarkdown(fold.text, { symbols: true })}</div>
       {/if}
       <div class="fold-row">
         <button class="ns-btn accent small" disabled={appending || !fold.text.trim()} onclick={() => void append()}

@@ -24,7 +24,7 @@ describe("the rules (typedSwap)", () => {
     expect(after("a -", ">")).toBe(`a ${ARROW}`);
     expect(after("-", ">")).toBe(ARROW);
   });
-  it("--> and <-> stay as typed", () => {
+  it("--> stays as typed; a raw <-> (the ← step not taken) stays too (1166 widens ← and ≤ instead)", () => {
     expect(after("a --", ">")).toBe("a -->");
     expect(after("a <-", ">")).toBe("a <->");
   });
