@@ -1,0 +1,366 @@
+//! Item 1121 against the fake app-server: the thread follows the log
+//! (rewind, its undo, a forked chat), send-now, compaction and its undo,
+//! and asides.
+
+use std::time::Duration;
+
+use nightloom_core::{Session, SessionEvent};
+use tokio_util::sync::CancellationToken;
+
+use super::aside::AsideAsk;
+use super::attach::CodexInput;
+use super::engine::{CodexEngine, CodexOutcome, CodexSpec};
+use super::testkit::Fake;
+use super::thread_sync::{self, Mark};
+use super::{compact, steer};
+use crate::{Approver, Decision, PendingCall, TurnEvent};
+
+struct Allow;
+
+#[async_trait::async_trait]
+impl Approver for Allow {
+    async fn approve(&self, _call: &PendingCall<'_>) -> Decision {
+        Decision::Allow
+    }
+}
+
+fn engine(fake: &Fake) -> CodexEngine {
+    CodexEngine::new(CodexSpec {
+        binary: fake.binary.display().to_string(),
+        model: Some("gpt-fake-large".into()),
+        effort: None,
+        workspace: fake.dir.clone(),
+        approval: false,
+    })
+}
+
+async fn send(engine: &CodexEngine, session: &mut Session, text: &str) -> CodexOutcome {
+    let cancel = CancellationToken::new();
+    let mut on_event = |_e: TurnEvent| {};
+    tokio::time::timeout(
+        Duration::from_secs(60),
+        engine.run_turn(session, text, &cancel, &Allow, &mut on_event),
+    )
+    .await
+    .expect("the turn ended")
+    .expect("the turn may run")
+}
+
+fn at(session: &Session) -> Mark {
+    thread_sync::mark(session).expect("a mark")
+}
+
+/// The log index of his message `text`.
+fn message(session: &Session, text: &str) -> usize {
+    session
+        .events()
+        .iter()
+        .position(|e| matches!(e, SessionEvent::UserMessage { text: t, .. } if t == text))
+        .expect("the message")
+}
+
+fn forks(fake: &Fake) -> Vec<(String, String)> {
+    fake.requests("thread/fork")
+        .iter()
+        .map(|c| {
+            (
+                c["params"]["threadId"].as_str().unwrap_or("").to_string(),
+                c["params"]["lastTurnId"].as_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect()
+}
+
+fn turn_threads(fake: &Fake) -> Vec<String> {
+    fake.requests("turn/start")
+        .iter()
+        .map(|c| c["params"]["threadId"].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_rewind_forks_the_thread_at_the_next_turn_and_its_undo_goes_back() {
+    let fake = Fake::new("plain");
+    let engine = engine(&fake);
+    let mut s = Session::new();
+    send(&engine, &mut s, "one").await;
+    send(&engine, &mut s, "two").await;
+    send(&engine, &mut s, "three").await;
+    let main = at(&s).thread;
+    assert_eq!(at(&s).turn.as_deref(), Some("turn_3"));
+    // No fork while the log and the thread agree.
+    assert!(forks(&fake).is_empty());
+
+    // Rewind to "two": nothing is asked of Codex.
+    let before = fake.calls().len();
+    s.rewind(message(&s, "two")).unwrap();
+    let rewind_at = s.events().len() - 1;
+    assert_eq!(fake.calls().len(), before);
+    assert_eq!(at(&s).id(), format!("{main}#turn_1"));
+
+    // The next turn forks at turn_1 and runs in the fork.
+    send(&engine, &mut s, "two again").await;
+    assert_eq!(forks(&fake), [(main.clone(), "turn_1".to_string())]);
+    let fork = at(&s).thread;
+    assert_ne!(fork, main);
+    assert_eq!(turn_threads(&fake).last().unwrap(), &fork);
+    // And the turn after it carries on there without another fork.
+    send(&engine, &mut s, "more").await;
+    assert_eq!(forks(&fake).len(), 1);
+
+    // Undo of the rewind: back on the old thread at turn_3, which is its
+    // end — the next turn runs there, unforked.
+    s.unrewind(rewind_at).unwrap();
+    thread_sync::after_unrewind(&mut s, rewind_at);
+    assert_eq!(at(&s).id(), format!("{main}#turn_3"));
+    send(&engine, &mut s, "after undo").await;
+    assert_eq!(forks(&fake).len(), 1);
+    assert_eq!(turn_threads(&fake).last().unwrap(), &main);
+}
+
+#[tokio::test]
+async fn a_rewind_survives_a_restart_and_a_forked_chat_never_writes_its_parents_thread() {
+    let fake = Fake::new("plain");
+    let first = engine(&fake);
+    let mut parent = Session::new();
+    send(&first, &mut parent, "one").await;
+    send(&first, &mut parent, "two").await;
+    let main = at(&parent).thread;
+    parent.rewind(message(&parent, "two")).unwrap();
+    // The app restarts between the rewind and the next message.
+    first.shutdown().await;
+    let second = engine(&fake);
+    send(&second, &mut parent, "two again").await;
+    assert_eq!(fake.processes(), 2);
+    assert_eq!(forks(&fake), [(main.clone(), "turn_1".to_string())]);
+
+    // A chat forked at the parent's newest turn: its first turn forks the
+    // thread even though the thread has no later turn.
+    let tip = at(&parent);
+    let mut child = Session::new();
+    let end = parent.events().len();
+    thread_sync::carry_to_fork(&parent, end, &mut child);
+    assert!(at(&child).must_fork);
+    let other = engine(&fake);
+    send(&other, &mut child, "in the fork").await;
+    let made = forks(&fake);
+    assert_eq!(made.len(), 2);
+    assert_eq!(made[1], (tip.thread.clone(), tip.turn.clone().unwrap()));
+    assert_ne!(at(&child).thread, tip.thread);
+    assert!(!at(&child).must_fork);
+    // The parent's next turn stays on its own thread.
+    send(&second, &mut parent, "parent goes on").await;
+    assert_eq!(at(&parent).thread, tip.thread);
+    assert_eq!(forks(&fake).len(), 2);
+}
+
+#[tokio::test]
+async fn send_now_goes_into_the_running_turn_and_is_refused_when_none_runs() {
+    let fake = Fake::new("slow");
+    let engine = std::sync::Arc::new(engine(&fake));
+    assert_eq!(
+        engine.steer("q0", CodexInput::text("too early")).await,
+        Err(steer::NOT_RUNNING.to_string())
+    );
+    let mut s = Session::new();
+    let cancel = CancellationToken::new();
+    let runner = engine.clone();
+    let stop = cancel.clone();
+    let turn = tokio::spawn(async move {
+        let mut events = Vec::new();
+        let mut on_event = |e: TurnEvent| events.push(e);
+        let out = runner
+            .run_turn(&mut s, "count", &stop, &Allow, &mut on_event)
+            .await
+            .unwrap();
+        (s, out, events)
+    });
+    // Once the turn streams, steer into it.
+    let mut steered = Err(String::new());
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if !fake.requests("turn/start").is_empty() {
+            steered = engine.steer("q1", CodexInput::text("also this")).await;
+            if steered.is_ok() {
+                break;
+            }
+        }
+    }
+    assert_eq!(steered, Ok(()));
+    cancel.cancel();
+    let (s, out, events) = tokio::time::timeout(Duration::from_secs(60), turn)
+        .await
+        .expect("the turn ended")
+        .unwrap();
+    assert!(out.interrupted);
+    let sent = fake.requests("turn/steer");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["params"]["expectedTurnId"], "turn_1");
+    assert_eq!(sent[0]["params"]["input"][0]["text"], "also this");
+    assert!(events.iter().any(
+        |e| matches!(e, TurnEvent::MessageDelivered { id, text, .. } if id == "q1" && text == "also this")
+    ));
+    // The log: his message, the reply so far, his steer, the rest.
+    let kinds: Vec<&str> = s
+        .events()
+        .iter()
+        .filter_map(|e| match e {
+            SessionEvent::UserMessage { .. } => Some("user"),
+            SessionEvent::AssistantMessage { .. } => Some("assistant"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(&kinds[..3], ["user", "assistant", "user"], "{kinds:?}");
+    // The turn is over: a steer now is the window's cue to send normally.
+    assert_eq!(
+        engine.steer("q2", CodexInput::text("late")).await,
+        Err(steer::NOT_RUNNING.to_string())
+    );
+}
+
+#[tokio::test]
+async fn compact_leaves_its_line_and_mark_and_its_undo_forks_before_it() {
+    let fake = Fake::new("plain");
+    let engine = engine(&fake);
+    let mut s = Session::new();
+    let cancel = CancellationToken::new();
+    assert!(engine.compact(&mut s, &cancel).await.is_err());
+    send(&engine, &mut s, "one").await;
+    let main = at(&s).thread;
+    assert!(!compact::on_compaction(&s));
+    engine.compact(&mut s, &cancel).await.expect("it compacts");
+    assert_eq!(
+        fake.requests("thread/compact/start")[0]["params"]["threadId"],
+        main.as_str()
+    );
+    assert!(s.events().iter().any(
+        |e| matches!(e, SessionEvent::Compaction { summary, .. } if summary == compact::NO_SUMMARY)
+    ));
+    assert_eq!(at(&s).id(), format!("{main}#turn_2"));
+    assert!(compact::on_compaction(&s));
+    // A turn on the compacted thread: no fork.
+    send(&engine, &mut s, "two").await;
+    assert!(forks(&fake).is_empty());
+    assert!(compact::on_compaction(&s));
+
+    // Undo: the log goes back to turn_1; the next turn forks there.
+    let back = compact::undo(&mut s).expect("an undo");
+    assert_eq!(back.id(), format!("{main}#turn_1"));
+    assert!(!compact::on_compaction(&s));
+    assert_eq!(
+        compact::undo(&mut s),
+        Err(compact::NOT_COMPACTED.to_string())
+    );
+    send(&engine, &mut s, "two, from the full chat").await;
+    assert_eq!(forks(&fake), [(main.clone(), "turn_1".to_string())]);
+    assert!(!compact::on_compaction(&s));
+}
+
+#[tokio::test]
+async fn a_failed_or_stopped_compaction_says_why_and_leaves_no_line() {
+    let fake = Fake::new("plain");
+    let engine = engine(&fake);
+    let mut s = Session::new();
+    send(&engine, &mut s, "one").await;
+    let cancel = CancellationToken::new();
+    fake.set("signed_out");
+    let why = engine.compact(&mut s, &cancel).await.unwrap_err();
+    assert_eq!(why, super::status::SIGNED_OUT);
+    fake.set("failed");
+    let why = engine.compact(&mut s, &cancel).await.unwrap_err();
+    assert!(
+        why.starts_with("Codex could not compact this chat: Error running remote compact task"),
+        "{why}"
+    );
+    // Stop reaches it.
+    fake.set("slow");
+    let stop = CancellationToken::new();
+    let later = stop.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        later.cancel();
+    });
+    let why = engine.compact(&mut s, &stop).await.unwrap_err();
+    assert!(why.starts_with("Compaction stopped"), "{why}");
+    assert_eq!(fake.requests("turn/interrupt").len(), 1);
+    assert!(
+        !s.events()
+            .iter()
+            .any(|e| matches!(e, SessionEvent::Compaction { .. }))
+    );
+    assert!(!compact::on_compaction(&s));
+    // The chat still stands at the thread's end: the next turn forks nothing.
+    fake.set("plain");
+    send(&engine, &mut s, "two").await;
+    assert!(forks(&fake).is_empty());
+}
+
+#[tokio::test]
+async fn codex_compacting_mid_reply_leaves_the_line_and_says_so() {
+    let fake = Fake::new("compacts");
+    let engine = engine(&fake);
+    let mut s = Session::new();
+    let out = send(&engine, &mut s, "one").await;
+    assert!(out.compacted);
+    assert!(s.events().iter().any(
+        |e| matches!(e, SessionEvent::Compaction { summary, .. } if summary == compact::NO_SUMMARY)
+    ));
+    // Not his Compact: nothing to undo.
+    assert!(!compact::on_compaction(&s));
+    fake.set("plain");
+    assert!(!send(&engine, &mut s, "two").await.compacted);
+}
+
+#[tokio::test]
+async fn an_aside_runs_in_a_fork_and_never_touches_the_chat() {
+    let fake = Fake::new("plain");
+    let engine = engine(&fake);
+    let mut s = Session::new();
+    send(&engine, &mut s, "one").await;
+    let main = at(&s);
+    let log_before = s.events().len();
+    let cancel = CancellationToken::new();
+    let mut said = String::new();
+    let mut on_event = |e: TurnEvent| {
+        if let TurnEvent::TextDelta { text } = e {
+            said.push_str(&text);
+        }
+    };
+    let ask = |text: &str| AsideAsk {
+        key: Some("aside-1".into()),
+        at: main.clone(),
+        input: CodexInput::text(text),
+        model: Some("gpt-fake-mini".into()),
+        effort: Some("low".into()),
+    };
+    let out = engine
+        .run_aside(ask("what was that?"), &cancel, &Allow, &mut on_event)
+        .await
+        .expect("the aside ran");
+    assert!(!out.is_error);
+    assert_eq!(out.model.as_deref(), Some("gpt-fake-mini"));
+    // A follow-up continues the same fork.
+    engine
+        .run_aside(ask("and then?"), &cancel, &Allow, &mut on_event)
+        .await
+        .expect("the follow-up ran");
+    assert_eq!(said, "Hello from Codex.Hello from Codex.");
+    assert_eq!(
+        forks(&fake),
+        [(main.thread.clone(), main.turn.clone().unwrap())]
+    );
+    let turns = fake.requests("turn/start");
+    assert_eq!(turns.len(), 3);
+    let fork = turns[1]["params"]["threadId"].as_str().unwrap().to_string();
+    assert_ne!(fork, main.thread);
+    assert_eq!(turns[2]["params"]["threadId"], fork.as_str());
+    assert_eq!(turns[1]["params"]["model"], "gpt-fake-mini");
+    assert_eq!(turns[1]["params"]["effort"], "low");
+    // The chat: its log and its mark are as they were, and its next turn
+    // runs on its own thread, unforked.
+    assert_eq!(s.events().len(), log_before);
+    assert_eq!(at(&s), main);
+    send(&engine, &mut s, "two").await;
+    assert_eq!(forks(&fake).len(), 1);
+    assert_eq!(turn_threads(&fake).last().unwrap(), &main.thread);
+}

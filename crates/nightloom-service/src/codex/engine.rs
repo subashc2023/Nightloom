@@ -88,6 +88,9 @@ pub struct CodexOutcome {
     pub limit: Option<CodexLimit>,
     pub is_error: bool,
     pub notices: Vec<String>,
+    /// Codex compacted its context during this turn (item 1121); the log
+    /// already has the line.
+    pub compacted: bool,
 }
 
 /// Whether a chat's log says it runs on Codex.
@@ -101,7 +104,8 @@ fn thread_of(session: &Session) -> Option<String> {
     session
         .agent_session()
         .filter(|(agent, _)| *agent == AGENT)
-        .map(|(_, id)| id.to_string())
+        .and_then(|(_, id)| super::thread_sync::Mark::parse(id))
+        .map(|at| at.thread)
 }
 
 /// Whether a Codex turn may run in this chat: a new chat, or one already
@@ -139,18 +143,23 @@ pub fn can_run_in(session: &Session) -> Result<(), String> {
 
 /// The process and what it has loaded.
 #[derive(Default)]
-struct Live {
-    client: Option<Client>,
+pub(super) struct Live {
+    pub(super) client: Option<Client>,
     /// The thread this process has started or resumed.
-    thread: Option<String>,
+    pub(super) thread: Option<String>,
 }
 
 /// One chat's engine. Cheap until its first turn (no process).
 pub struct CodexEngine {
     spec: Mutex<CodexSpec>,
     /// Held for a turn's length: one turn at a time per chat.
-    live: tokio::sync::Mutex<Live>,
+    pub(super) live: tokio::sync::Mutex<Live>,
     used: Mutex<Instant>,
+    /// Messages sent into the running turn (item 1121, `steer.rs`).
+    pub(super) steers: super::steer::Inbox,
+    /// Each aside's fork, by the aside's key, while this server lives
+    /// (item 1121, `aside.rs`).
+    pub(super) asides: Mutex<HashMap<String, String>>,
 }
 
 impl CodexEngine {
@@ -159,6 +168,8 @@ impl CodexEngine {
             spec: Mutex::new(spec),
             live: tokio::sync::Mutex::new(Live::default()),
             used: Mutex::new(Instant::now()),
+            steers: super::steer::Inbox::new(),
+            asides: Mutex::new(HashMap::new()),
         }
     }
 
@@ -186,7 +197,7 @@ impl CodexEngine {
             .elapsed()
     }
 
-    fn touch(&self) {
+    pub(super) fn touch(&self) {
         *self.used.lock().unwrap_or_else(|p| p.into_inner()) = Instant::now();
     }
 
@@ -196,6 +207,7 @@ impl CodexEngine {
         let mut live = self.live.lock().await;
         live.client = None;
         live.thread = None;
+        self.forget_asides();
     }
 
     /// Run one turn of `text` in `session`.
@@ -213,11 +225,35 @@ impl CodexEngine {
         approver: &dyn Approver,
         on_event: &mut (dyn FnMut(TurnEvent) + Send),
     ) -> Result<CodexOutcome, String> {
+        self.run_turn_with(
+            session,
+            super::attach::CodexInput::text(text),
+            cancel,
+            approver,
+            on_event,
+        )
+        .await
+    }
+
+    /// [`run_turn`](Self::run_turn) with his message's attachments (item
+    /// 1121, [`super::attach`]).
+    pub async fn run_turn_with(
+        &self,
+        session: &mut Session,
+        input: super::attach::CodexInput,
+        cancel: &CancellationToken,
+        approver: &dyn Approver,
+        on_event: &mut (dyn FnMut(TurnEvent) + Send),
+    ) -> Result<CodexOutcome, String> {
         can_run_in(session)?;
         let spec = self.spec();
         let mut live = self.live.lock().await;
         self.touch();
-        session.record_user(text);
+        session.record_user_with_attachments(
+            input.text.clone(),
+            input.images.clone(),
+            input.documents.clone(),
+        );
         let mut out = CodexOutcome {
             model: spec.model.clone(),
             ..CodexOutcome::default()
@@ -228,6 +264,7 @@ impl CodexEngine {
         if client.as_mut().is_none_or(Client::is_closed) {
             *client = None;
             *thread = None;
+            self.forget_asides();
             match start_server(&spec).await {
                 Ok(started) => *client = Some(started),
                 Err(why) => {
@@ -238,10 +275,23 @@ impl CodexEngine {
             }
         }
         let server = client.as_mut().expect("started above");
+        // Send-now reaches this turn from here to its end (`steer.rs`).
+        let mut steers = self.steers.open().await;
         let gone = turn(
-            server, thread, &spec, session, text, cancel, approver, on_event, &mut out,
+            server,
+            thread,
+            &spec,
+            session,
+            &input.user_input(),
+            cancel,
+            approver,
+            on_event,
+            &mut out,
+            &mut steers,
         )
         .await;
+        self.steers.close(&mut steers);
+        drop(steers);
         if gone {
             *client = None;
             *thread = None;
@@ -252,7 +302,7 @@ impl CodexEngine {
 }
 
 /// Start `codex app-server` in the chat's folder, or say why not in words.
-async fn start_server(spec: &CodexSpec) -> Result<Client, String> {
+pub(super) async fn start_server(spec: &CodexSpec) -> Result<Client, String> {
     let Some(binary) = status::find_binary(&spec.binary) else {
         return Err(status::not_installed(&spec.binary));
     };
@@ -270,7 +320,7 @@ async fn start_server(spec: &CodexSpec) -> Result<Client, String> {
 }
 
 /// The label a reply is logged under: the model asked for, else `codex`.
-fn label(spec: &CodexSpec, reported: Option<&str>) -> String {
+pub(super) fn label(spec: &CodexSpec, reported: Option<&str>) -> String {
     spec.model
         .clone()
         .or_else(|| reported.map(String::from))
@@ -279,7 +329,7 @@ fn label(spec: &CodexSpec, reported: Option<&str>) -> String {
 
 /// A turn that ended before any reply: the stand-in under his message, and
 /// the outcome saying why.
-fn unanswered(
+pub(super) fn unanswered(
     session: &mut Session,
     spec: &CodexSpec,
     out: &mut CodexOutcome,
@@ -316,13 +366,13 @@ fn largest_window() -> Value {
 
 /// Whether `thread/resume` was refused because the thread was never
 /// written to disk — started, and no turn ever ran in it.
-fn never_written(e: &ClientError) -> bool {
+pub(super) fn never_written(e: &ClientError) -> bool {
     matches!(e, ClientError::Rpc { message, .. }
         if message.to_ascii_lowercase().contains("no rollout found"))
 }
 
 /// Whether a refused request reads as "signed out".
-fn says_signed_out(e: &ClientError) -> bool {
+pub(super) fn says_signed_out(e: &ClientError) -> bool {
     let ClientError::Rpc { message, data, .. } = e else {
         return false;
     };
@@ -390,6 +440,8 @@ struct Stream {
     last_error: Option<Value>,
     resets_at: Option<i64>,
     notices: Vec<String>,
+    /// Codex compacted the thread's history during this turn (item 1121).
+    compacted: bool,
 }
 
 impl Stream {
@@ -526,6 +578,7 @@ impl Stream {
                     self.resets_at = Some(at);
                 }
             }
+            "thread/compacted" => self.compacted = true,
             "warning" => {
                 if let Some(m) = params.get("message").and_then(Value::as_str) {
                     self.notice(&format!("Codex: {m}"));
@@ -579,9 +632,7 @@ impl Stream {
                 let summary = translate::reasoning_summary(item);
                 self.thinking(id, &summary, sink);
             }
-            Some("contextCompaction") => {
-                self.notice("Codex compacted this conversation's history.");
-            }
+            Some("contextCompaction") => self.compacted = true,
             _ => {}
         }
     }
@@ -645,18 +696,33 @@ fn fold(acc: Usage, next: Usage) -> Usage {
 /// The thread, the turn and its stream. Returns whether the server is gone
 /// (exited, or killed after a Stop it did not honour).
 #[allow(clippy::too_many_arguments)]
-async fn turn(
+pub(super) async fn turn(
     client: &mut Client,
     loaded: &mut Option<String>,
     spec: &CodexSpec,
     session: &mut Session,
-    text: &str,
+    input: &[Value],
     cancel: &CancellationToken,
     approver: &dyn Approver,
     on_event: &mut (dyn FnMut(TurnEvent) + Send),
     out: &mut CodexOutcome,
+    steers: &mut super::steer::Receiver,
 ) -> bool {
     let cwd = spec.workspace.to_string_lossy().into_owned();
+
+    // Item 1121: the thread follows the log — after a rewind, an undone
+    // compaction or in a forked chat, the thread is forked where the log's
+    // newest live mark stands and the chat carries on in the fork.
+    if let Err(e) = super::thread_sync::follow_log(client, loaded, spec, session).await {
+        let gone = e == ClientError::Closed;
+        if says_signed_out(&e) {
+            unanswered(session, spec, out, status::SIGNED_OUT, true);
+        } else {
+            let why = format!("Codex could not go back to where this chat stands: {e}");
+            unanswered(session, spec, out, &why, false);
+        }
+        return gone;
+    }
 
     // The thread: the one the log names, resumed when this process has not
     // loaded it (a new process after a restart or a crash); else a new one,
@@ -752,7 +818,7 @@ async fn turn(
     // one, so a change on the rail needs no new thread.
     let mut params = json!({
         "threadId": thread_id,
-        "input": [{ "type": "text", "text": text }],
+        "input": input,
         "cwd": cwd,
         "approvalPolicy": spec.approval_policy(),
     });
@@ -778,6 +844,11 @@ async fn turn(
             return gone;
         }
     };
+
+    // Item 1121: which thread and turn this is, in the log before the reply.
+    if let Some(id) = started.pointer("/turn/id").and_then(Value::as_str) {
+        super::thread_sync::record_turn(session, &thread_id, id);
+    }
 
     let model = label(spec, out.model.as_deref());
     let mut rec = Recorder::new(&mut *session, model.clone());
@@ -814,6 +885,19 @@ async fn turn(
                 // starts one and resumes the thread.
                 gone = true;
                 break None;
+            }
+            Some(steer) = steers.recv() => {
+                // Send-now (item 1121): his message into the running turn.
+                let turn_id = st.turn_id.clone();
+                if let Some(delivered) =
+                    super::steer::deliver(client, &thread_id, turn_id.as_deref(), steer).await
+                {
+                    st.text_open = false;
+                    st.text_item = None;
+                    st.thinking_open = false;
+                    sink.emit(delivered);
+                }
+                continue;
             }
             next = client.next() => next,
         };
@@ -938,6 +1022,11 @@ async fn turn(
             }
             None => {}
         }
+    }
+    if st.compacted {
+        // Codex compacted mid-turn: the same line his Compact leaves.
+        session.record_compaction(super::compact::NO_SUMMARY);
+        out.compacted = true;
     }
     out.interrupted = reason == "stopped";
     out.is_error = failure.is_some();
@@ -1633,13 +1722,24 @@ mod tests {
             fake.requests("turn/start")[1]["params"]["threadId"],
             thread.as_str()
         );
-        // One thread id in the log, not one per turn.
-        let marks = session
+        // One thread in the log: the line a new thread writes, then each
+        // turn's mark (item 1121), all naming it.
+        let marks: Vec<String> = session
             .events()
             .iter()
-            .filter(|e| matches!(e, SessionEvent::AgentSession { .. }))
-            .count();
-        assert_eq!(marks, 1);
+            .filter_map(|e| match e {
+                SessionEvent::AgentSession { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                thread.clone(),
+                format!("{thread}#turn_1"),
+                format!("{thread}#turn_2")
+            ]
+        );
         assert_eq!(replies(&Session::load(&path).unwrap()).len(), 2);
     }
 

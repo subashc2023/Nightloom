@@ -44,6 +44,15 @@ Scenarios (the word names what the next turn does):
     questions        the server asks things this build does not answer (user input, permissions,
                      an MCP elicitation), then replies
     nodelta          a reply that arrives only as the completed item (no deltas)
+    compacts         a plain reply during which Codex compacts the thread (a `contextCompaction`
+                     item and `thread/compacted`)
+
+Item 1121 (shapes from the real 0.173.0 server, nightshift-code/notes/runner-design/
+1121-usage-pass-2026-12-03.md): each thread's turn ids are kept in FAKE_CODEX_DIR/threads.json, so
+`thread/turns/list` lists them, `thread/fork {threadId, lastTurnId}` makes a thread holding the turns
+through `lastTurnId` with the same ids (the parent untouched), `thread/compact/start` answers `{}` and
+runs as a turn (failing 401 in `signed_out`, waiting for `turn/interrupt` in `slow`), and
+`turn/steer {threadId, expectedTurnId, input}` answers `{turnId}` while that turn runs.
 """
 
 import json
@@ -91,6 +100,38 @@ def unwritten(add=None, drop=None):
         with LOG_LOCK, open(path, "w", encoding="utf-8") as f:
             f.write("".join(i + "\n" for i in ids))
     return ids
+
+
+STORE = {"threads": {}, "next": 0}
+
+
+def store(change=None):
+    """Each thread's turn ids and the turn counter (FAKE_CODEX_DIR/threads.json), across processes."""
+    global STORE
+    path = os.path.join(DIR, "threads.json") if DIR else ""
+    with LOG_LOCK:
+        if path:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    STORE = json.load(f)
+            except (OSError, ValueError):
+                pass
+        if change:
+            out = change(STORE)
+            if path:
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(STORE, f)
+            return out
+        return STORE
+
+
+def new_turn(thread):
+    def add(st):
+        st["next"] += 1
+        turn = "turn_%d" % st["next"]
+        st["threads"].setdefault(thread, []).append(turn)
+        return turn
+    return store(add)
 
 
 def send(message):
@@ -152,6 +193,7 @@ class Server:
         self.answers = {}  # server request id -> Queue
         self.interrupts = {}  # turn id -> Event
         self.windows = {}  # thread id -> the window its config asked for
+        self.running = set()  # turn ids in progress
 
     def window(self, thread):
         """As the real server: `config.model_context_window` clamped to the model's maximum, then
@@ -204,8 +246,34 @@ class Server:
         })
 
     def done(self, thread, turn, status="completed", error=None):
+        self.running.discard(turn)
         notify("turn/completed", {"threadId": thread, "turn": {
             "id": turn, "status": status, "items": [], "error": error}})
+
+    def run_compact(self, thread, turn, kind):
+        stop = self.interrupts[turn]
+        notify("turn/started", {"threadId": thread,
+                                "turn": {"id": turn, "status": "inProgress", "items": []}})
+        item = {"type": "contextCompaction", "id": "compact_%s" % turn}
+        notify("item/started", {"threadId": thread, "turnId": turn, "item": item})
+        if kind in ("signed_out", "unauthorized"):
+            error = {"message": "Error running remote compact task: unexpected status 401 Unauthorized: "
+                                "Missing bearer or basic authentication in header",
+                     "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 401}},
+                     "additionalDetails": None}
+            notify("error", {"threadId": thread, "turnId": turn, "error": error, "willRetry": False})
+            return self.done(thread, turn, "failed", error)
+        if kind == "failed":
+            error = {"message": "Error running remote compact task: stream disconnected",
+                     "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 503}}}
+            return self.done(thread, turn, "failed", error)
+        if kind == "slow":
+            stop.wait(4.0)
+            if stop.is_set():
+                return self.done(thread, turn, "interrupted")
+        notify("item/completed", {"threadId": thread, "turnId": turn, "item": item})
+        notify("thread/compacted", {"threadId": thread, "turnId": turn})
+        self.done(thread, turn)
 
     def run_turn(self, thread, turn, kind):
         stop = self.interrupts[turn]
@@ -337,6 +405,11 @@ class Server:
                 "type": "agentMessage", "id": "msg_1", "text": "Whole at once."}})
             self.usage(thread, turn)
             return self.done(thread, turn)
+        if kind == "compacts":
+            item = {"type": "contextCompaction", "id": "compact_1"}
+            notify("item/started", {"threadId": thread, "turnId": turn, "item": item})
+            notify("item/completed", {"threadId": thread, "turnId": turn, "item": item})
+            notify("thread/compacted", {"threadId": thread, "turnId": turn})
         # plain
         notify("item/started", {"threadId": thread, "turnId": turn,
                                 "item": {"type": "reasoning", "id": "rs_1", "summary": [], "content": []}})
@@ -400,6 +473,7 @@ class Server:
             thread = "thr_fake_%d_%d" % (os.getpid(), self.threads)
             unwritten(add=thread)
             self.windows[thread] = (params.get("config") or {}).get("model_context_window")
+            store(lambda st: st["threads"].setdefault(thread, []))
             ok({"thread": {"id": thread, "sessionId": thread, "preview": "", "ephemeral": False,
                            "modelProvider": "openai", "forkedFromId": None, "turns": []},
                 "model": params.get("model") or "gpt-fake-large", "modelProvider": "openai"})
@@ -418,8 +492,9 @@ class Server:
                 return err("threadId is required")
             unwritten(drop=thread)
             self.turns += 1
-            turn = "turn_%d" % self.turns
+            turn = new_turn(thread)
             self.interrupts[turn] = threading.Event()
+            self.running.add(turn)
             ok({"turn": {"id": turn, "status": "inProgress", "items": [], "error": None}})
             worker = threading.Thread(target=self.run_turn, args=(thread, turn, kind), daemon=True)
             return worker.start()
@@ -428,6 +503,44 @@ class Server:
             if stop is not None:
                 stop.set()
             return ok({})
+        if method == "thread/turns/list":
+            turns = list(store()["threads"].get(params.get("threadId"), []))
+            if params.get("sortDirection") == "desc":
+                turns.reverse()
+            if params.get("limit"):
+                turns = turns[:params["limit"]]
+            return ok({"data": [{"id": t, "status": "completed", "items": [], "error": None}
+                                for t in turns], "nextCursor": None})
+        if method == "thread/fork":
+            parent = params.get("threadId")
+            turns = list(store()["threads"].get(parent, []))
+            last = params.get("lastTurnId")
+            if last is not None:
+                if last not in turns:
+                    return err("turn %s was not found in thread %s" % (last, parent))
+                turns = turns[:turns.index(last) + 1]
+            self.threads += 1
+            thread = "thr_fork_%d_%d" % (os.getpid(), self.threads)
+            store(lambda st: st["threads"].__setitem__(thread, turns))
+            return ok({"thread": {"id": thread, "sessionId": thread, "forkedFromId": parent,
+                                  "ephemeral": bool(params.get("ephemeral")),
+                                  "turns": [{"id": t, "status": "completed", "items": []} for t in turns]},
+                       "model": params.get("model") or "gpt-fake-large", "modelProvider": "openai"})
+        if method == "thread/compact/start":
+            thread = params.get("threadId")
+            if not thread:
+                return err("threadId is required")
+            turn = new_turn(thread)
+            self.interrupts[turn] = threading.Event()
+            self.running.add(turn)
+            ok({})
+            worker = threading.Thread(target=self.run_compact, args=(thread, turn, kind), daemon=True)
+            return worker.start()
+        if method == "turn/steer":
+            turn = params.get("expectedTurnId")
+            if turn not in self.running:
+                return err("no active turn to steer")
+            return ok({"turnId": turn})
         return err("Unknown method: %s" % method, code=-32601)
 
 
