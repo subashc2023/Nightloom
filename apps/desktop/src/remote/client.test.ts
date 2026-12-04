@@ -888,3 +888,19 @@ describe("queuedNote (item 1121 wave 2 (d))", () => {
     expect(queuedNote(null)).toMatch(/Claude takes/);
   });
 });
+
+describe("chatEngineOf (item 1159)", () => {
+  it("names the chat's own engine from its log, not the Mac's rail", async () => {
+    const { chatEngineOf, queuedNote } = await import("./client");
+    const claude = [{ event: "user_message" }, { event: "agent_session", agent: "claude-code" }];
+    const gpt = [{ event: "agent_session", agent: "claude-code" }, { event: "agent_session", agent: "codex" }];
+    // The Mac's rail is on ChatGPT, the chat is a Claude chat: the note must not say ChatGPT.
+    expect(queuedNote(chatEngineOf(claude, "codex"))).toMatch(/Claude takes/);
+    expect(queuedNote(chatEngineOf(claude, "codex"))).not.toMatch(/ChatGPT/);
+    // The reverse: a ChatGPT chat while the rail is on Claude.
+    expect(queuedNote(chatEngineOf(gpt, "claude-code"))).toMatch(/goes to ChatGPT/);
+    // A chat with no log yet takes the rail's engine; one with a log but no record does not borrow it.
+    expect(chatEngineOf([], "codex")).toBe("codex");
+    expect(chatEngineOf([{ event: "user_message" }], "codex")).toBeNull();
+  });
+});
