@@ -29,7 +29,8 @@ export function closePicture(): void {
   const s = shown;
   if (!s) return;
   shown = null;
-  // Item 1138: the viewer plays its close (140 ms) before it goes.
+  // Item 1138: the close motion. Item 1138b: it plays on a stand-in (`pvClose`), so the viewer goes at once; `outro`
+  // only waits on in-transitions, which end at once on a close.
   void Promise.resolve(unmount(s.app, { outro: true })).finally(() => s.holder.remove());
 }
 
