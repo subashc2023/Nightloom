@@ -849,6 +849,8 @@ pub(crate) async fn connect(
         .store(false, std::sync::atomic::Ordering::SeqCst);
     // And Codex mode (item 1120).
     commands::codex::disconnect(&state);
+    // And Gemini (item 1125).
+    commands::gemini::disconnect(&state);
     *state.prompt.lock().await = PromptBuilt {
         off: spec.layers_off,
         edits: spec.layer_edits,

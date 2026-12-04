@@ -13,6 +13,7 @@ pub(crate) mod compact_cc;
 pub(crate) mod connect;
 pub(crate) mod context;
 pub(crate) mod edits;
+pub(crate) mod gemini;
 pub(crate) mod memory;
 pub(crate) mod menu;
 pub(crate) mod notes;

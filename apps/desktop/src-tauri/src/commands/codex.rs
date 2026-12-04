@@ -394,6 +394,7 @@ pub(crate) async fn connect_codex(
     *state.codex_spec.lock().unwrap_or_else(|p| p.into_inner()) = Some(spec);
     state.codex_live.store(true, Ordering::SeqCst);
     // One engine at a time, as `connect` and `connect_agent` keep it.
+    commands::gemini::disconnect(&state);
     *state.chat.lock().await = None;
     state.agents.disconnect();
     state.agent_live.store(false, Ordering::SeqCst);

@@ -20,7 +20,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nightloom_core::{Effect, Session, SessionEvent, Usage};
 use serde::Serialize;
@@ -143,6 +143,7 @@ pub struct GeminiEngine {
     pub(super) live: tokio::sync::Mutex<Live>,
     /// Each aside's session, by the aside's key, while this server lives.
     pub(super) asides: Mutex<HashMap<String, String>>,
+    used: Mutex<Instant>,
 }
 
 /// Why a step failed, for the stand-in under his message.
@@ -180,7 +181,20 @@ impl GeminiEngine {
             spec: Mutex::new(spec),
             live: tokio::sync::Mutex::new(Live::default()),
             asides: Mutex::new(HashMap::new()),
+            used: Mutex::new(Instant::now()),
         }
+    }
+
+    /// How long since its last turn or aside began or ended.
+    pub fn idle_for(&self) -> Duration {
+        self.used
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .elapsed()
+    }
+
+    pub(super) fn touch(&self) {
+        *self.used.lock().unwrap_or_else(|p| p.into_inner()) = Instant::now();
     }
 
     pub fn spec(&self) -> GeminiSpec {
@@ -224,6 +238,7 @@ impl GeminiEngine {
         can_run_in(session)?;
         let spec = self.spec();
         let mut live = self.live.lock().await;
+        self.touch();
         let plan = seed::plan(session);
         // Rendered before his message is recorded: the history it carries
         // must not hold this message twice.
@@ -266,6 +281,7 @@ impl GeminiEngine {
         if gone {
             self.forget(&mut live);
         }
+        self.touch();
         Ok(out)
     }
 

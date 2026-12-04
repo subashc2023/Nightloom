@@ -37,6 +37,7 @@ impl GeminiEngine {
         }
         let spec = self.spec();
         let mut live = self.live.lock().await;
+        self.touch();
         let mut out = GeminiOutcome {
             model: spec.model.clone(),
             ..GeminiOutcome::default()
@@ -83,6 +84,7 @@ impl GeminiEngine {
         if gone {
             self.forget(&mut live);
         }
+        self.touch();
         Ok(out)
     }
 
