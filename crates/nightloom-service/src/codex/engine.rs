@@ -297,6 +297,13 @@ fn unanswered(
     out.is_error = true;
 }
 
+/// Whether `thread/resume` was refused because the thread was never
+/// written to disk — started, and no turn ever ran in it.
+fn never_written(e: &ClientError) -> bool {
+    matches!(e, ClientError::Rpc { message, .. }
+        if message.to_ascii_lowercase().contains("no rollout found"))
+}
+
 /// Whether a refused request reads as "signed out".
 fn says_signed_out(e: &ClientError) -> bool {
     let ClientError::Rpc { message, data, .. } = e else {
@@ -313,9 +320,15 @@ fn says_signed_out(e: &ClientError) -> bool {
     });
     let m = message.to_ascii_lowercase();
     tagged
-        || ["unauthorized", "not signed in", "not logged in", "401"]
-            .iter()
-            .any(|p| m.contains(p))
+        || [
+            "unauthorized",
+            "not signed in",
+            "not logged in",
+            "authentication required",
+            "401",
+        ]
+        .iter()
+        .any(|p| m.contains(p))
 }
 
 /// The events of a turn, to the window and to the log.
@@ -631,8 +644,8 @@ async fn turn(
     // The thread: the one the log names, resumed when this process has not
     // loaded it (a new process after a restart or a crash); else a new one,
     // its id written down before the turn starts.
-    let thread_id = match thread_of(session) {
-        Some(id) if loaded.as_deref() == Some(id.as_str()) => id,
+    let resumable = match thread_of(session) {
+        Some(id) if loaded.as_deref() == Some(id.as_str()) => Some(id),
         Some(id) => {
             let resumed = client
                 .request_within(
@@ -641,19 +654,31 @@ async fn turn(
                     START_LIMIT,
                 )
                 .await;
-            if let Err(e) = resumed {
-                let gone = e == ClientError::Closed;
-                if says_signed_out(&e) {
-                    unanswered(session, spec, out, status::SIGNED_OUT, true);
-                } else {
-                    let why = format!("Codex could not resume this chat's thread: {e}");
-                    unanswered(session, spec, out, &why, false);
+            match resumed {
+                Ok(_) => {
+                    *loaded = Some(id.clone());
+                    Some(id)
                 }
-                return gone;
+                // A thread that never ran a turn was never written to disk
+                // (the real server, 0.173.0: "no rollout found for thread
+                // id …"): there is nothing to lose, so a new one is started.
+                Err(e) if never_written(&e) => None,
+                Err(e) => {
+                    let gone = e == ClientError::Closed;
+                    if says_signed_out(&e) {
+                        unanswered(session, spec, out, status::SIGNED_OUT, true);
+                    } else {
+                        let why = format!("Codex could not resume this chat's thread: {e}");
+                        unanswered(session, spec, out, &why, false);
+                    }
+                    return gone;
+                }
             }
-            *loaded = Some(id.clone());
-            id
         }
+        None => None,
+    };
+    let thread_id = match resumable {
+        Some(id) => id,
         None => {
             let mut params = json!({
                 "cwd": cwd,
@@ -1456,6 +1481,47 @@ mod tests {
         assert!(!reason.contains("401"));
         assert!(said(&session).contains("signed out"));
         assert_eq!(replies(&session)[0].1.as_deref(), Some(reason.as_str()));
+    }
+
+    #[tokio::test]
+    async fn the_real_signed_out_failure_is_marked_for_sign_in() {
+        // As the real server (0.173.0) ends a signed-out turn: retries on
+        // 401, then `httpConnectionFailed` with status 401.
+        let fake = Fake::new("signed_out");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let mut session = Session::new();
+        let cancel = CancellationToken::new();
+        let (out, _) = run(&engine, &mut session, "hello", &cancel, &allow()).await;
+        assert!(out.is_error);
+        let reason = out.stop_reason.unwrap();
+        assert!(
+            reason.starts_with(nightloom_core::SIGNED_OUT_REASON),
+            "{reason}"
+        );
+        assert!(!reason.contains("401"), "{reason}");
+    }
+
+    #[tokio::test]
+    async fn a_thread_that_never_ran_a_turn_is_started_again_not_resumed_forever() {
+        let fake = Fake::new("plain");
+        // A thread started, and the process gone before its first turn: the
+        // real server never wrote it, and refuses to resume it.
+        std::fs::write(fake.dir.join("unwritten"), "thr_never_written\n").unwrap();
+        let mut session = Session::new();
+        session.record_agent_session(AGENT, "thr_never_written");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let cancel = CancellationToken::new();
+        let (out, _) = run(&engine, &mut session, "hello", &cancel, &allow()).await;
+        assert!(!out.is_error, "{:?}", out.stop_reason);
+        assert_eq!(fake.requests("thread/resume").len(), 1);
+        assert_eq!(fake.requests("thread/start").len(), 1);
+        let thread = thread_of(&session).expect("the new thread");
+        assert_ne!(thread, "thr_never_written");
+        assert_eq!(
+            fake.requests("turn/start")[0]["params"]["threadId"],
+            thread.as_str()
+        );
+        assert_eq!(said(&session), "Hello from Codex.");
     }
 
     #[tokio::test]

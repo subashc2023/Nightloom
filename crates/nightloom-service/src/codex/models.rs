@@ -269,7 +269,10 @@ mod tests {
         assert_eq!(models(&binary, true, Some(&cache)).await.unwrap(), list);
         assert_eq!(asked(&fake), 2);
 
-        // Signed out with a cache: the last list known, even when forced.
+        // A refused list with a cache: the last list known, even when forced.
+        fake.set("list_refused");
+        assert_eq!(models(&binary, true, Some(&cache)).await.unwrap(), list);
+        // The real server (0.173.0) lists its models signed out.
         fake.set("signed_out");
         assert_eq!(models(&binary, true, Some(&cache)).await.unwrap(), list);
     }
@@ -277,7 +280,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn with_nothing_cached_the_failure_is_a_sentence() {
-        let fake = super::super::testkit::Fake::new("signed_out");
+        let fake = super::super::testkit::Fake::new("list_refused");
         let cache = fake.dir.join("codex-models.json");
         let err = models(&fake.binary.display().to_string(), false, Some(&cache))
             .await

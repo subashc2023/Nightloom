@@ -3,8 +3,12 @@
 
 Standard library only. It speaks what the build read of the Codex app-server protocol
 (nightshift-code/notes/runner-design/1120-codex-protocol-notes-2026-12-03.md): newline-delimited
-JSON-RPC over stdio with no "jsonrpc" field. It talks to no network, reads no account, and
-remembers nothing between runs: `thread/resume` is accepted for any id.
+JSON-RPC over stdio with no "jsonrpc" field. It talks to no network and reads no account.
+Shapes checked against the real `codex app-server` 0.173.0 on 2026-12-03 (its generated schema and a
+signed-out live run: nightshift-code/notes/runner-design/1120-verify-report-2026-12-03.md).
+Between runs it remembers one thing, in FAKE_CODEX_DIR: threads started that never ran a turn.
+`thread/resume` refuses those as the real server does ("no rollout found for thread id …": a thread
+is written to disk at its first turn) and accepts any other id.
 
 Run as the CLI would be:
 
@@ -29,7 +33,11 @@ Scenarios (the word names what the next turn does):
     limit            the turn fails: usageLimitExceeded (account/rateLimits/read answers with a reset)
     limit_noreset    the same, and account/rateLimits/read fails
     unauthorized     the turn fails: unauthorized
-    signed_out       `login status` exits 1; a turn fails as `unauthorized`; model/list fails
+    signed_out       as the real server signed out: `login status` exits 1, model/list still answers,
+                     a turn starts, retries on 401 (`error` with willRetry, a `warning`), then fails
+                     with codexErrorInfo {"httpConnectionFailed": {"httpStatusCode": 401}}
+    list_refused     `login status` exits 1 and model/list is refused (not seen from the real
+                     server, which lists models signed out; kept for the cache fallback)
     failed           the turn fails with a plain message after one delta
     slow             forty deltas a tenth of a second apart; `turn/interrupt` ends it interrupted
     die              two deltas, then the process exits (code 1) mid-reply
@@ -68,6 +76,21 @@ def log(entry):
     with LOG_LOCK:
         with open(os.path.join(DIR, "calls.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
+
+
+def unwritten(add=None, drop=None):
+    """The threads started that never ran a turn (FAKE_CODEX_DIR/unwritten, one id a line)."""
+    path = os.path.join(DIR, "unwritten") if DIR else ""
+    try:
+        with open(path, encoding="utf-8") as f:
+            ids = [l.strip() for l in f if l.strip()]
+    except OSError:
+        ids = []
+    if path and (add or drop):
+        ids = [i for i in ids if i != drop] + ([add] if add else [])
+        with LOG_LOCK, open(path, "w", encoding="utf-8") as f:
+            f.write("".join(i + "\n" for i in ids))
+    return ids
 
 
 def send(message):
@@ -181,8 +204,23 @@ class Server:
                      "codexErrorInfo": "usageLimitExceeded"}
             notify("error", {"threadId": thread, "turnId": turn, "error": error, "willRetry": False})
             return self.done(thread, turn, "failed", error)
-        if kind in ("unauthorized", "signed_out"):
-            error = {"message": "401 Unauthorized: sign in again", "codexErrorInfo": "unauthorized"}
+        if kind == "unauthorized":
+            error = {"message": "401 Unauthorized: sign in again", "codexErrorInfo": "unauthorized",
+                     "additionalDetails": None}
+            return self.done(thread, turn, "failed", error)
+        if kind == "signed_out":
+            said = ("unexpected status 401 Unauthorized: Missing bearer or basic authentication "
+                    "in header, url: https://api.openai.com/v1/responses")
+            for i in range(1, 3):
+                notify("error", {"threadId": thread, "turnId": turn, "willRetry": True, "error": {
+                    "message": "Reconnecting... %d/5" % i,
+                    "codexErrorInfo": {"responseStreamDisconnected": {"httpStatusCode": 401}},
+                    "additionalDetails": said, "misalignment": None}})
+            notify("warning", {"threadId": thread,
+                               "message": "Falling back from WebSockets to HTTPS transport. " + said})
+            error = {"message": said, "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 401}},
+                     "additionalDetails": None, "misalignment": None}
+            notify("error", {"threadId": thread, "turnId": turn, "error": error, "willRetry": False})
             return self.done(thread, turn, "failed", error)
         if kind == "failed":
             self.agent_message(thread, turn, "msg_1", ["Half a"])
@@ -326,14 +364,15 @@ class Server:
             send({"id": rid, "error": error})
 
         if method == "initialize":
-            return ok({"userAgent": "fake-codex/0.0.1", "platformFamily": "unix", "platformOs": "macos"})
+            return ok({"userAgent": "fake-codex/0.0.1", "codexHome": DIR or "/tmp/fake-codex-home",
+                       "platformFamily": "unix", "platformOs": "macos"})
         if not self.initialized:
             return err("Not initialized")
         kind = scenario()
         if method == "test/exit":
             os._exit(0)
         if method == "model/list":
-            if kind == "signed_out":
+            if kind == "list_refused":
                 return err("Not signed in", data={"type": "unauthorized"})
             return ok({"data": MODELS, "nextCursor": None})
         if method == "account/rateLimits/read":
@@ -347,18 +386,23 @@ class Server:
         if method == "thread/start":
             self.threads += 1
             thread = "thr_fake_%d_%d" % (os.getpid(), self.threads)
+            unwritten(add=thread)
             ok({"thread": {"id": thread, "sessionId": thread, "preview": "", "ephemeral": False,
-                           "modelProvider": "openai"}, "model": params.get("model") or "gpt-fake-large"})
+                           "modelProvider": "openai", "forkedFromId": None, "turns": []},
+                "model": params.get("model") or "gpt-fake-large", "modelProvider": "openai"})
             return notify("thread/started", {"thread": {"id": thread}})
         if method == "thread/resume":
             thread = params.get("threadId")
             if not thread:
                 return err("threadId is required")
+            if thread in unwritten():
+                return err("no rollout found for thread id %s" % thread)
             return ok({"thread": {"id": thread, "ephemeral": False}})
         if method == "turn/start":
             thread = params.get("threadId")
             if not thread:
                 return err("threadId is required")
+            unwritten(drop=thread)
             self.turns += 1
             turn = "turn_%d" % self.turns
             self.interrupts[turn] = threading.Event()
@@ -393,7 +437,7 @@ def main(argv):
         print("codex-cli 0.0.1-fake")
         return 0
     if argv[:2] == ["login", "status"]:
-        if scenario() == "signed_out":
+        if scenario() in ("signed_out", "list_refused"):
             print("Not logged in")
             return 1
         # A real CLI prints who is signed in here; the app must never show or keep this line.
