@@ -45,6 +45,11 @@ pub const LINES_FILE: &str = "turn-usage.jsonl";
 pub const FIT_FILE: &str = "usage-fit-2.json";
 /// Replies that ran alone before the estimate is offered.
 pub const FIT_MIN_REPLIES: u32 = 5;
+/// The window sizes fitted over all of this Mac's spend (item 1126,
+/// 2026-12-03), in the config directory: written by nightshift's
+/// `bin/usage_windows.py --write`. Preferred over [`FIT_FILE`] when the
+/// reply's model family is in it.
+pub const WINDOWS_FILE: &str = "usage-windows.json";
 /// Turns waiting for an end reading; the oldest go past this.
 const MAX_PENDING: usize = 64;
 
@@ -116,6 +121,64 @@ pub struct Estimate {
     pub seven_day: Option<f64>,
     /// How many lone replies the fit was made from.
     pub replies: u32,
+    /// Set when the estimate came from [`Windows`] instead: how many
+    /// intervals between plan readings that fit was made from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intervals: Option<u32>,
+}
+
+/// API-equivalent dollars that fill a whole window, per model family
+/// (`opus`, `sonnet`, `haiku`, `fable`), fitted over every Claude Code
+/// session on this Mac against the plan readings (item 1126). The lone-reply
+/// [`Fit`] sees only Nightloom's own replies and read ~$50 per 5h; this one
+/// read ~$154 (Opus) and ~$89 (Fable) on 2026-12-03.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Windows {
+    #[serde(default)]
+    pub five_hour_usd: std::collections::BTreeMap<String, f64>,
+    #[serde(default)]
+    pub seven_day_usd: std::collections::BTreeMap<String, f64>,
+    #[serde(default)]
+    pub intervals: u32,
+}
+
+/// A model id's family key in [`Windows`].
+pub fn family(model: &str) -> Option<&'static str> {
+    let m = model.to_ascii_lowercase();
+    ["opus", "sonnet", "haiku", "fable"]
+        .into_iter()
+        .find(|f| m.contains(f))
+}
+
+impl Windows {
+    /// `cost` as a share of each window for `model`'s family; `None` when
+    /// the family is not in the file.
+    pub fn estimate(&self, cost: Option<f64>, model: Option<&str>) -> Option<Estimate> {
+        let cost = cost.filter(|c| *c > 0.0)?;
+        let fam = family(model?)?;
+        let at = |m: &std::collections::BTreeMap<String, f64>| {
+            m.get(fam).filter(|u| **u > 0.0).map(|u| cost / u * 100.0)
+        };
+        let five_hour = at(&self.five_hour_usd);
+        five_hour?;
+        Some(Estimate {
+            five_hour,
+            seven_day: at(&self.seven_day_usd),
+            replies: 0,
+            intervals: Some(self.intervals),
+        })
+    }
+}
+
+/// The window fit for `model` when it covers its family, else the
+/// lone-reply fit.
+pub fn estimate_with(
+    fit: &Fit,
+    windows: &Windows,
+    cost: Option<f64>,
+    model: Option<&str>,
+) -> Option<Estimate> {
+    windows.estimate(cost, model).or_else(|| fit.estimate(cost))
 }
 
 /// One reply's line in [`LINES_FILE`].
@@ -167,6 +230,7 @@ impl Fit {
             five_hour: at(self.five_hour, self.cost_five_hour),
             seven_day: at(self.seven_day, self.cost_seven_day),
             replies: self.replies,
+            intervals: None,
         })
     }
 
@@ -261,6 +325,7 @@ struct Pending {
     started_at_ms: i64,
     ended_at_ms: i64,
     cost_usd: Option<f64>,
+    model: Option<String>,
     concurrent: bool,
     /// Turns that began after this one ended, before its end reading.
     later: Vec<u64>,
@@ -308,7 +373,14 @@ impl Tracker {
         id
     }
 
-    fn end(&mut self, id: u64, target: Option<usize>, cost_usd: Option<f64>, at_ms: i64) {
+    fn end(
+        &mut self,
+        id: u64,
+        target: Option<usize>,
+        cost_usd: Option<f64>,
+        model: Option<String>,
+        at_ms: i64,
+    ) {
         let Some(i) = self.active.iter().position(|a| a.id == id) else {
             return;
         };
@@ -321,6 +393,7 @@ impl Tracker {
                 started_at_ms: a.started_at_ms,
                 ended_at_ms: at_ms,
                 cost_usd,
+                model,
                 concurrent: a.concurrent,
                 later: Vec::new(),
             });
@@ -351,10 +424,15 @@ impl Tracker {
             return;
         }
         let mut fit = fit_path.as_deref().map(read_fit).unwrap_or_default();
+        let windows = fit_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|d| read_windows(&d.join(WINDOWS_FILE)))
+            .unwrap_or_default();
         let mut fit_changed = false;
         for p in due {
             let shared = p.concurrent || p.later.iter().any(|id| Some(*id) != from);
-            let line = line_of(
+            let mut line = line_of(
                 p.target,
                 (p.started_at_ms, p.ended_at_ms),
                 &p.start,
@@ -363,6 +441,9 @@ impl Tracker {
                 p.cost_usd,
                 &fit,
             );
+            if let Some(e) = windows.estimate(p.cost_usd, p.model.as_deref()) {
+                line.est = Some(e);
+            }
             append_line(&p.dir, &line);
             fit_changed |= fit.add(&line);
         }
@@ -386,12 +467,12 @@ pub fn begin(dir: &Path) -> TurnGuard {
 }
 
 impl TurnGuard {
-    /// The turn ended: `target` is its last reply's index in the log, and
-    /// `cost_usd` the CLI's estimate for the whole turn. It waits for the
-    /// next reading; a turn with no start reading or no reply records
-    /// nothing.
-    pub fn end(self, target: Option<usize>, cost_usd: Option<f64>) {
-        tracker().end(self.id, target, cost_usd, now_ms());
+    /// The turn ended: `target` is its last reply's index in the log,
+    /// `cost_usd` the CLI's estimate for the whole turn and `model` the
+    /// model it ran on. It waits for the next reading; a turn with no start
+    /// reading or no reply records nothing.
+    pub fn end(self, target: Option<usize>, cost_usd: Option<f64>, model: Option<String>) {
+        tracker().end(self.id, target, cost_usd, model, now_ms());
         std::mem::forget(self);
     }
 }
@@ -418,9 +499,21 @@ pub fn reading(key: Option<&Path>, r: Reading) {
 /// fork beside the chat's turns — so its reply shows the estimate a chat
 /// reply shows beside its measured rise. `None` before the fit has
 /// enough replies, or with no cost.
-pub fn estimate_cost(cost: Option<f64>) -> Option<Estimate> {
-    let path = crate::project::config_dir()?.join(FIT_FILE);
-    read_fit(&path).estimate(cost)
+pub fn estimate_cost(cost: Option<f64>, model: Option<&str>) -> Option<Estimate> {
+    let dir = crate::project::config_dir()?;
+    estimate_with(
+        &read_fit(&dir.join(FIT_FILE)),
+        &read_windows(&dir.join(WINDOWS_FILE)),
+        cost,
+        model,
+    )
+}
+
+fn read_windows(path: &Path) -> Windows {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
 }
 
 fn read_fit(path: &Path) -> Fit {
@@ -549,6 +642,41 @@ mod tests {
     }
 
     #[test]
+    fn the_window_fit_prices_by_model_family_and_falls_back() {
+        let w: Windows = serde_json::from_str(
+            r#"{"five_hour_usd":{"opus":150.0,"fable":90.0},"seven_day_usd":{"opus":1000.0},"intervals":517}"#,
+        )
+        .unwrap();
+        let e = w.estimate(Some(15.0), Some("claude-opus-5-5")).unwrap();
+        assert_eq!(e.five_hour, Some(10.0));
+        assert_eq!(e.seven_day, Some(1.5));
+        assert_eq!(e.intervals, Some(517));
+        let f = w.estimate(Some(9.0), Some("claude-fable-5-2")).unwrap();
+        assert_eq!(f.five_hour, Some(10.0));
+        assert_eq!(f.seven_day, None);
+        // a family not in the file, or no model: the lone-reply fit
+        assert!(w.estimate(Some(1.0), Some("claude-haiku-4-5")).is_none());
+        let fit = Fit {
+            replies: 5,
+            cost_five_hour: 10.0,
+            five_hour: 20.0,
+            cost_seven_day: 10.0,
+            seven_day: 2.0,
+        };
+        let g = estimate_with(&fit, &w, Some(1.0), None).unwrap();
+        assert_eq!((g.five_hour, g.intervals), (Some(2.0), None));
+        assert!(
+            estimate_with(
+                &fit,
+                &Windows::default(),
+                Some(1.0),
+                Some("claude-opus-5-5")
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
     fn the_fit_takes_lone_replies_and_estimates_from_cost() {
         let mut fit = Fit::default();
         for _ in 0..FIT_MIN_REPLIES {
@@ -616,7 +744,7 @@ mod tests {
         // is its end, and A is not shared (B's own spend comes after it).
         let a1 = t.begin(&a, 0);
         t.reading(Some(a.as_path()), r(40.0, 10.0, 10), fit.clone());
-        t.end(a1, Some(3), Some(0.2), 20);
+        t.end(a1, Some(3), Some(0.2), None, 20);
         assert!(read_lines(&a).is_empty(), "waits for the end reading");
         let b1 = t.begin(&b, 30);
         t.reading(Some(b.as_path()), r(42.0, 11.0, 40), fit.clone());
@@ -629,8 +757,8 @@ mod tests {
         // A turn in A while B's is still going: both shared.
         let a2 = t.begin(&a, 50);
         t.reading(Some(a.as_path()), r(42.0, 11.0, 60), fit.clone());
-        t.end(a2, Some(9), Some(0.1), 70);
-        t.end(b1, Some(5), Some(0.3), 80);
+        t.end(a2, Some(9), Some(0.1), None, 70);
+        t.end(b1, Some(5), Some(0.3), None, 80);
         // The plan chip's refresh closes both.
         t.reading(None, r(45.0, 11.0, 90), fit.clone());
         let a_lines = read_lines(&a);
@@ -643,7 +771,7 @@ mod tests {
         // A reading taken before a turn ended does not close it.
         let a3 = t.begin(&a, 100);
         t.reading(Some(a.as_path()), r(45.0, 11.0, 110), fit.clone());
-        t.end(a3, Some(12), None, 120);
+        t.end(a3, Some(12), None, None, 120);
         t.reading(None, r(46.0, 11.0, 115), fit.clone());
         assert_eq!(read_lines(&a).len(), 2);
 
@@ -664,7 +792,7 @@ mod tests {
         // A turn dropped without `end` (an error, a Stop) records nothing.
         t.reading(Some(b.as_path()), r(46.0, 11.0, 141), fit.clone());
         t.drop_turn(b2);
-        t.end(c1, None, None, 150);
+        t.end(c1, None, None, None, 150);
         t.reading(None, r(47.0, 11.0, 160), fit.clone());
         assert_eq!(read_lines(&b).len(), 1);
 

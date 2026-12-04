@@ -29,7 +29,7 @@ export interface TurnUsageLine {
    *  before 2026-11-12, whose cost is the chat's running total at the
    *  reply's end — neither it nor the estimate made from it is shown. */
   own?: boolean;
-  est?: { five_hour: number | null; seven_day: number | null; replies: number } | null;
+  est?: { five_hour: number | null; seven_day: number | null; replies: number; intervals?: number | null } | null;
   start_at_ms: number;
   end_at_ms: number;
 }
@@ -89,13 +89,21 @@ export function replyUsageView(line: TurnUsageLine | null | undefined): ReplyUsa
     ].filter(Boolean);
     if (e.length > 0)
       lines.push(
-        `Estimate from this reply's API-equivalent cost ($${line.cost_usd.toFixed(2)}) at the rate fitted over ${est.replies} replies that ran alone: ${e.join(", ")}.`,
+        `Estimate from this reply's API-equivalent cost ($${line.cost_usd.toFixed(2)}) at ${fitWords(est)}: ${e.join(", ")}.`,
       );
   }
   if (line.shared)
     lines.push("Shared: another chat's turn ran in between; its use is in the measured figure and cannot be separated.");
   lines.push("Use outside Nightloom (the terminal's Claude Code, a night run, the Claude app) is in it too and is not flagged.");
   return { text, title: lines.join("\n") };
+}
+
+/** Which fit an estimate came from (item 1126): this model's window size,
+ *  fitted over all of this Mac's Claude use, else the lone-reply rate. */
+export function fitWords(est: { replies: number; intervals?: number | null }): string {
+  return est.intervals != null
+    ? `this model's window size, fitted over ${est.intervals} stretches of all this Mac's Claude use`
+    : `the rate fitted over ${est.replies} replies that ran alone`;
 }
 
 /** The lines by the reply they belong to; the latest wins on a repeat. */
@@ -113,7 +121,7 @@ export function byTarget(lines: TurnUsageLine[]): Map<number, TurnUsageLine> {
  * replies (`ask_aside`'s `plan_est`), marked `≈` as the chat's estimates are.
  */
 export function estimateView(
-  est: { five_hour: number | null; seven_day: number | null; replies: number } | null | undefined,
+  est: { five_hour: number | null; seven_day: number | null; replies: number; intervals?: number | null } | null | undefined,
   costUsd: number | null | undefined,
 ): ReplyUsageView | null {
   if (!est) return null;
@@ -126,7 +134,7 @@ export function estimateView(
   return {
     text,
     title: [
-      `This answer's share of the plan, estimated from its API-equivalent cost${cost} at the rate fitted over ${est.replies} chat replies that ran alone.`,
+      `This answer's share of the plan, estimated from its API-equivalent cost${cost} at ${fitWords(est)}.`,
       "An aside takes no plan readings of its own (it runs beside the chat's turns), so there is no measured rise to show.",
     ].join("\n"),
   };
