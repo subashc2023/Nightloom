@@ -405,9 +405,11 @@ async fn not_installed_and_another_engines_chat_are_refused_in_words() {
     let mut s = Session::new();
     let (out, _) = run(&engine, &mut s, "hi", &Scripted::new(Decision::Allow)).await;
     assert!(out.is_error);
-    assert_eq!(
-        out.stop_reason.unwrap(),
-        "Install the Antigravity CLI first"
+    // The turn's error line carries "error: " before the sentence.
+    assert!(
+        out.stop_reason
+            .unwrap()
+            .ends_with("Install the Antigravity CLI first")
     );
 
     let engine = GeminiEngine::new(spec(&fake));
