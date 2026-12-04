@@ -956,6 +956,20 @@
   .aside-view-quote :global(p) {
     margin: 0;
   }
+  /* Item 1142: the passage he highlighted, at the aside's head and over its thread, in Jarvis wears his sent quote's look (UserBubble's `.user-quote`): the lock-on bracket
+     on the accent wash, drawn by backgrounds and a shadow only (fixed to the box, so a scrolling quote's ticks stay
+     put; no text added). */
+  :global(:where(:root:not([data-layout="classic"]))) .aside-head-quote,
+  :global(:where(:root:not([data-layout="classic"]))) .aside-view-quote {
+    border-left: 0;
+    border-radius: 0 var(--r1) var(--r1) 0;
+    background:
+      linear-gradient(var(--accent), var(--accent)) top left / 7px 1.5px no-repeat,
+      linear-gradient(var(--accent), var(--accent)) bottom left / 7px 1.5px no-repeat,
+      linear-gradient(90deg, color-mix(in srgb, var(--accent) 10%, transparent), color-mix(in srgb, var(--accent) 2%, transparent) 75%);
+    box-shadow: inset 2px 0 0 var(--accent);
+    color: var(--ink2);
+  }
   /* ~~`.aside-view-q` / `-a` / `-wait`~~ — `AsideThread.svelte` since
      backlog 283 (Classic only since item 674); the box is the chat's composer. */
   /* Item 763 H5: Home's Start cards in an aside — at most a third of the card, scrolling inside. */

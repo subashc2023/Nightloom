@@ -289,8 +289,16 @@
            pages" (2026-09-11 review). -->
       {#if T.nightshiftBlockers > 0 || T.nightshiftNewPage}
         <span class="badges">
-          {#if T.nightshiftBlockers > 0}<span class="badge" use:tip={`${T.nightshiftBlockers} held blocker(s)\nThey wait on you`}>{T.nightshiftBlockers} held</span>{/if}
-          {#if T.nightshiftNewPage}<span class="badge page" use:tip={"An unread morning page"}>new page</span>{/if}
+          <!-- Item 1140: the same Jarvis read-out as Home's count (app.css `.j-read`), amber held, the signal for a page. -->
+          {#if T.nightshiftBlockers > 0}{#key T.nightshiftBlockers}<span class="badge j-read" use:tip={`${T.nightshiftBlockers} held blocker(s)\nThey wait on you`}
+                ><i class="jr-dot" aria-hidden="true"></i><span class="jr-n">{T.nightshiftBlockers}</span> <span class="jr-w">held</span><i class="jr-bk l" aria-hidden="true"></i><i
+                  class="jr-bk r"
+                  aria-hidden="true"
+                ></i></span
+              >{/key}{/if}
+          {#if T.nightshiftNewPage}<span class="badge page j-read sig" use:tip={"An unread morning page"}
+              ><i class="jr-dot" aria-hidden="true"></i><span class="jr-w">new page</span><i class="jr-bk l" aria-hidden="true"></i><i class="jr-bk r" aria-hidden="true"></i></span
+            >{/if}
         </span>
       {/if}
     </button>
@@ -1116,7 +1124,7 @@
   }
   /* ~~Pills~~ — item 534: mono read-outs on a soft fill, amber for open
      blockers (his to answer), the signal for an unread morning page. */
-  .badge {
+  .badge:not(:global(.j-read)) {
     font-family: var(--mono);
     font-size: 10.5px;
     color: var(--accent-ink);
@@ -1126,7 +1134,7 @@
     font-weight: 400;
     white-space: nowrap;
   }
-  .badge.page {
+  .badge.page:not(:global(.j-read)) {
     color: var(--signal-ink);
     background: var(--signal-soft);
   }

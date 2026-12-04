@@ -272,6 +272,13 @@
     box-shadow: inset 3px 0 0 var(--accent);
     color: var(--dim);
   }
+  /* Item 1142: in Jarvis, the line as his sent quote draws it (UserBubble's `.user-quote`): a thinner lit rail on
+     the accent wash. Colour and shadow only: the glyphs stay where the textarea has them. */
+  :global(:where(:root:not([data-layout="classic"]))) .ml.q {
+    box-shadow: inset 2px 0 0 var(--accent);
+    background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 10%, transparent), color-mix(in srgb, var(--accent) 2%, transparent) 75%);
+    color: var(--ink2);
+  }
   .qm {
     opacity: 0.45;
   }
@@ -301,6 +308,16 @@
     background: var(--q-ground, var(--sheet));
     box-shadow: inset 3px 0 0 var(--accent);
     color: var(--dim);
+  }
+  /* Item 1142: the rendered quote in Jarvis — the sent quote's bracket and wash, over the box's own ground. */
+  :global(:where(:root:not([data-layout="classic"]))) .q-render {
+    background:
+      linear-gradient(var(--accent), var(--accent)) top left / 7px 1.5px no-repeat,
+      linear-gradient(var(--accent), var(--accent)) bottom left / 7px 1.5px no-repeat,
+      linear-gradient(90deg, color-mix(in srgb, var(--accent) 10%, transparent), color-mix(in srgb, var(--accent) 2%, transparent) 75%),
+      var(--q-ground, var(--sheet));
+    box-shadow: inset 2px 0 0 var(--accent);
+    color: var(--ink2);
   }
   .q-render :global(p) {
     margin: 0;
