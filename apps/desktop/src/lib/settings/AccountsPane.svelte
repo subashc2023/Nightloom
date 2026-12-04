@@ -1,6 +1,6 @@
 <script lang="ts">
   // Settings → Accounts (nightshift item 1120): a row per subscription —
-  // Claude (Claude Code) and ChatGPT (Codex) — signed in or out, with Sign
+  // Claude (Claude Code), ChatGPT (Codex) and, item 1125, Gemini (Antigravity) — signed in or out, with Sign
   // in / Sign out. A thin view: the rows are `accountsPane.ts`, the state and
   // the actions `accounts.svelte.ts`. Mounted inside the pane's card by
   // SettingsModal.
@@ -60,7 +60,7 @@
 </script>
 
 <div class="acc">
-  {#each [r.claude, r.codex] as row (row.id)}
+  {#each [r.claude, r.codex, r.gemini] as row (row.id)}
     <div class="acct" role="group" aria-label={`${row.name} account`}>
     <SettingRow fold={`accounts/${row.id}`}>
       {#snippet label()}
@@ -103,7 +103,7 @@
     <button
       class="ns-btn ghost small"
       disabled={accounts.checking}
-      use:tip={"Check again\nReads both sign-ins"}
+      use:tip={"Check again\nReads every sign-in"}
       onclick={() => void refreshAccounts(true)}>{accounts.checking ? "Checking…" : "Check again"}</button
     >
   </div>

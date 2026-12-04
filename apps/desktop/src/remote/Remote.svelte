@@ -4302,9 +4302,9 @@
             dot={(pid) => (pid === NO_PROJECT ? "k-dim" : `p2-h${projectHue(pid)}`)}
             {rail}
             modelWord={pillFull}
-            readout={`${remote.engine === "claude-code" ? "Claude Code" : remote.engine === "codex" ? "ChatGPT" : (remote.engine ?? "No engine")} · ${active === "away" ? "Away" : "the Mac"}${ready ? "" : ` · ${link !== "online" ? status : remote.busy ? "busy in another chat" : status}`}${usage && usage.plan.five_hour !== null ? ` · 5h ${Math.round(usage.plan.five_hour)}%` : ""}${usage && usage.plan.seven_day !== null ? ` · week ${Math.round(usage.plan.seven_day)}%` : ""}`}
+            readout={`${remote.engine === "claude-code" ? "Claude Code" : remote.engine === "codex" ? "ChatGPT" : remote.engine === "gemini" ? "Gemini" : (remote.engine ?? "No engine")} · ${active === "away" ? "Away" : "the Mac"}${ready ? "" : ` · ${link !== "online" ? status : remote.busy ? "busy in another chat" : status}`}${usage && usage.plan.five_hour !== null ? ` · 5h ${Math.round(usage.plan.five_hour)}%` : ""}${usage && usage.plan.seven_day !== null ? ` · week ${Math.round(usage.plan.seven_day)}%` : ""}`}
             tone={ready ? "ok" : link === "online" && remote.busy ? "run" : "bad"}
-            runsOn={`${active === "away" ? "Away" : "the Mac"} · ${remote.engine === "claude-code" ? "Claude Code" : remote.engine === "codex" ? "ChatGPT" : (remote.engine ?? "no engine")}`}
+            runsOn={`${active === "away" ? "Away" : "the Mac"} · ${remote.engine === "claude-code" ? "Claude Code" : remote.engine === "codex" ? "ChatGPT" : remote.engine === "gemini" ? "Gemini" : (remote.engine ?? "no engine")}`}
             note={`Your first message starts the chat on ${active === "away" ? "Away" : "the Mac"}.`}
             bind:open={ncOpen}
             onproject={chooseProject}
@@ -4852,7 +4852,7 @@
         <UsageLine {usage} />
         <div class="drawer-foot">
           <span class="dot" class:ok={link === "online"} class:bad={link !== "online"}></span>
-          {link === "online" && fil && active === "mac" ? `Mac online${remote.engine ? ` · ${remote.engine === "claude-code" ? "Claude Code" : remote.engine === "codex" ? "ChatGPT" : remote.engine}` : ""}` : link === "online" ? `${whereLine(active, true, tried, hosts)}${remote.engine ? ` · ${remote.engine === "claude-code" ? "Claude Code" : remote.engine === "codex" ? "ChatGPT" : remote.engine}` : ""}` : status}
+          {link === "online" && fil && active === "mac" ? `Mac online${remote.engine ? ` · ${remote.engine === "claude-code" ? "Claude Code" : remote.engine === "codex" ? "ChatGPT" : remote.engine === "gemini" ? "Gemini" : remote.engine}` : ""}` : link === "online" ? `${whereLine(active, true, tried, hosts)}${remote.engine ? ` · ${remote.engine === "claude-code" ? "Claude Code" : remote.engine === "codex" ? "ChatGPT" : remote.engine === "gemini" ? "Gemini" : remote.engine}` : ""}` : status}
         </div>
       </nav>
 

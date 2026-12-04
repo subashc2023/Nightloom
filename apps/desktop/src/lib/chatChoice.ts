@@ -29,6 +29,8 @@ export interface ChatChoice {
   /** The ChatGPT model on the `codex` engine (item 1120). Absent on a
    *  choice stored before it, which reads as "" — Codex's default. */
   codexModel?: string;
+  /** Item 1125: the Gemini model on the `gemini` engine; absent reads as "" — Antigravity's default. */
+  geminiModel?: string;
 }
 
 /** Every chat's choice, and the one a New chat starts on. */
@@ -49,11 +51,12 @@ export function choiceOf(d: ConnectionDraft): ChatChoice {
   // the four fields it always was, so every stored choice compares as before.
   const c: ChatChoice = { engine: d.engine, provider: d.provider, model: d.model, agentModel: d.agentModel };
   if (d.codexModel) c.codexModel = d.codexModel;
+  if (d.geminiModel) c.geminiModel = d.geminiModel;
   return c;
 }
 
 export function sameChoice(a: ChatChoice, b: ChatChoice): boolean {
-  return a.engine === b.engine && a.provider === b.provider && a.model === b.model && a.agentModel === b.agentModel && (a.codexModel ?? "") === (b.codexModel ?? "");
+  return a.engine === b.engine && a.provider === b.provider && a.model === b.model && a.agentModel === b.agentModel && (a.codexModel ?? "") === (b.codexModel ?? "") && (a.geminiModel ?? "") === (b.geminiModel ?? "");
 }
 
 /** A stored choice, strictly: anything malformed reads as none. */
@@ -66,6 +69,7 @@ export function readChoice(v: unknown): ChatChoice | null {
   if (typeof o.provider !== "string" || typeof o.model !== "string" || typeof o.agentModel !== "string") return null;
   const c: ChatChoice = { engine, provider: o.provider, model: o.model, agentModel: o.agentModel };
   if (typeof o.codexModel === "string" && o.codexModel) c.codexModel = o.codexModel;
+  if (typeof o.geminiModel === "string" && o.geminiModel) c.geminiModel = o.geminiModel;
   return c;
 }
 
@@ -132,6 +136,7 @@ export function applyChoice(d: ConnectionDraft, c: ChatChoice): boolean {
   d.model = c.model;
   d.agentModel = c.agentModel;
   d.codexModel = c.codexModel ?? "";
+  d.geminiModel = c.geminiModel ?? "";
   return true;
 }
 

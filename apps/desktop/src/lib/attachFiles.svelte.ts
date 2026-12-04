@@ -9,7 +9,7 @@
  * sits (`updateAttachment`, the wave 5 review fix 51798f5).
  */
 import { app, addToast as toastNow } from "./state.svelte";
-import { isCodex, offReason } from "./engineCaps";
+import { isOtherCli, offReason } from "./engineCaps";
 import { officeConverter, pdfPages, prepareOfficeAttachment, pruneDraftFiles, readDraftFile, stashDraftFile } from "./api";
 import {
   convertedLabel,
@@ -95,7 +95,8 @@ function capFor(kind: "image" | "document"): number {
  *  it in the chat's folder and names it in the message; Codex reads it with its tools). The chips then
  *  follow Claude Code's rules: a long PDF goes as a file, a binary goes as a file. */
 export function takesFiles(engine: string | null | undefined): boolean {
-  return engine === "claude-code" || isCodex(engine);
+  // Item 1125: and a Gemini chat (`send_gemini` saves and names them; images go as ACP image blocks).
+  return engine === "claude-code" || isOtherCli(engine);
 }
 
 const engineNow = (): "claude-code" | "api" => (takesFiles(app.connection?.engine) ? "claude-code" : "api");
@@ -380,7 +381,7 @@ export async function acceptFiles(
   const added: Attachment[] = [];
   // Item 1120: an engine with attachments off says so and adds nothing; the
   // typed text is untouched. Item 1121: a ChatGPT chat takes them all now.
-  const off = isCodex(app.connection?.engine) ? offReason("codex", "attachments") : null;
+  const off = isOtherCli(app.connection?.engine) ? offReason(app.connection?.engine, "attachments") : null;
   if (off) {
     if ([...files].length > 0) addToast(off);
     return added;
@@ -430,7 +431,7 @@ export async function acceptFiles(
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const isText = looksLikeText(bytes);
-      const d = decide(describe(file), file.size, isText, engineNow(), app.connection?.engine === "codex" ? "ChatGPT" : "Claude Code");
+      const d = decide(describe(file), file.size, isText, engineNow(), app.connection?.engine === "codex" ? "ChatGPT" : app.connection?.engine === "gemini" ? "Gemini" : "Claude Code");
       if (d.as === "refuse") {
         addToast(d.why);
         continue;

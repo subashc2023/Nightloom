@@ -126,6 +126,8 @@ export function rulesQuery(chat: string | null, project: string | null): string 
 export function queuedNote(engine: string | null | undefined): string {
   return engine === "codex"
     ? "The Mac is mid-reply — your message goes to ChatGPT when this reply ends"
+    : engine === "gemini"
+      ? "The Mac is mid-reply — your message goes to Gemini when this reply ends"
     : "The Mac is mid-turn — Claude takes your message as soon as it can";
 }
 

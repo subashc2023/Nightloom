@@ -892,6 +892,8 @@ export function dismissAside(thread: Aside | null = null): void {
       if (list.length === 0) asideStash.delete(k);
     }
   }
+  // Item 1125: a Gemini chat's aside session is let go (Rust does nothing on other engines' chats).
+  if (a.uid) void api.closeAside(a.uid).catch(() => {});
   if (app.asidePanelThread === a.id) app.asidePanelThread = null;
   if (app.asideFocus === a.id) app.asideFocus = null;
   if (app.asideDiscard === a) app.asideDiscard = null;

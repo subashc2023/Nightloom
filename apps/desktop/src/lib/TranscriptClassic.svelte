@@ -900,7 +900,7 @@
             <!-- Item 1120: a ChatGPT chat that cannot connect (Codex not installed, or signed
                  out) is settled in Settings → Accounts; one press opens it there. -->
             {#if connectErrorAction(app.draft.engine, app.connectError)}
-              <button class="ns-btn ghost small" data-open-accounts use:tip={"Open Settings → Accounts\nInstall or sign in to Codex there"} onclick={openAccounts}>{connectErrorAction(app.draft.engine, app.connectError)?.label}</button>
+              <button class="ns-btn ghost small" data-open-accounts use:tip={app.draft.engine === "gemini" ? "Open Settings → Accounts\nInstall the Antigravity CLI there" : "Open Settings → Accounts\nInstall or sign in to Codex there"} onclick={openAccounts}>{connectErrorAction(app.draft.engine, app.connectError)?.label}</button>
             {/if}
           </div>
         {/if}

@@ -12,6 +12,7 @@ import { usable, applyDraft, useEngine } from "./connection.svelte";
 import { app, newSession, cancelTurn, addToast } from "../state.svelte";
 import { codex } from "../codexState.svelte";
 import { codexModelLabel } from "../pickerGroups";
+import { gemini, geminiModelLabel } from "../geminiState.svelte";
 
 /**
  * Panels that may take a menu command before `runMenuCommand`'s own
@@ -217,6 +218,10 @@ export async function toggleEngine(): Promise<void> {
     addToast("This chat is on ChatGPT. Pick a model from the model button to move it.");
     return;
   }
+  if (app.draft.engine === "gemini") {
+    addToast("This chat is on Gemini. Pick a model from the model button to move it.");
+    return;
+  }
   await useEngine(app.draft.engine === "claude-code" ? "provider" : "claude-code");
 }
 
@@ -242,7 +247,7 @@ export function pickerModels(): string[] {
 export async function switchModel(alias: string): Promise<void> {
   // ~~Refused while a turn or connect ran~~ — taken, for the next turn
   // (backlog 214; `applyDraft` defers the connect).
-  if (app.draft.engine === "codex") {
+  if (app.draft.engine === "codex" || app.draft.engine === "gemini") {
     addToast("The letters pick Claude models. Use the model button to move this chat to Claude.");
     return;
   }
@@ -260,6 +265,7 @@ export async function switchModelAt(n: number): Promise<void> {
   // As `switchModel`: a pick during a turn waits for it (backlog 214).
   if (app.draft.engine === "claude-code") return;
   if (app.draft.engine === "codex") return switchCodexModel(codex.models[n - 1]?.id ?? null, n);
+  if (app.draft.engine === "gemini") return switchGeminiModel(gemini.models[n - 1]?.id ?? null, n);
   const target = pickerModels()[n - 1];
   if (!target) {
     addToast(`${providerLabel(app.draft.provider)}'s picker has no model ${n}`);
@@ -318,4 +324,30 @@ export async function loadContextLimits(kind: string, models: string[]): Promise
   } catch {
     // leave them unanswered; the next look asks again
   }
+}
+
+/** A Gemini model on a Gemini chat (item 1125): the same-company pick. "" is Antigravity's default. */
+export async function switchGeminiModel(id: string | null, n?: number): Promise<void> {
+  if (app.draft.engine !== "gemini") return;
+  if (id === null) {
+    addToast(`Gemini's list has no model ${n ?? ""}`.trim());
+    return;
+  }
+  if (app.draft.geminiModel === id) return;
+  app.draft.geminiModel = id;
+  const m = gemini.models.find((x) => x.id === id);
+  if (app.draft.geminiEffort && m && !m.efforts.includes(app.draft.geminiEffort)) app.draft.geminiEffort = "";
+  await applyDraft();
+}
+
+/** The thinking level of a Gemini chat; "" is Antigravity's own. */
+export async function switchGeminiEffort(effort: string): Promise<void> {
+  if (app.draft.engine !== "gemini" || app.draft.geminiEffort === effort) return;
+  app.draft.geminiEffort = effort;
+  await applyDraft();
+}
+
+/** The name the model button shows on a Gemini chat. */
+export function geminiChipLabel(): string {
+  return geminiModelLabel(gemini.models, app.draft.geminiModel);
 }

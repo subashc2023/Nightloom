@@ -27,7 +27,7 @@ describe("draft round-trip", () => {
     expect([d?.engine, d?.codexModel, d?.codexEffort]).toEqual(["claude-code", "", ""]);
   });
   it("the engine is read strictly: a stray value is the provider engine, a non-string model is empty", () => {
-    disk.set("nightloom.last-connection", JSON.stringify({ ...defaultDraft(), engine: "gemini", codexModel: 7 }));
+    disk.set("nightloom.last-connection", JSON.stringify({ ...defaultDraft(), engine: "mistral", codexModel: 7 }));
     const d = loadLastConnection();
     expect([d?.engine, d?.codexModel]).toEqual(["provider", ""]);
     expect([readEngine("codex"), readEngine("claude-code"), readEngine("provider"), readEngine("Codex"), readEngine(null)]).toEqual(["codex", "claude-code", "provider", null, null]);
@@ -44,7 +44,8 @@ describe("choice round-trip", () => {
   it("a choice stored before the field still reads, codexModel empty; an unknown engine is none", () => {
     expect(readChoice({ engine: "claude-code", provider: "anthropic", model: "", agentModel: "opus" })).toEqual({ engine: "claude-code", provider: "anthropic", model: "", agentModel: "opus" });
     expect(readChoice({ engine: "codex", provider: "", model: "", agentModel: "", codexModel: 3 })).toEqual({ engine: "codex", provider: "", model: "", agentModel: "" });
-    expect(readChoice({ engine: "gemini", provider: "x", model: "", agentModel: "" })).toBeNull();
+    // Item 1125: "gemini" is an engine now; a stray name is still none.
+    expect(readChoice({ engine: "mistral", provider: "x", model: "", agentModel: "" })).toBeNull();
   });
   it("per-chat choices survive a save and a load, one chat on each company", () => {
     const choices: ChatChoices = { default: null, chats: {} };

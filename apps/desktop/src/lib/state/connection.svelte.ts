@@ -10,6 +10,7 @@ import { chatIsCold } from "../promptVersions";
 import { CONNECT_DEADLINE_MS, withDeadline } from "../deadline";
 import type { PromptLayer, ProviderInfo } from "../types";
 import { refreshCodexPlan, refreshPlanUsage } from "./usage.svelte";
+import { refreshGemini } from "../geminiState.svelte";
 import { cli } from "../cliUpdate.svelte";
 import { currentCliVersion } from "../modelSeen";
 import { modelSeen } from "../modelSeen.svelte";
@@ -27,7 +28,7 @@ export async function autoConnect(): Promise<void> {
   // The agent engine has no key to check and no model list to fall back
   // through — the binary either runs or the rail says why not.
   // Nor has the `codex` engine (item 1120): its CLI answers or says why not.
-  if (app.draft.engine === "claude-code" || app.draft.engine === "codex") {
+  if (app.draft.engine === "claude-code" || app.draft.engine === "codex" || app.draft.engine === "gemini") {
     await applyDraft();
     return;
   }
@@ -262,6 +263,7 @@ export async function applyDraft(): Promise<void> {
   }
   if (d.engine === "claude-code") return applyAgentDraft();
   if (d.engine === "codex") return applyCodexDraft();
+  if (d.engine === "gemini") return applyGeminiDraft();
   if (!d.provider) {
     app.applyPending = applyTimer !== null; // nothing to connect (item 222)
     return;
@@ -487,6 +489,55 @@ export async function applyCodexDraft(): Promise<void> {
     // connect fails, so a Codex connection already up still works; any
     // other engine's is not this chat's.
     if (app.connection?.engine !== "codex") app.connection = null;
+  } finally {
+    app.connecting = false;
+  }
+}
+
+/**
+ * Item 1125: connect the `gemini` engine — Gemini on a Google AI Pro plan through the Antigravity CLI.
+ * `applyCodexDraft`'s shape; a failure (not installed) is the backend's sentence on `connectError`, and the
+ * card under the transcript offers Settings → Accounts.
+ */
+export async function applyGeminiDraft(): Promise<void> {
+  const d = app.draft;
+  const chat = app.activeSessionId;
+  const projectAtStart = app.project?.id ?? null;
+  const sent = choiceOf(d);
+  connectStarting();
+  app.connecting = true;
+  app.connectError = null;
+  try {
+    const res = await withDeadline(api.connectGemini({
+      model: d.geminiModel.trim() || undefined,
+      workspace: d.workspace.trim() || undefined,
+      approval: d.approval,
+      effort: d.geminiEffort.trim() || undefined,
+    }), CONNECT_DEADLINE_MS, "Connecting to Gemini");
+    app.connection = {
+      provider: res.provider,
+      model: res.model,
+      thinking: "default",
+      tools: true,
+      contextLimit: res.context_limit ?? null,
+      price: res.price ?? null,
+      mcp: res.mcp ?? [],
+      reviewers: res.reviewers ?? [],
+      workspace: res.workspace,
+      search: res.search ?? null,
+      knowledge: res.knowledge ?? null,
+      engine: "gemini",
+      agent: null,
+      folders: res.folders ?? [],
+    };
+    if ((app.project?.id ?? null) === projectAtStart) app.project = res.project ?? null;
+    saveLastConnection({ ...d });
+    app.connectedFor = { chat, choice: sent };
+    chatConnected(chat, sent);
+    void refreshGemini();
+  } catch (e) {
+    app.connectError = String(e);
+    if (app.connection?.engine !== "gemini") app.connection = null;
   } finally {
     app.connecting = false;
   }

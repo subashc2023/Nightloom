@@ -3170,6 +3170,55 @@ export function steerCodex(text: string, images: ImageInput[] = [], documents: D
   return invoke("steer_codex", { text, ...extra });
 }
 
+// ---- the `gemini` engine (item 1125): a Google AI Pro plan through Google's Antigravity CLI (`agy acp`) ----
+
+/** Item 1125: whether the Antigravity CLI is installed (path, version); never the account. Never rejects. */
+export function geminiStatus(): Promise<import("./types").GeminiStatus> {
+  return invoke("gemini_status");
+}
+
+/** Item 1125: the Gemini models the last Antigravity session offered; empty before the first Gemini turn. */
+export function geminiModels(): Promise<import("./types").GeminiModel[]> {
+  return invoke("gemini_models");
+}
+
+/** Item 1125: connect the `gemini` engine; the same answer `connect` gives, `engine: "gemini"`. Rejects
+ *  with a sentence when the CLI is not installed (with the install hint). */
+export function connectGemini(args: CodexConnectArgs): Promise<ConnectResult> {
+  return invoke("connect_gemini", { args });
+}
+
+/** Item 1125: one turn on the `gemini` engine; streams the `turn-event`s `send` does. */
+export function sendGemini(
+  text: string,
+  stopKey?: string,
+  images: ImageInput[] = [],
+  documents: DocumentInput[] = [],
+  files: FileInput[] = [],
+): Promise<import("./types").GeminiTurn> {
+  const extra: Record<string, unknown> = {};
+  if (images.length) extra.images = images;
+  if (documents.length) extra.documents = documents;
+  if (files.length) extra.files = files;
+  return invoke("send_gemini", { text, stopKey, ...extra });
+}
+
+/** Item 1125: send-now mid-reply on a Gemini chat (a second prompt into the running turn). Rejects with
+ *  "no reply is running" when the turn has ended, as `steerCodex` does. */
+export function steerGemini(text: string, images: ImageInput[] = [], documents: DocumentInput[] = [], files: FileInput[] = [], id?: string): Promise<void> {
+  const extra: Record<string, unknown> = {};
+  if (id) extra.id = id;
+  if (images.length) extra.images = images;
+  if (documents.length) extra.documents = documents;
+  if (files.length) extra.files = files;
+  return invoke("steer_gemini", { text, ...extra });
+}
+
+/** Item 1125: an aside was closed — a Gemini chat's aside session is let go; nothing on other engines. */
+export function closeAside(aside: string): Promise<void> {
+  return invoke("close_aside", { aside });
+}
+
 /** Item 1121 wave 2: ChatGPT's sign-in inside Nightloom — Codex's own login opens his browser; the
  *  `codex-login` event says where it stands. `false` when one is already waiting. */
 export function codexSignIn(): Promise<boolean> {

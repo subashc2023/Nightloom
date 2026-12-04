@@ -2420,6 +2420,39 @@ export interface CodexModel {
   is_default: boolean;
 }
 
+/** Item 1125: whether the Antigravity CLI (Gemini on a Google AI Pro plan) is installed — the path and
+ *  version; `signed_in` is always null in this build (no read-only check exists without a session). */
+export interface GeminiStatus {
+  installed: boolean;
+  binary: string | null;
+  version: string | null;
+  signed_in: boolean | null;
+  install_hint: string;
+}
+
+/** Item 1125: a Gemini model as the last Antigravity session offered it (cached by every turn). `efforts`
+ *  are the thinking levels (ACP's `thought_level` option), the same for every model. */
+export interface GeminiModel {
+  id: string;
+  display_name: string;
+  efforts: string[];
+  is_default: boolean;
+}
+
+/** Item 1125: how a turn on the `gemini` engine ended (`send_gemini`). `limit` has no reset time (ACP gives
+ *  none); `reseeded`: the turn started a new session given the chat as text (a rewind, an edit, a fork). */
+export interface GeminiTurn {
+  interrupted: boolean;
+  stop_reason: string | null;
+  usage: Usage;
+  model: string | null;
+  context_limit: number | null;
+  limit: { resets_at: number | null } | null;
+  is_error: boolean;
+  notices: string[];
+  reseeded: boolean;
+}
+
 /** Item 1120: how a turn on the `codex` engine ended (`send_codex`). `limit` is set when the ChatGPT
  *  plan's usage limit stopped it; `resets_at` is Unix seconds, or null when Codex did not say. */
 export interface CodexTurn {

@@ -9,11 +9,12 @@ import { noteHandoffOpened, noteNextTurns, type HandoffOpened } from "./handoffL
 import { switchSameToChoose } from "./subagentSwitch";
 import { listen } from "@tauri-apps/api/event";
 import * as api from "./api";
-import { isCodex } from "./engineCaps";
+import { isCodex, isGemini } from "./engineCaps";
 import { limitLine } from "./pickerGroups";
 import { codex, setCodexLimit } from "./codexState.svelte";
+import { setGeminiLimit } from "./geminiState.svelte";
 import { codexSeats } from "./council";
-import type { CodexTurn } from "./types";
+import type { CodexTurn, GeminiTurn } from "./types";
 import { replacesInPlace } from "./inPlaceEdit";
 import { wakeNotice } from "./capWake";
 import {
@@ -2442,9 +2443,11 @@ export async function send(
   // Item 1121: a ChatGPT (Codex) turn takes images, documents and files
   // (`send_codex`; Rust saves PDFs and files in the chat's folder).
   const onCodex = isCodex(app.connection.engine);
+  // Item 1125: a Gemini (Antigravity) turn takes them too (`send_gemini`).
+  const onGemini = isGemini(app.connection.engine);
   // A file for Claude Code cannot go on this engine (item 277); the
   // composer refuses before here, so this is a caller that did not ask.
-  if (files.length > 0 && !onCodex) {
+  if (files.length > 0 && !onCodex && !onGemini) {
     app.error = `${files.map((f) => f.name).join(", ")}: only the Claude Code engine can take a file it opens itself`;
     return;
   }
@@ -2499,8 +2502,13 @@ export async function send(
   // Item 1120: how a Codex turn ended — its plan limit and its notices.
   let codexEnd: CodexTurn | null = null;
   if (onCodex) setCodexLimit(turn.chat, null);
+  // Item 1125: how a Gemini turn ended (its quota and notices); no council on Gemini (engineCaps greys it).
+  let geminiEnd: GeminiTurn | null = null;
+  if (onGemini) setGeminiLimit(turn.chat, null);
   try {
-    if (onCodex) {
+    if (onGemini) {
+      geminiEnd = await api.sendGemini(text, turn.key, images, documents, files);
+    } else if (onCodex) {
       // Item 1121 wave 2 (c): a council turn seats ChatGPT models (`codexSeats`: a Claude alias from Settings sits
       // on this chat's model); the chat chairs. Rust refuses one before the chat's first reply, in a sentence.
       const codexCouncil = council ? { ...council, seats: codexSeats(council.seats, codex.models.map((m) => m.id), codexChatModel()) } : null;
@@ -2522,7 +2530,8 @@ export async function send(
   if (onCodex) void refreshCodexPlan();
   if (turn.detached) {
     if (codexEnd) noteCodexEnd(turn, turn.chat, codexEnd);
-    endBackground(turn, failed, null, codexEnd);
+    if (geminiEnd) noteGeminiEnd(turn, turn.chat, geminiEnd);
+    endBackground(turn, failed, null, codexEnd ?? geminiEnd);
     return;
   }
   if (fg === turn) fg = null;
@@ -2531,7 +2540,8 @@ export async function send(
   // state it reads is cleared. Item 1121 wave 2 (c): a ChatGPT turn's own
   // error and plan limit, so the phone and Home's feed say "failed" or
   // "limit" rather than "done".
-  notifyTurnEnded(failed, codexEnd ? { cliError: codexEnd.is_error, limit: !!codexEnd.limit } : undefined);
+  const cliEnd = codexEnd ?? geminiEnd;
+  notifyTurnEnded(failed, cliEnd ? { cliError: cliEnd.is_error, limit: !!cliEnd.limit } : undefined);
   // The chat it ran in and its fill, before the view settles (as `sendAgent` reads them).
   const codexRanIn = app.parked ? app.parked.session : app.activeSessionId;
   const codexParkedUsed = app.parked?.liveUsage ? app.parked.liveUsage.input_tokens + app.parked.liveUsage.output_tokens : null;
@@ -2548,6 +2558,7 @@ export async function send(
   await settleTurnView(pendingKey, turn.chat, choice);
   // Item 1120: after the settle, so a New chat's first turn has its id.
   if (codexEnd) noteCodexEnd(turn, turn.chat ?? (app.parked ? null : app.activeSessionId), codexEnd);
+  if (geminiEnd) noteGeminiEnd(turn, turn.chat ?? (app.parked ? null : app.activeSessionId), geminiEnd);
   // Item 1121 wave 2 (c): the hand-off reads a ChatGPT turn's end as it reads a Claude one's — the fill
   // against the ChatGPT model's window, and the wrap-up's reply for its start prompt.
   if (codexEnd) {
@@ -2603,6 +2614,19 @@ export function noteCodexEnd(t: Pick<TurnCtx, "detached">, chat: string | null, 
   for (const n of end.notices ?? []) addToast(n);
   const conn = app.connection;
   if (!t.detached && conn && isCodex(conn.engine)) {
+    if (end.context_limit != null) conn.contextLimit = end.context_limit;
+    if (end.model) conn.model = end.model;
+  }
+}
+
+/** Item 1125: a Gemini turn's end — the quota line on the chat until its next message (no reset time: ACP gives
+ *  none), each notice as a toast, and the window and model on the connection when it is still on screen. */
+export function noteGeminiEnd(t: Pick<TurnCtx, "detached">, chat: string | null, end: GeminiTurn): void {
+  const line = limitLine(end.limit, Date.now(), "Gemini");
+  if (line) setGeminiLimit(chat, line);
+  for (const n of end.notices ?? []) addToast(n);
+  const conn = app.connection;
+  if (!t.detached && conn && isGemini(conn.engine)) {
     if (end.context_limit != null) conn.contextLimit = end.context_limit;
     if (end.model) conn.model = end.model;
   }

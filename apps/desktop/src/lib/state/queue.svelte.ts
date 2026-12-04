@@ -8,7 +8,7 @@ import { rowsOf } from "../subagentRows";
 import { besideAgentsToast, runningAgents } from "../sessionCut";
 import { mainNow } from "../interruptLit";
 import { app, fg, turnWasStopped, cancelTurn, resolveApproval, addToast } from "../state.svelte";
-import { isCodex } from "../engineCaps";
+import { isGemini, isOtherCli } from "../engineCaps";
 import { splitChips } from "../attachFiles.svelte";
 
 /** The "still running" asks already toasted (backlog 329), by turn and tasks. */
@@ -427,7 +427,9 @@ export async function steerRow(key: string, qid: number): Promise<SendNowResult 
   }
   const wire = splitChips(q.attachments, "claude-code");
   try {
-    await api.steerCodex(q.text, wire.images, wire.documents, wire.files, `codex-steer-${qid}`);
+    // Item 1125: a Gemini turn takes it as a second prompt into the running turn (`steer_gemini`), same answers.
+    if (isGemini(app.connection?.engine)) await api.steerGemini(q.text, wire.images, wire.documents, wire.files, `gemini-steer-${qid}`);
+    else await api.steerCodex(q.text, wire.images, wire.documents, wire.files, `codex-steer-${qid}`);
   } catch (e) {
     const why = String(e).replace(/^Error:\s*/, "");
     if (/no reply is running/i.test(why)) {
@@ -457,7 +459,7 @@ export async function sendNowAny(key: string, qid: number): Promise<SendNowResul
   const plan = sendNowPlan(key, qid);
   if (plan === "none" || plan === "reply") return "none";
   // Item 1121: a ChatGPT turn takes his message mid-reply (`steer_codex`), never by a Stop.
-  if (plan === "stop" && isCodex(app.connection?.engine)) return steerRow(key, qid);
+  if (plan === "stop" && isOtherCli(app.connection?.engine)) return steerRow(key, qid);
   // Item 703: never a stop while this chat's agents run — they run in the
   // turn's process and end with it (2026-11-15, e1f2156b: Send now took
   // Stop + send and the process ended). Nor Claude Code's own send now,

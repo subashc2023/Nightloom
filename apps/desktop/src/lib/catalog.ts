@@ -73,11 +73,11 @@ export interface CatalogPrefs {
  * than a sixth provider under the first, because Claude Code owns the loop,
  * the tools and the history — there is no request here for Nightloom to make.
  */
-export type Engine = "provider" | "claude-code" | "codex";
+export type Engine = "provider" | "claude-code" | "codex" | "gemini";
 
 /** A stored engine, strictly (item 1120): a known one, else null. */
 export function readEngine(v: unknown): Engine | null {
-  return v === "provider" || v === "claude-code" || v === "codex" ? v : null;
+  return v === "provider" || v === "claude-code" || v === "codex" || v === "gemini" ? v : null;
 }
 
 /**
@@ -257,6 +257,13 @@ export interface ConnectionDraft {
   /** The reasoning effort sent with it, one of that model's own levels;
    *  empty leaves it to the model's default. */
   codexEffort: string;
+  /** Item 1125: the Gemini model on the `gemini` engine, an id from the
+   *  list the last Antigravity session offered; empty is Antigravity's own
+   *  default. Apart from `codexModel` for the same reason. */
+  geminiModel: string;
+  /** The thinking level sent with it (ACP's `thought_level`); empty leaves
+   *  it to Antigravity. */
+  geminiEffort: string;
   provider: string;
   model: string;
   baseUrl: string;
@@ -338,6 +345,8 @@ export function defaultDraft(): ConnectionDraft {
     agentLimits: { ...DEFAULT_LIMITS, off: allOn() },
     codexModel: "",
     codexEffort: "",
+    geminiModel: "",
+    geminiEffort: "",
     provider: "anthropic",
     model: "",
     baseUrl: "",
@@ -956,6 +965,9 @@ export function loadLastConnection(): ConnectionDraft | null {
       engine: readEngine(parsed.engine) ?? "provider",
       codexModel: typeof parsed.codexModel === "string" ? parsed.codexModel : "",
       codexEffort: typeof parsed.codexEffort === "string" ? parsed.codexEffort : "",
+      // Item 1125: `"gemini"` is read by `readEngine` as strictly.
+      geminiModel: typeof parsed.geminiModel === "string" ? parsed.geminiModel : "",
+      geminiEffort: typeof parsed.geminiEffort === "string" ? parsed.geminiEffort : "",
     };
   } catch {
     return null;

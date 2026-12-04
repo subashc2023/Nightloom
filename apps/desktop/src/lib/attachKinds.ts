@@ -130,7 +130,7 @@ export type Decision =
  * the API engine with the reason. `reader` names who opens a file in the
  * refusal: a ChatGPT chat's files go to Codex the same way (item 1121 wave 2).
  */
-export function decide(name: string, size: number, isText: boolean, engine: Engine, reader: "Claude Code" | "ChatGPT" = "Claude Code"): Decision {
+export function decide(name: string, size: number, isText: boolean, engine: Engine, reader: "Claude Code" | "ChatGPT" | "Gemini" = "Claude Code"): Decision {
   const mb = (n: number) => `${Math.round((n / 1024 / 1024) * 10) / 10} MB`;
   if (isText && size <= MAX_TEXT_BYTES) return { as: "text" };
   if (engine === "claude-code") {

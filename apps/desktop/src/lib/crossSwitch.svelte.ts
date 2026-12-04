@@ -4,7 +4,7 @@
 
 import { app, addToast, send, openContinuation, historyFrom, turnWasStopped } from "./state.svelte";
 import { applyDraft, chatChoice, saveChatChoices, useEngine } from "./state/connection.svelte";
-import { switchCodexModel, switchModel } from "./state/menu.svelte";
+import { switchCodexModel, switchGeminiModel, switchModel } from "./state/menu.svelte";
 import { applyChoice, choiceOf, type ChatChoice } from "./chatChoice";
 import type { Engine } from "./catalog";
 import { extractStartPrompt, firstMessage, lastReplyText, withHistory } from "./handoff.svelte";
@@ -54,6 +54,7 @@ async function connectedOn(chat: string, to: Engine): Promise<boolean> {
 
 function withModel(base: ChatChoice, to: Engine, model: string): ChatChoice {
   if (to === "codex") return { ...base, engine: to, codexModel: model };
+  if (to === "gemini") return { ...base, engine: to, geminiModel: model };
   if (to === "claude-code") return { ...base, engine: to, agentModel: model };
   return { ...base, engine: to, model };
 }
@@ -103,13 +104,14 @@ const deps: CrossDeps = {
  */
 export async function pickModelOn(to: Engine, model: string): Promise<CrossResult | null> {
   const from = app.draft.engine;
-  if (to === "codex" && isHome(app.project)) {
-    addToast(offReason("codex", "home")!);
+  if ((to === "codex" || to === "gemini") && isHome(app.project)) {
+    addToast(offReason(to, "home")!);
     return null;
   }
   const kind = pickKind({ from, to, hasMessages: chatHasMessages() });
   if (kind === "same") {
     if (to === "codex") await switchCodexModel(model);
+    else if (to === "gemini") await switchGeminiModel(model);
     else if (to === "claude-code") await switchModel(model);
     return null;
   }
@@ -119,6 +121,7 @@ export async function pickModelOn(to: Engine, model: string): Promise<CrossResul
       return null;
     }
     if (to === "codex") app.draft.codexModel = model;
+    else if (to === "gemini") app.draft.geminiModel = model;
     else if (to === "claude-code") app.draft.agentModel = model;
     await useEngine(to);
     return null;

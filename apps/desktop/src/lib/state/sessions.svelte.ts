@@ -1,6 +1,6 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
 import * as api from "../api";
-import { isCodex } from "../engineCaps";
+import { isCodex, isGemini, offReason } from "../engineCaps";
 import { compactNow } from "../compactCc.svelte";
 import { enqueueMessage, moveDraft, nextAttachmentId } from "../drafts.svelte";
 import { noteMade, type ChatChoice } from "../chatChoice";
@@ -284,6 +284,8 @@ export async function compactSession(): Promise<void> {
   if (!app.connection || app.busy) return;
   // Item 1121: a ChatGPT chat compacts as a Claude chat does — his Compact (`compactNow`, the same
   // command; Codex compacts on OpenAI's server). This API-engine path never runs on it.
+  // Item 1125: never on a Gemini chat (Rust refuses it too) — the one line says why.
+  if (isGemini(app.connection.engine)) return addToast(offReason("gemini", "compact")!);
   if (isCodex(app.connection.engine)) {
     const chat = app.activeSessionId;
     if (!chat) return addToast("Nothing to compact yet — send a message first");

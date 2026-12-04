@@ -76,6 +76,8 @@ export const EFFORT_DEFAULTS: Record<Engine, Record<string, EffortFacts>> = {
   // Item 1120: none tabled — a ChatGPT model's default and levels come from
   // the Codex CLI's own list (`codex_models`), read live.
   codex: {},
+  // Item 1125: none tabled — Gemini's thinking levels come from Antigravity's own session options.
+  gemini: {},
   "claude-code": {
     // 2026-11-11 (item 659): code.claude.com/docs/en/model-config, "Resolution order" step 5:
     // "Fable 5.2, Opus 5.5, Sonnet 5.5, and Haiku 5.5 default to `medium`" — and a top-level
