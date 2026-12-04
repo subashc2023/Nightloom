@@ -94,6 +94,10 @@ export const CODEX_REWIND_FILES = "Rewind on a ChatGPT chat restores the convers
 /** Item 1121: where a Claude chat's compaction divider shows the ledger. */
 export const CODEX_COMPACT_SUMMARY = "Codex keeps its summary to itself (it compacts on OpenAI's server).";
 
+/** Item 1121 wave 2 (c): why Home's chat stays on Claude — it reads his mail and calendar through his Claude
+ *  account's connectors (item 804), which Codex cannot reach. */
+export const CODEX_HOME = "Home reads your mail and calendar through your Claude account, which a ChatGPT chat cannot use.";
+
 /** Item 1121: rewind, edit, redo, asides, compaction and attachments run on a ChatGPT chat (the Codex thread
  *  follows Nightloom's log); what stays greyed says why. Item 1120's "not built yet" lines are gone. */
 const CODEX: EngineCaps = {
@@ -104,10 +108,9 @@ const CODEX: EngineCaps = {
   fork: "Helpers fork for subagents, which run on Claude",
   keepWarm: "Keep-warm is for Claude's prompt cache",
   cacheChip: "ChatGPT plan: tokens only, no cache timer or cost",
-  handOff: "Hand-off is not built for ChatGPT chats yet. Pick a Claude model to move the chat with a brief.",
   subagents: "Subagents run on Claude",
   council: "The council runs on Claude. This chat is on ChatGPT.",
-  home: "Home runs on Claude",
+  home: CODEX_HOME,
   phone: "This chat is on ChatGPT, which runs on the Mac only. Send from the Mac.",
   planGauges: "The plan gauges are the Claude plan's",
   autoResume: "A ChatGPT reply cut by a restart is not resumed; the next message continues its thread",
@@ -132,6 +135,12 @@ export function offReason(engine: Engine | string | null | undefined, cap: keyof
  *  `engineCaps`. */
 export function isCodex(engine: Engine | string | null | undefined): boolean {
   return engine === "codex";
+}
+
+/** Item 1121 wave 2 (c): whether the context-full hand-off reads the fill on this engine — Claude Code and,
+ *  since this item, ChatGPT. The API engine's chats keep their own wrap-up path (unchanged). */
+export function handsOffOn(engine: Engine | string | null | undefined): boolean {
+  return engine === "claude-code" || engine === "codex";
 }
 
 /** The cap a phone action on a chat needs (`remoteHandlers.runAct`'s ops):

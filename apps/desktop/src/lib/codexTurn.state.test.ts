@@ -177,10 +177,14 @@ describe("the keys on a ChatGPT chat", () => {
   });
 });
 
-describe("greyed on a ChatGPT chat", () => {
-  it("hand-off by the model: the control's block is the cap's line", () => {
+describe("the hand-off on a ChatGPT chat (1121 wave 2 (c))", () => {
+  it("~~greyed~~ — the control is open when idle, and says a reply is running when busy", () => {
     app.connection = CONN;
-    expect(handOffBlock()).toBe("Hand-off is not built for ChatGPT chats yet. Pick a Claude model to move the chat with a brief.");
+    app.busy = false;
+    expect(handOffBlock()).toBeNull();
+    app.busy = true;
+    expect(handOffBlock()).toBe("A reply is running. Hand off when it ends.");
+    app.busy = false;
   });
 });
 

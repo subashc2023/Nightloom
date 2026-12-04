@@ -15,6 +15,7 @@ import type { CodexTurn } from "./types";
 import { replacesInPlace } from "./inPlaceEdit";
 import { wakeNotice } from "./capWake";
 import {
+  abortWrapUp,
   carryReadOrder,
   firstMessage,
   handoff,
@@ -181,7 +182,7 @@ import { refreshPlanUsage, refreshPlanPace, readPlanAtReplyEnd, planUsageFromTur
 import { refreshProjects, refreshNotes, refreshKnowledge, refreshProjectsFolder, useProject, openProjectFolder, showNewProject, importFromClaude, restoreTabs, refreshProposals, useProjectsFolder, useKnowledgeDir, offerPracticesClaudeMd, closeNewProject, discardNewProject, pickNewProjectFolder, resolveNewProjectPath, createNewProject, renameProject, forgetProject, revealFolder, tabsOwner } from "./state/projects.svelte";
 import { layersBeforeTurn, refreshLayerVersions, updateLayerNow, chooseLayerVersion, setAutoLayers, promptLayersOff, sameLayers, setPromptLayer, promptLayerEdits, sameEdits, setPromptLayerText, promoteLayerText, syncPromptLayers, retryConnect } from "./state/layers.svelte";
 import { subagentRow, upsertSubagentRow, subagentRunning, findCall, applyToSegments, openChatSubagents, latestSubagents, subagentsOfTurn, denialReason, currentTodos } from "./state/segments.svelte";
-import { resumes, showResume, armResumes, liveText, homeFor, noteTurnLimit, readIdle, approvalWaits, bannerChat, notifyTurnEnded, notifyEnd, clearResumes, limitWakeDue, resumeAfterLimit } from "./state/resumes.svelte";
+import { resumes, showResume, armResumes, liveText, homeFor, noteTurnLimit, readIdle, approvalWaits, bannerChat, notifyTurnEnded, notifyEnd, clearResumes, limitWakeDue, resumeAfterLimit, noteCodexHandOff } from "./state/resumes.svelte";
 import { pendingChatKey, clearPendingThread, bindPendingThread, showBoundChat, defaultKind, firstTurnChat, chatMode, chatKind, bornKind, declaredKind, kindSwitchCost, switchChatKind, kindWorkspace, adoptCreatedChat, chatFolders, setChatFolders, chatThread, setChatThread, startPendingChat, moveChatToThread, backToNewChat, pendingThreadDeleted, writePendingThread, newChatInThread, createThread, refreshThreadFlags, promoteThreadText, setProjectFolders, kindLabel, KIND_LINES, newChatSelected, threadPlusSelected, chatSelected, threadSelected, newChatLabel, MODE_LINES, MODE_GLYPH } from "./state/threads.svelte";
 import { usable, autoConnect, chatChoice, saveChatChoices, adoptChatRules, windowFromInit, applyDraft, useEngine, subagentRules, RULES_DEBOUNCE_MS, setOpenChatRules, useDefaultRules, setDefaultRules, sendHeld, APPLY_DEBOUNCE_MS, applyTimer, scheduleApply, lastSent, sentKey, restoreChatChoice, applyAgentDraft, filesChangedGen, filesSeenGen, projectFilesChanged, closePrompts, usePrompt, storePrompt, deletePrompt, refreshProviders, refreshSearchBackends, fetchModels, setPrefs } from "./state/connection.svelte";
 import { bgTurns, backgroundTurnOf, backgroundName, whereItRuns, openRunningChat, turnsRunning, canDeleteChat, keepPaneLog, refreshPaneLog, providerElsewhere, providerElsewhereName, providerDrains, canLeaveProject, openWaiting, waitingChatName, liveChats, connectionWindowFor, chatRuns, runningWork, openRun, paneChat, loadPaneLog, browseFree, registerProviderDrain, registerRunDrain, runDrainNow, turnChatRef, canLeaveRunning, type LiveChat } from "./state/running.svelte";
@@ -1858,6 +1859,8 @@ export interface TurnCtx {
    *  chat's first turn (backlog 375): its queue follows the chat it makes
    *  when it goes off screen. */
   pendingKey?: string | null;
+  /** Item 1121 wave 2 (c): a ChatGPT (Codex) turn — `provider` too, for the one-at-a-time rule. */
+  codex?: boolean;
   /** The context window of the connection it started on (A4 review,
    *  2026-09-30): its end off screen fills the wrap-up against this, not
    *  against whatever connection is on screen by then. */
@@ -2050,7 +2053,7 @@ function learnModel(t: TurnCtx, res: AgentTurnResult | null): void {
   noteResolved(t.choice.agentModel, res.model, currentCliVersion(cli.status?.installed, app.connection?.agent?.version));
 }
 
-function endBackground(t: TurnCtx, failed: string | null, res: AgentTurnResult | null): void {
+function endBackground(t: TurnCtx, failed: string | null, res: AgentTurnResult | null, codexEnd: CodexTurn | null = null): void {
   learnModel(t, res);
   const id = t.chat as string;
   const b = app.background[id];
@@ -2073,8 +2076,8 @@ function endBackground(t: TurnCtx, failed: string | null, res: AgentTurnResult |
     usage: b?.liveUsage ?? null,
     ranIn: id,
     error: failed,
-    cliError: res?.is_error === true,
-    limit: !!res?.limit,
+    cliError: res?.is_error === true || codexEnd?.is_error === true,
+    limit: !!res?.limit || !!codexEnd?.limit,
     stopped: t.stopped === true,
     // Item 874: its record is gone by now — a chat Home's routes ran in
     // another project is that project's, not the open one's.
@@ -2100,6 +2103,11 @@ function endBackground(t: TurnCtx, failed: string | null, res: AgentTurnResult |
     // chat~~ — the Dream and Capture badges follow the turn it logged.
     void refreshDreamStatus();
     void refreshCaptureStatus();
+    // Item 1121 wave 2 (c): a ChatGPT turn's end fills the hand-off as a Claude Code one's does (below).
+    if (t.codex && codexEnd) {
+      noteAgentTurnEnd(id, used, t.contextLimit ?? null, null, false);
+      if (codexEnd.is_error) abortWrapUp(id);
+    }
     // The engine is free: the chat on screen's queue goes (its drain waits
     // on its own turn, a hold, or another provider turn).
     void providerDrains.at(-1)?.();
@@ -2471,7 +2479,16 @@ export async function send(
   // This turn, for the background (backlog 159, A4): as the agent
   // engine's since A2 — he may open another chat while it runs, and it
   // goes off screen instead of parking once its chat has a name.
-  const turn: TurnCtx = { chat: app.activeSessionId, detached: false, key: newTurnKey(), choice, provider: true, pendingKey };
+  const turn: TurnCtx = {
+    chat: app.activeSessionId,
+    detached: false,
+    key: newTurnKey(),
+    choice,
+    provider: true,
+    pendingKey,
+    // Item 1121 wave 2 (c): a ChatGPT turn's end off screen fills the hand-off against its own window.
+    ...(onCodex ? { codex: true, contextLimit: app.connection.contextLimit ?? null } : {}),
+  };
   fg = turn;
   firstTurnChat.chat = null; // item 615: a new turn, no stand-in yet
   let failed: string | null = null;
@@ -2496,14 +2513,20 @@ export async function send(
   // Off screen at its end (A4): nothing below is about the chat on screen.
   if (turn.detached) {
     if (codexEnd) noteCodexEnd(turn, turn.chat, codexEnd);
-    endBackground(turn, failed, null);
+    endBackground(turn, failed, null, codexEnd);
     return;
   }
   if (fg === turn) fg = null;
   if (failed !== null) app.error = failed;
   // The banner for an unfocused window (backlog 079), before the live
-  // state it reads is cleared.
-  notifyTurnEnded(failed);
+  // state it reads is cleared. Item 1121 wave 2 (c): a ChatGPT turn's own
+  // error and plan limit, so the phone and Home's feed say "failed" or
+  // "limit" rather than "done".
+  notifyTurnEnded(failed, codexEnd ? { cliError: codexEnd.is_error, limit: !!codexEnd.limit } : undefined);
+  // The chat it ran in and its fill, before the view settles (as `sendAgent` reads them).
+  const codexRanIn = app.parked ? app.parked.session : app.activeSessionId;
+  const codexParkedUsed = app.parked?.liveUsage ? app.parked.liveUsage.input_tokens + app.parked.liveUsage.output_tokens : null;
+  const codexBrowsed = app.parked !== null;
   app.live = null;
   // The trailing assistant message now carries the same reading.
   app.liveUsage = null;
@@ -2516,6 +2539,20 @@ export async function send(
   await settleTurnView(pendingKey, turn.chat, choice);
   // Item 1120: after the settle, so a New chat's first turn has its id.
   if (codexEnd) noteCodexEnd(turn, turn.chat ?? (app.parked ? null : app.activeSessionId), codexEnd);
+  // Item 1121 wave 2 (c): the hand-off reads a ChatGPT turn's end as it reads a Claude one's — the fill
+  // against the ChatGPT model's window, and the wrap-up's reply for its start prompt.
+  if (codexEnd) {
+    noteAgentTurnEnd(
+      codexBrowsed ? codexRanIn : app.activeSessionId,
+      codexBrowsed ? codexParkedUsed : contextUsed(),
+      turn.contextLimit ?? app.connection?.contextLimit ?? null,
+      codexBrowsed ? null : app.events,
+    );
+    // A wrap-up that failed (signed out, the plan's limit) wrote no hand-off: back to the notice.
+    if (codexEnd.is_error) abortWrapUp(codexBrowsed ? codexRanIn : app.activeSessionId);
+    // Away, a reply with the next chat's prompt continues by itself (544), on screen.
+    if (!codexBrowsed) noteCodexHandOff(app.activeSessionId, codexEnd.is_error || failed !== null, lastReplyText(app.events), homeFor(app.activeSessionId));
+  }
   // Item 464: a thread chat's `<handoff>` prompt is kept on its thread.
   if (!app.parked) noteThreadHandoff(app.activeSessionId, app.events);
   // Item 757: a hand-off's next chat logs its first turns' file use.

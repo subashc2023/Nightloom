@@ -128,7 +128,7 @@
   import { composerRow } from "./composerRow.svelte";
   // Item 644: the box takes the chat's model family (Opus Copper, Fable Lilac glass, others today's).
   import { composerModelId, modelFamily } from "./modelFamily";
-  import { COMPANY_LABEL, isCodex, offReason } from "./engineCaps";
+  import { COMPANY_LABEL, handsOffOn, isCodex, offReason } from "./engineCaps";
   import { ACCOUNTS_HINT, chatgptGroup, claudeRowFrom, codexEffortLabel, codexEffortRows, codexModelLabel, codexStateLine, codexStateOf } from "./pickerGroups";
   import { codex, refreshCodex } from "./codexState.svelte";
   import { chatHasMessages, openAccounts, pickModelOn } from "./crossSwitch.svelte";
@@ -1148,7 +1148,7 @@
   );
   const handoffHere = $derived(
     composerShows("handoff", !!aside) &&
-      app.connection?.engine === "claude-code" &&
+      handsOffOn(app.connection?.engine) &&
       handoff.chat === app.activeSessionId &&
       handoff.chat !== null,
   );
@@ -1293,7 +1293,8 @@
    * again from `state.svelte.ts`.
    */
   $effect(() => {
-    if (aside || !app.busy || app.connection?.engine !== "claude-code" || !app.activeSessionId) return;
+    // Item 1121 wave 2 (c): a ChatGPT chat's fill is read too (its turn's usage, its model's window).
+    if (aside || !app.busy || !handsOffOn(app.connection?.engine) || !app.activeSessionId) return;
     const used = contextUsed();
     const limit = app.connection?.contextLimit ?? null;
     if (used == null || !limit) return;
@@ -1307,7 +1308,7 @@
    * relaunch). Read from the log; never queues, never lowers the stage.
    */
   $effect(() => {
-    if (aside || app.busy || app.connection?.engine !== "claude-code" || !app.activeSessionId) return;
+    if (aside || app.busy || !handsOffOn(app.connection?.engine) || !app.activeSessionId) return;
     if (handoff.chat === app.activeSessionId) return;
     const chat = app.activeSessionId;
     const used = contextUsed();

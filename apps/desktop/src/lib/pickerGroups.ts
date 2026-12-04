@@ -92,7 +92,7 @@ export interface ChatgptGroupArgs {
   engine: Engine;
   codexModel: string;
   hasMessages: boolean;
-  /** A Home chat: Home runs on Claude. */
+  /** A Home chat: Home runs on Claude (`CODEX_HOME` says why). */
   inHome: boolean;
   /** A turn or connect runs: a cross-company pick waits for it. */
   busy: boolean;
