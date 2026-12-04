@@ -2,6 +2,7 @@ import { askTag } from "./askTag";
 import { Marked, marked, Renderer, type Token, type Tokens } from "marked";
 import DOMPurify from "dompurify";
 import { math, openMathAt, renderMath } from "./math";
+import { symbolizeHtml } from "./symbolText";
 import { tilde } from "./tilde";
 import { emphasisLines } from "./emphasisLines";
 import { cite } from "./cite";
@@ -205,10 +206,12 @@ phoneMarked.use(refTag);
  *  newline as a line break (the phone's replies, nightshift 300 A32: a
  *  list of numbers one per line ran together as one paragraph); the
  *  desktop's callers leave it off and render exactly as before. */
-export function renderMarkdown(src: string, opts: { breaks?: boolean; localImagesAsText?: boolean } = {}): string {
+export function renderMarkdown(src: string, opts: { breaks?: boolean; localImagesAsText?: boolean; symbols?: boolean } = {}): string {
   // Item 820: the phone's replies draw a local image's picture under the text.
   const html = (opts.localImagesAsText ? phoneMarked : marked).parse(src, markdownOptions(opts)) as string;
-  return DOMPurify.sanitize(html, SANITIZE);
+  const clean = DOMPurify.sanitize(html, SANITIZE);
+  // Item 1166: a reply's prose shows `>=` as ≥ and the rest (the phone's replies, the council's seats, aside folds).
+  return opts.localImagesAsText || opts.symbols ? symbolizeHtml(clean) : clean;
 }
 
 /**
@@ -266,7 +269,8 @@ export function renderReply(src: string): string {
     replyCache.set(src, hit);
     return hit;
   }
-  const html = DOMPurify.sanitize(replyMarked.parse(src, { async: false, gfm: true }), SANITIZE);
+  // Item 1166: prose pairs (`>=`, `->`, …) shown as symbols, after markdown and the sanitizer; the cache keeps the result.
+  const html = symbolizeHtml(DOMPurify.sanitize(replyMarked.parse(src, { async: false, gfm: true }), SANITIZE));
   keepReply(src, html);
   return html;
 }
@@ -453,7 +457,7 @@ export function renderInline(src: string): string {
   if (hit !== undefined) return hit;
   // Wrapped in a span: DOMPurify (under happy-dom at least) dropped an element that opened the string, so a line
   // starting "**Google Drive:**" lost its bold; inside a span it is kept.
-  const html = DOMPurify.sanitize(`<span>${inlineMarked.parseInline(src, { async: false, gfm: true }) as string}</span>`, SANITIZE);
+  const html = symbolizeHtml(DOMPurify.sanitize(`<span>${inlineMarked.parseInline(src, { async: false, gfm: true }) as string}</span>`, SANITIZE));
   if (inlineCacheHtml.size >= 500) inlineCacheHtml.delete(inlineCacheHtml.keys().next().value!);
   inlineCacheHtml.set(src, html);
   return html;

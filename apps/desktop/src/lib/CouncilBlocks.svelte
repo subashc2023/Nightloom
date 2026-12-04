@@ -48,7 +48,7 @@
         · {seat.searches} search{seat.searches === 1 ? "" : "es"} · {fmtTokens(seat.tokens)} tokens{seat.error ? ` · did not answer: ${seat.error}` : ""}
       </span>
     </summary>
-    <div class="council-seat-body markdown">{@html renderMarkdown(seat.body)}</div>
+    <div class="council-seat-body markdown">{@html renderMarkdown(seat.body, { symbols: true })}</div>
   </details>
 {:else if record}
   <details class="council-record" use:keptOpen={{ key: keep }}>
