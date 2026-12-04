@@ -18,6 +18,11 @@ describe("the parser", () => {
     expect(sumGhost("30 + 20 + 200 + 600 + 150 + 35 =")).toBe(" 1035");
     expect(sumGhost("30 + 20 + 200 + 600 + 150 + 35 = ")).toBe("1035");
   });
+  it("follows his spacing (item 1148): no space before the = means none after it", () => {
+    expect(sumGhost("that's 16*4=")).toBe("64");
+    expect(sumGhost("16 * 4 =")).toBe(" 64");
+    expect(sumGhost("16*4 =")).toBe(" 64");
+  });
   it("+ − × ÷ * /, parentheses, precedence, unary minus, decimals", () => {
     expect(evalSum("2 + 3 * 4")).toBe(14);
     expect(evalSum("(2 + 3) × 4")).toBe(20);

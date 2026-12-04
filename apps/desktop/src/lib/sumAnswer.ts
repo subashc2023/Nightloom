@@ -153,5 +153,6 @@ export function sumGhost(text: string, caret: number = text.length): string | nu
   if (v === null) return null;
   const answer = formatSum(v, /\d,\d{3}/.test(expr));
   if (answer === null) return null;
-  return (m[1] ? "" : " ") + answer;
+  // His spacing (item 1148): a space after the `=` only when he put one before it — "16*4=" → "64", "16 * 4 =" → " 64".
+  return (m[1] || !/\s$/.test(before) ? "" : " ") + answer;
 }
