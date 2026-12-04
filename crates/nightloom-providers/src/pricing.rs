@@ -164,6 +164,11 @@ const ANTHROPIC: &[(&str, Price)] = &[
     // Claude API skill bundled with Claude Code 2.1.280. Before this row the id
     // matched `claude-fable-5` by prefix and its cache reads were priced 4x.
     ("claude-fable-5-1", pcw(10.0, 50.0, 0.25, 12.5)),
+    // Fable 5.2 (nightshift backlog 1128, 2026-12-03): $8 / $40, cache reads
+    // $0.20, 5-minute writes $10 — `external`, the Claude API skill bundled
+    // with Claude Code 2.1.335. Before this row the id matched `claude-fable-5`
+    // by prefix: 1.25x on input/output/writes and 5x on cache reads.
+    ("claude-fable-5-2", pcw(8.0, 40.0, 0.2, 10.0)),
     ("claude-fable-5", pcw(10.0, 50.0, 1.0, 12.5)),
     // Opus 5.5 (nightshift backlog 178, 2026-09-22): $4 / $20, cache reads
     // $0.20 (0.05x), 5-minute writes $5 — `external`, the Claude API skill
@@ -413,6 +418,17 @@ mod tests {
         // Through OpenRouter too (night review, finding 5).
         let or = price(ProviderKind::Openrouter, "anthropic/claude-fable-5-1").unwrap();
         assert_eq!(or.cache_read, Some(0.25));
+    }
+
+    #[test]
+    fn fable_5_2_has_its_own_price_not_fable_5s_by_prefix() {
+        // Backlog 1128: before its row, `claude-fable-5-2` matched
+        // `claude-fable-5` by prefix and its cache reads cost $1, not $0.20.
+        let p = price(ProviderKind::Anthropic, "claude-fable-5-2").unwrap();
+        assert_eq!(
+            (p.input, p.output, p.cache_read, p.cache_write),
+            (8.0, 40.0, Some(0.2), Some(10.0))
+        );
     }
 
     #[test]
