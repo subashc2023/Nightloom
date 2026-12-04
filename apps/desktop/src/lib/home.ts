@@ -5,6 +5,7 @@
  * (blocker 2021's answer), and the morning scan drawn as a card. Pure: the
  * store is `home.svelte.ts`; `home763.test.ts` pins these.
  */
+import { CODEX_COMPACT_SUMMARY } from "./engineCaps";
 import type { SessionEvent } from "./types";
 import { skipWhy } from "./skipWhy";
 
@@ -289,6 +290,22 @@ export function handOffLine(
     return `${head} · ${kTokens(h.context)} → ledger${t ? ` · ${t}` : ""}`;
   }
   return `Handed off in place · ${kTokens(h.context)} → fresh${t ? ` · ${t}` : ""}`;
+}
+
+/**
+ * Item 1121: a divider's line and folded body on `codex` (a ChatGPT chat). Codex compacts on OpenAI's
+ * server and keeps the summary to itself, so where a Claude chat names the ledger and shows the brief, a
+ * ChatGPT chat says so in one line. Every other divider reads as `handOffLine` and the brief.
+ */
+export function dividerWords(
+  h: Pick<HandOff, "context" | "at" | "brief"> & { reason?: HandOff["reason"]; trigger?: HandOff["trigger"]; undone?: boolean },
+  codex: boolean,
+): { line: string; head: string; body: string } {
+  const line = handOffLine(h);
+  if (codex && h.reason === "compact") {
+    return { line: line.replace(" → ledger", " → compacted by Codex"), head: "What Codex kept", body: CODEX_COMPACT_SUMMARY };
+  }
+  return { line, head: "What the fresh start was given", body: h.brief || "No brief was recorded." };
 }
 
 /** Item 1063: the start of a compaction's divider line, by what triggered it. */

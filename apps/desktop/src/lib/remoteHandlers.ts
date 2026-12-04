@@ -313,9 +313,11 @@ export function chatOnCodex(chat: string | null): boolean {
 
 export async function runAct(chat: string, project: string | null, action: ChatAction, id?: number): Promise<ActReply> {
   // Item 1120: a ChatGPT chat's log is a record of Codex's own thread, so
-  // every op that rewrites the log is refused, with the line the Mac shows.
+  // every op that rewrites the log is refused from the phone, with the line
+  // the Mac shows. Item 1121: the Mac runs most of them now; the phone's
+  // half is wave 2, so an op the Mac runs reads the phone's line here.
   const cap = actCap(action.op);
-  if (cap && chatOnCodex(chat)) throw new Error(offReason("codex", cap)!);
+  if (cap && chatOnCodex(chat)) throw new Error(offReason("codex", cap) ?? offReason("codex", "phone")!);
   // By id, no open needed: the delete and its undo work on the list, and
   // a budget answer on the running turn's own chat.
   switch (action.op) {
@@ -914,7 +916,8 @@ export async function runAsideOp(
   if (!text) throw new Error("an aside needs a question");
   await ensureChat(chat, project);
   if (app.connection?.engine !== "claude-code") {
-    if (isCodex(app.connection?.engine)) throw new Error(offReason("codex", "asides")!);
+    // Item 1121: the Mac runs a ChatGPT chat's asides; the phone's are wave 2.
+    if (isCodex(app.connection?.engine)) throw new Error(offReason("codex", "phone")!);
     throw new Error("an aside runs on the Claude Code engine — switch the Mac to it first");
   }
   const here = app.activeSessionId ?? chat;

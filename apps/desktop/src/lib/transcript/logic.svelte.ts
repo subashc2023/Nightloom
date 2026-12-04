@@ -778,14 +778,18 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
    * greyed, with `engineCaps`' reason. Null on every other engine and in an
    * aside (whose controls are its own).
    */
-  const off = $derived.by((): { rewind: string | null; edit: string | null; fork: string | null } => {
+  // Item 1121: Rewind, Edit and Redo run on a ChatGPT chat; Remove and Restore of one message stay greyed
+  // (`remove`: Codex's history is cut from its end only), and Fork helpers (subagents) too.
+  const off = $derived.by((): { rewind: string | null; edit: string | null; fork: string | null; remove: string | null } => {
     const e = app.connection?.engine;
-    if (!isCodex(e) || !src.chatActions) return { rewind: null, edit: null, fork: null };
-    return { rewind: offReason(e, "rewind"), edit: offReason(e, "editResend"), fork: offReason(e, "fork") };
+    if (!isCodex(e) || !src.chatActions) return { rewind: null, edit: null, fork: null, remove: null };
+    return { rewind: offReason(e, "rewind"), edit: offReason(e, "editResend"), fork: offReason(e, "fork"), remove: offReason(e, "removeOne") };
   });
   const controlsTitle = $derived(
     off.rewind
       ? `${off.rewind}\nEdit, Redo and Fork wait for it too`
+      : isCodex(app.connection?.engine) && src.chatActions
+        ? "Rewind and Edit change the log\nCodex continues from it at the next message"
       : onClaudeCode
         ? "The next turn resumes a rewritten copy of Claude Code's history; the original session file is kept."
         : "",
@@ -795,7 +799,9 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   // that would undo those file writes is wanted but not built — see 062 and
   // docs/service-agent.md "Editing the CLI's history".
   const rewindTitle = $derived(
-    onClaudeCode
+    isCodex(app.connection?.engine)
+      ? `Rewind to here\n${offReason("codex", "rewindFiles")}`
+      : onClaudeCode
       ? "Rewind to here: this turn and everything after it stop counting. Conversation only — files stay as they are; git is the undo."
       : "Rewind to here: this turn and everything after it stop counting. Files written by tools are not reverted.",
   );
@@ -2467,7 +2473,8 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   // while the chat's turn runs waits for it ("queued") and then answers,
   // as the composer's own aside box already allowed. A pane still offers
   // no pill (piece 5).
-  const canAsk = $derived(onClaudeCode && isChat);
+  // Item 1121: the selection pill's Ask aside on a ChatGPT chat too (`engineCaps`' `asides`).
+  const canAsk = $derived(offReason(app.connection?.engine, "asides") === null && isChat);
   const canComment = $derived(isChat && !src.draftKey);
 
   // Per turn index, the message's 1-based place among the live messages

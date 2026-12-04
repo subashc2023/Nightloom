@@ -1,6 +1,6 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
 import * as api from "../api";
-import { isCodex, offReason } from "../engineCaps";
+import { offReason } from "../engineCaps";
 import { noteRewound } from "../handoff.svelte";
 import { bumpDraft, nextAttachmentId, readDraft, recordDraft, restoreComments, setDraftAttachments, setDraftText, withdrawComments } from "../drafts.svelte";
 import { sentComments } from "../sentComments";
@@ -82,6 +82,9 @@ function restoreFrom(plan: Plan, chat: string, workspace: string | null, written
 export async function rewindChoice(to: number, aim: boolean | string = false): Promise<RewindChoice | null> {
   const none: RewindChoice = { files: false };
   if (app.busy || typeof aim === "string") return none;
+  // Item 1121: a ChatGPT chat's rewind restores the conversation only — no
+  // confirm, no files card after it (`asked`); the undo toast says so.
+  if (offReason(app.connection?.engine, "rewindFiles")) return { files: false, asked: true };
   // A confirm already stands, or one is being prepared (item 1087 review:
   // a second click in the wait opened a second confirm): its answer is
   // the one rewind under way.
@@ -166,12 +169,8 @@ export function answerRewindConfirm(answer: "files" | "messages" | null, ticks: 
  */
 export async function rewindTo(to: number, aim: boolean | string = false, choice?: RewindChoice | null): Promise<void> {
   if (app.busy) return;
-  // Item 1120: a ChatGPT chat's history is Codex's own thread; this would
-  // change the screen and nothing about the conversation. Said, not done.
-  if (isCodex(app.connection?.engine)) {
-    addToast(offReason("codex", "rewind")!);
-    return;
-  }
+  // Item 1121: a ChatGPT chat rewinds its log as any chat does (the Codex
+  // thread follows the log at the next turn); its files are not offered.
   if (choice === undefined) choice = await rewindChoice(to, aim);
   if (choice === null || app.busy) return;
   const chosen: RewindChoice = choice;
@@ -284,7 +283,8 @@ export async function rewindTo(to: number, aim: boolean | string = false, choice
       }
     },
   });
-  const filesToo = chosen.files && app.rewindRestore?.done ? " · files restored" : "";
+  const filesOff = offReason(app.connection?.engine, "rewindFiles");
+  const filesToo = chosen.files && app.rewindRestore?.done ? " · files restored" : filesOff ? `. ${filesOff}` : "";
   undoToast(
     (!back
       ? "Rewound to here"

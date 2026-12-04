@@ -31,22 +31,30 @@ export interface CompactFacts {
   hasSession: boolean;
 }
 
-/** Whether the control is drawn at all: Claude Code chats with a log only. */
+/** Whether the control is drawn at all: Claude Code chats with a log only — and, item 1121, ChatGPT
+ *  chats, on the same commands (Rust runs Codex's own compaction, `thread/compact/start`). */
 export function compactShown(f: Pick<CompactFacts, "chat" | "engine" | "mode">): boolean {
-  return !!f.chat && f.engine === "claude-code" && f.mode !== "incognito" && f.mode !== "ephemeral";
+  return !!f.chat && (f.engine === "claude-code" || f.engine === "codex") && f.mode !== "incognito" && f.mode !== "ephemeral";
 }
 
 /** Why the control is off right now (a two-line tooltip), or null when it can go. */
 export function compactBlock(f: CompactFacts, state: CompactState | undefined): string | null {
   if (state?.stage === "running") return "Compacting now.\nThe ledger takes a minute or two.";
   if (f.busy) return "A reply is running.\nCompact when it ends.";
-  if (!f.hasSession) return "Nothing to compact yet.\nThis chat has no Claude Code session.";
+  if (!f.hasSession) return f.engine === "codex" ? "Nothing to compact yet.\nThis chat has no Codex thread." : "Nothing to compact yet.\nThis chat has no Claude Code session.";
   return null;
 }
 
 /** The control's tooltip when it can go: two short lines, numbers first (memory `tooltips-two-short-lines`). */
 export const COMPACT_TIP = "Sonnet writes a ledger (~1–2 min)\nThe next message starts from it; nothing is deleted";
 export const UNDO_TIP = "Resume the full chat's session\nThe ledger and record stay on disk";
+/** Item 1121: a ChatGPT chat's Compact — Codex compacts on OpenAI's server; there is no ledger to show. */
+export const CODEX_COMPACT_TIP = "Codex compacts on OpenAI's server\nThe next message continues the thread";
+export const CODEX_UNDO_TIP = "Continue the thread from before\nThe compaction is kept in Codex's history";
+/** The control's tooltip on `engine` when it can go. */
+export function compactTip(engine: string | null | undefined): string {
+  return engine === "codex" ? CODEX_COMPACT_TIP : COMPACT_TIP;
+}
 
 /** The newest live Claude Code session named in the log, or null (mirrors `Session::agent_session`). */
 export function chatSessionOf(events: readonly SessionEvent[]): string | null {
@@ -112,13 +120,15 @@ export async function compactNow(
   after: () => Promise<void> | void,
   surface: api.CompactSurface = "mac",
   trigger: api.CompactTrigger = "click",
+  /** Item 1121: a ChatGPT chat — the same command; Codex compacts, and no ledger is written. */
+  codex = false,
 ): Promise<api.ClaudeCompactResult | null> {
   if (compacting[chat]?.stage === "running") return null;
-  noteCompact(chat, "running", "Compacting — writing the record and the ledger");
+  noteCompact(chat, "running", codex ? "Compacting — Codex is summarizing the thread" : "Compacting — writing the record and the ledger");
   try {
     const r = await api.compactClaude(chat, project, trigger, surface);
     noteCompact(chat, "done", `Compacted at ${r.turn}`);
-    toast(`Compacted at ${r.turn} — the next message starts from the ledger`);
+    toast(codex ? `Compacted at ${r.turn} — the next message continues the compacted thread` : `Compacted at ${r.turn} — the next message starts from the ledger`);
     await after();
     return r;
   } catch (e) {

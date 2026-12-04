@@ -141,7 +141,7 @@
     <!-- Item 882: only the drawn window is walked (keyed by the item's index in the chat), as in Transcript.svelte. -->
     {#each T.items.slice(T.drawFrom) as item, k (k + T.drawFrom)}
       {@const i = k + T.drawFrom}
-      {#if i >= T.drawFrom && T.dividerPlaces.before.has(i)}<ChatDividers dividers={T.dividerPlaces.before.get(i) ?? []} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} />{/if}
+      {#if i >= T.drawFrom && T.dividerPlaces.before.has(i)}<ChatDividers dividers={T.dividerPlaces.before.get(i) ?? []} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} codex={app.connection?.engine === "codex"} />{/if}
       {#if i >= T.drawFrom && T.chapterPlaces.before.has(i)}<ChapterRule chapters={T.chapterPlaces.before.get(i) ?? []} chat={T.chapterScope} classic />{/if}
       {#if i >= T.drawFrom && T.cutPlaces.before.has(i)}<SessionCutNotice cuts={T.cutPlaces.before.get(i) ?? []} resumed />{/if}
       <!-- Item 482: only the render window is drawn. -->
@@ -460,8 +460,8 @@
                        same restore an undo of the removal runs. -->
                   <button
                     class="tool-btn"
-                    disabled={!!T.off.rewind}
-                    use:tip={T.off.rewind ?? "Restore to the context"}
+                    disabled={!!T.off.remove}
+                    use:tip={T.off.remove ?? "Restore to the context"}
                     aria-label="Restore to the context"
                     onclick={() => void restoreTurn(item.index)}
                   >
@@ -524,8 +524,9 @@
                   {#if T.src.chatActions}
                   <button
                     class="tool-btn danger"
-                    disabled={!!T.off.rewind}
-                    use:tip={T.off.rewind ?? removeTip("message")}
+                    disabled={!!T.off.remove}
+                    data-off={T.off.remove ? "remove" : undefined}
+                    use:tip={T.off.remove ?? removeTip("message")}
                     aria-label="Remove this message from the chat history"
                     onclick={() => (T.removing = { index: item.index, kind: "message", text: shownText(item.text), key: T.sessionKey })}
                   >
@@ -760,7 +761,7 @@
          turn's end and the re-synced log (backlog 131), so the reply never
          leaves the DOM under a reader. -->
     {#if T.cutPlaces.tail.length > 0}<SessionCutNotice cuts={T.cutPlaces.tail} resumed={false} />{/if}
-    {#if T.dividerPlaces.tail.length > 0}<ChatDividers dividers={T.dividerPlaces.tail} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} />{/if}
+    {#if T.dividerPlaces.tail.length > 0}<ChatDividers dividers={T.dividerPlaces.tail} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} codex={app.connection?.engine === "codex"} />{/if}
     {#if T.chapterPlaces.tail.length > 0}<ChapterRule chapters={T.chapterPlaces.tail} chat={T.chapterScope} classic />{/if}
     {#if T.shown}
       <!-- Item 359: the live reply's anchor for its rib on the rail. One
