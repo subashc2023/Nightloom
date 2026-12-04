@@ -88,35 +88,66 @@ export function undoLabel(earlier: boolean): string {
   return earlier ? "Continue from the earlier compaction instead" : "Continue from the full chat instead";
 }
 
+/** What Rust says the floors are (`auto_compact_default`): the default (Opus, unknown models), Fable's, and whether Sonnet is never compacted. */
+export interface Floors {
+  floor?: number | null;
+  fable?: number | null;
+  sonnetNever?: boolean | null;
+}
+
+/** A chat's floor: tokens, or "never" (Sonnet: only his Compact click). Mirrors `auto_compact::floor_for` in Rust. */
+export type ChatFloor = number | "never" | null;
+
+/** The floor for the model a chat's last reply ran on, from Rust's figures; null while Rust has not said. */
+export function floorForModel(model: string | null | undefined, f: Floors): ChatFloor {
+  const m = (model ?? "").trim().toLowerCase();
+  if (m.startsWith("claude-sonnet-") && f.sonnetNever === true) return "never";
+  if (m.startsWith("claude-fable-") && f.fable != null) return f.fable;
+  return f.floor ?? null;
+}
+
 /** The floor in words (150000 → "150k"); "150k", the built-in floor, when Rust has not said. */
 export function floorWords(floor: number | null | undefined): string {
   return floor != null && Number.isFinite(floor) && floor > 0 ? kTokens(floor) : "150k";
 }
 
 /**
- * The Settings switch's sub-line, the floor from Rust (vet row 17 ii: not "Undo any time" — the full chat's
+ * The Settings switch's sub-line, the floors from Rust (vet row 17 ii: not "Undo any time" — the full chat's
  * cache has the 5 minutes left at the compaction, after which an Undo re-sends it cold, and turns sent on
- * the ledger are not in the full chat).
+ * the ledger are not in the full chat). The floor is per model (1064): Fable's and Sonnet's follow the default's.
  */
-export function autoCompactSubline(floor: number | null | undefined): string {
-  return `Claude Code chats over ${floorWords(floor)}, 5 min before their cache goes cold · Undo on the divider keeps the cache for those 5 min; turns sent since stay out`;
+export function autoCompactSubline(floor: number | null | undefined, f: Floors = {}): string {
+  const extra: string[] = [];
+  if (f.fable != null && f.fable !== (floor ?? 150_000)) extra.push(`Fable over ${floorWords(f.fable)}`);
+  if (f.sonnetNever === true) extra.push("Sonnet never");
+  const per = extra.length ? ` (${extra.join(", ")})` : "";
+  return `Claude Code chats over ${floorWords(floor)}${per}, 5 min before their cache goes cold · Undo on the divider keeps the cache for those 5 min; turns sent since stay out`;
+}
+
+/** The size clause for a chat's floor: "over 150k"; "never" for a Sonnet chat. */
+function overWords(floor: ChatFloor | undefined): string {
+  return floor === "never" ? "never auto-compacts; Compact still works" : `over ${floorWords(floor)}`;
 }
 
 export const AUTO_COMPACT_LABEL = "Compact idle chats automatically";
 export const NEVER_LABEL = "Never auto-compact this chat";
 
 /** The per-chat toggle's tooltip: two short lines. `on` is the Settings switch (vet row 17 iii: off compacts nothing). */
-export function neverTip(never: boolean | null, floor?: number | null, on: boolean | null = true): string {
+export function neverTip(never: boolean | null, floor?: ChatFloor, on: boolean | null = true): string {
   if (never === null) return "Reading this chat's choice…\nThe Settings default applies";
   if (never) return "Off for this chat\nIt is never compacted while idle";
-  return on === false ? "Follows Settings, which is off\nNot compacted while idle" : `Follows Settings (over ${floorWords(floor)})\nCompacted just before its cache goes cold`;
+  if (on === false) return "Follows Settings, which is off\nNot compacted while idle";
+  if (floor === "never") return "This model never auto-compacts\nCompact still works";
+  return `Follows Settings (${overWords(floor)})\nCompacted just before its cache goes cold`;
 }
 
 /** The phone row's sub-line for "Never auto-compact this chat"; `on` is the Mac's Settings switch. */
-export function neverSub(never: boolean | null | undefined, floor?: number | null, on: boolean | null = true): string {
+export function neverSub(never: boolean | null | undefined, floor?: ChatFloor, on: boolean | null = true): string {
   if (never == null) return "Reading this chat's choice…";
   if (never) return "On — this chat is never compacted while idle";
-  return on === false ? "Off — the Mac's Settings has automatic compaction off" : `Off — compacted just before its cache goes cold, over ${floorWords(floor)}`;
+  if (on === false) return "Off — the Mac's Settings has automatic compaction off";
+  if (floor === "never") return "Off — this model never auto-compacts; Compact still works";
+  return `Off — compacted just before its cache goes cold, ${overWords(floor)}`;
 }
 
 /** A chat's title for a toast, cut to `max` characters with an ellipsis. */

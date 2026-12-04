@@ -3,7 +3,7 @@
 // Logic only; no component source is read.
 import { describe, expect, it } from "vitest";
 import { handOffLine, handOffTip, handOffsOf } from "./home";
-import { autoCompactNotice, autoCompactSubline, liveCompactLine, liveCompaction, neverSub, neverTip, shortTitle, triggerOf, undoOffered, undoTip, waitingChats } from "./autoCompact";
+import { autoCompactNotice, autoCompactSubline, floorForModel, liveCompactLine, liveCompaction, neverSub, neverTip, shortTitle, triggerOf, undoOffered, undoTip, waitingChats } from "./autoCompact";
 import { floorOf, neverAction, neverOf, readNever, setNeverOn } from "../remote/autoCompactPhone";
 import type { SessionEvent } from "./types";
 
@@ -99,6 +99,25 @@ describe("the Settings switch's sub-line", () => {
     expect(autoCompactSubline(150_000)).not.toMatch(/any time/);
     expect(autoCompactSubline(200_000)).toMatch(/over 200k/);
     expect(autoCompactSubline(null)).toMatch(/over 150k/);
+  });
+
+  it("says the per-model floors when Rust gives them (1064)", () => {
+    const sub = autoCompactSubline(150_000, { fable: 100_000, sonnetNever: true });
+    expect(sub).toMatch(/^Claude Code chats over 150k \(Fable over 100k, Sonnet never\), 5 min/);
+    expect(autoCompactSubline(150_000, { fable: 150_000, sonnetNever: false })).not.toMatch(/Fable|Sonnet/);
+  });
+
+  it("picks a chat's floor by the model of its last reply", () => {
+    const d = { floor: 150_000, fable: 100_000, sonnetNever: true };
+    expect(floorForModel("claude-opus-5-5", d)).toBe(150_000);
+    expect(floorForModel("claude-fable-5-2", d)).toBe(100_000);
+    expect(floorForModel("claude-sonnet-5-5", d)).toBe("never");
+    expect(floorForModel(undefined, d)).toBe(150_000);
+    expect(floorForModel("claude-sonnet-5-5", { floor: 150_000 })).toBe(150_000);
+    expect(floorForModel("claude-opus-5-5", {})).toBeNull();
+    expect(neverTip(false, "never")).toBe("This model never auto-compacts\nCompact still works");
+    expect(neverTip(false, 100_000)).toMatch(/over 100k/);
+    expect(neverSub(false, "never")).toBe("Off — this model never auto-compacts; Compact still works");
   });
 });
 

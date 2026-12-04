@@ -10,7 +10,7 @@ import { mark as handoffMark } from "../handoff.svelte";
 import { handOffNow } from "../manualHandoff.svelte";
 import { activeCompact, compactBlock, compactLabel, compactNow, compactShown, compacting, hasAgentSession, undoCompact, compactTip, UNDO_TIP, CODEX_UNDO_TIP } from "../compactCc.svelte";
 import { autoCompactDefaults, autoCompactNever, loadAutoCompactDefault, loadNever, setNever, startAutoCompactNotices } from "../autoCompact.svelte";
-import { NEVER_LABEL, neverTip, undoGoesTo, undoLabel, undoTip } from "../autoCompact";
+import { NEVER_LABEL, floorForModel, neverTip, undoGoesTo, undoLabel, undoTip } from "../autoCompact";
 import { touchedUntil } from "../keepWarm";
 import { keepWarm } from "../keepWarm.svelte";
 import { cacheState, chipFace, newestReplySentAt, nextTickMs, ownModelCache, remainingText, sideCacheFor, stoppedUnsure } from "../cache";
@@ -401,7 +401,11 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
       return ccNever;
     },
     get ccNeverTip() {
-      return neverTip(ccNever, autoCompactDefaults.floor, autoCompactDefaults.on);
+      return neverTip(
+        ccNever,
+        floorForModel(lastReply(app.events)?.model, autoCompactDefaults),
+        autoCompactDefaults.on,
+      );
     },
     get NEVER_LABEL() {
       return NEVER_LABEL;

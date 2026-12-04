@@ -3537,7 +3537,7 @@
                 disabled={autoCompactDefaults.on === null}
                 onchange={(e) => void flipAutoCompactDefault(e.currentTarget.checked)}
               />
-              <span>{AUTO_COMPACT_LABEL}<small class="note small auto-compact-sub">{autoCompactSubline(autoCompactDefaults.floor)}</small></span>
+              <span>{AUTO_COMPACT_LABEL}<small class="note small auto-compact-sub">{autoCompactSubline(autoCompactDefaults.floor, { fable: autoCompactDefaults.fable, sonnetNever: autoCompactDefaults.sonnetNever })}</small></span>
             </label>
           {/snippet}
           {#snippet help()}

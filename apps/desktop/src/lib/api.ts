@@ -894,7 +894,12 @@ export function uncompactClaude(chat: string, project: string | null): Promise<v
 /** Item 1063: his Settings default for automatic compaction, and the size floor (tokens) it acts above. */
 export interface AutoCompactDefault {
   on: boolean;
+  /** The default floor (Opus, unknown models). */
   floor: number;
+  /** Fable's floor; absent from an older backend. */
+  fable_floor?: number;
+  /** Sonnet is never compacted automatically; absent from an older backend. */
+  sonnet_never?: boolean;
 }
 
 export function autoCompactDefault(): Promise<AutoCompactDefault> {

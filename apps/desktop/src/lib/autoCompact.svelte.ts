@@ -83,13 +83,20 @@ export function watchAutoCompactQueued(): void {
 
 // ---- the Settings default ----
 
-export const autoCompactDefaults = $state<{ on: boolean | null; floor: number | null }>({ on: null, floor: null });
+export const autoCompactDefaults = $state<{ on: boolean | null; floor: number | null; fable: number | null; sonnetNever: boolean | null }>({
+  on: null,
+  floor: null,
+  fable: null,
+  sonnetNever: null,
+});
 
 export async function loadAutoCompactDefault(): Promise<void> {
   try {
     const d = await api.autoCompactDefault();
     autoCompactDefaults.on = d.on;
     autoCompactDefaults.floor = d.floor;
+    autoCompactDefaults.fable = d.fable_floor ?? null;
+    autoCompactDefaults.sonnetNever = d.sonnet_never ?? null;
   } catch {
     // An older backend: the switch stays unknown and disabled.
   }
@@ -101,6 +108,8 @@ export async function setAutoCompactDefault(on: boolean): Promise<string | null>
     const d = await api.autoCompactSetDefault(on);
     autoCompactDefaults.on = d.on;
     autoCompactDefaults.floor = d.floor;
+    autoCompactDefaults.fable = d.fable_floor ?? null;
+    autoCompactDefaults.sonnetNever = d.sonnet_never ?? null;
     return null;
   } catch (e) {
     return String(e);
