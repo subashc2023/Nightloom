@@ -894,8 +894,6 @@ export function dismissAside(thread: Aside | null = null): void {
   if (closedIn !== null) for (const fn of asideClosedListeners) fn(closedIn, a);
 }
 
-/** Stop the thread's answer where it is (backlog 283, the aside
- *  composer's Stop): what arrived stays, marked; the card stays. */
 /** Item 1134: the council a running exchange was asked of, by its seq (a restart asks the same way). */
 const askedCouncil = new Map<number, CouncilPrefs>();
 
@@ -919,6 +917,9 @@ export function asideRestartable(t: AsideTurn | null): boolean {
 export async function joinAsideAsking(a: Aside, question: string, ask: AsideAsk = {}): Promise<boolean> {
   const t = asideAsking(a);
   if (!t || !asideRestartable(t) || a.draft || app.connection?.engine !== "claude-code") return false;
+  // Only an aside of the open chat (review 2, finding 5): a stashed one (he switched chat during the wait) would
+  // have its first question asked as a new thread in the chat now in front.
+  if (!app.asides.includes(a)) return false;
   const i = a.turns.indexOf(t);
   if (i < 0) return false;
   const council = ask.council ?? askedCouncil.get(t.seq) ?? null;
@@ -943,6 +944,8 @@ export function joinAsideQuestions(first: string, then: string): string {
   return [first.trim(), then.trim()].filter(Boolean).join("\n\n");
 }
 
+/** Stop the thread's answer where it is (backlog 283, the aside
+ *  composer's Stop): what arrived stays, marked; the card stays. */
 export function stopAside(a: Aside): void {
   const t = asideAsking(a);
   if (!t) return;

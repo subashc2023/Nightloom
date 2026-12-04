@@ -128,6 +128,17 @@ describe("1134: a message sent before the aside's answer shows text joins it", (
     expect(await joinAsideAsking(a, "again?")).toBe(false);
   });
 
+  it("an aside not in the open chat (stashed by a chat switch) is refused: nothing stopped, no new thread (review 2, finding 5)", async () => {
+    const a = await firstAsk("why is the test red?");
+    const before = vi.mocked(api.askAside).mock.calls.length;
+    app.asides = app.asides.filter((x) => x !== a);
+    expect(await joinAsideAsking(a, "and which commit?")).toBe(false);
+    expect(api.cancelAside).not.toHaveBeenCalled();
+    expect(vi.mocked(api.askAside).mock.calls.length).toBe(before);
+    expect(a.turns.map((t) => t.question)).toEqual(["why is the test red?"]);
+    expect(app.asides).not.toContain(a);
+  });
+
   it("joinAsideQuestions: in order, blank parts dropped", () => {
     expect(joinAsideQuestions("a", "b")).toBe("a\n\nb");
     expect(joinAsideQuestions("", "b")).toBe("b");

@@ -34,7 +34,10 @@ function lex(src: string): Tok[] | null {
     if (m) {
       // A comma not in thousands groups ("1,2") is no number.
       if (src[i + m[0].length] === ",") return null;
-      out.push({ k: "num", v: Number(m[0].replace(/,/g, "")), commas: m[0].includes(",") });
+      const v = Number(m[0].replace(/,/g, ""));
+      // An operand past the safe range is already rounded: its sum could be wrong, so no answer.
+      if (Math.abs(v) > Number.MAX_SAFE_INTEGER) return null;
+      out.push({ k: "num", v, commas: m[0].includes(",") });
       i += m[0].length;
       continue;
     }
@@ -97,9 +100,15 @@ export function evalSum(src: string): number | null {
   return v;
 }
 
-/** The answer as he would write it: no float noise (0.1 + 0.2 → 0.3), thousands commas when he used them. */
-export function formatSum(v: number, commas = false): string {
-  const clean = Number(v.toPrecision(12));
+/**
+ * The answer as he would write it: no float noise (0.1 + 0.2 → 0.3), thousands commas when he used them. A whole
+ * number within the safe range prints exactly (1234567890123 + 1 → 1234567890124); anything else is rounded to 15
+ * significant digits (review 2, finding 2: 12 digits showed 1234567890120). Beyond the safe range: null (no answer,
+ * since the digits could be wrong).
+ */
+export function formatSum(v: number, commas = false): string | null {
+  if (!Number.isFinite(v) || Math.abs(v) > Number.MAX_SAFE_INTEGER) return null;
+  const clean = Number.isInteger(v) ? v : Number(v.toPrecision(15));
   const s = Object.is(clean, -0) ? "0" : String(clean);
   if (!commas || /e/i.test(s)) return s;
   const [int, frac] = s.split(".");
@@ -125,7 +134,10 @@ export function sumGhost(text: string, caret: number = text.length): string | nu
   const line = text.slice(lineStart, caret);
   const m = /=( ?)$/.exec(line);
   if (!m) return null;
-  const before = line.slice(0, m.index);
+  // A leading list mark ("- ", "+ ", "* ", "• ") is not part of the sum: "- 3 + 4 =" is 7, not 1 (review 2,
+  // finding 3). A minus glued to its number ("-3 + 4 =") stays unary.
+  const mark = /^\s*[-+*•] /.exec(line)?.[0] ?? "";
+  const before = line.slice(mark.length, m.index);
   // `==`, `<=`, `>=`, `!=`: code, not a sum.
   if (/[=<>!]$/.test(before)) return null;
   const run = SUM_CHARS.exec(before)?.[0] ?? "";
@@ -140,5 +152,6 @@ export function sumGhost(text: string, caret: number = text.length): string | nu
   const v = evalSum(expr);
   if (v === null) return null;
   const answer = formatSum(v, /\d,\d{3}/.test(expr));
+  if (answer === null) return null;
   return (m[1] ? "" : " ") + answer;
 }

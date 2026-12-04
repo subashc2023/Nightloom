@@ -5,9 +5,9 @@
  * the text changes. Off when the "math" switch is (`sumPrefs.svelte.ts`).
  */
 import { Prec, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType, keymap, type DecorationSet } from "@codemirror/view";
+import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet } from "@codemirror/view";
 import { sumGhost } from "./sumAnswer";
-import { sumAnswers } from "./sumPrefs.svelte";
+import { sumAnswers, sumShown } from "./sumPrefs.svelte";
 
 type Ghost = { text: string; at: number; hidden: boolean } | null;
 
@@ -80,9 +80,32 @@ export function acceptSumCm(view: EditorView): boolean {
 
 const MODIFIERS = new Set(["Shift", "Meta", "Control", "Alt", "CapsLock", "Fn"]);
 
+/** Tells the composer whether this box's answer is on screen (`sumShown`), so the maths bar can come back. */
+const publishShown = ViewPlugin.fromClass(
+  class {
+    constructor(readonly view: EditorView) {
+      this.publish();
+    }
+    update(): void {
+      this.publish();
+    }
+    publish(): void {
+      const g = this.view.state.field(sumGhostField, false);
+      const box = this.view.contentDOM;
+      if (g && !g.hidden) {
+        if (sumShown.box !== box) sumShown.box = box;
+      } else if (sumShown.box === box) sumShown.box = null;
+    }
+    destroy(): void {
+      if (sumShown.box === this.view.contentDOM) sumShown.box = null;
+    }
+  },
+);
+
 export function sumGhostExtension(): Extension {
   return [
     sumGhostField,
+    publishShown,
     Prec.highest(
       keymap.of([
         { key: "Tab", run: acceptSumCm },
@@ -101,8 +124,14 @@ export function sumGhostExtension(): Extension {
         keydown(e, view) {
           const g = view.state.field(sumGhostField, false);
           if (!g || g.hidden || MODIFIERS.has(e.key) || e.key === "Tab" || e.key === "ArrowRight") return false;
-          // Any other key leaves it; the key does what it does.
           view.dispatch({ effects: hideSumEffect.of(null) });
+          // Escape is the answer's own dismiss, taken (review 2, finding 8): not also the maths bar's or the card's.
+          if (e.key === "Escape" && !e.isComposing) {
+            e.preventDefault();
+            e.stopPropagation();
+            return true;
+          }
+          // Any other key leaves it; the key does what it does.
           return false;
         },
       }),

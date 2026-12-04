@@ -66,8 +66,7 @@
   import KeepWarmHold from "./KeepWarmHold.svelte";
   import { thinkingToggleDead } from "./activity";
   // Item 1135: the "math" switch and the sum test the maths bar defers to.
-  import { sumAnswers, toggleSumAnswers } from "./sumPrefs.svelte";
-  import { sumGhost } from "./sumAnswer";
+  import { sumAnswers, sumShown, toggleSumAnswers } from "./sumPrefs.svelte";
   import { toggleTranscriptPref, transcript } from "./transcriptPrefs.svelte";
   import { composerFormat, toggleComposerFormat } from "./composerFormat.svelte";
   import { hasTable } from "./mdTable";
@@ -1596,8 +1595,14 @@
    */
   const boxIsLocked = $derived(boxLocked(!!app.connection, app.connecting));
   // Item 456: the typed-maths bar shows only when no other offer owns the keys.
-  // Item 1135: a sum's answer showing at the caret owns Tab; the maths bar waits.
-  const sumShowing = $derived(sumAnswers.on && sumGhost(text, text.length) !== null);
+  // Item 1135: a sum's answer showing at the caret owns Tab; the maths bar waits — only while it is on screen in
+  // this box: dismissed (Escape, a click, any other key), the bar comes back (review 2, finding 8).
+  const sumShowing = $derived.by(() => {
+    const shownIn = sumShown.box;
+    const el = boxElement(ta);
+    if (!shownIn || !el || !(el === shownIn || el.contains(shownIn) || shownIn.contains(el))) return false;
+    return sumAnswers.on;
+  });
   const mathShown = $derived(
     typedMathPrefs.on && mathSpans.length > 0 && !slashOpen && !ghost && !boxIsLocked && !clipOpen && !sumShowing,
   );
@@ -2815,7 +2820,10 @@
       if (queue.length === 0 && asideRestartable(asideAsking(a))) {
         const sendKey = key;
         if (!(await conversionsDone(sendKey))) return;
-        if (sendKey === key && queue.length === 0 && asideRestartable(asideAsking(a))) {
+        // Review 2, finding 5: as the normal send — a switch of aside or chat during the wait sends nothing (the
+        // box now in front holds words he never sent).
+        if (sendKey !== key || aside !== a || asideBlock) return;
+        if (queue.length === 0 && asideRestartable(asideAsking(a))) {
           const pending = attachments.map((c) => $state.snapshot(c) as Attachment);
           const typed = text;
           launch("aside", boxElement(ta));

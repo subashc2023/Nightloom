@@ -3,12 +3,13 @@
  * `<input>`, the message box and edit boxes included; not search/url/email/password or `data-no-swap`), the Quick
  * Entry panel too. A sum ending in `=` at the caret (`sumAnswer.ts`) shows its answer just after the caret, dimmed,
  * drawn over the field (it is never in the field's text). Tab, or → at the end, puts it in as typed (one undo step,
- * the field's own history); any other key, a click, leaving the field or scrolling hides it. Never inserted by itself.
+ * the field's own history); any other key, a click, leaving the field or scrolling the field (or what holds it)
+ * hides it. Never inserted by itself.
  * Off when the composer's "math" switch is off (`sumPrefs.svelte.ts`).
  */
 import { sumGhost } from "./sumAnswer";
 import { swapField } from "./typedSwap";
-import { sumAnswers } from "./sumPrefs.svelte";
+import { sumAnswers, sumShown } from "./sumPrefs.svelte";
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
@@ -20,6 +21,7 @@ export function shownSum(): { field: Field; ghost: string; at: number } | null {
 }
 
 export function hideSum(): void {
+  if (shown && sumShown.box === shown.field) sumShown.box = null;
   shown?.el.remove();
   shown = null;
 }
@@ -80,7 +82,9 @@ export function updateSum(field: Field): void {
     el.setAttribute("aria-hidden", "true");
     document.body.append(el);
   }
+  if (shown && shown.field !== field && sumShown.box === shown.field) sumShown.box = null;
   shown = { field, ghost, at, el };
+  if (sumShown.box !== field) sumShown.box = field;
   const st = getComputedStyle(field);
   const p = caretPoint(field, at);
   el.textContent = ghost;
@@ -160,8 +164,27 @@ function onKeyDown(e: KeyboardEvent): void {
     acceptSum();
     return;
   }
+  // Escape is the answer's own dismiss, taken (review 2, finding 8): it would otherwise also dismiss the typed-maths
+  // bar coming back under it, or close the box's card.
+  if (e.key === "Escape" && !e.isComposing) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    hideSum();
+    return;
+  }
   // Any other key leaves it: it goes, and the key does what it does.
   if (!MODIFIERS.has(e.key)) hideSum();
+}
+
+/**
+ * A scroll hides the ghost only when it moves the box: the box itself, an element holding it, or the page. The
+ * transcript's and an aside's own auto-scroll during a reply leave it (review 2, finding 4).
+ */
+function onScroll(e: Event): void {
+  const s = shown;
+  if (!s) return;
+  const t = e.target;
+  if (t === s.field || t === s.field.ownerDocument || (t instanceof Node && t.contains(s.field))) hideSum();
 }
 
 function onInput(e: Event): void {
@@ -183,14 +206,14 @@ export function installSumGhost(target: Window = window): () => void {
   const hide = () => hideSum();
   target.addEventListener("mousedown", hide, true);
   target.addEventListener("focusout", hide, true);
-  target.addEventListener("scroll", hide, true);
+  target.addEventListener("scroll", onScroll, true);
   target.addEventListener("resize", hide);
   return () => {
     target.removeEventListener("keydown", onKeyDown, true);
     target.removeEventListener("input", onInput);
     target.removeEventListener("mousedown", hide, true);
     target.removeEventListener("focusout", hide, true);
-    target.removeEventListener("scroll", hide, true);
+    target.removeEventListener("scroll", onScroll, true);
     target.removeEventListener("resize", hide);
     hideSum();
   };

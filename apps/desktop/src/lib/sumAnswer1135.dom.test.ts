@@ -11,7 +11,7 @@ import { history, undo } from "@codemirror/commands";
 import { evalSum, formatSum, sumGhost } from "./sumAnswer";
 import { hideSum, installSumGhost, shownSum } from "./sumGhostField";
 import { sumGhostExtension, sumGhostField } from "./sumGhostCm";
-import { loadSumAnswers, saveSumAnswers, sumAnswers, toggleSumAnswers } from "./sumPrefs.svelte";
+import { loadSumAnswers, saveSumAnswers, sumAnswers, sumShown, toggleSumAnswers } from "./sumPrefs.svelte";
 
 describe("the parser", () => {
   it("his sum: 30 + 20 + 200 + 600 + 150 + 35 = shows 1035", () => {
@@ -45,6 +45,26 @@ describe("the parser", () => {
     expect(evalSum("2 ** 3")).toBeNull();
     expect(evalSum("alert(1)")).toBeNull();
     expect(evalSum("")).toBeNull();
+  });
+  it("big numbers print exactly; past the safe range, no answer (review 2, finding 2)", () => {
+    expect(sumGhost("1234567890123 + 1 =")).toBe(" 1234567890124");
+    expect(sumGhost("99999999999999 + 0 =")).toBe(" 99999999999999");
+    expect(sumGhost("9007199254740990 + 1 =")).toBe(" 9007199254740991");
+    expect(sumGhost("0.1 + 0.2 =")).toBe(" 0.3");
+    expect(sumGhost("1 / 3 =")).toBe(" 0.333333333333333");
+    expect(sumGhost("9007199254740991 + 1 =")).toBeNull();
+    expect(sumGhost("99999999999999999 - 99999999999999998 =")).toBeNull();
+    expect(formatSum(2 ** 60)).toBeNull();
+  });
+  it("a list mark before the sum is not a minus (review 2, finding 3)", () => {
+    expect(sumGhost("- 3 + 4 =")).toBe(" 7");
+    expect(sumGhost("  - 3 + 4 =")).toBe(" 7");
+    expect(sumGhost("+ 3 + 4 =")).toBe(" 7");
+    expect(sumGhost("* 3 + 4 =")).toBe(" 7");
+    expect(sumGhost("• 3 + 4 =")).toBe(" 7");
+    expect(sumGhost("notes\n- 10 * 2 =")).toBe(" 20");
+    // A minus glued to its number stays unary.
+    expect(sumGhost("-3 + 4 =")).toBe(" 1");
   });
   it("only at the caret, with nothing after it on the line", () => {
     expect(sumGhost("1 + 2 = 3")).toBeNull();
@@ -124,10 +144,33 @@ describe("a plain text box (every box 1127's swap covers)", () => {
   it("Escape, a click or leaving the box hides it", () => {
     const ta = box();
     type(ta, "1 + 1 =");
-    key(ta, "Escape");
+    // Escape is the answer's own: taken, so it does not also dismiss the maths bar or a card (review 2, finding 8).
+    expect(key(ta, "Escape").defaultPrevented).toBe(true);
     expect(shownSum()).toBeNull();
+    // With no answer showing, Escape is not taken.
+    expect(key(ta, "Escape").defaultPrevented).toBe(false);
     type(ta, "");
     window.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(shownSum()).toBeNull();
+  });
+  it("a scroll elsewhere (the transcript following a reply) leaves it; scrolling the box or its holder hides it (review 2, finding 4)", () => {
+    const holder = document.createElement("div");
+    const transcript = document.createElement("div");
+    document.body.append(transcript, holder);
+    const ta = document.createElement("textarea");
+    holder.append(ta);
+    ta.focus();
+    type(ta, "30 + 20 =");
+    transcript.dispatchEvent(new Event("scroll"));
+    expect(shownSum()?.ghost).toBe(" 50");
+    ta.dispatchEvent(new Event("scroll"));
+    expect(shownSum()).toBeNull();
+    type(ta, "");
+    expect(shownSum()).not.toBeNull();
+    holder.dispatchEvent(new Event("scroll"));
+    expect(shownSum()).toBeNull();
+    type(ta, "");
+    document.dispatchEvent(new Event("scroll"));
     expect(shownSum()).toBeNull();
   });
   it("not in search, password or data-no-swap boxes", () => {
@@ -182,6 +225,16 @@ describe("the CodeMirror boxes (formatted message box, edit box, note editor)", 
     expect(press(plain, "Tab")).toBe(false);
     view.destroy();
     plain.destroy();
+  });
+  it("tells the composer while its answer shows; Escape hides it, taken (review 2, finding 8)", () => {
+    const view = editor("1 + 1 =");
+    expect(sumShown.box).toBe(view.contentDOM);
+    const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    view.contentDOM.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+    expect(view.state.field(sumGhostField)?.hidden).toBe(true);
+    expect(sumShown.box).toBeNull();
+    view.destroy();
   });
   it("switch off: nothing", () => {
     sumAnswers.on = false;
