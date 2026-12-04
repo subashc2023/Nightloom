@@ -493,6 +493,23 @@ async function runAside(
   council: CouncilPrefs | null = null,
 ): Promise<void> {
   const live = () => findAsideTurn(turn.seq);
+  // Item 1134: a restart (`joinAsideAsking`) asks again as this was asked.
+  if (council) askedCouncil.set(turn.seq, council);
+  try {
+    await runAsideInner(turn, sent, thread, chips, council, live);
+  } finally {
+    askedCouncil.delete(turn.seq);
+  }
+}
+
+async function runAsideInner(
+  turn: AsideTurn,
+  sent: string,
+  thread: Aside | null,
+  chips: Attachment[],
+  council: CouncilPrefs | null,
+  live: () => AsideTurn | null,
+): Promise<void> {
   // Item 1056: a new question retires the thread's old prediction, as a send does the chat's.
   if (thread) thread.suggestion = null;
   // Item 699: the context the aside resumes — it forks the chat's session,
@@ -879,6 +896,53 @@ export function dismissAside(thread: Aside | null = null): void {
 
 /** Stop the thread's answer where it is (backlog 283, the aside
  *  composer's Stop): what arrived stays, marked; the card stays. */
+/** Item 1134: the council a running exchange was asked of, by its seq (a restart asks the same way). */
+const askedCouncil = new Map<number, CouncilPrefs>();
+
+/**
+ * Item 1134 (his words: "why was this not able to send early? … i snt it before any output was generated"): whether
+ * the aside's running exchange has shown him nothing yet — no text, no tool call (still "reading the chat", or
+ * thinking). Only then can a new message join it: the answer restarts with both, and nothing it did is lost.
+ */
+export function asideRestartable(t: AsideTurn | null): boolean {
+  if (!t || t.answer !== null || t.error !== null || t.cancelled) return false;
+  if (t.partial.trim()) return false;
+  return !(t.segments ?? []).some((s) => s.kind !== "thinking" && s.kind !== "redacted");
+}
+
+/**
+ * Item 1134: a message sent in an aside before its answer has shown any text goes into that answer — the running
+ * exchange is stopped and dropped, and one exchange asks his questions in order (the first's words, then this one's,
+ * each exchange's chips kept; a council ask stays a council ask). A second and third message before text join the
+ * same way. False (nothing done) once the answer has shown something: the message queues as before.
+ */
+export async function joinAsideAsking(a: Aside, question: string, ask: AsideAsk = {}): Promise<boolean> {
+  const t = asideAsking(a);
+  if (!t || !asideRestartable(t) || a.draft || app.connection?.engine !== "claude-code") return false;
+  const i = a.turns.indexOf(t);
+  if (i < 0) return false;
+  const council = ask.council ?? askedCouncil.get(t.seq) ?? null;
+  void api.cancelAside(t.seq).catch(() => {});
+  t.cancelled = true;
+  a.turns.splice(i, 1);
+  const words = joinAsideQuestions(t.question, question);
+  const chips = [...(t.attachments ?? []), ...(ask.attachments ?? [])];
+  const next: AsideAsk = { attachments: chips, council };
+  if (a.turns.length === 0) {
+    // The thread's first question: asked again in place, under its passage.
+    a.draft = true;
+    await askAside(words, a.quote, a, next);
+  } else {
+    await followUpAside(words, a, next);
+  }
+  return true;
+}
+
+/** Item 1134: his questions as one, in the order he sent them. Pure; exported for the suite. */
+export function joinAsideQuestions(first: string, then: string): string {
+  return [first.trim(), then.trim()].filter(Boolean).join("\n\n");
+}
+
 export function stopAside(a: Aside): void {
   const t = asideAsking(a);
   if (!t) return;

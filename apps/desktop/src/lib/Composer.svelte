@@ -287,6 +287,8 @@
   import { composerShows } from "./asideControls";
   import { pickText } from "./pick";
   import { swapInField } from "./typedSwap";
+  // Item 1134: a message sent before the answer shows text joins it.
+  import { asideRestartable, joinAsideAsking } from "./state/asides.svelte";
   import { INLINE_TOOLS, TOOL_GAP, TOOL_GUESS, inlineToolCount, inlineToolRoom, pickShort, type InlineTool } from "./asideInlineTools";
   import { scheduleAsideSave } from "./asides.svelte";
   import {
@@ -2807,6 +2809,27 @@
     }
     const sendKey = key;
     if (!(await conversionsDone(sendKey))) return;
+      // Item 1134: before the answer has shown any text it takes this message too — it restarts with both
+      // questions, in order (nothing queued, nothing lost). Once text has arrived: queued, with Send now, as before.
+      // Only with nothing already queued, so the order he sent in holds.
+      if (queue.length === 0 && asideRestartable(asideAsking(a))) {
+        const sendKey = key;
+        if (!(await conversionsDone(sendKey))) return;
+        if (sendKey === key && queue.length === 0 && asideRestartable(asideAsking(a))) {
+          const pending = attachments.map((c) => $state.snapshot(c) as Attachment);
+          const typed = text;
+          launch("aside", boxElement(ta));
+          clearDraft(key);
+          afterSend(key);
+          if (await joinAsideAsking(a, typed, { attachments: pending })) {
+            await asideDrain();
+            return;
+          }
+          // Text arrived in between: the words go to the queue as before.
+          enqueueMessage(key, typed, pending);
+          return;
+        }
+      }
     if (sendKey !== key || asideBusy || asideBlock) return;
     const pending = attachments.map((c) => $state.snapshot(c) as Attachment);
     const typed = text;
