@@ -147,6 +147,10 @@ fn build_chat(
     chat.max_rounds = max_rounds;
     chat.context_limit = nightloom_service::context_limit(target.kind, &chat.model);
     chat.price = nightloom_service::price(target.kind, &chat.model);
+    // Item 1129: a model with no price row of its own is logged and said.
+    if let Some(text) = nightloom_service::price_notice::note(target.kind, &chat.model) {
+        eprintln!("nightloom: {}", text.replace('\n', " "));
+    }
     chat.tools = tools::builtin_in(workspace.to_path_buf());
     Ok(chat)
 }

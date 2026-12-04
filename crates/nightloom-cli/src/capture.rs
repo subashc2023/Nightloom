@@ -143,6 +143,10 @@ pub async fn run(args: CaptureArgs) -> Result<()> {
     chat.max_tokens = args.max_tokens;
     chat.context_limit = nightloom_service::context_limit(args.provider, &chat.model);
     chat.price = nightloom_service::price(args.provider, &chat.model);
+    // Item 1129: a model with no price row of its own is logged and said.
+    if let Some(text) = nightloom_service::price_notice::note(args.provider, &chat.model) {
+        eprintln!("nightloom: {}", text.replace('\n', " "));
+    }
 
     println!(
         "capturing from {pending} chat{} with something new — {}:{}{}",

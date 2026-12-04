@@ -2732,6 +2732,7 @@ pub(crate) mod tests {
             output: 10.0,
             cache_read: None,
             cache_write: None,
+            long_prompt: None,
         });
         let mut session = Session::new();
         let (out, _) = run(&chat, &mut session, "when").await;

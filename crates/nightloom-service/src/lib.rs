@@ -76,6 +76,7 @@ pub mod pass_lock;
 pub mod phone_keys;
 pub mod plan_usage;
 pub mod preview;
+pub mod price_notice;
 pub mod project;
 pub mod prompt;
 pub mod proposal;
