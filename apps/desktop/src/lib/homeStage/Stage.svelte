@@ -39,7 +39,8 @@
   import { answerAsk, hereAsk, hereTarget } from "../needsBoard.svelte";
   // Item 994: the strip's <ask> box is hidden while its card shows (the question once); without a card its
   // options send, as a box in the chat does.
-  import { askInStrip, ASK_ANSWER_EVENT, type AskAnswerDetail } from "../askSettled";
+  import { askInStrip, ASK_ANSWER_EVENT, ASK_STAGE_EVENT, ASK_STAGE_QUERY, type AskAnswerDetail, type AskStageDetail, type AskStageQuery } from "../askSettled";
+  import { stageIntoBox, type BoxStage } from "../boxStage";
   import { renderStreamingReply } from "../streamBlocks";
   function takeAnswer(node: HTMLElement) {
     const take = (e: Event) => {
@@ -48,8 +49,37 @@
       e.preventDefault();
       void answerAsk(hereTarget(), d.ask, d.answer);
     };
+    // Item 1151 (integration): Add to reply on the strip's card — staged into the chat's box (its id is the key
+    // every composer of that chat holds), as the card under the transcript stages.
+    const stageTo = (): BoxStage | null => {
+      const t = hereTarget();
+      return t ? { key: t.chat, whose: t.chat, file: t.project ? { chat: t.chat, name: t.name, project: t.project, projectName: t.projectName } : null } : null;
+    };
+    const query = (e: Event) => {
+      if (e.defaultPrevented) return;
+      const to = stageTo();
+      if (!to) return;
+      e.preventDefault();
+      (e as CustomEvent<AskStageQuery>).detail.whose = to.whose;
+    };
+    const stage = (e: Event) => {
+      const d = (e as CustomEvent<AskStageDetail>).detail;
+      if (e.defaultPrevented || !d?.answer) return;
+      const to = stageTo();
+      if (!to) return;
+      e.preventDefault();
+      stageIntoBox(to, d.ask, d.answer, d.held);
+    };
     node.addEventListener(ASK_ANSWER_EVENT, take);
-    return { destroy: () => node.removeEventListener(ASK_ANSWER_EVENT, take) };
+    node.addEventListener(ASK_STAGE_QUERY, query);
+    node.addEventListener(ASK_STAGE_EVENT, stage);
+    return {
+      destroy: () => {
+        node.removeEventListener(ASK_ANSWER_EVENT, take);
+        node.removeEventListener(ASK_STAGE_QUERY, query);
+        node.removeEventListener(ASK_STAGE_EVENT, stage);
+      },
+    };
   }
 
   // The views ask the window for what they need (the phone's Home page sets its own host).

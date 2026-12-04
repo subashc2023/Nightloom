@@ -175,6 +175,20 @@ export function sendAskAnswer(from: HTMLElement, detail: AskAnswerDetail): boole
   return e.defaultPrevented;
 }
 
+/** Item 1151 (in a reply's box): asked once when the box's card is mounted — a transcript or Home's stage
+ *  that owns a message box answers (`preventDefault`) with whose question it is; then the card has Add to reply. */
+export const ASK_STAGE_QUERY = "nl-ask-stage-query";
+export interface AskStageQuery {
+  whose: string | null;
+}
+/** Item 1151: the card's Add to reply in a reply's box; the owner of the box stages it (`boxStage`). */
+export const ASK_STAGE_EVENT = "nl-ask-stage";
+export interface AskStageDetail {
+  ask: { question: string; options: string[] };
+  answer: string;
+  held: { picks: string[]; other: string; notes: Record<string, string> };
+}
+
 /** Item 1154: the question card mounted in each open or closed box (`askCardMount`). */
 const cards = new WeakMap<HTMLElement, MountedAskCard>();
 
@@ -194,6 +208,10 @@ function ensureCard(box: HTMLElement, note: string): void {
   el.className = "nl-ask-card";
   if (!host) box.appendChild(el);
   box.dataset.card = "1";
+  // Item 1151: Add to reply here only when a message box owns this box's transcript (a pane: none).
+  const q = new CustomEvent<AskStageQuery>(ASK_STAGE_QUERY, { bubbles: true, cancelable: true, detail: { whose: null } });
+  box.dispatchEvent(q);
+  const whose = q.defaultPrevented ? q.detail.whose : null;
   cards.set(
     box,
     mountAskCard(el, ask, note, {
@@ -212,6 +230,18 @@ function ensureCard(box: HTMLElement, note: string): void {
         box.dispatchEvent(new CustomEvent<AskDismissDetail>(ASK_DISMISS_EVENT, { bubbles: true, cancelable: true, detail: { ask } }));
         box.dataset.dismissed = "1";
       },
+      ...(whose
+        ? {
+            stage: {
+              whose,
+              run: (answer: string, held: AskStageDetail["held"]) => {
+                const e = new CustomEvent<AskStageDetail>(ASK_STAGE_EVENT, { bubbles: true, cancelable: true, detail: { ask, answer, held } });
+                box.dispatchEvent(e);
+                return e.defaultPrevented;
+              },
+            },
+          }
+        : {}),
     }),
   );
 }

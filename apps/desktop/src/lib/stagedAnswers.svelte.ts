@@ -129,11 +129,17 @@ export function stagedIn(key: string): StagedAnswer[] {
   return staged[key] ?? [];
 }
 
-/** The chip staged for question `index` of `whose`, in any box; null if none. */
+/** One question, as a chip and a card know it. A card drawn inside a reply's box (item 1154's fallback) does not
+ *  know the question's index in the log: it stages with index -1, and -1 on either side matches by words. Pure. */
+export function sameQuestion(x: Pick<StagedAnswer, "whose" | "index" | "question">, y: Pick<StagedAnswer, "whose" | "index" | "question">): boolean {
+  return x.whose === y.whose && x.question === y.question && (x.index === y.index || x.index < 0 || y.index < 0);
+}
+
+/** The chip staged for question `index` of `whose` (-1: any index, by its words), in any box; null if none. */
 export function stagedFor(whose: string | null, index: number, question: string): { key: string; a: StagedAnswer } | null {
   if (!whose) return null;
   for (const [key, list] of Object.entries(staged)) {
-    const a = list.find((x) => x.whose === whose && x.index === index && x.question === question);
+    const a = list.find((x) => sameQuestion(x, { whose, index, question }));
     if (a) return { key, a };
   }
   return null;
@@ -143,7 +149,7 @@ export function stagedFor(whose: string | null, index: number, question: string)
  *  staging of the same question replaces the first in place (its spot kept). */
 export function stageAnswer(key: string, a: Omit<StagedAnswer, "id">): number {
   const list = staged[key] ?? [];
-  const same = list.findIndex((x) => x.whose === a.whose && x.index === a.index && x.question === a.question);
+  const same = list.findIndex((x) => sameQuestion(x, a));
   const next: StagedAnswer = { made: Date.now(), ...a, id: ++seq };
   if (!next.at) delete next.at;
   if (same >= 0) {
@@ -187,7 +193,7 @@ export function undoUnstage(key: string): StagedAnswer | null {
   const top = stack?.pop();
   if (!top) return null;
   const list = staged[key] ?? [];
-  if (list.some((x) => x.whose === top.a.whose && x.index === top.a.index && x.question === top.a.question)) return null;
+  if (list.some((x) => sameQuestion(x, top.a))) return null;
   const back = { ...top.a, id: ++seq };
   const at = Math.min(top.pos, list.length);
   staged[key] = [...list.slice(0, at), back, ...list.slice(at)];

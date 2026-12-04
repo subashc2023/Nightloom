@@ -9,7 +9,7 @@
  * (ASK_ANSWER_EVENT, ASK_DISMISS_EVENT), so the transcript, Home's strip and an aside answer it as before.
  */
 import { mount, unmount } from "svelte";
-import TurnAsk from "./TurnAsk.svelte";
+import BoxAskCard from "./BoxAskCard.svelte";
 import type { Ask } from "./askTag";
 
 export interface MountedAskCard {
@@ -26,19 +26,27 @@ function hash(s: string): string {
   return (h >>> 0).toString(36);
 }
 
-/** Mount the question card into `host` for `ask`. `onsend` returns whether a transcript took the answer. */
+/** Mount the question card into `host` for `ask`. `onsend` returns whether a transcript took the answer. Item
+ *  1151: with `stage` (a message box takes it, `whose` the question's owner), the card has Add to reply. */
 export function mountAskCard(
   host: HTMLElement,
   ask: Ask,
   note: string,
-  on: { send: (answer: string) => boolean; dismiss: () => void },
+  on: {
+    send: (answer: string) => boolean;
+    dismiss: () => void;
+    stage?: { whose: string; run: (answer: string, held: { picks: string[]; other: string; notes: Record<string, string> }) => boolean };
+  },
 ): MountedAskCard {
   const props = $state({ note, sending: false });
-  const card = mount(TurnAsk, {
+  const stage = on.stage;
+  const card = mount(BoxAskCard, {
     target: host,
     props: {
       ask,
       idBase: `box-${hash(`${ask.question}\n${ask.options.join("\n")}`)}`,
+      whose: stage?.whose ?? null,
+      onstage: stage ? (answer: string, held: { picks: string[]; other: string; notes: Record<string, string> }) => void stage.run(answer, held) : undefined,
       get note() {
         return props.note;
       },
