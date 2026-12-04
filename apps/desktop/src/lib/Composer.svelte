@@ -286,6 +286,7 @@
   import { forkAsideAt } from "./state/asides.svelte";
   import { composerShows } from "./asideControls";
   import { pickText } from "./pick";
+  import { swapInField } from "./typedSwap";
   import { INLINE_TOOLS, TOOL_GAP, TOOL_GUESS, inlineToolCount, inlineToolRoom, type InlineTool } from "./asideInlineTools";
   import { scheduleAsideSave } from "./asides.svelte";
   import {
@@ -2208,6 +2209,13 @@
   function onboxinput(e: Event): void {
     if (!(ta instanceof HTMLTextAreaElement)) return;
     hist.input(editKind((e as InputEvent).inputType ?? ""), boxSnap(ta));
+    // Item 1127: `->` to →, `* ` at a line's start to a bullet, as typed; a step of its own in the box's history,
+    // so one ⌘Z gives back what he typed. The draft (and so what is sent) is the box's text.
+    const sw = swapInField(e);
+    if (sw) {
+      hist.external(sw.text, sw.caret);
+      setDraftText(key, sw.text);
+    }
   }
 
   /** The box's undo / redo key, or null: ⌘Z, ⌘⇧Z and ⌘Y (Ctrl off the

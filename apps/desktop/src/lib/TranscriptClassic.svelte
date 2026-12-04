@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { swapInField } from "./typedSwap";
   import { connectErrorAction } from "./pickerGroups";
   import { codexLimitOf } from "./codexState.svelte";
   import { openAccounts } from "./crossSwitch.svelte";
@@ -230,6 +231,9 @@
                     oninput={(e) => {
                       const el = e.target as HTMLTextAreaElement;
                       T.editHist.input(editKind((e as unknown as InputEvent).inputType ?? ""), T.editSnap(el));
+                      // Item 1127: `->` to →, `* ` to a bullet; a history step of its own (one ⌘Z gives it back).
+                      const sw = swapInField(e);
+                      if (sw) T.editHist.external(sw.text, sw.caret);
                       T.editing = editReduce(T.editing, { type: "draft", text: el.value });
                       T.autogrow();
                     }}

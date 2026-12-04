@@ -4,5 +4,9 @@ import { mount } from "svelte";
 import "@fontsource/ibm-plex-sans/latin-400.css";
 import "@fontsource/ibm-plex-sans/latin-500.css";
 import QuickEntry from "./QuickEntry.svelte";
+import { swapNative } from "../lib/typedSwap";
+
+// Item 1127: `->` to →, `* ` to a bullet, as typed — through the browser's own editing (its ⌘Z takes it back).
+window.addEventListener("input", (e) => void swapNative(e));
 
 export default mount(QuickEntry, { target: document.getElementById("app")! });

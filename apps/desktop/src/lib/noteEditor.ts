@@ -29,6 +29,7 @@
  * state. Notes are short enough that a full pass per change costs nothing
  * measurable; the parse is bounded by `ensureSyntaxTree`'s time budget.
  */
+import { typedSwapExtension } from "./typedSwapCm";
 import {
   Compartment,
   EditorSelection,
@@ -827,6 +828,8 @@ const formatKeymap = keymap.of([
 export function noteExtensions(hooks: NoteEditorHooks): Extension[] {
   return [
     history(),
+    // Item 1127: `->` to →, `* ` at a line's start to a bullet, as typed.
+    typedSwapExtension(),
     formatKeymap,
     keymap.of([...defaultKeymap, ...historyKeymap]),
     EditorView.lineWrapping,

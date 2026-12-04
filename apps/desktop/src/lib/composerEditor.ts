@@ -17,6 +17,7 @@
  * is not loaded into the box at all.
  */
 import { EditorSelection, EditorState, Facet, Prec, StateEffect, StateField, Transaction, type Extension, type Range } from "@codemirror/state";
+import { typedSwapExtension } from "./typedSwapCm";
 import { Decoration, EditorView, RectangleMarker, WidgetType, drawSelection, keymap, layer, type DecorationSet } from "@codemirror/view";
 import { LanguageSupport, ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { markdownLanguage } from "@codemirror/lang-markdown";
@@ -683,6 +684,8 @@ export function composerKeymap(): Extension {
     ),
     keymap.of([...standardKeymap.filter((b) => b.key !== "Enter"), ...historyKeymap]),
     history(),
+    // Item 1127: `->` to →, `* ` at a line's start to a bullet, as typed.
+    typedSwapExtension(),
   ];
 }
 
