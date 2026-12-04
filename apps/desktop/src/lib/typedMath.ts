@@ -159,6 +159,21 @@ function tokenize(text: string, prot: [number, number][] = protectedRanges(text)
       punct = true;
     }
     if (!s) continue;
+    // Item 1152 (his bug, 2026-12-04): an "=" typed onto a formula with no
+    // spaces ("2^31/2^12=", asking for the answer; "2^50/2^12=2^", the answer
+    // half typed) is its own operator — glued, it made the whole token
+    // unreadable and the formula plain. Split only a token that is not
+    // already maths whole ("i=1", "2^10=1024" stay one token), with one "="
+    // and nothing of "==", "<=", ">=", "!=" (code and comparisons).
+    const eq = /^([^=<>!]+)=([^=<>!]*)$/.exec(s);
+    if (eq && balanced(s) && strongToken(s) === null) {
+      const [, l, r] = eq;
+      const at = from + l.length;
+      toks.push({ s: l, from, to: at, prot: inProt(from, at), punct: false });
+      toks.push({ s: "=", from: at, to: at + 1, prot: inProt(at, at + 1), punct: r ? false : punct });
+      if (r) toks.push({ s: r, from: at + 1, to: at + 1 + r.length, prot: inProt(at + 1, at + 1 + r.length), punct });
+      continue;
+    }
     toks.push({ s, from, to: from + s.length, prot: inProt(from, from + s.length), punct });
   }
   const merged: Tok[] = [];
@@ -218,7 +233,8 @@ function compactExpr(s: string): string | null {
   let letters = false;
   for (let k = 0; k < parts.length; k += 2) {
     if (!compactOperand(parts[k])) return null;
-    if (/[A-Za-z]/.test(parts[k])) letters = true;
+    // Item 1152: a power is maths without a letter — "2^31/2^12=2^19".
+    if (/[A-Za-z^]/.test(parts[k])) letters = true;
   }
   return letters ? s : null;
 }
@@ -316,6 +332,8 @@ interface Item {
   punct?: boolean;
   /** A word that looks like maths but was not understood: "t_(1/2)". */
   mathy?: boolean;
+  /** Item 1152: a power still being typed, its exponent not yet there: "2^". */
+  open?: boolean;
 }
 type Cls = Omit<Item, "from" | "to">;
 
@@ -456,7 +474,12 @@ function items(text: string, prot?: [number, number][]): Item[] {
       i += op[0].length;
       continue;
     }
-    push(c.kind, t.from, t.to, { ...c, punct: t.punct, mathy: c.kind === "WORD" && !t.prot && /[_^=]|\w\(/.test(t.s) });
+    push(c.kind, t.from, t.to, {
+      ...c,
+      punct: t.punct,
+      mathy: c.kind === "WORD" && !t.prot && /[_^=]|\w\(/.test(t.s),
+      open: c.kind === "WORD" && !t.prot && /^[A-Za-z0-9]+\^$/.test(t.s),
+    });
     i++;
   }
   return out;
@@ -498,8 +521,28 @@ function spansOf(its: Item[]): Item[][] {
   // ("$w = w - \eta$ * grad", "$T(n)$ = 2T(n/2)"): dropped, never half-wrapped.
   // A spoken operator left dangling is only a word ("the game is over").
   let lead = false;
-  const flush = () => {
+  /** `after`: the item that ended the run — undefined at the end of the line
+   *  or at punctuation. */
+  const flush = (after?: Item) => {
     let dangling = lead;
+    // Item 1152 (his bug, 2026-12-04): a typed "=" that ends the run with
+    // nothing after it on the line ("2^31/2^12 =", asking for the answer) or
+    // only a prose word ("= about half") is not half a formula: the formula
+    // before it is offered — with its "=" when the line ends there. So is one
+    // whose answer is half typed ("= 2^", the exponent still to come). Only
+    // when what precedes it is maths on its own (`accept` below), so this
+    // offers nothing a prose word in the "=" 's place would not. A maths-shaped
+    // word after it ("= 2T(n/2)") still means the formula runs on, unread: dropped.
+    const last = cur[cur.length - 1];
+    const asks =
+      !!last &&
+      last.kind === "OP" &&
+      last.am === "=" &&
+      !last.spoken &&
+      cur.length >= 2 &&
+      cur[cur.length - 2].kind !== "OP" &&
+      (!after || (after.kind === "WORD" && (!after.mathy || !!after.open)));
+    const eq = asks ? cur.pop()! : null;
     // Pop/shift first, then OR: `dangling ||= !cur.pop()…` skips the pop once
     // dangling is true and spins forever — "(n/2)^2 -> 4 * (" froze the app (item 647).
     while (cur.length && cur[cur.length - 1].kind === "OP") {
@@ -510,14 +553,14 @@ function spansOf(its: Item[]): Item[][] {
       const op = cur.shift()!;
       dangling = dangling || !op.spoken;
     }
-    if (cur.length && !dangling && accept(cur)) spans.push(cur);
+    if (cur.length && !dangling && accept(cur)) spans.push(eq && !after ? [...cur, eq] : cur);
     cur = [];
     lead = false;
   };
   for (let n = 0; n < its.length; n++) {
     const it = its[n];
     if (it.kind === "WORD") {
-      flush();
+      flush(it);
       continue;
     }
     if (cur.length && cur[cur.length - 1].punct) flush();
@@ -531,7 +574,7 @@ function spansOf(its: Item[]): Item[][] {
     const prev = cur[cur.length - 1];
     if (it.kind === "OP") {
       if (prev.kind === "OP") {
-        flush();
+        flush(it);
         continue;
       }
       cur.push(it);
@@ -545,7 +588,7 @@ function spansOf(its: Item[]): Item[][] {
       cur.push(it);
       continue;
     }
-    flush();
+    flush(it);
     cur.push(it);
   }
   flush();
