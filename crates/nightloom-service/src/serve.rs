@@ -179,6 +179,61 @@ pub fn away_refusal(session: &Session) -> Option<&'static str> {
     }
 }
 
+/// Item 1169: the flags every turn passes Claude Code that its `--help`
+/// lists (a few others it takes are hidden there, so they are not asked).
+pub const TURN_FLAGS: &[&str] = &[
+    "--output-format",
+    "--input-format",
+    "--include-partial-messages",
+    "--replay-user-messages",
+    "--forward-subagent-text",
+    "--verbose",
+    "--resume",
+    "--model",
+    "--permission-prompt-tool",
+    "--mcp-config",
+    "--setting-sources",
+    "--append-system-prompt",
+];
+
+/// Item 1169: the start line that says whether the Claude Code at `binary`
+/// can run this server's turns — its version, and the flags it lacks if
+/// any — so an image built with an older CLI says so plainly in Fly's log
+/// instead of every turn failing with nobody told why.
+pub fn cli_check_line(binary: &Path) -> String {
+    let out = |arg: &str| {
+        std::process::Command::new(binary)
+            .arg(arg)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let Some(version) = out("--version") else {
+        return format!(
+            "Claude Code: {} does not run — no turn can start here",
+            binary.display()
+        );
+    };
+    let version = version.trim().to_string();
+    let help = out("--help").unwrap_or_default();
+    let missing: Vec<&str> = TURN_FLAGS
+        .iter()
+        .copied()
+        .filter(|f| !help.contains(f))
+        .collect();
+    if missing.is_empty() {
+        format!("Claude Code: {version} (takes every flag a turn passes)")
+    } else {
+        format!(
+            "Claude Code: {version} LACKS {} — turns will fail here until the image is \
+             rebuilt with the Mac's version (CC_VERSION, deploy/README.md)",
+            missing.join(", ")
+        )
+    }
+}
+
 /// Item 1169: the chat a send to (or a read of) the log at `path` reaches —
 /// `path` itself, or the newest copy this server continued it in
 /// ([`crate::sync::fork::continuation`] over `dirs`), followed hop by hop
@@ -3221,7 +3276,8 @@ pub(crate) mod tests {
     /// words; `defer` pauses on a `Write` the way 2.1.263 does under the
     /// Ask position (`tool_deferred`), and the resume that follows carries
     /// the call's result and a reply; `park` waits until interrupted and
-    /// then ends the turn the way the CLI does on SIGINT.
+    /// then ends the turn the way the CLI does on SIGINT; `badflag` refuses
+    /// to start, as an older CLI does on a flag it lacks (item 1169).
     pub(crate) fn stand_in(dir: &Path) -> String {
         let d = dir.display();
         let body = format!(
@@ -3231,6 +3287,10 @@ printf '%s\n' "$@" > "$D/last-args"
 echo run >> "$D/runs"
 say() {{ printf '%s\n' "{{\"type\":\"stream_event\",\"event\":{{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":\"$1\"}}}},\"parent_tool_use_id\":null,\"session_id\":\"s-1\"}}"; printf '%s\n' "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"$1\"}}]}},\"parent_tool_use_id\":null}}"; }}
 done_() {{ printf '%s\n' "{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"result\":\"$1\",\"session_id\":\"s-1\",\"stop_reason\":\"end_turn\",\"usage\":{{\"input_tokens\":3,\"output_tokens\":2}}}}"; }}
+if [ "$(cat "$D/mode")" = badflag ]; then
+  echo "error: unknown option '--replay-user-messages'" >&2
+  exit 1
+fi
 printf '%s\n' '{{"type":"system","subtype":"init","cwd":"x","tools":["Write"],"mcp_servers":[],"model":"claude-haiku-4-5","permissionMode":"default","session_id":"s-1"}}'
 if [ -f "$D/deferred" ]; then
   rm "$D/deferred"
@@ -4851,6 +4911,100 @@ esac
         let _ = std::fs::remove_dir_all(home.join("mirror").join("projects").join(&pid));
         let _ = std::fs::remove_dir_all(home.join("projects").join(&pid));
         let _ = std::fs::remove_dir_all(home.join("workspaces").join(&pid));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Item 1169: the start line names a CLI that lacks a turn's flag, and
+    /// passes one that has them all (fake CLIs, no network).
+    #[test]
+    fn the_cli_check_names_a_missing_flag() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("nightloom-clicheck-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = |name: &str, flags: &[&str]| {
+            let path = dir.join(name);
+            let help = flags.join(" ");
+            std::fs::write(
+                &path,
+                format!(
+                    "#!/bin/sh\ncase \"$1\" in --version) echo '2.0.1 (Claude Code)';; --help) echo '{help}';; esac\n"
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let old: Vec<&str> = TURN_FLAGS
+            .iter()
+            .copied()
+            .filter(|f| *f != "--forward-subagent-text")
+            .collect();
+        let line = cli_check_line(&fake("old", &old));
+        assert!(
+            line.contains("2.0.1") && line.contains("LACKS --forward-subagent-text"),
+            "{line}"
+        );
+        let line = cli_check_line(&fake("new", TURN_FLAGS));
+        assert!(line.contains("takes every flag"), "{line}");
+        let line = cli_check_line(&dir.join("absent"));
+        assert!(line.contains("does not run"), "{line}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 1169's other half: a turn whose CLI will not start (an older
+    /// Claude Code refusing a flag) keeps his message, records the CLI's
+    /// own words as the reply's place, and pushes "failed" — never
+    /// "finished responding".
+    #[tokio::test]
+    async fn serve_keeps_his_message_and_the_error_when_the_cli_will_not_start() {
+        let root = std::env::temp_dir().join(format!("nightloom-serve-{}", uuid::Uuid::new_v4()));
+        let unfiled = root.join("unfiled").join("sessions");
+        let workspace = root.join("ws");
+        std::fs::create_dir_all(&unfiled).unwrap();
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(root.join("mode"), "badflag").unwrap();
+        crate::project::set_config_dir(
+            std::env::temp_dir().join(format!("nightloom-home-{}", std::process::id())),
+        );
+        let cfg = ServeConfig {
+            binary: stand_in(&root),
+            model: None,
+            hook_exe: None,
+            assets: None,
+            unfiled_dir: unfiled.clone(),
+            home: root.join("home"),
+            unfiled_workspace: workspace.clone(),
+            nightshift_root: None,
+        };
+        let host = ServeHost::new(cfg, Registry::load_from(root.join("projects.json")));
+        let handed = host.new_chat(None, "keep me").await.unwrap();
+        assert!(matches!(handed, Handed::Sent));
+        let start = Instant::now();
+        while host.busy() {
+            assert!(start.elapsed() < Duration::from_secs(10), "the turn ends");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let chat = lock(&host.active_chat).clone().unwrap();
+        let log = serde_json::to_string(&host.transcript(None, &chat).await.unwrap()).unwrap();
+        assert!(log.contains("keep me"), "his message stays: {log}");
+        assert!(
+            log.contains("unknown option"),
+            "the CLI's words are shown: {log}"
+        );
+        let mut rows = Vec::new();
+        for _ in 0..100 {
+            rows = host.push.feed();
+            if rows.iter().any(|r| r.chat == chat) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let row = rows.iter().find(|r| r.chat == chat).expect("a push row");
+        assert!(
+            matches!(row.what, crate::push::What::Failed),
+            "pushed {:?}, not finished",
+            row.what
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

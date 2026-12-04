@@ -107,6 +107,12 @@ pub async fn run(args: ServeArgs) -> Result<()> {
         Ok(path) => println!("door: {}", path.display()),
         Err(e) => println!("no door (nightloom chat cannot reach this server): {e}"),
     }
+    // Item 1169: say at start whether this machine's Claude Code can run a
+    // turn (its version, and any flag a turn passes that it lacks).
+    let cli = PathBuf::from(nightloom_service::resolve_binary(&args.claude));
+    if let Ok(line) = tokio::task::spawn_blocking(move || serve::cli_check_line(&cli)).await {
+        println!("{line}");
+    }
     // Item 1063b: keep the Mac's chats warm while it is closed — only with
     // `NIGHTLOOM_FLY_WARM=1` (off otherwise: no kit is taken, nothing runs).
     if warm.enabled() {
