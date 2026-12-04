@@ -103,6 +103,11 @@ def notify(method, params):
     send({"method": method, "params": params})
 
 
+# The fake's one model: its default window and its maximum (the real catalog has 272,000-500,000
+# and 272,000-872,000).
+DEFAULT_WINDOW = 272000
+MAX_WINDOW = 400000
+
 MODELS = [
     {
         "id": "gpt-fake-large",
@@ -146,6 +151,13 @@ class Server:
         self.server_ids = 9000
         self.answers = {}  # server request id -> Queue
         self.interrupts = {}  # turn id -> Event
+        self.windows = {}  # thread id -> the window its config asked for
+
+    def window(self, thread):
+        """As the real server: `config.model_context_window` clamped to the model's maximum, then
+        95% of it; with none asked, 95% of the default."""
+        asked = self.windows.get(thread)
+        return min(asked, MAX_WINDOW) * 95 // 100 if asked else DEFAULT_WINDOW * 95 // 100
 
     # ---- requests the server makes of the client ----
 
@@ -187,7 +199,7 @@ class Server:
                           "reasoningOutputTokens": reasoning, "totalTokens": inp + out},
                 "last": {"inputTokens": inp, "cachedInputTokens": cached, "outputTokens": out,
                          "reasoningOutputTokens": reasoning, "totalTokens": inp + out},
-                "modelContextWindow": 272000,
+                "modelContextWindow": self.window(thread),
             },
         })
 
@@ -387,6 +399,7 @@ class Server:
             self.threads += 1
             thread = "thr_fake_%d_%d" % (os.getpid(), self.threads)
             unwritten(add=thread)
+            self.windows[thread] = (params.get("config") or {}).get("model_context_window")
             ok({"thread": {"id": thread, "sessionId": thread, "preview": "", "ephemeral": False,
                            "modelProvider": "openai", "forkedFromId": None, "turns": []},
                 "model": params.get("model") or "gpt-fake-large", "modelProvider": "openai"})
@@ -397,6 +410,7 @@ class Server:
                 return err("threadId is required")
             if thread in unwritten():
                 return err("no rollout found for thread id %s" % thread)
+            self.windows[thread] = (params.get("config") or {}).get("model_context_window")
             return ok({"thread": {"id": thread, "ephemeral": False}})
         if method == "turn/start":
             thread = params.get("threadId")

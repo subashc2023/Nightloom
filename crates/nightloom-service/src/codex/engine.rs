@@ -297,6 +297,23 @@ fn unanswered(
     out.is_error = true;
 }
 
+/// The context window asked of every thread: more than any model has, so
+/// each runs at its own maximum.
+///
+/// Measured on the real server (0.173.0, 2026-12-03, signed out, read from
+/// the thread's own record): `config.model_context_window` on `thread/start`
+/// and on `thread/resume` is clamped to the model's `max_context_window`
+/// from its bundled catalog, then Codex uses 95% of it — gpt-6.2-sol 872,000
+/// → 828,400 (its default 500,000 → 475,000), gpt-5.5 272,000 → 258,400
+/// with 2,000,000 asked. `model/list` does not say a model's window; the
+/// one in use arrives as `thread/tokenUsage/updated`'s `modelContextWindow`,
+/// which is what the window's dial shows.
+pub const CONTEXT_CEILING: u64 = 1_000_000;
+
+fn largest_window() -> Value {
+    json!({ "model_context_window": CONTEXT_CEILING })
+}
+
 /// Whether `thread/resume` was refused because the thread was never
 /// written to disk — started, and no turn ever ran in it.
 fn never_written(e: &ClientError) -> bool {
@@ -650,7 +667,11 @@ async fn turn(
             let resumed = client
                 .request_within(
                     "thread/resume",
-                    json!({ "threadId": id, "excludeTurns": true }),
+                    json!({
+                        "threadId": id,
+                        "excludeTurns": true,
+                        "config": largest_window(),
+                    }),
                     START_LIMIT,
                 )
                 .await;
@@ -684,6 +705,7 @@ async fn turn(
                 "cwd": cwd,
                 "approvalPolicy": spec.approval_policy(),
                 "sandbox": "workspace-write",
+                "config": largest_window(),
             });
             if let Some(model) = &spec.model {
                 params["model"] = json!(model);
@@ -1167,7 +1189,9 @@ mod tests {
             (1200, 30)
         );
         assert_eq!(out.usage.cache_read_tokens, Some(1000));
-        assert_eq!(out.context_limit, Some(272000));
+        // The window Codex reported for the largest one asked: the fake's
+        // maximum, 400,000, at 95%.
+        assert_eq!(out.context_limit, Some(380_000));
         assert_eq!(out.model.as_deref(), Some("gpt-fake-large"));
         assert_eq!(out.limit, None);
 
@@ -1562,6 +1586,14 @@ mod tests {
         assert_eq!(resumed.len(), 1);
         assert_eq!(resumed[0]["params"]["threadId"], thread.as_str());
         assert_eq!(resumed[0]["params"]["excludeTurns"], true);
+        assert_eq!(
+            resumed[0]["params"]["config"]["model_context_window"],
+            CONTEXT_CEILING
+        );
+        assert_eq!(
+            fake.requests("thread/start")[0]["params"]["config"]["model_context_window"],
+            CONTEXT_CEILING
+        );
         assert_eq!(fake.requests("thread/start").len(), 1);
         assert_eq!(
             fake.requests("turn/start")[1]["params"]["threadId"],

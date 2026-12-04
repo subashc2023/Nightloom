@@ -57,18 +57,62 @@ pub fn configured_binary() -> String {
 
 /// `configured` resolved the way a connect resolves `claude`
 /// ([`crate::resolve_binary`]: `PATH`, then the usual install folders) and
-/// made absolute; `None` when no such file exists.
+/// made absolute; for the default name `codex` with none of those, the
+/// private install under `~/.nightloom/tools/codex` ([`private_install`]).
+/// `None` when no such file exists.
 pub fn find_binary(configured: &str) -> Option<PathBuf> {
     let found = crate::cli_auth::absolute_binary(configured);
-    (found.is_absolute() && found.is_file()).then_some(found)
+    if found.is_absolute() && found.is_file() {
+        return Some(found);
+    }
+    if configured != DEFAULT_NAME {
+        return None;
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    private_install(&home)
+}
+
+/// The name looked for when `CODEX_BINARY` is not set.
+const DEFAULT_NAME: &str = "codex";
+
+/// Where Nightloom keeps a Codex it installed for him, under `$HOME` — an
+/// `npm install @openai/codex` with this folder as its prefix (item 1120).
+pub const PRIVATE_DIR: &str = ".nightloom/tools/codex";
+
+/// The Codex installed under `<home>/.nightloom/tools/codex`, if there is one.
+///
+/// The platform's own binary first
+/// (`node_modules/@openai/codex-darwin-<arch>/vendor/<triple>/bin/codex`):
+/// `node_modules/.bin/codex` is a Node script (`#!/usr/bin/env node`), and
+/// an app opened from the Dock has no `node` on its `PATH` when Node comes
+/// from a version manager. That script second, for a layout without the
+/// first. [`super::client::Client::spawn`] puts the binary's own
+/// `codex-path` folder (its `rg`) on the child's `PATH`, as the script does.
+pub fn private_install(home: &Path) -> Option<PathBuf> {
+    let root = home.join(PRIVATE_DIR).join("node_modules");
+    let (arch, triple) = match std::env::consts::ARCH {
+        "aarch64" => ("arm64", "aarch64-apple-darwin"),
+        _ => ("x64", "x86_64-apple-darwin"),
+    };
+    let native = root
+        .join(format!("@openai/codex-darwin-{arch}"))
+        .join("vendor")
+        .join(triple)
+        .join("bin/codex");
+    let script = root.join(".bin/codex");
+    [native, script].into_iter().find(|p| p.is_file())
 }
 
 /// The sentence for "Codex is not installed", with the install hint and
 /// where it was looked for.
 pub fn not_installed(configured: &str) -> String {
+    let mut looked = crate::searched_locations();
+    if configured == DEFAULT_NAME {
+        looked.push(format!("~/{PRIVATE_DIR}"));
+    }
     format!(
         "The Codex CLI (`{configured}`) is not installed \u{2014} looked on {}. {INSTALL_HINT}",
-        crate::searched_locations().join(", ")
+        looked.join(", ")
     )
 }
 
@@ -179,6 +223,36 @@ pub async fn run_quiet(binary: &Path, args: &[&str], what: &str) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_private_install_is_found_native_binary_first() {
+        let home = std::env::temp_dir().join(format!("codex-home-{}", uuid::Uuid::new_v4()));
+        assert_eq!(private_install(&home), None);
+        let root = home.join(PRIVATE_DIR).join("node_modules");
+        let script = root.join(".bin/codex");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "#!/usr/bin/env node\n").unwrap();
+        assert_eq!(private_install(&home), Some(script));
+        let (arch, triple) = match std::env::consts::ARCH {
+            "aarch64" => ("arm64", "aarch64-apple-darwin"),
+            _ => ("x64", "x86_64-apple-darwin"),
+        };
+        let native = root.join(format!(
+            "@openai/codex-darwin-{arch}/vendor/{triple}/bin/codex"
+        ));
+        std::fs::create_dir_all(native.parent().unwrap()).unwrap();
+        std::fs::write(&native, "").unwrap();
+        assert_eq!(private_install(&home), Some(native));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn only_the_default_name_falls_back_to_the_private_install() {
+        let missing = format!("/nightloom-1120/no-such/{}", uuid::Uuid::new_v4());
+        assert_eq!(find_binary(&missing), None);
+        assert!(not_installed("codex").contains(PRIVATE_DIR));
+        assert!(!not_installed(&missing).contains(PRIVATE_DIR));
+    }
 
     #[test]
     fn the_version_is_the_last_word_of_the_first_line() {

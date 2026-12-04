@@ -114,7 +114,7 @@ impl Client {
         let shown = binary.display().to_string();
         let mut cmd = Command::new(binary);
         cmd.args(args)
-            .env("PATH", crate::child_path())
+            .env("PATH", path_for(binary))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -255,6 +255,24 @@ impl Drop for Client {
         self.reader.abort();
         let _ = self.child.start_kill();
     }
+}
+
+/// The child's `PATH`: [`crate::child_path`], led by the binary's own
+/// `../codex-path` folder when there is one — an npm install of Codex keeps
+/// its `rg` there and its Node wrapper puts it first; spawning the platform
+/// binary directly ([`super::status::private_install`]) does the same here.
+fn path_for(binary: &Path) -> std::ffi::OsString {
+    let widened = crate::child_path();
+    let Some(own) = binary
+        .parent()
+        .and_then(Path::parent)
+        .map(|d| d.join("codex-path"))
+        .filter(|d| d.is_dir())
+    else {
+        return widened;
+    };
+    let dirs = std::iter::once(own).chain(std::env::split_paths(&widened).collect::<Vec<_>>());
+    std::env::join_paths(dirs).unwrap_or(widened)
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
