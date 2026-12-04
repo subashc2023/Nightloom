@@ -133,6 +133,8 @@
   import TranscriptClassic from "./lib/TranscriptClassic.svelte";
   import Icon from "./lib/Icon.svelte";
   import { externalHref } from "./lib/extlink";
+  import { localHrefPath } from "./lib/localLink";
+  import { openPathAsTab } from "./lib/forYou.svelte";
   import LaunchScreen from "./lib/LaunchScreen.svelte";
   import LeftItCard from "./lib/LeftItCard.svelte";
   import { launch } from "./lib/launch.svelte";
@@ -178,6 +180,12 @@
     void initWebTabs();
     const onLink = (e: MouseEvent) => {
       const a = e.target instanceof Element ? e.target.closest("a") : null;
+      // Item 1155: a link to a file on this Mac never navigates the window to it. A reply's own handler
+      // (`replyFileInline`) opens it as its cards do; anywhere else `onLocalLink` below opens it as a tab.
+      if (localHrefPath(a?.getAttribute("href"))) {
+        e.preventDefault();
+        return;
+      }
       const url = externalHref(a?.getAttribute("href") ?? null, window.location.origin);
       if (!url) return;
       e.preventDefault();
@@ -185,7 +193,18 @@
       routeLink(url, isMac ? e.metaKey : e.ctrlKey);
     };
     document.addEventListener("click", onLink, true);
-    return () => document.removeEventListener("click", onLink, true);
+    // Item 1155: bubble phase — a click a reply already opened stopped here; only absolute paths, nothing to resolve.
+    const onLocalLink = (e: MouseEvent) => {
+      const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+      if (!a || a.classList.contains("mem-ref")) return;
+      const p = localHrefPath(a.getAttribute("href"));
+      if (p && (p.startsWith("/") || p.startsWith("~/"))) void openPathAsTab(p, app.activeSessionId);
+    };
+    document.addEventListener("click", onLocalLink);
+    return () => {
+      document.removeEventListener("click", onLink, true);
+      document.removeEventListener("click", onLocalLink);
+    };
   });
 
   // The quit guard's list (backlog 308): Rust holds what a quit would stop,

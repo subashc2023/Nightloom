@@ -43,6 +43,15 @@
   border-radius: 4px;
   padding: 2px 5px;
 }
+/* Item 1155: a placed file not on disk says so. */
+.md-file-missing {
+  flex: none;
+  font-size: 0.8em;
+  color: var(--dim);
+}
+.md-file:has(> .md-file-missing) {
+  border-style: dashed;
+}
 /* The card mounted: the chip's own parts hide, the placeholder lends it no frame. */
 .md-file:has(> .md-file-mount) {
   display: block;

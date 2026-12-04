@@ -83,5 +83,24 @@ export const localLink: TokenizerAndRendererExtension = {
   },
 };
 
+/**
+ * Item 1155: the file an anchor's `href` names on this Mac — `/…`, `~/…`, a relative path or `file://…`,
+ * percent-decoded — or null for anything else (a web link, `#`, a `mailto:`). A click on one opens the file
+ * (`replyFileInline`); nowhere does it let the webview navigate to it (`App.svelte`).
+ */
+export function localHrefPath(href: string | null | undefined): string | null {
+  if (!href) return null;
+  let h = href.trim();
+  // `file://`, or no scheme at all: in the app's webview any scheme-less href is a page of the app itself, never
+  // wanted — it names a file (absolute, `~/`, or relative to the chat's folder).
+  if (!/^file:\/\//i.test(h) && (h === "" || SCHEME.test(h) || h.startsWith("//") || /^[#?]/.test(h))) return null;
+  try {
+    h = decodeURI(h);
+  } catch {
+    // Not valid percent-encoding: as written.
+  }
+  return h.replace(/^file:\/\//i, "");
+}
+
 /** For `marked.use`. */
 export const localLinks = { extensions: [localLink] };

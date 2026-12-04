@@ -16,7 +16,9 @@ const root = document.getElementById("root")!;
 const cap = document.getElementById("cap")!;
 const say = (s: string) => (cap.textContent += (cap.textContent ? "\n" : "") + s);
 const D = "/Users/demo/library";
-const DISK: Record<string, number> = { [`${D}/.agents/notes/2026-11-30-library-v0-generation-prompt.md`]: 2867, [`${D}/papers/retrieval.pdf`]: 1_240_000, [`${D}/logs/run.log`]: 48_210 };
+// Item 1155: his line (a PDF placed with image syntax, a space in its path) — a fixture path, not his file.
+const HIS = "/Users/demo/projects/ICS-51/.agents/files/exam4/Exam 4-example.pdf";
+const DISK: Record<string, number> = { [HIS]: 412_000, [`${D}/.agents/notes/2026-11-30-library-v0-generation-prompt.md`]: 2867, [`${D}/papers/retrieval.pdf`]: 1_240_000, [`${D}/logs/run.log`]: 48_210 };
 (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
   invoke: async (cmd: string, args: Record<string, unknown>) => {
     if (cmd === "named_files") return (args.paths as string[]).map((p) => (p in DISK ? { path: p, size: DISK[p] } : null));
@@ -48,7 +50,14 @@ const named = [
   "",
   `- the full run's log: ${D}/logs/run.log`,
 ].join("\n");
-const text = q.get("named") === "1" ? named : q.get("before") === "1" ? before : placed;
+const his = [
+  "Here is the sample exam to work through tonight:",
+  "",
+  `![Sample Exam 4](${HIS})`,
+  "",
+  `The same file as a link: [the exam](${HIS}). An old draft that is gone: ![Exam 3 draft](/Users/demo/projects/ICS-51/drafts/Exam 3 draft.pdf)`,
+].join("\n");
+const text = q.get("his") === "1" ? his : q.get("named") === "1" ? named : q.get("before") === "1" ? before : placed;
 document.title = "harness 1070";
 
 if (q.get("phone") === "1") {

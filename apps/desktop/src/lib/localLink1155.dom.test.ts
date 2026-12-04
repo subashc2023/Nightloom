@@ -5,10 +5,12 @@
  * CommonMark's link target. Every syntax a reply names a local file with, × file kind, × path shape, renders as the
  * file's placeholder (card / picture) or a link — never as its markdown.
  */
-import { describe, expect, it } from "vitest";
-import { inlineFileTargets, inlineMediaTargets, renderInline, renderMarkdown, renderReply, streamingTail } from "./markdown";
-import { placedFile } from "./replyFileInline";
-import { scanLocalTarget } from "./localLink";
+import { afterEach, describe, expect, it } from "vitest";
+import { flushSync } from "svelte";
+import { inlineFileTargets, inlineMediaTargets, paragraphFileTargets, renderInline, renderMarkdown, renderReply, streamingTail } from "./markdown";
+import { cardCandidates, placedFile, replyFileInline, type FoundFile } from "./replyFileInline";
+import { localHrefPath, scanLocalTarget } from "./localLink";
+import { pathCandidates } from "./cards";
 
 const HIS =
   "![Sample Exam 4](/Users/swaraagsistla/Documents/ComputerScience/PersonalProjects/Nightloom/projects/ICS-51/.agents/files/exam4/Exam 4-example.pdf)";
@@ -132,5 +134,120 @@ describe("item 1155: what is never claimed", () => {
     expect(scanLocalTarget("(/a/report(1).pdf)", 1)).toBeNull();
     const box = dom(renderReply("![x](/a/report(1).pdf)"));
     expect(placedFile(box.querySelector(".md-file")!, [])!.path).toBe("/a/report(1).pdf");
+  });
+});
+
+describe("item 1155: the cards under a reply find a spaced path where the reply marks its ends", () => {
+  it("a link's target and a whole code span; bare prose stays a miss", () => {
+    const t = "Read [the exam](/Users/demo/My Files/Exam 4.pdf) and `~/Desktop/Class Notes/week 3.md`; not /Users/demo/a b.pdf here.";
+    const paths = pathCandidates(t, []).map((c) => c.path);
+    expect(paths).toContain("/Users/demo/My Files/Exam 4.pdf");
+    expect(paths).toContain("~/Desktop/Class Notes/week 3.md");
+    expect(paths).not.toContain("/Users/demo/a b.pdf");
+  });
+  it("a linked file is a paragraph's (its card under it), a placed one is not a card down there", () => {
+    const t = `Open [the exam](/Users/demo/My Files/Exam 4.pdf).\n\n${HIS}`;
+    expect(paragraphFileTargets(t).map((p) => p.path)).toContain("/Users/demo/My Files/Exam 4.pdf");
+    const { placed, candidates } = cardCandidates(t, []);
+    expect(placed.has(HIS_PATH)).toBe(true);
+    expect(candidates.map((c) => c.path)).not.toContain(HIS_PATH);
+  });
+});
+
+describe("item 1155: localHrefPath", () => {
+  it("names a file on this Mac, decoded; nothing else", () => {
+    expect(localHrefPath("/Users/demo/Exam%204.pdf")).toBe("/Users/demo/Exam 4.pdf");
+    expect(localHrefPath("file:///Users/demo/a.pdf")).toBe("/Users/demo/a.pdf");
+    expect(localHrefPath("~/a%20b.md")).toBe("~/a b.md");
+    expect(localHrefPath("./x.md")).toBe("./x.md");
+    expect(localHrefPath("notes/a%20b.md")).toBe("notes/a b.md");
+    for (const h of ["https://x.y/a", "//cdn.x/a", "#top", "mailto:a@b.c", "", null]) expect(localHrefPath(h)).toBeNull();
+  });
+});
+
+let nodes: HTMLElement[] = [];
+afterEach(() => {
+  for (const n of nodes) n.remove();
+  nodes = [];
+});
+const settle = async () => {
+  for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
+  flushSync();
+};
+const mountReply = (text: string, disk: Record<string, FoundFile>, fail = false) => {
+  const node = document.createElement("div");
+  nodes.push(node);
+  document.body.appendChild(node);
+  node.innerHTML = renderReply(text);
+  const opened: string[] = [];
+  const act = replyFileInline(node, {
+    roots: ["/root"],
+    lookup: async (paths) => {
+      if (fail) throw new Error("no backend");
+      return paths.map((p) => disk[p] ?? null);
+    },
+    label: (p) => p,
+    onopen: (p) => opened.push(p),
+    onreveal: () => {},
+  });
+  return { node, opened, act };
+};
+
+describe("item 1155: on the Mac", () => {
+  it("his line becomes the exam's card, Open opens it", async () => {
+    const { node, opened, act } = mountReply(`Here:\n\n${HIS}`, { [HIS_PATH]: { path: HIS_PATH, size: 250_000 } });
+    await settle();
+    const card = node.querySelector<HTMLElement>("[data-reply-file]")!;
+    expect(card.dataset.replyFile).toBe(HIS_PATH);
+    expect(card.textContent).toContain("Sample Exam 4");
+    [...card.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Open")!.click();
+    expect(opened).toEqual([HIS_PATH]);
+    expect(node.textContent).not.toContain("](");
+    act.destroy();
+  });
+  it("a missing file says so plainly; a backend that could not look does not claim it", async () => {
+    const gone = mountReply("![old draft](/tmp/My Drafts/gone 1.md)", {});
+    await settle();
+    expect(gone.node.querySelector(".md-file-missing")?.textContent).toBe("not found");
+    expect(gone.node.querySelector("[data-reply-file]")).toBeNull();
+    gone.act.destroy();
+    const blind = mountReply("![old draft](/tmp/My Drafts/gone 1.md)", {}, true);
+    await settle();
+    expect(blind.node.querySelector(".md-file-missing")).toBeNull();
+    blind.act.destroy();
+  });
+  it("a click on a local link opens the file (relative resolved), never navigates", async () => {
+    const { node, opened, act } = mountReply("See [the exam](/Users/demo/My Files/Exam 4.pdf), [notes](notes/a b.md) and [web](https://example.com).", {});
+    await settle();
+    const links = [...node.querySelectorAll("a")];
+    const evs = links.map((a) => {
+      const ev = new MouseEvent("click", { bubbles: true, cancelable: true });
+      a.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    expect(opened).toEqual(["/Users/demo/My Files/Exam 4.pdf", "/root/notes/a b.md"]);
+    expect(evs).toEqual([true, true, false]);
+    act.destroy();
+  });
+  it("a linked file found on disk stands under its paragraph", async () => {
+    const P = "/Users/demo/My Files/Exam 4.pdf";
+    const node = document.createElement("div");
+    nodes.push(node);
+    document.body.appendChild(node);
+    node.innerHTML = renderReply(`First, open [the exam](${P}).\n\nThen the rest.`);
+    const act = replyFileInline(node, {
+      roots: [],
+      anchored: [{ path: P, written: P, label: "Exam 4.pdf", size: 10 }],
+      lookup: async (ps) => ps.map(() => null),
+      label: (p) => p,
+      onopen: () => {},
+      onreveal: () => {},
+    });
+    await settle();
+    expect(node.querySelector(".md-file-anchor [data-reply-file]")).not.toBeNull();
+    const flat = node.innerHTML;
+    expect(flat.indexOf("md-file-anchor")).toBeGreaterThan(flat.indexOf("the exam"));
+    expect(flat.indexOf("md-file-anchor")).toBeLessThan(flat.indexOf("Then the rest"));
+    act.destroy();
   });
 });
