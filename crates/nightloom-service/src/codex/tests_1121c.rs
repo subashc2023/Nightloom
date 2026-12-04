@@ -230,22 +230,31 @@ async fn stopped_during_the_seats_no_chair_runs_and_the_log_says_so() {
     send(&engine, &mut s, "one").await;
     fake.set("slow");
     let cancel = CancellationToken::new();
-    let stop = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-        stop.cancel();
-    });
+    // 1121w2 review: Stop once both seats' turns have started, not at a
+    // fixed 1.5 s — under load a seat's server had not reached `turn/start`
+    // by then (2 of 45 runs at three copies at once), so it was stopped
+    // before its turn and the count below read 2.
+    let stopper = async {
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        while fake.requests("turn/start").len() < 3 && std::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        cancel.cancel();
+    };
     let mut events = Vec::new();
-    let out = council(
-        &engine,
-        &mut s,
-        "what now?",
-        request(&["gpt-fake-mini", "gpt-fake-large"]),
-        &cancel,
-        &mut events,
-    )
-    .await
-    .expect("ran");
+    let (out, ()) = tokio::join!(
+        council(
+            &engine,
+            &mut s,
+            "what now?",
+            request(&["gpt-fake-mini", "gpt-fake-large"]),
+            &cancel,
+            &mut events,
+        ),
+        stopper
+    );
+    let out = out.expect("ran");
     assert!(out.interrupted);
     assert_eq!(out.stop_reason.as_deref(), Some("stopped"));
     let texts = last_reply_texts(&s);

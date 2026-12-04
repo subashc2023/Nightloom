@@ -66,6 +66,8 @@ runs as a turn (failing 401 in `signed_out`, waiting for `turn/interrupt` in `sl
 `turn/steer {threadId, expectedTurnId, input}` answers `{turnId}` while that turn runs.
 """
 
+import contextlib
+import fcntl
 import json
 import os
 import queue
@@ -101,16 +103,40 @@ def log(entry):
 def unwritten(add=None, drop=None):
     """The threads started that never ran a turn (FAKE_CODEX_DIR/unwritten, one id a line)."""
     path = os.path.join(DIR, "unwritten") if DIR else ""
-    try:
-        with open(path, encoding="utf-8") as f:
-            ids = [l.strip() for l in f if l.strip()]
-    except OSError:
-        ids = []
-    if path and (add or drop):
-        ids = [i for i in ids if i != drop] + ([add] if add else [])
-        with LOG_LOCK, open(path, "w", encoding="utf-8") as f:
-            f.write("".join(i + "\n" for i in ids))
+    with LOG_LOCK, across_processes():
+        try:
+            with open(path, encoding="utf-8") as f:
+                ids = [l.strip() for l in f if l.strip()]
+        except OSError:
+            ids = []
+        if path and (add or drop):
+            ids = [i for i in ids if i != drop] + ([add] if add else [])
+            write_whole(path, "".join(i + "\n" for i in ids))
     return ids
+
+
+@contextlib.contextmanager
+def across_processes():
+    """1121w2 review: a council's seats are separate fake servers sharing DIR. LOG_LOCK is per process, so one
+    seat read threads.json while another had truncated it ("w") — an empty read, an unknown thread, a seat that
+    failed to fork (the flaky stopped_during_the_seats test, 2 of 45 runs under load). An flock serialises the
+    read-modify-write across processes; write_whole replaces the file in one rename."""
+    if not DIR:
+        yield
+        return
+    with open(os.path.join(DIR, "store.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def write_whole(path, text):
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
 
 
 STORE = {"threads": {}, "next": 0}
@@ -120,7 +146,7 @@ def store(change=None):
     """Each thread's turn ids and the turn counter (FAKE_CODEX_DIR/threads.json), across processes."""
     global STORE
     path = os.path.join(DIR, "threads.json") if DIR else ""
-    with LOG_LOCK:
+    with LOG_LOCK, across_processes():
         if path:
             try:
                 with open(path, encoding="utf-8") as f:
@@ -130,8 +156,7 @@ def store(change=None):
         if change:
             out = change(STORE)
             if path:
-                with open(path, "w", encoding="utf-8") as f:
-                    json.dump(STORE, f)
+                write_whole(path, json.dumps(STORE))
             return out
         return STORE
 

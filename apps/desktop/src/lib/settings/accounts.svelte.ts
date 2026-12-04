@@ -21,7 +21,7 @@ import {
   SIGN_IN_POLL_MS,
   type SignInPhase,
 } from "../claudeAuth";
-import { turnsRunning } from "../state.svelte";
+import { app, refreshCodexPlan, turnsRunning } from "../state.svelte";
 import type { ClaudeAuthStatus, CodexStatus } from "../types";
 import {
   ReadGuard,
@@ -102,6 +102,10 @@ async function readCodex(): Promise<void> {
         accounts.codexPhase !== "idle"
       )
         accounts.codexPhase = "idle";
+      // 1121w2 review: the ChatGPT plan chip follows the sign-in at once — signed out drops the reading (no old
+      // figure shown as current); signed in with none yet reads it (it waited for the five-minute clock).
+      if (r.at === "read" && r.status.signed_in === false) app.codexPlan = null;
+      else if (r.at === "read" && r.status.signed_in === true && !app.codexPlan) void refreshCodexPlan();
     },
   );
 }

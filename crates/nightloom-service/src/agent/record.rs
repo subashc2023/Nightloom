@@ -443,11 +443,6 @@ impl<'a> Recorder<'a> {
         self.blocks.push(block);
     }
 
-    /// Close the turn: the final assistant message, plus a result for any
-    /// call left open.
-    ///
-    /// Returns whether anything was recorded, so a caller can tell a turn
-    /// that failed before it said anything from one that merely said little.
     /// A compaction the engine made in the middle of this reply (item 1121
     /// wave 2, review finding 10): what streamed before it closes as its own
     /// message (its usage is the context before the compaction), then the
@@ -459,6 +454,11 @@ impl<'a> Recorder<'a> {
         self.wrote = true;
     }
 
+    /// Close the turn: the final assistant message, plus a result for any
+    /// call left open.
+    ///
+    /// Returns whether anything was recorded, so a caller can tell a turn
+    /// that failed before it said anything from one that merely said little.
     pub fn finish(mut self, stop_reason: Option<&str>) -> bool {
         self.flush_prose();
         let orphans: Vec<(String, String)> = std::mem::take(&mut self.open);

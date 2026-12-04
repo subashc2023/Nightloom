@@ -626,10 +626,6 @@ impl Stream {
         None
     }
 
-    /// Codex put a steer into the thread: the model reads it here, so the
-    /// log closes the reply so far and writes his message (the order the
-    /// model saw, as for a Claude Code turn). Its own turn's message, and a
-    /// steer already logged by its `item/started`, match nothing.
     /// Codex compacted the thread in the middle of this reply (either
     /// signal, once): the log's line goes in now, where it happened (1121
     /// review finding 10), not after the reply.
@@ -641,6 +637,10 @@ impl Stream {
         sink.rec.compaction(super::compact::NO_SUMMARY);
     }
 
+    /// Codex put a steer into the thread: the model reads it here, so the
+    /// log closes the reply so far and writes his message (the order the
+    /// model saw, as for a Claude Code turn). Its own turn's message, and a
+    /// steer already logged by its `item/started`, match nothing.
     fn read_steer(&mut self, item: &Value, sink: &mut Sink<'_, '_>) {
         if let Some(at) = self.steered.iter().position(|t| t.is(item)) {
             let taken = self.steered.remove(at);

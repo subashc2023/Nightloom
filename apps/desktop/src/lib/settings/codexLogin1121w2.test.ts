@@ -34,7 +34,15 @@ vi.mock("../claudeAuth.svelte", () => ({
   probeAuth: async () => true,
   signIn: async () => {},
 }));
-vi.mock("../state.svelte", () => ({ addToast: () => {}, turnsRunning: () => false }));
+const planState = vi.hoisted(() => ({ app: { codexPlan: null as unknown }, reads: 0 }));
+vi.mock("../state.svelte", () => ({
+  addToast: () => {},
+  turnsRunning: () => false,
+  app: planState.app,
+  refreshCodexPlan: async () => {
+    planState.reads++;
+  },
+}));
 vi.mock("../terminal.svelte", () => ({
   newShell: async () => {
     calls.push("shell");
@@ -94,5 +102,16 @@ describe("ChatGPT sign-in inside Nightloom", () => {
     await store.signInTo("codex");
     expect(calls).toEqual([]);
     expect(store.accounts.codexPhase).toBe("idle");
+  });
+
+  it("the ChatGPT plan chip follows the sign-in: signed out drops the reading, signed in reads one (review)", async () => {
+    planState.app.codexPlan = { windows: [], plan: "free", limit_reached: false, sampled_at_ms: 1 };
+    signedIn = false;
+    await store.refreshAccounts();
+    expect(planState.app.codexPlan).toBeNull();
+    planState.reads = 0;
+    signedIn = true;
+    await store.refreshAccounts();
+    expect(planState.reads).toBe(1);
   });
 });
