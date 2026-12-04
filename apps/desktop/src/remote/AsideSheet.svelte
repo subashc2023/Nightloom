@@ -24,6 +24,8 @@
   import { missingSentence } from "./hosts";
   // Item 1054: the X on the answer's question box, as on the chat's newest reply (1032's phone box).
   import { loadPhoneDismissed, phoneAskX, savePhoneDismissed, toggled } from "./askDismissPhone";
+  import { phoneStaged, type PhoneCardActs } from "./phoneAskCard";
+  import { answerBlock } from "../lib/stagedAnswers.svelte";
 
   interface Props {
     chat: string;
@@ -90,6 +92,28 @@
     dismissedKeys = toggled(dismissedKeys, key, on);
     savePhoneDismissed(dismissedKeys, store());
   }
+  // Item 1154 on the phone: the aside's question is the one Jarvis card too. A phone aside is one exchange, so
+  // its Send asks the next aside with the question quoted and his answer (the model sees what it answers); Add
+  // to reply (item 1151) puts that into this box, where he can add to it before Ask.
+  let asBox = $state<HTMLTextAreaElement | null>(null);
+  const card: PhoneCardActs = {
+    send: (q, answer) => {
+      if (sending || asking) return;
+      const kept = text;
+      text = answerBlock({ question: q.question, answer });
+      void ask().then(() => {
+        // What did not go stays in the box, after his own words: nothing typed is lost.
+        if (kept.trim()) text = text.trim() ? `${kept.trimEnd()}\n\n${text}` : kept;
+        saveDraft(key, text);
+      });
+    },
+    stage: (q, answer) => {
+      const next = phoneStaged(text, asBox ? asBox.selectionEnd : null, q, answer);
+      text = next.text;
+      saveDraft(key, text);
+      asBox?.setSelectionRange(next.caret, next.caret);
+    },
+  };
 </script>
 
 <div class="as-title">Ask aside</div>
@@ -107,7 +131,7 @@
           class="as-md"
           use:replyPages={asking ? { off: true } : { copy: oncopy }}
           use:replyMediaInline={{ chat, off: !media }}
-          use:phoneAskX={{ chat: `aside:${chat}`, at: String(aside.seq), last: !asking, keys: dismissedKeys, set: setDismissed }}
+          use:phoneAskX={{ chat: `aside:${chat}`, at: String(aside.seq), last: !asking, keys: dismissedKeys, set: setDismissed, card }}
         >{@html renderMarkdown(aside.answer, { localImagesAsText: true })}</div>
         {#if media && !asking}<ReplyMedia items={stripMedia(aside.answer, [])} {chat} />{/if}
       {:else if asking}
@@ -132,6 +156,7 @@
   {/if}
   <textarea
     class="as-box"
+    bind:this={asBox}
     data-kept
     use:promptBox
     rows="3"

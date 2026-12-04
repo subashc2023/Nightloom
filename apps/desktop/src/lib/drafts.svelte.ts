@@ -88,8 +88,9 @@
 import type { Attachment, ChatMode } from "./types";
 import type { EditState } from "./edit";
 import type { BoxPlace } from "./boxPlace";
-import { copyComments, readComments, type CommentSource, type PassageComment } from "./passageComments";
+import { copyComments, offsetAnchors, readComments, shiftAnchors, type CommentSource, type PassageComment } from "./passageComments";
 import { sentComments } from "./sentComments";
+import { shiftStaged } from "./stagedAnswers.svelte";
 
 export interface Draft {
   text: string;
@@ -277,10 +278,11 @@ export function loadDrafts(storage: Pick<Storage, "getItem"> = localStorage): Re
           ...(comments.length > 0 ? { comments } : {}),
         };
       } else {
+        const by = prior.text && text ? prior.text.length + 1 : 0;
         prior.text = prior.text ? (text ? `${prior.text}\n${text}` : prior.text) : text;
         prior.attachments.push(...attachments);
         prior.queue.push(...queue);
-        if (comments.length > 0) prior.comments = [...(prior.comments ?? []), ...comments];
+        if (comments.length > 0) prior.comments = [...(prior.comments ?? []), ...offsetAnchors(comments, by)];
       }
     }
   } catch {
@@ -498,6 +500,10 @@ export function setDraftText(key: string, text: string): void {
   // A change that drops more than half of what was there (a select-all
   // paste, a cut) is a replacement; the old words go to the ring first.
   if (d.text.length >= HISTORY_MIN_CHARS && retained(d.text, text) * 2 < d.text.length) recordDraft(key, d.text);
+  // Item 1147: each comment's place in the text moves with the edit.
+  shiftAnchors(d.comments, d.text, text, d.sel?.start);
+  // Item 1151: a staged answer's place in the text moves with the edit.
+  shiftStaged(key, d.text, text, d.sel?.start);
   d.text = text;
   schedule();
 }
@@ -547,10 +553,33 @@ export function draftSelection(key: string): DraftSel | null {
 /** Add a comment chip for a passage to `key`'s box; returns its id. */
 export function addComment(key: string, quote: string, source: CommentSource, ordinal: number, note = ""): number {
   const d = draftFor(key);
-  const c: PassageComment = { id: ++commentSeq, quote, source, ordinal, note };
+  const at = caretAnchor(d);
+  const c: PassageComment = { id: ++commentSeq, quote, source, ordinal, note, ...(at > 0 ? { at } : {}), made: Date.now() };
   d.comments = [...(d.comments ?? []), c];
   schedule();
   return c.id;
+}
+
+/** Item 1147: where a comment saved now goes in the text — the box's kept
+ *  caret (its end, for a selection), else the end of the text. */
+function caretAnchor(d: Draft): number {
+  const n = d.text.length;
+  return d.sel ? Math.min(d.sel.end, n) : n;
+}
+
+/** Item 1147: comment `id` saved (Enter): its place is the box's caret now. */
+export function anchorComment(key: string, id: number): void {
+  const d = drafts[key];
+  const c = d?.comments?.find((x) => x.id === id);
+  if (!d || !c) return;
+  const at = caretAnchor(d);
+  // Item 1147 + 1151: saved now — the order against an answer staged at the same spot.
+  c.made = Date.now();
+  schedule();
+  if ((c.at ?? 0) === at) return;
+  if (at > 0) c.at = at;
+  else delete c.at;
+  schedule();
 }
 
 /** His words on comment `id`, written as he types. */
@@ -622,9 +651,15 @@ export function forgetDiscardedComments(): void {
  * rewind, a failed send, a held row taken back) — before any already
  * there, as its chips go before his; fresh ids. Returns the ids given.
  */
-export function restoreComments(key: string, list: readonly PassageComment[]): number[] {
+export function restoreComments(key: string, list: readonly PassageComment[], anchored = true): number[] {
   if (list.length === 0) return [];
-  const back = copyComments([...list]).map((c) => ({ ...c, id: ++commentSeq }));
+  // Item 1147: places kept when the box holds the text they were in;
+  // otherwise before the box's text (the place they had before 1147).
+  const back = copyComments([...list]).map((c) => {
+    const r: PassageComment = { ...c, id: ++commentSeq };
+    if (!anchored) delete r.at;
+    return r;
+  });
   const d = draftFor(key);
   d.comments = [...back, ...(d.comments ?? [])];
   schedule();
@@ -777,6 +812,8 @@ export function clearDraft(key: string, withComments = false): void {
     d.attachments = [];
     delete d.sel;
     delete d.scroll;
+    // Item 1147: the text they were placed in went; they go first again.
+    for (const c of d.comments ?? []) delete c.at;
   }
   schedule();
 }
@@ -898,6 +935,8 @@ export function takeBackQueued(key: string, id?: number): QueuedMessage | null {
   // typed text and its chips, not the comments flattened into the text.
   const sc = sentComments(q!.text);
   const words = sc ? sc.typed : q!.text;
+  // Item 1147: the box's own comments move with its text, now after the words.
+  if (d.text && words && d.comments) d.comments = offsetAnchors(d.comments, words.length + 1);
   d.text = d.text ? (words ? `${words}\n${d.text}` : d.text) : words;
   d.attachments.push(...q!.attachments);
   if (sc) restoreComments(key, sc.comments);
@@ -1017,10 +1056,12 @@ export function moveDraft(from: string, to: string): void {
       ...(src.comments?.length ? { comments: src.comments.slice() } : {}),
     };
   } else {
+    const by = dst.text && src.text ? dst.text.length + 1 : 0;
     dst.text = dst.text ? (src.text ? `${dst.text}\n${src.text}` : dst.text) : src.text;
     dst.attachments.push(...src.attachments);
     dst.queue.push(...src.queue);
-    if (src.comments?.length) dst.comments = [...(dst.comments ?? []), ...src.comments];
+    // Item 1147: the moved comments keep their places in the moved text.
+    if (src.comments?.length) dst.comments = [...(dst.comments ?? []), ...offsetAnchors(src.comments, by)];
   }
   delete drafts[from];
   schedule();
@@ -1038,9 +1079,11 @@ export function carryDraft(from: string, to: string): void {
   const src = drafts[from];
   if (!src || (!src.text && src.attachments.length === 0 && !src.comments?.length)) return;
   const dst = draftFor(to);
+  const by = dst.text && src.text ? dst.text.length + 1 : 0;
   dst.text = dst.text ? (src.text ? `${dst.text}\n${src.text}` : dst.text) : src.text;
   dst.attachments.push(...src.attachments);
-  if (src.comments?.length) dst.comments = [...(dst.comments ?? []), ...src.comments];
+  // Item 1147: the carried comments keep their places in the carried text.
+  if (src.comments?.length) dst.comments = [...(dst.comments ?? []), ...offsetAnchors(src.comments, by)];
   if (!dst.sel && src.sel) dst.sel = { ...src.sel };
   if (!dst.scroll && src.scroll) dst.scroll = src.scroll;
   if (src.queue.length === 0) delete drafts[from];

@@ -356,15 +356,25 @@ export async function answerAsk(
     queuedAnswers[t.chat] = { id: how.queued, answer: text, ask, index };
   }
   dropEnded(t.chat);
-  if (t.project) {
-    try {
-      const filed = await api.askFileAnswer(t.project, { question: ask.question, answer: text, options: ask.options, chat: t.name, when: answeredWhen() });
-      if (filed) addToast(`Your answer is filed as blocker ${filed.id}, answered.`);
-    } catch (e) {
-      addToast(`Your answer was ${how.queued !== null ? "queued" : "sent"}; the blocker was not filed — ${String(e)}`);
-    }
-  }
+  await fileAnswered(t, ask, text, how.queued !== null);
   return true;
+}
+
+/** File an answered turn-end question as an answered blocker in his words, where the chat's project keeps
+ *  them (nothing without a project). Item 1151: also what a staged answer's Send does, once it went. */
+export async function fileAnswered(
+  t: { chat: string; name: string; project: string | null },
+  ask: Ask,
+  answer: string,
+  queued = false,
+): Promise<void> {
+  if (!t.project) return;
+  try {
+    const filed = await api.askFileAnswer(t.project, { question: ask.question, answer, options: ask.options, chat: t.name, when: answeredWhen() });
+    if (filed) addToast(`Your answer is filed as blocker ${filed.id}, answered.`);
+  } catch (e) {
+    addToast(`Your answer was ${queued ? "queued" : "sent"}; the blocker was not filed — ${String(e)}`);
+  }
 }
 
 /** What a row's reply box (or one of its answer buttons) does. True when

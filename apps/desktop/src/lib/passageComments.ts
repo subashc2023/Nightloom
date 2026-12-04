@@ -6,7 +6,8 @@
  * box with a line for his comment under it. He goes on reading and
  * comments on more passages; each is a chip. Send sends one message: each
  * passage as a Markdown quote with his comment under it, in the order he
- * made them, then whatever he typed in the box itself. The sent bubble
+ * made them, then whatever he typed in the box itself (item 1147: each
+ * comment at the place in his text where he saved it). The sent bubble
  * draws the quotes as quotes (`splitQuotes`).
  *
  * The comments are part of the box's draft (`Draft.comments` in
@@ -34,6 +35,13 @@ export interface PassageComment {
   ordinal: number;
   /** What he wrote about it; may be empty (the quote alone goes then). */
   note: string;
+  /** Item 1147: where in the box's text it goes when sent — a character
+   *  offset, the box's caret when he saved it (Enter); moved with later
+   *  edits (`shiftAnchor`). Missing = 0 = before his text (the old place). */
+  at?: number;
+  /** Item 1147 + 1151: when it was saved (ms), to order it against an answer
+   *  staged at the same place (earlier goes first). Missing = before any. */
+  made?: number;
 }
 
 const SOURCES: readonly CommentSource[] = ["reply", "message", "plan", "diff"];
@@ -52,6 +60,8 @@ export function readComments(v: unknown): PassageComment[] {
       source: SOURCES.includes(m.source as CommentSource) ? (m.source as CommentSource) : "reply",
       ordinal: typeof m.ordinal === "number" && Number.isInteger(m.ordinal) && m.ordinal > 0 ? m.ordinal : 0,
       note: typeof m.note === "string" ? m.note : "",
+      ...(typeof m.at === "number" && Number.isInteger(m.at) && m.at > 0 ? { at: m.at } : {}),
+      ...(typeof m.made === "number" && Number.isFinite(m.made) && m.made > 0 ? { made: m.made } : {}),
     });
   }
   return out;
@@ -59,7 +69,59 @@ export function readComments(v: unknown): PassageComment[] {
 
 /** A plain copy for storage. Pure. */
 export function copyComments(list: readonly PassageComment[] | undefined): PassageComment[] {
-  return (list ?? []).map((c) => ({ id: c.id, quote: c.quote, source: c.source, ordinal: c.ordinal, note: c.note }));
+  return (list ?? []).map((c) => ({ id: c.id, quote: c.quote, source: c.source, ordinal: c.ordinal, note: c.note, ...(c.at ? { at: c.at } : {}), ...(c.made ? { made: c.made } : {}) }));
+}
+
+/** Item 1147: what one edit of the box did — `old[start, oldEnd)` became
+ *  `next[start, newEnd)`. `hint` is the caret before the edit (where typing
+ *  and a paste begin); it settles which of a run of equal characters was
+ *  typed or deleted, else the longest common prefix decides. Pure. */
+export function textEdit(old: string, next: string, hint?: number): { start: number; oldEnd: number; newEnd: number } {
+  const suffix = (p: number): number => {
+    let k = 0;
+    const max = Math.min(old.length, next.length) - p;
+    while (k < max && old[old.length - 1 - k] === next[next.length - 1 - k]) k++;
+    return k;
+  };
+  if (hint !== undefined && hint >= 0 && hint <= old.length && hint <= next.length && old.slice(0, hint) === next.slice(0, hint)) {
+    const k = suffix(hint);
+    return { start: hint, oldEnd: old.length - k, newEnd: next.length - k };
+  }
+  let p = 0;
+  const max = Math.min(old.length, next.length);
+  while (p < max && old[p] === next[p]) p++;
+  const k = suffix(p);
+  return { start: p, oldEnd: old.length - k, newEnd: next.length - k };
+}
+
+/** Item 1147: an anchor after the box's text went from `old` to `next`:
+ *  before the edit it stays (text typed at it goes after the comment);
+ *  after it, it moves with the text; inside text taken out, it goes to
+ *  where that text was. Pure. */
+export function shiftAnchor(at: number, old: string, next: string, hint?: number): number {
+  if (old === next) return at;
+  const e = textEdit(old, next, hint);
+  if (at <= e.start) return at;
+  if (at >= e.oldEnd) return at + (e.newEnd - e.oldEnd);
+  return e.start;
+}
+
+/** Item 1147: every comment's anchor after that edit (in place). */
+export function shiftAnchors(list: PassageComment[] | undefined, old: string, next: string, hint?: number): void {
+  if (!list || old === next) return;
+  for (const c of list) {
+    if (!c.at) continue;
+    const at = shiftAnchor(c.at, old, next, hint);
+    if (at > 0) c.at = at;
+    else delete c.at;
+  }
+}
+
+/** Item 1147: every comment's anchor moved by `by` (its text now comes
+ *  after `by` characters of other text: a move, a carry, a take-back). */
+export function offsetAnchors(list: PassageComment[] | undefined, by: number): PassageComment[] {
+  if (!list || by <= 0) return list ?? [];
+  return list.map((c) => ({ ...c, at: (c.at ?? 0) + by }));
 }
 
 function nth(n: number): string {
@@ -171,15 +233,35 @@ export function sendableComments(comments: readonly PassageComment[] | undefined
 
 /**
  * The one message Send sends: each comment as its passage quoted, his
- * comment under it, a blank line between comments; then the box's own
- * text. With no comments it is `typed` unchanged — a plain send is not
- * touched. Comments on one
- * passage are one quote (`sendableComments`). Pure.
+ * comment under it, at the place in the box's text where he saved it
+ * (item 1147, `at`) — its own paragraph there; comments at one place in
+ * the order he made them, a blank line between. A comment with no place
+ * (saved over an empty box, or from before 1147) goes before the text, as
+ * all did before. With no comments it is `typed` unchanged — a plain send
+ * is not touched. Comments on one passage are one quote, at the first's
+ * place (`sendableComments`). Pure.
  */
 export function commentsMessage(comments: readonly PassageComment[] | undefined, typed: string): string {
   const list = sendableComments(comments);
   if (list.length === 0) return typed;
-  const parts = list.map((c) => (c.note ? `${quotedPassage(c)}\n\n${c.note}` : quotedPassage(c)));
-  const rest = typed.trim();
-  return rest ? `${parts.join("\n\n")}\n\n${rest}` : parts.join("\n\n");
+  const placed = list
+    .map((c, i) => ({ c, i, at: Math.max(0, Math.min(c.at ?? 0, typed.length)) }))
+    .sort((a, b) => a.at - b.at || a.i - b.i);
+  const parts: string[] = [];
+  const text = (seg: string): void => {
+    // A cut mid-line drops the spaces at it; a cut at a line end keeps the
+    // next line's indent (code stays code).
+    const lead = /^\s*/.exec(seg)![0];
+    const nl = lead.lastIndexOf("\n");
+    const t = (nl >= 0 ? seg.slice(nl + 1) : seg.slice(lead.length)).trimEnd();
+    if (t.trim()) parts.push(t);
+  };
+  let from = 0;
+  for (const p of placed) {
+    text(typed.slice(from, p.at));
+    from = p.at;
+    parts.push(p.c.note ? `${quotedPassage(p.c)}\n\n${p.c.note}` : quotedPassage(p.c));
+  }
+  text(typed.slice(from));
+  return parts.join("\n\n");
 }

@@ -187,6 +187,7 @@
   import SecretAsk from "./SecretAsk.svelte";
   // Item 1032: the X on a reply's open question (the phone's form of the Mac's question card's X).
   import { loadPhoneDismissed, phoneAskX, savePhoneDismissed, toggled } from "./askDismissPhone";
+  import { phoneStaged, type PhoneCardActs } from "./phoneAskCard";
   // Item 1056 (blocker 2407): the running turn's question form gets the X too — folded, then answered "dismissed".
   import { FORM_DISMISSED_REASON, makeFormDismisser } from "../lib/askFormDismiss";
   // Item 300 (wave 8B F1): the drawer follows the finger; Recents and Projects.
@@ -801,6 +802,35 @@
 
   // Item 1032: the boxes he dismissed here (this page's store), and the Mac told so its next message says it.
   let phoneDismissed = $state<string[]>(loadPhoneDismissed(typeof localStorage === "undefined" ? null : localStorage));
+  // Item 1154 on the phone: the open question is the Jarvis card (the Mac's), in the reply's box. Its Send sends
+  // the answer as his next message through the box's own send path, his own words in the box kept aside and put
+  // back after (with anything that could not go); Add to reply (item 1151) puts the question and answer in the
+  // box's text at its caret — the phone's box holds a draft as plain text, not chips.
+  const phoneCard: PhoneCardActs = {
+    send: (_ask, answer) => void sendAnswer(answer),
+    stage: (ask, answer) => {
+      const next = phoneStaged(draft, box ? box.selectionEnd : null, ask, answer);
+      setDraft(next.text);
+      box?.setSelectionRange(next.caret, next.caret);
+      note("Answer added to your reply — it goes when you send.");
+    },
+  };
+  async function sendAnswer(answer: string): Promise<void> {
+    if (readOnly || !answer.trim()) return;
+    const kept = draft;
+    const keptPhotos = photos;
+    photos = [];
+    draft = answer;
+    try {
+      await sendNow();
+    } finally {
+      // Whatever is in the box now (an answer that could not go, or words typed meanwhile) goes after his own.
+      const left = draft;
+      photos = [...keptPhotos, ...photos];
+      setDraft(kept.trim() && left.trim() ? `${kept.trimEnd()}\n\n${left}` : kept.trim() ? kept : left);
+    }
+  }
+
   function setPhoneDismiss(key: string, on: boolean, ask: { question: string; options: string[] }) {
     phoneDismissed = toggled(phoneDismissed, key, on);
     savePhoneDismissed(phoneDismissed, typeof localStorage === "undefined" ? null : localStorage);
@@ -4320,7 +4350,7 @@
               {:else if s.part.removed}
                 <div class="part-gone" use:press={() => openMenu(r, s.part)}>[text removed]</div>
               {:else if s.part.text}
-                <div class="md" use:press={() => openMenu(r, s.part)} use:codeBlocks={copy} use:replyPages={{ copy }} use:replyMediaInline={{ chat: chatId, off: !canMedia }} use:phoneAskX={{ chat: chatId, at: r.at, last: i === rows.length - 1, keys: phoneDismissed, set: setPhoneDismiss }}>{@html renderMarkdown(shown[k] ?? s.part.text, { breaks: true, localImagesAsText: true })}</div>
+                <div class="md" use:press={() => openMenu(r, s.part)} use:codeBlocks={copy} use:replyPages={{ copy }} use:replyMediaInline={{ chat: chatId, off: !canMedia }} use:phoneAskX={{ chat: chatId, at: r.at, last: i === rows.length - 1, keys: phoneDismissed, set: setPhoneDismiss, card: phoneCard }}>{@html renderMarkdown(shown[k] ?? s.part.text, { breaks: true, localImagesAsText: true })}</div>
                 {#if canMedia}<ReplyMedia items={stripMedia(s.part.text, [])} chat={chatId} />{/if}
               {/if}
             {/each}
@@ -6130,6 +6160,19 @@
   }
   :global(.nl-ask:has(> .nl-ask-x) > .nl-ask-h) {
     padding-right: 26px;
+  }
+  /* Item 1154 on the phone: an open box holding the Jarvis card draws only the card (its own parts stay for the
+     X and the folded line); dismissed, the folded line as before. */
+  :global(.nl-ask[data-card]:not([data-dismissed])) {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  :global(.nl-ask[data-card]:not([data-dismissed]) > :not(.nl-ask-card)) {
+    display: none;
+  }
+  :global(.nl-ask[data-dismissed] > .nl-ask-card) {
+    display: none;
   }
 
   /* Item 1056 (blocker 2407): the question form's X (a 32 px touch target, top right) and its folded line. */

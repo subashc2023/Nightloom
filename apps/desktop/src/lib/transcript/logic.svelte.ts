@@ -73,7 +73,8 @@ import { type ApprovalRequest, type Attachment, type DocumentInput, type ImageIn
 import { keptGet, keptSet, type FoldScope } from "../keptFolds.svelte";
 import { touchedUntil } from "../keepWarm";
 import { keepWarm } from "../keepWarm.svelte";
-import { ASK_ANSWER_EVENT, ASK_DISMISS_EVENT, ASK_DISMISSED_QUERY, ASK_REOPEN_EVENT, type AskAnswerDetail, type AskDismissDetail } from "../askSettled";
+import { ASK_ANSWER_EVENT, ASK_DISMISS_EVENT, ASK_DISMISSED_QUERY, ASK_REOPEN_EVENT, ASK_STAGE_EVENT, ASK_STAGE_QUERY, type AskAnswerDetail, type AskDismissDetail, type AskStageDetail, type AskStageQuery } from "../askSettled";
+import { stageIntoBox, type BoxStage } from "../boxStage";
 // Item 1116: a reply's open question box has the card's X — the same dismissal store (1032; blocker 2379).
 import { dismissAsk, isDismissed, reopenAsk } from "../askDismiss.svelte";
 import { pendingAsk } from "../askTag";
@@ -1546,6 +1547,45 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     };
     v.addEventListener(ASK_ANSWER_EVENT, take);
     return () => v.removeEventListener(ASK_ANSWER_EVENT, take);
+  });
+  // Item 1151 (integration): Add to reply on the card inside a reply's box — staged into the box this transcript
+  // sends with: the open chat's, or the aside's own. A pane sends with none, so its cards show no Add to reply.
+  const stageTo = (): BoxStage | null => {
+    if (src.kind === "chat") {
+      const id = app.activeSessionId;
+      if (!id) return null;
+      const t = askTarget();
+      return { key: id, whose: id, file: t && t.project ? { chat: t.chat, name: t.name, project: t.project, projectName: t.projectName } : null };
+    }
+    const ta = src.turnAsk;
+    return ta?.box ? { key: ta.box, whose: ta.key, file: null } : null;
+  };
+  $effect(() => {
+    const v = viewport;
+    if (!v) return;
+    // Only this transcript's own boxes (an aside's transcript may sit inside the chat's).
+    const own = (e: Event) => ((e.target as HTMLElement | null)?.closest?.(".transcript") ?? null) === v;
+    const query = (e: Event) => {
+      if (!own(e) || e.defaultPrevented) return;
+      const to = stageTo();
+      if (!to) return;
+      e.preventDefault();
+      (e as CustomEvent<AskStageQuery>).detail.whose = to.whose;
+    };
+    const stage = (e: Event) => {
+      const d = (e as CustomEvent<AskStageDetail>).detail;
+      if (!own(e) || e.defaultPrevented || !d?.answer) return;
+      const to = stageTo();
+      if (!to) return;
+      e.preventDefault();
+      stageIntoBox(to, d.ask, d.answer, d.held);
+    };
+    v.addEventListener(ASK_STAGE_QUERY, query);
+    v.addEventListener(ASK_STAGE_EVENT, stage);
+    return () => {
+      v.removeEventListener(ASK_STAGE_QUERY, query);
+      v.removeEventListener(ASK_STAGE_EVENT, stage);
+    };
   });
   // Item 1116: the box's X, "show" and the drawn box's question — kept where the card keeps them: the open
   // chat's dismissal (his next message tells the model, blocker 2379), an aside's under its own key. A pane

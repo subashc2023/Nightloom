@@ -7,6 +7,8 @@
  * whose next message in the chat tells the model the question was dismissed, not answered.
  */
 
+import { mountPhoneCard, type PhoneCard, type PhoneCardActs } from "./phoneAskCard";
+
 export const PHONE_DISMISS_KEY = "nightloom.phone.askDismissed";
 /** At most this many kept (the oldest go first). */
 export const PHONE_DISMISS_MAX = 60;
@@ -49,6 +51,10 @@ export interface PhoneAskArg {
   keys: readonly string[];
   /** He pressed X (on: true) or Show (on: false). */
   set: (key: string, on: boolean, ask: { question: string; options: string[] }) => void;
+  /** Item 1154 on the phone: the open box holds the Jarvis question card (the Mac's `TurnAsk`), whose Send sends
+   *  the answer as his next message and whose *Add to reply* (item 1151) puts it in the phone's box. Without it
+   *  (Home's scan page, an older caller), the quiet box as before. */
+  card?: PhoneCardActs;
 }
 
 function askOf(box: HTMLElement): { question: string; options: string[] } {
@@ -60,8 +66,18 @@ function askOf(box: HTMLElement): { question: string; options: string[] } {
 /** Svelte action on a phone reply's Markdown: the X on its open question's box, and the folded line. */
 export function phoneAskX(node: HTMLElement, first: PhoneAskArg) {
   let arg = first;
+  /** Item 1154 (phone): the card mounted in each open box. */
+  const cards = new Map<HTMLElement, PhoneCard>();
+  const drop = (box: HTMLElement) => {
+    cards.get(box)?.destroy();
+    cards.delete(box);
+    box.querySelector(":scope > .nl-ask-card")?.remove();
+    if (box.dataset.card !== undefined) delete box.dataset.card;
+  };
   const run = () => {
     const boxes = Array.from(node.querySelectorAll<HTMLElement>(".nl-ask"));
+    // A redraw ({@html}) replaced the boxes: the cards of the old ones go.
+    for (const b of [...cards.keys()]) if (!boxes.includes(b)) drop(b);
     boxes.forEach((box, i) => {
       const open = arg.last && !!arg.chat && i === boxes.length - 1;
       let x = box.querySelector<HTMLButtonElement>(":scope > .nl-ask-x");
@@ -69,11 +85,29 @@ export function phoneAskX(node: HTMLElement, first: PhoneAskArg) {
       if (!open) {
         x?.remove();
         line?.remove();
+        drop(box);
         if (box.dataset.dismissed !== undefined) delete box.dataset.dismissed;
         return;
       }
       const ask = askOf(box);
       const key = boxKey(arg.chat!, arg.at, ask.question);
+      if (arg.card && ask.question && !cards.has(box)) {
+        const host = node.ownerDocument.createElement("div");
+        host.className = "nl-ask-card";
+        box.append(host);
+        box.dataset.card = "1";
+        cards.set(
+          box,
+          mountPhoneCard(host, ask, key, {
+            send: (answer) => arg.card?.send(ask, answer),
+            stage: (answer) => arg.card?.stage(ask, answer),
+            dismiss: () => {
+              arg.set(key, true, ask);
+              run();
+            },
+          }),
+        );
+      } else if (!arg.card && cards.has(box)) drop(box);
       if (!x) {
         x = node.ownerDocument.createElement("button");
         x.type = "button";
@@ -115,7 +149,7 @@ export function phoneAskX(node: HTMLElement, first: PhoneAskArg) {
   run();
   // The reply is redrawn ({@html} replaces the children); our own nodes' changes are skipped.
   const own = new MutationObserver((list) => {
-    if (list.every((m) => [...m.addedNodes, ...m.removedNodes].every((n) => n instanceof HTMLElement && /nl-ask-(x|folded)/.test(n.className)))) return;
+    if (list.every((m) => [...m.addedNodes, ...m.removedNodes].every((n) => n instanceof HTMLElement && /nl-ask-(x|folded|card)/.test(n.className)))) return;
     run();
   });
   own.observe(node, { childList: true });
@@ -126,6 +160,7 @@ export function phoneAskX(node: HTMLElement, first: PhoneAskArg) {
     },
     destroy() {
       own.disconnect();
+      for (const b of [...cards.keys()]) drop(b);
     },
   };
 }
