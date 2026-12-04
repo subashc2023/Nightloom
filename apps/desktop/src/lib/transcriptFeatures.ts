@@ -120,6 +120,8 @@ export const TRANSCRIPT_PIECES: Record<string, Where> = {
   // its own fold name (its one `inAside` guard), and lists chapters only once it has a mark past its start.
   ChapterRule: shared,
   ChapterContents: shared,
+  // Item 1153: the rewound-writes card, its own component now.
+  RewoundFilesCard: TRANSCRIPT_FEATURES["rewound-writes card"]!,
 };
 
 /**

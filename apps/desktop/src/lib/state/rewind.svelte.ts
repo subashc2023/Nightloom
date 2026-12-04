@@ -380,8 +380,9 @@ async function restoreNow(card: RewindRestore, ticked: (f: RestoreFile) => boole
   // Never drawn as a card: the restore runs at once (item 1153).
   card.auto = true;
   app.rewindRestore = card;
+  // The state's own (proxied) copy: the restore writes its result there.
+  const mine = app.rewindRestore;
   await restoreRewound(ticked);
-  const mine = card;
   // The restore's own line is the rewind's; no card stays.
   if (app.rewindRestore === mine) app.rewindRestore = null;
   if (mine.done === null) return null;
