@@ -212,6 +212,14 @@ struct AppState {
     /// Item 1121 wave 2: the ChatGPT sign-in waiting for the browser, if
     /// one is — its Cancel. One at a time.
     codex_login: std::sync::Mutex<Option<CancellationToken>>,
+    /// The `gemini` engine (item 1125): Gemini on a Google AI Pro plan
+    /// through the Antigravity CLI (`agy acp`). One engine per chat, as
+    /// `codex`; its approval cards share `codex_calls`.
+    gemini: std::sync::Mutex<HashMap<String, Arc<nightloom_service::gemini::GeminiEngine>>>,
+    /// What the rail's Gemini connection is made of; `None` off Gemini.
+    gemini_spec: std::sync::Mutex<Option<nightloom_service::gemini::GeminiSpec>>,
+    /// Whether the rail is on Gemini, readable without a lock.
+    gemini_live: std::sync::atomic::AtomicBool,
     /// ~~`agent_readopt`: the one agent re-pointed its `--resume` at the
     /// open chat before its next use (A1's bridge)~~ — gone 2026-09-25
     /// (A2): each chat's agent carries its own chat's resume.
@@ -1580,6 +1588,9 @@ fn main() {
                 codex_live: std::sync::atomic::AtomicBool::new(false),
                 codex_calls: std::sync::Mutex::new(std::collections::HashSet::new()),
                 codex_login: std::sync::Mutex::new(None),
+                gemini: std::sync::Mutex::new(HashMap::new()),
+                gemini_spec: std::sync::Mutex::new(None),
+                gemini_live: std::sync::atomic::AtomicBool::new(false),
                 turn_cancels: std::sync::Mutex::new(HashMap::new()),
                 inboxes: std::sync::Mutex::new(HashMap::new()),
                 early_stops: std::sync::Mutex::new(std::collections::HashSet::new()),
@@ -1864,6 +1875,12 @@ fn main() {
             commands::codex::codex_sign_in_cancel,
             commands::codex::codex_sign_in_waiting,
             commands::codex::codex_plan_usage,
+            commands::gemini::gemini_status,
+            commands::gemini::gemini_models,
+            commands::gemini::connect_gemini,
+            commands::gemini::send_gemini,
+            commands::gemini::steer_gemini,
+            commands::gemini::close_aside,
             commands::cli::cli_update,
             commands::cli::flat_canary,
             commands::usage::turn_budget,
@@ -2087,6 +2104,27 @@ fn main() {
                 // And every chat's browser (item 508).
                 claude_browser::on_exit(app);
                 away::on_exit(app);
+                // 1125 review: every Gemini chat's `agy acp` ends with the app (a process exit runs no
+                // destructors, so the kill-on-drop alone never fires).
+                if let Some(state) = app.try_state::<AppState>() {
+                    let engines: Vec<_> = state
+                        .gemini
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .values()
+                        .cloned()
+                        .collect();
+                    tauri::async_runtime::block_on(async move {
+                        for engine in engines {
+                            // A running turn holds the engine: never let it hold the quit.
+                            let _ = tokio::time::timeout(
+                                std::time::Duration::from_secs(1),
+                                engine.shutdown(),
+                            )
+                            .await;
+                        }
+                    });
+                }
             }
             // Finder's Open With → Nightloom (nightshift backlog 378): the
             // file becomes a tab, whether the open launched the app or not.

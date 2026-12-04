@@ -1,6 +1,7 @@
 <script lang="ts">
   import { isHome } from "./home";
-  import { engineCard, codexModelLabel } from "./pickerGroups";
+  import { engineCard, codexModelLabel, geminiEngineCard } from "./pickerGroups";
+  import { gemini, geminiModelLabel, refreshGemini } from "./geminiState.svelte";
   import { codex, refreshCodex } from "./codexState.svelte";
   import { chatHasMessages, openAccounts, pickModelOn } from "./crossSwitch.svelte";
   import { offReason } from "./engineCaps";
@@ -85,9 +86,21 @@
    *  `apiMode` is the Provider engine alone (it was "not the agent's"). */
   const codexMode = $derived(app.draft.engine === "codex");
   const apiMode = $derived(app.draft.engine === "provider");
+  /** Item 1125: the fourth engine — a Google AI Pro plan through the Antigravity CLI. */
+  const geminiMode = $derived(app.draft.engine === "gemini");
   $effect(() => {
     void refreshCodex();
+    void refreshGemini();
   });
+  const geminiCard = $derived(
+    geminiEngineCard({ status: gemini.status, engine: app.draft.engine, hasMessages: chatHasMessages(), inHome: isHome(app.project) }),
+  );
+  /** What a Gemini chat does not have in this build, each with its line. */
+  const geminiOff = $derived(
+    (["rewindFiles", "fork", "compact", "handOff", "subagents", "council", "keepWarm", "cacheChip"] as const)
+      .map((k) => offReason("gemini", k))
+      .filter((line): line is string => !!line),
+  );
   const codexCard = $derived(
     engineCard({ status: codex.status, models: codex.models, engine: app.draft.engine, hasMessages: chatHasMessages(), inHome: isHome(app.project) }),
   );
@@ -957,7 +970,7 @@
       class:on={apiMode}
       role="radio"
       aria-checked={apiMode}
-      disabled={switching || (codexMode && chatHasMessages())}
+      disabled={switching || ((codexMode || geminiMode) && chatHasMessages())}
       onclick={() => void useEngine("provider")}
     >
       <span class="radio"></span>
@@ -1006,6 +1019,28 @@
             <span class="ns-pill grey"><Icon name="term" size={11} />your ChatGPT plan</span>
           </span>
           <span class="ed">{codexCard.disabled ?? codexCard.line}</span>
+        </span>
+      </button>
+    </span>
+    <!-- Item 1125: a third subscription — Gemini through Google's Antigravity CLI. Greyed, with why, while
+         the CLI is not installed, in Home, and in a chat with messages (the model button moves it). -->
+    <span class="ecard-wrap" use:tip={geminiCard.disabled ?? "Your Google AI Pro plan, through Google's Antigravity CLI"}>
+      <button
+        class="ecard"
+        class:on={geminiMode}
+        role="radio"
+        aria-checked={geminiMode}
+        data-engine="gemini"
+        disabled={switching || !!geminiCard.disabled}
+        onclick={() => void pickModelOn("gemini", app.draft.geminiModel)}
+      >
+        <span class="radio"></span>
+        <span class="ebody">
+          <span class="et">
+            Gemini
+            <span class="ns-pill grey"><Icon name="term" size={11} />your Google AI Pro plan</span>
+          </span>
+          <span class="ed">{geminiCard.disabled ?? geminiCard.line}</span>
         </span>
       </button>
     </span>
@@ -1203,6 +1238,19 @@
         <p class="note">last turn ran <code>{app.agentTurn.model}</code></p>
       {/if}
       {@render instructionsRow()}
+    </section>
+  {:else if geminiMode}
+    <!-- Item 1125: a Gemini chat's rail — its model (the model button's list), and what stays off. -->
+    <section class="sect" data-gemini-rail>
+      <div class="sect-h"><span class="ns-k">Gemini</span></div>
+      <p class="note">Model: <code>{geminiModelLabel(gemini.models, app.draft.geminiModel)}</code>, picked from the model button in the box. Billed to your Google AI Pro plan.</p>
+      <div class="ncard">
+        Not in a Gemini chat:
+        <ul class="off-list">
+          {#each geminiOff as line (line)}<li>{line}</li>{/each}
+        </ul>
+      </div>
+      <button class="ns-btn ghost small" onclick={openAccounts}>Open Settings → Accounts</button>
     </section>
   {:else if codexMode}
     <!-- Item 1120: a ChatGPT chat's rail — its model (the model button's list), and what this

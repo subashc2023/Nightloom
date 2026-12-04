@@ -2,7 +2,7 @@
 // `TranscriptClassic.svelte` mount this and keep only their markup and CSS; `logic.test.ts` beside it fails when
 // one look binds to something the other does not. Moved verbatim from Transcript.svelte's script.
 import { shown as shownPath, tickedAtFirst, type RestoreFile } from "../rewindRestore";
-import { CODEX_MID_TURN, isCodex, offReason } from "../engineCaps";
+import { CODEX_MID_TURN, isCodex, isGemini, isOtherCli, offReason } from "../engineCaps";
 import { codexMidTurn } from "../codexMidTurn";
 import { fitToText } from "../boxGrow";
 import { CONTENTS_CLEAR, chaptersOf, placeChapters } from "../chapters";
@@ -786,7 +786,8 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   const off = $derived.by(
     (): { rewind: string | null; edit: string | null; fork: string | null; remove: string | null; save: string | null } => {
       const e = app.connection?.engine;
-      if (!isCodex(e) || !src.chatActions) return { rewind: null, edit: null, fork: null, remove: null, save: null };
+      // Item 1125: and a Gemini chat (all of these work there but the helpers' fork).
+      if (!isOtherCli(e) || !src.chatActions) return { rewind: null, edit: null, fork: null, remove: null, save: null };
       return {
         rewind: offReason(e, "rewind"),
         edit: offReason(e, "editResend"),
@@ -809,6 +810,8 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
       ? `${off.rewind}\nEdit, Redo and Fork wait for it too`
       : off.remove
         ? "Rewind and Edit change the log\nCodex continues from it at the next message"
+      : isGemini(app.connection?.engine)
+        ? "Rewind and Edit change the log\nGemini re-reads it at the next message"
       : onClaudeCode
         ? "The next turn resumes a rewritten copy of Claude Code's history; the original session file is kept."
         : "",
@@ -818,8 +821,8 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   // that would undo those file writes is wanted but not built — see 062 and
   // docs/service-agent.md "Editing the CLI's history".
   const rewindTitle = $derived(
-    isCodex(app.connection?.engine)
-      ? `Rewind to here\n${offReason("codex", "rewindFiles")}`
+    isOtherCli(app.connection?.engine)
+      ? `Rewind to here\n${offReason(app.connection?.engine, "rewindFiles")}`
       : onClaudeCode
       ? "Rewind to here: this turn and everything after it stop counting. Conversation only — files stay as they are; git is the undo."
       : "Rewind to here: this turn and everything after it stop counting. Files written by tools are not reverted.",

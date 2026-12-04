@@ -22,12 +22,14 @@ import {
   type SignInPhase,
 } from "../claudeAuth";
 import { app, refreshCodexPlan, turnsRunning } from "../state.svelte";
-import type { ClaudeAuthStatus, CodexStatus } from "../types";
+import type { ClaudeAuthStatus, CodexStatus, GeminiStatus } from "../types";
 import {
   ReadGuard,
   claudeRow,
   codexRow,
   errorSentence,
+  geminiRow,
+  geminiSignInCommand,
   signOutThenCheck,
   type AccountId,
   type Read,
@@ -38,18 +40,23 @@ export const accounts = $state({
   /** Whether the pane's own read of Claude's status came back (the status itself is `auth`). */
   claudeAt: "checking" as "checking" | "read" | "failed",
   codex: { at: "checking" } as Read<CodexStatus>,
-  working: { claude: null, codex: null } as Record<
+  /** Item 1125: the Antigravity CLI's status (`gemini_status`). */
+  gemini: { at: "checking" } as Read<GeminiStatus>,
+  working: { claude: null, codex: null, gemini: null } as Record<
     AccountId,
     null | "sign-in" | "sign-out"
   >,
-  errors: { claude: null, codex: null } as Record<AccountId, string | null>,
+  errors: { claude: null, codex: null, gemini: null } as Record<AccountId, string | null>,
   codexPhase: "idle" as SignInPhase,
+  /** Item 1125: where Gemini's terminal-tab Sign in stands. */
+  geminiPhase: "idle" as SignInPhase,
   /** A Check again is reading. */
   checking: false,
 });
 
 const claudeGuard = new ReadGuard<true>();
 const codexGuard = new ReadGuard<CodexStatus>();
+const geminiGuard = new ReadGuard<GeminiStatus>();
 
 function claudeRead(): Read<ClaudeAuthStatus> {
   if (accounts.claudeAt !== "read") return { at: accounts.claudeAt };
@@ -64,7 +71,7 @@ function claudeRead(): Read<ClaudeAuthStatus> {
 }
 
 /** The two rows, as the pane shows them now. */
-export function rows(): { claude: RowModel; codex: RowModel } {
+export function rows(): { claude: RowModel; codex: RowModel; gemini: RowModel } {
   const running = turnsRunning();
   return {
     claude: claudeRow({
@@ -80,6 +87,13 @@ export function rows(): { claude: RowModel; codex: RowModel } {
       working: accounts.working.codex,
       error: accounts.errors.codex,
       phase: accounts.codexPhase,
+    }),
+    gemini: geminiRow({
+      read: accounts.gemini,
+      running,
+      working: accounts.working.gemini,
+      error: accounts.errors.gemini,
+      phase: accounts.geminiPhase,
     }),
   };
 }
@@ -110,16 +124,51 @@ async function readCodex(): Promise<void> {
   );
 }
 
-/** Read both statuses. `explicit` (Check again) clears the last failure's words and shows the button busy. */
+async function readGemini(): Promise<void> {
+  await geminiGuard.run(
+    () => api.geminiStatus(),
+    (r) => (accounts.gemini = r),
+  );
+}
+
+/** Item 1125: Gemini's Sign in — a terminal tab running the Antigravity CLI, which signs in with Google
+ *  interactively (`agy acp --login` wants a pasted code, so the CLI's own screen is the honest route). */
+async function geminiSignIn(): Promise<void> {
+  accounts.geminiPhase = "opening";
+  await readGemini();
+  const s = accounts.gemini.at === "read" ? accounts.gemini.status : null;
+  if (!s?.installed || !s.binary) {
+    accounts.geminiPhase = "idle";
+    accounts.errors.gemini = "Could not find the Antigravity CLI to sign in with. Press Check again.";
+    return;
+  }
+  const { newShell } = await import("../terminal.svelte");
+  const row = await newShell(null, null);
+  if (!row) {
+    accounts.geminiPhase = "failed";
+    return;
+  }
+  try {
+    await api.terminalWrite(row.id, `${geminiSignInCommand(s.binary)}\r`);
+  } catch (e) {
+    accounts.geminiPhase = "failed";
+    accounts.errors.gemini = errorSentence(e, "Opening the Antigravity CLI");
+    return;
+  }
+  accounts.geminiPhase = "typed";
+}
+
+/** Read every status. `explicit` (Check again) clears the last failure's words and shows the button busy. */
 export async function refreshAccounts(explicit = false): Promise<void> {
   if (explicit) {
     if (accounts.checking) return;
     accounts.checking = true;
     accounts.errors.claude = null;
     accounts.errors.codex = null;
+    accounts.errors.gemini = null;
   }
   try {
-    await Promise.all([readClaude(), readCodex()]);
+    await Promise.all([readClaude(), readCodex(), readGemini()]);
   } finally {
     if (explicit) accounts.checking = false;
   }
@@ -240,6 +289,8 @@ export async function signInTo(id: AccountId): Promise<void> {
   try {
     if (id === "claude") {
       await claudeSignIn();
+    } else if (id === "gemini") {
+      await geminiSignIn();
     } else {
       await codexSignIn();
     }
@@ -250,6 +301,8 @@ export async function signInTo(id: AccountId): Promise<void> {
 
 /** Sign out, after his confirm. Refused while a reply runs (the button is off then too). */
 export async function signOutOf(id: AccountId): Promise<void> {
+  // Item 1125: Gemini has no sign-out Nightloom can run (its button is greyed).
+  if (id === "gemini") return;
   if (accounts.working[id] !== null || turnsRunning()) return;
   accounts.working[id] = "sign-out";
   accounts.errors[id] = null;

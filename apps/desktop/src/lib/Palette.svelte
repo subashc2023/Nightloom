@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { codexPaletteRows } from "./pickerGroups";
+  import { codexPaletteRows, geminiPaletteRows } from "./pickerGroups";
+  import { gemini } from "./geminiState.svelte";
   import { codex } from "./codexState.svelte";
-  import { switchCodexModel } from "./state/menu.svelte";
+  import { switchCodexModel, switchGeminiModel } from "./state/menu.svelte";
   import { homeFirst, paletteKeys } from "./home";
   import { browseFree, canLeaveProject } from "./state.svelte";
   import {
@@ -162,6 +163,17 @@
           run: () => go(() => void switchCodexModel(r.model)),
           current: r.on,
         }))
+      : app.draft.engine === "gemini"
+      ? geminiPaletteRows(gemini.models, app.draft.geminiModel).map((r, i) => ({
+          id: r.id,
+          label: r.label,
+          meta: r.on ? "current" : "Gemini",
+          icon: r.on ? "check" : "chevr",
+          key: i < 9 ? `${mod}${shift}${i + 1}` : "",
+          group: "Model",
+          run: () => go(() => void switchGeminiModel(r.model)),
+          current: r.on,
+        }))
       : agent
       ? familyRows(aliases, newestModels(app.modelLists["anthropic"]), modelSeen.byAlias, cliNow, app.draft.agentModel).map((f) => ({
           id: `model:${f.key}`,
@@ -191,7 +203,7 @@
     rows.push({
       id: "engine",
       label: "Engine: Provider ⇄ Subscription",
-      meta: app.draft.engine === "codex" ? "on ChatGPT — move it from the model button" : agent ? "on the subscription — back to an API key" : "on an API key — to your subscription",
+      meta: app.draft.engine === "codex" ? "on ChatGPT — move it from the model button" : app.draft.engine === "gemini" ? "on Gemini — move it from the model button" : agent ? "on the subscription — back to an API key" : "on an API key — to your subscription",
       icon: "term",
       key: `${mod}E`,
       group: "Model",

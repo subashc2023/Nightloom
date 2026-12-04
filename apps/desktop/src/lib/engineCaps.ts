@@ -123,11 +123,37 @@ const CODEX: EngineCaps = {
   autoResume: "A ChatGPT reply cut by a restart is not resumed; the next message continues its thread",
 };
 
+/** Item 1125: Rust's `gemini::COMPACT_GREYED` — Compact on a Gemini chat. */
+export const GEMINI_COMPACT = "Compaction on a Gemini chat comes later — Antigravity compacts by itself when the context is full.";
+/** Item 1125: what a rewind on a Gemini chat does not do. */
+export const GEMINI_REWIND_FILES = "Rewind on a Gemini chat restores the conversation only, not files";
+/** Item 1125: Rust's `gemini::PHONE_REFUSAL` — Away (the Mac asleep) refuses a Gemini chat's send. */
+export const GEMINI_PHONE = "This chat runs on Gemini, which Away cannot reach — send it when your Mac is awake.";
+
+/** Item 1125: a Gemini chat (Google AI Pro through the Antigravity CLI). Its session follows Nightloom's log
+ *  by re-seeding (ACP has no fork), so rewind, edit, redo, remove-one, Save and forks all work; what stays
+ *  greyed says why. */
+const GEMINI: EngineCaps = {
+  ...ALL,
+  rewindFiles: GEMINI_REWIND_FILES,
+  fork: "Helpers fork for subagents, which run on Claude",
+  compact: GEMINI_COMPACT,
+  keepWarm: "Keep-warm is for Claude's prompt cache",
+  cacheChip: "Gemini plan: no cache timer or cost",
+  handOff: "The hand-off runs on Claude and ChatGPT chats",
+  subagents: "Subagents run on Claude",
+  council: "The council runs on Claude and ChatGPT chats",
+  home: "Home reads your mail and calendar through your Claude account, which a Gemini chat cannot use.",
+  planGauges: "The plan gauges are the Claude plan's",
+  autoResume: "A Gemini reply cut by a restart is not resumed; the next message continues the chat",
+};
+
 /** What a chat on `engine` can do. An unknown or absent engine reads as the
  *  API engine's, the answer every `!== "claude-code"` test gave before. */
 export function engineCaps(engine: Engine | string | null | undefined): EngineCaps {
   if (engine === "claude-code") return ALL;
   if (engine === "codex") return CODEX;
+  if (engine === "gemini") return GEMINI;
   return PROVIDER;
 }
 
@@ -142,6 +168,17 @@ export function offReason(engine: Engine | string | null | undefined, cap: keyof
  *  `engineCaps`. */
 export function isCodex(engine: Engine | string | null | undefined): boolean {
   return engine === "codex";
+}
+
+/** Item 1125: whether `engine` is the Gemini one (routing only; gates read `engineCaps`). */
+export function isGemini(engine: Engine | string | null | undefined): boolean {
+  return engine === "gemini";
+}
+
+/** Item 1125: a CLI engine that is not Claude Code — ChatGPT (Codex) or Gemini (Antigravity): it owns its
+ *  loop and history, streams like the API engine and takes the CLI-chat paths (attachments, asides). */
+export function isOtherCli(engine: Engine | string | null | undefined): boolean {
+  return engine === "codex" || engine === "gemini";
 }
 
 /** Item 1121 wave 2 (c): whether the context-full hand-off reads the fill on this engine — Claude Code and,
@@ -179,24 +216,25 @@ export function actCap(op: string): keyof EngineCaps | null {
 
 /** The account a chat's engine bills: the picker's group, and what decides
  *  "same company" (item 1120). The API engine is its own, by key. */
-export type Company = "claude" | "chatgpt" | "api";
+export type Company = "claude" | "chatgpt" | "gemini" | "api";
 export function companyOf(engine: Engine | string | null | undefined): Company {
-  return engine === "claude-code" ? "claude" : engine === "codex" ? "chatgpt" : "api";
+  return engine === "claude-code" ? "claude" : engine === "codex" ? "chatgpt" : engine === "gemini" ? "gemini" : "api";
 }
 export const COMPANY_LABEL: Readonly<Record<Company, string>> = Object.freeze({
   claude: "Claude",
   chatgpt: "ChatGPT",
+  gemini: "Gemini",
   api: "API key",
 });
 
 /** The engine by the name he reads: the New chat page's kind card, the
  *  phone's status line, a toast. */
 export function engineLabel(engine: Engine | string | null | undefined): string {
-  return engine === "claude-code" ? "Claude Code" : engine === "codex" ? "ChatGPT" : "Build";
+  return engine === "claude-code" ? "Claude Code" : engine === "codex" ? "ChatGPT" : engine === "gemini" ? "Gemini" : "Build";
 }
 
 /** The top bar chip's second word on a subscription engine; null on the API
  *  engine, whose chip names its provider. */
 export function engineChipWord(engine: Engine | string | null | undefined): string | null {
-  return engine === "claude-code" ? "subscription" : engine === "codex" ? "ChatGPT" : null;
+  return engine === "claude-code" ? "subscription" : engine === "codex" ? "ChatGPT" : engine === "gemini" ? "Google AI Pro" : null;
 }

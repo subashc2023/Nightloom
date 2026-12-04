@@ -424,6 +424,11 @@ async fn run(
     // ledger only with all five sections.
     let strict = auto_compact::is_auto(&trigger);
     let target = chat_target(state, chat, project).await?;
+    // A Gemini chat (item 1125): greyed — Antigravity compacts by itself;
+    // Claude's compaction never runs on it.
+    if commands::gemini::is_gemini_target(state, &target) {
+        return Err(nightloom_service::gemini::COMPACT_GREYED.into());
+    }
     // A ChatGPT chat (item 1121): Codex compacts its own thread, as a turn
     // Stop reaches; the log gets the line and the compaction turn's mark.
     if commands::codex::is_codex_target(state, &target) {
@@ -608,6 +613,10 @@ pub(crate) async fn uncompact_claude(
     project: Option<String>,
 ) -> Result<(), String> {
     let target = chat_target(&state, &chat, project.as_deref()).await?;
+    // A Gemini chat (item 1125): no compaction of ours to undo.
+    if commands::gemini::is_gemini_target(&state, &target) {
+        return Err(nightloom_service::gemini::COMPACT_GREYED.into());
+    }
     // A ChatGPT chat (item 1121): the log goes back to the mark before the
     // compaction; its next turn forks the Codex thread there.
     if commands::codex::is_codex_target(&state, &target) {

@@ -489,6 +489,7 @@ pub(crate) async fn delete_session(
     // Its Codex app-server goes at once (item 1121): dropping the engine
     // kills the process. No turn holds it — a running one was refused above.
     commands::codex::forget(&state, &full_id);
+    commands::gemini::forget(&state, &full_id);
     warm.stop(&full_id);
     // The chat's preview goes with it (item 430): nothing could show it.
     let gone = std::sync::Arc::clone(&previews.previews);
@@ -566,6 +567,7 @@ pub(crate) async fn move_session(
     // Its Codex app-server goes at once (item 1121): dropping the engine
     // kills the process. No turn holds it — a running one was refused above.
     commands::codex::forget(&state, &full_id);
+    commands::gemini::forget(&state, &full_id);
     warm.stop(&full_id);
     if was_active {
         adopt_agent_session(&state, None).await;

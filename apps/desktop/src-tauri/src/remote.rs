@@ -562,6 +562,9 @@ impl Host for DesktopHost {
         let codex = crate::commands::codex::live(&state);
         let engine = if codex {
             Some(crate::commands::codex::ENGINE.to_string())
+        } else if crate::commands::gemini::live(&state) {
+            // Item 1125: the rail on Gemini says so too.
+            Some(crate::commands::gemini::ENGINE.to_string())
         } else if agent {
             Some(crate::AGENT.to_string())
         } else if chat {
@@ -582,7 +585,8 @@ impl Host for DesktopHost {
             project,
             active_chat,
             busy,
-            connected: agent || chat || codex,
+            // Item 1125: the rail on Gemini is connected too.
+            connected: agent || chat || codex || crate::commands::gemini::live(&state),
             engine,
             pending,
             voice: None,

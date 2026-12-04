@@ -77,6 +77,22 @@ pub struct Client {
     pending: Pending,
     incoming: mpsc::UnboundedReceiver<Incoming>,
     reader: tokio::task::JoinHandle<()>,
+    /// Whether every line carries `"jsonrpc": "2.0"` (ACP servers want it;
+    /// Codex's app-server leaves it out). Item 1125.
+    jsonrpc: bool,
+}
+
+/// How a server is greeted (item 1125: a second protocol on this
+/// transport). [`Client::spawn`] is Codex's.
+#[derive(Debug, Clone)]
+pub struct Handshake {
+    /// The `initialize` request's params.
+    pub initialize: Value,
+    /// Send the `initialized` notification after the answer (Codex does;
+    /// the Agent Client Protocol has no such notification).
+    pub initialized: bool,
+    /// Put `"jsonrpc": "2.0"` on every line.
+    pub jsonrpc: bool,
 }
 
 /// Who the client says it is in `initialize`.
@@ -111,6 +127,26 @@ impl Client {
         cwd: Option<&Path>,
         info: &ClientInfo,
     ) -> Result<Self, ClientError> {
+        let handshake = Handshake {
+            initialize: json!({ "clientInfo": {
+                "name": info.name, "title": info.title, "version": info.version,
+            } }),
+            initialized: true,
+            jsonrpc: false,
+        };
+        Self::spawn_with(binary, args, cwd, &handshake)
+            .await
+            .map(|(client, _)| client)
+    }
+
+    /// [`spawn`](Self::spawn) with another protocol's greeting; returns the
+    /// `initialize` answer beside the client (item 1125).
+    pub async fn spawn_with(
+        binary: &Path,
+        args: &[&str],
+        cwd: Option<&Path>,
+        handshake: &Handshake,
+    ) -> Result<(Self, Value), ClientError> {
         let shown = binary.display().to_string();
         let mut cmd = Command::new(binary);
         cmd.args(args)
@@ -150,15 +186,10 @@ impl Client {
             pending,
             incoming,
             reader,
+            jsonrpc: handshake.jsonrpc,
         };
-        client
-            .request_within(
-                "initialize",
-                json!({ "clientInfo": {
-                    "name": info.name, "title": info.title, "version": info.version,
-                } }),
-                HANDSHAKE_LIMIT,
-            )
+        let answer = client
+            .request_within("initialize", handshake.initialize.clone(), HANDSHAKE_LIMIT)
             .await
             .map_err(|e| match e {
                 // A process that exits at once is a binary that is not an
@@ -169,8 +200,10 @@ impl Client {
                 },
                 other => other,
             })?;
-        client.notify("initialized", json!({})).await?;
-        Ok(client)
+        if handshake.initialized {
+            client.notify("initialized", json!({})).await?;
+        }
+        Ok((client, answer))
     }
 
     /// Send a request and wait for its answer. Notifications and server
@@ -185,6 +218,25 @@ impl Client {
             return Err(e);
         }
         rx.await.unwrap_or(Err(ClientError::Closed))
+    }
+
+    /// Send a request and hand back the wait for its answer, so the caller
+    /// can keep reading [`next`](Self::next) while it runs (item 1125: an
+    /// ACP `session/prompt` is answered only when the turn ends).
+    pub async fn start_request(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<oneshot::Receiver<Result<Value, ClientError>>, ClientError> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        lock(&self.pending).insert(id, tx);
+        let line = json!({ "method": method, "id": id, "params": params });
+        if let Err(e) = self.write(&line).await {
+            lock(&self.pending).remove(&id);
+            return Err(e);
+        }
+        Ok(rx)
     }
 
     /// [`request`](Self::request) with a limit on the wait.
@@ -228,6 +280,16 @@ impl Client {
         self.incoming.recv().await
     }
 
+    /// What has already arrived and is waiting, without waiting for more
+    /// (item 1125: the history an ACP `session/load` replays is dropped).
+    pub fn drain(&mut self) -> Vec<Incoming> {
+        let mut out = Vec::new();
+        while let Ok(next) = self.incoming.try_recv() {
+            out.push(next);
+        }
+        out
+    }
+
     /// Whether the process has exited (or its pipe closed).
     pub fn is_closed(&mut self) -> bool {
         self.reader.is_finished() || matches!(self.child.try_wait(), Ok(Some(_)) | Err(_))
@@ -239,6 +301,11 @@ impl Client {
     }
 
     async fn write(&self, value: &Value) -> Result<(), ClientError> {
+        let mut value = value.clone();
+        if self.jsonrpc {
+            value["jsonrpc"] = json!("2.0");
+        }
+        let value = &value;
         let mut line = serde_json::to_string(value).map_err(|_| ClientError::Closed)?;
         line.push('\n');
         let mut stdin = self.stdin.lock().await;

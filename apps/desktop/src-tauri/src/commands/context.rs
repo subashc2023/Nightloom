@@ -33,7 +33,8 @@ pub(crate) async fn context_view(state: State<'_, AppState>) -> Result<WireView,
     // Codex (item 1120) assembles its own prompt and keeps its own
     // history: nothing of ours to itemize, said as an empty view rather
     // than "not connected".
-    if commands::codex::live(&state) {
+    // Gemini (item 1125) likewise: Antigravity assembles its own prompt.
+    if commands::codex::live(&state) || commands::gemini::live(&state) {
         return Ok(WireView::assemble(None, &Session::new(), None, None));
     }
     // Out of its lock (A4): another chat's provider turn does not hold it.

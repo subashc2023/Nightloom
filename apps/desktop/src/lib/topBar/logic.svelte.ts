@@ -415,6 +415,8 @@ export function topBarLogic(props: () => TopBarLogicProps) {
     // Item 1121: nor on a ChatGPT chat, which compacts as a Claude chat does
     // (the right panel's Compact, `compactCc.svelte.ts`).
     if (isCodex(app.connection.engine)) return false;
+    // Item 1125: nor on a Gemini chat (its history lives in Antigravity; Compact is greyed with its line).
+    if (app.connection.engine === "gemini") return false;
     const live = liveFlags(app.events);
     return app.events.some((e, i) => live[i] && e.event === "assistant_message");
   });

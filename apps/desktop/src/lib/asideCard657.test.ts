@@ -61,7 +61,8 @@ describe("657: the aside chip opens the settings card", () => {
   it("the aside composer's model button names the model, not its id", () => {
     // Item 1121: through `asideName`, which is `displayName` on a Claude chat and the ChatGPT display name on a ChatGPT chat.
     expect(composer).toMatch(/const asideModelLabel = \$derived\(aside\?\.model \? asideName\(aside\.model\)/);
-    expect(composer).toMatch(/const asideName = \(id: string\): string => \(isCodex\(app\.connection\?\.engine\) \? codexModelLabel\(codex\.models, id\) : displayName\(id\)\)/);
+    // Item 1125: a Gemini chat's aside names its Gemini model too.
+    expect(composer).toMatch(/const asideName = \(id: string\): string => \(isCodex\(app\.connection\?\.engine\) \? codexModelLabel\(codex\.models, id\) : isGemini\(app\.connection\?\.engine\) \? geminiModelLabel\(gemini\.models, id\) : displayName\(id\)\)/);
     expect(composer).toMatch(/const chatModelName = \$derived\(app\.draft\.agentModel\.trim\(\) \? displayName\(app\.draft\.agentModel\) : "default"\)/);
     expect(displayName("claude-opus-5-5")).toBe("Opus 5.5");
     expect(displayName("opus")).toBe("opus");

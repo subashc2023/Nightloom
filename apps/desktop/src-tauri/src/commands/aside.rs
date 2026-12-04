@@ -212,6 +212,30 @@ pub(crate) async fn ask_aside(
         timing.end(&aside_outcome(end, carried.0, carried.1, carried.2));
         return out;
     }
+    // A Gemini chat (item 1125 wave 2): a seeded side session of its own
+    // ([`ask_gemini`]), the same events and result.
+    if commands::gemini::is_gemini_target(&state, &target) {
+        let ask = CodexAside {
+            text,
+            seq,
+            images: images.unwrap_or_default(),
+            documents: documents.unwrap_or_default(),
+            files: files.unwrap_or_default(),
+            model,
+            effort,
+            key: aside,
+        };
+        let carried = (ask.images.len(), ask.documents.len(), ask.files.len());
+        let out = ask_gemini(&app, &state, &power, &target, &cancel, ask).await;
+        let end = match &out {
+            Ok(r) if r.is_error => "error",
+            Ok(_) => "done",
+            Err(_) if cancel.is_cancelled() => "stopped",
+            Err(_) => "error",
+        };
+        timing.end(&aside_outcome(end, carried.0, carried.1, carried.2));
+        return out;
+    }
     let carried = (
         images.as_ref().map_or(0, Vec::len),
         documents.as_ref().map_or(0, Vec::len),
@@ -1210,6 +1234,144 @@ async fn ask_codex(
             .stop_reason
             .as_deref()
             .map(|r| r.strip_prefix("error: ").unwrap_or(r).to_string())
+            .unwrap_or_else(|| "The aside failed without saying why.".into());
+    }
+    Ok(AsideResult {
+        answer,
+        cost_usd: None,
+        cache_read: 0,
+        is_error: out.is_error,
+        notices: out.notices,
+        model: out.model,
+        input_tokens: out.usage.input_tokens,
+        output_tokens: out.usage.output_tokens,
+        context_tokens: (out.usage.input_tokens > 0)
+            .then_some(out.usage.input_tokens + out.usage.output_tokens),
+        sent_ms,
+        round_read: 0,
+        first_read: None,
+        first_write: None,
+        plan_est: None,
+        limit: None,
+        changes: Vec::new(),
+        marks_chat: false,
+        suggestion: None,
+        council_blocks: Vec::new(),
+    })
+}
+
+/// An aside on a Gemini chat (item 1125 wave 2): the question goes to its
+/// own Antigravity session given the chat so far as text
+/// (`GeminiEngine::ask_aside_with`); follow-ups under the same key continue
+/// it while the server lives, and `close_aside` lets it go. The same
+/// `aside-phase`, `aside-delta` and `aside-turn-event` a ChatGPT aside sends
+/// ([`ask_codex`]), the same [`AsideResult`] with the cost and cache fields
+/// empty. The chat's log is not written: the exchange goes into a scratch
+/// log dropped here.
+///
+/// It waits for the chat's running turn (the engine's own lock) and says
+/// `queued` past a beat; Stop and `cancel_aside` reach it while it waits
+/// and while it runs. Its files are saved under the workspace's `asides`
+/// folder, as a ChatGPT aside's.
+async fn ask_gemini(
+    app: &AppHandle,
+    state: &AppState,
+    power: &power::Holder,
+    target: &chats::Target,
+    cancel: &CancellationToken,
+    ask: CodexAside,
+) -> Result<AsideResult, String> {
+    use nightloom_service::gemini::{GeminiAsk, GeminiInput};
+    let seq = ask.seq;
+    let stopped = || "the aside was cancelled".to_string();
+    // The chat as it stands, read once its turn (if one runs) lets go.
+    let lock = target.lock();
+    tokio::pin!(lock);
+    let open = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(stopped()),
+        open = &mut lock => open,
+        _ = tokio::time::sleep(ASIDE_QUEUED_AFTER) => {
+            let _ = app.emit("aside-phase", AsidePhase { seq, phase: "queued" });
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(stopped()),
+                open = &mut lock => open,
+            }
+        }
+    };
+    // A copy of the chat's events: the aside reads it while the chat is
+    // free to take its next turn.
+    let (chat, copy) = {
+        let session = open.as_ref().ok_or("no chat is open")?;
+        let mut copy = Session::new();
+        for event in session.events() {
+            copy.record(event.clone());
+        }
+        (session.id.clone(), copy)
+    };
+    drop(open);
+    let engine = commands::gemini::engine_of(state, &chat).ok_or("not connected")?;
+    let _ = app.emit(
+        "aside-phase",
+        AsidePhase {
+            seq,
+            phase: "running",
+        },
+    );
+    let sent_ms = keep_warm::now();
+    let _awake = power.acquire();
+    *state.cancel.lock().unwrap_or_else(|p| p.into_inner()) = cancel.clone();
+    let input = GeminiInput::prepare(
+        &engine.spec().workspace,
+        "asides",
+        ask.text,
+        ask.images,
+        ask.documents,
+        &ask.files,
+    )?;
+    let approver = commands::codex::CodexApprover {
+        pending: &state.gate.pending,
+        calls: &state.codex_calls,
+        chat: &chat,
+        cancel,
+        show: |request: ApprovalRequest<'_>| app.emit("tool-approval", request).is_ok(),
+    };
+    let mut answer = String::new();
+    let mut on_event = |e: TurnEvent| {
+        if let TurnEvent::TextDelta { text } = &e {
+            answer.push_str(text);
+            let _ = app.emit(
+                "aside-delta",
+                AsideDelta {
+                    seq,
+                    text: text.clone(),
+                },
+            );
+        } else if aside_drawn(&e) {
+            let _ = app.emit("aside-turn-event", AsideTurnEvent { seq, event: e });
+        }
+    };
+    let mut scratch = Session::new();
+    let ask = GeminiAsk {
+        key: ask.key.unwrap_or_else(|| format!("seq-{seq}")),
+        input,
+        model: ask.model,
+        effort: ask.effort,
+    };
+    let out = engine
+        .ask_aside_with(&copy, ask, &mut scratch, cancel, &approver, &mut on_event)
+        .await?;
+    if out.is_error && answer.trim().is_empty() {
+        answer = out
+            .stop_reason
+            .as_deref()
+            .map(|r| {
+                r.strip_prefix("error: ")
+                    .or_else(|| r.strip_prefix(nightloom_core::SIGNED_OUT_REASON))
+                    .unwrap_or(r)
+                    .to_string()
+            })
             .unwrap_or_else(|| "The aside failed without saying why.".into());
     }
     Ok(AsideResult {

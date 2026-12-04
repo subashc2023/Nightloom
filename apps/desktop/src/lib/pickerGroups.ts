@@ -6,7 +6,7 @@
 // pick does; the components draw it. Pure, so it is tested here.
 
 import type { Engine } from "./catalog";
-import type { CodexModel, CodexStatus } from "./types";
+import type { CodexModel, CodexStatus, GeminiModel, GeminiStatus } from "./types";
 import { COMPANY_LABEL, companyOf, engineCaps, type Company } from "./engineCaps";
 
 /** Where the Accounts pane is, as every hint names it. */
@@ -57,7 +57,9 @@ export type PickKind =
 export function pickKind(a: { from: Engine; to: Engine; hasMessages: boolean }): PickKind {
   if (a.from === a.to) return "same";
   if (!a.hasMessages) return "engine";
-  return a.from === "codex" || a.to === "codex" ? "linked" : "engine";
+  // Item 1125: Gemini is a company of its own too — its session has none of another engine's history.
+  const own = (e: Engine) => e === "codex" || e === "gemini";
+  return own(a.from) || own(a.to) ? "linked" : "engine";
 }
 
 /** The hint on a row whose pick starts a linked chat: said before it does. */
@@ -162,7 +164,7 @@ export function chatgptGroup(a: ChatgptGroupArgs): GroupRow[] {
  * the other company's. Null on a Claude or API chat (the row is today's).
  */
 export function claudeRowFrom(a: { engine: Engine; hasMessages: boolean; busy: boolean }): { kind: PickKind; detail: string; title: string; disabled: boolean } | null {
-  if (a.engine !== "codex") return null;
+  if (a.engine !== "codex" && a.engine !== "gemini") return null;
   const kind = pickKind({ from: a.engine, to: "claude-code", hasMessages: a.hasMessages });
   if (kind === "linked") {
     return {
@@ -231,13 +233,13 @@ export function clock12(ms: number): string {
  * reset time when Codex gave one (`resets_at`, Unix seconds); null when no
  * limit stopped the turn. A reset on another day names the day.
  */
-export function limitLine(limit: { resets_at: number | null } | null | undefined, now = Date.now()): string | null {
+export function limitLine(limit: { resets_at: number | null } | null | undefined, now = Date.now(), who = "ChatGPT"): string | null {
   if (!limit) return null;
-  if (limit.resets_at == null || !Number.isFinite(limit.resets_at)) return "ChatGPT plan limit reached.";
+  if (limit.resets_at == null || !Number.isFinite(limit.resets_at)) return `${who} plan limit reached.`;
   const at = limit.resets_at * 1000;
   const sameDay = new Date(at).toDateString() === new Date(now).toDateString();
   const day = sameDay ? "" : ` ${new Date(at).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}`;
-  return `ChatGPT plan limit reached. Resets ${clock12(at)}${day}.`;
+  return `${who} plan limit reached. Resets ${clock12(at)}${day}.`;
 }
 
 /**
@@ -246,7 +248,7 @@ export function limitLine(limit: { resets_at: number | null } | null | undefined
  * Settings → Accounts, so the card offers it; null on the other engines.
  */
 export function connectErrorAction(engine: Engine, error: string | null): { label: string; settings: "accounts" } | null {
-  if (engine !== "codex" || !error) return null;
+  if ((engine !== "codex" && engine !== "gemini") || !error) return null;
   return { label: "Open Accounts", settings: "accounts" };
 }
 
@@ -279,4 +281,100 @@ export function briefPrompt(to: Engine): string {
 export function codexWho(models: readonly CodexModel[], id: string): { name: string; model: string } | null {
   const m = id ? models.find((x) => x.id === id) : undefined;
   return m ? { name: "ChatGPT", model: m.display_name || m.id } : null;
+}
+
+// ---- the "Gemini" group (item 1125): Google AI Pro through the Antigravity CLI ----
+
+/** Why the Gemini group offers no models yet. */
+export const GEMINI_NOT_INSTALLED = "Install the Antigravity CLI first";
+/** The one row before any Gemini turn has run: the list comes from Antigravity's first session. */
+export const GEMINI_DEFAULT_ROW = "Antigravity's default";
+export const GEMINI_LIST_LATER = "the full list appears after the first Gemini reply";
+
+export interface GeminiGroupArgs {
+  status: GeminiStatus | null;
+  models: readonly GeminiModel[];
+  engine: Engine;
+  geminiModel: string;
+  hasMessages: boolean;
+  inHome: boolean;
+  busy: boolean;
+}
+
+/** The "Gemini" group: not installed → one row opening Accounts; no list cached yet → the CLI's default
+ *  alone; else one row per model the last session offered. */
+export function geminiGroup(a: GeminiGroupArgs): GroupRow[] {
+  const group = COMPANY_LABEL.gemini;
+  if (a.status && !a.status.installed) {
+    return [{ id: "gemini:not-installed", group, label: GEMINI_NOT_INSTALLED, detail: ACCOUNTS_HINT, title: `${GEMINI_NOT_INSTALLED}\nOpen ${ACCOUNTS_HINT}`, accounts: true }];
+  }
+  const home = a.inHome ? engineCaps("gemini").home : true;
+  const onGemini = a.engine === "gemini";
+  const cur = a.geminiModel.trim();
+  const kind = pickKind({ from: a.engine, to: "gemini", hasMessages: a.hasMessages });
+  const list: { id: string; label: string; isDefault: boolean }[] =
+    a.models.length > 0
+      ? a.models.map((m) => ({ id: m.id, label: m.display_name || m.id, isDefault: m.is_default }))
+      : [{ id: "", label: GEMINI_DEFAULT_ROW, isDefault: true }];
+  return list.map((m, i) => {
+    const on = onGemini && (cur === m.id || (cur === "" && m.isDefault));
+    const row: GroupRow = { id: `gemini:${m.id || "default"}`, label: m.label, model: m.id, kind, on, ...(i === 0 ? { group } : {}) };
+    const bits: string[] = [];
+    if (a.models.length === 0) bits.push(GEMINI_LIST_LATER);
+    else if (m.isDefault) bits.push("default");
+    if (on) bits.push("current");
+    if (home !== true) {
+      row.disabled = true;
+      row.title = home;
+      bits.push(home);
+    } else if (kind === "linked") {
+      bits.push("new chat");
+      row.title = a.busy ? `${linkedHint("gemini")}\nA reply is running. Switch when it ends.` : linkedHint("gemini");
+      row.disabled = a.busy;
+    } else if (kind === "engine") {
+      row.title = "Switches this new chat to Gemini";
+    }
+    if (bits.length > 0) row.detail = `· ${bits.join(" · ")}`;
+    return row;
+  });
+}
+
+/** The thinking rows on a Gemini chat: `default` first, then the levels the cached list carries (none
+ *  before the first turn — no guessed values). */
+export function geminiEffortRows(models: readonly GeminiModel[], model: string, cur: string): { id: string; label: string; detail?: string; on: boolean; effort: string }[] {
+  const m = models.find((x) => x.id === model) ?? (model.trim() ? undefined : models.find((x) => x.is_default)) ?? models[0];
+  const levels = m?.efforts ?? [];
+  return [
+    { id: "default", label: "default", detail: levels.length ? "Antigravity's own" : `Antigravity's own · ${GEMINI_LIST_LATER}`, on: cur === "", effort: "" },
+    ...levels.map((e) => ({ id: e, label: e, on: cur === e, effort: e })),
+  ];
+}
+
+/** The thinking button's face on a Gemini chat. */
+export function geminiEffortLabel(cur: string): string {
+  return cur ? cur : "default";
+}
+
+/** ⌘K's rows on a Gemini chat: one per cached model. */
+export function geminiPaletteRows(models: readonly GeminiModel[], cur: string): { id: string; label: string; hint: string; model: string; on: boolean }[] {
+  return models.map((m, i) => {
+    const on = cur === m.id || (cur.trim() === "" && m.is_default);
+    return { id: `gemini-model:${m.id}`, label: `Switch to ${m.display_name || m.id}`, hint: on ? "current" : i < 9 ? `model ${i + 1}` : "", model: m.id, on };
+  });
+}
+
+/** The rail's fourth engine card. */
+export function geminiEngineCard(a: { status: GeminiStatus | null; engine: Engine; hasMessages: boolean; inHome: boolean }): { line: string; disabled: string | null } {
+  const line = "Google's Antigravity CLI, billed to your Google AI Pro plan. Its own loop, tools and history.";
+  if (a.engine === "gemini") return { line, disabled: null };
+  if (a.status && !a.status.installed) return { line, disabled: GEMINI_NOT_INSTALLED };
+  if (a.inHome) return { line, disabled: engineCaps("gemini").home as string };
+  if (a.hasMessages) return { line, disabled: "Pick a Gemini model from the model button: it starts a linked chat" };
+  return { line, disabled: null };
+}
+
+/** A reply's header on a Gemini chat: "Gemini" and the model's display name; null when not listed. */
+export function geminiWho(models: readonly GeminiModel[], id: string): { name: string; model: string } | null {
+  const m = id ? models.find((x) => x.id === id) : undefined;
+  return m ? { name: "Gemini", model: m.display_name || m.id } : null;
 }

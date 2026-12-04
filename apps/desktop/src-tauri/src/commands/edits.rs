@@ -47,7 +47,10 @@ pub(crate) async fn rewind(
     if codex {
         nightloom_service::codex::thread_sync::refuse_cut(session, to)?;
     }
-    let cli = match codex {
+    // A Gemini chat (item 1125 wave 2): the log only too; its next turn
+    // re-seeds a new Antigravity session where the log then stands.
+    let gemini = commands::gemini::on_gemini(&state, session);
+    let cli = match codex || gemini {
         true => None,
         false => agent_guard.as_mut().map(OnCli::of),
     };
@@ -617,7 +620,10 @@ pub(crate) async fn unrewind(
     // the Codex thread and turn it stood on before that rewind. Asked
     // before and after: a rewind to the first message leaves no mark live.
     let codex = commands::codex::in_codex_chat(session);
-    let cli = match codex {
+    // A Gemini chat (item 1125 wave 2): the log only; the later mark is
+    // live again and the session simply continues (`gemini::seed`).
+    let gemini = commands::gemini::on_gemini(&state, session);
+    let cli = match codex || gemini {
         true => None,
         false => agent_guard.as_mut().map(OnCli::of),
     };
@@ -694,14 +700,17 @@ pub(crate) async fn edit_message(
                 .as_mut()
                 .ok_or_else(|| "no active session".to_string())?;
             let index = chat_ops::aimed(session, index, at, nth)?;
-            chat_ops::edit_saved(
-                session,
-                agent_guard.as_mut().map(OnCli::of),
-                index,
-                text,
-                block,
-                attachments,
-            )?;
+            // A Gemini chat (item 1125 wave 2): the log only, and the next
+            // turn re-seeds from it.
+            let gemini = commands::gemini::on_gemini(&state, session);
+            let cli = match gemini {
+                true => None,
+                false => agent_guard.as_mut().map(OnCli::of),
+            };
+            chat_ops::edit_saved(session, cli, index, text, block, attachments)?;
+            if gemini {
+                nightloom_service::gemini::seed::must_reseed(session);
+            }
             Ok(MessageEdit {
                 events: session.events().to_vec(),
                 session: session.id.clone(),
@@ -735,7 +744,17 @@ pub(crate) async fn remove_message(
     commands::codex::refuse_middle(session)?;
     // Backlog 364: aimed as `edit_message`'s save is.
     let index = chat_ops::aimed(session, index, at, nth)?;
-    chat_ops::remove_message(session, agent_guard.as_mut().map(OnCli::of), index)?;
+    // A Gemini chat (item 1125 wave 2): allowed — the log only, and the
+    // next turn re-seeds from it.
+    let gemini = commands::gemini::on_gemini(&state, session);
+    let cli = match gemini {
+        true => None,
+        false => agent_guard.as_mut().map(OnCli::of),
+    };
+    chat_ops::remove_message(session, cli, index)?;
+    if gemini {
+        nightloom_service::gemini::seed::must_reseed(session);
+    }
     Ok(MessageEdit {
         events: session.events().to_vec(),
         session: session.id.clone(),
@@ -773,7 +792,17 @@ pub(crate) async fn restore_message(
     commands::codex::refuse_middle(session)?;
     // Backlog 364: aimed as `edit_message`'s save is.
     let index = chat_ops::aimed(session, index, at, nth)?;
-    chat_ops::restore_message(session, agent_guard.as_mut().map(OnCli::of), index)?;
+    // A Gemini chat (item 1125 wave 2): allowed — the log only, and the
+    // next turn re-seeds from it.
+    let gemini = commands::gemini::on_gemini(&state, session);
+    let cli = match gemini {
+        true => None,
+        false => agent_guard.as_mut().map(OnCli::of),
+    };
+    chat_ops::restore_message(session, cli, index)?;
+    if gemini {
+        nightloom_service::gemini::seed::must_reseed(session);
+    }
     Ok(MessageEdit {
         events: session.events().to_vec(),
         session: session.id.clone(),
@@ -804,7 +833,16 @@ pub(crate) async fn remove_block(
     commands::codex::refuse_middle(session)?;
     // Backlog 364: the reply aimed as `edit_message`'s save is.
     let index = chat_ops::aimed(session, index, at, nth)?;
-    chat_ops::remove_block(session, agent_guard.as_mut().map(OnCli::of), index, block)?;
+    // A Gemini chat (item 1125 wave 2): as `remove_message`.
+    let gemini = commands::gemini::on_gemini(&state, session);
+    let cli = match gemini {
+        true => None,
+        false => agent_guard.as_mut().map(OnCli::of),
+    };
+    chat_ops::remove_block(session, cli, index, block)?;
+    if gemini {
+        nightloom_service::gemini::seed::must_reseed(session);
+    }
     Ok(MessageEdit {
         events: session.events().to_vec(),
         session: session.id.clone(),
@@ -831,7 +869,16 @@ pub(crate) async fn restore_block(
     commands::codex::refuse_middle(session)?;
     // Backlog 364: the reply aimed as `edit_message`'s save is.
     let index = chat_ops::aimed(session, index, at, nth)?;
-    chat_ops::restore_block(session, agent_guard.as_mut().map(OnCli::of), index, block)?;
+    // A Gemini chat (item 1125 wave 2): as `remove_message`.
+    let gemini = commands::gemini::on_gemini(&state, session);
+    let cli = match gemini {
+        true => None,
+        false => agent_guard.as_mut().map(OnCli::of),
+    };
+    chat_ops::restore_block(session, cli, index, block)?;
+    if gemini {
+        nightloom_service::gemini::seed::must_reseed(session);
+    }
     Ok(MessageEdit {
         events: session.events().to_vec(),
         session: session.id.clone(),
@@ -875,13 +922,19 @@ pub(crate) async fn fork_session(
     if codex {
         nightloom_service::codex::thread_sync::refuse_cut(parent, upto)?;
     }
-    let cli = match codex {
+    // A Gemini chat (item 1125 wave 2): the log is forked and the fork
+    // carries the must-re-seed mark, so two chats never write one session.
+    let gemini = commands::gemini::on_gemini(&state, parent);
+    let cli = match codex || gemini {
         true => None,
         false => agent_guard.as_mut().map(OnCli::of),
     };
     let mut fork = chat_ops::fork(parent, &log_dir, cli, upto)?;
     if codex {
         nightloom_service::codex::thread_sync::carry_to_fork(parent, upto, &mut fork);
+    }
+    if gemini {
+        nightloom_service::gemini::seed::carry_to_fork(parent, upto, &mut fork);
     }
     let events = fork.events().to_vec();
     let id = fork.id.clone();

@@ -34,16 +34,21 @@ export interface CompactFacts {
 /** Whether the control is drawn at all: Claude Code chats with a log only — and, item 1121, ChatGPT
  *  chats, on the same commands (Rust runs Codex's own compaction, `thread/compact/start`). */
 export function compactShown(f: Pick<CompactFacts, "chat" | "engine" | "mode">): boolean {
-  return !!f.chat && (f.engine === "claude-code" || f.engine === "codex") && f.mode !== "incognito" && f.mode !== "ephemeral";
+  // Item 1125: drawn on a Gemini chat too, greyed with its one line (`compactBlock`).
+  return !!f.chat && (f.engine === "claude-code" || f.engine === "codex" || f.engine === "gemini") && f.mode !== "incognito" && f.mode !== "ephemeral";
 }
 
 /** Why the control is off right now (a two-line tooltip), or null when it can go. */
 export function compactBlock(f: CompactFacts, state: CompactState | undefined): string | null {
+  if (f.engine === "gemini") return GEMINI_COMPACT_BLOCK;
   if (state?.stage === "running") return "Compacting now.\nThe ledger takes a minute or two.";
   if (f.busy) return "A reply is running.\nCompact when it ends.";
   if (!f.hasSession) return f.engine === "codex" ? "Nothing to compact yet.\nThis chat has no Codex thread." : "Nothing to compact yet.\nThis chat has no Claude Code session.";
   return null;
 }
+
+/** Item 1125: Compact on a Gemini chat, greyed — Rust's `gemini::COMPACT_GREYED` in two short lines. */
+export const GEMINI_COMPACT_BLOCK = "Compaction on Gemini comes later\nAntigravity compacts by itself when full";
 
 /** The control's tooltip when it can go: two short lines, numbers first (memory `tooltips-two-short-lines`). */
 export const COMPACT_TIP = "Sonnet writes a ledger (~1–2 min)\nThe next message starts from it; nothing is deleted";

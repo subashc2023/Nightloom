@@ -128,11 +128,12 @@
   import { composerRow } from "./composerRow.svelte";
   // Item 644: the box takes the chat's model family (Opus Copper, Fable Lilac glass, others today's).
   import { composerModelId, modelFamily } from "./modelFamily";
-  import { CODEX_ASIDE_COUNCIL, COMPANY_LABEL, handsOffOn, isCodex, offReason } from "./engineCaps";
-  import { ACCOUNTS_HINT, chatgptGroup, claudeRowFrom, codexEffortLabel, codexEffortRows, codexModelLabel, codexStateLine, codexStateOf } from "./pickerGroups";
+  import { CODEX_ASIDE_COUNCIL, COMPANY_LABEL, handsOffOn, isCodex, isGemini, isOtherCli, offReason } from "./engineCaps";
+  import { ACCOUNTS_HINT, chatgptGroup, claudeRowFrom, codexEffortLabel, codexEffortRows, codexModelLabel, codexStateLine, codexStateOf, geminiEffortLabel, geminiEffortRows, geminiGroup, GEMINI_LIST_LATER, GEMINI_NOT_INSTALLED } from "./pickerGroups";
+  import { gemini, geminiModelLabel, refreshGemini } from "./geminiState.svelte";
   import { codex, refreshCodex } from "./codexState.svelte";
   import { chatHasMessages, openAccounts, pickModelOn } from "./crossSwitch.svelte";
-  import { switchCodexEffort } from "./state/menu.svelte";
+  import { switchCodexEffort, switchGeminiEffort } from "./state/menu.svelte";
   import { isHome } from "./home";
   import { cacheFrame, cacheLook } from "./cacheLook.svelte";
   import ThreadPicker from "./ThreadPicker.svelte";
@@ -2946,6 +2947,11 @@
       addToast(CODEX_ASIDE_COUNCIL);
       return;
     }
+    // Item 1125: no council on a Gemini chat; the words stay in the box.
+    if (isGemini(app.connection?.engine)) {
+      addToast(offReason("gemini", "council")!);
+      return;
+    }
     const t = text.trim();
     if ((!t && attachments.length === 0) || asideBlock || asideBusy) return;
     const sendKey = key;
@@ -3386,8 +3392,15 @@
   $effect(() => {
     if (!aside) void refreshCodex();
   });
+  /** Item 1125: the chat's box on a Gemini chat — Antigravity's model list and thinking levels. */
+  const geminiMode = $derived(!aside && app.draft.engine === "gemini");
+  /** Item 1125: an aside of a Gemini chat picks among Gemini models, never Claude's rows. */
+  const asideGemini = $derived(!!aside && isGemini(app.connection?.engine));
+  $effect(() => {
+    void refreshGemini();
+  });
   /** The attach controls on this engine: null, or the reason they are off. */
-  const attachOff = $derived(aside ? null : isCodex(app.connection?.engine) ? offReason("codex", "attachments") : null);
+  const attachOff = $derived(aside ? null : isOtherCli(app.connection?.engine) ? offReason(app.connection?.engine, "attachments") : null);
   /** The engine a chip's route is decided for at Send (item 491): the
    *  connection's, as `splitChips` reads it; an aside is always Claude Code. */
   // Item 1121: a ChatGPT chat takes files as Claude Code does (`takesFiles`).
@@ -3409,6 +3422,7 @@
    *  (backlog 204, 2026-09-25; `modelChipLabel`). */
   const modelLabel = $derived(
     codexMode ? codexModelLabel(codex.models, app.draft.codexModel) :
+    geminiMode ? geminiModelLabel(gemini.models, app.draft.geminiModel) :
     modelChipLabel({
       agentMode,
       agentModel: app.draft.agentModel,
@@ -3421,6 +3435,7 @@
     // Backlog 214: open during a turn, and says when a pick lands.
     const next = locked ? " — a pick now applies from the next turn" : "";
     if (codexMode) return `Model: a ChatGPT model, or a Claude one (it starts a linked chat)\n${mod}${shift}1…9 pick a ChatGPT model${next}`;
+    if (geminiMode) return `Model: a Gemini model, or another account's (it starts a linked chat)\n${mod}${shift}1…9 pick a Gemini model${next}`;
     return agentMode
       ? `Model — ${mod}${shift}F / O / S / H pick an alias from anywhere; ${mod}M opens the rail${ran}${next}`
       : `Model — ${mod}${shift}1…9 pick from the picker anywhere; ${mod}M opens the rail${next}`;
@@ -3544,6 +3559,29 @@
       run: () => (r.accounts ? openAccounts() : r.model != null ? void pickModelOn("codex", r.model) : undefined),
     }));
   }
+  /** Item 1125: the picker's "Gemini" group — the models Antigravity's last session offered, its default
+   *  alone before the first Gemini turn, or the one row saying it is not installed (`pickerGroups.geminiGroup`). */
+  function geminiRows(): MenuRow[] {
+    return geminiGroup({
+      status: gemini.status,
+      models: gemini.models,
+      engine: app.draft.engine,
+      geminiModel: app.draft.geminiModel,
+      hasMessages: chatHasMessages(),
+      inHome: isHome(app.project),
+      busy: locked,
+    }).map((r, i) => ({
+      id: r.id,
+      label: r.label,
+      detail: r.detail,
+      title: r.title,
+      on: r.on,
+      group: r.group,
+      disabled: r.disabled,
+      cap: geminiMode && r.model && i < 9 ? `${mod}${shift}${i + 1}` : null,
+      run: () => (r.accounts ? openAccounts() : r.model != null ? void pickModelOn("gemini", r.model) : undefined),
+    }));
+  }
   /** The "Claude" group as a ChatGPT chat shows it: one row per family,
    *  each pick the other company's (`claudeRowFrom` says what it does). */
   function claudeRowsFromCodex(): MenuRow[] {
@@ -3564,7 +3602,12 @@
       // Item 1120: one list, grouped by account. On a ChatGPT chat its own
       // group leads; a Claude row moves the chat (a linked one with a brief
       // once anything has been said).
-      rows.push(...chatgptRows(), ...claudeRowsFromCodex());
+      rows.push(...chatgptRows(), ...claudeRowsFromCodex(), ...geminiRows());
+      return rows;
+    }
+    if (geminiMode) {
+      // Item 1125: a Gemini chat's own group leads; the other accounts' rows move the chat (a linked one).
+      rows.push(...geminiRows(), ...claudeRowsFromCodex(), ...chatgptRows());
       return rows;
     }
     if (agentMode) {
@@ -3591,7 +3634,7 @@
       rows.push({ id: "other", label: other ? cur : "other…", detail: other ? "a full id — the rail's field" : "a full id, typed in the rail", on: other, run: openRailOther });
       // Item 1120: the other account's models, under Claude's. (The chat's
       // box only: an aside's menu is `asideModelRows`, Claude's alone.)
-      rows.push(...chatgptRows());
+      rows.push(...chatgptRows(), ...geminiRows());
     } else {
       models.forEach((m, i) =>
         rows.push({
@@ -3616,13 +3659,22 @@
           run: () => void pickModelOn("claude-code", f.pick),
         })),
         ...chatgptRows(),
+        ...geminiRows(),
       );
     }
     rows.push({ id: "rail", label: "Model and tasks…", detail: "the rail", cap: `${mod}M`, run: openRail });
     return rows;
   });
   const effortRows = $derived.by((): MenuRow[] =>
-    codexMode
+    geminiMode
+      ? geminiEffortRows(gemini.models, app.draft.geminiModel, app.draft.geminiEffort).map((r) => ({
+          id: r.id,
+          label: r.label,
+          detail: r.detail,
+          on: r.on,
+          run: () => void switchGeminiEffort(r.effort),
+        }))
+      : codexMode
       ? codexEffortRows(codex.models, app.draft.codexModel, app.draft.codexEffort).map((r) => ({
           id: r.id,
           label: r.label,
@@ -3679,8 +3731,8 @@
   });
   const chatEffortName = $derived(app.draft.agentEffort || `default · ${effortDefaultText}`);
   // Item 1121: on a ChatGPT chat the names are `codex_models`' display names (`asideName`).
-  const asideName = (id: string): string => (isCodex(app.connection?.engine) ? codexModelLabel(codex.models, id) : displayName(id));
-  const asideChatModel = $derived(isCodex(app.connection?.engine) ? codexModelLabel(codex.models, app.draft.codexModel) : chatModelName);
+  const asideName = (id: string): string => (isCodex(app.connection?.engine) ? codexModelLabel(codex.models, id) : isGemini(app.connection?.engine) ? geminiModelLabel(gemini.models, id) : displayName(id));
+  const asideChatModel = $derived(isCodex(app.connection?.engine) ? codexModelLabel(codex.models, app.draft.codexModel) : isGemini(app.connection?.engine) ? geminiModelLabel(gemini.models, app.draft.geminiModel) : chatModelName);
   const asideModelLabel = $derived(aside?.model ? asideName(aside.model) : `chat's · ${asideChatModel}`);
   // Item 644: the family of the model this box sends to, live with the pickers (the chip's choice).
   const family = $derived(
@@ -3707,6 +3759,8 @@
     const m =
       aside && isCodex(app.connection?.engine)
         ? codexModelLabel(codex.models, aside.model ?? app.draft.codexModel)
+        : asideGemini
+          ? geminiModelLabel(gemini.models, aside?.model ?? app.draft.geminiModel)
         : aside?.model
           ? displayName(aside.model)
           : chatModelName;
@@ -3770,8 +3824,46 @@
       })),
     ];
   });
+  // Item 1125: an aside of a Gemini chat — Gemini models (the cached list) and its thinking levels.
+  const asideGeminiModelRows = $derived.by((): MenuRow[] => {
+    const cur = aside?.model ?? null;
+    const rows: MenuRow[] = [
+      { id: "chat", label: "the chat's", detail: geminiModelLabel(gemini.models, app.draft.geminiModel), on: cur === null, run: () => pickAside("model", null) },
+    ];
+    if (gemini.models.length === 0) {
+      const line = gemini.status && !gemini.status.installed ? GEMINI_NOT_INSTALLED : `No other models yet: ${GEMINI_LIST_LATER}`;
+      rows.push({ id: "none", label: line, detail: gemini.status && !gemini.status.installed ? ACCOUNTS_HINT : undefined, disabled: true, run: () => {} });
+      return rows;
+    }
+    for (const m of gemini.models) {
+      const chats = m.id === app.draft.geminiModel || (!app.draft.geminiModel.trim() && m.is_default);
+      rows.push({
+        id: m.id,
+        label: m.display_name || m.id,
+        detail: chats ? "the chat's model, picked for this aside" : "its own model for this aside",
+        on: cur === m.id,
+        run: () => pickAside("model", m.id),
+      });
+    }
+    return rows;
+  });
+  const asideGeminiEffortRows = $derived.by((): MenuRow[] => {
+    const cur = aside?.effort ?? null;
+    const model = aside?.model ?? app.draft.geminiModel;
+    return [
+      { id: "chat", label: "the chat's", detail: geminiEffortLabel(app.draft.geminiEffort), on: cur === null, run: () => pickAside("effort", null) },
+      ...geminiEffortRows(gemini.models, model, cur ?? "\u0000").map((r) => ({
+        id: r.id,
+        label: r.label,
+        detail: r.detail,
+        on: cur !== null && r.on,
+        run: () => pickAside("effort", r.effort),
+      })),
+    ];
+  });
   const asideModelRows = $derived.by((): MenuRow[] => {
     if (asideCodex) return asideCodexModelRows;
+    if (asideGemini) return asideGeminiModelRows;
     const cur = aside?.model ?? null;
     const rows: MenuRow[] = [
       { id: "chat", label: "the chat's", detail: `${chatModelName} · reads the chat's cache`, on: cur === null, run: () => pickAside("model", null) },
@@ -3796,6 +3888,7 @@
   });
   const asideEffortRows = $derived.by((): MenuRow[] => {
     if (asideCodex) return asideCodexEffortRows;
+    if (asideGemini) return asideGeminiEffortRows;
     const cur = aside?.effort ?? null;
     return [
       { id: "chat", label: "the chat's", detail: chatEffortName, on: cur === null, run: () => pickAside("effort", null) },
@@ -5225,7 +5318,7 @@
           </button><ScheduleMenu {key} {text} {attachments} blocked={scheduleBlocked} onscheduled={scheduled} bind:this={scheduleMenu} />
         </span>
       {:else}
-        {#if (app.connection?.engine === "claude-code" || isCodex(app.connection?.engine)) && app.events.length > 0}
+        {#if (app.connection?.engine === "claude-code" || isOtherCli(app.connection?.engine)) && app.events.length > 0}
           <!-- Ask aside (nightshift backlog 081): the typed question goes
                to the chat's context off its warm cache and is recorded
                nowhere — the CLI's /btw. ~~Text only; attachments are a
@@ -5336,7 +5429,7 @@
           class="pick-btn"
           class:open={menu === "model"}
           bind:this={modelBtn}
-          disabled={!app.connection && !codexMode}
+          disabled={!app.connection && !codexMode && !geminiMode}
           aria-haspopup="menu"
           aria-expanded={menu === "model"}
           use:tip={aside ? asideModelTitle : modelTitle}
@@ -5352,7 +5445,7 @@
           <span class="pick-chev" aria-hidden="true"><Icon name="chev" size={11} /></span>
         </button>
         {#if menu === "model"}
-          {@render pickMenu(aside ? "This aside's model" : "Model", aside ? "the chat's unless picked here" : codexMode ? "by account" : agentMode ? "by account · one row per family" : `${models.length} in the picker · Settings picks which`)}
+          {@render pickMenu(aside ? "This aside's model" : "Model", aside ? "the chat's unless picked here" : codexMode || geminiMode ? "by account" : agentMode ? "by account · one row per family" : `${models.length} in the picker · Settings picks which`)}
         {/if}
       </span>
       {/if}
@@ -5369,6 +5462,8 @@
             ? `This aside's effort (--effort): ${asideEffortLabel} — the chat's unless picked here; kept on this aside`
             : codexMode
               ? "Effort: how hard the ChatGPT model reasons per turn\nThe levels are this model's own"
+            : geminiMode
+              ? "Thinking level: how hard Gemini reasons per turn\nThe levels are Antigravity's own"
             : agentMode
               ? "Effort (--effort) — how hard the model thinks per turn; default sends no flag and leaves it to the model. Kept on this chat."
               : `Thinking — ${thinkingSup.note}`}
@@ -5378,12 +5473,12 @@
           {#if aside}
             <span class="pick-name has-short"><span class="pick-long">{asideEffortLabel}</span><span class="pick-short">{asideEffortShort}</span></span>
           {:else}
-            <span class="pick-name">{codexMode ? codexEffortLabel(codex.models, app.draft.codexModel, app.draft.codexEffort) : agentMode ? effortLabel : thinkingLabel}</span>
+            <span class="pick-name">{codexMode ? codexEffortLabel(codex.models, app.draft.codexModel, app.draft.codexEffort) : geminiMode ? geminiEffortLabel(app.draft.geminiEffort) : agentMode ? effortLabel : thinkingLabel}</span>
           {/if}
           <span class="pick-chev" aria-hidden="true"><Icon name="chev" size={11} /></span>
         </button>
         {#if menu === "effort"}
-          {@render pickMenu(aside ? "This aside's effort" : agentMode || codexMode ? "Effort" : "Thinking", aside ? "--effort · kept on this aside" : agentMode ? "--effort · kept on this chat" : "kept on this chat")}
+          {@render pickMenu(aside ? "This aside's effort" : agentMode || codexMode ? "Effort" : "Thinking", aside ? (asideGemini ? "kept on this aside" : "--effort · kept on this aside") : agentMode ? "--effort · kept on this chat" : "kept on this chat")}
         {/if}
       </span>
       <!-- Earlier drafts (nightshift backlog 158): the ring of texts that
@@ -5426,8 +5521,8 @@
       class:on={councilOpen}
       data-aside-council
       bind:this={councilBtn}
-      disabled={asideBlock !== null || asideBusy || isCodex(app.connection?.engine)}
-      use:tip={isCodex(app.connection?.engine) ? CODEX_ASIDE_COUNCIL : "Send this question to a council: several models answer it from the chat's context and this aside's exchanges, then the aside chairs their answers"}
+      disabled={asideBlock !== null || asideBusy || isOtherCli(app.connection?.engine)}
+      use:tip={isCodex(app.connection?.engine) ? CODEX_ASIDE_COUNCIL : isGemini(app.connection?.engine) ? offReason("gemini", "council") ?? "" : "Send this question to a council: several models answer it from the chat's context and this aside's exchanges, then the aside chairs their answers"}
       aria-haspopup="dialog"
       aria-expanded={councilOpen}
       aria-label="Council"

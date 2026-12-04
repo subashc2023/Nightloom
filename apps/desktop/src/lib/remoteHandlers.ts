@@ -24,7 +24,7 @@
 import { activeCompact, compactBlock, compactNow, compactShown, compacting, hasAgentSession, undoCompact } from "./compactCc.svelte";
 import { contextOf as usageContext } from "./warmWrap";
 import { invoke } from "@tauri-apps/api/core";
-import { actCap, isCodex, offReason } from "./engineCaps";
+import { actCap, isCodex, isGemini, isOtherCli, offReason } from "./engineCaps";
 import { chatChoice } from "./state/connection.svelte";
 import { syncPromptLayers } from "./state/layers.svelte";
 import { briefHere } from "./listenHere";
@@ -142,7 +142,7 @@ export interface ActReply {
 
 /** What the rail shows the phone (blocker 666: no keys, no folders). */
 export interface RemoteRail {
-  engine: "provider" | "claude-code" | "codex";
+  engine: "provider" | "claude-code" | "codex" | "gemini";
   provider: string;
   model: string;
   /** The Claude Code picker's models (item 272, `model-list.json`). */
@@ -313,6 +313,12 @@ export function chatOnCodex(chat: string | null): boolean {
   return isCodex(own ?? app.connection?.engine ?? app.draft.engine);
 }
 
+/** Item 1125: whether `chat` (null: a New chat) is on the `gemini` engine, read as `chatOnCodex` reads it. */
+export function chatOnGemini(chat: string | null): boolean {
+  const own = chat ? chatChoice.choices.chats[chat]?.engine : undefined;
+  return isGemini(own ?? app.connection?.engine ?? app.draft.engine);
+}
+
 /** How long the phone's call waits for the chat's own engine to connect on the Mac (item 1121 wave 2 (d)). */
 export const SETTLE_MS = 15_000;
 
@@ -349,7 +355,8 @@ export async function runAct(chat: string, project: string | null, action: ChatA
   // the phone's half is wave 2.~~ Item 1121 wave 2 (d): the phone runs what
   // the Mac runs; what the Mac refuses on ChatGPT is refused with its line.
   const cap = capOf(action);
-  const off = cap && chatOnCodex(chat) ? offReason("codex", cap) : null;
+  // Item 1125: and on Gemini what the Mac greys there (compaction, the helpers' fork).
+  const off = cap && chatOnCodex(chat) ? offReason("codex", cap) : cap && chatOnGemini(chat) ? offReason("gemini", cap) : null;
   if (off) throw new Error(off);
   // By id, no open needed: the delete and its undo work on the list, and
   // a budget answer on the running turn's own chat.
@@ -608,7 +615,7 @@ export function railOf(): RemoteRail {
   return {
     engine: d.engine,
     provider: d.provider,
-    model: d.engine === "claude-code" ? d.agentModel : d.engine === "codex" ? d.codexModel : d.model,
+    model: d.engine === "claude-code" ? d.agentModel : d.engine === "codex" ? d.codexModel : d.engine === "gemini" ? d.geminiModel : d.model,
     models: [...modelList.models],
     effort: d.agentEffort,
     fallback: d.agentFallback,
@@ -632,6 +639,8 @@ export function checkRail(p: RailPatch): void {
   // Item 1120: a ChatGPT chat is Mac-only — the phone neither moves a chat
   // to that engine nor changes one that is on it.
   if ((p.engine as string | undefined) === "codex" || isCodex(app.draft.engine)) throw new Error("ChatGPT chats are set on the Mac");
+  // Item 1125: likewise a Gemini chat.
+  if ((p.engine as string | undefined) === "gemini" || isGemini(app.draft.engine)) throw new Error("Gemini chats are set on the Mac");
   if (p.engine !== undefined && p.engine !== "claude-code" && p.engine !== "provider") throw new Error(`no engine ${p.engine}`);
   if (p.effort !== undefined && !(EFFORTS as readonly string[]).includes(p.effort)) throw new Error(`no effort level ${p.effort}`);
   if (p.model !== undefined && !p.model.trim()) throw new Error("a model must be named");
@@ -957,7 +966,8 @@ export async function runAsideOp(
   await ensureChat(chat, project);
   // Item 1121 wave 2 (d): a ChatGPT chat's asides run as the Mac's do (a fork of its Codex thread).
   await settleEngine();
-  if (app.connection?.engine !== "claude-code" && !isCodex(app.connection?.engine)) {
+  // Item 1125: and a Gemini chat's (a seeded side session).
+  if (app.connection?.engine !== "claude-code" && !isOtherCli(app.connection?.engine)) {
     throw new Error("an aside runs on the Claude Code engine — switch the Mac to it first");
   }
   const here = app.activeSessionId ?? chat;

@@ -15,10 +15,10 @@
  * (`signed_in`, `installed`), the binary (typed into the Sign in tab, never
  * shown) and the static install hint.
  */
-import type { ClaudeAuthStatus, CodexStatus } from "../types";
+import type { ClaudeAuthStatus, CodexStatus, GeminiStatus } from "../types";
 import { shellQuote, type SignInPhase } from "../claudeAuth";
 
-export type AccountId = "claude" | "codex";
+export type AccountId = "claude" | "codex" | "gemini";
 
 /** A status as the pane knows it: being read for the first time, read, or the read failed or hung. */
 export type Read<T> =
@@ -294,7 +294,7 @@ export function confirmFor(id: AccountId): {
   confirmLabel: string;
   busyLabel: string;
 } {
-  const who = id === "claude" ? "Claude" : "ChatGPT";
+  const who = id === "claude" ? "Claude" : id === "gemini" ? "Gemini" : "ChatGPT";
   return {
     title: `Sign out of ${who}?`,
     lead: `${who} chats stop working until you sign in again. Chats and files are kept.`,
@@ -415,4 +415,64 @@ export async function signOutThenCheck(
   }
   await recheck();
   return error;
+}
+
+// ---- the Gemini row (item 1125): Google AI Pro through the Antigravity CLI ----
+
+/** Why Sign in is greyed before the CLI is installed (blocker 2469 held: Nightloom does not install it). */
+export const GEMINI_INSTALL_FIRST = "Install the Antigravity CLI first\nNightloom does not install it";
+/** Why Sign out is greyed: the CLI documents no sign-out command. */
+export const GEMINI_SIGN_OUT_OFF = "Sign out from the Antigravity CLI itself\nIt has no sign-out command Nightloom can run";
+
+/** The line Gemini's Sign in types: the CLI itself, which signs in interactively with Google. */
+export function geminiSignInCommand(binary: string): string {
+  return shellQuote(binary);
+}
+
+/** The Gemini row (Antigravity CLI, `gemini_status`). `signed_in` is never read (no read-only check exists
+ *  without starting a session), so an installed CLI says "Installed" and a signed-out chat says so itself. */
+export function geminiRow(i: RowInput<GeminiStatus>): RowModel {
+  const name = "Gemini";
+  const via = "Antigravity";
+  if (i.read.at === "checking") return checking("gemini", name, via);
+  if (i.read.at === "failed") return failed("gemini", name, via, i.error);
+  const s = i.read.status;
+  const signOut: ActionModel = { id: "sign-out", label: "Sign out", disabled: true, tip: GEMINI_SIGN_OUT_OFF };
+  if (!s.installed) {
+    return {
+      id: "gemini",
+      name,
+      via,
+      state: "Not installed",
+      tone: "muted",
+      actions: [{ id: "sign-in", label: "Sign in", disabled: true, tip: GEMINI_INSTALL_FIRST }],
+      hint: i.error ?? `Nightloom does not install it for you. ${s.install_hint} Then press Check again.`,
+      install: [],
+    };
+  }
+  const line = geminiSignInCommand(s.binary ?? "agy");
+  const opening = i.working === "sign-in" || i.phase === "opening";
+  const signIn: ActionModel = {
+    id: "sign-in",
+    label: opening ? "Opening…" : "Sign in",
+    disabled: i.working !== null || i.phase === "opening",
+    tip: `Opens a terminal tab running ${line}\nIt signs in with Google`,
+  };
+  const hint =
+    i.error ??
+    (i.phase === "typed"
+      ? "Finish in the terminal tab (close Settings to see it). A signed-out Gemini chat says so when it runs."
+      : i.phase === "failed"
+        ? `Could not open a terminal. In any terminal, run: ${line}`
+        : "Nightloom cannot tell whether Gemini is signed in until a chat runs; a signed-out chat says so. Sign in opens a terminal tab running the CLI.");
+  return {
+    id: "gemini",
+    name,
+    via,
+    state: s.version ? `Installed · ${s.version}` : "Installed",
+    tone: "muted",
+    actions: [signIn, signOut],
+    hint,
+    install: [],
+  };
 }

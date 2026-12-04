@@ -34,6 +34,12 @@ pub(crate) async fn not_in_agent_mode(state: &AppState, what: &str) -> Result<()
     if commands::codex::live(state) {
         return Err(nightloom_service::codex::not_on_codex(what));
     }
+    // Nor on Gemini (item 1125): Antigravity keeps its own history too.
+    if commands::gemini::live(state) {
+        return Err(format!(
+            "cannot {what} on the Gemini engine yet: Antigravity keeps its own history"
+        ));
+    }
     Ok(())
 }
 
@@ -849,6 +855,8 @@ pub(crate) async fn connect_agent_body(
         .store(true, std::sync::atomic::Ordering::SeqCst);
     // One engine at a time: this ends Codex mode too (item 1120).
     commands::codex::disconnect(state);
+    // And Gemini (item 1125).
+    commands::gemini::disconnect(state);
     stage.set("the provider engine's chat and the built prompt (their locks)");
     *state.chat.lock().await = None;
     *state.prompt.lock().await = PromptBuilt {
