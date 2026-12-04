@@ -192,6 +192,7 @@
     restoreDraft,
     setDraftAttachments,
     restoreComments,
+    anchorComment,
     setDraftSelection,
     setDraftScroll,
     draftScroll,
@@ -434,7 +435,11 @@
   }
   /** Enter on an open card: saved, with or without words. */
   function saveComment(): void {
-    if (openComment !== null) savedCards.add(openComment);
+    if (openComment !== null) {
+      savedCards.add(openComment);
+      // Item 1147: it goes into the sent message where the box's caret is now.
+      anchorComment(key, openComment);
+    }
     closeComment();
   }
   /** Escape on an open card: the comment is discarded, chip and words; ⌘Z brings it back. */

@@ -551,10 +551,12 @@ function fillBox(key: string, back: Back, offer = true): BoxSwap & { commentIds?
   const box = readDraft(key);
   // Item 892: its comments come back as chips, before any in the box —
   // into the box in both cases, as its file chips do (724's rule).
-  const commentIds = restoreComments(key, back.comments);
+  // Item 1147: kept in place only when the box takes the message's text (swap);
+  // a kept draft's text is not theirs, so they go before it.
   // Item 724: a draft in the box stays there; the message goes to the
   // drafts, offered alone above the drafts button, and its chips join his.
   if (keepsBox(box)) {
+    const commentIds = restoreComments(key, back.comments, false);
     const kept = keepIn(box, back);
     if (back.attachments.length > 0) setDraftAttachments(key, kept.after.attachments);
     if (back.text.trim()) {
@@ -569,6 +571,7 @@ function fillBox(key: string, back: Back, offer = true): BoxSwap & { commentIds?
     addToast("Your half-typed message is in drafts, under the box");
   }
   setDraftText(key, swap.after.text);
+  const commentIds = restoreComments(key, back.comments, swap.after.text === back.text);
   setDraftAttachments(key, swap.after.attachments);
   requestComposerFocus();
   return { ...swap, commentIds };
