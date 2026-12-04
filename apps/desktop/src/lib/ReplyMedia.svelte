@@ -160,6 +160,105 @@
     white-space: nowrap;
     min-width: 0;
   }
+  /* Item 1141: Jarvis's dress for a reply's picture, as for a drawn block (diagramBlock.css): four corner brackets
+     that lock on when the picture is shown and glow under the pointer — one layer over the picture, drawn by
+     gradients, so nothing is added to the page's text or to a click — the frame lit in the accent on hover, a press
+     dip, the caption as a mono read-out. Mac and phone; Classic keeps the rules above. */
+  :global(:where(:root:not([data-layout="classic"]))) .rm-thumb {
+    position: relative;
+    border-radius: var(--r2, 8px);
+    transition:
+      border-color 160ms ease,
+      box-shadow 180ms ease,
+      transform 100ms ease;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .rm-thumb::after {
+    --bk: var(--bracket, var(--accent));
+    content: "";
+    position: absolute;
+    inset: 4px;
+    pointer-events: none;
+    background:
+      linear-gradient(var(--bk), var(--bk)) top left / 12px 1.5px no-repeat,
+      linear-gradient(var(--bk), var(--bk)) top left / 1.5px 12px no-repeat,
+      linear-gradient(var(--bk), var(--bk)) top right / 12px 1.5px no-repeat,
+      linear-gradient(var(--bk), var(--bk)) top right / 1.5px 12px no-repeat,
+      linear-gradient(var(--bk), var(--bk)) bottom left / 12px 1.5px no-repeat,
+      linear-gradient(var(--bk), var(--bk)) bottom left / 1.5px 12px no-repeat,
+      linear-gradient(var(--bk), var(--bk)) bottom right / 12px 1.5px no-repeat,
+      linear-gradient(var(--bk), var(--bk)) bottom right / 1.5px 12px no-repeat;
+    opacity: 0.85;
+    animation: rm-lock 420ms cubic-bezier(0.2, 0.9, 0.25, 1.25) both;
+    transition:
+      opacity 160ms ease,
+      filter 180ms ease;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .rm-thumb:hover {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .rm-thumb:hover::after {
+    opacity: 1;
+    filter: drop-shadow(0 0 3px var(--accent));
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .rm-thumb:active {
+    transform: scale(0.99);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .rm-thumb:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .rm-thumb img {
+    animation: rm-reveal 380ms ease-out both;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .rm-video {
+    border-radius: var(--r2, 8px);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .rm-cap {
+    gap: 7px;
+    padding-left: 2px;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .rm-cap::before {
+    content: "";
+    flex: none;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: var(--glow-accent, 0 0 6px var(--accent));
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .rm-name {
+    font-size: 11px;
+    color: var(--ink2, var(--dim));
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .rm-size {
+    font-family: var(--mono, ui-monospace, monospace);
+    font-size: 10px;
+    letter-spacing: 0.06em;
+  }
+  @keyframes rm-lock {
+    from {
+      inset: -6px;
+      opacity: 0;
+    }
+  }
+  @keyframes rm-reveal {
+    from {
+      clip-path: inset(0 0 100% 0);
+      opacity: 0.4;
+    }
+    to {
+      clip-path: inset(0 0 0 0);
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rm-thumb,
+    .rm-thumb::after,
+    .rm-thumb img {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
   .rm-wait,
   .rm-line {
     font-size: 0.75rem;

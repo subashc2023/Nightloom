@@ -228,7 +228,19 @@ export function dress(el: Element, opts: DiagramOptions = {}): void {
   head.append(label, status, toggle, copyBtn);
   const body = document.createElement("div");
   body.className = "md-diagram-body";
-  mount.append(head, body);
+  // Item 1141: in Jarvis the drawing sits in a frame of four lock-on corner brackets (the question card's), on the
+  // dotted ground; the brackets are the frame's, so a redraw (`body.replaceChildren`) leaves them. Decoration only:
+  // aria-hidden, no text, nothing a copy or a click reaches (diagramBlock.css).
+  const frame = document.createElement("div");
+  frame.className = "md-diagram-frame";
+  for (const c of ["tl", "tr", "bl", "br"]) {
+    const bk = document.createElement("i");
+    bk.className = `md-diagram-bk ${c}`;
+    bk.setAttribute("aria-hidden", "true");
+    frame.append(bk);
+  }
+  frame.append(body);
+  mount.append(head, frame);
   el.insertBefore(mount, el.firstChild);
 
   let source = viewGet(sourceKey(d.key), false);

@@ -84,6 +84,18 @@
 .md-diagram-mount.is-drawing .md-diagram-body {
   display: none;
 }
+/* Item 1141: the frame round the drawing (diagrams.ts) — plain in Classic, its corner brackets drawn in Jarvis
+   only (below); hidden with the drawing in Source view and on an error. */
+.md-diagram-frame {
+  position: relative;
+}
+.md-diagram-mount.is-source .md-diagram-frame,
+.md-diagram-mount.is-error .md-diagram-frame {
+  display: none;
+}
+.md-diagram-bk {
+  display: none;
+}
 .md-diagram-img {
   display: inline-block;
   max-width: 100%;
@@ -105,4 +117,286 @@
 }
 .md-diagram-paper > .md-diagram-img {
   display: block;
+}
+
+/* Item 1141 (his "more jarvis look for embedded images"): Jarvis's dress for a drawn block, Mac and phone (the phone
+   page sets no layout, so it reads as Jarvis; it has no `--bracket`, `--glow-*` or `--ground-dots`, hence the
+   fallbacks). ~~A plain dark card, "SVG / Source / Copy", the drawing on a stark white sheet~~: now the head is a
+   mono capital label after a lit dot, ruled off in the accent; Source and Copy are the app's mono buttons with a
+   hover light and a press; the drawing sits on the dotted ground inside four corner brackets that lock on when it
+   is drawn (the question card's motion) and glow while the pointer is on the block; a white sheet (879's paper,
+   still white so black lines read) gets a hairline and a shadow instead of filling the card. While a Mermaid
+   drawing is made, the frame shows its brackets in the live colour with a scan line. Purely visual: the same
+   buttons, words, clicks and copy. Classic keeps the rules above. */
+:where(:root:not([data-layout="classic"])) .md-diagram-mount {
+  border-color: var(--line2, var(--line, var(--border)));
+  border-radius: var(--r2, 8px);
+  transition:
+    border-color 160ms ease,
+    box-shadow 180ms ease;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-mount:hover {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line2, var(--line, var(--border))));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-head {
+  position: relative;
+  gap: 6px;
+  padding: 5px 6px 5px 12px;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-mount.is-drawn:not(.is-source) .md-diagram-head {
+  border-bottom-color: var(--line, var(--border));
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-mount.is-drawn:not(.is-source) .md-diagram-head::after,
+:where(:root:not([data-layout="classic"])) .md-diagram-mount.is-drawing .md-diagram-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 60%, transparent), transparent 55%);
+  pointer-events: none;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-mount.is-drawing .md-diagram-head::after {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--signal, var(--accent)) 60%, transparent), transparent 55%);
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font: 500 10px/1 var(--mono, ui-monospace, monospace);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink2, var(--dim));
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-label::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: var(--glow-accent, 0 0 6px var(--accent));
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-mount.is-drawing .md-diagram-label::before {
+  background: var(--signal, var(--accent));
+  box-shadow: var(--glow-signal, 0 0 6px var(--signal, var(--accent)));
+  animation: md-dg-pulse 1s ease-in-out infinite;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-mount.is-error .md-diagram-label::before {
+  background: var(--failed, #f07f7f);
+  box-shadow: none;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-btn {
+  position: relative;
+  overflow: hidden;
+  font: 500 10px/1 var(--mono, ui-monospace, monospace);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink2, var(--dim));
+  border: 1px solid var(--line2, var(--line, var(--border)));
+  border-radius: var(--r1, 5px);
+  padding: 5px 9px;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease,
+    background 140ms ease,
+    transform 100ms ease;
+}
+/* The app's button light (Home's `.jb`): a lit line that spreads along the foot on hover. */
+:where(:root:not([data-layout="classic"])) .md-diagram-btn::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent) 30%, var(--accent-ink, var(--accent)) 50%, var(--accent) 70%, transparent);
+  opacity: 0;
+  transform: scaleX(0.3);
+  transition:
+    opacity 160ms ease-out,
+    transform 200ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  pointer-events: none;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-btn:hover {
+  color: var(--accent-ink, var(--accent));
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line2, var(--line, var(--border))));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-btn:hover::after {
+  opacity: 0.6;
+  transform: scaleX(1);
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-btn:active {
+  transform: scale(0.95);
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-btn[aria-pressed="true"] {
+  color: var(--accent-ink, var(--accent));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line2, var(--line, var(--border))));
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-frame {
+  margin: 8px;
+  border-radius: var(--r1, 5px);
+  background-image: var(--ground-dots, radial-gradient(circle, color-mix(in srgb, var(--ink) 12%, transparent) 1.2px, transparent 1.4px));
+  background-size: 14px 14px;
+  background-position: center;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-mount.is-drawing .md-diagram-frame {
+  min-height: 72px;
+  overflow: hidden;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-body {
+  padding: 16px 18px;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-bk {
+  display: block;
+  position: absolute;
+  z-index: 1;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border: 0 solid var(--bracket, var(--accent));
+  opacity: 0.9;
+  pointer-events: none;
+  transition:
+    filter 180ms ease,
+    opacity 180ms ease;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-bk.tl {
+  top: 0;
+  left: 0;
+  border-top-width: 1.5px;
+  border-left-width: 1.5px;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-bk.tr {
+  top: 0;
+  right: 0;
+  border-top-width: 1.5px;
+  border-right-width: 1.5px;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-bk.bl {
+  bottom: 0;
+  left: 0;
+  border-bottom-width: 1.5px;
+  border-left-width: 1.5px;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-bk.br {
+  bottom: 0;
+  right: 0;
+  border-bottom-width: 1.5px;
+  border-right-width: 1.5px;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-mount.is-drawn .md-diagram-bk.tl {
+  animation: md-dg-tl 420ms cubic-bezier(0.2, 0.9, 0.25, 1.25) both;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-mount.is-drawn .md-diagram-bk.tr {
+  animation: md-dg-tr 420ms cubic-bezier(0.2, 0.9, 0.25, 1.25) both;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-mount.is-drawn .md-diagram-bk.bl {
+  animation: md-dg-bl 420ms cubic-bezier(0.2, 0.9, 0.25, 1.25) both;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-mount.is-drawn .md-diagram-bk.br {
+  animation: md-dg-br 420ms cubic-bezier(0.2, 0.9, 0.25, 1.25) both;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-mount:hover .md-diagram-bk {
+  opacity: 1;
+  filter: drop-shadow(0 0 3px var(--accent));
+}
+/* Drawing (Mermaid): the brackets in the live colour, breathing, a scan line down the frame. */
+:where(:root:not([data-layout="classic"])) .md-diagram-mount.is-drawing .md-diagram-bk {
+  border-color: var(--signal, var(--accent));
+  animation: md-dg-breathe 1.4s ease-in-out infinite;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-mount.is-drawing .md-diagram-frame::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--signal, var(--accent)), transparent);
+  box-shadow: var(--glow-signal, none);
+  animation: md-dg-scan 1.6s ease-in-out infinite;
+}
+/* The drawing arrives with a top-down reveal (the question card's veil, quick). */
+:where(:root:not([data-layout="classic"])) .md-diagram-mount.is-drawn .md-diagram-body > * {
+  animation: md-dg-reveal 380ms ease-out both;
+}
+:where(:root:not([data-layout="classic"])) .md-diagram-paper {
+  padding: 12px;
+  border-radius: var(--r1, 5px);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent),
+    0 8px 24px -12px rgba(0, 0, 0, 0.7);
+}
+@keyframes md-dg-tl {
+  from {
+    transform: translate(-8px, -8px);
+    opacity: 0;
+  }
+}
+@keyframes md-dg-tr {
+  from {
+    transform: translate(8px, -8px);
+    opacity: 0;
+  }
+}
+@keyframes md-dg-bl {
+  from {
+    transform: translate(-8px, 8px);
+    opacity: 0;
+  }
+}
+@keyframes md-dg-br {
+  from {
+    transform: translate(8px, 8px);
+    opacity: 0;
+  }
+}
+@keyframes md-dg-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes md-dg-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+@keyframes md-dg-scan {
+  0% {
+    top: 6%;
+    opacity: 0;
+  }
+  15%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    top: 94%;
+    opacity: 0;
+  }
+}
+@keyframes md-dg-reveal {
+  from {
+    clip-path: inset(0 0 100% 0);
+    opacity: 0.4;
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(:root:not([data-layout="classic"])) .md-diagram-mount *,
+  :where(:root:not([data-layout="classic"])) .md-diagram-mount *::before,
+  :where(:root:not([data-layout="classic"])) .md-diagram-mount *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
