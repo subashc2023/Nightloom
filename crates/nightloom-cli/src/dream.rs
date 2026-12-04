@@ -193,6 +193,10 @@ pub async fn consolidate(spec: DreamSpec) -> Result<()> {
         chat.max_tokens = spec.max_tokens;
         chat.context_limit = nightloom_service::context_limit(spec.provider, &chat.model);
         chat.price = nightloom_service::price(spec.provider, &chat.model);
+        // Item 1129: a model with no price row of its own is logged and said.
+        if let Some(text) = nightloom_service::price_notice::note(spec.provider, &chat.model) {
+            eprintln!("nightloom: {}", text.replace('\n', " "));
+        }
 
         println!(
             "dreaming over {} observation{} — {}:{} into {} and the projects' memory folders",

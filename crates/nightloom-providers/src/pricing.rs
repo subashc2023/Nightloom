@@ -148,6 +148,117 @@ pub fn matched_row(kind: ProviderKind, model: &str) -> Option<&'static str> {
         .map(|(id, _)| *id)
 }
 
+/// How a model id met the row [`price`] read for it (nightshift item 1129).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Match {
+    /// The id is the row.
+    Exact,
+    /// The id is the row plus a release date (`-20260101`, `-2026-01-01`), a
+    /// three-digit version (`-001`), or a routing variant (`:batch`, `@…`,
+    /// `[1m]`, `#fast`): the same model, the row's price is its own.
+    Snapshot,
+    /// The id is the row plus anything else — a newer point release
+    /// (`claude-fable-5-2` read as `claude-fable-5`), a sibling (`gpt-4o-mini`
+    /// as `gpt-4o`). The row's price is a borrowed estimate.
+    Sibling,
+}
+
+/// What [`lookup`] found: the price, the row it came from, and how.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lookup {
+    pub price: Price,
+    pub row: &'static str,
+    pub matched: Match,
+}
+
+impl Lookup {
+    /// The price is another model's, borrowed by prefix.
+    pub fn estimated(&self) -> bool {
+        self.matched == Match::Sibling
+    }
+}
+
+/// Whether `rest` (what follows a row's id inside a model id) names the same
+/// model: a date, a three-digit version, or a routing variant.
+fn same_model_suffix(rest: &str) -> bool {
+    const VARIANT: [char; 4] = [':', '@', '[', '#'];
+    if rest.is_empty() || rest.starts_with(VARIANT) {
+        return true;
+    }
+    let Some(tail) = rest.strip_prefix('-') else {
+        return false;
+    };
+    let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    // `-20260101`, `-001`, and either with a variant after it.
+    let head = tail.split(VARIANT).next().unwrap_or(tail);
+    if digits(head, 8) || digits(head, 3) {
+        return true;
+    }
+    // OpenAI's `-2026-01-01`.
+    let parts: Vec<&str> = head.split('-').collect();
+    parts.len() == 3 && digits(parts[0], 4) && digits(parts[1], 2) && digits(parts[2], 2)
+}
+
+/// [`price`] with the row it read and whether that row is the model's own
+/// (nightshift item 1129: `claude-fable-5-2` was priced as `claude-fable-5`
+/// for weeks, unnoticed). `None` exactly when [`price`] is `None`.
+pub fn lookup(kind: ProviderKind, model: &str) -> Option<Lookup> {
+    let lower = model.to_ascii_lowercase();
+    let row = matched_row(kind, &lower)?;
+    let price = price(kind, &lower)?;
+    let matched = if lower == row {
+        Match::Exact
+    } else if same_model_suffix(&lower[row.len()..]) {
+        Match::Snapshot
+    } else {
+        Match::Sibling
+    };
+    Some(Lookup {
+        price,
+        row,
+        matched,
+    })
+}
+
+/// The kinds whose unknown models are worth telling him about. The generic
+/// chat/completions kind also covers local servers, whose models have no
+/// per-token price at all; an unknown one there is expected, not a gap.
+fn hosted(kind: ProviderKind) -> bool {
+    !matches!(kind, ProviderKind::OpenaiChat)
+}
+
+/// The two short lines Nightloom shows him when `model` has no price row of
+/// its own (item 1129), or `None` when it has one (or is a local model).
+/// Pure: [`first_notice`] adds the once-per-launch rule.
+pub fn notice_text(kind: ProviderKind, model: &str) -> Option<String> {
+    match lookup(kind, model) {
+        Some(l) if l.estimated() => Some(format!(
+            "{model} has no price row yet.\nCosts use {}'s prices.",
+            l.row
+        )),
+        Some(_) => None,
+        None if hosted(kind) => Some(format!(
+            "{model} has no price row yet.\nIts costs are not shown."
+        )),
+        None => None,
+    }
+}
+
+/// [`notice_text`], the first time this process asks about `(kind, model)`
+/// and never again: one toast and one log line per model id per launch.
+pub fn first_notice(kind: ProviderKind, model: &str) -> Option<String> {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let text = notice_text(kind, model)?;
+    let key = format!("{kind:?}/{}", model.to_ascii_lowercase());
+    let mut seen = SEEN
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    seen.insert(key).then_some(text)
+}
+
 // ---------------------------------------------------------------------------
 // Provenance: read 2026-08-18 from openrouter.ai/api/v1/models and
 // models.dev/api.json. USD per million tokens. Models present in `limits.rs`
@@ -185,6 +296,21 @@ const ANTHROPIC: &[(&str, Price)] = &[
     ("claude-opus-4-5", pcw(5.0, 25.0, 0.5, 6.25)),
     ("claude-sonnet-4-5", pcw(3.0, 15.0, 0.3, 3.75)),
     ("claude-haiku-4-5", pcw(1.0, 5.0, 0.1, 1.25)),
+    // Nightshift item 1129, 2026-12-03 — `external`: the model catalog baked
+    // into Claude Code 2.1.336 (its `pricing_tiers`), agreeing with
+    // openrouter.ai/api/v1/models the same day. Found by bin/price_watch.py.
+    // Sonnet 5.5 matched `claude-sonnet-5` by prefix (cache reads 2x); the
+    // others had no row at all. The Mythos ids are the same models as the
+    // Fable ones at the same prices.
+    ("claude-sonnet-5-5", pcw(2.0, 10.0, 0.1, 2.5)),
+    ("claude-mythos-5-2", pcw(8.0, 40.0, 0.2, 10.0)),
+    ("claude-mythos-5-1", pcw(10.0, 50.0, 0.25, 12.5)),
+    ("claude-mythos-5", pcw(10.0, 50.0, 1.0, 12.5)),
+    // Haiku 5.5 bills by prompt length: these are the rates for a prompt of
+    // 100K tokens or fewer; above that, $0.50 / $2.50, cache read $0.05,
+    // write $0.625 (5x). One row cannot hold both, so a long prompt is
+    // understated here.
+    ("claude-haiku-5-5", pcw(0.1, 0.5, 0.01, 0.125)),
 ];
 
 /// OpenAI. Every row stops at a read discount: cache writes are neither
@@ -263,8 +389,19 @@ const GROQ: &[(&str, Price)] = &[
 /// native rate when read), so a row here disagreeing with the native table
 /// above is the expected outcome and not a transcription error.
 const OPENROUTER: &[(&str, Price)] = &[
-    // Backlog 188 (night review, finding 5): 5.1's own row here too.
-    ("anthropic/claude-fable-5-1", pcw(10.0, 50.0, 0.25, 12.5)),
+    // Backlog 188 (night review, finding 5) gave 5.1 its own row here too,
+    // as `anthropic/claude-fable-5-1`. Item 1129, 2026-12-03, from
+    // openrouter.ai/api/v1/models: OpenRouter spells point releases with a
+    // dot, so that row never matched (OpenRouter lists no such id; removed)
+    // and `anthropic/claude-fable-5.1` read Fable 5's row (cache reads 4x).
+    // 5.2, Opus 5.5 and Sonnet 5.5 read their 5.0 rows; Haiku 5.5 and Opus
+    // 4.1 had none. Haiku 5.5's rates are its <=100K-token-prompt tier.
+    ("anthropic/claude-fable-5.2", pcw(8.0, 40.0, 0.2, 10.0)),
+    ("anthropic/claude-fable-5.1", pcw(10.0, 50.0, 0.25, 12.5)),
+    ("anthropic/claude-opus-5.5", pcw(4.0, 20.0, 0.2, 5.0)),
+    ("anthropic/claude-sonnet-5.5", pcw(2.0, 10.0, 0.1, 2.5)),
+    ("anthropic/claude-haiku-5.5", pcw(0.1, 0.5, 0.01, 0.125)),
+    ("anthropic/claude-opus-4.1", pcw(15.0, 75.0, 1.5, 18.75)),
     ("anthropic/claude-fable-5", pcw(10.0, 50.0, 1.0, 12.5)),
     ("anthropic/claude-opus-5", pcw(5.0, 25.0, 0.5, 6.25)),
     ("anthropic/claude-sonnet-5", pcw(2.0, 10.0, 0.2, 2.5)),
@@ -415,8 +552,9 @@ mod tests {
         );
         let five = price(ProviderKind::Anthropic, "claude-fable-5").unwrap();
         assert_eq!(five.cache_read, Some(1.0));
-        // Through OpenRouter too (night review, finding 5).
-        let or = price(ProviderKind::Openrouter, "anthropic/claude-fable-5-1").unwrap();
+        // Through OpenRouter too (night review, finding 5), under the id
+        // OpenRouter really serves: a dot, not a hyphen (item 1129).
+        let or = price(ProviderKind::Openrouter, "anthropic/claude-fable-5.1").unwrap();
         assert_eq!(or.cache_read, Some(0.25));
     }
 
@@ -475,5 +613,122 @@ mod tests {
                 }
             }
         }
+    }
+
+    // ---- item 1129: own row, snapshot, borrowed sibling, unknown ----
+
+    fn how(kind: ProviderKind, model: &str) -> Option<(Match, &'static str)> {
+        lookup(kind, model).map(|l| (l.matched, l.row))
+    }
+
+    #[test]
+    fn a_1129_exact_id_is_its_own_row() {
+        use ProviderKind::*;
+        assert_eq!(
+            how(Anthropic, "claude-fable-5-2"),
+            Some((Match::Exact, "claude-fable-5-2"))
+        );
+        assert_eq!(
+            how(Anthropic, "Claude-Opus-5-5"),
+            Some((Match::Exact, "claude-opus-5-5"))
+        );
+        assert_eq!(
+            how(Openai, "gpt-5.4-mini"),
+            Some((Match::Exact, "gpt-5.4-mini"))
+        );
+        assert_eq!(
+            how(Openrouter, "anthropic/claude-opus-5"),
+            Some((Match::Exact, "anthropic/claude-opus-5"))
+        );
+        // OpenRouter spells point releases with a dot (the `-1` row never matched).
+        assert_eq!(
+            how(Openrouter, "anthropic/claude-fable-5.1"),
+            Some((Match::Exact, "anthropic/claude-fable-5.1"))
+        );
+        assert!(!lookup(Anthropic, "claude-fable-5-2").unwrap().estimated());
+        assert_eq!(notice_text(Anthropic, "claude-fable-5-2"), None);
+    }
+
+    #[test]
+    fn a_1129_dated_snapshot_or_variant_is_the_rows_own_price() {
+        use ProviderKind::*;
+        for (kind, id, row) in [
+            (Anthropic, "claude-opus-5-20260101", "claude-opus-5"),
+            (Anthropic, "claude-haiku-4-5-20251001", "claude-haiku-4-5"),
+            (Anthropic, "claude-opus-5-5-20261201", "claude-opus-5-5"),
+            (Anthropic, "claude-opus-5[1m]", "claude-opus-5"),
+            (Openai, "gpt-5-2025-08-07", "gpt-5"),
+            (Openai, "gpt-4.1-2025-04-14", "gpt-4.1"),
+            (Gemini, "gemini-2.5-flash-001", "gemini-2.5-flash"),
+            (Openrouter, "openai/gpt-5:batch", "openai/gpt-5"),
+        ] {
+            assert_eq!(how(kind, id), Some((Match::Snapshot, row)), "{id}");
+            assert_eq!(notice_text(kind, id), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_1129_newer_point_release_borrows_its_siblings_price_marked_estimated() {
+        use ProviderKind::*;
+        for (kind, id, row) in [
+            // The 1128 miss itself, and the next one in each family.
+            (Anthropic, "claude-fable-5-3", "claude-fable-5"),
+            // Not `claude-opus-5-5`: that is not a prefix of 5-7.
+            (Anthropic, "claude-opus-5-7", "claude-opus-5"),
+            (Anthropic, "claude-opus-5-7-20270101", "claude-opus-5"),
+            (Anthropic, "claude-sonnet-5-1", "claude-sonnet-5"),
+            (Openai, "gpt-5.7", "gpt-5"),
+            (Openai, "gpt-5-codex", "gpt-5"),
+            (Openai, "gpt-4o-mini", "gpt-4o"),
+            (Openai, "o3-pro", "o3"),
+            (
+                Gemini,
+                "gemini-2.5-flash-preview-09-2025",
+                "gemini-2.5-flash",
+            ),
+            (Groq, "openai/gpt-oss-120b-v2", "openai/gpt-oss-120b"),
+            (
+                Openrouter,
+                "anthropic/claude-opus-5.7",
+                "anthropic/claude-opus-5",
+            ),
+        ] {
+            let l = lookup(kind, id).unwrap_or_else(|| panic!("{id}"));
+            assert_eq!((l.matched, l.row), (Match::Sibling, row), "{id}");
+            assert!(l.estimated(), "{id}");
+            // Still the fallback price, as before 1129.
+            assert_eq!(Some(l.price), price(kind, row), "{id}");
+            assert_eq!(
+                notice_text(kind, id).as_deref(),
+                Some(format!("{id} has no price row yet.\nCosts use {row}'s prices.").as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn a_1129_unknown_model_has_no_price_and_says_so_unless_local() {
+        use ProviderKind::*;
+        assert_eq!(lookup(Anthropic, "claude-9"), None);
+        assert_eq!(
+            notice_text(Anthropic, "claude-9").as_deref(),
+            Some("claude-9 has no price row yet.\nIts costs are not shown.")
+        );
+        assert!(notice_text(Groq, "groq/compound").is_some());
+        // A local server's model is unpriced by nature: no notice.
+        assert_eq!(lookup(OpenaiChat, "llama3.1:8b"), None);
+        assert_eq!(notice_text(OpenaiChat, "llama3.1:8b"), None);
+    }
+
+    #[test]
+    fn a_1129_the_notice_comes_once_per_model_per_process() {
+        use ProviderKind::*;
+        let id = "claude-fable-5-1129-test";
+        assert!(first_notice(Anthropic, id).is_some());
+        assert_eq!(first_notice(Anthropic, id), None);
+        assert_eq!(first_notice(Anthropic, &id.to_ascii_uppercase()), None);
+        // Another provider's row for the same id is its own notice.
+        assert!(first_notice(Openrouter, id).is_some());
+        // An own-row model never takes a slot.
+        assert_eq!(first_notice(Anthropic, "claude-opus-5"), None);
     }
 }

@@ -115,6 +115,11 @@ pub(crate) async fn dream(
             chat.thinking = thinking;
             chat.context_limit = nightloom_service::context_limit(kind, &chat.model);
             chat.price = nightloom_service::price(kind, &chat.model);
+            // Item 1129: one toast and log line per launch for a model with
+            // no price row of its own.
+            if let Some(text) = nightloom_service::price_notice::note(kind, &chat.model) {
+                let _ = app.emit("turn-notice", text);
+            }
             // The pass prepares the chat itself, once per target (the vault,
             // each project's memory folder), so there is no `prepare` here.
             nightloom_service::dream::run(&mut chat, &vault, &config, &cancel, &mut on_event)
@@ -215,6 +220,11 @@ pub(crate) async fn lift_threads(
             chat.thinking = thinking;
             chat.context_limit = nightloom_service::context_limit(kind, &chat.model);
             chat.price = nightloom_service::price(kind, &chat.model);
+            // Item 1129: one toast and log line per launch for a model with
+            // no price row of its own.
+            if let Some(text) = nightloom_service::price_notice::note(kind, &chat.model) {
+                let _ = app.emit("turn-notice", text);
+            }
             nightloom_service::lift::run(&mut chat, &config, None, &cancel, &mut on_event).await?
         }
     };
@@ -471,6 +481,11 @@ pub(crate) async fn capture(
             chat.thinking = thinking;
             chat.context_limit = nightloom_service::context_limit(kind, &chat.model);
             chat.price = nightloom_service::price(kind, &chat.model);
+            // Item 1129: one toast and log line per launch for a model with
+            // no price row of its own.
+            if let Some(text) = nightloom_service::price_notice::note(kind, &chat.model) {
+                let _ = app.emit("turn-notice", text);
+            }
             match &chat_id {
                 Some(id) => {
                     nightloom_service::capture::run_chat(

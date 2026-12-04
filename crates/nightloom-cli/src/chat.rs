@@ -245,6 +245,10 @@ fn build_chat(args: &ChatArgs, mcp_tools: &[Arc<dyn Tool>]) -> Result<Chat> {
     // the table doesn't cover, which the gauge reports as a bare count.
     chat.context_limit = nightloom_service::context_limit(args.provider, &chat.model);
     chat.price = nightloom_service::price(args.provider, &chat.model);
+    // Item 1129: a model with no price row of its own is logged and said.
+    if let Some(text) = nightloom_service::price_notice::note(args.provider, &chat.model) {
+        eprintln!("nightloom: {}", text.replace('\n', " "));
+    }
     if args.tools {
         chat.tools = tools::builtin_in(workspace_root(&cwd, vault.as_deref()));
         // Cloned Arcs, not fresh connections: every subagent shares the one

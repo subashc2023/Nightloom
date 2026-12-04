@@ -256,6 +256,11 @@ pub(crate) fn build_chat(
     // Same table discipline as the limit: an unpriced model records no cost
     // rather than a zero, so the UI can distinguish free from unknown.
     chat.price = nightloom_service::price(spec.kind, &chat.model);
+    // Item 1129: a model priced by an older sibling's row, or not at all,
+    // gets one toast and one log line per launch.
+    if let Some(text) = nightloom_service::price_notice::note(spec.kind, &chat.model) {
+        let _ = app.emit("turn-notice", text);
+    }
     // On unless the UI says otherwise. The shared policy instance is reused
     // rather than rebuilt, so "always allow bash" survives the re-connect the
     // rail fires on every knob change.
