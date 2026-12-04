@@ -486,6 +486,20 @@ const OPENROUTER: &[(&str, Price)] = &[
     ("openai/gpt-5-nano", pc(0.05, 0.4, 0.005)),
     ("openai/gpt-5-pro", p(15.0, 120.0)),
     ("openai/gpt-5.1", pc(1.25, 10.0, 0.125)),
+    // Item 1161, 2026-12-04, `external`: each row below read from
+    // openrouter.ai/api/v1/models by bin/price_watch.py (USD per MTok).
+    ("openai/gpt-5-image", pc(10.0, 10.0, 1.25)),
+    ("openai/gpt-5.1-codex", pc(1.25, 10.0, 0.13)),
+    ("openai/gpt-5.1-codex-max", pc(1.25, 10.0, 0.125)),
+    ("openai/gpt-5.1-codex-mini", pc(0.25, 2.0, 0.03)),
+    ("openai/gpt-5.2-codex", pc(1.75, 14.0, 0.175)),
+    ("openai/gpt-5.2-pro", p(21.0, 168.0)),
+    ("openai/gpt-5.4-image-2", pc(8.0, 15.0, 2.0)),
+    ("openai/gpt-5.4-pro", p(30.0, 180.0)),
+    ("openai/gpt-5.5-pro", p(30.0, 180.0)),
+    ("openai/gpt-5.6-luna-pro", pcw(0.2, 1.2, 0.02, 0.25)),
+    ("openai/gpt-5.6-terra-pro", pcw(2.0, 12.0, 0.2, 2.5)),
+    ("openai/gpt-5.6-sol-pro", pcw(5.0, 30.0, 0.5, 6.25)),
     ("openai/gpt-5.2", pc(1.75, 14.0, 0.175)),
     ("openai/gpt-5.2-chat", pc(1.75, 14.0, 0.175)),
     ("openai/gpt-5.3-codex", pc(1.75, 14.0, 0.175)),
@@ -504,24 +518,46 @@ const OPENROUTER: &[(&str, Price)] = &[
     ("google/gemini-2.5-flash", pc(0.3, 2.5, 0.03)),
     ("google/gemini-2.5-flash-lite", pc(0.1, 0.4, 0.01)),
     ("google/gemini-2.5-flash-image", pc(0.3, 2.5, 0.03)),
+    // Item 1161, 2026-12-04 (`external`, OpenRouter /api/v1/models).
+    ("google/gemini-2.5-pro-preview", pc(1.25, 10.0, 0.125)),
+    (
+        "google/gemini-3.1-pro-preview-customtools",
+        pc(2.0, 12.0, 0.2),
+    ),
+    ("google/gemini-3.5-flash-lite", pc(0.3, 2.5, 0.03)),
     ("google/gemini-3-flash-preview", pc(0.5, 3.0, 0.05)),
     ("google/gemini-3.1-pro-preview", pc(2.0, 12.0, 0.2)),
     ("google/gemini-3.5-flash", pc(1.5, 9.0, 0.15)),
     ("google/gemini-3.6-flash", pc(0.75, 3.75, 0.075)),
     // Finding 3, 2026-12-03 6:58 PM (was 0.375 / 1.875 / 0.0375).
     ("google/gemini-3.7-flash", pc(0.75, 3.75, 0.075)),
-    ("deepseek/deepseek-v4-flash", pc(0.0798, 0.1596, 0.016)),
+    // Item 1161, 2026-12-04: v4-flash was 0.0798 / 0.1596 / 0.016 and v4-pro
+    // 0.89 / 1.5069 / 0.2 (OpenRouter's prices drift: v4-pro read 0.83838 / 1.5358 / 0.2 in
+    // the filed list, 0.75726 / 1.5005 / 0.21 re-read 2026-12-04 AM); the four new ids are
+    // each their own price.
+    ("deepseek/deepseek-v4-flash", pc(0.09, 0.18, 0.018)),
+    (
+        "deepseek/deepseek-v4-flash-vision-exp",
+        pc(0.2156, 0.6468, 0.00686),
+    ),
+    ("deepseek/deepseek-v4-flash-0731", pc(0.0458, 0.27, 0.035)),
+    ("deepseek/deepseek-v4-pro-0813", pc(0.1307, 4.4, 0.13)),
     // Finding 3, 2026-12-03 6:58 PM (was 0.66 / 1.98 / 0.022).
-    ("deepseek/deepseek-v4-pro", pc(0.89, 1.5069, 0.2)),
+    ("deepseek/deepseek-v4-pro", pc(0.75726, 1.5005, 0.21)),
     ("x-ai/grok-4.3", pc(1.25, 2.5, 0.2)),
     ("x-ai/grok-4.5", pc(2.0, 6.0, 0.3)),
     ("x-ai/grok-4.6", pc(2.0, 6.0, 0.5)),
     ("x-ai/grok-4.20", pc(1.25, 2.5, 0.2)),
-    ("moonshotai/kimi-k2.6", pc(0.5605, 2.36, 0.0944)),
-    ("moonshotai/kimi-k2.7-code", pc(0.71, 3.5, 0.15)),
+    // Item 1161, 2026-12-04 (`external`, OpenRouter): grok-4.20-multi-agent is
+    // new; kimi-k2.6 was 0.5605 / 2.36 / 0.0944 and kimi-k2.7-code input 0.71.
+    ("x-ai/grok-4.20-multi-agent", pc(1.25, 2.5, 0.2)),
+    ("moonshotai/kimi-k2.6", pc(0.65, 3.41, 0.15)),
+    ("moonshotai/kimi-k2.7-code", pc(0.63, 3.5, 0.15)),
     // Finding 3, 2026-12-03 6:58 PM (was 3 / 15 / 0.3).
     ("moonshotai/kimi-k3", pc(0.192, 16.0, 0.182)),
-    ("qwen/qwen3.6-27b", p(0.289, 2.4)),
+    ("moonshotai/kimi-k3.1-pro", pc(0.253, 8.8, 0.18)),
+    // Item 1161: was 0.289 / 2.4, no cache read.
+    ("qwen/qwen3.6-27b", pc(0.25, 2.0, 0.025)),
     (
         "qwen/qwen3.6-plus",
         Price {
@@ -855,5 +891,51 @@ mod tests {
         assert!(first_notice(Openrouter, id).is_some());
         // An own-row model never takes a slot.
         assert_eq!(first_notice(Anthropic, "claude-opus-5"), None);
+    }
+    #[test]
+    fn a_1161_rows_price_as_openrouter_lists_them() {
+        use ProviderKind::Openrouter;
+        // (id, input, output, cache read, cache write), USD per MTok, read
+        // from openrouter.ai/api/v1/models on 2026-12-04. One per row shape:
+        // no cache price (pro), read only (codex), read + write (sol-pro), read only (Gemini),
+        // a price that moved (DeepSeek, Qwen, Kimi).
+        #[allow(clippy::type_complexity)]
+        let rows: [(&str, f64, f64, Option<f64>, Option<f64>); 8] = [
+            ("openai/gpt-5.5-pro", 30.0, 180.0, None, None),
+            ("openai/gpt-5.1-codex-mini", 0.25, 2.0, Some(0.03), None),
+            ("openai/gpt-5.6-sol-pro", 5.0, 30.0, Some(0.5), Some(6.25)),
+            ("google/gemini-3.5-flash-lite", 0.3, 2.5, Some(0.03), None),
+            ("deepseek/deepseek-v4-flash", 0.09, 0.18, Some(0.018), None),
+            (
+                "deepseek/deepseek-v4-pro-0813",
+                0.1307,
+                4.4,
+                Some(0.13),
+                None,
+            ),
+            ("qwen/qwen3.6-27b", 0.25, 2.0, Some(0.025), None),
+            ("moonshotai/kimi-k3.1-pro", 0.253, 8.8, Some(0.18), None),
+        ];
+        for (id, i, o, r, w) in rows {
+            let pr = price(Openrouter, id).unwrap_or_else(|| panic!("{id}: no row"));
+            assert_eq!(
+                (pr.input, pr.output, pr.cache_read, pr.cache_write),
+                (i, o, r, w),
+                "{id}"
+            );
+            // Its own row, not a sibling's estimate.
+            assert!(!lookup(Openrouter, id).unwrap().estimated(), "{id}");
+        }
+        // The longer id does not read its shorter sibling.
+        assert_eq!(
+            price(Openrouter, "openai/gpt-5.1-codex").unwrap().input,
+            1.25
+        );
+        assert_eq!(
+            price(Openrouter, "openai/gpt-5.1-codex")
+                .unwrap()
+                .cache_read,
+            Some(0.13)
+        );
     }
 }
