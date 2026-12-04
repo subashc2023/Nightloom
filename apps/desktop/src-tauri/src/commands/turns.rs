@@ -566,11 +566,13 @@ pub(crate) async fn send_agent(
     } else {
         None
     };
+    let plan_est =
+        nightloom_service::turn_usage::estimate_cost(outcome.cost_usd, outcome.model.as_deref());
     Ok(AgentTurn {
         model: outcome.model,
         context_limit,
         cost_usd: outcome.cost_usd,
-        plan_est: nightloom_service::turn_usage::estimate_cost(outcome.cost_usd),
+        plan_est,
         rounds: outcome.rounds,
         plan: outcome.rate_limit,
         limit: outcome.limit,

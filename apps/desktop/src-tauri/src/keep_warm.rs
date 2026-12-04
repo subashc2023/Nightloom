@@ -198,7 +198,10 @@ fn tick(app: &AppHandle) {
                         cache_read: r.cache_read,
                         cache_write: r.cache_write,
                         cost_usd: r.cost_usd,
-                        plan_est: nightloom_service::turn_usage::estimate_cost(r.cost_usd),
+                        plan_est: nightloom_service::turn_usage::estimate_cost(
+                            r.cost_usd,
+                            r.model.as_deref(),
+                        ),
                         model: r.model.clone(),
                     },
                 );

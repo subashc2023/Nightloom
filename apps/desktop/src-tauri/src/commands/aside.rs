@@ -651,7 +651,10 @@ pub(crate) async fn ask_aside(
             answer
         },
         cost_usd: outcome.cost_usd,
-        plan_est: nightloom_service::turn_usage::estimate_cost(outcome.cost_usd),
+        plan_est: nightloom_service::turn_usage::estimate_cost(
+            outcome.cost_usd,
+            outcome.model.as_deref(),
+        ),
         limit: outcome.limit,
         cache_read: outcome.usage.cache_read_tokens.unwrap_or(0),
         is_error: outcome.is_error,

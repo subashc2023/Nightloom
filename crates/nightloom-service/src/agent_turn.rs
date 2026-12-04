@@ -1467,6 +1467,7 @@ async fn turn_body(
                 u.end(
                     crate::turn_usage::last_reply(session.events()),
                     outcome.cost_usd,
+                    outcome.model.clone(),
                 );
             }
             Ok(AgentTurnEnd::Done {
