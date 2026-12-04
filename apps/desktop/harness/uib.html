@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- UI wave B (items 1140-1142). #case=sidebar|diagram|media|quote|aside  &layout=classic  &scheme=light  &motion=1
+     Built by harness/uib/vite.config.ts; snapped with nightshift-code bin/snap/snap (WebKit). -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="color-scheme" content="dark" />
+    <style>
+      body { margin: 0; background: var(--paper, #111); color: var(--ink); }
+      #root { position: relative; width: 780px; margin: 0 auto; padding: 20px; box-sizing: border-box; }
+      #root.side { width: 300px; height: 380px; margin: 0; padding: 0; display: flex; flex-direction: column; background: var(--sheet); }
+      #cap { font: 11px/1.5 ui-monospace, monospace; color: #ddd; background: #000; padding: 6px 10px; white-space: pre-wrap; }
+    </style>
+    <script>
+      (function () {
+        var q = window.__h9q != null ? window.__h9q : location.hash.slice(1);
+        window.__uibq = q;
+        if (!/(^|&)motion=1/.test(q)) {
+          var st = document.createElement("style");
+          st.textContent = "*, *::before, *::after { animation: none !important; transition: none !important; }";
+          document.head.appendChild(st);
+        }
+        window.__NIGHTLOOM_PLATFORM__ = "macos";
+        try { localStorage.clear(); } catch (e) {}
+        if (/(^|&)layout=classic/.test(q)) { try { localStorage.setItem("nightloom.layout", "classic"); } catch (e) {} document.documentElement.dataset.layout = "classic"; document.documentElement.dataset.palette = "classic-A"; }
+        window.__TAURI_INTERNALS__ = { invoke: function () { return Promise.resolve(null); }, transformCallback: function () { return 0; }, unregisterCallback: function () {}, metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } } };
+        window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: function () {} };
+        window.addEventListener("error", function (e) { document.getElementById("cap").textContent += "\nerror: " + e.message; });
+        window.addEventListener("unhandledrejection", function (e) { document.getElementById("cap").textContent += "\nrejection: " + e.reason; });
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div id="cap"></div>
+    <script type="module" src="./uib.ts"></script>
+  </body>
+</html>

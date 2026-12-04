@@ -8,6 +8,7 @@
   import { tip } from "./tip";
   import { app, canLeaveProject } from "./state.svelte";
   import { homeNeedsNow } from "./needsBoard.svelte";
+  import { needWord } from "./needsYou";
   import { homeCount, homeTip, isHome, todayFigure } from "./home";
   import * as api from "./api";
   import { home, homeProject, openHome, refreshHome } from "./home.svelte";
@@ -49,7 +50,15 @@
     <span class="glyph"><Icon name="home" size={classic ? 14 : 15} /></span>
     <span class="name">{project.name}</span>
     {#if fig.paused}<span class="today paused" data-home-today>paused</span>{:else if fig.text}<span class="today" data-home-today>{fig.text}</span>{/if}
-    {#if count}<span class="need" aria-label={count}>{count}</span>{/if}
+    <!-- Item 1140: in Jarvis the count is the read-out (app.css `.j-read`): dot, lit number, spaced word, brackets
+         that lock on when it appears or the number changes. Classic keeps its pill. Same words, same aria-label. -->
+    {#if count && classic}<span class="need" aria-label={count}>{count}</span>
+    {:else if count}{#key n}<span class="need j-read" aria-label={count} data-need-n={n}
+          ><i class="jr-dot" aria-hidden="true"></i><span class="jr-n">{n}</span> <span class="jr-w">{needWord(n)}</span><i
+            class="jr-bk l"
+            aria-hidden="true"
+          ></i><i class="jr-bk r" aria-hidden="true"></i></span
+        >{/key}{/if}
   </button>
 {/if}
 
@@ -109,7 +118,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .need {
+  .need:not(.j-read) {
     flex: none;
     padding: 1px 8px;
     border-radius: 999px;
