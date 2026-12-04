@@ -2,7 +2,7 @@
 //! 1063; his go-ahead is blocker 2417, the evidence items 1058 and 1064).
 //!
 //! **The rule.** A Claude Code chat whose last reply left more than
-//! [`FLOOR`] tokens of context, that nothing is keeping warm any more (the
+//! [`floor_for`] tokens of context (per model; Sonnet never), that nothing is keeping warm any more (the
 //! keep-warm schedule has no ping left: switched off, past its cap, cut by
 //! his sleep), that is not incognito or ephemeral, and that is idle, is
 //! compacted [`LEAD_MS`] before its 1-hour cache runs out — by the same
@@ -44,10 +44,42 @@ use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::path::Path;
 
-/// Only a chat whose last reply left more context than this is compacted
-/// (1064 fix C: under it the ledger is about as long as the chat, and
-/// recall was lowest on the 62k chat).
+/// The default token floor: a chat whose last reply left no more context
+/// than this is not compacted (1064 fix C: under it the ledger is about as
+/// long as the chat, and recall was lowest on the 62k chat). Opus and any
+/// model without a rule of its own use it; see [`floor_for`].
 pub const FLOOR: u64 = 150_000;
+
+/// The Fable floor, lower because a Fable cold resume costs twice Opus's.
+pub const FLOOR_FABLE: u64 = 100_000;
+
+/// The floor, in tokens, for the model a chat's last reply ran on; `None`
+/// means that model is never compacted automatically (his own Compact click
+/// still works). Per-model, from the 1064 floor report (`notes/runner-design/
+/// 1064-floor-report-2026-12-03.md`, follow-up 10:00 PM, `measured`): he
+/// returns to a stopped chat with probability 0.54 (28 stops), a compaction
+/// costs about $1.90 per million tokens of context, and a cold resume is
+/// priced at the model's 1-hour write rate. Opus 5.5 (`claude-opus-5*`):
+/// 150k, unchanged. Fable (`claude-fable-*`): 100k. Sonnet
+/// (`claude-sonnet-*`): never, its expected net saving is about $0 at every
+/// size. Unknown or unnamed models: 150k.
+pub fn floor_for(model: Option<&str>) -> Option<u64> {
+    let m = model.unwrap_or("").trim().to_ascii_lowercase();
+    if m.starts_with("claude-sonnet-") {
+        None
+    } else if m.starts_with("claude-fable-") {
+        Some(FLOOR_FABLE)
+    } else {
+        // `claude-opus-5*`, and any model with no rule of its own.
+        Some(FLOOR)
+    }
+}
+
+/// Whether a reply that left `context` tokens is too small to compact under
+/// `floor` ([`floor_for`]): at or under it, or the model is never compacted.
+pub fn too_small(context: u64, floor: Option<u64>) -> bool {
+    floor.is_none_or(|f| context <= f)
+}
 
 /// How long before the cache goes cold the compaction starts: the ledger
 /// takes one to two minutes (1064: 105 s for a 375k chat), and an Undo
@@ -190,6 +222,8 @@ pub struct Facts {
     pub queued: bool,
     /// An automatic compaction was already tried for this reply.
     pub tried: bool,
+    /// The chat's model's floor ([`floor_for`]); `None`: never compacted.
+    pub floor: Option<u64>,
 }
 
 /// Why nothing is compacted.
@@ -203,7 +237,7 @@ pub enum Why {
     NotClaudeCode,
     NotOrdinary,
     NoReply,
-    /// At or under [`FLOOR`].
+    /// At or under the model's floor, or a model never compacted.
     Small,
     /// The reply's cache is the 5-minute kind.
     NotOneHour,
@@ -253,7 +287,7 @@ pub fn decide(f: &Facts, now: i64) -> Decision {
     let Some(reply) = f.reply else {
         return Decision::No(Why::NoReply);
     };
-    if reply.context <= FLOOR {
+    if too_small(reply.context, f.floor) {
         return Decision::No(Why::Small);
     }
     if !reply.one_hour {
@@ -300,7 +334,7 @@ pub fn will_compact(f: &Facts, now: i64) -> bool {
         && !f.handed_off
         && f.claude_code
         && f.ordinary
-        && reply.context > FLOOR
+        && !too_small(reply.context, f.floor)
         && reply.one_hour
         && !f.tried
         && now < cold_at(&reply, f.touched_ms)
@@ -470,6 +504,7 @@ mod tests {
             busy: false,
             queued: false,
             tried: false,
+            floor: floor_for(Some("claude-opus-5-5")),
         }
     }
 
@@ -532,12 +567,8 @@ mod tests {
             "incognito and ephemeral"
         );
         assert_eq!(no(Facts { reply: None, ..f }), Some(Why::NoReply));
-        assert_eq!(
-            no(facts(FLOOR)),
-            Some(Why::Small),
-            "over the floor, not at it"
-        );
-        assert_eq!(decide(&facts(FLOOR + 1), at), Decision::Compact);
+        assert_eq!(no(facts(140_000)), Some(Why::Small), "Opus 5.5 at 140k");
+        assert_eq!(decide(&facts(160_000), at), Decision::Compact);
         let five_min = Facts {
             reply: Some(Reply {
                 one_hour: false,
@@ -556,6 +587,30 @@ mod tests {
         assert_eq!(no(Facts { busy: true, ..f }), Some(Why::Busy));
         assert_eq!(no(Facts { queued: true, ..f }), Some(Why::Queued));
         assert_eq!(no(Facts { tried: true, ..f }), Some(Why::Tried));
+    }
+
+    #[test]
+    fn the_floor_is_per_model() {
+        let small = |model: Option<&str>, ctx: u64| too_small(ctx, floor_for(model));
+        let opus = Some("claude-opus-5-5");
+        assert!(
+            small(opus, 150_000) && !small(opus, 150_001),
+            "Opus 5.5: 150k"
+        );
+        assert!(!small(Some("claude-opus-5-5[1m]"), 160_000));
+        assert!(!small(Some("claude-opus-5"), 160_000));
+        let fable = Some("claude-fable-5-2");
+        assert!(
+            small(fable, 100_000) && !small(fable, 100_001),
+            "Fable: 100k"
+        );
+        assert!(small(fable, 90_000));
+        assert_eq!(floor_for(Some("claude-sonnet-5-5")), None);
+        assert!(small(Some("claude-sonnet-5-5"), 900_000), "Sonnet is never");
+        for m in [None, Some("some-unknown-model"), Some("claude-haiku-5-5")] {
+            assert_eq!(floor_for(m), Some(150_000), "{m:?}");
+        }
+        assert!(small(None, 150_000) && !small(None, 150_001));
     }
 
     #[test]
@@ -602,7 +657,7 @@ mod tests {
             0
         ));
         assert!(!will_compact(&Facts { reply: None, ..f }, 0));
-        assert!(!will_compact(&facts(FLOOR), 0));
+        assert!(!will_compact(&facts(140_000), 0));
         let five_min = Facts {
             reply: Some(Reply {
                 one_hour: false,

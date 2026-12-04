@@ -503,7 +503,8 @@ fn extra_of(kit: &Kit) -> Extra {
 pub fn decide(server: &FlyWarm, kit: &Kit, st: &KitState, now: i64) -> Decision {
     let tried = result(server, &kit.chat).is_some_and(|r| for_kit(&r, kit));
     let reply = kit.reply.reply();
-    if kit.compact.floor > 0 && reply.context <= kit.compact.floor {
+    let floor = auto_compact::floor_for(kit.model.as_deref());
+    if kit.compact.floor > 0 && auto_compact::too_small(reply.context, floor) {
         return Decision::No(Why::Small);
     }
     let d = auto_compact::decide(
@@ -522,6 +523,7 @@ pub fn decide(server: &FlyWarm, kit: &Kit, st: &KitState, now: i64) -> Decision 
             busy: false,
             queued: false,
             tried,
+            floor,
         },
         now,
     );

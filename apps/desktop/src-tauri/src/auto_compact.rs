@@ -42,6 +42,8 @@ struct Tracked {
     /// The chat's `ask/<id>` folder (its keep-warm files and ours).
     dir: PathBuf,
     reply: Reply,
+    /// The model the reply ran on (the per-model floor).
+    model: Option<String>,
     ordinary: bool,
     claude_code: bool,
 }
@@ -96,6 +98,7 @@ fn track(app: &AppHandle, session: &Session, dir: &std::path::Path) {
             project: nightloom_service::cache_miss::project_of(dir),
             dir: dir.to_path_buf(),
             reply,
+            model: keep_warm::reply_model(session),
             ordinary: session.mode() == ChatMode::Normal,
             claude_code: crate::resume_of(session).is_some(),
         },
@@ -151,6 +154,7 @@ fn facts_of(
         busy: state.agents.busy(chat) || crate::commands::compact_cc::running(chat),
         queued: queued_for(app, state, chat),
         tried: file.tried_reply_ms == Some(t.reply.sent_ms),
+        floor: auto_compact::floor_for(t.model.as_deref()),
     }
 }
 
