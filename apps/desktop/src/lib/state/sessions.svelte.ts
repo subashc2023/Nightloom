@@ -426,6 +426,9 @@ export async function remoteSend(
   documents: DocumentInput[] = [],
   council: CouncilRequest | null = null,
   spoken = false,
+  /** Item 1121 wave 2 (d): run once the chat is open and nothing runs in it, before the send — the phone's
+   *  wait for the chat's own engine (`settleEngine`); a throw refuses the send, the phone keeps the text. */
+  ready?: () => Promise<void>,
 ): Promise<"sent" | "queued"> {
   if (chat && chat !== app.activeSessionId) {
     if (app.busy) throw new Error("the desktop is busy in another chat — held on the phone until it is free");
@@ -448,6 +451,7 @@ export async function remoteSend(
     if (app.busy && !app.parked) void injectIntoTurn(key, row);
     return "queued";
   }
+  if (ready) await ready();
   if (!app.connection) throw new Error("no engine is connected on the desktop — connect one there first");
   // The Mac's new-chat screen in a thread (item 510): bound before the phone
   // hears the message was taken, so a refusal leaves it held there.
@@ -467,7 +471,12 @@ export async function remoteSend(
  * first message typed here does. Refused, never queued, while a turn runs:
  * leaving the running chat's project mid-turn is not the phone's call.
  */
-export async function remoteNewChat(project: string | null, text: string): Promise<"sent" | "queued"> {
+export async function remoteNewChat(
+  project: string | null,
+  text: string,
+  /** Item 1121 wave 2 (d): as `remoteSend`'s — the New chat's engine (the rail's, ChatGPT included) connected. */
+  ready?: () => Promise<void>,
+): Promise<"sent" | "queued"> {
   if (app.busy) throw new Error("the desktop is running a turn — start the new chat when it ends");
   if (project && project !== app.project?.id) {
     await useProject(project);
@@ -475,6 +484,7 @@ export async function remoteNewChat(project: string | null, text: string): Promi
   }
   await newSession();
   if (app.activeSessionId !== null) throw new Error(app.error ? `the desktop could not start a chat: ${app.error}` : "the desktop could not start a chat");
+  if (ready) await ready();
   if (!app.connection) throw new Error("no engine is connected on the desktop — connect one there first");
   void sendUntyped(text);
   return "sent";

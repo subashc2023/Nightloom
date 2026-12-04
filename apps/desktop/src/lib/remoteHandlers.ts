@@ -26,6 +26,7 @@ import { contextOf as usageContext } from "./warmWrap";
 import { invoke } from "@tauri-apps/api/core";
 import { actCap, isCodex, offReason } from "./engineCaps";
 import { chatChoice } from "./state/connection.svelte";
+import { syncPromptLayers } from "./state/layers.svelte";
 import { briefHere } from "./listenHere";
 import { emit, listen } from "@tauri-apps/api/event";
 import { layout } from "./layout.svelte";
@@ -312,13 +313,44 @@ export function chatOnCodex(chat: string | null): boolean {
   return isCodex(own ?? app.connection?.engine ?? app.draft.engine);
 }
 
+/** How long the phone's call waits for the chat's own engine to connect on the Mac (item 1121 wave 2 (d)). */
+export const SETTLE_MS = 15_000;
+
+/**
+ * Item 1121 wave 2 (d): the open chat's own engine, connected, before the phone's send or action runs in it.
+ * Opening a chat reconnects to its engine only from an effect (`syncPromptLayers`), so a phone send into a
+ * ChatGPT chat while the Mac showed a Claude chat (or the other way) would go to the engine still connected —
+ * `send()` routes by `app.connection.engine`. Runs that sync now and waits for it, up to `wait`. Nothing is
+ * waited for while a turn runs (the reconnect waits for its end; the message queues) or with no engine at all
+ * (the caller says "no engine is connected").
+ */
+export async function settleEngine(wait = SETTLE_MS): Promise<void> {
+  const shown = () => !chatChoice.ready || chatChoice.shownFor === app.activeSessionId;
+  const settled = () => !app.connecting && shown() && (!app.connection || app.connection.engine === app.draft.engine);
+  if (app.busy || (settled() && app.connection)) return;
+  await syncPromptLayers();
+  const until = Date.now() + wait;
+  while (app.connecting && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+  if (app.connecting) throw new Error("the Mac is still connecting this chat — try again in a moment");
+  if (app.connection && app.connection.engine !== app.draft.engine) {
+    throw new Error(app.connectError ? `the Mac could not connect this chat: ${app.connectError}` : "the Mac could not connect this chat's engine");
+  }
+}
+
+/** The cap a phone action needs (`actCap`), with Edit's Save and a reply block's edit read as `saveEdit`. */
+function capOf(action: ChatAction): ReturnType<typeof actCap> {
+  if (action.op === "edit" && (action.block != null || action.mode === "save")) return "saveEdit";
+  return actCap(action.op);
+}
+
 export async function runAct(chat: string, project: string | null, action: ChatAction, id?: number): Promise<ActReply> {
   // Item 1120: a ChatGPT chat's log is a record of Codex's own thread, so
-  // every op that rewrites the log is refused from the phone, with the line
-  // the Mac shows. Item 1121: the Mac runs most of them now; the phone's
-  // half is wave 2, so an op the Mac runs reads the phone's line here.
-  const cap = actCap(action.op);
-  if (cap && chatOnCodex(chat)) throw new Error(offReason("codex", cap) ?? offReason("codex", "phone")!);
+  // every op that rewrites the log was refused from the phone. ~~Item 1121:
+  // the phone's half is wave 2.~~ Item 1121 wave 2 (d): the phone runs what
+  // the Mac runs; what the Mac refuses on ChatGPT is refused with its line.
+  const cap = capOf(action);
+  const off = cap && chatOnCodex(chat) ? offReason("codex", cap) : null;
+  if (off) throw new Error(off);
   // By id, no open needed: the delete and its undo work on the list, and
   // a budget answer on the running turn's own chat.
   switch (action.op) {
@@ -376,6 +408,8 @@ export async function runAct(chat: string, project: string | null, action: ChatA
   // would record its reply after the change landed); the resume is the
   // one that belongs to a paused turn.
   if (app.busy && action.op !== "resume_limit") throw new Error(RUNNING_HERE);
+  // Item 1121 wave 2 (d): the chat's own engine (a ChatGPT chat's Codex) is the one connected.
+  if (action.op === "edit" || action.op === "compact" || action.op === "continue") await settleEngine();
   switch (action.op) {
     case "edit": {
       if (action.block != null) {
@@ -443,7 +477,8 @@ export async function runAct(chat: string, project: string | null, action: ChatA
     case "compact":
       if (!app.connection) throw new Error("no engine is connected on the Mac — connect one there first");
       // Item 1058: a Claude Code chat gets his Compact (ledger + record); the API engine its own.
-      if (app.connection.engine === "claude-code") {
+      // Item 1121 wave 2 (d): a ChatGPT chat the same command (Codex compacts on OpenAI's server).
+      if (app.connection.engine === "claude-code" || isCodex(app.connection.engine)) {
         const why = compactBlock(
           { chat, engine: app.connection.engine, mode: chatMode(app.events), busy: app.busy, hasSession: hasAgentSession(app.events) },
           compacting[chat],
@@ -461,6 +496,8 @@ export async function runAct(chat: string, project: string | null, action: ChatA
             if (app.activeSessionId === chat) app.events = await api.transcript();
           },
           "phone",
+          "click",
+          isCodex(app.connection.engine),
         );
         if (failed) throw new Error(failed);
         return reply();
@@ -918,9 +955,9 @@ export async function runAsideOp(
   const text = (op.text ?? "").trim();
   if (!text) throw new Error("an aside needs a question");
   await ensureChat(chat, project);
-  if (app.connection?.engine !== "claude-code") {
-    // Item 1121: the Mac runs a ChatGPT chat's asides; the phone's are wave 2.
-    if (isCodex(app.connection?.engine)) throw new Error(offReason("codex", "phone")!);
+  // Item 1121 wave 2 (d): a ChatGPT chat's asides run as the Mac's do (a fork of its Codex thread).
+  await settleEngine();
+  if (app.connection?.engine !== "claude-code" && !isCodex(app.connection?.engine)) {
     throw new Error("an aside runs on the Claude Code engine — switch the Mac to it first");
   }
   const here = app.activeSessionId ?? chat;
@@ -1028,12 +1065,14 @@ export interface RemoteSendPayload {
  * chat runs a turn, since the Mac's queue holds text (the phone keeps it).
  */
 export async function runSend(p: RemoteSendPayload): Promise<"sent" | "queued"> {
-  // Item 1120 (contract): a ChatGPT chat is Mac-only; the phone shows its
-  // transcript and a send is refused in one line, before anything opens.
-  if (chatOnCodex(p.new ? null : (p.chat ?? null))) throw new Error(offReason("codex", "phone")!);
+  // ~~Item 1120 (contract): a ChatGPT chat is Mac-only; the phone shows its
+  // transcript and a send is refused in one line, before anything opens.~~
+  // Item 1121 wave 2 (d): a ChatGPT chat is sent as a Claude one is — the
+  // chat opened, its own engine connected (`settleEngine`), then `send`,
+  // which calls `send_codex`. Away alone refuses (it has no ChatGPT sign-in).
   if (p.new) {
     await mustClaim(p.id);
-    return remoteNewChat(p.project ?? null, p.text);
+    return remoteNewChat(p.project ?? null, p.text, () => settleEngine());
   }
   if (p.project && p.project !== app.project?.id && p.chat) {
     await ensureChat(p.chat, p.project);
@@ -1044,11 +1083,17 @@ export async function runSend(p: RemoteSendPayload): Promise<"sent" | "queued"> 
   const images = p.images ?? [];
   const documents = p.documents ?? [];
   const council = p.council ?? null;
-  if (council && isCodex(app.connection?.engine)) throw new Error(offReason("codex", "council")!);
-  if (council && app.connection && app.connection.engine !== "claude-code") throw new Error("a council runs on the Claude Code engine — switch the Mac to it first");
+  // Item 1121 wave 2 (d): the chat's council runs on a ChatGPT chat too (piece (c): ChatGPT seats, the chat
+  // chairs). Checked once the chat's own engine is connected (`ready`, inside `remoteSend`).
+  const ready = async () => {
+    await settleEngine();
+    if (council && app.connection && app.connection.engine !== "claude-code" && !isCodex(app.connection.engine)) {
+      throw new Error("a council runs on the Claude Code engine — switch the Mac to it first");
+    }
+  };
   // Through `remoteSend` with its files (1B's patch note 1): the turn is
   // not his typed input, and a busy chat refuses rather than queues.
-  return remoteSend(p.chat, p.text, images, documents, council, p.spoken === true);
+  return remoteSend(p.chat, p.text, images, documents, council, p.spoken === true, ready);
 }
 
 // ---- a recurring job's run (item 746) ----

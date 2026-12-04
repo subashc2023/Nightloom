@@ -26,6 +26,8 @@ export interface EngineCaps {
   saveEdit: Cap;
   /** Where helper subagents fork from (the transcript's "Fork helpers from here", `/fork`). */
   fork: Cap;
+  /** Item 1121 wave 2 (d): Fork from here — a new chat that starts from a message (the phone's `fork` op). */
+  forkChat: Cap;
   editResend: Cap;
   asides: Cap;
   compact: Cap;
@@ -48,6 +50,7 @@ const ALL: EngineCaps = {
   rewindFiles: true,
   saveEdit: true,
   fork: true,
+  forkChat: true,
   editResend: true,
   asides: true,
   compact: true,
@@ -114,7 +117,8 @@ const CODEX: EngineCaps = {
   cacheChip: "ChatGPT plan: tokens only, no cache timer or cost",
   subagents: "Subagents run on Claude",
   home: CODEX_HOME,
-  phone: "This chat is on ChatGPT, which runs on the Mac only. Send from the Mac.",
+  // ~~"This chat is on ChatGPT, which runs on the Mac only. Send from the Mac."~~ — item 1121 wave 2 (d): the
+  // phone with the Mac reachable runs a ChatGPT chat as the window does; Away alone refuses (Rust's `PHONE_REFUSAL`).
   planGauges: "The plan gauges are the Claude plan's",
   autoResume: "A ChatGPT reply cut by a restart is not resumed; the next message continues its thread",
 };
@@ -160,7 +164,9 @@ export function actCap(op: string): keyof EngineCaps | null {
     case "rewind":
     case "unrewind":
       return "rewind";
+    // Item 1121 wave 2 (d): the phone's fork is Fork from here (a new chat); the checkpoint is the helpers' fork point.
     case "fork":
+      return "forkChat";
     case "checkpoint":
       return "fork";
     case "compact":

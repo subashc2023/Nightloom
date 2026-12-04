@@ -22,6 +22,8 @@ vi.mock("./api", async (importOriginal) => ({
   powerHold: vi.fn(async () => null),
   promptPending: vi.fn(async () => null),
   claudeAuthStatus: vi.fn(async () => null),
+  compactClaude: vi.fn(async () => ({ turn: "turn-3" })),
+  forkSession: vi.fn(),
 }));
 
 const api = await import("./api");
@@ -189,16 +191,57 @@ describe("the hand-off on a ChatGPT chat (1121 wave 2 (c))", () => {
 });
 
 describe("the phone", () => {
-  it("phone send refused, in one line, before anything opens", async () => {
+  // ~~"phone send refused, in one line, before anything opens"~~ — item 1121 wave 2 (d): it goes, as a Claude chat's does.
+  it("1121d: a phone send into a ChatGPT chat goes through send_codex, never Claude Code's or the provider's send", async () => {
     app.connection = CONN;
-    await expect(runSend({ id: 1, chat: CHAT, text: "hi" })).rejects.toThrow("This chat is on ChatGPT, which runs on the Mac only. Send from the Mac.");
-    expect(sendCodex).not.toHaveBeenCalled();
-    // By the chat's own recorded choice too, whatever is on screen.
+    sendCodex.mockResolvedValueOnce(TURN());
+    await expect(runSend({ id: 1, chat: CHAT, text: "from the phone" })).resolves.toBe("sent");
+    await vi.waitFor(() => expect(sendCodex).toHaveBeenCalledTimes(1));
+    expect(sendCodex.mock.calls[0][0]).toBe("from the phone");
+    expect(api.sendAgent).not.toHaveBeenCalled();
+    expect(api.send).not.toHaveBeenCalled();
+    // By the chat's own recorded choice, whatever is on screen.
     app.connection = null;
     app.draft.engine = "claude-code";
     chatChoice.choices.chats["gpt-chat"] = { engine: "codex", provider: "", model: "", agentModel: "", codexModel: "" };
     expect(chatOnCodex("gpt-chat")).toBe(true);
     expect(chatOnCodex("some-claude-chat")).toBe(false);
+  });
+  it("1121d: a phone council on a ChatGPT chat goes with send_codex (piece (c)'s seats), not refused", async () => {
+    app.connection = CONN;
+    sendCodex.mockResolvedValueOnce(TURN());
+    const council = { seats: ["gpt-5.5", "gpt-5.5-codex"], mode: "answer" } as never;
+    await expect(runSend({ id: 2, chat: CHAT, text: "weigh in", council })).resolves.toBe("sent");
+    await vi.waitFor(() => expect(sendCodex).toHaveBeenCalledTimes(1));
+    expect(sendCodex.mock.calls[0][5]).toBeTruthy();
+  });
+  it("1121d: a phone send while a ChatGPT reply runs is queued on the Mac (it goes when the reply ends), never dropped", async () => {
+    app.connection = CONN;
+    app.busy = true;
+    await expect(runSend({ id: 3, chat: CHAT, text: "and this" })).resolves.toBe("queued");
+    expect(sendCodex).not.toHaveBeenCalled();
+    app.busy = false;
+  });
+  it("1121d: the phone's send waits for the chat's own engine — a ChatGPT chat opened while Claude Code is connected connects ChatGPT first", async () => {
+    const CC = { ...(CONN as object), engine: "claude-code", provider: "claude-code" } as never;
+    app.connection = CC;
+    app.draft.engine = "claude-code";
+    chatChoice.choices.chats[CHAT] = { engine: "codex", provider: "codex", model: "", agentModel: "", codexModel: "" };
+    const ready = chatChoice.ready;
+    chatChoice.ready = true;
+    chatChoice.shownFor = "a-claude-chat";
+    connect.mockResolvedValue(OK);
+    sendCodex.mockResolvedValueOnce(TURN());
+    try {
+      await expect(runSend({ id: 4, chat: CHAT, text: "to ChatGPT" })).resolves.toBe("sent");
+      expect(app.draft.engine).toBe("codex");
+      expect(app.connection?.engine).toBe("codex");
+      await vi.waitFor(() => expect(sendCodex).toHaveBeenCalledTimes(1));
+      expect(api.sendAgent).not.toHaveBeenCalled();
+    } finally {
+      chatChoice.ready = ready;
+      connect.mockReset();
+    }
   });
   it("phone rail refuses codex: no engine or model change from the phone; the rail names the engine and its model", () => {
     app.draft.codexModel = "gpt-5.5";
@@ -207,11 +250,21 @@ describe("the phone", () => {
     app.draft.engine = "claude-code";
     expect(() => checkRail({ engine: "codex" } as never)).toThrow("ChatGPT chats are set on the Mac");
   });
-  it("a log-rewriting action from the phone is refused (1121: the Mac runs them; the phone's half is wave 2)", async () => {
+  // ~~"a log-rewriting action from the phone is refused (1121: the Mac runs them; the phone's half is wave 2)"~~
+  it("1121d: the phone's actions run as the Mac's do; what the Mac refuses on ChatGPT says the Mac's line", async () => {
     app.connection = CONN;
-    await expect(runAct(CHAT, null, { op: "rewind", to: 0 } as never)).rejects.toThrow("This chat is on ChatGPT, which runs on the Mac only. Send from the Mac.");
-    await expect(runAct(CHAT, null, { op: "compact" } as never)).rejects.toThrow("This chat is on ChatGPT, which runs on the Mac only");
-    // A middle cut is refused for its own reason, on every surface.
+    app.events = [{ event: "user_message", text: "hi" }, { event: "agent_session", agent: "codex", session: "thread-1" }] as never;
+    // Compact: the Mac's own command (Codex compacts on OpenAI's server), not the API engine's.
+    await expect(runAct(CHAT, null, { op: "compact" } as never)).resolves.toMatchObject({ chat: CHAT });
+    expect(api.compactClaude).toHaveBeenCalledWith(CHAT, null, "click", "phone");
+    // Fork from here: a new chat (wave 1 forks the thread at its first send).
+    vi.mocked(api.forkSession).mockResolvedValueOnce({ events: [], session: "fork-1" } as never);
+    await expect(runAct(CHAT, null, { op: "fork", upto: 0 } as never)).resolves.toMatchObject({ chat: "fork-1" });
+    app.activeSessionId = CHAT;
+    // Still refused, each with its own reason.
     await expect(runAct(CHAT, null, { op: "remove", index: 1 } as never)).rejects.toThrow("Codex's history can only be cut from its end");
+    await expect(runAct(CHAT, null, { op: "edit", index: 0, text: "x", mode: "save" } as never)).rejects.toThrow("cannot be reworded");
+    await expect(runAct(CHAT, null, { op: "checkpoint", index: 0 } as never)).rejects.toThrow("Helpers fork for subagents");
+    expect(toastTexts().some((t) => t.includes("runs on the Mac only"))).toBe(false);
   });
 });

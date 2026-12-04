@@ -56,10 +56,14 @@ pub use engine::{AGENT, CodexEngine, CodexLimit, CodexOutcome, CodexSpec, is_cod
 pub use models::CodexModel;
 pub use status::{CodexStatus, codex_status};
 
-/// The one line a phone's send to a Codex chat is refused with: this
-/// build's Codex chats run on the Mac only.
+/// The one line Away (the server, `serve.rs`) refuses a ChatGPT chat's
+/// send and aside with: it has no ChatGPT sign-in, and the chat's Codex
+/// thread lives on the Mac. ~~"This chat runs on ChatGPT (Codex), which
+/// works on the Mac only for now."~~ — item 1121 wave 2 (d): the phone
+/// with the Mac reachable runs a ChatGPT chat as the window does, so the
+/// refusal is Away's alone and says so.
 pub const PHONE_REFUSAL: &str =
-    "This chat runs on ChatGPT (Codex), which works on the Mac only for now.";
+    "This chat runs on ChatGPT, which Away cannot reach — send it when your Mac is awake.";
 
 /// Why removing or restoring one message or one block is refused in a
 /// ChatGPT chat (item 1121's contract): everything else follows the log by
