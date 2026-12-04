@@ -783,8 +783,10 @@ export function tabTitle(
     case "project":
       return projects.find((p) => p.id === content.id)?.name ?? "Project";
     case "aside": {
+      // Item 1139: no "Aside · " prefix — the strip marks an aside with its
+      // glyph (the sidebar's asides spark), so the name gets the width.
       const s = sessions.find((x) => x.id === content.session);
-      return `Aside · ${chatLabel(s, content.session.slice(0, 8))}`;
+      return chatLabel(s, content.session.slice(0, 8));
     }
     case "chat": {
       if (content.session === null) return "New chat";
@@ -794,7 +796,8 @@ export function tabTitle(
     case "attachment":
       return content.name;
     case "subagent":
-      return `Agent · ${content.name}`;
+      // Item 1139, the same class: the strip's agent glyph says the kind.
+      return content.name;
     case "file":
       return baseName(content.path);
     case "thread":
@@ -849,7 +852,9 @@ export function tabGlyph(content: TabContent): IconName {
     case "attachment":
       return content.media === "image" ? "read" : "download";
     case "subagent":
-      return "think";
+      // Item 1139: its own glyph — with "Agent · " gone from the name, the
+      // spark would read as an aside's in Classic's strip.
+      return "agent";
     case "file":
       return "read";
     case "thread":

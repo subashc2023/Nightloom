@@ -73,8 +73,9 @@
       }}
       oncontextmenu={(e) => T.openMenu(e, t)}
     >
-      <!-- Item 1136 (his direction): no kind glyph; the name has the tab. The
-           kind is in the name ("Aside · …", "Agent · …") and the hover. -->
+      <!-- Item 1136 (his direction): no kind glyph; the name has the tab.
+           Item 1139 (his direction): an aside's (and a subagent's) kind is a
+           small glyph before the name, not words in it; the hover says it. -->
       {#if T.renamingTab === t.id}
         <input autocorrect="off" autocapitalize="off" spellcheck="false"
           class="name rename"
@@ -100,6 +101,7 @@
              when neither holds. -->
         <span class="state">{#if T.needsYou(t)}<span class="dot needs" use:tip={"Waiting on you"}></span>{:else if T.running(t)}<span class="dot run" use:tip={"A turn is running"}></span>{:else if u}<UnreadDot on={u.on} hint={u.hint} />{/if}</span>
         {#if f}<span class="fork" role="img" aria-label={f.tip} use:tip={f.tip}>{FORK_GLYPH}</span>{/if}
+        {#if T.kindMark(t)}{@const km = T.kindMark(t)!}<span class="kind" class:aside={km.aside} role="img" aria-label={km.label}><Icon name={km.icon} size={11} /></span>{/if}
         <span class="name">{T.title(t)}</span>
         <!-- Item 1136: the fuel line (1034b) as the tab's underline, under the
              name's start, in no column. -->
@@ -173,6 +175,7 @@
     style:transition-duration="{T.SNAP_MS}ms"
   >
     {#if T.fork(T.ghost.tab)}<span class="fork" aria-hidden="true">{FORK_GLYPH}</span>{/if}
+    {#if T.kindMark(T.ghost.tab)}{@const gk = T.kindMark(T.ghost.tab)!}<span class="kind" class:aside={gk.aside} aria-hidden="true"><Icon name={gk.icon} size={11} /></span>{/if}
     <span class="name">{T.title(T.ghost.tab)}</span>
   </div>
 {/if}
@@ -339,6 +342,19 @@
     color: var(--dim);
     font-size: 0.95em;
     line-height: 1;
+  }
+  /* Item 1139: the kind's glyph (an aside's spark in the accent, as on its
+     sidebar row; a subagent's in the dim ink). Never shrinks, like the fork
+     mark, so a narrow tab cuts the name and keeps the mark. */
+  .kind {
+    flex-shrink: 0;
+    display: inline-flex;
+    margin-right: 5px;
+    color: var(--dim);
+    line-height: 0;
+  }
+  .kind.aside {
+    color: var(--accent-ink, var(--accent));
   }
   .name {
     flex: 1 1 auto;

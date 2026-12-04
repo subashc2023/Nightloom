@@ -51,7 +51,8 @@ export function asidesListedOf(session: string): Aside[] {
 }
 
 /** The name an aside tab shows (item 265): the thread's own, or null
- *  when it has none (the tab keeps "Aside · <chat>"). */
+ *  when it has none (the tab keeps its chat's name; item 1139: the strip's
+ *  aside glyph, not an "Aside · " prefix, says it is an aside). */
 export function asideTabName(session: string, thread: number | undefined): string | null {
   void asideTick.n;
   void app.activeSessionId;

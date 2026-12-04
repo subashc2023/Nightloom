@@ -49,7 +49,7 @@ describe("the Agent row's tab (backlog 160)", () => {
     const c = agentCallContent("c1", { id: "toolu_p", input: { description: "Read and summarize ACE paper", model: "sonnet" } });
     expect(c).toEqual({ kind: "subagent", session: "c1", toolUseId: "toolu_p", name: "Read and summarize ACE paper" });
     expect(tabs.parseContentDrag(JSON.stringify(c))).toEqual(c);
-    expect(tabs.tabTitle(c, [])).toBe("Agent · Read and summarize ACE paper");
+    expect(tabs.tabTitle(c, [])).toBe("Read and summarize ACE paper") // item 1139: the glyph says the kind;
     // No description: the type, then the word.
     expect(agentCallContent("c1", { id: "x", input: { subagent_type: "Explore" } }).name).toBe("Explore");
     expect(agentCallContent("c1", { id: "x", input: null }).name).toBe("subagent");

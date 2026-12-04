@@ -318,7 +318,7 @@ describe("tabTitle", () => {
       "Project",
     );
     expect(tabTitle({ kind: "aside", session: "abcdef123456" }, sessions)).toBe(
-      "Aside · q5 sweep",
+      "q5 sweep" // item 1139: no prefix; the strip glyph marks it,
     );
   });
 });
@@ -473,7 +473,7 @@ describe("a subagent's transcript as a tab (backlog 152)", () => {
   const sub: TabContent = { kind: "subagent", session: "a", toolUseId: "toolu_1", name: "Survey the crate" };
 
   it("is keyed by chat and call, titled by the task, and goes with its chat", () => {
-    expect(tabTitle(sub, [])).toBe("Agent · Survey the crate");
+    expect(tabTitle(sub, [])).toBe("Survey the crate") // item 1139;
     expect(sameContent(sub, { ...sub, name: "renamed" })).toBe(true);
     expect(sameContent(sub, { ...sub, toolUseId: "toolu_2" })).toBe(false);
     expect(sameContent(sub, { ...sub, session: "b" })).toBe(false);
