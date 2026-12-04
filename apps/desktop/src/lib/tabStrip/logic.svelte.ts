@@ -54,8 +54,18 @@ export function tabStripLogic(props: () => TabStripLogicProps) {
   function title(t: tabs.Tab): string {
     // A named aside is called by its name (item 265).
     const named = t.content.kind === "aside" ? asideTabName(t.content.session, t.content.thread) : null;
-    if (named) return `Aside · ${named}`;
+    if (named) return named;
     return tabs.tabTitle(t.content, app.sessions, app.projects);
+  }
+
+  /** Item 1139: the kind's mark before the name, in place of the words
+   *  "Aside · " / "Agent · " that took the tab's width. An aside carries the
+   *  sidebar's asides spark in the accent; a subagent's transcript the agent
+   *  glyph. Every other kind is told by its name (item 1136). */
+  function kindMark(t: tabs.Tab): { icon: "think" | "agent"; label: string; aside: boolean } | null {
+    if (t.content.kind === "aside") return { icon: "think", label: "Aside", aside: true };
+    if (t.content.kind === "subagent") return { icon: "agent", label: "Subagent", aside: false };
+    return null;
   }
 
   function draft(t: tabs.Tab): boolean {
@@ -118,11 +128,11 @@ export function tabStripLogic(props: () => TabStripLogicProps) {
         : c.kind === "project"
           ? `${title(t)} — a project`
           : c.kind === "aside"
-            ? `${title(t)} — a side conversation, not in the chat`
+            ? `Aside: ${title(t)} — a side conversation, not in the chat`
             : c.kind === "attachment"
               ? `${title(t)} — an attachment of a message, kept as a tab`
               : c.kind === "subagent"
-                ? `${title(t)} — a subagent's transcript: its calls, results and words`
+                ? `Agent: ${title(t)} — a subagent's transcript: its calls, results and words`
                 : c.kind === "file"
                   ? `${c.path} — a file a reply named, read-only`
                   : c.kind === "thread"
@@ -541,5 +551,6 @@ export function tabStripLogic(props: () => TabStripLogicProps) {
       tabDraft = v;
     },
     title,
+    kindMark,
   };
 }

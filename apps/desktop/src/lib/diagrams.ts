@@ -20,6 +20,7 @@ import { viewGet, viewSet, textKey } from "./viewState";
 import { HTML_CSP_KIT, HTML_SANDBOX, type Scheme } from "./htmlPage";
 import { inlineScript, loadKit, mermaidConfig, type KitTheme } from "./pageKit";
 import { openPicture } from "./pictureOpen";
+import { fromOf } from "./pictureMotion";
 import { readKitTheme } from "./pageTheme";
 import "./diagramBlock.css";
 
@@ -290,7 +291,7 @@ export function dress(el: Element, opts: DiagramOptions = {}): void {
     img.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      openPicture({ src: img.src, alt: img.alt, label: d.kind === "mermaid" ? "Diagram" : "SVG", svg: backing === "paper" });
+      openPicture({ src: img.src, alt: img.alt, label: d.kind === "mermaid" ? "Diagram" : "SVG", svg: backing === "paper", from: fromOf(img) });
     });
     if (backing === "paper") {
       const paper = document.createElement("span");

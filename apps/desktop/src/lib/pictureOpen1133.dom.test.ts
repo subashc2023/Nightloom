@@ -19,7 +19,8 @@ vi.mock("dompurify", async (orig) => {
   return { default: new Proxy(m.default, { get: (t, k) => (k === "isSupported" ? false : Reflect.get(t, k)) }) };
 });
 
-const viewer = () => document.querySelector<HTMLElement>(".pv-over");
+// Item 1138: a closed viewer plays its close (140 ms) marked `data-closing`; the open one is the other.
+const viewer = () => document.querySelector<HTMLElement>(".pv-over:not([data-closing])");
 const click = (el: Element) => {
   el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
   flushSync();
@@ -54,7 +55,7 @@ describe("item 1133: every picture opens in the one viewer", () => {
     expect(viewer()!.parentElement).toBe(document.body);
     openPicture({ src: "data:image/png;base64,BBBB", label: "two" });
     flushSync();
-    expect(document.querySelectorAll(".pv-over").length).toBe(1);
+    expect(document.querySelectorAll(".pv-over:not([data-closing])").length).toBe(1);
     expect(viewer()!.querySelector("img")!.getAttribute("src")).toBe("data:image/png;base64,BBBB");
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     flushSync();

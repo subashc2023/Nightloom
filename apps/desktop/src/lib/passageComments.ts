@@ -98,6 +98,17 @@ export function chipLabel(c: Pick<PassageComment, "quote" | "source">, max = COM
   return quoteSummary(c.quote, max, opts);
 }
 
+/** Item 1144: every chip's words, in order. Two chips whose words would be
+ *  the same (two comments on parts of one table: "Table · Bits, Value,
+ *  Meaning · 3 rows" twice) name each one's first quoted row instead, so
+ *  they read apart. Pure. */
+export function chipLabels(list: readonly Pick<PassageComment, "quote" | "source">[], max = COMMENT_CHARS, opts: { math?: boolean } = {}): string[] {
+  const base = list.map((c) => chipLabel(c, max, opts));
+  return base.map((l, i) =>
+    base.indexOf(l) === base.lastIndexOf(l) || list[i].source === "diff" ? l : quoteSummary(list[i].quote, max, { ...opts, tableFrom: true }),
+  );
+}
+
 /** The passage as the open comment line shows it: a diff without its
  *  path header (the model still gets the header). Pure. */
 export function shownQuote(c: Pick<PassageComment, "quote" | "source">): string {

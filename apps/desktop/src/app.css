@@ -1049,6 +1049,23 @@ button {
   background: var(--panel);
 }
 
+/* Item 1144: a selection across table rows is one even band per row, cell
+   edge to cell edge, not a patch per cell's text (`tableSelection.ts`). Every
+   rendered table (replies, asides, notes, pages); the text's own highlight is
+   off only in a table that holds such a band. */
+table.tsel ::selection,
+table.tsel::selection {
+  background: transparent;
+}
+table tr.tsel-row > td,
+table tr.tsel-row > th {
+  background: Highlight;
+}
+table tr.tsel-row .katex.math-sel {
+  background: transparent;
+  box-shadow: none;
+}
+
 /* ---- math (KaTeX; its own stylesheet is imported by markdown.ts) ---- */
 
 /* KaTeX sizes itself at 1.21em against body text. That is calibrated for a

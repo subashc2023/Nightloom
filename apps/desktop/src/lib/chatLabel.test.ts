@@ -27,8 +27,8 @@ describe("tab titles (item 462)", () => {
   const sessions = [{ id: "c6fe5cf8", title: HIS, first_user: HIS }];
   it("caps an aside tab's chat name — his screenshot's tooltip", () => {
     const t = tabTitle({ kind: "aside", session: "c6fe5cf8" }, sessions);
-    expect(t.startsWith("Aside · Alright so")).toBe(true);
-    expect(t.length).toBeLessThanOrEqual("Aside · ".length + 60);
+    expect(t.startsWith("Alright so")).toBe(true);
+    expect(t.length).toBeLessThanOrEqual(60);
   });
   it("caps a chat tab's name", () => {
     expect(tabTitle({ kind: "chat", session: "c6fe5cf8" }, [{ id: "c6fe5cf8", title: null, first_user: HIS }]).length).toBeLessThanOrEqual(60);

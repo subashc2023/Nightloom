@@ -207,7 +207,7 @@
     hasDiscardedComment,
     setCommentNote,
   } from "./drafts.svelte";
-  import { chipLabel, commentsMessage, sendableComments, shownQuote, commentLabel, commentWhere, type PassageComment } from "./passageComments";
+  import { chipLabel, chipLabels, commentsMessage, sendableComments, shownQuote, commentLabel, commentWhere, type PassageComment } from "./passageComments";
   import { draftSendTokens } from "./draftCost";
   import { sendWithComments, sentComments } from "./sentComments";
   import { commentRequest, takeCommentFocus } from "./commentRequest.svelte";
@@ -395,6 +395,8 @@
    * one message. The aside's box has none.
    */
   const comments = $derived<PassageComment[]>(aside ? [] : (draft.comments ?? []));
+  // Item 1144: the chips' words, told apart when two would read the same.
+  const commentWords = $derived(chipLabels(comments, undefined, { math: true }));
   /** Item 1146: how many quotes would go (a comment with no words does not; one passage is one quote). */
   const sentCount = $derived(sendableComments(comments).length);
   /** Nothing to send: no words, no chip, no comment. */
@@ -4836,7 +4838,7 @@
         <span class="comment-k">{comments.length === 1 ? "1 comment" : `${comments.length} comments`}</span>
         <!-- Item 881: the chips wrap in a column of their own, so a second row lines up under the first chip, not under the label. -->
         <span class="comment-list">
-        {#each comments as c (c.id)}
+        {#each comments as c, ci (c.id)}
           <span class="comment-chip" class:open={openComment === c.id} data-comment={c.id}>
             <button
               type="button"
@@ -4854,7 +4856,7 @@
             >
               {#if !classic()}<Icon name="pencil" size={11} />{/if}
               <!-- Item 880: the passage's maths typeset (a diff stays as written). -->
-              <span class="comment-q chip-math">“{#if c.source === "diff"}{chipLabel(c)}{:else}<MathText text={chipLabel(c, undefined, { math: true })} />{/if}”</span>
+              <span class="comment-q chip-math">“{#if c.source === "diff"}{chipLabel(c)}{:else}<MathText text={commentWords[ci] ?? chipLabel(c, undefined, { math: true })} />{/if}”</span>
               {#if c.note.trim()}<span class="comment-n">{commentLabel(c.note, 28)}</span>{/if}
             </button>
             <button
@@ -7070,6 +7072,23 @@
     white-space: normal;
     max-height: 6.2em;
     line-height: 1.45;
+    /* Item 1144: a passage taller than the card scrolls inside it, never cut mid-line or mid-row. */
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  /* Item 1144: a quoted table, compact, so a few rows show whole (it was cut
+     mid-row above the comment line); a longer one scrolls. */
+  .comment-quote.rendered:has(:global(table)) {
+    max-height: 9.6em;
+  }
+  .comment-quote.rendered :global(table) {
+    margin: 0.2em 0;
+  }
+  .comment-quote.rendered :global(th),
+  .comment-quote.rendered :global(td) {
+    padding: 0.15em 0.55em;
+    font-size: 11.5px;
+    line-height: 1.4;
   }
   .comment-quote.rendered :global(p) {
     margin: 0.25em 0;

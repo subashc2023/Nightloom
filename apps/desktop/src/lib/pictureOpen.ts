@@ -8,6 +8,8 @@
  */
 import { mount, unmount } from "svelte";
 import PictureViewer from "./PictureViewer.svelte";
+import type { PictureFrom } from "./pictureMotion";
+import { fromOf } from "./pictureMotion";
 
 export interface OpenPicture {
   src: string;
@@ -16,6 +18,8 @@ export interface OpenPicture {
   label?: string;
   /** Drawn on white paper (an SVG whose black lines need it, as the block drew it). */
   svg?: boolean;
+  /** Item 1138: the clicked picture's rectangle; the viewer grows out of it. */
+  from?: PictureFrom;
 }
 
 let shown: { app: Record<string, unknown>; holder: HTMLElement } | null = null;
@@ -25,8 +29,8 @@ export function closePicture(): void {
   const s = shown;
   if (!s) return;
   shown = null;
-  void unmount(s.app);
-  s.holder.remove();
+  // Item 1138: the viewer plays its close (140 ms) before it goes.
+  void Promise.resolve(unmount(s.app, { outro: true })).finally(() => s.holder.remove());
 }
 
 /** Whether the viewer `openPicture` opened is showing. */
@@ -44,7 +48,8 @@ export function openPicture(p: OpenPicture): void {
   document.body.appendChild(holder);
   const app = mount(PictureViewer, {
     target: holder,
-    props: { src: p.src, alt: p.alt ?? p.label ?? "Picture", label: p.label, svg: p.svg ?? false, onclose: closePicture },
+    props: { src: p.src, alt: p.alt ?? p.label ?? "Picture", label: p.label, svg: p.svg ?? false, onclose: closePicture, from: p.from },
+    intro: true,
   });
   shown = { app, holder };
 }
@@ -71,7 +76,7 @@ export function viewable(img: HTMLImageElement, options: ViewableOptions = {}) {
     if (!src) return;
     e.preventDefault();
     e.stopPropagation();
-    openPicture({ src, alt: img.alt, label: opts.label ?? (img.alt || undefined), svg: opts.svg });
+    openPicture({ src, alt: img.alt, label: opts.label ?? (img.alt || undefined), svg: opts.svg, from: fromOf(img) });
   };
   paint();
   img.addEventListener("click", onclick);

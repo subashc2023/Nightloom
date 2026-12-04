@@ -243,7 +243,7 @@ const RULE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
  * `max` characters with an ellipsis. Pure. Item 880: `math: true` keeps each formula as inline
  * `$…$` (never cut inside) for a chip that typesets it with `MathText`; tips and dialogs stay plain.
  */
-export function quoteSummary(text: string, max: number, opts: { math?: boolean } = {}): string {
+export function quoteSummary(text: string, max: number, opts: { math?: boolean; tableFrom?: boolean } = {}): string {
   const plain = opts.math ? (s: string) => s : unfence;
   const lines = (opts.math ? inlineFence(text) : text).split("\n");
   const out: string[] = [];
@@ -254,7 +254,11 @@ export function quoteSummary(text: string, max: number, opts: { math?: boolean }
       while (j < lines.length && /^\s*\|/.test(lines[j])) j++;
       const rows = j - i - 2;
       const shown = heads.length > 4 ? [...heads.slice(0, 3), "…"] : heads;
-      out.push(["Table", ...(shown.length ? [shown.join(", ")] : []), `${rows} ${rows === 1 ? "row" : "rows"}`].join(" · "));
+      // Item 1144: `tableFrom` names the first quoted row's first cell in place of the headers, so two
+      // chips on parts of one table read apart ("Table · from “01” · 2 rows").
+      const first = rows > 0 ? (rowCells(lines[i + 2]).map(unfence).find(Boolean) ?? "") : "";
+      const what = opts.tableFrom && first ? [`from “${first.length > 16 ? `${first.slice(0, 16).trimEnd()}…` : first}”`] : shown.length ? [shown.join(", ")] : [];
+      out.push(["Table", ...what, `${rows} ${rows === 1 ? "row" : "rows"}`].join(" · "));
       i = j - 1;
       continue;
     }

@@ -8,7 +8,9 @@ import classic from "../TabStripClassic.svelte?raw";
 import { twinDrift, twinShape } from "../../test/twins";
 
 /** Members only one look binds, on purpose: its look, not its behaviour. */
-const JARVIS_ONLY: string[] = [];
+// Item 1139: Jarvis has no kind glyph (1136) but marks an aside / a subagent
+// with one; Classic draws every tab's kind glyph already (`tabGlyph`).
+const JARVIS_ONLY: string[] = ["kindMark"];
 const CLASSIC_ONLY: string[] = [];
 
 describe("856: the TabStrip twins share one logic", () => {
