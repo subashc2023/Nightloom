@@ -1879,6 +1879,8 @@ fn main() {
             commands::gemini::gemini_models,
             commands::gemini::connect_gemini,
             commands::gemini::send_gemini,
+            commands::gemini::steer_gemini,
+            commands::gemini::close_aside,
             commands::cli::cli_update,
             commands::cli::flat_canary,
             commands::usage::turn_budget,

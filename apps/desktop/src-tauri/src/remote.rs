@@ -585,7 +585,8 @@ impl Host for DesktopHost {
             project,
             active_chat,
             busy,
-            connected: agent || chat || codex,
+            // Item 1125: the rail on Gemini is connected too.
+            connected: agent || chat || codex || crate::commands::gemini::live(&state),
             engine,
             pending,
             voice: None,

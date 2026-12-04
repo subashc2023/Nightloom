@@ -122,11 +122,26 @@ pub fn record_turn(session: &mut Session, id: &str, turn: u32) {
     session.record_agent_session(AGENT, mark.id());
 }
 
-/// A fork of a Gemini chat: the fork carries its parent's mark at the cut,
-/// flagged to re-seed. Call after the fork's events are copied; nothing is
-/// written when the parent was not on Gemini there.
-pub fn carry_to_fork(fork: &mut Session) {
-    must_reseed(fork);
+/// A fork of a Gemini chat cut before event `upto` of `parent`: the fork
+/// carries the parent's mark in force at the cut, flagged to re-seed.
+/// Call after the fork is made ([`Session::fork_from`] copies no
+/// `AgentSession` handle — wave 1 read the fork's own mark, which was never
+/// there, so a fork's first turn was refused as another engine's chat);
+/// nothing is written when the parent was not on Gemini there.
+pub fn carry_to_fork(parent: &Session, upto: usize, fork: &mut Session) {
+    let at = parent
+        .live_events()
+        .into_iter()
+        .filter(|(i, _)| *i < upto)
+        .filter_map(|(_, e)| match e {
+            SessionEvent::AgentSession { agent, id, .. } if agent == AGENT => Mark::parse(id),
+            _ => None,
+        })
+        .next_back();
+    if let Some(mut at) = at {
+        at.seed = true;
+        fork.record_agent_session(AGENT, at.id());
+    }
 }
 
 /// The log changed in the middle (item 1125 wave 2: a message or block
@@ -219,14 +234,28 @@ mod tests {
         s.record_user("one");
         record_turn(&mut s, "S", 1);
         reply(&mut s, "first");
-        carry_to_fork(&mut s);
-        assert_eq!(plan(&s), Plan::Reseed);
+        let cut = s.events().len();
+        s.record_user("two");
+        record_turn(&mut s, "S", 2);
+        reply(&mut s, "second");
+        // A fork cut before "two": the mark in force there, flagged.
+        let dir = std::env::temp_dir().join(format!("nightloom-1125-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut fork = s.fork_from(&dir, cut).unwrap();
+        assert_eq!(mark(&fork), None, "fork_from copies no handle");
+        carry_to_fork(&s, cut, &mut fork);
+        assert_eq!(mark(&fork).unwrap().id(), "S#1!seed");
+        assert_eq!(plan(&fork), Plan::Reseed);
+        assert!(super::super::engine::can_run_in(&fork).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
 
         let mut c = Session::new();
+        c.record_user("x");
         c.record_agent_session("codex", "T#u1");
         assert_eq!(mark(&c), None);
-        carry_to_fork(&mut c);
-        assert_eq!(c.agent_session(), Some(("codex", "T#u1")));
+        let mut other = Session::new();
+        carry_to_fork(&c, c.events().len(), &mut other);
+        assert_eq!(other.agent_session(), None);
     }
 
     #[test]

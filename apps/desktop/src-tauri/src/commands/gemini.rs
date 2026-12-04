@@ -1,7 +1,8 @@
-//! The `gemini` engine's commands (item 1125 wave 1): Gemini on a Google AI
-//! Pro plan through the Antigravity CLI — status, the model list, connect,
-//! a turn. The engine is [`nightloom_service::gemini`]; the window half
-//! (picker row, Accounts row, routing a Gemini chat's send) is wave 2.
+//! The `gemini` engine's commands (item 1125): Gemini on a Google AI Pro
+//! plan through the Antigravity CLI — status, the model list, connect, a
+//! turn with attachments, Send-now (wave 2), an aside's close — and the
+//! backstops that keep a Gemini chat off the paths built for the other
+//! engines. The engine is [`nightloom_service::gemini`].
 
 #[allow(unused_imports)]
 use crate::*;
@@ -26,6 +27,74 @@ pub(crate) fn live(state: &AppState) -> bool {
 pub(crate) fn disconnect(state: &AppState) {
     state.gemini_live.store(false, Ordering::SeqCst);
     *state.gemini_spec.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
+/// Whether this log is a Gemini chat's.
+pub(crate) fn in_gemini_chat(session: &Session) -> bool {
+    gemini::is_gemini_chat(session)
+}
+
+/// Whether `session` (chat `chat`) runs on Gemini: its log says so, or it
+/// has an engine here (a chat rewound before its first Gemini mark still
+/// keeps its engine — its edits stay off the Claude Code CLI).
+pub(crate) fn on_gemini(state: &AppState, session: &Session) -> bool {
+    in_gemini_chat(session)
+        || state
+            .gemini
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains_key(&session.id)
+}
+
+/// Refuse `what` in a Gemini chat (a turn on another engine would run
+/// without Antigravity's history and end the chat's session).
+pub(crate) fn refuse_in_gemini_chat(session: &Session, what: &str) -> Result<(), String> {
+    if gemini::is_gemini_chat(session) {
+        return Err(format!(
+            "cannot {what} in a Gemini chat: Antigravity keeps its own history, and this log is a record of it"
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `target`'s chat is a Gemini chat, without waiting on its turn
+/// (as [`commands::codex::is_codex_target`]).
+pub(crate) fn is_gemini_target(state: &AppState, target: &chats::Target) -> bool {
+    let Some(id) = target.id() else {
+        return false;
+    };
+    if state
+        .gemini
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .contains_key(id)
+    {
+        return true;
+    }
+    target
+        .try_lock()
+        .ok()
+        .is_some_and(|open| open.as_ref().is_some_and(gemini::is_gemini_chat))
+}
+
+/// `chat`'s engine for something that is not a turn of the rail's (an
+/// aside): the one it has, else one made from the rail's settings when the
+/// rail is on Gemini. `None` when neither.
+pub(crate) fn engine_of(state: &AppState, chat: &str) -> Option<Arc<GeminiEngine>> {
+    let spec = state
+        .gemini_spec
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    match spec {
+        Some(spec) => Some(engine_for(state, chat, spec)),
+        None => state
+            .gemini
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(chat)
+            .cloned(),
+    }
 }
 
 /// A deleted chat's engine goes at once (its `agy acp` is killed).
@@ -153,7 +222,14 @@ fn engine_for(state: &AppState, chat: &str, spec: GeminiSpec) -> Arc<GeminiEngin
 /// `allow_always`, never a provider-engine rule).
 ///
 /// `Err` only when the turn may not run at all (not connected, another
-/// engine's chat). Every other failure is a `GeminiTurn` with `is_error`.
+/// engine's chat, an attachment that could not be saved). Every other
+/// failure is a `GeminiTurn` with `is_error`.
+///
+/// Wave 2: `images`, `documents`, `files` as `send_codex` takes them —
+/// images go as ACP image blocks when Antigravity takes them, else saved
+/// in the chat's attachments folder and named; documents and files are
+/// saved there and named in the message. The log keeps the chips.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn send_gemini(
     app: AppHandle,
@@ -161,6 +237,9 @@ pub(crate) async fn send_gemini(
     power: State<'_, power::Holder>,
     text: String,
     stop_key: Option<String>,
+    images: Option<Vec<ImageInput>>,
+    documents: Option<Vec<DocumentInput>>,
+    files: Option<Vec<nightloom_service::attach::FileInput>>,
 ) -> Result<GeminiOutcome, String> {
     let target = state.chats.target();
     let spec = state
@@ -198,6 +277,16 @@ pub(crate) async fn send_gemini(
         cancel.cancel();
     }
 
+    // A file that cannot be saved refuses the send before anything is
+    // recorded (the draft keeps its chips).
+    let input = gemini::GeminiInput::prepare(
+        &spec.workspace,
+        &chat_id,
+        text,
+        images.unwrap_or_default(),
+        documents.unwrap_or_default(),
+        &files.unwrap_or_default(),
+    )?;
     let engine = engine_for(&state, &chat_id, spec);
     let approver = commands::codex::CodexApprover {
         pending: &state.gate.pending,
@@ -211,11 +300,110 @@ pub(crate) async fn send_gemini(
     };
     let sealed_before = session.write_failure().is_some();
     let outcome = engine
-        .run_turn(session, &text, &cancel, &approver, &mut on_event)
+        .run_turn_with(session, input, &cancel, &approver, &mut on_event)
         .await;
     crate::away::after_turn(&app, away_project.as_deref());
     if !sealed_before && let Some(failure) = session.write_failure() {
         let _ = app.emit("turn-notice", failure.summary());
     }
     outcome
+}
+
+/// Send-now mid-reply on a Gemini chat (item 1125 wave 2): his message goes
+/// into the chat's running turn as a second `session/prompt`, which the
+/// turn's loop sends (`gemini::steer`); the turn's stream carries a
+/// `message_delivered` event and the log records his message after the
+/// reply so far.
+///
+/// `Err("no reply is running")` — Codex's sentence, which the window
+/// matches — when no turn of the chat streams: the window then sends it as
+/// a normal message. Any other `Err` keeps the row queued. `id` is the
+/// window's id for the queued message; absent, one is made.
+#[tauri::command]
+pub(crate) async fn steer_gemini(
+    state: State<'_, AppState>,
+    text: String,
+    images: Option<Vec<ImageInput>>,
+    documents: Option<Vec<DocumentInput>>,
+    files: Option<Vec<nightloom_service::attach::FileInput>>,
+    id: Option<String>,
+) -> Result<(), String> {
+    let not_running = || gemini::steer::NOT_RUNNING.to_string();
+    let target = state.chats.target();
+    let chat = target.id().ok_or_else(not_running)?.to_string();
+    let engine = state
+        .gemini
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&chat)
+        .cloned()
+        .ok_or_else(not_running)?;
+    // Refused before any file is saved when the reply has ended (the
+    // window then sends it normally, which saves them itself).
+    if !engine.takes_steers() {
+        return Err(not_running());
+    }
+    let mut input = gemini::GeminiInput::prepare(
+        &engine.spec().workspace,
+        &chat,
+        text,
+        images.unwrap_or_default(),
+        documents.unwrap_or_default(),
+        &files.unwrap_or_default(),
+    )?;
+    let saved = std::mem::take(&mut input.saved);
+    let id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let answer = engine.steer(&id, input).await;
+    if matches!(&answer, Err(why) if why == gemini::steer::NOT_RUNNING) {
+        gemini::GeminiInput::discard(&saved);
+    }
+    answer
+}
+
+/// An aside card closed (item 1125 wave 2): a Gemini chat's aside session
+/// is let go (its follow-ups would have continued it). `aside` is the key
+/// `ask_aside` took. A no-op for any other chat's aside, so the window may
+/// call it on every close.
+#[tauri::command]
+pub(crate) fn close_aside(state: State<'_, AppState>, aside: String) {
+    let engines: Vec<Arc<GeminiEngine>> = state
+        .gemini
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .values()
+        .cloned()
+        .collect();
+    for engine in engines {
+        engine.forget_aside(&aside);
+    }
+}
+
+#[cfg(test)]
+mod wave2_tests {
+    use super::*;
+
+    #[test]
+    fn another_engines_send_is_refused_in_a_gemini_chat_only() {
+        let mut g = Session::new();
+        g.record_user("hi");
+        g.record_agent_session(ENGINE, "S#1");
+        let refused = refuse_in_gemini_chat(&g, "send with another engine").unwrap_err();
+        assert!(refused.contains("Gemini"), "{refused}");
+        assert!(in_gemini_chat(&g));
+        let mut c = Session::new();
+        c.record_agent_session(commands::codex::ENGINE, "T#u1");
+        assert!(refuse_in_gemini_chat(&c, "send").is_ok());
+        assert!(refuse_in_gemini_chat(&Session::new(), "send").is_ok());
+        // Codex's backstop still holds on its own chats, not on Gemini's.
+        assert!(commands::codex::refuse_middle(&g).is_ok());
+        assert!(commands::codex::refuse_middle(&c).is_err());
+    }
+
+    #[test]
+    fn the_steer_refusal_is_codexs_sentence() {
+        assert_eq!(
+            gemini::steer::NOT_RUNNING,
+            nightloom_service::codex::steer::NOT_RUNNING
+        );
+    }
 }
