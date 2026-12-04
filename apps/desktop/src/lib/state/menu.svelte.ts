@@ -330,7 +330,8 @@ export async function loadContextLimits(kind: string, models: string[]): Promise
 export async function switchGeminiModel(id: string | null, n?: number): Promise<void> {
   if (app.draft.engine !== "gemini") return;
   if (id === null) {
-    addToast(`Gemini's list has no model ${n ?? ""}`.trim());
+    // 1125 review: not installed says the one line, never "no model N".
+    addToast(gemini.status && !gemini.status.installed ? "Install the Antigravity CLI first" : `Gemini's list has no model ${n ?? ""}`.trim());
     return;
   }
   if (app.draft.geminiModel === id) return;

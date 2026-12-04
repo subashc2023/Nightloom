@@ -57,12 +57,13 @@ pub fn find_binary(configured: &str) -> Option<PathBuf> {
     (found.is_absolute() && found.is_file()).then_some(found)
 }
 
-/// The sentence for "not installed", with where it was looked for.
-pub fn not_installed(configured: &str) -> String {
-    format!(
-        "The Antigravity CLI (`{configured}`) is not installed \u{2014} looked on {}. {INSTALL_HINT}",
-        crate::searched_locations().join(", ")
-    )
+/// The one sentence for "not installed" (1125 review: the same words as the greyed picker rows).
+pub const INSTALL_FIRST: &str = "Install the Antigravity CLI first";
+
+/// The sentence for "not installed": [`INSTALL_FIRST`] and nothing else, so a pick that
+/// slips past the greyed row fails in the same words (`configured` is the binary looked for).
+pub fn not_installed(_configured: &str) -> String {
+    INSTALL_FIRST.to_string()
 }
 
 /// The status of the configured CLI. Never fails.
@@ -132,7 +133,7 @@ mod tests {
         let status = status_of("/nonexistent/agy-1125").await;
         assert!(!status.installed);
         assert_eq!(status.signed_in, None);
-        let why = not_installed("agy");
-        assert!(why.contains("not installed") && why.contains("antigravity.google"));
+        assert_eq!(not_installed("agy"), INSTALL_FIRST);
+        assert!(status.install_hint.contains("antigravity.google"));
     }
 }

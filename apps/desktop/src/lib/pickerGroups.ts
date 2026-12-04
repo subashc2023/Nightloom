@@ -286,7 +286,7 @@ export function codexWho(models: readonly CodexModel[], id: string): { name: str
 // ---- the "Gemini" group (item 1125): Google AI Pro through the Antigravity CLI ----
 
 /** Why the Gemini group offers no models yet. */
-export const GEMINI_NOT_INSTALLED = "The Antigravity CLI is not installed";
+export const GEMINI_NOT_INSTALLED = "Install the Antigravity CLI first";
 /** The one row before any Gemini turn has run: the list comes from Antigravity's first session. */
 export const GEMINI_DEFAULT_ROW = "Antigravity's default";
 export const GEMINI_LIST_LATER = "the full list appears after the first Gemini reply";
@@ -367,7 +367,7 @@ export function geminiPaletteRows(models: readonly GeminiModel[], cur: string): 
 export function geminiEngineCard(a: { status: GeminiStatus | null; engine: Engine; hasMessages: boolean; inHome: boolean }): { line: string; disabled: string | null } {
   const line = "Google's Antigravity CLI, billed to your Google AI Pro plan. Its own loop, tools and history.";
   if (a.engine === "gemini") return { line, disabled: null };
-  if (a.status && !a.status.installed) return { line, disabled: `${GEMINI_NOT_INSTALLED}. ${ACCOUNTS_HINT}` };
+  if (a.status && !a.status.installed) return { line, disabled: GEMINI_NOT_INSTALLED };
   if (a.inHome) return { line, disabled: engineCaps("gemini").home as string };
   if (a.hasMessages) return { line, disabled: "Pick a Gemini model from the model button: it starts a linked chat" };
   return { line, disabled: null };

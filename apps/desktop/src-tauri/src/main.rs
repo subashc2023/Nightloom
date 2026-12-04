@@ -2104,6 +2104,27 @@ fn main() {
                 // And every chat's browser (item 508).
                 claude_browser::on_exit(app);
                 away::on_exit(app);
+                // 1125 review: every Gemini chat's `agy acp` ends with the app (a process exit runs no
+                // destructors, so the kill-on-drop alone never fires).
+                if let Some(state) = app.try_state::<AppState>() {
+                    let engines: Vec<_> = state
+                        .gemini
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .values()
+                        .cloned()
+                        .collect();
+                    tauri::async_runtime::block_on(async move {
+                        for engine in engines {
+                            // A running turn holds the engine: never let it hold the quit.
+                            let _ = tokio::time::timeout(
+                                std::time::Duration::from_secs(1),
+                                engine.shutdown(),
+                            )
+                            .await;
+                        }
+                    });
+                }
             }
             // Finder's Open With → Nightloom (nightshift backlog 378): the
             // file becomes a tab, whether the open launched the app or not.

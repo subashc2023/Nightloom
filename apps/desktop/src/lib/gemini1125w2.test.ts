@@ -64,7 +64,7 @@ describe("the Gemini picker group", () => {
     expect(geminiEffortRows(models, "", "high").map((r) => [r.id, r.on])).toEqual([["default", false], ["low", false], ["high", true]]);
   });
   it("the rail card is greyed with why; the limit line and the connect card name Gemini", () => {
-    expect(geminiEngineCard({ status: notInstalled, engine: "claude-code", hasMessages: false, inHome: false }).disabled).toMatch(/not installed/);
+    expect(geminiEngineCard({ status: notInstalled, engine: "claude-code", hasMessages: false, inHome: false }).disabled).toBe("Install the Antigravity CLI first");
     expect(geminiEngineCard({ status: installed, engine: "claude-code", hasMessages: false, inHome: false }).disabled).toBeNull();
     expect(limitLine({ resets_at: null }, Date.now(), "Gemini")).toBe("Gemini plan limit reached.");
     expect(connectErrorAction("gemini", "not installed")?.settings).toBe("accounts");
