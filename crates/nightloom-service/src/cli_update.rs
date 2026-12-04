@@ -167,17 +167,16 @@ pub fn models_in_notes(text: &str, installed: &str, latest: &str) -> Vec<(String
     out
 }
 
-/// `row` is `id`'s own row: the same id, or the id is a dated snapshot of
-/// it (`claude-opus-5-20260901`). A shorter family row that merely
-/// prefixes it (`claude-opus-5` for `claude-opus-5-6`) is not.
+/// `row` is `id`'s own row: the same id, or the id is a dated snapshot or
+/// routing variant of it (`claude-opus-5-20260901`, `claude-opus-5-5[1m]`),
+/// by the price table's own rule (`pricing::lookup`, item 1129 review
+/// finding 7). A shorter family row that merely prefixes it (`claude-opus-5`
+/// for `claude-opus-5-6`) is not.
 fn own_row(row: Option<&str>, id: &str) -> bool {
     let Some(row) = row else { return false };
-    if row == id {
-        return true;
-    }
+    let id = id.to_ascii_lowercase();
     id.strip_prefix(row)
-        .and_then(|rest| rest.strip_prefix('-'))
-        .is_some_and(|d| d.len() == 8 && d.chars().all(|c| c.is_ascii_digit()))
+        .is_some_and(nightloom_providers::pricing::same_model_suffix)
 }
 
 /// Whether Nightloom's Anthropic price and context tables have `id`'s own
@@ -580,6 +579,10 @@ mod tests {
         // Opus 5.6 prefix-matches its family row but has none of its own.
         assert_eq!(table_rows("claude-fable-5-1"), (true, true));
         assert_eq!(table_rows("claude-opus-5-6"), (false, false));
+        // The price table's own rule (item 1129 review, finding 7).
+        assert_eq!(table_rows("claude-opus-5-5[1m]"), (true, true));
+        assert_eq!(table_rows("claude-opus-5-5-2026-12-01"), (true, true));
+        assert!(!table_rows("claude-opus-5#fast").0);
         assert_eq!(table_rows("claude-unknown-9"), (false, false));
     }
 

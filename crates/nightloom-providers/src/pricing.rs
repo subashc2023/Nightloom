@@ -46,6 +46,24 @@ pub struct Price {
     /// Premium rate for prompt tokens written into the cache. Only Anthropic
     /// bills this; elsewhere a cache write is priced as ordinary input.
     pub cache_write: Option<f64>,
+    /// A second rate card for long prompts (blocker 2451: Haiku 5.5 bills a
+    /// request whose prompt is over 100K tokens at 5x, every token of it).
+    /// Absent in prices recorded before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long_prompt: Option<LongPrompt>,
+}
+
+/// The rates a request pays when its whole prompt — fresh input, cache reads
+/// and cache writes together, `Usage::input_tokens` — is over
+/// `above_tokens`. They replace all four rates for that request, output
+/// included (the claude-api skill: "two rate cards, chosen by prompt length").
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LongPrompt {
+    pub above_tokens: u64,
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: Option<f64>,
+    pub cache_write: Option<f64>,
 }
 
 const fn p(input: f64, output: f64) -> Price {
@@ -54,6 +72,7 @@ const fn p(input: f64, output: f64) -> Price {
         output,
         cache_read: None,
         cache_write: None,
+        long_prompt: None,
     }
 }
 
@@ -63,6 +82,7 @@ const fn pc(input: f64, output: f64, cache_read: f64) -> Price {
         output,
         cache_read: Some(cache_read),
         cache_write: None,
+        long_prompt: None,
     }
 }
 
@@ -72,10 +92,14 @@ const fn pcw(input: f64, output: f64, cache_read: f64, cache_write: f64) -> Pric
         output,
         cache_read: Some(cache_read),
         cache_write: Some(cache_write),
+        long_prompt: None,
     }
 }
 
 const PER_MTOK: f64 = 1_000_000.0;
+
+/// Haiku 5.5's long-prompt threshold, in prompt tokens (blocker 2451).
+const HAIKU_5_5_LONG_ABOVE: u64 = 100_000;
 
 impl Price {
     /// What one request's [`Usage`] costs, in USD.
@@ -91,10 +115,30 @@ impl Price {
         let write = usage.cache_write_tokens.unwrap_or(0);
         let full = usage.uncached_input_tokens();
         let rate = |tokens: u64, rate: f64| tokens as f64 * rate / PER_MTOK;
-        rate(full, self.input)
-            + rate(read, self.cache_read.unwrap_or(self.input))
-            + rate(write, self.cache_write.unwrap_or(self.input))
-            + rate(usage.output_tokens, self.output)
+        let (input, output, cache_read, cache_write) = match self.long_prompt {
+            Some(l) if usage.input_tokens > l.above_tokens => {
+                (l.input, l.output, l.cache_read, l.cache_write)
+            }
+            _ => (self.input, self.output, self.cache_read, self.cache_write),
+        };
+        rate(full, input)
+            + rate(read, cache_read.unwrap_or(input))
+            + rate(write, cache_write.unwrap_or(input))
+            + rate(usage.output_tokens, output)
+    }
+}
+
+/// `base` with `long`'s rates for a prompt over `above` tokens.
+const fn tiered(base: Price, above: u64, long: Price) -> Price {
+    Price {
+        long_prompt: Some(LongPrompt {
+            above_tokens: above,
+            input: long.input,
+            output: long.output,
+            cache_read: long.cache_read,
+            cache_write: long.cache_write,
+        }),
+        ..base
     }
 }
 
@@ -155,7 +199,8 @@ pub enum Match {
     Exact,
     /// The id is the row plus a release date (`-20260101`, `-2026-01-01`), a
     /// three-digit version (`-001`), or a routing variant (`:batch`, `@…`,
-    /// `[1m]`, `#fast`): the same model, the row's price is its own.
+    /// `[1m]`): the same model, the row's price is its own. Not `#fast`: fast
+    /// mode bills at a premium, so it has rows of its own.
     Snapshot,
     /// The id is the row plus anything else — a newer point release
     /// (`claude-fable-5-2` read as `claude-fable-5`), a sibling (`gpt-4o-mini`
@@ -179,9 +224,9 @@ impl Lookup {
 }
 
 /// Whether `rest` (what follows a row's id inside a model id) names the same
-/// model: a date, a three-digit version, or a routing variant.
-fn same_model_suffix(rest: &str) -> bool {
-    const VARIANT: [char; 4] = [':', '@', '[', '#'];
+/// model: a date, a three-digit version, or a routing variant (not `#fast`).
+pub fn same_model_suffix(rest: &str) -> bool {
+    const VARIANT: [char; 3] = [':', '@', '['];
     if rest.is_empty() || rest.starts_with(VARIANT) {
         return true;
     }
@@ -306,11 +351,27 @@ const ANTHROPIC: &[(&str, Price)] = &[
     ("claude-mythos-5-2", pcw(8.0, 40.0, 0.2, 10.0)),
     ("claude-mythos-5-1", pcw(10.0, 50.0, 0.25, 12.5)),
     ("claude-mythos-5", pcw(10.0, 50.0, 1.0, 12.5)),
-    // Haiku 5.5 bills by prompt length: these are the rates for a prompt of
-    // 100K tokens or fewer; above that, $0.50 / $2.50, cache read $0.05,
-    // write $0.625 (5x). One row cannot hold both, so a long prompt is
-    // understated here.
-    ("claude-haiku-5-5", pcw(0.1, 0.5, 0.01, 0.125)),
+    // Haiku 5.5 bills by prompt length (blocker 2451, his answer: accurate):
+    // a prompt of 100K tokens or fewer at $0.10 / $0.50, cache read $0.01,
+    // write $0.125; over 100K, every token of the request at 5x. "Over" is
+    // the whole prompt (input + cache reads + cache writes) strictly above
+    // 100,000, as Claude Code 2.1.336's own cost code tests it.
+    (
+        "claude-haiku-5-5",
+        tiered(
+            pcw(0.1, 0.5, 0.01, 0.125),
+            HAIKU_5_5_LONG_ABOVE,
+            pcw(0.5, 2.5, 0.05, 0.625),
+        ),
+    ),
+    // Fast mode (1129 review, finding 6): its own price, not the model's.
+    // The claude-api skill: Opus 5.5 fast "$8 / $40 per MTok (2x the standard
+    // price)". Cache read and write at 2x too: `inferred` from Claude Code
+    // 2.1.336's cost table (8/40, write 10, read 0.4; 16/80, write 20, read
+    // 0.4) and ~/.claude/usage-rates.json (same read multiple as standard).
+    // Any other `#fast` id is a sibling of its base row and raises the notice.
+    ("claude-opus-5-5#fast", pcw(8.0, 40.0, 0.4, 10.0)),
+    ("claude-fable-5-2#fast", pcw(16.0, 80.0, 0.4, 20.0)),
 ];
 
 /// OpenAI. Every row stops at a read discount: cache writes are neither
@@ -395,12 +456,20 @@ const OPENROUTER: &[(&str, Price)] = &[
     // dot, so that row never matched (OpenRouter lists no such id; removed)
     // and `anthropic/claude-fable-5.1` read Fable 5's row (cache reads 4x).
     // 5.2, Opus 5.5 and Sonnet 5.5 read their 5.0 rows; Haiku 5.5 and Opus
-    // 4.1 had none. Haiku 5.5's rates are its <=100K-token-prompt tier.
+    // 4.1 had none. Haiku 5.5 is tiered as in the native table (OpenRouter
+    // publishes the same split as `overrides`, `min_prompt_tokens` 100000).
     ("anthropic/claude-fable-5.2", pcw(8.0, 40.0, 0.2, 10.0)),
     ("anthropic/claude-fable-5.1", pcw(10.0, 50.0, 0.25, 12.5)),
     ("anthropic/claude-opus-5.5", pcw(4.0, 20.0, 0.2, 5.0)),
     ("anthropic/claude-sonnet-5.5", pcw(2.0, 10.0, 0.1, 2.5)),
-    ("anthropic/claude-haiku-5.5", pcw(0.1, 0.5, 0.01, 0.125)),
+    (
+        "anthropic/claude-haiku-5.5",
+        tiered(
+            pcw(0.1, 0.5, 0.01, 0.125),
+            HAIKU_5_5_LONG_ABOVE,
+            pcw(0.5, 2.5, 0.05, 0.625),
+        ),
+    ),
     ("anthropic/claude-opus-4.1", pcw(15.0, 75.0, 1.5, 18.75)),
     ("anthropic/claude-fable-5", pcw(10.0, 50.0, 1.0, 12.5)),
     ("anthropic/claude-opus-5", pcw(5.0, 25.0, 0.5, 6.25)),
@@ -425,8 +494,12 @@ const OPENROUTER: &[(&str, Price)] = &[
     ("openai/gpt-5.4-nano", pc(0.2, 1.25, 0.02)),
     ("openai/gpt-5.5", pc(5.0, 30.0, 0.5)),
     ("openai/gpt-5.6-luna", pcw(0.2, 1.2, 0.02, 0.25)),
-    ("openai/gpt-5.6-sol", pcw(2.5, 15.0, 0.25, 3.125)),
+    // Item 1129 review finding 3: re-read from openrouter.ai/api/v1/models
+    // 2026-12-03 6:58 PM (was 2.5 / 15 / 0.25 / 3.125, half today's rate).
+    ("openai/gpt-5.6-sol", pcw(5.0, 30.0, 0.5, 6.25)),
     ("openai/gpt-5.6-terra", pcw(2.0, 12.0, 0.2, 2.5)),
+    // Finding 3: OpenRouter no longer lists the next two ids (2026-12-03);
+    // kept, flagged, for sessions that recorded them.
     ("google/gemini-2.5-pro", pc(1.25, 10.0, 0.125)),
     ("google/gemini-2.5-flash", pc(0.3, 2.5, 0.03)),
     ("google/gemini-2.5-flash-lite", pc(0.1, 0.4, 0.01)),
@@ -435,16 +508,19 @@ const OPENROUTER: &[(&str, Price)] = &[
     ("google/gemini-3.1-pro-preview", pc(2.0, 12.0, 0.2)),
     ("google/gemini-3.5-flash", pc(1.5, 9.0, 0.15)),
     ("google/gemini-3.6-flash", pc(0.75, 3.75, 0.075)),
-    ("google/gemini-3.7-flash", pc(0.375, 1.875, 0.0375)),
+    // Finding 3, 2026-12-03 6:58 PM (was 0.375 / 1.875 / 0.0375).
+    ("google/gemini-3.7-flash", pc(0.75, 3.75, 0.075)),
     ("deepseek/deepseek-v4-flash", pc(0.0798, 0.1596, 0.016)),
-    ("deepseek/deepseek-v4-pro", pc(0.66, 1.98, 0.022)),
+    // Finding 3, 2026-12-03 6:58 PM (was 0.66 / 1.98 / 0.022).
+    ("deepseek/deepseek-v4-pro", pc(0.89, 1.5069, 0.2)),
     ("x-ai/grok-4.3", pc(1.25, 2.5, 0.2)),
     ("x-ai/grok-4.5", pc(2.0, 6.0, 0.3)),
     ("x-ai/grok-4.6", pc(2.0, 6.0, 0.5)),
     ("x-ai/grok-4.20", pc(1.25, 2.5, 0.2)),
     ("moonshotai/kimi-k2.6", pc(0.5605, 2.36, 0.0944)),
     ("moonshotai/kimi-k2.7-code", pc(0.71, 3.5, 0.15)),
-    ("moonshotai/kimi-k3", pc(3.0, 15.0, 0.3)),
+    // Finding 3, 2026-12-03 6:58 PM (was 3 / 15 / 0.3).
+    ("moonshotai/kimi-k3", pc(0.192, 16.0, 0.182)),
     ("qwen/qwen3.6-27b", p(0.289, 2.4)),
     (
         "qwen/qwen3.6-plus",
@@ -453,9 +529,11 @@ const OPENROUTER: &[(&str, Price)] = &[
             output: 1.95,
             cache_read: None,
             cache_write: Some(0.4062),
+            long_prompt: None,
         },
     ),
-    ("meta-llama/llama-4-maverick", p(0.2, 0.8)),
+    // Finding 3, 2026-12-03 6:58 PM (was 0.2 / 0.8, no cache read).
+    ("meta-llama/llama-4-maverick", pc(0.35, 1.0, 0.17)),
     ("meta-llama/llama-4-scout", p(0.1, 0.3)),
 ];
 
@@ -717,6 +795,53 @@ mod tests {
         // A local server's model is unpriced by nature: no notice.
         assert_eq!(lookup(OpenaiChat, "llama3.1:8b"), None);
         assert_eq!(notice_text(OpenaiChat, "llama3.1:8b"), None);
+    }
+
+    #[test]
+    fn a_1129_fast_mode_is_its_own_row_and_an_unknown_fast_is_a_sibling() {
+        use ProviderKind::*;
+        let f = lookup(Anthropic, "claude-opus-5-5#fast").unwrap();
+        assert_eq!((f.matched, f.row), (Match::Exact, "claude-opus-5-5#fast"));
+        assert_eq!((f.price.input, f.price.output), (8.0, 40.0));
+        assert_eq!(
+            how(Anthropic, "claude-fable-5-2#fast"),
+            Some((Match::Exact, "claude-fable-5-2#fast"))
+        );
+        // No row of its own: priced as the standard model, and said so.
+        assert_eq!(
+            how(Anthropic, "claude-opus-5#fast"),
+            Some((Match::Sibling, "claude-opus-5"))
+        );
+        assert!(notice_text(Anthropic, "claude-opus-5#fast").is_some());
+    }
+
+    #[test]
+    fn a_2451_haiku_5_5_bills_a_prompt_over_100k_at_the_long_rate() {
+        let h = price(ProviderKind::Anthropic, "claude-haiku-5-5").unwrap();
+        // 60K fresh + 40K cache reads = exactly 100K: the short card.
+        let at = usage(100_000, 1_000, Some(40_000), None);
+        let short = 60_000.0 * 0.1 + 40_000.0 * 0.01 + 1_000.0 * 0.5;
+        assert!((h.cost(&at) - short / 1e6).abs() < 1e-12, "{}", h.cost(&at));
+        // One more prompt token, counted from cache writes: every token at 5x.
+        let over = usage(100_001, 1_000, Some(40_000), Some(1));
+        let long = 60_000.0 * 0.5 + 40_000.0 * 0.05 + 0.625 + 1_000.0 * 2.5;
+        assert!(
+            (h.cost(&over) - long / 1e6).abs() < 1e-12,
+            "{}",
+            h.cost(&over)
+        );
+        // OpenRouter's row splits the same way.
+        let or = price(ProviderKind::Openrouter, "anthropic/claude-haiku-5.5").unwrap();
+        assert_eq!(or.cost(&over), h.cost(&over));
+        // An untiered row ignores prompt length.
+        let s = price(ProviderKind::Anthropic, "claude-sonnet-5-5").unwrap();
+        assert!(s.long_prompt.is_none());
+        // A price recorded before the field existed still reads.
+        let old: Price = serde_json::from_str(
+            r#"{"input":1.0,"output":2.0,"cache_read":null,"cache_write":null}"#,
+        )
+        .unwrap();
+        assert_eq!(old.long_prompt, None);
     }
 
     #[test]
