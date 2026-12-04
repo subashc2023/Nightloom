@@ -16,7 +16,7 @@ function mem(): Pick<Storage, "getItem" | "setItem"> & { data: Record<string, st
 
 const two: PassageComment[] = [
   { id: 4, quote: "the first passage\nover two lines", source: "reply", ordinal: 2, note: "why this?" },
-  { id: 5, quote: "another bit", source: "message", ordinal: 1, note: "and this" },
+  { id: 5, quote: "another bit", source: "message", ordinal: 1, note: "" },
 ];
 
 beforeEach(() => {
@@ -33,7 +33,7 @@ describe("sentComments (item 892)", () => {
     expect(back?.typed).toBe("and my own words");
     expect(back?.comments.map((c) => [c.quote, c.note, c.source, c.ordinal])).toEqual([
       ["the first passage\nover two lines", "why this?", "reply", 2],
-      ["another bit", "and this", "message", 1],
+      ["another bit", "", "message", 1],
     ]);
   });
 
@@ -70,7 +70,7 @@ describe("sentComments (item 892)", () => {
     expect(back?.typed).not.toContain(">");
     restoreComments("chat", back!.comments);
     expect(draftComments("chat").map((c) => c.quote)).toEqual(["the first passage\nover two lines", "another bit"]);
-    expect(draftComments("chat").map((c) => c.note)).toEqual(["why this?", "and this"]);
+    expect(draftComments("chat").map((c) => c.note)).toEqual(["why this?", ""]);
   });
 
   it("restored chips go before the box's own, with fresh ids; Undo takes back only them", () => {

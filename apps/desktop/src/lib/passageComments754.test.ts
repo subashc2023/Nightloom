@@ -50,10 +50,10 @@ describe("the message Send sends", () => {
 
   it("quotes each passage with his comment under it, in order, then the box", () => {
     const m = commentsMessage(
-      [c({ id: 1, quote: "first line\nsecond line", note: "why two?" }), c({ id: 2, quote: "B", note: "ok" })],
+      [c({ id: 1, quote: "first line\nsecond line", note: "why two?" }), c({ id: 2, quote: "B", note: "" })],
       "and overall: fine",
     );
-    expect(m).toBe("> first line\n> second line\n\nwhy two?\n\n> B\n\nok\n\nand overall: fine");
+    expect(m).toBe("> first line\n> second line\n\nwhy two?\n\n> B\n\nand overall: fine");
     // The bubble draws each quote as a quote and his words as text.
     expect(splitQuotes(m).map((s) => s.kind)).toEqual(["quote", "text", "quote", "text"]);
   });
@@ -63,7 +63,7 @@ describe("the message Send sends", () => {
   });
 
   it("fences a diff passage so +/- lines are not read as a list", () => {
-    expect(commentsMessage([c({ source: "diff", quote: "-a\n+b", note: "x" })], "")).toBe("> ```diff\n> -a\n> +b\n> ```\n\nx");
+    expect(commentsMessage([c({ source: "diff", quote: "-a\n+b" })], "")).toBe("> ```diff\n> -a\n> +b\n> ```");
   });
 });
 
