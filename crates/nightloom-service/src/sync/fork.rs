@@ -252,6 +252,68 @@ pub struct Forked {
     pub warning: Option<String>,
 }
 
+/// Item 1169: the copy this server already continued `parent_id` in — the
+/// newest chat log in `dirs` whose creation line says it was forked here
+/// (`reason: "away"`) from `parent_id` at `cut`, the parent's whole length
+/// now. A parent that moved on since (he went on with it on the Mac) has
+/// no continuation: the next send forks it afresh. A log in an earlier
+/// dir wins over one of the same id in a later one (the server's own copy
+/// over the mirror's). Only each log's first line is read.
+pub fn continuation(dirs: &[&Path], parent_id: &str, cut: usize) -> Option<PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(stem) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+                continue;
+            };
+            if stem.starts_with('.')
+                || path.extension().is_none_or(|x| x != "jsonl")
+                || !path.is_file()
+                || !seen.insert(stem)
+            {
+                continue;
+            }
+            if !forked_here_from(&path, parent_id, cut) {
+                continue;
+            }
+            let when = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            if best.as_ref().is_none_or(|(t, p)| (when, &path) > (*t, p)) {
+                best = Some((when, path));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// Whether the log at `path` begins with a creation line forked here from
+/// `parent_id` at `cut`.
+fn forked_here_from(path: &Path, parent_id: &str, cut: usize) -> bool {
+    use std::io::BufRead;
+    let Ok(file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut first = String::new();
+    if io::BufReader::new(file).read_line(&mut first).is_err() {
+        return false;
+    }
+    let Ok(json) = serde_json::from_str::<Value>(first.trim_end()) else {
+        return false;
+    };
+    let from = &json["forked_from"];
+    json["event"] == "session_created"
+        && from["reason"] == crate::sync::FORK_REASON
+        && from["session"] == parent_id
+        && from["index"].as_u64() == Some(cut as u64)
+}
+
 /// Fork the chat at `plan.source_log` into a new server-owned chat.
 ///
 /// The log is copied whole under a fresh id, its creation line naming the

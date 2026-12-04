@@ -254,9 +254,14 @@ pub enum Handed {
 }
 
 /// The 202's body.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SendReply {
     pub status: Handed,
+    /// Item 1169: the chat the message went into when it is not the one
+    /// named — a Mac chat continued on the away server lives on in a copy
+    /// with its own id — so the phone can follow it. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
 }
 
 /// An answer to one approval prompt: the desktop's `approve_call` arguments
@@ -566,6 +571,12 @@ pub trait Host: Send + Sync + 'static {
         } else {
             Err(NOT_AVAILABLE.into())
         }
+    }
+    /// Item 1169: the chat a message sent to `chat` goes into, when that is
+    /// another chat (the away server's copy of a Mac chat); `None` when it
+    /// is `chat` itself. The default: always `chat` itself.
+    async fn continued_in(&self, _project: Option<&str>, _chat: &str) -> Option<String> {
+        None
     }
     /// One action on `chat`'s log, as the Mac's menus offer it. `Err` is
     /// the sentence the phone shows (409), and the chat is as it was.
@@ -1290,7 +1301,9 @@ async fn new_chat(
         .await;
     shared.sends.settle("new", nonce.as_deref(), &outcome);
     match outcome {
-        Ok(status) => (StatusCode::ACCEPTED, Json(SendReply { status })).into_response(),
+        Ok(status) => {
+            (StatusCode::ACCEPTED, Json(SendReply { status, chat: None })).into_response()
+        }
         Err(e) => (StatusCode::CONFLICT, e).into_response(),
     }
 }
@@ -1304,7 +1317,7 @@ fn answered_before(shared: &Shared, kind: &str, nonce: Option<&str>) -> Option<R
         resent::Seen::Running => Handed::Sent,
         resent::Seen::Done(status) => status,
     };
-    Some((StatusCode::ACCEPTED, Json(SendReply { status })).into_response())
+    Some((StatusCode::ACCEPTED, Json(SendReply { status, chat: None })).into_response())
 }
 
 async fn rename(
@@ -1454,6 +1467,7 @@ async fn send_impl(
     if let Some(again) = answered_before(shared, "send", nonce.as_deref()) {
         return again;
     }
+    let project = req.project.clone();
     let outcome = shared.host.send_with(chat, req).await;
     if let (Ok(_), Some(chat)) = (&outcome, chat) {
         seen_on_phone(shared, chat);
@@ -1463,7 +1477,13 @@ async fn send_impl(
         // Accepted, not done: the turn runs on the Mac and its progress
         // comes down the event stream; the body says whether it started
         // or waits behind the running turn.
-        Ok(status) => (StatusCode::ACCEPTED, Json(SendReply { status })).into_response(),
+        Ok(status) => {
+            let went = match chat {
+                Some(c) => shared.host.continued_in(project.as_deref(), c).await,
+                None => None,
+            };
+            (StatusCode::ACCEPTED, Json(SendReply { status, chat: went })).into_response()
+        }
         Err(e) => refused(e),
     }
 }

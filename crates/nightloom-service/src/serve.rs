@@ -179,6 +179,31 @@ pub fn away_refusal(session: &Session) -> Option<&'static str> {
     }
 }
 
+/// Item 1169: the chat a send to (or a read of) the log at `path` reaches —
+/// `path` itself, or the newest copy this server continued it in
+/// ([`crate::sync::fork::continuation`] over `dirs`), followed hop by hop
+/// while each one is a chat this server must not write ([`Layout::needs_fork`]).
+/// A log that cannot be read ends the walk where it is.
+///
+/// [`Layout::needs_fork`]: crate::sync::Layout::needs_fork
+pub fn follow_copies(layout: &crate::sync::Layout, dirs: &[&Path], mut path: PathBuf) -> PathBuf {
+    // A bound, not a limit he meets: each hop is one more send after the
+    // Mac took the last copy down.
+    for _ in 0..64 {
+        if !layout.needs_fork(&path) {
+            break;
+        }
+        let Ok(session) = Session::load(&path) else {
+            break;
+        };
+        match crate::sync::fork::continuation(dirs, &session.id, session.events().len()) {
+            Some(next) if next != path => path = next,
+            _ => break,
+        }
+    }
+    path
+}
+
 /// Whether a `nightloom-desktop` process is running (any build, any home):
 /// the check for a desktop from before [`HomeLock`], which does not take it.
 pub fn desktop_running() -> bool {
@@ -1816,6 +1841,24 @@ impl ServeHost {
         }
     }
 
+    /// Item 1169: where a send to (or a read of) the chat at `path` really
+    /// goes. A Mac chat continued from the phone lives on in a copy with a
+    /// new id (blocker 652); the phone keeps the id it opened, so every
+    /// later send and read of that id must reach the copy — else his
+    /// message and its reply "vanish" from the chat on screen and the next
+    /// send forks the original again, without the last exchange. Follows
+    /// copies of copies; stops at a chat that is this server's own (it is
+    /// continued as is) or one with no copy matching its length.
+    async fn follow_copies(&self, project: Option<&Project>, path: PathBuf) -> PathBuf {
+        let layout = self.sync.layout().clone();
+        let own = self.log_dir(project);
+        let mirror = self.mirror_dir(project);
+        let fallback = path.clone();
+        tokio::task::spawn_blocking(move || follow_copies(&layout, &[&own, &mirror], path))
+            .await
+            .unwrap_or(fallback)
+    }
+
     /// The places a chat may live, the phone's project first: it, then the
     /// unfiled chats, then every other project (an action names a chat,
     /// not its project).
@@ -2424,7 +2467,10 @@ impl Host for ServeHost {
         project: Option<&str>,
         id: &str,
     ) -> Result<Vec<SessionEvent>, String> {
-        let (_, path) = self.chat_in(project, id)?;
+        let (project, path) = self.chat_in(project, id)?;
+        // Item 1169: the phone re-reads the id it opened; a Mac chat
+        // continued here is read from its copy, his message and reply in it.
+        let path = self.follow_copies(project.as_ref(), path).await;
         tokio::task::spawn_blocking(move || -> Result<Vec<SessionEvent>, String> {
             let session = Session::load(path).map_err(|e| e.to_string())?;
             Ok(session.events().to_vec())
@@ -2466,7 +2512,9 @@ impl Host for ServeHost {
                 .clone()
                 .ok_or("no chat is open; start a new one")?,
         };
-        let (project, mut path) = self.chat_in(req.project.as_deref(), &chat)?;
+        let (project, path) = self.chat_in(req.project.as_deref(), &chat)?;
+        // Item 1169: a Mac chat already continued here goes on in its copy.
+        let mut path = self.follow_copies(project.as_ref(), path).await;
         // A chat the Mac owns (mirrored, or taken down) is continued as a
         // copy in this server's own folder (blocker 652); the original
         // stays byte-identical.
@@ -2512,6 +2560,13 @@ impl Host for ServeHost {
         *lock(&self.active_project) = project.as_ref().map(|p| p.id.clone());
         self.spawn_turn(project, session, req, cancel);
         Ok(Handed::Sent)
+    }
+
+    async fn continued_in(&self, project: Option<&str>, chat: &str) -> Option<String> {
+        let (project, path) = self.chat_in(project, chat).ok()?;
+        let went = self.follow_copies(project.as_ref(), path).await;
+        let id = went.file_stem()?.to_string_lossy().into_owned();
+        (!id.starts_with(chat)).then_some(id)
     }
 
     async fn new_chat(&self, project: Option<&str>, text: &str) -> Result<Handed, String> {
@@ -4555,8 +4610,13 @@ esac
     /// send to the mirrored chat forks it into the server's own folder and
     /// leaves the Mac's copy byte-identical; a change to the Mac's copy is
     /// refused.
+    /// The two tests that write the shared home's `mirror/projects.json`
+    /// take turns (item 1169: run side by side, one's list hid the other's).
+    static MARKED_AWAY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[tokio::test]
     async fn serve_lists_mirrored_chats_and_forks_before_writing_one() {
+        let _one_at_a_time = MARKED_AWAY.lock().await;
         crate::project::set_config_dir(
             std::env::temp_dir().join(format!("nightloom-home-{}", std::process::id())),
         );
@@ -4655,6 +4715,138 @@ esac
         let err = host.rename(&chat, "renamed away").await.unwrap_err();
         assert_eq!(err, MAC_OWNS);
         assert_eq!(std::fs::read(&original).unwrap(), before);
+
+        let _ = std::fs::remove_dir_all(home.join("mirror").join("projects").join(&pid));
+        let _ = std::fs::remove_dir_all(home.join("projects").join(&pid));
+        let _ = std::fs::remove_dir_all(home.join("workspaces").join(&pid));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Item 1169, his words: "i dont even see my own msg. its' jus gone" —
+    /// a send from the phone to a Mac chat ran in a copy the phone never
+    /// showed, and his second send forked the original again without the
+    /// first exchange. Now the id he opened reaches the copy: its
+    /// transcript holds his message and the reply, the send's reply names
+    /// the copy, a second send continues that copy (no second fork), a copy
+    /// the Mac took down is forked once more and still followed, and an
+    /// original he went on with on the Mac forks afresh.
+    #[tokio::test]
+    async fn serve_follows_a_mac_chat_into_its_away_copy() {
+        let _one_at_a_time = MARKED_AWAY.lock().await;
+        crate::project::set_config_dir(
+            std::env::temp_dir().join(format!("nightloom-home-{}", std::process::id())),
+        );
+        let home = crate::project::config_dir().unwrap();
+        let root = std::env::temp_dir().join(format!("nightloom-serve-{}", uuid::Uuid::new_v4()));
+        let unfiled = root.join("unfiled").join("sessions");
+        let workspace = root.join("ws");
+        std::fs::create_dir_all(&unfiled).unwrap();
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(root.join("mode"), "reply").unwrap();
+        let pid = format!("p-{}", uuid::Uuid::new_v4().simple());
+        let layout = crate::sync::Layout::new(&home);
+        std::fs::create_dir_all(layout.root()).unwrap();
+        std::fs::write(
+            layout.root().join("projects.json"),
+            serde_json::json!([{ "id": pid, "name": "Marked away" }]).to_string(),
+        )
+        .unwrap();
+        let mut mac =
+            Session::start(layout.sessions(&pid), ChatMode::Normal, ChatKind::Build).unwrap();
+        mac.record_user("asked on the mac");
+        let chat = mac.id.clone();
+        drop(mac);
+        let original = store::find_by_prefix(&layout.sessions(&pid), &chat).unwrap();
+        let cfg = ServeConfig {
+            binary: stand_in(&root),
+            model: None,
+            hook_exe: None,
+            assets: None,
+            unfiled_dir: unfiled.clone(),
+            home: home.clone(),
+            unfiled_workspace: workspace.clone(),
+            nightshift_root: None,
+        };
+        let host = ServeHost::new(cfg, Registry::load_from(root.join("projects.json")));
+        let own = home.join("projects").join(&pid).join("sessions");
+        let send = |text: &'static str| {
+            let host = &host;
+            let chat = chat.clone();
+            let pid = pid.clone();
+            async move {
+                let handed = host
+                    .send_with(
+                        Some(&chat),
+                        SendRequest {
+                            text: text.into(),
+                            project: Some(pid),
+                            ..SendRequest::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert!(matches!(handed, Handed::Sent));
+                let start = Instant::now();
+                while host.busy() {
+                    assert!(start.elapsed() < Duration::from_secs(10), "the turn ends");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                lock(&host.active_chat).clone().unwrap()
+            }
+        };
+        let shown = |log: Vec<SessionEvent>| serde_json::to_string(&log).unwrap();
+
+        // First send: a copy; the phone's id reads it, and the reply names it.
+        let copy = send("first away").await;
+        assert_ne!(copy, chat);
+        let log = shown(host.transcript(Some(&pid), &chat).await.unwrap());
+        assert!(
+            log.contains("first away") && log.contains("hi from the stand-in"),
+            "his message and the reply show under the id he opened: {log}"
+        );
+        assert_eq!(
+            host.continued_in(Some(&pid), &chat).await.as_deref(),
+            Some(copy.as_str())
+        );
+
+        // Second send: the same copy, with the first exchange in it.
+        assert_eq!(send("second away").await, copy, "no second fork");
+        let text = std::fs::read_to_string(store::find_by_prefix(&own, &copy).unwrap()).unwrap();
+        assert!(text.contains("first away") && text.contains("second away"));
+        let logs = std::fs::read_dir(&own)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+            .count();
+        assert_eq!(logs, 1, "one copy, not one per send");
+
+        // The Mac took the copy down: the next send forks the copy, and the
+        // phone's id still reaches the newest one with everything in it.
+        host.sync.ack(std::slice::from_ref(&copy)).unwrap();
+        let second = send("third away").await;
+        assert_ne!(second, copy);
+        let log = shown(host.transcript(Some(&pid), &chat).await.unwrap());
+        assert!(
+            log.contains("first away") && log.contains("second away") && log.contains("third away"),
+            "{log}"
+        );
+        assert_eq!(
+            host.continued_in(Some(&pid), &chat).await.as_deref(),
+            Some(second.as_str())
+        );
+
+        // He went on with the original on the Mac: it is the live chat
+        // again, and a send forks it afresh from there.
+        let mut on_mac = Session::load(&original).unwrap();
+        on_mac.record_user("went on at the mac");
+        drop(on_mac);
+        let log = shown(host.transcript(Some(&pid), &chat).await.unwrap());
+        assert!(log.contains("went on at the mac") && !log.contains("first away"));
+        assert_eq!(host.continued_in(Some(&pid), &chat).await, None);
+        let fresh = send("after the mac").await;
+        assert!(fresh != copy && fresh != second);
+        let text = std::fs::read_to_string(store::find_by_prefix(&own, &fresh).unwrap()).unwrap();
+        assert!(text.contains("went on at the mac") && !text.contains("first away"));
 
         let _ = std::fs::remove_dir_all(home.join("mirror").join("projects").join(&pid));
         let _ = std::fs::remove_dir_all(home.join("projects").join(&pid));
