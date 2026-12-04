@@ -561,17 +561,60 @@ export function setCommentNote(key: string, id: number, note: string): void {
   schedule();
 }
 
-/** Drop comment `id` (after its confirm). Its words go to the ring first. */
+/** Item 1146: comments taken out of a box, newest last, per box; memory only
+ *  (⌘Z gives the last back with its words). */
+const DISCARDED_MAX = 20;
+const discarded = new Map<string, { c: PassageComment; at: number }[]>();
+
+/** Drop comment `id` (Escape on its card, × after its confirm, or its card
+ *  closed with no words). Its words go to the ring first, and the comment
+ *  itself to the box's discard stack for `undoDiscardComment`. */
 export function removeComment(key: string, id: number): void {
   const d = drafts[key];
   if (!d?.comments) return;
-  const c = d.comments.find((x) => x.id === id);
-  if (!c) return;
+  const at = d.comments.findIndex((x) => x.id === id);
+  if (at < 0) return;
+  const c = d.comments[at]!;
   if (c.note.trim()) recordDraft(key, c.note);
+  const stack = discarded.get(key) ?? [];
+  stack.push({ c: { ...c }, at });
+  while (stack.length > DISCARDED_MAX) stack.shift();
+  discarded.set(key, stack);
   d.comments = d.comments.filter((x) => x.id !== id);
   if (d.comments.length === 0) delete d.comments;
   if (!d.text && d.attachments.length === 0 && d.queue.length === 0 && !d.comments) delete drafts[key];
   schedule();
+}
+
+/** Item 1146: a comment with no words whose card is gone: out (it still
+ *  goes to the discard stack; nothing written is lost). */
+export function dropCommentIfEmpty(key: string, id: number): void {
+  const c = drafts[key]?.comments?.find((x) => x.id === id);
+  if (c && c.note.trim() === "") removeComment(key, id);
+}
+
+/** Item 1146: whether ⌘Z has a discarded comment to give back in `key`'s box. */
+export function hasDiscardedComment(key: string): boolean {
+  return (discarded.get(key)?.length ?? 0) > 0;
+}
+
+/** Item 1146: the last discarded comment back in `key`'s box, words and all,
+ *  at its old place; its id, or 0 when none. */
+export function undoDiscardComment(key: string): number {
+  const last = discarded.get(key)?.pop();
+  if (!last) return 0;
+  const d = draftFor(key);
+  const c: PassageComment = { ...last.c, id: ++commentSeq };
+  const list = [...(d.comments ?? [])];
+  list.splice(Math.min(last.at, list.length), 0, c);
+  d.comments = list;
+  schedule();
+  return c.id;
+}
+
+/** Tests: forget every box's discard stack. */
+export function forgetDiscardedComments(): void {
+  discarded.clear();
 }
 
 /**

@@ -202,10 +202,13 @@
     takeBackQueued,
     updateAttachment,
     removeComment,
+    dropCommentIfEmpty,
+    undoDiscardComment,
+    hasDiscardedComment,
     setCommentNote,
   } from "./drafts.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
-  import { chipLabel, commentsMessage, shownQuote, commentLabel, commentWhere, type PassageComment } from "./passageComments";
+  import { chipLabel, commentsMessage, sendableComments, shownQuote, commentLabel, commentWhere, type PassageComment } from "./passageComments";
   import { draftSendTokens } from "./draftCost";
   import { sendWithComments, sentComments } from "./sentComments";
   import { commentRequest, takeCommentFocus } from "./commentRequest.svelte";
@@ -393,8 +396,10 @@
    * one message. The aside's box has none.
    */
   const comments = $derived<PassageComment[]>(aside ? [] : (draft.comments ?? []));
+  /** Item 1146: how many quotes would go (a comment with no words does not; one passage is one quote). */
+  const sentCount = $derived(sendableComments(comments).length);
   /** Nothing to send: no words, no chip, no comment. */
-  const boxEmpty = $derived(!text.trim() && draft.attachments.length === 0 && comments.length === 0);
+  const boxEmpty = $derived(!text.trim() && draft.attachments.length === 0 && sentCount === 0);
   /** The chip whose comment line is open (view state). */
   let openComment = $state<number | null>(null);
   const openC = $derived(comments.find((c) => c.id === openComment) ?? null);
@@ -410,9 +415,40 @@
     openComment = id;
     void tick().then(() => commentTa?.focus());
   });
+  // Item 1146: a card closed with no words leaves no chip (Enter, the chip,
+  // another chip, a chat switch, unmounting); a comment with no words is
+  // never sent either (`sendableComments`).
+  $effect(() => {
+    const id = openComment;
+    const k = key;
+    return () => {
+      if (id !== null) dropCommentIfEmpty(k, id);
+    };
+  });
   function closeComment(): void {
     openComment = null;
     ta?.focus();
+  }
+  /** Escape on an open card: the comment is discarded, chip and words; ⌘Z brings it back. */
+  function discardOpenComment(): void {
+    const id = openComment;
+    openComment = null;
+    if (id !== null) removeComment(key, id);
+    // Focus leaves the text boxes so ⌘Z is ours, not a box's own undo.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }
+  function onUndoDiscard(e: KeyboardEvent): void {
+    if (e.key.toLowerCase() !== "z" || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+    if (e.defaultPrevented || !hasDiscardedComment(key)) return;
+    const a = document.activeElement;
+    // A text box with its own undo (the message box, a comment, a field, an editor) keeps ⌘Z.
+    if (a instanceof HTMLElement && (a.isContentEditable || a.closest(".cm-editor") || /^(TEXTAREA|INPUT|SELECT)$/.test(a.tagName))) return;
+    e.preventDefault();
+    const id = undoDiscardComment(key);
+    if (id) {
+      openComment = id;
+      void tick().then(() => commentTa?.focus());
+    }
   }
   function confirmDropComment(): void {
     const c = dropAsk;
@@ -2714,7 +2750,7 @@
    *  where the turn is; the message goes here when it ends. */
   async function enqueue(): Promise<void> {
     const t = text.trim();
-    if (!t && attachments.length === 0 && comments.length === 0) return;
+    if (!t && attachments.length === 0 && sentCount === 0) return;
     // A held message carries finished chips only (item 277).
     if (!(await conversionsDone(key))) return;
     // Item 754: the comments go with it, as one message.
@@ -3180,7 +3216,7 @@
   }
   async function submitNow() {
     const t = text.trim();
-    const empty = !t && attachments.length === 0 && comments.length === 0;
+    const empty = !t && attachments.length === 0 && sentCount === 0;
     if (empty || !app.connection) return;
     // Item 694: a plain turn does not take the held passage; Send drops it.
     dropHeld(key);
@@ -3232,7 +3268,7 @@
   async function submitCouncil(prefs: CouncilPrefs) {
     councilOpen = false;
     const t = text.trim();
-    if ((!t && attachments.length === 0 && comments.length === 0) || !app.connection || app.busy || sendHeld()) return;
+    if ((!t && attachments.length === 0 && sentCount === 0) || !app.connection || app.busy || sendHeld()) return;
     const sendKey = key;
     if (!(await conversionsDone(sendKey))) return;
     if (sendKey !== key || sendKey !== liveKey() || !app.connection || app.busy) return;
@@ -4366,6 +4402,8 @@
   });
 </script>
 
+<svelte:window onkeydown={onUndoDiscard} />
+
 <div
   bind:this={root}
   class="composer"
@@ -4838,14 +4876,18 @@
             autocomplete="off"
             autocapitalize="off"
             spellcheck="false"
-            placeholder="Your comment on this passage — ↵ done, ⇧↵ new line"
+            placeholder="Your comment on this passage — ↵ save, ⇧↵ new line, Esc discard"
             value={oc.note}
             oninput={(e) => setCommentNote(key, oc.id, e.currentTarget.value)}
             onkeydown={(e) => {
-              if ((e.key === "Enter" && !e.shiftKey && !e.isComposing) || e.key === "Escape") {
+              if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
                 e.preventDefault();
                 e.stopPropagation();
                 closeComment();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                discardOpenComment();
               }
             }}
           ></textarea>
