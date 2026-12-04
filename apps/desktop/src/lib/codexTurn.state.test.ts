@@ -235,7 +235,7 @@ describe("the phone", () => {
     try {
       await expect(runSend({ id: 4, chat: CHAT, text: "to ChatGPT" })).resolves.toBe("sent");
       expect(app.draft.engine).toBe("codex");
-      expect(app.connection?.engine).toBe("codex");
+      expect((app.connection as { engine?: string } | null)?.engine).toBe("codex");
       await vi.waitFor(() => expect(sendCodex).toHaveBeenCalledTimes(1));
       expect(api.sendAgent).not.toHaveBeenCalled();
     } finally {

@@ -590,6 +590,8 @@ describe("an aside from the phone (wave 2, 2A)", () => {
   it("is refused in words off Claude Code, and with no question", async () => {
     await expect(runAsideOp("c1", null, { text: "  " })).rejects.toThrow(/needs a question/);
     fake.app.connection = { engine: "api" };
+    // Item 1121 wave 2 (d): the draft names the engine connected (the phone waits for them to agree, `settleEngine`).
+    fake.app.draft.engine = "api";
     await expect(runAsideOp("c1", null, { text: "q" })).rejects.toThrow(/Claude Code engine/);
     expect(fake.app.asides).toEqual([]);
   });
