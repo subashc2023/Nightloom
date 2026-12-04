@@ -30,6 +30,7 @@ import "./modelFamily.css";
 import { app as state, applyPalette } from "./lib/state.svelte";
 import { applyLayout } from "./lib/layout.svelte";
 import { installMathCopy, installMathSelection } from "./lib/mathCopy";
+import { installTableSelection } from "./lib/tableSelection";
 import { installFieldUndo } from "./lib/fieldUndo";
 import { installSumGhost } from "./lib/sumGhostField";
 import { installSelectScope } from "./lib/selectScope";
@@ -45,6 +46,8 @@ installErrorWatch();
 installMathCopy();
 // Item 838: a selected formula highlights as one box.
 installMathSelection();
+// Item 1144: a selection across table rows highlights each row as one band.
+installTableSelection();
 
 // Item 421: ⌘Z in a plain field undoes that field, never another box.
 installFieldUndo();
