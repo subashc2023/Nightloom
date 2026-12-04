@@ -23,6 +23,7 @@
   import FoldText from "./FoldText.svelte";
   import MathText from "./MathText.svelte";
   import { launch, reducedMotion } from "./sendMotion";
+  import { viewable } from "./pictureOpen";
 
   let { key }: { key: string } = $props();
 
@@ -85,7 +86,7 @@
           {#each s.attachments ?? [] as a (a.id)}
             {@const src = thumb(a)}
             <span class="waiting-file" use:tip={a.name}>
-              {#if src}<img src={src} alt={a.name} />{/if}
+              {#if src}<img src={src} alt={a.name} use:viewable={{ label: a.name }} />{/if}
               <span class="waiting-file-name">{a.pending ? `${a.name} — reading back` : a.name}</span>
             </span>
           {/each}

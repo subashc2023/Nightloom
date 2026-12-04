@@ -21,6 +21,7 @@
   import { takeDropped } from "./dropLook.svelte";
   import { prefersReducedMotion } from "./chipFade";
   import type { Attachment } from "./types";
+  import { viewable } from "./pictureOpen";
 
   let { key }: { key: string } = $props();
 
@@ -50,7 +51,7 @@
   {#each chips as a (a.id)}
     <div class="face" in:chipIn={a}>
       {#if a.kind === "image"}
-        <img src={`data:${a.media_type};base64,${a.data}`} alt={a.name} />
+        <img src={`data:${a.media_type};base64,${a.data}`} alt={a.name} use:viewable={{ label: a.name }} />
       {:else}
         <span
           class="file"

@@ -17,6 +17,7 @@ import { mount, unmount } from "svelte";
 import ReplyMedia from "./ReplyMedia.svelte";
 import { inlineMediaTargets, localMediaTarget, MEDIA_CLASS } from "./markdown";
 import { mediaCandidates, mediaKindOf, resolveMedia, type MediaCandidate } from "./replyMedia";
+import { openPicture } from "./pictureOpen";
 import "./replyMediaInline.css";
 
 export const MEDIA_MOUNT_CLASS = "md-media-mount";
@@ -55,6 +56,11 @@ export function stripMedia(text: string, roots: string[]): MediaCandidate[] {
   if (inline.length === 0) return mediaCandidates(text, roots);
   const drawn = new Set(inline.map((w) => resolveMedia(w, roots)));
   return mediaCandidates(text, roots).filter((c) => !drawn.has(c.path));
+}
+
+/** Item 1133: a picture the reply's HTML holds that no component opens — a web `![…](https://…)`. */
+export function webPicture(img: HTMLImageElement): boolean {
+  return !img.closest(`a, button, .${MEDIA_CLASS}, .md-diagram, .rm-thumb`);
 }
 
 export function replyMediaInline(node: HTMLElement, options: ReplyMediaInlineOptions) {
@@ -97,6 +103,17 @@ export function replyMediaInline(node: HTMLElement, options: ReplyMediaInlineOpt
   dress();
   const obs = new MutationObserver(dress);
   obs.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-media-src"] });
+  // Item 1133: a web picture the reply's markdown draws itself (`![chart](https://…)`) opens full size in the one
+  // viewer, as the reply's own pictures do. Not one inside a link (the link is the click), nor one a component
+  // already opens (ReplyMedia's, a drawn diagram's).
+  const onclick = (e: MouseEvent) => {
+    const img = e.target instanceof HTMLImageElement ? e.target : null;
+    if (!img || !webPicture(img)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openPicture({ src: img.currentSrc || img.src, alt: img.alt, label: img.alt || undefined });
+  };
+  node.addEventListener("click", onclick);
   return {
     update(next: ReplyMediaInlineOptions) {
       const changed = next.chat !== opts.chat || next.off !== opts.off || (next.roots ?? []).join("\0") !== (opts.roots ?? []).join("\0");
@@ -107,6 +124,7 @@ export function replyMediaInline(node: HTMLElement, options: ReplyMediaInlineOpt
       }
     },
     destroy() {
+      node.removeEventListener("click", onclick);
       obs.disconnect();
       for (const el of Array.from(made.keys())) drop(el);
     },
