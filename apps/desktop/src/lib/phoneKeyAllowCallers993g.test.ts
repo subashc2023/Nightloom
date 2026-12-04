@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 describe("993g: enrollment cannot complete without the Mac window's command", () => {
@@ -32,17 +33,21 @@ describe("993g: enrollment cannot complete without the Mac window's command", ()
   });
 
   it("the Rust side has one caller of Keys::allow outside tests: the window's command", () => {
+    // Item 1157: this read and split every line of ~11 MB of Rust and timed out at 5 s under load. `git grep` (the
+    // index, milliseconds) names the files that say `.allow(&` at all — tracked or new, `target/` never — and only
+    // those are read.
     const root = join(src, "..", "..", "..");
-    const rust = (dir: string): string[] =>
-      readdirSync(dir).flatMap((n) => {
-        const p = join(dir, n);
-        return n === "target" ? [] : statSync(p).isDirectory() ? rust(p) : n.endsWith(".rs") ? [p] : [];
-      });
+    const hits = execFileSync("git", ["grep", "-l", "--untracked", "-F", ".allow(&", "--", "crates/*.rs", "apps/desktop/src-tauri/src/*.rs"], {
+      cwd: root,
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((p) => p !== "" && !/(^|\/)(tests|fixtures)\//.test(p));
     const callers: string[] = [];
-    for (const p of [...rust(join(root, "crates")), ...rust(join(root, "apps", "desktop", "src-tauri", "src"))]) {
+    for (const rel of hits) {
       // Code before a file's test module (test modules sit at the end of a file here).
-      const code = readFileSync(p, "utf8").split(/^#\[cfg\(test\)\]/m)[0];
-      for (const line of code.split("\n")) if (/\.allow\(&/.test(line) && !line.trim().startsWith("//")) callers.push(`${p.slice(root.length + 1).replace(/\\/g, "/")}: ${line.trim()}`);
+      const code = readFileSync(join(root, rel), "utf8").split(/^#\[cfg\(test\)\]/m)[0];
+      for (const line of code.split("\n")) if (/\.allow\(&/.test(line) && !line.trim().startsWith("//")) callers.push(`${rel.replace(/\\/g, "/")}: ${line.trim()}`);
     }
     expect(callers).toEqual(["apps/desktop/src-tauri/src/remote.rs: phone_keys().allow(&id, &code, chrono::Utc::now())?;"]);
   });
