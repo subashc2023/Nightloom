@@ -9,6 +9,7 @@ import "@fontsource/ibm-plex-mono/latin-500.css";
 import { mount, flushSync } from "svelte";
 import AssistantMessage from "../src/lib/AssistantMessage.svelte";
 import AssistantMessageClassic from "../src/lib/AssistantMessageClassic.svelte";
+import PhoneUserText from "../src/remote/PhoneUserText.svelte";
 import UserBubble from "../src/lib/UserBubble.svelte";
 import UserBubbleClassic from "../src/lib/UserBubbleClassic.svelte";
 import Sidebar from "../src/lib/Sidebar.svelte";
@@ -103,6 +104,17 @@ async function main(): Promise<void> {
     );
     const items = ["plot-decay.png", "adder.svg"].map((n) => ({ written: n, path: `/tmp/${n}`, kind: "image", explicit: true }));
     mount(ReplyMedia, { target: root, props: { items, chat: null } as never });
+  } else if (which === "phonequote") {
+    // Item 1158: the phone's bubble (Remote.svelte's Jarvis `.bubble`, restated here) around PhoneUserText.
+    const b = document.createElement("div");
+    b.style.cssText =
+      "width:340px;background:var(--raised);border:1px solid var(--line2);border-radius:var(--r2);box-shadow:inset -3px 0 0 var(--accent);padding:12px 18px 12px 16px;font-size:16px;white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--sans,inherit)";
+    root.appendChild(b);
+    mount(PhoneUserText, {
+      target: b,
+      props: { text: "> The ripple delay is $$t_{\\text{ripple}} = N \\cdot t_{FA}$$ for an N-bit adder.\nwhy is this linear in N?\n\n> So SUM = 0010 (that's 2) and Cout = 1.\nand the carry out?" },
+    });
+    flushSync();
   } else if (which === "quote") {
     const Bubble = classic ? UserBubbleClassic : UserBubble;
     const text = [
