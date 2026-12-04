@@ -228,6 +228,10 @@ pub(crate) async fn compact_chat(
 }
 
 fn done_message(r: &CompactReply) -> String {
+    // A ChatGPT chat (item 1121): Codex compacts on OpenAI's server.
+    if r.ledger.is_empty() && r.record.is_empty() {
+        return "Compacted by Codex — there is no summary text to show".into();
+    }
     format!(
         "Compacted at {} · ledger {} characters",
         r.turn, r.ledger_chars
@@ -420,9 +424,23 @@ async fn run(
     // ledger only with all five sections.
     let strict = auto_compact::is_auto(&trigger);
     let target = chat_target(state, chat, project).await?;
-    // A Codex chat's history is Codex's (item 1120): refused in a sentence.
+    // A ChatGPT chat (item 1121): Codex compacts its own thread, as a turn
+    // Stop reaches; the log gets the line and the compaction turn's mark.
     if commands::codex::is_codex_target(state, &target) {
-        return Err(nightloom_service::codex::not_on_codex("compact"));
+        tell(
+            app,
+            chat,
+            &trigger,
+            "running",
+            "Compacting — Codex is compacting this chat",
+        );
+        commands::codex::compact(state, chat, &target).await?;
+        return Ok(CompactReply {
+            record: String::new(),
+            ledger: String::new(),
+            turn: String::new(),
+            ledger_chars: 0,
+        });
     }
     let spec = chat_spec(state, chat, &target).await?;
     // Item 1114: the compaction the chat lives on (a rewind or an Undo
@@ -583,6 +601,14 @@ pub(crate) async fn uncompact_claude(
     project: Option<String>,
 ) -> Result<(), String> {
     let target = chat_target(&state, &chat, project.as_deref()).await?;
+    // A ChatGPT chat (item 1121): the log goes back to the mark before the
+    // compaction; its next turn forks the Codex thread there.
+    if commands::codex::is_codex_target(&state, &target) {
+        let mut open = target.try_lock().map_err(|_| BUSY.to_string())?;
+        let session = open.as_mut().ok_or("no chat is open")?;
+        nightloom_service::codex::compact::undo(session)?;
+        return Ok(());
+    }
     // The agent first (lock order: the agent, then the chat), never waited on.
     let mut agent = match state.agents.existing(&chat) {
         Some(slot) => Some(slot.try_lock_owned().map_err(|_| BUSY.to_string())?),
@@ -590,7 +616,6 @@ pub(crate) async fn uncompact_claude(
     };
     let mut open = target.try_lock().map_err(|_| BUSY.to_string())?;
     let session = open.as_mut().ok_or("no chat is open")?;
-    commands::codex::refuse_in_codex_chat(session, "go back to the full chat")?;
     // Item 1062: the undo's line, read before the undo is recorded.
     let undo = telemetry::may_record(session.mode())
         .then(|| telemetry::undo_line(session, &chat, chrono::Utc::now()))

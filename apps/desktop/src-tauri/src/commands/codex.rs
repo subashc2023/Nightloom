@@ -41,6 +41,68 @@ pub(crate) fn refuse_in_codex_chat(session: &Session, what: &str) -> Result<(), 
     Ok(())
 }
 
+/// Whether this log is a ChatGPT chat's.
+pub(crate) fn in_codex_chat(session: &Session) -> bool {
+    codex::is_codex_chat(session)
+}
+
+/// Refuse removing or restoring one message or block in a ChatGPT chat
+/// (item 1121's contract): the one edit Codex's history cannot follow.
+pub(crate) fn refuse_middle(session: &Session) -> Result<(), String> {
+    if codex::is_codex_chat(session) {
+        return Err(codex::MIDDLE_REFUSAL.into());
+    }
+    Ok(())
+}
+
+/// A deleted chat's engine goes at once (item 1121): dropped here, its
+/// app-server is killed.
+pub(crate) fn forget(state: &AppState, chat: &str) {
+    state
+        .codex
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(chat);
+}
+
+/// `chat`'s engine for something that is not a turn of the rail's (an
+/// aside, a compaction): the one it has, else one made from the rail's
+/// settings when the rail is on Codex. `None` when neither.
+pub(crate) fn engine_of(state: &AppState, chat: &str) -> Option<Arc<CodexEngine>> {
+    let spec = state
+        .codex_spec
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    match spec {
+        Some(spec) => Some(engine_for(state, chat, spec)),
+        None => state
+            .codex
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(chat)
+            .cloned(),
+    }
+}
+
+/// His Compact on a ChatGPT chat (item 1121): `thread/compact/start` as a
+/// turn Stop reaches (registered by chat, as a turn's is). `Err` is a
+/// sentence and the conversation is as it was.
+pub(crate) async fn compact(
+    state: &AppState,
+    chat: &str,
+    target: &chats::Target,
+) -> Result<(), String> {
+    let mut open = target
+        .try_lock()
+        .map_err(|_| "A reply is running in this chat — compact when it ends".to_string())?;
+    let session = open.as_mut().ok_or("no chat is open")?;
+    let engine = engine_of(state, chat).ok_or("not connected")?;
+    let cancel = CancellationToken::new();
+    let _stop = TurnStop::register(&state.turn_cancels, chat, &cancel);
+    engine.compact(session, &cancel).await
+}
+
 /// Whether `target`'s chat is a Codex chat, without waiting on its turn:
 /// a chat with an engine here has run a Codex turn this launch; otherwise
 /// its log says, when no turn holds it (and a turn that holds it is then
@@ -320,6 +382,9 @@ pub(crate) async fn send_codex(
     power: State<'_, power::Holder>,
     text: String,
     stop_key: Option<String>,
+    images: Option<Vec<ImageInput>>,
+    documents: Option<Vec<DocumentInput>>,
+    files: Option<Vec<nightloom_service::attach::FileInput>>,
 ) -> Result<CodexOutcome, String> {
     // The chat this message was typed into, read once, as `send` does.
     let target = state.chats.target();
@@ -362,6 +427,18 @@ pub(crate) async fn send_codex(
         cancel.cancel();
     }
 
+    // Item 1121: images go to Codex as images; PDFs and files are saved in
+    // the chat's folder and named in the message. A file that cannot be
+    // saved refuses the send before anything is recorded (the draft keeps
+    // its chips).
+    let input = codex::attach::CodexInput::prepare(
+        &spec.workspace,
+        &chat_id,
+        text,
+        images.unwrap_or_default(),
+        documents.unwrap_or_default(),
+        &files.unwrap_or_default(),
+    )?;
     let engine = engine_for(&state, &chat_id, spec);
     let approver = CodexApprover {
         pending: &state.gate.pending,
@@ -375,7 +452,7 @@ pub(crate) async fn send_codex(
     };
     let sealed_before = session.write_failure().is_some();
     let outcome = engine
-        .run_turn(session, &text, &cancel, &approver, &mut on_event)
+        .run_turn_with(session, input, &cancel, &approver, &mut on_event)
         .await;
     crate::away::after_turn(&app, away_project.as_deref());
     if !sealed_before && let Some(failure) = session.write_failure() {
@@ -383,6 +460,49 @@ pub(crate) async fn send_codex(
     }
     // `outcome.notices` ride on the answer: the window toasts them itself.
     outcome
+}
+
+/// Send-now mid-reply on a ChatGPT chat (item 1121): his message goes into
+/// the chat's running turn (`turn/steer`). The turn's own stream then
+/// carries a `message_delivered` event, which the log records as his
+/// message and the window draws as a sent one.
+///
+/// `Err("no reply is running")` when the turn has ended — the window then
+/// sends it as a normal message; on any other error the text stays in the
+/// queue. `id` is the window's id for the queued message (it comes back on
+/// the event); absent, one is made.
+#[tauri::command]
+pub(crate) async fn steer_codex(
+    state: State<'_, AppState>,
+    text: String,
+    images: Option<Vec<ImageInput>>,
+    documents: Option<Vec<DocumentInput>>,
+    files: Option<Vec<nightloom_service::attach::FileInput>>,
+    id: Option<String>,
+) -> Result<(), String> {
+    let target = state.chats.target();
+    let chat = target
+        .id()
+        .ok_or_else(|| codex::steer::NOT_RUNNING.to_string())?
+        .to_string();
+    // The chat's own engine only: a chat with none has no turn running.
+    let engine = state
+        .codex
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&chat)
+        .cloned()
+        .ok_or_else(|| codex::steer::NOT_RUNNING.to_string())?;
+    let input = codex::attach::CodexInput::prepare(
+        &engine.spec().workspace,
+        &chat,
+        text,
+        images.unwrap_or_default(),
+        documents.unwrap_or_default(),
+        &files.unwrap_or_default(),
+    )?;
+    let id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    engine.steer(&id, input).await
 }
 
 #[cfg(test)]

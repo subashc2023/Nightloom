@@ -1852,6 +1852,7 @@ fn main() {
             commands::codex::codex_models,
             commands::codex::connect_codex,
             commands::codex::send_codex,
+            commands::codex::steer_codex,
             commands::codex::codex_sign_out,
             commands::cli::cli_update,
             commands::cli::flat_canary,
