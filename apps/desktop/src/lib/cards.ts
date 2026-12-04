@@ -52,6 +52,14 @@ const FENCE = /^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm;
  */
 const ABSOLUTE = /(?:^|[\s(\[<`'"])((?:~)?\/(?:[\w.@+~-]+\/)*[\w.@+~-]+)/g;
 
+/**
+ * Item 1155: an absolute path holding a space, where the reply marks its ends — a whole code span
+ * (`` `/x/Exam 4.pdf` ``) or a markdown link's target (`[exam](/x/Exam 4.pdf)`) — ending in a file's extension.
+ * Bare in prose it stays a miss: there nothing says where the name ends.
+ */
+const SPACED_QUOTED = /`((?:~)?\/[^`\n]*\s[^`\n]*\.[A-Za-z0-9]{1,8})`/g;
+const SPACED_LINK = /\]\(\s*((?:file:\/\/)?(?:~)?\/[^()\n]*\s[^()\n]*?\.[A-Za-z0-9]{1,8})(?:\s+"[^"\n]*")?\s*\)/g;
+
 /** A relative path in backticks with at least one slash: `notes/ace/x.md`. */
 const RELATIVE_QUOTED = /`((?:\.{1,2}\/)?[\w.@+-]+(?:\/[\w.@+-]+)+)`/g;
 
@@ -104,6 +112,10 @@ export function pathCandidates(text: string, roots: string[]): PathCandidate[] {
     const written = m[1].replace(TRAILING, "");
     // A lone slash or a bare `~/` names a folder, not a file the model wrote.
     if (written === "/" || written === "~/" || written.endsWith("/")) continue;
+    found.push({ written, path: written });
+  }
+  for (const m of [...src.matchAll(SPACED_QUOTED), ...src.matchAll(SPACED_LINK)]) {
+    const written = m[1].replace(/^file:\/\//, "").trim();
     found.push({ written, path: written });
   }
   const base = roots.map((r) => r.replace(/[\\/]+$/, "")).filter((r) => r !== "");

@@ -15,9 +15,13 @@ import ReplyFileCard from "./ReplyFileCard.svelte";
 import { FILE_CLASS, inlineFileTargets, inlineMediaTargets, localMediaTarget } from "./markdown";
 import { pathCandidates } from "./cards";
 import { resolveMedia } from "./replyMedia";
+import { localHrefPath } from "./localLink";
 import "./replyMediaInline.css";
 
 export const FILE_MOUNT_CLASS = "md-file-mount";
+/** Item 1155: the words a placed file's chip gains when the file is not on disk. */
+export const FILE_MISSING_CLASS = "md-file-missing";
+export const FILE_MISSING_TEXT = "not found";
 /** Block elements a reply draws: anything else directly in it is a paragraph's loose inline text. */
 const BLOCK = /^(P|UL|OL|DL|PRE|DIV|TABLE|BLOCKQUOTE|H[1-6]|HR|SECTION|DETAILS|FIGURE|ASIDE|NAV)$/;
 
@@ -113,6 +117,8 @@ export function replyFileInline(node: HTMLElement, options: ReplyFileInlineOptio
   // What the backend said of a path: a file, or not one. A path asked once is not asked again while drawn.
   const known = new Map<string, FoundFile | null>();
   const asking = new Set<string>();
+  // Item 1155: paths the backend could not look up — not known to be missing, so no "not found".
+  const unasked = new Set<string>();
   let alive = true;
   const drop = (el: Element) => {
     const m = made.get(el);
@@ -141,7 +147,11 @@ export function replyFileInline(node: HTMLElement, options: ReplyFileInlineOptio
         if (!(n instanceof Element)) return false;
         // A path given as a link's target, `[the plan](/x/plan.md)`, shows its words, not the path.
         const links = n.matches("a[href]") ? [n] : Array.from(n.querySelectorAll("a[href]"));
-        return links.some((a) => (a.getAttribute("href") ?? "").includes(written));
+        // Item 1155: a target with a space is written into the href %20-encoded.
+        return links.some((a) => {
+          const h = a.getAttribute("href") ?? "";
+          return h.includes(written) || (localHrefPath(h) ?? "").includes(written);
+        });
       });
     const walk = (box: Element): Node | null => {
       let run: Node[] = [];
@@ -221,7 +231,20 @@ export function replyFileInline(node: HTMLElement, options: ReplyFileInlineOptio
       if (had && had.key === key && el.querySelector(`:scope > .${FILE_MOUNT_CLASS}`)) continue;
       if (had) drop(el);
       el.querySelector(`:scope > .${FILE_MOUNT_CLASS}`)?.remove();
-      if (!found) continue;
+      // Item 1155: a file not on disk says so plainly, rather than a chip that does nothing.
+      const missing = el.querySelector(`:scope > .${FILE_MISSING_CLASS}`);
+      if (!found) {
+        if (!missing && !unasked.has(f.path)) {
+          const note = document.createElement("span");
+          note.className = FILE_MISSING_CLASS;
+          note.textContent = FILE_MISSING_TEXT;
+          el.appendChild(note);
+          el.setAttribute("title", `${f.path} — not found on this Mac`);
+        }
+        continue;
+      }
+      missing?.remove();
+      el.removeAttribute("title");
       const target = document.createElement("span");
       target.className = FILE_MOUNT_CLASS;
       el.appendChild(target);
@@ -247,7 +270,10 @@ export function replyFileInline(node: HTMLElement, options: ReplyFileInlineOptio
         })
         .catch(() => {
           // The backend could not look: each stays its chip.
-          for (const p of ask) known.set(p, null);
+          for (const p of ask) {
+            known.set(p, null);
+            unasked.add(p);
+          }
         })
         .finally(() => {
           for (const p of ask) asking.delete(p);
@@ -255,6 +281,19 @@ export function replyFileInline(node: HTMLElement, options: ReplyFileInlineOptio
         });
     }
   };
+  // Item 1155: a link to a local file (`[the exam](/x/Exam 4.pdf)`, `<file:///x/a.pdf>`) opens it as the cards do;
+  // before, nothing caught the click and the webview navigated to the path.
+  const onclick = (e: MouseEvent) => {
+    const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+    if (!a || !node.contains(a) || a.classList.contains("mem-ref")) return;
+    const p = localHrefPath(a.getAttribute("href"));
+    if (!p) return;
+    e.preventDefault();
+    // Opened here: App's fallback (any other surface's link) must not open it a second time.
+    e.stopPropagation();
+    opts.onopen(resolveMedia(p, opts.roots), e);
+  };
+  node.addEventListener("click", onclick);
   dress();
   const obs = new MutationObserver(dress);
   obs.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-file-src"] });
@@ -265,6 +304,7 @@ export function replyFileInline(node: HTMLElement, options: ReplyFileInlineOptio
       anchor();
       if (changed) {
         known.clear();
+        unasked.clear();
         for (const el of Array.from(made.keys())) drop(el);
         dress();
       }
@@ -272,6 +312,7 @@ export function replyFileInline(node: HTMLElement, options: ReplyFileInlineOptio
     destroy() {
       alive = false;
       obs.disconnect();
+      node.removeEventListener("click", onclick);
       for (const el of Array.from(made.keys())) drop(el);
       for (const path of Array.from(under.keys())) unanchor(path);
     },

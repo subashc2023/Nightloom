@@ -17,9 +17,12 @@ import { replyPage } from "./replyPage";
 import { diagramBlock } from "./diagramBlock";
 import { evidenceBlock } from "./evidenceBlock";
 import { openRefAt, refTag } from "./refTag";
+import { localLinks } from "./localLink";
 
 marked.use(math);
 marked.use(tilde);
+// Item 1155: a local path with spaces is still a link or an image (`![Exam](/x/Exam 4.pdf)` drew as raw text).
+marked.use(localLinks);
 // Item 821: a ```mermaid or ```svg block is a diagram placeholder in every markdown surface (diagrams.ts draws it).
 marked.use(diagramBlock);
 // Item 798: an ```evidence block is a checked evidence table (evidenceTables.ts draws it from its file).
@@ -184,6 +187,7 @@ export function paragraphFileTargets(src: string): { written: string; path: stri
 const phoneMarked = new Marked();
 phoneMarked.use(math);
 phoneMarked.use(tilde);
+phoneMarked.use(localLinks);
 phoneMarked.use(localImageAsText);
 // Item 770: a ```html page block is a page, drawn where it stands (replyPages.ts mounts it).
 phoneMarked.use(replyPage);
@@ -216,6 +220,8 @@ export function renderMarkdown(src: string, opts: { breaks?: boolean; localImage
 const replyMarked = new Marked();
 replyMarked.use(math);
 replyMarked.use(tilde);
+// Item 1155: a local path with spaces is still a link or an image.
+replyMarked.use(localLinks);
 // Item 670: in a reply, bold, italics and strikethrough stay on one line.
 replyMarked.use(emphasisLines);
 replyMarked.use(cite);
@@ -343,7 +349,7 @@ export function streamingTail(whole: string): string {
   const ref = openRefAt(line);
   if (ref >= 0) line = line.slice(0, ref);
   // A link whose URL is still arriving: its text, no brackets, no URL.
-  line = line.replace(/!?\[([^\]\n]*)\]\([^)\s]*$/, "$1");
+  line = line.replace(/!?\[([^\]\n]*)\]\([^)\n]*$/, "$1");
   // Code spans: an odd backtick opens one that is still arriving.
   const ticks = line.split("`");
   if (ticks.length % 2 === 0) {
@@ -438,6 +444,7 @@ const noDomText = (src: string) => src.replace(/&/g, "&amp;").replace(/</g, "&lt
 const inlineMarked = new Marked();
 inlineMarked.use(math);
 inlineMarked.use(tilde);
+inlineMarked.use(localLinks);
 inlineMarked.use(emphasisLines);
 const inlineCacheHtml = new Map<string, string>();
 export function renderInline(src: string): string {

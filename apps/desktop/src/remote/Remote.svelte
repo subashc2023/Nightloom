@@ -18,6 +18,7 @@
    * list one tap away in the drawer; with no chat open, a new chat.
    */
   import { onMount, tick, untrack } from "svelte";
+  import { phoneLocalLinkTap } from "./phoneLocalLinks";
   import { stallLine, stalls } from "./stall";
   import { fade, fly } from "svelte/transition";
   import { COPIED_MS, copyIconSvg } from "../lib/copyIcon";
@@ -1417,6 +1418,8 @@
     // Item 302: what the page kept when it reloaded for a scheme change.
     pendingResume = fromHash ? null : takeResume(Date.now());
     window.addEventListener("popstate", onPopState);
+    // Item 1155: a tap on a link to a file on the Mac never loads it here (an error page); a toast says where it is.
+    document.addEventListener("click", phoneLocalLinkTap((t) => note(t)), true);
     if (fromHash) {
       // Off the address bar the moment it is read: a token in the history
       // is a token in a screenshot.
