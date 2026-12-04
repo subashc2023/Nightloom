@@ -35,12 +35,23 @@ pub(crate) async fn rewind(
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "no active session".to_string())?;
-    commands::codex::refuse_in_codex_chat(session, "rewind")?;
     let to = match at {
         Some(at) => session.aim_user_message(to, at)?,
         None => to,
     };
-    chat_ops::rewind(session, agent_guard.as_mut().map(OnCli::of), to)?;
+    // A ChatGPT chat (item 1121): the log only. Its next turn forks the
+    // Codex thread where the log then stands (`codex::thread_sync`).
+    let codex = commands::codex::in_codex_chat(session);
+    // Refused where Codex's history cannot be cut (1121 review, findings
+    // 1-2): a message sent into a running reply, or a mark with no turn.
+    if codex {
+        nightloom_service::codex::thread_sync::refuse_cut(session, to)?;
+    }
+    let cli = match codex {
+        true => None,
+        false => agent_guard.as_mut().map(OnCli::of),
+    };
+    chat_ops::rewind(session, cli, to)?;
     Ok(session.events().to_vec())
 }
 
@@ -549,8 +560,18 @@ pub(crate) async fn unrewind(
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "no active session".to_string())?;
-    commands::codex::refuse_in_codex_chat(session, "undo a rewind")?;
-    chat_ops::unrewind(session, agent_guard.as_mut().map(OnCli::of), of)?;
+    // A ChatGPT chat (item 1121): the log only, and the chat goes back to
+    // the Codex thread and turn it stood on before that rewind. Asked
+    // before and after: a rewind to the first message leaves no mark live.
+    let codex = commands::codex::in_codex_chat(session);
+    let cli = match codex {
+        true => None,
+        false => agent_guard.as_mut().map(OnCli::of),
+    };
+    chat_ops::unrewind(session, cli, of)?;
+    if codex || commands::codex::in_codex_chat(session) {
+        nightloom_service::codex::thread_sync::after_unrewind(session, of);
+    }
     Ok(session.events().to_vec())
 }
 
@@ -602,9 +623,16 @@ pub(crate) async fn edit_message(
     at: Option<chrono::DateTime<chrono::Utc>>,
     nth: Option<usize>,
 ) -> Result<MessageEdit, String> {
-    // Refused in a Codex chat (item 1120), whichever mode: `send` forks.
-    if let Some(session) = state.chats.lock_focused().await.as_ref() {
-        commands::codex::refuse_in_codex_chat(session, "edit a message")?;
+    // A ChatGPT chat (item 1121): `send` forks, as anywhere; `save` would
+    // reword a message in the middle of Codex's history, which it cannot.
+    if mode == "save"
+        && let Some(session) = state.chats.lock_focused().await.as_ref()
+        && commands::codex::in_codex_chat(session)
+    {
+        return Err(
+            "Codex's history can only be cut from its end, so a message in the middle cannot be reworded. Edit and send it again instead."
+                .into(),
+        );
     }
     match mode.as_str() {
         "save" => {
@@ -651,7 +679,7 @@ pub(crate) async fn remove_message(
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "no active session".to_string())?;
-    commands::codex::refuse_in_codex_chat(session, "remove a message")?;
+    commands::codex::refuse_middle(session)?;
     // Backlog 364: aimed as `edit_message`'s save is.
     let index = chat_ops::aimed(session, index, at, nth)?;
     chat_ops::remove_message(session, agent_guard.as_mut().map(OnCli::of), index)?;
@@ -689,7 +717,7 @@ pub(crate) async fn restore_message(
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "no active session".to_string())?;
-    commands::codex::refuse_in_codex_chat(session, "restore a message")?;
+    commands::codex::refuse_middle(session)?;
     // Backlog 364: aimed as `edit_message`'s save is.
     let index = chat_ops::aimed(session, index, at, nth)?;
     chat_ops::restore_message(session, agent_guard.as_mut().map(OnCli::of), index)?;
@@ -720,7 +748,7 @@ pub(crate) async fn remove_block(
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "no active session".to_string())?;
-    commands::codex::refuse_in_codex_chat(session, "remove part of a reply")?;
+    commands::codex::refuse_middle(session)?;
     // Backlog 364: the reply aimed as `edit_message`'s save is.
     let index = chat_ops::aimed(session, index, at, nth)?;
     chat_ops::remove_block(session, agent_guard.as_mut().map(OnCli::of), index, block)?;
@@ -747,7 +775,7 @@ pub(crate) async fn restore_block(
     let session = session_guard
         .as_mut()
         .ok_or_else(|| "no active session".to_string())?;
-    commands::codex::refuse_in_codex_chat(session, "restore part of a reply")?;
+    commands::codex::refuse_middle(session)?;
     // Backlog 364: the reply aimed as `edit_message`'s save is.
     let index = chat_ops::aimed(session, index, at, nth)?;
     chat_ops::restore_block(session, agent_guard.as_mut().map(OnCli::of), index, block)?;
@@ -774,10 +802,6 @@ pub(crate) async fn fork_session(
     at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<MessageEdit, String> {
     let target = state.chats.target();
-    // Refused in a Codex chat (item 1120), before the agent is taken.
-    if let Some(parent) = target.lock().await.as_ref() {
-        commands::codex::refuse_in_codex_chat(parent, "fork")?;
-    }
     let mut agent_guard = lock_agent_at(&state, &target).await;
     let log_dir = state.log_dir().await;
     let session_guard = target.lock().await;
@@ -790,7 +814,22 @@ pub(crate) async fn fork_session(
         Some(at) => parent.aim_user_message(upto, at)?,
         None => upto,
     };
-    let fork = chat_ops::fork(parent, &log_dir, agent_guard.as_mut().map(OnCli::of), upto)?;
+    // A ChatGPT chat (item 1121): the log is forked, and the fork carries
+    // the mark that makes its first turn fork the Codex thread there, so
+    // the two chats never write to one thread.
+    let codex = commands::codex::in_codex_chat(parent);
+    // Edit-and-send and Retry come here too (1121 review, findings 1-2).
+    if codex {
+        nightloom_service::codex::thread_sync::refuse_cut(parent, upto)?;
+    }
+    let cli = match codex {
+        true => None,
+        false => agent_guard.as_mut().map(OnCli::of),
+    };
+    let mut fork = chat_ops::fork(parent, &log_dir, cli, upto)?;
+    if codex {
+        nightloom_service::codex::thread_sync::carry_to_fork(parent, upto, &mut fork);
+    }
     let events = fork.events().to_vec();
     let id = fork.id.clone();
     // The new chat is held and focused; the parent's lock goes with the
@@ -849,7 +888,8 @@ pub(crate) async fn continue_session(
     let parent = session_guard
         .as_ref()
         .ok_or_else(|| "no active session".to_string())?;
-    commands::codex::refuse_in_codex_chat(parent, "continue in a new chat")?;
+    // A ChatGPT chat (item 1121) continues as a Claude Code chat does: the
+    // next chat starts a new Codex thread, with the hand-off to read.
     let next = chat_ops::continue_from(parent, &log_dir, agent_guard.as_mut())?;
     // Item 728: the chat just handed off stops keeping its cache warm, once.
     crate::keep_warm::handed_off(
@@ -896,7 +936,6 @@ pub(crate) async fn continue_chat(
     let parent = guard
         .as_ref()
         .ok_or_else(|| "its chat's log could not be read".to_string())?;
-    commands::codex::refuse_in_codex_chat(parent, "continue in a new chat")?;
     let dir = match parent.log_path().and_then(|p| p.parent()) {
         Some(dir) => dir.to_path_buf(),
         None => state.log_dir().await,

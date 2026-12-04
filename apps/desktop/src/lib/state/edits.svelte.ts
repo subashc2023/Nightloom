@@ -316,6 +316,14 @@ export function sendInFork(
   addToast(`Your edit was sent ${where}, off screen — it is in the sidebar`);
 }
 
+/** Item 1121: on a ChatGPT chat one message or block in the middle cannot be removed or restored —
+ *  Codex's history is cut from its end only. Toasts the reason and answers true. */
+function removeOneOff(): boolean {
+  const why = isCodex(app.connection?.engine) ? offReason("codex", "removeOne") : null;
+  if (why) addToast(why);
+  return !!why;
+}
+
 /**
  * Remove the turn at `index` from the context. A marker, asked about
  * nothing: the transcript shows the placeholder greyed with the original
@@ -324,6 +332,7 @@ export function sendInFork(
  */
 export async function removeTurn(index: number, aim?: Aim | null): Promise<void> {
   if (app.busy) return;
+  if (removeOneOff()) return;
   const meant = aimFor(index, aim);
   try {
     // Another chat opened in the round trip (535f): done on disk, no undo here.
@@ -353,12 +362,8 @@ export async function removeTurn(index: number, aim?: Aim | null): Promise<void>
  */
 export async function restoreTurn(index: number, aim?: Aim | null): Promise<void> {
   if (app.busy) return;
-  // Item 1120: a ChatGPT chat's history is Codex's own thread; this would
-  // change the screen and nothing about the conversation. Said, not done.
-  if (isCodex(app.connection?.engine)) {
-    addToast(offReason("codex", "rewind")!);
-    return;
-  }
+  // Item 1121: a ChatGPT chat's history can only be cut from its end. Said, not done.
+  if (removeOneOff()) return;
   const meant = aimFor(index, aim);
   try {
     // Another chat opened in the round trip (535f): done on disk, no undo here.
@@ -387,6 +392,7 @@ export async function restoreTurn(index: number, aim?: Aim | null): Promise<void
  */
 export async function removeBlock(index: number, block: number, toast = true, aim?: Aim | null): Promise<boolean> {
   if (app.busy) return false;
+  if (removeOneOff()) return false;
   const meant = aimFor(index, aim);
   try {
     // Another chat opened in the round trip (535f): done on disk, no undo here.
@@ -412,6 +418,7 @@ export async function removeBlock(index: number, block: number, toast = true, ai
 /** The Restore on a removed block's placeholder, on `restoreTurn`'s terms. */
 export async function restoreBlock(index: number, block: number, aim?: Aim | null): Promise<void> {
   if (app.busy) return;
+  if (removeOneOff()) return;
   const meant = aimFor(index, aim);
   try {
     // Another chat opened in the round trip (535f): done on disk, no undo here.

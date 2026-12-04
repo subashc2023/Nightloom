@@ -88,10 +88,17 @@ function describe(file: File): string {
 // promise the send would have to break.
 function capFor(kind: "image" | "document"): number {
   if (kind === "image") return MAX_IMAGE_BASE64;
-  return app.connection?.engine === "claude-code" ? MAX_AGENT_DOCUMENT_BASE64 : MAX_DOCUMENT_BASE64;
+  return takesFiles(app.connection?.engine) ? MAX_AGENT_DOCUMENT_BASE64 : MAX_DOCUMENT_BASE64;
 }
 
-const engineNow = (): "claude-code" | "api" => (app.connection?.engine === "claude-code" ? "claude-code" : "api");
+/** Item 1121: whether `engine` takes a file it opens itself — Claude Code, and a ChatGPT chat (Rust saves
+ *  it in the chat's folder and names it in the message; Codex reads it with its tools). The chips then
+ *  follow Claude Code's rules: a long PDF goes as a file, a binary goes as a file. */
+export function takesFiles(engine: string | null | undefined): boolean {
+  return engine === "claude-code" || isCodex(engine);
+}
+
+const engineNow = (): "claude-code" | "api" => (takesFiles(app.connection?.engine) ? "claude-code" : "api");
 
 function bytesToBase64(bytes: Uint8Array): string {
   let bin = "";
@@ -371,9 +378,8 @@ export async function acceptFiles(
   addToast: (text: string) => void = toastNow,
 ): Promise<Attachment[]> {
   const added: Attachment[] = [];
-  // Item 1120: a ChatGPT (Codex) chat takes text only in this build — a
-  // paste, drop or pick of a file says so and adds nothing; the typed text
-  // is untouched.
+  // Item 1120: an engine with attachments off says so and adds nothing; the
+  // typed text is untouched. Item 1121: a ChatGPT chat takes them all now.
   const off = isCodex(app.connection?.engine) ? offReason("codex", "attachments") : null;
   if (off) {
     if ([...files].length > 0) addToast(off);
@@ -485,7 +491,7 @@ export function splitChips(chips: Attachment[], engine: Engine = engineNow()) {
 /** A file for Claude Code among the chips while the rail is on the API
  *  engine (switched after it was attached): say so; `true` stops a send. */
 export function filesBlocked(chips: Attachment[]): boolean {
-  if (app.connection?.engine === "claude-code") return false;
+  if (takesFiles(app.connection?.engine)) return false;
   const files = chips.filter((a) => a.kind === "file");
   if (files.length === 0) return false;
   toastNow(

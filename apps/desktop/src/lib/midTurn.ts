@@ -91,15 +91,21 @@ export function injectChip(inj: { after?: string; now?: boolean }): { state: "de
   return { state: "sent", label: "waiting for a gap", tip: "Handed to the running turn: Claude reads it at its next gap (after the step it is in). Take back works until then." };
 }
 
+/** The `after` a ChatGPT chat's steer arrives with (`codex/steer.rs`). */
+export const CODEX_DELIVERED_AFTER = "into the running reply";
+
 /**
  * The transcript line when the running turn takes his message (backlog
  * 366): past tense, since it is sent, and plain about what happens now.
  * `after` is the backend's "after Bash", "at once, stopping Bash", "at the
  * start" or "after the reply" (`delivered_after`).
  */
-export function deliveredNotice(after: string, text: string): string {
+export function deliveredNotice(after: string, text: string, codex = false): string {
   const first = text.split("\n")[0] ?? "";
   const quoted = `“${first.length > 120 ? first.slice(0, 119) + "…" : first}”`;
+  // 1121 review, finding 7: a ChatGPT chat — Codex holds a steer until its
+  // next step, and it is not Claude that reads it.
+  if (codex) return `Delivered mid-reply — ChatGPT reads it at its next step: ${quoted}`;
   const when = after === "after the reply" ? "after the reply" : `mid-reply, ${after}`;
   return `Delivered ${when} — Claude is reading it now: ${quoted}`;
 }

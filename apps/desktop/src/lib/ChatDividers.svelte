@@ -7,7 +7,7 @@
    */
   import { tip } from "./tip";
   import { keptOpen } from "./keptFolds.svelte";
-  import { carriedLabel, handOffLine, handOffTip, lastCarried, type Divider } from "./home";
+  import { carriedLabel, dividerWords, handOffTip, lastCarried, type Divider } from "./home";
   import { undoOffered, undoTip } from "./autoCompact";
 
   let {
@@ -18,6 +18,7 @@
     undoBusy = false,
     undoEarlier = false,
     onundo,
+    codex = false,
   }: {
     dividers: readonly Divider[];
     /** Where a hand-off's fold is kept, by its log index; null keeps nothing. */
@@ -31,6 +32,8 @@
     undoEarlier?: boolean;
     /** Undo the live compaction (the rail's "Continue from the full chat instead"). */
     onundo?: () => void;
+    /** Item 1121: the chat is on ChatGPT — a compaction's divider says Codex keeps its summary. */
+    codex?: boolean;
   } = $props();
 </script>
 
@@ -43,11 +46,12 @@
     </div>
   {:else}
     {@const entry = lastCarried(d.brief)}
+    {@const words = dividerWords(d, codex)}
     <details class="hand-off" class:classic data-hand-off={d.index} use:keptOpen={{ key: foldKey(d.index) }}>
       <summary use:tip={handOffTip(d)}>
         <span class="ho-row">
           <span class="ho-line"></span>
-          <span class="ho-label">{handOffLine(d)}</span>
+          <span class="ho-label">{words.line}</span>
           <span class="ho-chev" aria-hidden="true">▾</span>
           {#if onundo && undoOffered(d, liveCompact)}
             <!-- Item 1063: Undo on the row, never toggling the fold (the click stops at the button). -->
@@ -72,7 +76,7 @@
         {/if}
       </summary>
       <div class="ho-brief">
-        <div class="ho-head">What the fresh start was given</div>{d.brief || "No brief was recorded."}
+        <div class="ho-head">{words.head}</div>{words.body}
       </div>
     </details>
   {/if}

@@ -4,6 +4,8 @@
 // Every Copy button goes through the in-app clipboard ring (backlog 173).
 import { copyText } from "../clipRing.svelte";
 import { refPlain } from "../refTag";
+import { codex } from "../codexState.svelte";
+import { codexWho } from "../pickerGroups";
 import { type Segment, addToast, app, endContentDrag, openContent, startContentDrag, type SubagentRow } from "../state.svelte";
 import { gapLead, gapPhase, liveFor } from "../liveContext";
 import { shortTokens } from "../contextDial";
@@ -99,6 +101,10 @@ export type AssistantMessageLogicProps = {
     /** Remove this whole reply from the context, from the footer row;
      *  null when the turn cannot be acted on. */
     onremoveturn?: (() => void) | null;
+    /** 1121 review, finding 8: on a ChatGPT chat, why removing one block or this reply is greyed. */
+    removeOff?: string | null;
+    /** The same for the reply's in-place Edit (Save only), as Rust refuses it. */
+    editOff?: string | null;
     /** Run this reply's prompt again in a fork from it (item 333), on a
      *  turn's last reply; null where Retry is not offered. */
     onretry?: (() => void) | null;
@@ -178,6 +184,8 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
   const headed = $derived(props().headed ?? true);
   const onedit = $derived(props().onedit ?? null);
   const onremoveturn = $derived(props().onremoveturn ?? null);
+  const removeOff = $derived(props().removeOff ?? null);
+  const editOff = $derived(props().editOff ?? null);
   const planUsage = $derived(props().planUsage ?? null);
   const onretry = $derived(props().onretry ?? null);
   const cliSession = $derived(props().cliSession ?? null);
@@ -633,6 +641,9 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
     return w;
   });
   function whoOf(m: string): { name: string; model: string } {
+    // Item 1121: a ChatGPT model by its display name (`codex_models`).
+    const c = codexWho(codex.models, m);
+    if (c) return c;
     const x = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(m);
     if (x) return { name: "Claude", model: `${x[1][0].toUpperCase()}${x[1].slice(1)} ${x[2]}.${x[3]}` };
     return m.startsWith("claude") || !m ? { name: "Claude", model: m.replace(/^claude-?/, "") } : { name: m, model: "" };
@@ -937,6 +948,12 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
     },
     get onremove() {
       return onremove;
+    },
+    get removeOff() {
+      return removeOff;
+    },
+    get editOff() {
+      return editOff;
     },
     get onremoveturn() {
       return onremoveturn;

@@ -412,7 +412,9 @@
                     {#if T.onremove && seg.block != null}
                       <button
                         class="tool-btn"
-                        use:tip={"Remove this tool call and its result from the context. Both stay in the log; Restore is on the placeholder."}
+                        disabled={!!T.removeOff}
+                        data-off={T.removeOff ? "remove" : undefined}
+                        use:tip={T.removeOff ?? "Remove this tool call and its result from the context. Both stay in the log; Restore is on the placeholder."}
                         aria-label="Remove this tool call and its result from the context"
                         onclick={() => T.onremove?.(seg.block!)}
                       >
@@ -665,7 +667,9 @@
           {#if T.onedit}
             <button
               class="tool-btn"
-              use:tip={"Edit this reply in place; the original stays in the log"}
+              disabled={!!T.editOff}
+              data-off={T.editOff ? "edit" : undefined}
+              use:tip={T.editOff ?? "Edit this reply in place; the original stays in the log"}
               aria-label="Edit this reply"
               onclick={() => T.onedit?.()}
             >
@@ -677,7 +681,9 @@
                  transcript asks before it removes. -->
             <button
               class="tool-btn danger"
-              use:tip={removeTip("reply")}
+              disabled={!!T.removeOff}
+              data-off={T.removeOff ? "remove" : undefined}
+              use:tip={T.removeOff ?? removeTip("reply")}
               aria-label="Remove this reply from the chat history"
               onclick={() => T.onremoveturn?.()}
             >

@@ -127,7 +127,7 @@
   // Item 644: the box takes the chat's model family (Opus Copper, Fable Lilac glass, others today's).
   import { composerModelId, modelFamily } from "./modelFamily";
   import { COMPANY_LABEL, isCodex, offReason } from "./engineCaps";
-  import { chatgptGroup, claudeRowFrom, codexEffortLabel, codexEffortRows, codexModelLabel } from "./pickerGroups";
+  import { ACCOUNTS_HINT, chatgptGroup, claudeRowFrom, codexEffortLabel, codexEffortRows, codexModelLabel, codexStateLine, codexStateOf } from "./pickerGroups";
   import { codex, refreshCodex } from "./codexState.svelte";
   import { chatHasMessages, openAccounts, pickModelOn } from "./crossSwitch.svelte";
   import { switchCodexEffort } from "./state/menu.svelte";
@@ -168,7 +168,7 @@
   import { armStop, stopChordLabel, stopChordTarget } from "./stopButton";
   import { stopPref } from "./stopShape.svelte";
   import { releaseStop, slowDueIn, slowStopLine, stopPhase } from "./stopState";
-  import { acceptFiles, conversionJobs, filesBlocked, MAX_IMAGE_BASE64, splitChips, stepChips, trackPending } from "./attachFiles.svelte";
+  import { acceptFiles, conversionJobs, filesBlocked, MAX_IMAGE_BASE64, splitChips, stepChips, takesFiles, trackPending } from "./attachFiles.svelte";
   import { clock, tickWhile } from "./convertClock.svelte";
   import { floatMenu } from "./floatMenu";
   import { ghostFor } from "./suggestions.svelte";
@@ -448,7 +448,8 @@
   /** The thread is the open chat's — an aside answers from the open
    *  chat's context, so only then does Send ask. */
   const asideOpen = $derived(!!aside && asideOwner === app.activeSessionId && app.asides.includes(aside));
-  const asideOnEngine = $derived(app.connection?.engine === "claude-code");
+  // Item 1121: asides run on a ChatGPT chat too (`engineCaps`); the API engine still has none.
+  const asideOnEngine = $derived(offReason(app.connection?.engine, "asides") === null);
   /** An answer is coming in this thread: Send queues, Stop stops it. */
   const asideBusy = $derived(!!aside && asideAsking(aside) !== null);
   /** What blocks an aside's Send, if anything; the text stays. */
@@ -3254,7 +3255,8 @@
   const attachOff = $derived(aside ? null : isCodex(app.connection?.engine) ? offReason("codex", "attachments") : null);
   /** The engine a chip's route is decided for at Send (item 491): the
    *  connection's, as `splitChips` reads it; an aside is always Claude Code. */
-  const chipEngine = $derived<Engine>(aside || app.connection?.engine === "claude-code" ? "claude-code" : "api");
+  // Item 1121: a ChatGPT chat takes files as Claude Code does (`takesFiles`).
+  const chipEngine = $derived<Engine>(aside || takesFiles(app.connection?.engine) ? "claude-code" : "api");
   const locked = $derived(app.busy || app.connecting);
   const mod = isMac ? "⌘" : "Ctrl+";
   const shift = isMac ? "⇧" : "Shift+";
@@ -3541,7 +3543,10 @@
     nextModelMenu.families = fams;
   });
   const chatEffortName = $derived(app.draft.agentEffort || `default · ${effortDefaultText}`);
-  const asideModelLabel = $derived(aside?.model ? displayName(aside.model) : `chat's · ${chatModelName}`);
+  // Item 1121: on a ChatGPT chat the names are `codex_models`' display names (`asideName`).
+  const asideName = (id: string): string => (isCodex(app.connection?.engine) ? codexModelLabel(codex.models, id) : displayName(id));
+  const asideChatModel = $derived(isCodex(app.connection?.engine) ? codexModelLabel(codex.models, app.draft.codexModel) : chatModelName);
+  const asideModelLabel = $derived(aside?.model ? asideName(aside.model) : `chat's · ${asideChatModel}`);
   // Item 644: the family of the model this box sends to, live with the pickers (the chip's choice).
   const family = $derived(
     modelFamily(
@@ -3561,7 +3566,9 @@
   // narrow aside card): the pickers' compact form, the value alone —
   // `Opus 5.5`, `medium` — drawn from fold level 4 instead of cutting the
   // long label at 72 / 48 px. The long label leads each tooltip.
-  const asideModelShort = $derived(aside?.model ? displayName(aside.model) : chatModelName);
+  const asideModelShort = $derived(
+    aside && isCodex(app.connection?.engine) ? codexModelLabel(codex.models, aside.model ?? app.draft.codexModel) : aside?.model ? displayName(aside.model) : chatModelName,
+  );
   const asideEffortShort = $derived(
     aside && aside.effort != null
       ? aside.effort || "default"
@@ -3577,7 +3584,49 @@
     else a[field] = v;
     scheduleAsideSave();
   }
+  // Item 1121: an aside of a ChatGPT chat picks among ChatGPT models (`codex_models`) and the picked
+  // model's own efforts — never Claude's rows. Its chat's model is the draft's `codexModel`.
+  const asideCodex = $derived(!!aside && isCodex(app.connection?.engine));
+  const codexChatName = $derived(codexModelLabel(codex.models, app.draft.codexModel));
+  const asideCodexModelRows = $derived.by((): MenuRow[] => {
+    const cur = aside?.model ?? null;
+    const rows: MenuRow[] = [
+      { id: "chat", label: "the chat's", detail: codexChatName, on: cur === null, run: () => pickAside("model", null) },
+    ];
+    if (codex.models.length === 0) {
+      const state = codexStateOf(codex.status, codex.models);
+      const line = state === "ready" ? "ChatGPT's models could not be read" : codexStateLine(state);
+      rows.push({ id: "none", label: line, detail: ACCOUNTS_HINT, disabled: true, run: () => {} });
+      return rows;
+    }
+    for (const m of codex.models) {
+      const chats = m.id === app.draft.codexModel || (!app.draft.codexModel.trim() && m.is_default);
+      rows.push({
+        id: m.id,
+        label: m.display_name || m.id,
+        detail: chats ? "the chat's model, picked for this aside" : "its own model for this aside",
+        on: cur === m.id,
+        run: () => pickAside("model", m.id),
+      });
+    }
+    return rows;
+  });
+  const asideCodexEffortRows = $derived.by((): MenuRow[] => {
+    const cur = aside?.effort ?? null;
+    const model = aside?.model ?? app.draft.codexModel;
+    return [
+      { id: "chat", label: "the chat's", detail: codexEffortLabel(codex.models, app.draft.codexModel, app.draft.codexEffort), on: cur === null, run: () => pickAside("effort", null) },
+      ...codexEffortRows(codex.models, model, cur ?? "\u0000").map((r) => ({
+        id: r.id,
+        label: r.label,
+        detail: r.detail,
+        on: cur !== null && r.on,
+        run: () => pickAside("effort", r.effort),
+      })),
+    ];
+  });
   const asideModelRows = $derived.by((): MenuRow[] => {
+    if (asideCodex) return asideCodexModelRows;
     const cur = aside?.model ?? null;
     const rows: MenuRow[] = [
       { id: "chat", label: "the chat's", detail: `${chatModelName} · reads the chat's cache`, on: cur === null, run: () => pickAside("model", null) },
@@ -3601,6 +3650,7 @@
     return rows;
   });
   const asideEffortRows = $derived.by((): MenuRow[] => {
+    if (asideCodex) return asideCodexEffortRows;
     const cur = aside?.effort ?? null;
     return [
       { id: "chat", label: "the chat's", detail: chatEffortName, on: cur === null, run: () => pickAside("effort", null) },
@@ -5262,7 +5312,7 @@
               disabled={boxEmpty}>Queue</button
             >
           {/if}
-          {#if aside && !busy && app.connection?.engine === "claude-code"}
+          {#if aside && !busy && asideOnEngine}
             <button
               class="ns-btn ghost small act fil-btn fil-ghost"
               data-aside-ask-aside

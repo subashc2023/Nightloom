@@ -1,6 +1,7 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
 import type { AsideSize } from "../asideFit";
 import * as api from "../api";
+import { offReason } from "../engineCaps";
 import { noteChatProject } from "../handoff.svelte";
 import type { AsideFold, FoldRecord } from "../asideFold";
 import { bumpDraft, nextAttachmentId, readDraft, setDraftAttachments, setDraftText, hasDraft, discardDraft } from "../drafts.svelte";
@@ -26,6 +27,13 @@ import { scheduleAsideSave } from "../asides.svelte";
 import { takeDismissNote } from "../askDismiss.svelte";
 import { extractAsk } from "../askTag";
 import { asideAskKey } from "../askDismiss";
+
+/** Item 1121: asides run on a Claude chat and a ChatGPT chat (`engineCaps`' `asides`), on the same
+ *  `ask_aside` command; the API engine still has none. */
+function asidesOn(): boolean {
+  return offReason(app.connection?.engine, "asides") === null;
+}
+
 
 /** One exchange of the open chat's aside (backlog 081; streamed since
  *  backlog 128; a thread of them since backlog 130) — see `app.aside`. */
@@ -323,7 +331,7 @@ export async function askAside(
 ): Promise<void> {
   const q = question.trim();
   const chips = ask.attachments ?? [];
-  if ((!q && !quote && chips.length === 0) || app.connection?.engine !== "claude-code") return;
+  if ((!q && !quote && chips.length === 0) || !asidesOn()) return;
   const own = draft && draft.draft && app.asides.includes(draft) ? draft : null;
   // From the composer, with an answered thread on the card (backlog 137,
   // blocker 201): the question continues that thread rather than
@@ -668,7 +676,7 @@ export async function followUpAside(question: string, thread: Aside | null = nul
   const chips = ask.attachments ?? [];
   // The card's own thread (backlog 176); the front one when none is named.
   const a = thread ?? app.aside;
-  if ((!q && chips.length === 0) || !a || a.draft || asideAsking(a) || app.connection?.engine !== "claude-code") return;
+  if ((!q && chips.length === 0) || !a || a.draft || asideAsking(a) || !asidesOn()) return;
   const prior = a.turns
     .filter((t) => t.partial.trim())
     .map((t) => ({ question: t.question || ATTACHMENTS_ONLY, answer: t.partial }));
@@ -797,7 +805,7 @@ export function findAsideTurn(seq: number): AsideTurn | null {
  * Returns the new thread (null off the Claude Code engine).
  */
 export function draftAside(quote: AsideQuote, anchor: AsideAnchor | null = null): Aside | null {
-  if (app.connection?.engine !== "claude-code") return null;
+  if (!asidesOn()) return null;
   // ~~One floating card at a time (backlog 141): a second passage
   // replaces the first's card~~ — each passage its own card (176).
   const a = openAsideThread({ id: nextAsideId(), quote, draft: true, turns: [], anchor });
@@ -813,7 +821,7 @@ export function draftAside(quote: AsideQuote, anchor: AsideAnchor | null = null)
  * (`blankDraft`). Null with no chat open or off the Claude Code engine.
  */
 export function blankAside(): Aside | null {
-  if (app.activeSessionId === null || app.connection?.engine !== "claude-code") return null;
+  if (app.activeSessionId === null || !asidesOn()) return null;
   return openAsideThread({ id: nextAsideId(), quote: null, draft: true, turns: [], anchor: null });
 }
 

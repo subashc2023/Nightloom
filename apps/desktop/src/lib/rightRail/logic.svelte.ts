@@ -8,7 +8,7 @@ import { figuresOf, trackOpenChatFigures } from "../chatFigures.svelte";
 import { modelName, spenderName, stackParts, type ScopedLimits, type SessionFigures } from "../usageFigures";
 import { mark as handoffMark } from "../handoff.svelte";
 import { handOffNow } from "../manualHandoff.svelte";
-import { activeCompact, compactBlock, compactLabel, compactNow, compactShown, compacting, hasAgentSession, undoCompact, COMPACT_TIP, UNDO_TIP } from "../compactCc.svelte";
+import { activeCompact, compactBlock, compactLabel, compactNow, compactShown, compacting, hasAgentSession, undoCompact, compactTip, UNDO_TIP, CODEX_UNDO_TIP } from "../compactCc.svelte";
 import { autoCompactDefaults, autoCompactNever, loadAutoCompactDefault, loadNever, setNever, startAutoCompactNotices } from "../autoCompact.svelte";
 import { NEVER_LABEL, neverTip, undoGoesTo, undoLabel, undoTip } from "../autoCompact";
 import { touchedUntil } from "../keepWarm";
@@ -369,7 +369,7 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
   function compact(): void {
     const chat = ccChat;
     if (!chat || ccBlock) return;
-    void compactNow(chat, app.project?.id ?? null, (t) => addToast(t), reloadIfOpen(chat), aside ? "aside" : "mac");
+    void compactNow(chat, app.project?.id ?? null, (t) => addToast(t), reloadIfOpen(chat), aside ? "aside" : "mac", "click", app.connection?.engine === "codex");
   }
   // Item 1063: "Never auto-compact this chat", read from Rust each time the column shows a chat.
   const ccNever = $derived(ccChat ? (autoCompactNever[ccChat] ?? null) : null);
@@ -419,13 +419,13 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
       return compactLabel(ccState);
     },
     get ccTip() {
-      return ccBlock ?? COMPACT_TIP;
+      return ccBlock ?? compactTip(app.connection?.engine);
     },
     get ccLive() {
       return ccLive;
     },
     get ccUndoTip() {
-      return app.busy ? "A reply is running.\nUndo when it ends." : ccUndoEarlier ? undoTip(false, true) : UNDO_TIP;
+      return app.busy ? "A reply is running.\nUndo when it ends." : ccUndoEarlier ? undoTip(false, true) : app.connection?.engine === "codex" ? CODEX_UNDO_TIP : UNDO_TIP;
     },
     /** Vet row 17 i: under a second compaction the rail's Undo goes to the earlier one, and says so. */
     get ccUndoLabel() {

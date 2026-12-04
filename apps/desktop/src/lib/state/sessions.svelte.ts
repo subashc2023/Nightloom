@@ -1,6 +1,7 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
 import * as api from "../api";
-import { isCodex, offReason } from "../engineCaps";
+import { isCodex } from "../engineCaps";
+import { compactNow } from "../compactCc.svelte";
 import { enqueueMessage, moveDraft, nextAttachmentId } from "../drafts.svelte";
 import { noteMade, type ChatChoice } from "../chatChoice";
 import { LIST_SCOPE } from "../undo";
@@ -281,10 +282,14 @@ async function openNow(id: string): Promise<void> {
 /** Compact the active session: earlier turns collapse into a summary. */
 export async function compactSession(): Promise<void> {
   if (!app.connection || app.busy) return;
-  // Item 1120: every caller (the button, /compact, a key) on a ChatGPT chat.
-  const off = isCodex(app.connection.engine) ? offReason("codex", "compact") : null;
-  if (off) {
-    addToast(off);
+  // Item 1121: a ChatGPT chat compacts as a Claude chat does — his Compact (`compactNow`, the same
+  // command; Codex compacts on OpenAI's server). This API-engine path never runs on it.
+  if (isCodex(app.connection.engine)) {
+    const chat = app.activeSessionId;
+    if (!chat) return addToast("Nothing to compact yet — send a message first");
+    await compactNow(chat, app.project?.id ?? null, (t) => addToast(t), async () => {
+      if (app.activeSessionId === chat) app.events = await api.transcript();
+    }, "mac", "click", true);
     return;
   }
   releaseStop(stopClock);

@@ -188,10 +188,29 @@ pub(crate) async fn ask_aside(
         timing.set_chat(chat);
     }
     let _ended = timing.end_guard();
-    // A Codex chat has no asides in this build (item 1120): refused in a
-    // sentence, without waiting on its turn.
+    // A ChatGPT chat (item 1121): the aside is a fork of the chat's Codex
+    // thread, streamed by the same events ([`ask_codex`]).
     if commands::codex::is_codex_target(&state, &target) {
-        return Err(nightloom_service::codex::not_on_codex("ask an aside"));
+        let ask = CodexAside {
+            text,
+            seq,
+            images: images.unwrap_or_default(),
+            documents: documents.unwrap_or_default(),
+            files: files.unwrap_or_default(),
+            model,
+            effort,
+            key: aside,
+        };
+        let carried = (ask.images.len(), ask.documents.len(), ask.files.len());
+        let out = ask_codex(&app, &state, &power, &target, &cancel, ask).await;
+        let end = match &out {
+            Ok(r) if r.is_error => "error",
+            Ok(_) => "done",
+            Err(_) if cancel.is_cancelled() => "stopped",
+            Err(_) => "error",
+        };
+        timing.end(&aside_outcome(end, carried.0, carried.1, carried.2));
+        return out;
     }
     let carried = (
         images.as_ref().map_or(0, Vec::len),
@@ -1068,4 +1087,151 @@ pub(crate) async fn prompt_changed_since_reply(
         ))
     })
     .await
+}
+
+/// One aside question for a ChatGPT chat ([`ask_codex`]).
+pub(crate) struct CodexAside {
+    text: String,
+    seq: u64,
+    images: Vec<ImageInput>,
+    documents: Vec<DocumentInput>,
+    files: Vec<nightloom_service::attach::FileInput>,
+    model: Option<String>,
+    effort: Option<String>,
+    key: Option<String>,
+}
+
+/// An aside on a ChatGPT chat (item 1121): a fork of the chat's Codex
+/// thread where the chat stands, the question a turn there
+/// (`CodexEngine::run_aside`). The same `aside-phase`, `aside-delta` and
+/// `aside-turn-event` a Claude Code aside sends, the same [`AsideResult`]
+/// with the cost and cache fields empty (Codex reports neither). Nothing
+/// is recorded in the chat's log, and the chat's thread is not written.
+///
+/// It waits for the chat's running turn, as a Claude Code aside waits for
+/// the chat's agent, and says `queued` past a beat. Stop and
+/// `cancel_aside` reach it while it waits and while it runs. Its files are
+/// saved under the workspace's `asides` folder, as a Claude Code aside's.
+async fn ask_codex(
+    app: &AppHandle,
+    state: &AppState,
+    power: &power::Holder,
+    target: &chats::Target,
+    cancel: &CancellationToken,
+    ask: CodexAside,
+) -> Result<AsideResult, String> {
+    use nightloom_service::codex::{aside::AsideAsk, attach::CodexInput, thread_sync};
+    let seq = ask.seq;
+    let stopped = || "the aside was cancelled".to_string();
+    // Read before the chat's lock is taken, as `send_codex` reads it.
+    let log_dir = state.log_dir().await;
+    // Where the chat stands, read once its turn (if one runs) lets go.
+    let lock = target.lock();
+    tokio::pin!(lock);
+    let open = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(stopped()),
+        open = &mut lock => open,
+        _ = tokio::time::sleep(ASIDE_QUEUED_AFTER) => {
+            let _ = app.emit("aside-phase", AsidePhase { seq, phase: "queued" });
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(stopped()),
+                open = &mut lock => open,
+            }
+        }
+    };
+    let (chat, at, auto_compact) = {
+        let session = open.as_ref().ok_or("no chat is open")?;
+        let at =
+            thread_sync::mark(session).ok_or(nightloom_service::codex::aside::NOTHING_TO_READ)?;
+        let auto_compact = commands::codex::auto_compact_of(session, &log_dir);
+        (session.id.clone(), at, auto_compact)
+    };
+    drop(open);
+    let engine = commands::codex::engine_of(state, &chat, auto_compact).ok_or("not connected")?;
+    let _ = app.emit(
+        "aside-phase",
+        AsidePhase {
+            seq,
+            phase: "running",
+        },
+    );
+    let sent_ms = keep_warm::now();
+    let _awake = power.acquire();
+    *state.cancel.lock().unwrap_or_else(|p| p.into_inner()) = cancel.clone();
+    let input = CodexInput::prepare(
+        &engine.spec().workspace,
+        "asides",
+        ask.text,
+        ask.images,
+        ask.documents,
+        &ask.files,
+    )?;
+    let approver = commands::codex::CodexApprover {
+        pending: &state.gate.pending,
+        calls: &state.codex_calls,
+        chat: &chat,
+        cancel,
+        show: |request: ApprovalRequest<'_>| app.emit("tool-approval", request).is_ok(),
+    };
+    let mut answer = String::new();
+    let mut on_event = |e: TurnEvent| {
+        if let TurnEvent::TextDelta { text } = &e {
+            answer.push_str(text);
+            let _ = app.emit(
+                "aside-delta",
+                AsideDelta {
+                    seq,
+                    text: text.clone(),
+                },
+            );
+        } else if aside_drawn(&e) {
+            let _ = app.emit("aside-turn-event", AsideTurnEvent { seq, event: e });
+        }
+    };
+    let out = engine
+        .run_aside(
+            AsideAsk {
+                key: ask.key,
+                at,
+                input,
+                model: ask.model,
+                effort: ask.effort,
+            },
+            cancel,
+            &approver,
+            &mut on_event,
+        )
+        .await?;
+    // A failure with nothing said reads in words where the answer would.
+    if out.is_error && answer.trim().is_empty() {
+        answer = out
+            .stop_reason
+            .as_deref()
+            .map(|r| r.strip_prefix("error: ").unwrap_or(r).to_string())
+            .unwrap_or_else(|| "The aside failed without saying why.".into());
+    }
+    Ok(AsideResult {
+        answer,
+        cost_usd: None,
+        cache_read: 0,
+        is_error: out.is_error,
+        notices: out.notices,
+        model: out.model,
+        input_tokens: out.usage.input_tokens,
+        output_tokens: out.usage.output_tokens,
+        context_tokens: (out.usage.input_tokens > 0)
+            .then_some(out.usage.input_tokens + out.usage.output_tokens),
+        sent_ms,
+        round_read: 0,
+        first_read: None,
+        first_write: None,
+        plan_est: None,
+        limit: None,
+        changes: Vec::new(),
+        marks_chat: false,
+        suggestion: None,
+        council_blocks: Vec::new(),
+    })
 }

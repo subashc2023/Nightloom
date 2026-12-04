@@ -114,12 +114,17 @@ describe("send path", () => {
     expect(app.busy).toBe(false);
     expect(app.error).toBeNull();
   });
-  it("send refuses attachments, keeps text: nothing is sent and the error puts the words back", async () => {
+  it("attachments (1121): images, documents and files go to send_codex with the text", async () => {
     app.connection = CONN;
-    await send("look at this", [{ media_type: "image/png", data: "AAAA" } as never]);
-    expect(sendCodex).not.toHaveBeenCalled();
-    expect(app.error).toBe("ChatGPT chats take text only in this build");
-    expect(app.busy).toBe(false);
+    sendCodex.mockResolvedValueOnce(TURN());
+    const img = { media_type: "image/png", data: "AAAA" } as never;
+    const doc = { media_type: "application/pdf", name: "a.pdf", data: "BBBB" } as never;
+    const file = { name: "data.bin", data: "CCCC" } as never;
+    await send("look at this", [img], [doc], null, [file]);
+    expect(sendCodex).toHaveBeenCalledTimes(1);
+    const [text, , images, documents, files] = sendCodex.mock.calls[0];
+    expect([text, images, documents, files]).toEqual(["look at this", [img], [doc], [file]]);
+    expect(app.error).toBeNull();
   });
   it("limit line: a turn the plan limit stopped leaves one line on its chat, cleared by the next message", async () => {
     app.connection = CONN;
@@ -198,9 +203,11 @@ describe("the phone", () => {
     app.draft.engine = "claude-code";
     expect(() => checkRail({ engine: "codex" } as never)).toThrow("ChatGPT chats are set on the Mac");
   });
-  it("a log-rewriting action from the phone is refused with the Mac's line", async () => {
+  it("a log-rewriting action from the phone is refused (1121: the Mac runs them; the phone's half is wave 2)", async () => {
     app.connection = CONN;
-    await expect(runAct(CHAT, null, { op: "rewind", to: 0 } as never)).rejects.toThrow("Rewind is not built for ChatGPT chats yet (item 1121)");
-    await expect(runAct(CHAT, null, { op: "compact" } as never)).rejects.toThrow(/^Compact is not built/);
+    await expect(runAct(CHAT, null, { op: "rewind", to: 0 } as never)).rejects.toThrow("This chat is on ChatGPT, which runs on the Mac only. Send from the Mac.");
+    await expect(runAct(CHAT, null, { op: "compact" } as never)).rejects.toThrow("This chat is on ChatGPT, which runs on the Mac only");
+    // A middle cut is refused for its own reason, on every surface.
+    await expect(runAct(CHAT, null, { op: "remove", index: 1 } as never)).rejects.toThrow("Codex's history can only be cut from its end");
   });
 });

@@ -141,7 +141,7 @@
     <!-- Item 882: only the drawn window is walked (keyed by the item's index in the chat), as in Transcript.svelte. -->
     {#each T.items.slice(T.drawFrom) as item, k (k + T.drawFrom)}
       {@const i = k + T.drawFrom}
-      {#if i >= T.drawFrom && T.dividerPlaces.before.has(i)}<ChatDividers dividers={T.dividerPlaces.before.get(i) ?? []} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} />{/if}
+      {#if i >= T.drawFrom && T.dividerPlaces.before.has(i)}<ChatDividers dividers={T.dividerPlaces.before.get(i) ?? []} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} codex={app.connection?.engine === "codex"} />{/if}
       {#if i >= T.drawFrom && T.chapterPlaces.before.has(i)}<ChapterRule chapters={T.chapterPlaces.before.get(i) ?? []} chat={T.chapterScope} classic />{/if}
       {#if i >= T.drawFrom && T.cutPlaces.before.has(i)}<SessionCutNotice cuts={T.cutPlaces.before.get(i) ?? []} resumed />{/if}
       <!-- Item 482: only the render window is drawn. -->
@@ -276,8 +276,9 @@
                 {#if T.src.chatActions}
                 <button
                   class="ns-btn ghost small"
-                  disabled={!editButtons(T.editing, T.editChips).save}
-                  use:tip={"Keep this chat, with this message reworded from here on"}
+                  disabled={!!T.off.save || !editButtons(T.editing, T.editChips).save}
+                  data-off={T.off.save ? "save" : undefined}
+                  use:tip={T.off.save ?? "Keep this chat, with this message reworded from here on"}
                   onclick={() => void T.commitSave()}
                 >
                   Save
@@ -460,8 +461,8 @@
                        same restore an undo of the removal runs. -->
                   <button
                     class="tool-btn"
-                    disabled={!!T.off.rewind}
-                    use:tip={T.off.rewind ?? "Restore to the context"}
+                    disabled={!!T.off.remove}
+                    use:tip={T.off.remove ?? "Restore to the context"}
                     aria-label="Restore to the context"
                     onclick={() => void restoreTurn(item.index)}
                   >
@@ -472,10 +473,10 @@
                        greyed; the row's tip (`controlsTitle`) and each button's say why. -->
                   <button
                     class="tool-btn"
-                    disabled={!!T.off.rewind}
-                    data-off={T.off.rewind ? "rewind" : undefined}
-                    use:tip={T.off.rewind ?? T.src.words?.rewindTip ?? T.rewindTitle}
-                    data-why={T.off.rewind ?? undefined}
+                    disabled={!!(T.off.rewind ?? T.midTurnOff(item.index))}
+                    data-off={T.off.rewind ? "rewind" : T.midTurnOff(item.index) ? "mid-turn" : undefined}
+                    use:tip={T.off.rewind ?? T.midTurnOff(item.index) ?? T.src.words?.rewindTip ?? T.rewindTitle}
+                    data-why={T.off.rewind ?? T.midTurnOff(item.index) ?? undefined}
                     aria-label="Rewind to here"
                     onclick={() => void T.rewindHere(item.index)}
                   >
@@ -499,8 +500,8 @@
                          away; a half-typed draft follows him. -->
                     <button
                       class="tool-btn"
-                      disabled={!!T.off.edit}
-                      use:tip={T.off.edit ?? "Redo: Claude answers this message again, without retyping it. The old reply stays — ‹ › under your message flips between the two."}
+                      disabled={!!(T.off.edit ?? T.midTurnOff(item.index))}
+                      use:tip={T.off.edit ?? T.midTurnOff(item.index) ?? "Redo: Claude answers this message again, without retyping it. The old reply stays — ‹ › under your message flips between the two."}
                       aria-label="Redo the reply to this message"
                       onclick={() => void retryReply(T.redo!.reply)}
                     >
@@ -510,10 +511,10 @@
                   {#if item.editable && (T.src.chatActions || T.src.actions.askEdited)}
                     <button
                       class="tool-btn"
-                      disabled={!!T.off.edit}
-                      data-off={T.off.edit ? "edit" : undefined}
-                      use:tip={T.off.edit ?? T.src.words?.editTip ?? "Edit this message: Save keeps it here with the new text; Send starts a fork from here."}
-                      data-why={T.off.edit ?? undefined}
+                      disabled={!!(T.off.edit ?? T.midTurnOff(item.index))}
+                      data-off={T.off.edit ? "edit" : T.midTurnOff(item.index) ? "mid-turn" : undefined}
+                      use:tip={T.off.edit ?? T.midTurnOff(item.index) ?? T.src.words?.editTip ?? "Edit this message: Save keeps it here with the new text; Send starts a fork from here."}
+                      data-why={T.off.edit ?? T.midTurnOff(item.index) ?? undefined}
                       aria-label="Edit this message"
                       onclick={() => T.beginEdit(item)}
                     >
@@ -524,8 +525,9 @@
                   {#if T.src.chatActions}
                   <button
                     class="tool-btn danger"
-                    disabled={!!T.off.rewind}
-                    use:tip={T.off.rewind ?? removeTip("message")}
+                    disabled={!!T.off.remove}
+                    data-off={T.off.remove ? "remove" : undefined}
+                    use:tip={T.off.remove ?? removeTip("message")}
                     aria-label="Remove this message from the chat history"
                     onclick={() => (T.removing = { index: item.index, kind: "message", text: shownText(item.text), key: T.sessionKey })}
                   >
@@ -656,8 +658,9 @@
               <div class="editor-row">
                 <button
                   class="ns-btn small"
-                  disabled={!editButtons(T.editing).save}
-                  use:tip={"Keep this chat, with this reply reworded from here on"}
+                  disabled={!!T.off.save || !editButtons(T.editing).save}
+                  data-off={T.off.save ? "save" : undefined}
+                  use:tip={T.off.save ?? "Keep this chat, with this reply reworded from here on"}
                   onclick={() => void T.commitSave()}
                 >
                   Save
@@ -683,6 +686,8 @@
               controlsTitle={T.controlsTitle}
               onremove={editable && T.src.chatActions ? (block) => void removeBlock(item.index, block) : null}
               onrestore={editable && T.src.chatActions ? (block) => void restoreBlock(item.index, block) : null}
+              removeOff={T.off.remove}
+              editOff={T.off.save}
               originals={item.originals ?? null}
               diff={T.isDiffOpen(item.index)}
               clock={T.now}
@@ -760,7 +765,7 @@
          turn's end and the re-synced log (backlog 131), so the reply never
          leaves the DOM under a reader. -->
     {#if T.cutPlaces.tail.length > 0}<SessionCutNotice cuts={T.cutPlaces.tail} resumed={false} />{/if}
-    {#if T.dividerPlaces.tail.length > 0}<ChatDividers dividers={T.dividerPlaces.tail} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} />{/if}
+    {#if T.dividerPlaces.tail.length > 0}<ChatDividers dividers={T.dividerPlaces.tail} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} codex={app.connection?.engine === "codex"} />{/if}
     {#if T.chapterPlaces.tail.length > 0}<ChapterRule chapters={T.chapterPlaces.tail} chat={T.chapterScope} classic />{/if}
     {#if T.shown}
       <!-- Item 359: the live reply's anchor for its rib on the rail. One

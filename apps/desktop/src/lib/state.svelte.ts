@@ -8,7 +8,7 @@ import { noteHandoffOpened, noteNextTurns, type HandoffOpened } from "./handoffL
 import { switchSameToChoose } from "./subagentSwitch";
 import { listen } from "@tauri-apps/api/event";
 import * as api from "./api";
-import { isCodex, offReason } from "./engineCaps";
+import { isCodex } from "./engineCaps";
 import { limitLine } from "./pickerGroups";
 import { setCodexLimit } from "./codexState.svelte";
 import type { CodexTurn } from "./types";
@@ -83,7 +83,7 @@ import {
   type Parked,
 } from "./browse";
 import * as tabs from "./tabs";
-import { deliveredNotice } from "./midTurn";
+import { CODEX_DELIVERED_AFTER, deliveredNotice } from "./midTurn";
 import { answerLanded, clearHandBack, handedHow, noteAnswered } from "./handBack.svelte";
 import { recordRelay } from "./relay.svelte";
 import { closeRunningRows, rowsOf } from "./subagentRows";
@@ -2427,17 +2427,12 @@ export async function send(
   if (app.connection.engine === "claude-code") {
     return sendAgent(text, images, documents, council, spoken, files, target, goElsewhere);
   }
-  // Item 1120: a ChatGPT (Codex) turn takes text only in this build; the
-  // composer greys the attach controls, so this is a caller that did not
-  // ask. `app.error` puts the words back in the box (`dispatch`).
+  // Item 1121: a ChatGPT (Codex) turn takes images, documents and files
+  // (`send_codex`; Rust saves PDFs and files in the chat's folder).
   const onCodex = isCodex(app.connection.engine);
-  if (onCodex && images.length + documents.length + files.length > 0) {
-    app.error = offReason("codex", "attachments");
-    return;
-  }
   // A file for Claude Code cannot go on this engine (item 277); the
   // composer refuses before here, so this is a caller that did not ask.
-  if (files.length > 0) {
+  if (files.length > 0 && !onCodex) {
     app.error = `${files.map((f) => f.name).join(", ")}: only the Claude Code engine can take a file it opens itself`;
     return;
   }
@@ -2485,7 +2480,7 @@ export async function send(
   if (onCodex) setCodexLimit(turn.chat, null);
   try {
     if (onCodex) {
-      codexEnd = await api.sendCodex(text, turn.key);
+      codexEnd = await api.sendCodex(text, turn.key, images, documents, files);
     } else {
       await api.send(
         text,
@@ -3429,7 +3424,9 @@ export function applyTurnEventTo(host: TurnHost, ev: TurnEvent & { chat?: string
       // message.
       markDelivered(ev.id);
       closeThinking(segments);
-      segments.push({ kind: "notice", text: deliveredNotice(ev.after, ev.text), delivered: { text: ev.text, after: ev.after } });
+      // 1121 review, finding 7: a ChatGPT chat's steer says so (its `after` is Codex's own).
+      const codex = ev.after === CODEX_DELIVERED_AFTER;
+      segments.push({ kind: "notice", text: deliveredNotice(ev.after, ev.text, codex), delivered: { text: ev.text, after: ev.after } });
       break;
     }
     default:
@@ -3565,12 +3562,8 @@ export async function sendEdit(
   files: FileInput[] = [],
 ): Promise<boolean> {
   if (app.busy) return false;
-  // Item 1120: a ChatGPT chat's history is Codex's own thread; an edit
-  // would change the screen and nothing about the conversation.
-  if (isCodex(app.connection?.engine)) {
-    addToast(offReason("codex", "editResend")!);
-    return false;
-  }
+  // Item 1121: a ChatGPT chat edits as any chat does; the resend goes by
+  // `send`, which routes a Codex turn to `send_codex`.
   // Item 1117: no reply text to branch from (stopped or failed before
   // it, blocker 2446) — the message is replaced in this chat, ‹ 1/2 › on it.
   if (replacesInPlace(app.events, index)) return sendInPlace(index, text, images, documents, files);

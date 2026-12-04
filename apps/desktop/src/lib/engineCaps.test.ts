@@ -4,30 +4,33 @@ import { actCap, companyOf, engineCaps, engineChipWord, engineLabel, isCodex, of
 // Item 1120, usage pass group B: what a ChatGPT (Codex) chat has in this
 // build. One row of the pass per test; the string is the hint he reads.
 
-const KEYS: (keyof EngineCaps)[] = ["rewind", "fork", "editResend", "asides", "compact", "keepWarm", "cacheChip", "handOff", "subagents", "attachments", "council", "home", "phone", "planGauges", "autoResume"];
+const KEYS: (keyof EngineCaps)[] = ["rewind", "removeOne", "rewindFiles", "fork", "editResend", "asides", "compact", "keepWarm", "cacheChip", "handOff", "subagents", "attachments", "council", "home", "phone", "planGauges", "autoResume"];
+// Item 1121: what a ChatGPT chat runs now (the Codex thread follows Nightloom's log), and what stays greyed.
+const ON_1121: (keyof EngineCaps)[] = ["rewind", "editResend", "asides", "compact", "attachments"];
 
 describe("engineCaps", () => {
   it("Claude Code has everything", () => {
     for (const k of KEYS) expect(engineCaps("claude-code")[k]).toBe(true);
   });
-  it("a ChatGPT chat greys every cap, each with one line of words", () => {
-    for (const k of KEYS) {
+  it("1121: rewind, edit and redo, asides, compaction and attachments run on a ChatGPT chat", () => {
+    for (const k of ON_1121) expect(offReason("codex", k), k).toBeNull();
+  });
+  it("1121: the rest stay greyed, each with one line of words", () => {
+    for (const k of KEYS.filter((x) => !ON_1121.includes(x))) {
       const why = offReason("codex", k);
       expect(why, k).toBeTruthy();
       expect(why!.includes("\n"), k).toBe(false);
       expect(why!.length, k).toBeLessThan(110);
     }
   });
-  it("rewind", () => expect(offReason("codex", "rewind")).toBe("Rewind is not built for ChatGPT chats yet (item 1121)"));
-  it("fork", () => expect(offReason("codex", "fork")).toBe("Fork is not built for ChatGPT chats yet (item 1121)"));
-  it("editResend", () => expect(offReason("codex", "editResend")).toBe("Edit and Redo are not built for ChatGPT chats yet (item 1121)"));
-  it("asides", () => expect(offReason("codex", "asides")).toBe("Asides run on Claude. This chat is on ChatGPT."));
-  it("compact", () => expect(offReason("codex", "compact")).toMatch(/^Compact is not built for ChatGPT chats yet/));
+  it("removeOne: a middle cut says Rust's sentence", () =>
+    expect(offReason("codex", "removeOne")).toBe("Codex's history can only be cut from its end, so one message in the middle cannot be removed."));
+  it("rewindFiles: a rewind restores the conversation only", () => expect(offReason("codex", "rewindFiles")).toBe("Rewind on a ChatGPT chat restores the conversation only, not files"));
+  it("fork (helpers): subagents run on Claude", () => expect(offReason("codex", "fork")).toBe("Helpers fork for subagents, which run on Claude"));
   it("keepWarm", () => expect(offReason("codex", "keepWarm")).toBe("Keep-warm is for Claude's prompt cache"));
   it("cacheChip", () => expect(offReason("codex", "cacheChip")).toBe("ChatGPT plan: tokens only, no cache timer or cost"));
   it("handOff", () => expect(offReason("codex", "handOff")).toMatch(/Pick a Claude model to move the chat with a brief\.$/));
   it("subagents", () => expect(offReason("codex", "subagents")).toBe("Subagents run on Claude"));
-  it("attachments", () => expect(offReason("codex", "attachments")).toBe("ChatGPT chats take text only in this build"));
   it("council", () => expect(offReason("codex", "council")).toBe("The council runs on Claude. This chat is on ChatGPT."));
   it("home", () => expect(offReason("codex", "home")).toBe("Home runs on Claude"));
   it("phone", () => expect(offReason("codex", "phone")).toBe("This chat is on ChatGPT, which runs on the Mac only. Send from the Mac."));
@@ -54,7 +57,7 @@ describe("engineCaps", () => {
 
   it("the phone's log-rewriting ops each name their cap; the rest none", () => {
     expect(["edit", "remove", "restore", "remove_block", "restore_block", "rewind", "unrewind", "fork", "checkpoint", "compact", "uncompact"].map(actCap)).toEqual([
-      "editResend", "rewind", "rewind", "rewind", "rewind", "rewind", "rewind", "fork", "fork", "compact", "compact",
+      "editResend", "removeOne", "removeOne", "removeOne", "removeOne", "rewind", "rewind", "fork", "fork", "compact", "compact",
     ]);
     expect(["delete", "undelete", "continue", "kind", "budget"].map(actCap)).toEqual([null, null, null, null, null]);
   });

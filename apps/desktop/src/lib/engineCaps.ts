@@ -18,6 +18,13 @@ export type Cap = true | string;
 
 export interface EngineCaps {
   rewind: Cap;
+  /** Item 1121: remove or restore one message or one block in the middle of the log. */
+  removeOne: Cap;
+  /** Item 1121: a rewind also puts the files its turns changed back (item 1087's confirm, 765's card). */
+  rewindFiles: Cap;
+  /** 1121 review, finding 8: Edit's Save — reword a message or a reply in place, in the middle of the log. */
+  saveEdit: Cap;
+  /** Where helper subagents fork from (the transcript's "Fork helpers from here", `/fork`). */
   fork: Cap;
   editResend: Cap;
   asides: Cap;
@@ -37,6 +44,9 @@ export interface EngineCaps {
 
 const ALL: EngineCaps = {
   rewind: true,
+  removeOne: true,
+  rewindFiles: true,
+  saveEdit: true,
   fork: true,
   editResend: true,
   asides: true,
@@ -70,19 +80,32 @@ const PROVIDER: EngineCaps = {
   autoResume: "Only a Claude Code turn resumes by itself",
 };
 
-const LATER = "not built for ChatGPT chats yet (item 1121)";
+/** Item 1121: the sentence Rust refuses a middle cut with (contract `1121-contract-2026-12-03.md`). */
+export const CODEX_REMOVE_ONE = "Codex's history can only be cut from its end, so one message in the middle cannot be removed.";
+/** 1121 review, finding 8: the sentence Rust refuses Edit's Save with on a ChatGPT chat (`edits.rs` `edit_message`). */
+export const CODEX_SAVE_EDIT =
+  "Codex's history can only be cut from its end, so a message in the middle cannot be reworded. Edit and send it again instead.";
+/** 1121 review, finding 1: Rewind, Edit and Redo at a message sent into a running reply
+ *  (`codexMidTurn.ts`; Rust's `thread_sync::MID_TURN_REFUSAL`). */
+export const CODEX_MID_TURN =
+  "Codex's history can only be cut where a reply starts, so a message sent into a running reply cannot be rewound to, edited or forked from — use the message that started that reply.";
+/** Item 1121: what a rewind on a ChatGPT chat does not do. */
+export const CODEX_REWIND_FILES = "Rewind on a ChatGPT chat restores the conversation only, not files";
+/** Item 1121: where a Claude chat's compaction divider shows the ledger. */
+export const CODEX_COMPACT_SUMMARY = "Codex keeps its summary to itself (it compacts on OpenAI's server).";
 
+/** Item 1121: rewind, edit, redo, asides, compaction and attachments run on a ChatGPT chat (the Codex thread
+ *  follows Nightloom's log); what stays greyed says why. Item 1120's "not built yet" lines are gone. */
 const CODEX: EngineCaps = {
-  rewind: `Rewind is ${LATER}`,
-  fork: `Fork is ${LATER}`,
-  editResend: `Edit and Redo are ${LATER}`,
-  asides: "Asides run on Claude. This chat is on ChatGPT.",
-  compact: "Compact is not built for ChatGPT chats yet. Codex trims its own history.",
+  ...ALL,
+  removeOne: CODEX_REMOVE_ONE,
+  rewindFiles: CODEX_REWIND_FILES,
+  saveEdit: CODEX_SAVE_EDIT,
+  fork: "Helpers fork for subagents, which run on Claude",
   keepWarm: "Keep-warm is for Claude's prompt cache",
   cacheChip: "ChatGPT plan: tokens only, no cache timer or cost",
   handOff: "Hand-off is not built for ChatGPT chats yet. Pick a Claude model to move the chat with a brief.",
   subagents: "Subagents run on Claude",
-  attachments: "ChatGPT chats take text only in this build",
   council: "The council runs on Claude. This chat is on ChatGPT.",
   home: "Home runs on Claude",
   phone: "This chat is on ChatGPT, which runs on the Mac only. Send from the Mac.",
@@ -121,6 +144,7 @@ export function actCap(op: string): keyof EngineCaps | null {
     case "restore":
     case "remove_block":
     case "restore_block":
+      return "removeOne";
     case "rewind":
     case "unrewind":
       return "rewind";

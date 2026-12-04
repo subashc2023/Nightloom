@@ -3132,6 +3132,32 @@ export function connectCodex(args: CodexConnectArgs): Promise<ConnectResult> {
 
 /** One turn on the `codex` engine. It streams the `turn-event`s `send` does; `stopKey` names it for
  *  `cancel` before its chat is known, as `send`'s. */
-export function sendCodex(text: string, stopKey?: string): Promise<import("./types").CodexTurn> {
-  return invoke("send_codex", { text, stopKey });
+export function sendCodex(
+  text: string,
+  stopKey?: string,
+  images: ImageInput[] = [],
+  documents: DocumentInput[] = [],
+  files: FileInput[] = [],
+): Promise<import("./types").CodexTurn> {
+  // Item 1121: only what is set crosses, so a text-only turn stays `{ text, stopKey }`.
+  const extra: Record<string, unknown> = {};
+  if (images.length) extra.images = images;
+  if (documents.length) extra.documents = documents;
+  if (files.length) extra.files = files;
+  return invoke("send_codex", { text, stopKey, ...extra });
+}
+
+/**
+ * Item 1121: send-now mid-reply on a ChatGPT chat — his message joins the running Codex turn
+ * (`turn/steer`). Rejects with "no reply is running" when the turn has ended (the caller then sends it
+ * as a normal message); any other rejection leaves it queued.
+ */
+/** `id`: the queued row's id, which comes back on the turn's `message_delivered` event (Rust makes one when absent). */
+export function steerCodex(text: string, images: ImageInput[] = [], documents: DocumentInput[] = [], files: FileInput[] = [], id?: string): Promise<void> {
+  const extra: Record<string, unknown> = {};
+  if (id) extra.id = id;
+  if (images.length) extra.images = images;
+  if (documents.length) extra.documents = documents;
+  if (files.length) extra.files = files;
+  return invoke("steer_codex", { text, ...extra });
 }

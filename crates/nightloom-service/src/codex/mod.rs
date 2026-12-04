@@ -38,10 +38,15 @@
 //! status` is read for its exit code alone, the app-server's stderr is
 //! discarded, and no code calls `account/read`.
 
+pub mod aside;
+pub mod attach;
 pub mod client;
+pub mod compact;
 pub mod engine;
 pub mod models;
 pub mod status;
+pub mod steer;
+pub mod thread_sync;
 pub mod translate;
 
 pub use client::{Client, ClientError, ClientInfo, Incoming};
@@ -54,9 +59,14 @@ pub use status::{CodexStatus, codex_status};
 pub const PHONE_REFUSAL: &str =
     "This chat runs on ChatGPT (Codex), which works on the Mac only for now.";
 
-/// Why a conversation edit is refused in a Codex chat (rewind, fork,
-/// edit-and-resend, compaction, an aside): Codex keeps the history, and
-/// this build does not change it there (item 1121 does).
+/// Why removing or restoring one message or one block is refused in a
+/// ChatGPT chat (item 1121's contract): everything else follows the log by
+/// forking the thread, and a fork can only end a history early.
+pub const MIDDLE_REFUSAL: &str =
+    "Codex's history can only be cut from its end, so one message in the middle cannot be removed.";
+
+/// Why something is refused in a Codex chat: Codex keeps the history, and
+/// this build does not change it there that way.
 pub fn not_on_codex(what: &str) -> String {
     format!(
         "cannot {what} in a ChatGPT (Codex) chat yet: Codex keeps its own history, and this log is a record of it"
@@ -134,6 +144,13 @@ pub(crate) mod testkit {
         }
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests_1121;
+
+/// Item 1121: live runs on his login, `#[ignore]` and env-gated.
+#[cfg(all(test, unix))]
+mod live_1121;
 
 /// Item 1120's pin: a Codex thread id must never reach `claude --resume`.
 #[cfg(test)]
