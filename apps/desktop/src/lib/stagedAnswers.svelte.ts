@@ -129,18 +129,26 @@ export function stagedIn(key: string): StagedAnswer[] {
   return staged[key] ?? [];
 }
 
+type QRef = Pick<StagedAnswer, "whose" | "index" | "question">;
+
 /** One question, as a chip and a card know it. A card drawn inside a reply's box (item 1154's fallback) does not
- *  know the question's index in the log: it stages with index -1, and -1 on either side matches by words. Pure. */
-export function sameQuestion(x: Pick<StagedAnswer, "whose" | "index" | "question">, y: Pick<StagedAnswer, "whose" | "index" | "question">): boolean {
-  return x.whose === y.whose && x.question === y.question && (x.index === y.index || x.index < 0 || y.index < 0);
+ *  know the question's index in the log: it stages with index -1, and -1 on either side may match by words.
+ *  Item 1160: but only when that is unambiguous — an exact index wins, and two chips of identical words stay
+ *  two chips (a -1 never picks one of them by guess). Returns the position in `list`, or -1. Pure. */
+export function findSame<T extends QRef>(list: readonly T[], q: QRef): number {
+  const words = (x: QRef) => x.whose === q.whose && x.question === q.question;
+  const exact = list.findIndex((x) => words(x) && x.index === q.index);
+  if (exact >= 0) return exact;
+  const loose = list.flatMap((x, i) => (words(x) && (x.index < 0 || q.index < 0) ? [i] : []));
+  return loose.length === 1 ? loose[0]! : -1;
 }
 
 /** The chip staged for question `index` of `whose` (-1: any index, by its words), in any box; null if none. */
 export function stagedFor(whose: string | null, index: number, question: string): { key: string; a: StagedAnswer } | null {
   if (!whose) return null;
   for (const [key, list] of Object.entries(staged)) {
-    const a = list.find((x) => sameQuestion(x, { whose, index, question }));
-    if (a) return { key, a };
+    const at = findSame(list, { whose, index, question });
+    if (at >= 0) return { key, a: list[at]! };
   }
   return null;
 }
@@ -149,7 +157,7 @@ export function stagedFor(whose: string | null, index: number, question: string)
  *  staging of the same question replaces the first in place (its spot kept). */
 export function stageAnswer(key: string, a: Omit<StagedAnswer, "id">): number {
   const list = staged[key] ?? [];
-  const same = list.findIndex((x) => sameQuestion(x, a));
+  const same = findSame(list, a);
   const next: StagedAnswer = { made: Date.now(), ...a, id: ++seq };
   if (!next.at) delete next.at;
   if (same >= 0) {
@@ -193,7 +201,7 @@ export function undoUnstage(key: string): StagedAnswer | null {
   const top = stack?.pop();
   if (!top) return null;
   const list = staged[key] ?? [];
-  if (list.some((x) => sameQuestion(x, top.a))) return null;
+  if (findSame(list, top.a) >= 0) return null;
   const back = { ...top.a, id: ++seq };
   const at = Math.min(top.pos, list.length);
   staged[key] = [...list.slice(0, at), back, ...list.slice(at)];
@@ -212,11 +220,16 @@ export function takeStaged(key: string): StagedAnswer[] {
   return out;
 }
 
-/** A send refused before anything went: the chips are back as they were. */
-export function restoreStaged(key: string, list: StagedAnswer[]): void {
-  if (!list.length) return;
-  staged[key] = [...list, ...(staged[key] ?? [])];
-  save();
+/** Item 1160: answers whose message failed to go. They are filed (as answered blocker) when the message that
+ *  carries them goes — the resend — not before. In memory: a quit loses the debt, as it loses the failed turn. */
+const owed = new Map<string, StagedAnswer[]>();
+export function oweStaged(key: string, list: StagedAnswer[]): void {
+  if (list.length) owed.set(key, [...(owed.get(key) ?? []), ...list]);
+}
+export function takeOwed(key: string): StagedAnswer[] {
+  const out = owed.get(key) ?? [];
+  owed.delete(key);
+  return out;
 }
 
 /** What one edit of the box did, and a place moved by it: item 1147's helpers, shared (one rule for comments
@@ -337,4 +350,5 @@ export function stagedLabel(s: string, max = 44): string {
 export function resetStagedForTest(): void {
   for (const k of Object.keys(staged)) delete staged[k];
   dropped.clear();
+  owed.clear();
 }

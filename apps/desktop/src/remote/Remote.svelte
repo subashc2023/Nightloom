@@ -818,11 +818,12 @@
   async function sendAnswer(answer: string): Promise<void> {
     if (readOnly || !answer.trim()) return;
     const kept = draft;
+    // Item 1160: the box's photos and documents are his message's, not this answer's: out of it for the send.
     const keptPhotos = photos;
     photos = [];
     draft = answer;
     try {
-      await sendNow();
+      await sendNow(true);
     } finally {
       // Whatever is in the box now (an answer that could not go, or words typed meanwhile) goes after his own.
       const left = draft;
@@ -2111,25 +2112,28 @@
    *  nonce with it. */
   let lastTry: Try | null = null;
 
-  async function sendNow() {
+  async function sendNow(as?: unknown) {
+    // (an onclick hands this the event: only a literal true is the answer path)
+    const asAnswer = as === true;
     const text = draft.trim();
     if (!text || readOnly) return;
+    // Item 1160: a question card's answer is words for Claude, never an app command ("/x" is an answer).
     // Item 966: an app command typed alone runs instead of going as text.
-    const typedCommand = photos.length === 0 ? parseCommand(text, "phone") : null;
+    const typedCommand = !asAnswer && photos.length === 0 ? parseCommand(text, "phone") : null;
     if (typedCommand) {
       await runCommand(typedCommand);
       return;
     }
     // Item 746: "repeat every morning: …" is a job, not a message — the
     // form opens filled, and his words stay in the box until he saves it.
-    const repeat = hasFeature(remote, "jobs") && sameHost ? parseRepeat(text) : null;
+    const repeat = !asAnswer && hasFeature(remote, "jobs") && sameHost ? parseRepeat(text) : null;
     if (repeat) {
       openJobs(repeat);
       return;
     }
     // Item 794: "keep this current: …" is a research watch — the form opens
     // on the proposal; his words stay in the box until he saves it.
-    const watch = hasFeature(remote, "jobs") && sameHost ? parseWatch(text) : null;
+    const watch = !asAnswer && hasFeature(remote, "jobs") && sameHost ? parseWatch(text) : null;
     if (watch) {
       openJobs({ every: "", text: "", watch });
       return;

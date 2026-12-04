@@ -213,7 +213,7 @@
   import { sendWithComments, sentComments } from "./sentComments";
   // Item 1151: answers staged from a question card (Add to reply), sent with this box's message.
   import AnswerChips from "./AnswerChips.svelte";
-  import { placeStaged, stagedIn, takeStaged, type StagedAnswer } from "./stagedAnswers.svelte";
+  import { oweStaged, placeStaged, stagedIn, takeOwed, takeStaged, type StagedAnswer } from "./stagedAnswers.svelte";
   import { fileAnswered } from "./needsBoard.svelte";
   import { commentRequest, takeCommentFocus } from "./commentRequest.svelte";
   import type { Attachment } from "./types";
@@ -416,10 +416,12 @@
     const placed = placeStaged(list, words, cs);
     return { words: placed.words, list, comments: placed.comments };
   }
-  /** Item 1151: once the message went (or was queued), each staged answer is filed as an answered blocker
-   *  where its chat's project keeps them — at send, never at staging. */
-  function fileStaged(list: StagedAnswer[], queued = false): void {
-    for (const a of list) if (a.file) void fileAnswered(a.file, { question: a.question, options: a.options }, a.answer, queued);
+  /** Item 1151 + 1160: once the message that carries them actually went, each staged answer is filed as an
+   *  answered blocker where its chat's project keeps them — once: never at staging, not at queue time (a
+   *  queued row files when it sends, a take-back files nothing), and a failed send's answers are owed
+   *  (`oweStaged`) until the resend goes. */
+  function fileStaged(list: StagedAnswer[]): void {
+    for (const a of list) if (a.file) void fileAnswered(a.file, { question: a.question, options: a.options }, a.answer);
   }
   /** The chip whose comment line is open (view state). */
   let openComment = $state<number | null>(null);
@@ -2599,6 +2601,7 @@
     chips: Attachment[],
     wrapUp = false,
     council: CouncilPrefs | null = null,
+    answers: StagedAnswer[] = [],
   ): Promise<void> {
     const chat = app.activeSessionId;
     // The chat this turn is for, by draft key (backlog 375): its failed
@@ -2628,6 +2631,8 @@
         return;
       }
       const back = ranKey(from);
+      // Item 1160: nothing went, so nothing is filed; the resend (or a later send from this box) files them.
+      oweStaged(back, answers);
       if (!readDraft(back).text) {
         // Item 892: words sent with comments come back as his text and the chips.
         const sc = sentComments(typed);
@@ -2637,10 +2642,12 @@
       } else if (typed || chips.length > 0) {
         // The box holds new words: the failed message goes back to the
         // head of the queue rather than nowhere (backlog 158).
-        requeueFront(back, { id: nextQueueId(), text: typed, attachments: chips });
+        requeueFront(back, { id: nextQueueId(), text: typed, attachments: chips, ...(answers.length ? { staged: takeOwed(back) } : {}) });
       }
       return;
     }
+    // It went: its answers, and any a failed send before it still owes, are filed now.
+    fileStaged([...takeOwed(ranKey(from)), ...answers]);
     // A turn the usage limit paused (backlog 164): the queue waits for
     // the Resume rather than sending the next message into the same
     // exhausted window.
@@ -2711,7 +2718,7 @@
     const wrapUp = handoffHere && q.id === handoff.queuedId;
     if (wrapUp) beginWrapUp(app.activeSessionId);
     try {
-      await dispatch(q.text, q.attachments, wrapUp);
+      await dispatch(q.text, q.attachments, wrapUp, null, q.staged ?? []);
     } finally {
       if (forced !== null) forcing = false;
     }
@@ -2789,8 +2796,7 @@
     if (!(await conversionsDone(key))) return;
     // Item 754: the comments go with it, as one message. Item 1151: and his staged answers, at their places.
     const st = withStaged(readDraft(key).text, readDraft(key).comments);
-    const held = enqueueMessage(key, sendWithComments(st.comments, st.words), readDraft(key).attachments.slice());
-    fileStaged(st.list, true);
+    const held = enqueueMessage(key, sendWithComments(st.comments, st.words), readDraft(key).attachments.slice(), st.list);
     // Item 924: a message sent mid-reply flies from the box into its
     // waiting bubble, as a plain send flies into its turn (backlog 194);
     // measured before the box clears. No bubble takes it (Classic's tray
@@ -3296,8 +3302,7 @@
     launch("chat", boxElement(ta));
     clearDraft(key, true);
     afterSend(key);
-    await dispatch(typed, pending);
-    if (!app.error) fileStaged(st.list);
+    await dispatch(typed, pending, false, null, st.list);
   }
 
   /**
@@ -3329,8 +3334,7 @@
     launch("chat", boxElement(ta));
     clearDraft(key, true);
     afterSend(key);
-    await dispatch(typed, pending, false, prefs);
-    if (!app.error) fileStaged(st.list);
+    await dispatch(typed, pending, false, prefs, st.list);
   }
   function onCouncilDocClick(e: MouseEvent) {
     const t = e.target as Node;

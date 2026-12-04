@@ -90,7 +90,7 @@ import type { EditState } from "./edit";
 import type { BoxPlace } from "./boxPlace";
 import { copyComments, offsetAnchors, readComments, shiftAnchors, type CommentSource, type PassageComment } from "./passageComments";
 import { sentComments } from "./sentComments";
-import { shiftStaged } from "./stagedAnswers.svelte";
+import { shiftStaged, readStaged, type StagedAnswer } from "./stagedAnswers.svelte";
 
 export interface Draft {
   text: string;
@@ -141,6 +141,8 @@ export interface QueuedMessage {
   id: number;
   text: string;
   attachments: Attachment[];
+  /** Item 1160: answers staged into this message (Add to reply); filed as answered blockers when it goes. */
+  staged?: StagedAnswer[];
   /** Sent into the running turn (nightshift backlog 328): its uuid, the
    *  turn's key, and — once the turn took it — where (`after`). A row with
    *  no `after` when the turn ends goes back to being an ordinary held
@@ -223,7 +225,9 @@ function readQueue(v: unknown): QueuedMessage[] {
     const text = typeof m.text === "string" ? m.text : "";
     const attachments = Array.isArray(m.attachments) ? m.attachments.filter(isAttachment).map(revive) : [];
     if (!text && attachments.length === 0) continue;
-    out.push({ id: typeof m.id === "number" ? m.id : 0, text, attachments });
+    // Item 1160: its staged answers, still owed to the blocker file when it goes.
+    const staged = readStaged(JSON.stringify({ q: m.staged }))["q"] ?? [];
+    out.push({ id: typeof m.id === "number" ? m.id : 0, text, attachments, ...(staged.length ? { staged } : {}) });
   }
   return out;
 }
@@ -346,7 +350,7 @@ export function serializeDrafts(map: Record<string, Draft>): string {
     out[k] = {
       text: d.text,
       attachments: keep(d.attachments),
-      queue: queue.map((q) => ({ id: q.id, text: q.text, attachments: keep(q.attachments) })),
+      queue: queue.map((q) => ({ id: q.id, text: q.text, attachments: keep(q.attachments), ...(q.staged?.length ? { staged: q.staged } : {}) })),
       ...(d.sel ? { sel: { start: d.sel.start, end: d.sel.end } } : {}),
       ...(d.scroll ? { scroll: d.scroll } : {}),
       ...(comments.length > 0 ? { comments } : {}),
@@ -372,7 +376,7 @@ export function saveDrafts(
         bare[k] = {
           text: d.text,
           attachments: pastedOnly(d.attachments),
-          queue: (d.queue ?? []).map((q) => ({ id: q.id, text: q.text, attachments: pastedOnly(q.attachments) })),
+          queue: (d.queue ?? []).map((q) => ({ id: q.id, text: q.text, attachments: pastedOnly(q.attachments), ...(q.staged?.length ? { staged: q.staged } : {}) })),
           ...(d.sel ? { sel: d.sel } : {}),
           ...(d.scroll ? { scroll: d.scroll } : {}),
           ...(d.comments?.length ? { comments: d.comments } : {}),
@@ -841,8 +845,8 @@ export function discardDraft(key: string, ring: string = key): void {
 }
 
 /** Hold a message for the next turn, after any already held. */
-export function enqueueMessage(key: string, text: string, attachments: Attachment[]): QueuedMessage {
-  const q: QueuedMessage = { id: nextQueueId(), text, attachments };
+export function enqueueMessage(key: string, text: string, attachments: Attachment[], staged: StagedAnswer[] = []): QueuedMessage {
+  const q: QueuedMessage = { id: nextQueueId(), text, attachments, ...(staged.length ? { staged } : {}) };
   draftFor(key).queue.push(q);
   recordDraft(key, text);
   schedule();
