@@ -314,3 +314,45 @@ export function versionPlace(list: string[] | null, id: string): { n: number; to
   const at = list.indexOf(id);
   return at < 0 ? null : { n: at + 1, total: list.length };
 }
+
+/**
+ * Item 1165: the first chat up `id`'s line of edit forks (`isEditFork`) —
+ * the chat its versions share. A hand-off ends the line (another chat).
+ */
+export function versionRoot(byId: ReadonlyMap<string, SessionMeta>, id: string): string {
+  let cur = id;
+  const seen = new Set([cur]);
+  for (;;) {
+    const meta = byId.get(cur);
+    const p = isEditFork(meta) ? meta!.forked_from!.session : undefined;
+    if (!p || seen.has(p)) return cur;
+    seen.add(p);
+    cur = p;
+  }
+}
+
+/**
+ * Item 1165: the chats whose open asides go with the open chat `open`.
+ * An edit (or Fork before a message) makes a new chat and the tab follows
+ * it, so asides asked on the version he left were left behind on a chat no
+ * tab shows, and their Send stayed greyed ("Sends only while … is open")
+ * though the same-named chat was in front. A holder of asides moves when
+ * it is another version of the open chat (same `versionRoot`) and no chat
+ * tab shows it — a version he keeps open in its own tab keeps its asides.
+ */
+export function versionAsideHolders(
+  sessions: readonly SessionMeta[],
+  open: string,
+  holders: Iterable<string>,
+  tabbedChats: ReadonlySet<string>,
+): string[] {
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  if (!byId.has(open)) return [];
+  const root = versionRoot(byId, open);
+  const out: string[] = [];
+  for (const h of holders) {
+    if (h === open || tabbedChats.has(h) || !byId.has(h)) continue;
+    if (versionRoot(byId, h) === root) out.push(h);
+  }
+  return out;
+}

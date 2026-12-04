@@ -22,7 +22,9 @@ import { lastPrompt, missToastFor } from "../cacheCost";
 import { cleanChanges, type AsideChange } from "../asideNotes";
 import { addAsideNote } from "../asideNotes.svelte";
 import { pickDocuments } from "../pick";
-import { scheduleAsideSave } from "../asides.svelte";
+import { asideTick, scheduleAsideSave } from "../asides.svelte";
+import { noteAsidesMovedOff } from "../asideServer.svelte";
+import { versionAsideHolders } from "../versions";
 // Item 1054: a question of the thread dismissed with its card's X is told to the model with the next follow-up.
 import { takeDismissNote } from "../askDismiss.svelte";
 import { extractAsk } from "../askTag";
@@ -796,6 +798,39 @@ export function switchAside(next: string | null): void {
   }
   app.asides = next === null ? [] : (asideStash.get(next) ?? []);
   syncFrontAside();
+}
+
+/**
+ * Item 1165: the open asides of another version of the open chat — the chat
+ * an edit or a Fork before a message left, which no chat tab shows now — come
+ * to the open chat, and their tabs and the side panel follow. An aside sends
+ * only from the open chat's context (the gate in `Composer`), so left on the
+ * old version they could never send. Returns the chats taken from.
+ */
+export function adoptVersionAsides(): string[] {
+  const open = app.activeSessionId;
+  if (open === null || asideStash.size === 0) return [];
+  const tabbed = new Set<string>();
+  for (const t of tabs.allTabs(app.tabs)) if (t.content.kind === "chat" && t.content.session) tabbed.add(t.content.session);
+  const holders = [...asideStash.keys()].filter((k) => (asideStash.get(k)?.length ?? 0) > 0);
+  const from = versionAsideHolders(app.sessions, open, holders, tabbed);
+  if (from.length === 0) return [];
+  const moved: Aside[] = [];
+  for (const s of from) {
+    moved.push(...(asideStash.get(s) ?? []));
+    asideStash.delete(s);
+    noteAsidesMovedOff(s);
+  }
+  app.asides = [...app.asides, ...moved];
+  syncFrontAside();
+  const gone = new Set(from);
+  for (const t of tabs.allTabs(app.tabs)) {
+    if (t.content.kind === "aside" && gone.has(t.content.session)) t.content = { ...t.content, session: open };
+  }
+  if (app.asidePanel !== null && gone.has(app.asidePanel)) app.asidePanel = open;
+  asideTick.n++;
+  scheduleAsideSave();
+  return from;
 }
 
 /** The exchange with `seq`, on a card or in a stashed thread. */

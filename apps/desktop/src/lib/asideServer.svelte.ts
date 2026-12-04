@@ -71,6 +71,13 @@ async function writeChanged(): Promise<void> {
   }
 }
 
+/** Item 1165: `chat`'s open threads moved to another version of it — its doc
+ *  on disk is written again (its open list empty, its past kept) on the next
+ *  save, so a later open of it does not read the moved threads back. */
+export function noteAsidesMovedOff(chat: string): void {
+  written.set(chat, "\u0000moved");
+}
+
 /** Write what changed, debounced; called after each localStorage save. */
 export function scheduleAsideDiskSave(): void {
   if (typeof window === "undefined") return;

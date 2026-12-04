@@ -14,6 +14,7 @@
  */
 import { untrack } from "svelte";
 import { app, asideStash, chatMode } from "./state.svelte";
+import { adoptVersionAsides } from "./state/asides.svelte";
 import type { Aside } from "./state.svelte";
 import { asideDraftKey, cleanAsideName, isPrivateChat, markChatMode, saveAsides, setAsideHeld } from "./asides";
 import { drafts } from "./drafts.svelte";
@@ -156,6 +157,18 @@ if (typeof window !== "undefined") {
               .then(() => loadAsidesFromDisk(id))
               .then(() => foldAwayAsides([id], false)),
         );
+    });
+  });
+  // Item 1165: asides left on another version of the open chat (an edit's or a
+  // Fork's parent no tab shows now) come to it — on the edit, and at launch for
+  // threads left behind before this fix — so their Send is not greyed for good.
+  $effect.root(() => {
+    $effect(() => {
+      void app.activeSessionId;
+      void app.sessions;
+      void asideTick.n;
+      for (const p of app.tabs.panes) for (const t of p.tabs) void (t.content.kind === "chat" ? t.content.session : null);
+      untrack(adoptVersionAsides);
     });
   });
   // Item 1044, phase 2: a sync pass brought aside exchanges down for these chats.
