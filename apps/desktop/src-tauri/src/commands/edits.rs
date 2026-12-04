@@ -194,11 +194,12 @@ pub(crate) fn canonical_path(p: &str) -> String {
     p.to_string()
 }
 
-#[cfg(test)]
+// Unix symlinks only, so the whole module is Unix (item 1157: on Windows
+// the `use` alone was an unused import under clippy -D warnings).
+#[cfg(all(test, unix))]
 mod canonical_tests {
     use super::canonical_path;
 
-    #[cfg(unix)]
     #[test]
     fn a_symlinked_folder_resolves_to_its_target_even_for_a_file_that_is_gone() {
         let dir = std::env::temp_dir().join(format!("nl-1102-{}", std::process::id()));

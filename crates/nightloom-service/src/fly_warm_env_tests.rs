@@ -682,11 +682,15 @@ fn a_home_folder_chat_sends_no_cli_state_and_a_link_out_fails() {
         let text = std::fs::read_to_string(src).unwrap();
         assert!(!text.contains("MADEUP"), "{} carries a secret", f.rel);
     }
-    // A skill linked to a folder outside the config tree.
-    write(&d.join("repo/.npmrc"), "//registry/:_authToken=MADEUP");
-    std::os::unix::fs::symlink(d.join("repo"), home.join(".claude/skills")).unwrap();
-    let e = prepare_at(&home, &spec, &d.join("scratch"), 0).unwrap_err();
-    assert!(e.contains("link"), "{e}");
+    // A skill linked to a folder outside the config tree (a Unix symlink;
+    // item 1157: Windows CI has no `std::os::unix`, the rest runs there).
+    #[cfg(unix)]
+    {
+        write(&d.join("repo/.npmrc"), "//registry/:_authToken=MADEUP");
+        std::os::unix::fs::symlink(d.join("repo"), home.join(".claude/skills")).unwrap();
+        let e = prepare_at(&home, &spec, &d.join("scratch"), 0).unwrap_err();
+        assert!(e.contains("link"), "{e}");
+    }
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -694,6 +698,7 @@ fn a_home_folder_chat_sends_no_cli_state_and_a_link_out_fails() {
 /// A link whose target stays inside `~/.claude` is followed and its
 /// target's content goes up at the link's path; a link that leaves
 /// `~/.claude` still fails `prepare`.
+#[cfg(unix)] // Unix symlinks throughout (item 1157: Windows CI)
 #[test]
 fn a_link_inside_dot_claude_is_sent_and_one_leaving_it_still_fails() {
     let d = tmp("linkin");
