@@ -207,7 +207,6 @@
     hasDiscardedComment,
     setCommentNote,
   } from "./drafts.svelte";
-  import ConfirmDialog from "./ConfirmDialog.svelte";
   import { chipLabel, commentsMessage, sendableComments, shownQuote, commentLabel, commentWhere, type PassageComment } from "./passageComments";
   import { draftSendTokens } from "./draftCost";
   import { sendWithComments, sentComments } from "./sentComments";
@@ -404,9 +403,6 @@
   let openComment = $state<number | null>(null);
   const openC = $derived(comments.find((c) => c.id === openComment) ?? null);
   let commentTa = $state<HTMLTextAreaElement | null>(null);
-  const DROP_DIALOG = { title: "Discard this comment?" } as const;
-  /** The chip × asked about; its confirm is showing while set. */
-  let dropAsk = $state<PassageComment | null>(null);
   $effect(() => {
     void commentRequest.id;
     if (aside) return;
@@ -460,12 +456,12 @@
       void tick().then(() => commentTa?.focus());
     }
   }
-  function confirmDropComment(): void {
-    const c = dropAsk;
-    dropAsk = null;
-    if (!c) return;
+  /** Item 1149 (his ask): the chip's × discards at once, no question — ⌘Z brings it back with its words. */
+  function dropComment(c: PassageComment): void {
     if (openComment === c.id) openComment = null;
     removeComment(key, c.id);
+    // Focus leaves the text boxes so ⌘Z is ours, not a box's own undo.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   }
 
   /*
@@ -4866,7 +4862,7 @@
               class="held-x"
               aria-label="Discard this comment"
               onmousedown={(e) => e.preventDefault()}
-              onclick={() => (dropAsk = c)}><Icon name="x" size={11} /></button
+              onclick={() => dropComment(c)}><Icon name="x" size={11} /></button
             >
           </span>
         {/each}
@@ -4907,20 +4903,6 @@
         </div>
       {/if}
     </div>
-  {/if}
-  {#if dropAsk}
-    <!-- The dialog's own title prop, spread (tip.test bars title= here). -->
-    <ConfirmDialog
-      {...DROP_DIALOG}
-      lead="The passage and what you wrote about it leave the box. Your other comments and the box's words stay."
-      facts={[
-        ["passage", `“${chipLabel(dropAsk, 60)}”`],
-        ["comment", dropAsk.note.trim() ? commentLabel(dropAsk.note, 60) : "(none written)"],
-      ]}
-      confirmLabel="Discard"
-      onconfirm={confirmDropComment}
-      onclose={() => (dropAsk = null)}
-    />
   {/if}
   {#if heldShown}
     <!-- Item 694: the passage his Ask aside is about; × drops it. -->

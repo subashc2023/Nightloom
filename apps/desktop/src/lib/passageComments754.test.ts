@@ -161,11 +161,11 @@ describe("wiring", () => {
   it("the plan card's text is a passage", () => {
     expect(read("ApprovalPrompt.svelte")).toContain('class="planv" data-plan-text');
   });
-  it("the composer sends comments with Send, Queue and the council, and confirms a discard", () => {
+  it("the composer sends comments with Send, Queue and the council, and the chip × discards at once (item 1149)", () => {
     const s = read("Composer.svelte");
     expect(s.match(/clearDraft\(key, true\)/g)?.length).toBe(3);
     expect(s).toContain("const typed = sendWithComments(comments, text);");
-    expect(s).toContain('title: "Discard this comment?"');
+    expect(s).toContain("onclick={() => dropComment(c)}");
   });
 });
 
