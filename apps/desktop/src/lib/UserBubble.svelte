@@ -221,6 +221,31 @@
   .user-quote.rendered :global(.katex-display) {
     margin: 0.3em 0;
   }
+  /* Item 1142 (his "need something that looks good but still copies normally"): a quote he placed with Reply or a
+     comment, in Jarvis. ~~An amber bar and grey text~~: now a lock-on bracket — the rail with a tick at its top
+     and foot — on an accent wash that fades to the right, the quoted words one step brighter (ink2) and a touch
+     smaller than his own. Drawn only with backgrounds and a shadow: no text, no element added, so selecting and
+     copying the message gives exactly the characters it gave before (pinned by userQuote1142.dom.test.ts). */
+  :global(:where(:root:not([data-layout="classic"]))) .user-quote {
+    margin: 0.4rem 0;
+    padding: 0.3rem 0.7rem 0.3rem 0.85rem;
+    border-left: 0;
+    border-radius: 0 var(--r1) var(--r1) 0;
+    background:
+      linear-gradient(var(--accent), var(--accent)) top left / 7px 1.5px no-repeat,
+      linear-gradient(var(--accent), var(--accent)) bottom left / 7px 1.5px no-repeat,
+      linear-gradient(90deg, color-mix(in srgb, var(--accent) 10%, transparent), color-mix(in srgb, var(--accent) 2%, transparent) 75%);
+    box-shadow: inset 2px 0 0 var(--accent);
+    color: var(--ink2);
+    font-size: 0.95em;
+    transition: background-color 160ms ease;
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .user-quote:hover {
+    background-color: color-mix(in srgb, var(--accent) 5%, transparent);
+  }
+  :global(:where(:root:not([data-layout="classic"]))) .user-quote + :global(*) {
+    margin-top: 0.15rem;
+  }
   .user-images {
     display: flex;
     flex-wrap: wrap;
