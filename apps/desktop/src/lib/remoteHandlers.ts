@@ -92,6 +92,7 @@ import { modelList } from "./modelList.svelte";
 import { indexOfAim, type Aim } from "./aim";
 import { dismissAsk, reopenAsk } from "./askDismiss.svelte";
 import { replacesInPlace } from "./inPlaceEdit";
+import { floorForModel } from "./autoCompact";
 
 // ---- the wire shapes (design §4; 1A's `remote/api.rs` is the contract) ----
 
@@ -363,7 +364,9 @@ export async function runAct(chat: string, project: string | null, action: ChatA
       // The floor rides along for the phone's words ("never 150000"); left off when Rust cannot say.
       // Vet row 17 iii: the Settings switch as a third word, "off" only ("auto 150000 off"; "-" holds the floor's place).
       const d = await api.autoCompactDefault().catch(() => null);
-      const floor = d?.floor ?? null;
+      // 1064: the floor is the chat's model's ("never" for Sonnet); an older Mac sends the default's number.
+      const f = d ? floorForModel((r as { model?: string | null }).model, { floor: d.floor, fable: d.fable_floor, sonnetNever: d.sonnet_never }) : null;
+      const floor = f === "never" ? "never" : f;
       const off = d?.on === false ? ` ${floor ?? "-"} off` : "";
       return { chat, events: [], note: `${r.never ? "never" : "auto"}${off || (floor ? ` ${floor}` : "")}` };
     }

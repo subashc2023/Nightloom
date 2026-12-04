@@ -4,6 +4,7 @@
  * Its own file so the phone page (`Remote.svelte`, rebuilt by another wave) changes by a few lines only.
  */
 import type { ChatAction, ActReply } from "./client";
+import type { ChatFloor } from "../lib/autoCompact";
 
 /** The one call this needs from a phone client. */
 export interface Acts {
@@ -20,9 +21,11 @@ export function neverOf(reply: { note?: string } | null | undefined): boolean {
   return reply?.note?.split(" ")[0] === "never";
 }
 
-/** The floor the note carries ("auto 150000" → 150000), or null when it carries none. */
-export function floorOf(reply: { note?: string } | null | undefined): number | null {
-  const n = Number(reply?.note?.split(" ")[1]);
+/** The floor the note carries ("auto 150000" → 150000; "auto never" → "never", a Sonnet chat, 1064), or null when it carries none. */
+export function floorOf(reply: { note?: string } | null | undefined): ChatFloor {
+  const w = reply?.note?.split(" ")[1];
+  if (w === "never") return "never";
+  const n = Number(w);
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
@@ -37,7 +40,7 @@ export async function readNever(
   via: Acts | null | undefined,
   chat: string,
   project: string | null,
-): Promise<{ never: boolean; floor: number | null; on: boolean } | null> {
+): Promise<{ never: boolean; floor: ChatFloor; on: boolean } | null> {
   if (!via) return null;
   try {
     const r = await via.act(chat, neverAction(), project);

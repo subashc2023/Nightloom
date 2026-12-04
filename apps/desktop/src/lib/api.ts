@@ -913,7 +913,7 @@ export function autoCompactSetDefault(on: boolean): Promise<AutoCompactDefault> 
 /** Item 1063: "Never auto-compact this chat", read and set per chat. */
 /** Item 1113: `takes` — the clock will compact the chat before its cache goes cold (the away wrap-up yields);
  *  absent from an older backend. */
-export function autoCompactChat(chat: string, project: string | null): Promise<{ never: boolean; takes?: boolean }> {
+export function autoCompactChat(chat: string, project: string | null): Promise<{ never: boolean; takes?: boolean; model?: string | null }> {
   return invoke("auto_compact_chat", { chat, project });
 }
 

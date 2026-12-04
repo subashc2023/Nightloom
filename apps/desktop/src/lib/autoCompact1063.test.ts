@@ -130,6 +130,9 @@ describe("the phone's per-chat toggle", () => {
     expect(neverOf({ note: "never 150000" })).toBe(true);
     expect(floorOf({ note: "auto 150000" })).toBe(150000);
     expect(floorOf({ note: "auto" })).toBeNull();
+    // 1064: a Sonnet chat's note says "never" for the floor; an older Mac sends the number.
+    expect(floorOf({ note: "auto never" })).toBe("never");
+    expect(floorOf({ note: "auto never off" })).toBe("never");
     const sent: unknown[] = [];
     const via = {
       act: async (chat: string, a: unknown) => {

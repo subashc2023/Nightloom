@@ -173,7 +173,7 @@
   import { changesLine, turnChanges } from "./turnChanges";
   import ChatMenu from "./ChatMenu.svelte";
   import { readNever, setNeverOn } from "./autoCompactPhone"; // item 1063
-  import { liveCompactLine, undoGoesTo, undoneToast } from "../lib/autoCompact"; // item 1063
+  import { liveCompactLine, undoGoesTo, undoneToast, type ChatFloor } from "../lib/autoCompact"; // item 1063
   import RulesSheet from "./RulesSheet.svelte";
   import { asideKey, connectorWords, type RuleForm } from "./rules";
   import { chatSheetSub, escapeLayer, fitVisual } from "./sheetLayout";
@@ -2875,7 +2875,7 @@
 
   // Item 1063: the live compaction's Undo and "Never auto-compact this chat", in the chat's ⋯ menu.
   let autoNever = $state<boolean | null>(null);
-  let autoFloor = $state<number | null>(null);
+  let autoFloor = $state<ChatFloor>(null);
   let autoOn = $state<boolean | null>(null);
   const ccHost = $derived(remote.engine === "claude-code");
   $effect(() => {

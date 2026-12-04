@@ -260,6 +260,18 @@ pub struct ChatReply {
     /// Item 1113 (1110): the clock will compact this chat before its cache
     /// goes cold, so the away wrap-up yields to it (`will_compact`).
     takes: bool,
+    /// The model the chat's newest reply ran on, when this run knows one
+    /// (the phone's row shows the model's floor).
+    model: Option<String>,
+}
+
+/// The model `chat`'s newest reply ran on, for a chat this run remembers.
+// The `let` ends the map guard's borrow of `auto` before it drops.
+#[allow(clippy::let_and_return)]
+fn model_of(app: &AppHandle, chat: &str) -> Option<String> {
+    let auto = app.try_state::<Auto>()?;
+    let m = auto.map().get(chat)?.model.clone();
+    m
 }
 
 /// Whether the clock will compact `chat` (`auto_compact::will_compact`):
@@ -314,6 +326,7 @@ pub async fn auto_compact_chat(
     Ok(ChatReply {
         never: ChatFile::load(&dir).never,
         takes: takes(&app, &state, &chat),
+        model: model_of(&app, &chat),
     })
 }
 
@@ -330,6 +343,7 @@ pub async fn auto_compact_chat_set(
     Ok(ChatReply {
         never,
         takes: takes(&app, &state, &chat),
+        model: model_of(&app, &chat),
     })
 }
 

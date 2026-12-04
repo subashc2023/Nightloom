@@ -11,7 +11,7 @@
   // Item 977: the phone's tool-call view, kept in this browser across reloads.
   import { nextToolView } from "../lib/toolView";
   import { phoneTools, stepPhoneToolView, toolViewName } from "./toolView.svelte";
-  import { neverSub } from "../lib/autoCompact"; // item 1063
+  import { neverSub, type ChatFloor } from "../lib/autoCompact"; // item 1063
 
   type Icon = "new" | "mac" | "pencil" | "sliders" | "play" | "swap" | "pulse" | "aside" | "council" | "compact" | "stop" | "trash" | "chev" | "note";
 
@@ -42,7 +42,7 @@
     /** Item 1063: "Never auto-compact this chat" — null while unread or on a host without it. */
     autoNever?: boolean | null;
     /** The floor in tokens, from the Mac's Settings; null: "150k". */
-    autoFloor?: number | null;
+    autoFloor?: ChatFloor;
     /** Vet row 17 iii: the Mac's Settings switch; off, the row says nothing is compacted. */
     autoOn?: boolean | null;
     onautonever?: () => void;
