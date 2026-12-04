@@ -40,6 +40,10 @@ Scenarios (the word names what the next turn does):
                      server, which lists models signed out; kept for the cache fallback)
     failed           the turn fails with a plain message after one delta
     slow             forty deltas a tenth of a second apart; `turn/interrupt` ends it interrupted
+    steered          as the real 0.173.0 server did with a steer (item 1121's finish): the turn's own
+                     `userMessage` item first, then one message of twenty deltas a tenth of a second
+                     apart; a steer taken meanwhile is put into the thread only after that message
+                     (a `userMessage` item with its input), and a second message answers it
     die              two deltas, then the process exits (code 1) mid-reply
     questions        the server asks things this build does not answer (user input, permissions,
                      an MCP elicitation), then replies
@@ -194,6 +198,7 @@ class Server:
         self.interrupts = {}  # turn id -> Event
         self.windows = {}  # thread id -> the window its config asked for
         self.running = set()  # turn ids in progress
+        self.steers = {}  # turn id -> steered inputs not yet put into the thread
 
     def window(self, thread):
         """As the real server: `config.model_context_window` clamped to the model's maximum, then
@@ -307,6 +312,21 @@ class Server:
             error = {"message": "stream disconnected before completion",
                      "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 503}}}
             return self.done(thread, turn, "failed", error)
+        if kind == "steered":
+            def user_message(item_id, content):
+                item = {"type": "userMessage", "id": item_id, "content": content}
+                notify("item/started", {"threadId": thread, "turnId": turn, "item": item})
+                notify("item/completed", {"threadId": thread, "turnId": turn, "item": item})
+            user_message("user_0", self.first_input)
+            self.agent_message(thread, turn, "msg_1", ["%d\n" % i for i in range(1, 21)],
+                               pause=0.1, stop=stop)
+            taken = self.steers.get(turn) or []
+            for i, content in enumerate(taken):
+                user_message("user_steer_%d" % i, content)
+            if taken:
+                self.agent_message(thread, turn, "msg_2", ["STEERED"])
+            self.usage(thread, turn)
+            return self.done(thread, turn)
         if kind == "slow":
             self.agent_message(thread, turn, "msg_1", ["tick %d " % i for i in range(40)],
                                pause=0.1, stop=stop)
@@ -496,6 +516,8 @@ class Server:
             self.interrupts[turn] = threading.Event()
             self.running.add(turn)
             ok({"turn": {"id": turn, "status": "inProgress", "items": [], "error": None}})
+            self.steers[turn] = []
+            self.first_input = params.get("input") or []
             worker = threading.Thread(target=self.run_turn, args=(thread, turn, kind), daemon=True)
             return worker.start()
         if method == "turn/interrupt":
@@ -541,6 +563,7 @@ class Server:
             turn = params.get("expectedTurnId")
             if turn not in self.running:
                 return err("no active turn to steer")
+            self.steers.setdefault(turn, []).append(params.get("input") or [])
             return ok({"turnId": turn})
         return err("Unknown method: %s" % method, code=-32601)
 

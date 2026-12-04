@@ -460,6 +460,8 @@ struct Stream {
     notices: Vec<String>,
     /// Codex compacted the thread's history during this turn (item 1121).
     compacted: bool,
+    /// Steers Codex took and has not yet put into the thread (`steer.rs`).
+    steered: Vec<super::steer::Taken>,
 }
 
 impl Stream {
@@ -566,6 +568,7 @@ impl Stream {
             }
             "item/started" => {
                 let item = params.get("item").unwrap_or(&Value::Null);
+                self.read_steer(item, sink);
                 let id = item.get("id").and_then(Value::as_str).unwrap_or("");
                 if let Some(name) = translate::tool_name(item)
                     && !id.is_empty()
@@ -614,7 +617,22 @@ impl Stream {
         None
     }
 
+    /// Codex put a steer into the thread: the model reads it here, so the
+    /// log closes the reply so far and writes his message (the order the
+    /// model saw, as for a Claude Code turn). Its own turn's message, and a
+    /// steer already logged by its `item/started`, match nothing.
+    fn read_steer(&mut self, item: &Value, sink: &mut Sink<'_, '_>) {
+        if let Some(at) = self.steered.iter().position(|t| t.is(item)) {
+            let taken = self.steered.remove(at);
+            self.text_open = false;
+            self.text_item = None;
+            self.thinking_open = false;
+            sink.rec.push(&taken.event);
+        }
+    }
+
     fn completed(&mut self, item: &Value, sink: &mut Sink<'_, '_>) {
+        self.read_steer(item, sink);
         let id = item.get("id").and_then(Value::as_str).unwrap_or("");
         if let Some(name) = translate::tool_name(item) {
             if id.is_empty() {
@@ -907,13 +925,13 @@ pub(super) async fn turn(
             Some(steer) = steers.recv() => {
                 // Send-now (item 1121): his message into the running turn.
                 let turn_id = st.turn_id.clone();
-                if let Some(delivered) =
+                // The window shows it now; the log waits for Codex to put
+                // it into the thread (`Stream::steered`).
+                if let Some(taken) =
                     super::steer::deliver(client, &thread_id, turn_id.as_deref(), steer).await
                 {
-                    st.text_open = false;
-                    st.text_item = None;
-                    st.thinking_open = false;
-                    sink.emit(delivered);
+                    (sink.on_event)(taken.event.clone());
+                    st.steered.push(taken);
                 }
                 continue;
             }
@@ -1026,6 +1044,11 @@ pub(super) async fn turn(
         }
     };
 
+    // A steer Codex took but never reported reading: his words are kept,
+    // after the reply.
+    for taken in std::mem::take(&mut st.steered) {
+        sink.rec.push(&taken.event);
+    }
     let Sink { rec, .. } = sink;
     let wrote = rec.finish(Some(&reason));
     if !wrote {

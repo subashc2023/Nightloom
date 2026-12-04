@@ -93,7 +93,12 @@
   );
   /** What a ChatGPT chat does not have in this build, each with its line. */
   const codexOff = $derived(
-    (["rewind", "fork", "editResend", "asides", "compact", "handOff", "subagents", "attachments", "council"] as const).map((k) => offReason("codex", k)!),
+    // Item 1121's finish: only what is still off — wave 1 turned rewind, fork, edit, asides, compaction
+    // and attachments on, and their `null` reasons keyed this list's rows twice (`each_key_duplicate`,
+    // thrown the moment ChatGPT was picked, left the rail at "connecting…").
+    (["rewind", "fork", "editResend", "asides", "compact", "handOff", "subagents", "attachments", "council"] as const)
+      .map((k) => offReason("codex", k))
+      .filter((line): line is string => !!line),
   );
 
   // Item 612 (his "this entire thing can be condensed"): the Filament tab

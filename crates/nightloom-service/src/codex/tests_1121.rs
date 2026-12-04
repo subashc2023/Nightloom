@@ -219,6 +219,91 @@ async fn send_now_goes_into_the_running_turn_and_is_refused_when_none_runs() {
     );
 }
 
+/// Item 1121's finish: the real server (0.173.0, `1121r-live/chat.jsonl`)
+/// took a steer as a long list began and read it only after the whole list.
+/// The log puts his message where Codex put it into the thread — after the
+/// list, before the answer to it — so a reload draws it there; the window
+/// is told at once.
+#[tokio::test]
+async fn a_steer_is_logged_where_codex_put_it_into_the_thread() {
+    let fake = Fake::new("steered");
+    let engine = std::sync::Arc::new(engine(&fake));
+    let mut s = Session::new();
+    let cancel = CancellationToken::new();
+    let runner = engine.clone();
+    let turn = tokio::spawn(async move {
+        let mut events = Vec::new();
+        let mut on_event = |e: TurnEvent| events.push(e);
+        let out = runner
+            .run_turn(&mut s, "list", &cancel, &Allow, &mut on_event)
+            .await
+            .unwrap();
+        (s, out, events)
+    });
+    let mut steered = Err(String::new());
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if !fake.requests("turn/start").is_empty() {
+            steered = engine.steer("q1", CodexInput::text("stop now")).await;
+            if steered.is_ok() {
+                break;
+            }
+        }
+    }
+    assert_eq!(steered, Ok(()));
+    let (s, out, events) = tokio::time::timeout(Duration::from_secs(60), turn)
+        .await
+        .expect("the turn ended")
+        .unwrap();
+    assert!(!out.interrupted);
+    // The window heard of it before the list ended.
+    let told = events
+        .iter()
+        .position(|e| matches!(e, TurnEvent::MessageDelivered { id, .. } if id == "q1"))
+        .expect("the window is told");
+    let last_tick = events
+        .iter()
+        .rposition(|e| matches!(e, TurnEvent::TextDelta { text } if text == "20\n"))
+        .expect("the list streamed");
+    assert!(
+        told < last_tick,
+        "told at {told}, list ended at {last_tick}"
+    );
+    // The log: his message, the whole list, his steer, the answer to it.
+    let rows: Vec<(String, String)> = s
+        .events()
+        .iter()
+        .filter_map(|e| match e {
+            SessionEvent::UserMessage { text, .. } => Some(("user".into(), text.clone())),
+            SessionEvent::AssistantMessage { blocks, .. } => Some((
+                "assistant".into(),
+                blocks
+                    .iter()
+                    .filter_map(|b| match b {
+                        nightloom_core::ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<String>(),
+            )),
+            _ => None,
+        })
+        .collect();
+    let kinds: Vec<&str> = rows.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        kinds,
+        ["user", "assistant", "user", "assistant"],
+        "{rows:?}"
+    );
+    assert!(
+        rows[1].1.starts_with("1\n") && rows[1].1.ends_with("20\n"),
+        "{rows:?}"
+    );
+    assert_eq!(rows[2].1, "stop now");
+    assert_eq!(rows[3].1, "STEERED");
+    // His message is logged once.
+    assert_eq!(rows.iter().filter(|(_, t)| t == "stop now").count(), 1);
+}
+
 #[tokio::test]
 async fn compact_leaves_its_line_and_mark_and_its_undo_forks_before_it() {
     let fake = Fake::new("plain");

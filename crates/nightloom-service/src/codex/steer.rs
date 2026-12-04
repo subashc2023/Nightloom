@@ -2,8 +2,16 @@
 //! turn, by `turn/steer {threadId, expectedTurnId, input}` (`external`: the
 //! Codex 0.173.0 schema). The turn's own loop sends it — it holds the
 //! app-server — and says so with [`TurnEvent::MessageDelivered`], which the
-//! log records as his message after the reply so far and the window draws
-//! as it draws one delivered into a Claude Code turn.
+//! window draws at once as it draws one delivered into a Claude Code turn.
+//!
+//! The log records it where the model read it, not where Codex took it
+//! (finish of item 1121): Codex holds a steer until its next step and only
+//! then puts it into the thread, saying so with a `userMessage` item
+//! (`external`: openai/codex main, `record_user_prompt_and_emit_turn_item`
+//! in `core/src/session/mod.rs`, read 2026-12-03). Live, a steer sent as a
+//! long list began was taken before any text and read after the whole list
+//! (`1121r-live/chat.jsonl` lines 18–21). [`Taken`] waits for that item; a
+//! steer Codex never reports is logged at the turn's end, after the reply.
 //!
 //! His text is never dropped: every way this fails is an `Err` the window
 //! keeps the message queued on, and [`NOT_RUNNING`] is the one it sends
@@ -125,14 +133,43 @@ fn turn_is_over(e: &ClientError) -> bool {
     .any(|p| m.contains(p))
 }
 
-/// Hand one steer to Codex, answer its sender, and return the event that
-/// says it was delivered (`None` when it was not).
+/// A steer Codex took: its event, for the window now and for the log when
+/// Codex puts it into the thread.
+pub(super) struct Taken {
+    pub(super) event: TurnEvent,
+    words: String,
+}
+
+impl Taken {
+    /// Whether `item` is Codex putting this steer into the thread: a
+    /// `userMessage` item whose words are the ones sent.
+    pub(super) fn is(&self, item: &Value) -> bool {
+        item.get("type").and_then(Value::as_str) == Some("userMessage")
+            && item
+                .get("content")
+                .and_then(Value::as_array)
+                .is_some_and(|c| words(c) == self.words)
+    }
+}
+
+/// The text parts of a `UserInput` list, joined.
+fn words(input: &[Value]) -> String {
+    input
+        .iter()
+        .filter(|i| i.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|i| i.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Hand one steer to Codex, answer its sender, and return it taken (`None`
+/// when it was not).
 pub(super) async fn deliver(
     client: &Client,
     thread: &str,
     turn: Option<&str>,
     steer: Steer,
-) -> Option<TurnEvent> {
+) -> Option<Taken> {
     let Steer {
         id,
         text,
@@ -145,6 +182,7 @@ pub(super) async fn deliver(
         let _ = done.send(Err(NOT_RUNNING.to_string()));
         return None;
     };
+    let sent = words(&input);
     let asked = client
         .request_within(
             "turn/steer",
@@ -155,12 +193,15 @@ pub(super) async fn deliver(
     match asked {
         Ok(_) => {
             let _ = done.send(Ok(()));
-            Some(TurnEvent::MessageDelivered {
-                id,
-                text,
-                after: "into the running reply".into(),
-                images,
-                documents,
+            Some(Taken {
+                words: sent,
+                event: TurnEvent::MessageDelivered {
+                    id,
+                    text,
+                    after: "into the running reply".into(),
+                    images,
+                    documents,
+                },
             })
         }
         Err(e) => {
