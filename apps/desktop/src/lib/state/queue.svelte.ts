@@ -8,6 +8,8 @@ import { rowsOf } from "../subagentRows";
 import { besideAgentsToast, runningAgents } from "../sessionCut";
 import { mainNow } from "../interruptLit";
 import { app, fg, turnWasStopped, cancelTurn, resolveApproval, addToast } from "../state.svelte";
+import { isCodex } from "../engineCaps";
+import { splitChips } from "../attachFiles.svelte";
 
 /** The "still running" asks already toasted (backlog 329), by turn and tasks. */
 export const stillRunningAsked = new Set<string>();
@@ -406,6 +408,43 @@ function mainIsWriting(): boolean {
   return mainNow(app.live?.segments) === "writing";
 }
 
+/** The words a failed steer leaves in the toast, for a reason other than the turn's end. */
+export const STEER_KEPT = "It stays queued and goes when the reply ends.";
+
+/**
+ * Item 1121: *Send now* on a ChatGPT (Codex) turn — the row joins the running reply (`turn/steer`), its
+ * files with it. Taken: the row leaves the queue (the log records it and the events draw it). The turn
+ * just ended (`no reply is running`): the row goes first in its queue and is sent at once as a normal
+ * message (the Stop + send drain). Any other failure: the row stays queued, a toast says why. His words
+ * never leave the queue until a call took them.
+ */
+export async function steerRow(key: string, qid: number): Promise<SendNowResult | "none"> {
+  const q = readDraft(key).queue.find((r) => r.id === qid);
+  if (!q) return "none";
+  if (q.attachments.some((c) => c.pending)) {
+    addToast("A file is still being read. Send now once its chip is ready.");
+    return "none";
+  }
+  const wire = splitChips(q.attachments, "claude-code");
+  try {
+    await api.steerCodex(q.text, wire.images, wire.documents, wire.files);
+  } catch (e) {
+    const why = String(e).replace(/^Error:\s*/, "");
+    if (/no reply is running/i.test(why)) {
+      if (frontQueued(key, qid)) {
+        stopSend.key = key;
+        stopSend.qid = qid;
+        stopSend.at = Date.now();
+      }
+      return "not_running";
+    }
+    addToast(`Not sent into the reply: ${why}. ${STEER_KEPT}`);
+    return "none";
+  }
+  dropQueued(key, qid);
+  return "sent";
+}
+
 /**
  * *Interrupt and send* on a pending row, whichever way it can go (item
  * 536's *Send now*, renamed by item 720): Claude Code's own send now
@@ -417,6 +456,8 @@ function mainIsWriting(): boolean {
 export async function sendNowAny(key: string, qid: number): Promise<SendNowResult | "stopping" | "none"> {
   const plan = sendNowPlan(key, qid);
   if (plan === "none" || plan === "reply") return "none";
+  // Item 1121: a ChatGPT turn takes his message mid-reply (`steer_codex`), never by a Stop.
+  if (plan === "stop" && isCodex(app.connection?.engine)) return steerRow(key, qid);
   // Item 703: never a stop while this chat's agents run — they run in the
   // turn's process and end with it (2026-11-15, e1f2156b: Send now took
   // Stop + send and the process ended). Nor Claude Code's own send now,

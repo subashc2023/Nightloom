@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { offReason } from "./engineCaps";
   import type { Snippet } from "svelte";
   import { tip } from "./tip";
   import {
@@ -80,7 +81,10 @@
 
   const asking = $derived(asideAsking(aside));
   const waiting = $derived(asideWaiting(aside));
-  const onClaudeCode = $derived(app.connection?.engine === "claude-code");
+  // Item 1121: an aside runs on a Claude chat and a ChatGPT chat (`engineCaps`' `asides`); the name is
+  // kept for the sites below. Fork helpers (subagents) stay Claude's (`helpersOn`).
+  const onClaudeCode = $derived(offReason(app.connection?.engine, "asides") === null);
+  const helpersOn = $derived(app.connection?.engine === "claude-code");
   // The asking exchange's events read only its question, so a streamed
   // delta rebuilds the live turn alone, never the thread's items.
   // Item 775: an answer that changed files says whether the main chat has heard.
@@ -297,7 +301,7 @@
       answer: answerPick,
       removeExchange,
       // Item 1056 (blocker 2392): Fork helpers from here, on the aside's own exchanges.
-      ...(onClaudeCode ? { forkFrom: (index: number) => { const i = ev.turnOf[index]; return i !== undefined && forkAsideAt(aside, i); } } : {}),
+      ...(helpersOn ? { forkFrom: (index: number) => { const i = ev.turnOf[index]; return i !== undefined && forkAsideAt(aside, i); } } : {}),
     },
     forkOwner: forkOwnerIndex,
     words: {
