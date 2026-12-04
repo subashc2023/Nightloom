@@ -8,6 +8,9 @@
 //!   this host's key.
 //! - `POST /push/unsubscribe` — `{endpoint}`: the off switch.
 //! - `POST /push/seen` — `{chat}`: he opened it; it stops counting.
+//! - `POST /push/viewing` — `{chat, on}` (item 1170): the page shows that
+//!   chat on a visible, focused screen (`on`, repeated while it does), or
+//!   no longer; no push goes for a chat he is looking at.
 //! - `GET /push/feed` — item 741: the last thing that happened in each
 //!   chat he has not opened since (the phone's home screen), newest first;
 //!   kept with or without a subscribed phone.
@@ -38,6 +41,7 @@ pub(super) fn router() -> Router<Arc<Shared>> {
         .route("/push/subscribe", post(subscribe))
         .route("/push/unsubscribe", post(unsubscribe))
         .route("/push/seen", post(seen))
+        .route("/push/viewing", post(viewing))
         .route("/push/feed", get(feed))
         .route("/push/test", post(test))
         .route("/push/key", post(key))
@@ -99,6 +103,20 @@ async fn seen(State(shared): State<Arc<Shared>>, Json(req): Json<Seen>) -> Respo
     };
     p.seen(&req.chat);
     answer(p.status())
+}
+
+#[derive(Deserialize)]
+struct Viewing {
+    chat: String,
+    on: bool,
+}
+
+async fn viewing(State(shared): State<Arc<Shared>>, Json(req): Json<Viewing>) -> Response {
+    let Some(p) = push(&shared) else {
+        return no_push();
+    };
+    p.viewing(&req.chat, req.on);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// `GET /push/feed`'s body.

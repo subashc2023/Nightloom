@@ -53,6 +53,11 @@ const TOKEN_SECS: i64 = 12 * 3600;
 /// A "finished" this soon after the same chat's "failed" or "paused by the
 /// limit" is the same turn's end said twice, and is not sent.
 const SAME_END: Duration = Duration::from_secs(10);
+/// Item 1170: how long a page's "I am showing this chat" holds without a
+/// fresh one. The page repeats it every 15 s while shown and says "no
+/// longer" when hidden; a phone that froze before saying so stops
+/// muting that chat this long after its last word.
+pub const VIEW_FRESH: Duration = Duration::from_secs(40);
 /// The VAPID contact claim when `<dir>/subject` does not name one. A push
 /// service uses it to reach a sender that misbehaves; it must be a
 /// `mailto:` or `https:` URI, and his own address is never put here by
@@ -362,6 +367,9 @@ struct Inner {
     feed: HashMap<String, FeedRow>,
     /// The last note sent per chat, for [`SAME_END`].
     last: HashMap<String, (What, Instant)>,
+    /// Item 1170: chats a page is showing, visible and focused, and when
+    /// it last said so ([`VIEW_FRESH`]).
+    viewing: HashMap<String, Instant>,
 }
 
 /// One host's push state. Cheap to share (`Arc`); every method locks
@@ -564,6 +572,36 @@ impl Push {
         inner.feed.remove(chat);
     }
 
+    /// Item 1170: a page is showing `chat` on a visible, focused screen
+    /// (`on`), or no longer is. While it is, no push is sent for that chat
+    /// (he is reading it) and it does not wait on him.
+    pub fn viewing(&self, chat: &str, on: bool) {
+        if chat.is_empty() {
+            return;
+        }
+        let mut inner = self.lock();
+        if on {
+            inner.viewing.insert(chat.to_string(), Instant::now());
+            inner.waiting.remove(chat);
+            inner.feed.remove(chat);
+        } else {
+            inner.viewing.remove(chat);
+        }
+    }
+
+    /// Whether a page said within [`VIEW_FRESH`] that it shows `chat`.
+    pub fn is_viewed(&self, chat: &str) -> bool {
+        Self::viewed(&self.lock(), chat)
+    }
+
+    fn viewed(inner: &Inner, chat: &str) -> bool {
+        !chat.is_empty()
+            && inner
+                .viewing
+                .get(chat)
+                .is_some_and(|at| at.elapsed() < VIEW_FRESH)
+    }
+
     /// The home screen's rows (item 741): the last note of every chat he
     /// has not opened since, newest first.
     pub fn feed(&self) -> Vec<FeedRow> {
@@ -582,6 +620,19 @@ impl Push {
     /// Tell every subscribed phone. Never fails: what happened is in
     /// [`Sent`], and a push that could not go is not worth failing a turn.
     pub async fn notify(&self, note: Note) -> Sent {
+        // Item 1170: he is on this chat's page right now — it shows the
+        // end (or the card) itself; a push would only buzz at him.
+        if let Some(chat) = note.chat.as_deref()
+            && self.is_viewed(chat)
+        {
+            let mut inner = self.lock();
+            inner.waiting.remove(chat);
+            inner.feed.remove(chat);
+            return Sent {
+                skipped: Some("he is looking at this chat"),
+                ..Sent::default()
+            };
+        }
         // Item 763: every push is a row of Home's feed, sent or not — but
         // the scan and a job run's turn end, whose own rows cover them
         // (one row per job run).
