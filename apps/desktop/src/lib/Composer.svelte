@@ -64,7 +64,9 @@
   import { handedOffOff, holdPress, holdTail, isKeeping, isOn, switchLabel, switchTitle, touchedUntil } from "./keepWarm";
   import { holdKeepWarm, keepWarm, loadKeepWarm, setKeepWarm } from "./keepWarm.svelte";
   import KeepWarmHold from "./KeepWarmHold.svelte";
-  import { HIDDEN_THINKING_TITLE, thinkingToggleDead } from "./activity";
+  import { thinkingToggleDead } from "./activity";
+  // Item 1135: the "math" switch and the sum test the maths bar defers to.
+  import { sumAnswers, sumShown, toggleSumAnswers } from "./sumPrefs.svelte";
   import { toggleTranscriptPref, transcript } from "./transcriptPrefs.svelte";
   import { composerFormat, toggleComposerFormat } from "./composerFormat.svelte";
   import { hasTable } from "./mdTable";
@@ -284,8 +286,12 @@
   import { asideDraftKey, asideLabel } from "./asides";
   // Item 1056 (blocker 2392): Fork helpers from here, on an aside.
   import { forkAsideAt } from "./state/asides.svelte";
+  // Item 1134: a message sent before the answer shows text joins it.
+  import { asideRestartable, joinAsideAsking } from "./state/asides.svelte";
   import { composerShows } from "./asideControls";
   import { pickText } from "./pick";
+  import { swapInField } from "./typedSwap";
+  import { INLINE_TOOLS, TOOL_GAP, TOOL_GUESS, inlineToolCount, inlineToolRoom, pickShort, type InlineTool } from "./asideInlineTools";
   import { scheduleAsideSave } from "./asides.svelte";
   import {
     prewarmAfterTurn,
@@ -1590,8 +1596,16 @@
    */
   const boxIsLocked = $derived(boxLocked(!!app.connection, app.connecting));
   // Item 456: the typed-maths bar shows only when no other offer owns the keys.
+  // Item 1135: a sum's answer showing at the caret owns Tab; the maths bar waits — only while it is on screen in
+  // this box: dismissed (Escape, a click, any other key), the bar comes back (review 2, finding 8).
+  const sumShowing = $derived.by(() => {
+    const shownIn = sumShown.box;
+    const el = boxElement(ta);
+    if (!shownIn || !el || !(el === shownIn || el.contains(shownIn) || shownIn.contains(el))) return false;
+    return sumAnswers.on;
+  });
   const mathShown = $derived(
-    typedMathPrefs.on && mathSpans.length > 0 && !slashOpen && !ghost && !boxIsLocked && !clipOpen,
+    typedMathPrefs.on && mathSpans.length > 0 && !slashOpen && !ghost && !boxIsLocked && !clipOpen && !sumShowing,
   );
   const lockFocus = new FocusThroughLock();
   let wasLocked = untrack(() => boxIsLocked);
@@ -2208,6 +2222,13 @@
   function onboxinput(e: Event): void {
     if (!(ta instanceof HTMLTextAreaElement)) return;
     hist.input(editKind((e as InputEvent).inputType ?? ""), boxSnap(ta));
+    // Item 1127: `->` to →, `* ` at a line's start to a bullet, as typed; a step of its own in the box's history,
+    // so one ⌘Z gives back what he typed. The draft (and so what is sent) is the box's text.
+    const sw = swapInField(e);
+    if (sw) {
+      hist.external(sw.text, sw.caret);
+      setDraftText(key, sw.text);
+    }
   }
 
   /** The box's undo / redo key, or null: ⌘Z, ⌘⇧Z and ⌘Y (Ctrl off the
@@ -2794,6 +2815,30 @@
     if (asideBlock) return;
     recordText("sent", text);
     if (asideBusy) {
+      // Item 1134: before the answer has shown any text it takes this message too — it restarts with both
+      // questions, in order (nothing queued, nothing lost). Once text has arrived: queued, with Send now, as before.
+      // Only with nothing already queued, so the order he sent in holds.
+      if (queue.length === 0 && asideRestartable(asideAsking(a))) {
+        const sendKey = key;
+        if (!(await conversionsDone(sendKey))) return;
+        // Review 2, finding 5: as the normal send — a switch of aside or chat during the wait sends nothing (the
+        // box now in front holds words he never sent).
+        if (sendKey !== key || aside !== a || asideBlock) return;
+        if (queue.length === 0 && asideRestartable(asideAsking(a))) {
+          const pending = attachments.map((c) => $state.snapshot(c) as Attachment);
+          const typed = text;
+          launch("aside", boxElement(ta));
+          clearDraft(key);
+          afterSend(key);
+          if (await joinAsideAsking(a, typed, { attachments: pending })) {
+            await asideDrain();
+            return;
+          }
+          // Text arrived in between: the words go to the queue as before.
+          enqueueMessage(key, typed, pending);
+          return;
+        }
+      }
       await enqueue();
       return;
     }
@@ -3566,14 +3611,24 @@
   // narrow aside card): the pickers' compact form, the value alone —
   // `Opus 5.5`, `medium` — drawn from fold level 4 instead of cutting the
   // long label at 72 / 48 px. The long label leads each tooltip.
-  const asideModelShort = $derived(
-    aside && isCodex(app.connection?.engine) ? codexModelLabel(codex.models, aside.model ?? app.draft.codexModel) : aside?.model ? displayName(aside.model) : chatModelName,
-  );
-  const asideEffortShort = $derived(
-    aside && aside.effort != null
-      ? aside.effort || "default"
-      : app.draft.agentEffort || (effortDefaultText === "?" ? "default" : effortDefaultText),
-  );
+  // Review of 1124: two pickers side by side both read "default ⌄" with their key words folded; a bare
+  // "default" names which. 1121: a ChatGPT aside names its Codex model.
+  const asideModelShort = $derived.by(() => {
+    const m =
+      aside && isCodex(app.connection?.engine)
+        ? codexModelLabel(codex.models, aside.model ?? app.draft.codexModel)
+        : aside?.model
+          ? displayName(aside.model)
+          : chatModelName;
+    return pickShort("model", m);
+  });
+  const asideEffortShort = $derived.by(() => {
+    const v =
+      aside && aside.effort != null
+        ? aside.effort || "default"
+        : app.draft.agentEffort || (effortDefaultText === "?" ? "default" : effortDefaultText);
+    return pickShort("effort", v);
+  });
   const asideModelTitle = $derived(
     `This aside's model: ${asideModelLabel} — the chat's (${chatModelName}) unless picked here. Another model cannot read the chat's prompt cache, so its first answer reads the whole context fresh.`,
   );
@@ -3820,9 +3875,44 @@
   });
   let rowEl = $state<HTMLElement | null>(null);
   let rowFold = $state("0");
+  // Item 1124: a small aside's line holds as many of the row's left tools as fit beside ⋯ (asideInlineTools.ts);
+  // the rest stay in the ⋯ menu. Widths are measured once drawn (a first guess before), so the count settles.
+  let inlineEl = $state<HTMLElement | null>(null);
+  let inlineN = $state(0);
+  let linePad = $state(128);
+  const toolW: Record<InlineTool, number> = { ...TOOL_GUESS };
+  const lineTools = $derived(INLINE_TOOLS.filter((t) => t !== "drafts" || history.length > 0));
+  const inlineShown = $derived<InlineTool[]>(fit < 2 ? lineTools.slice(0, inlineN) : []);
+  const menuPicks = $derived(lineTools.filter((t) => t !== "attach" && !inlineShown.includes(t)));
+  function refitLine(row: HTMLElement): void {
+    for (const el of inlineEl ? [...inlineEl.querySelectorAll<HTMLElement>(":scope > [data-tool]")] : []) {
+      const t = el.dataset.tool as InlineTool;
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) toolW[t] = Math.ceil(w);
+    }
+    const rowW = row.getBoundingClientRect().width;
+    const toolsW = inlineEl && inlineShown.length > 0 ? inlineEl.getBoundingClientRect().width + TOOL_GAP : 0;
+    const boxW = root?.getBoundingClientRect().width ?? 0;
+    if (!(boxW > 0)) return;
+    const n = inlineToolCount(
+      lineTools.map((t) => toolW[t]),
+      inlineToolRoom(boxW, rowW - toolsW),
+    );
+    if (n !== inlineN) inlineN = n;
+    linePad = Math.max(128, Math.ceil(rowW) + 12);
+  }
   function refoldRow(): void {
     const row = rowEl;
     if (!row) return;
+    if (fit < 2) {
+      // The line is absolute (sized by what it holds), so nothing overflows to measure: the tools take their
+      // compact forms (fold 4: Attach's icon, the pickers' short values) and the count does the fitting.
+      // Review of 1124: the fold sits on the line's tools (`.inline-tools`, data-fold="4"), not on the row, so the ⋯
+      // menu drawn inside the row keeps its full labels (model/effort, "Ask aside", Council).
+      rowFold = "0";
+      refitLine(row);
+      return;
+    }
     rowFold = String(
       foldToFit(row, () => [...row.children].filter((e) => !e.classList.contains("spacer")), ROW_FOLD_MAX),
     );
@@ -3832,6 +3922,8 @@
     if (!row || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => refoldRow());
     ro.observe(row);
+    // Item 1124: the box's own width decides how many tools the small aside's line holds.
+    if (root) ro.observe(root);
     return () => ro.disconnect();
   });
   $effect(() => {
@@ -3960,14 +4052,8 @@
    * to fold and no turn to have cached.
    */
   const shiftKey = isMac ? "⌘⇧" : "Ctrl+Shift+";
-  // What a prior turn's thinking costs (nightshift backlog 066, measured
-  // 2026-09-16 on his account, CLI 2.1.263): on Haiku 4.5 the thinking of
-  // an earlier turn is sent and billed with every later request; on Opus 5
-  // one turn could not separate it (nightshift blocker 079). There is no
-  // thinking editor; this is the one place the transcript says what the
-  // folded block costs.
-  const THINKING_COST_NOTE =
-    ". A prior turn's thinking is still sent and billed on later turns (measured on Haiku 4.5 via Claude Code; unverified on Opus 5).";
+  // Item 1135: the row's "thinking" chip (and its cost note, backlog 066) left the row for the "math" switch — his
+  // "i never rly would evr toggle that". The transcript setting it flipped stays as kept, on ⌘⇧T and the palette.
   // The chip reads disabled when the toggle has nothing to open (nightshift
   // backlog 097, 2026-09-16): every recorded thinking block is empty, or
   // nothing has thought yet and the Claude Code engine is on a model that
@@ -4844,6 +4930,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="ta-wrap"
+      style:padding-right={fit < 2 ? `${linePad}px` : undefined}
       onkeyup={recordCaret}
       onmouseup={() => {
         recordCaret();
@@ -4947,6 +5034,15 @@
         <!-- Item 1055 (his "when it's this small … all those options as drop down menu … at most one line"): a small
              aside's box keeps Send ▾ / Stop in its one row (or in the box's own line, `fit` 0); every other control is
              in this menu, the same buttons the full row draws. -->
+        <!-- Item 1124: ~~every other control~~ — the left tools that fit (Attach, model, effort, drafts, in order)
+             sit here beside ⋯; the menu holds the rest. -->
+        {#if inlineShown.length > 0}
+          <span class="inline-tools" bind:this={inlineEl} data-inline-tools={inlineShown.length} data-fold="4">
+            {#each inlineShown as t (t)}
+              <span class="it" data-tool={t}>{#if t === "attach"}{@render attachBtn()}{:else}{@render boxPicks(false, [t])}{/if}</span>
+            {/each}
+          </span>
+        {/if}
         <span class="pick-wrap more-wrap">
           <button
             class="pick-btn more-btn"
@@ -5138,8 +5234,10 @@
       {/if}
   {/snippet}
   <!-- Item 1069: `withAttach` false in a small aside's ⋯ menu, where Attach sits with the other actions. -->
-  {#snippet boxPicks(withAttach = true)}
+  <!-- Item 1124: `only` draws just the named pickers (a small aside's line, or what its ⋯ menu still holds). -->
+  {#snippet boxPicks(withAttach = true, only: readonly string[] | null = null)}
       {#if withAttach}{@render attachBtn()}{/if}
+      {#if !only || only.includes("model")}
       <!-- The model and effort buttons (backlog 112, board 10's A): each
            opens its menu above; the top bar's chip no longer names the
            model (blocker 141). ~~Disabled while a turn runs or a connect
@@ -5170,6 +5268,8 @@
           {@render pickMenu(aside ? "This aside's model" : "Model", aside ? "the chat's unless picked here" : codexMode ? "by account" : agentMode ? "by account · one row per family" : `${models.length} in the picker · Settings picks which`)}
         {/if}
       </span>
+      {/if}
+      {#if !only || only.includes("effort")}
       <span class="pick-wrap">
         <button
           class="pick-btn"
@@ -5202,7 +5302,8 @@
       <!-- Earlier drafts (nightshift backlog 158): the ring of texts that
            left this box. Shown only once there is one; never locked, since
            a lost draft is wanted most while a turn runs. -->
-      {#if history.length > 0}
+      {/if}
+      {#if history.length > 0 && (!only || only.includes("drafts"))}
         <span class="pick-wrap">
           <button
             class="pick-btn"
@@ -5287,10 +5388,12 @@
            shows (three equal switches), the actions (attach, Queue, Ask aside, Council, Hand off), and the cache
            (keep warm, the cache line; hidden when there is neither). The token estimate is the menu's foot. -->
       {#if asideBlock}<div class="more-line" role="status">{@render asideLine()}</div>{/if}
+      {#if menuPicks.length > 0}
       <section class="more-sec more-model" aria-label="Model">
         <div class="more-k" aria-hidden="true">model</div>
-        <div class="more-picks">{@render boxPicks(false)}</div>
+        <div class="more-picks">{@render boxPicks(false, menuPicks)}</div>
       </section>
+      {/if}
       {#if fit !== 1}
       <section class="more-sec more-show" aria-label="Show">
         <div class="more-k" aria-hidden="true">show</div>
@@ -5303,7 +5406,7 @@
       <section class="more-sec more-act" aria-label="Actions">
         <div class="more-k" aria-hidden="true">actions</div>
         <div class="more-acts">
-          {@render attachBtn()}
+          {#if !inlineShown.includes("attach")}{@render attachBtn()}{/if}
           {#if fit < 2 && busy}
             <button
               class="ns-btn ghost small act"
@@ -5347,20 +5450,18 @@
     </div>
   {/snippet}
   {#snippet transcriptToggles()}
+      <!-- Item 1135: "math" where "thinking" stood — a sum ending in = shows its answer in every text box. -->
       <button
         class="ns-chip bottom-toggle"
-        class:on={transcript.thinking}
-        aria-pressed={transcript.thinking}
-        disabled={thinkingDead}
-        use:tip={thinkingDead
-          ? HIDDEN_THINKING_TITLE + " The toggle has nothing to open in this chat."
-          : (transcript.thinking
-              ? `Thinking shown in every reply — click to fold it to a pill (${shiftKey}T)`
-              : `Thinking folded to a pill — click to show it in every reply (${shiftKey}T)`) +
-            THINKING_COST_NOTE}
-        onclick={() => toggleTranscriptPref("thinking")}
+        class:on={sumAnswers.on}
+        aria-pressed={sumAnswers.on}
+        data-sum-switch
+        use:tip={sumAnswers.on
+          ? "Math on: 30 + 20 = shows 50; Tab takes it\nClick to turn off"
+          : "Math off: sums get no answer\nClick to turn on"}
+        onclick={toggleSumAnswers}
       >
-        <span class="bottom-mark" aria-hidden="true">✦</span>thinking
+        <span class="bottom-mark" aria-hidden="true">±</span>math
       </button>
       <button
         class="ns-chip bottom-toggle"
@@ -6132,6 +6233,17 @@
   .composer.aside.fit-inline .ta-wrap {
     padding-right: 128px;
   }
+  /* Item 1124: the tools the small aside's line holds, beside ⋯ — one line, never wrapping. */
+  .inline-tools {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .inline-tools > .it {
+    display: inline-flex;
+    align-items: center;
+  }
   .composer.aside.fit-inline .card {
     min-height: 44px;
   }
@@ -6652,27 +6764,27 @@
     display: none;
   }
   /* The fold levels (item 289: six, the floor last). */
-  .row:not([data-fold="0"]) .pick-k {
+  :is(.row, .inline-tools):not([data-fold="0"]) .pick-k {
     display: none;
   }
-  .row:is([data-fold="5"], [data-fold="6"]) .draft-tokens {
+  :is(.row, .inline-tools):is([data-fold="5"], [data-fold="6"]) .draft-tokens {
     display: none;
   }
   /* Item 716: Council's icon and the Attach square — moved, verbatim and re-rooted on `.composer`, to src/composerControls.css. */
-  .row:is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .fold-word,
-  .row:is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .council-word {
+  :is(.row, .inline-tools):is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .fold-word,
+  :is(.row, .inline-tools):is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .council-word {
     display: none;
   }
-  .row:is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .short-word {
+  :is(.row, .inline-tools):is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .short-word {
     display: inline;
   }
-  .row:is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .council-ico {
+  :is(.row, .inline-tools):is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .council-ico {
     display: inline-flex;
   }
-  .row:is([data-fold="4"]) .pick-name {
+  :is(.row, .inline-tools):is([data-fold="4"]) .pick-name {
     max-width: 72px;
   }
-  .row:is([data-fold="5"], [data-fold="6"]) .pick-name {
+  :is(.row, .inline-tools):is([data-fold="5"], [data-fold="6"]) .pick-name {
     max-width: 48px;
   }
   /* Item 833: an aside's pickers have a compact form — the value alone
@@ -6681,13 +6793,13 @@
   .pick-short {
     display: none;
   }
-  .row:is([data-fold="4"], [data-fold="5"], [data-fold="6"]) .pick-name.has-short {
+  :is(.row, .inline-tools):is([data-fold="4"], [data-fold="5"], [data-fold="6"]) .pick-name.has-short {
     max-width: none;
   }
-  .row:is([data-fold="4"], [data-fold="5"], [data-fold="6"]) .has-short .pick-long {
+  :is(.row, .inline-tools):is([data-fold="4"], [data-fold="5"], [data-fold="6"]) .has-short .pick-long {
     display: none;
   }
-  .row:is([data-fold="4"], [data-fold="5"], [data-fold="6"]) .has-short .pick-short {
+  :is(.row, .inline-tools):is([data-fold="4"], [data-fold="5"], [data-fold="6"]) .has-short .pick-short {
     display: inline;
   }
   /* The floor: the pickers keep row one at the left; a zero-height break

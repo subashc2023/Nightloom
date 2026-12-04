@@ -9,6 +9,7 @@
   import { scrimClose } from "./scrimClose";
   import type { NightshiftRow } from "./types";
   import Icon from "./Icon.svelte";
+  import { confirmCard, pressConfirmOnEnter } from "./confirmEnter";
 
   let {
     row,
@@ -26,12 +27,16 @@
   const root = $derived(row.nightshift?.contract_root ?? row.workspace ?? "");
   const live = $derived(!!row.nightshift?.live);
 
+  let card = $state<HTMLElement>();
+  let go = $state<HTMLButtonElement>();
+
   function key(e: KeyboardEvent) {
     if (e.key === "Escape") onclose();
   }
 </script>
 
-<svelte:window onkeydown={key} />
+<!-- Item 1130: Enter presses the confirm button once it is enabled (confirmEnter.ts). -->
+<svelte:window onkeydown={key} onkeydowncapture={(e) => pressConfirmOnEnter(e, card, go)} />
 
 <div
   class="scrim"
@@ -44,6 +49,8 @@
     aria-modal="true"
     aria-labelledby="disable-title"
     tabindex="-1"
+    bind:this={card}
+    use:confirmCard
   >
     <div class="head">
       <span class="warn"><Icon name="moon" size={20} /></span>
@@ -84,7 +91,7 @@
     </label>
     <div class="actions">
       <button class="ns-btn" onclick={onclose} disabled={busy}>Cancel</button>
-      <button class="ns-btn danger" disabled={!agreed || live || busy} onclick={onconfirm}>
+      <button class="ns-btn danger" disabled={!agreed || live || busy} onclick={onconfirm} bind:this={go}>
         {busy ? "Disabling…" : "Disable Nightshift"}
       </button>
     </div>

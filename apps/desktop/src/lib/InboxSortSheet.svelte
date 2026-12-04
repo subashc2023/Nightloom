@@ -106,7 +106,7 @@
                   <span class="leaf" use:tip={row.item}>{leafOf(row.item)}{row.folder ? "/" : ""}</span>
                   <span class="arrow">→</span>
                   {#if row.tick}
-                    <input
+                    <input data-no-swap
                       class="dest"
                       class:bad={!c.ok}
                       list="inbox-sort-folders"

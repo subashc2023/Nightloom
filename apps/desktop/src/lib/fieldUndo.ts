@@ -22,6 +22,7 @@
 import { redo as cmRedo, undo as cmUndo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import { BoxHistory, editKind, historyInput, type Snap } from "./boxHistory";
+import { swapInField } from "./typedSwap";
 
 /** Set on a text box that keeps its own history (the message box, the edit box). */
 export const OWN_UNDO = "data-own-undo";
@@ -171,6 +172,10 @@ function onInput(e: Event): void {
     return;
   }
   h.input(editKind((e as InputEvent).inputType ?? ""), snap(f));
+  // Item 1127: `->` to →, `* ` to a bullet — made here, in the capture phase, so the field's own handlers and
+  // bindings read the swapped text; a step of its own, so one ⌘Z gives back what he typed.
+  const r = swapInField(e);
+  if (r) h.external(r.text, r.caret);
 }
 
 /** A caret move ends a run of typing, as in the message box. */

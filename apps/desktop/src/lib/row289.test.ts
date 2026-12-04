@@ -17,7 +17,7 @@ describe("the composer's row folds before it splits (289)", () => {
     expect(composerSrc).not.toMatch(/\.row\[data-fold="4"\]::after/);
   });
   it("turns Council to its icon at 2 and keeps the token estimate until 5 (889), before the floor", () => {
-    expect(composerSrc).toMatch(/\.row:is\(\[data-fold="5"\], \[data-fold="6"\]\) \.draft-tokens \{\s*display: none;/);
+    expect(composerSrc).toMatch(/:is\(\.row, \.inline-tools\):is\(\[data-fold="5"\], \[data-fold="6"\]\) \.draft-tokens \{\s*display: none;/);
     expect(composerSrc).not.toMatch(/\[data-fold="2"\][^{]*\.draft-tokens \{/);
     expect(composerSrc).toMatch(/\[data-fold="2"\][^{]*\.council-ico \{\s*display: inline-flex;/);
     expect(composerSrc).toMatch(/class="council-word">Council</);

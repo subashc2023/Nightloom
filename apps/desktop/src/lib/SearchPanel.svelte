@@ -274,7 +274,7 @@
   <div class="search-head">
     <div class="search-field-wrap">
       <Icon name="search" size={14} />
-      <input autocorrect="off" autocapitalize="off"
+      <input data-no-swap autocorrect="off" autocapitalize="off"
         class="search-field"
         bind:this={field}
         bind:value={app.search.query}

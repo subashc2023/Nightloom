@@ -14,7 +14,7 @@ describe("833: the aside box at narrow widths", () => {
   it("an aside's pickers swap to their value alone from fold 4, never cut", () => {
     expect(composerSrc).toMatch(/<span class="pick-name has-short"><span class="pick-long">\{asideModelLabel\}<\/span><span class="pick-short">\{asideModelShort\}<\/span>/);
     expect(composerSrc).toMatch(/<span class="pick-name has-short"><span class="pick-long">\{asideEffortLabel\}<\/span><span class="pick-short">\{asideEffortShort\}<\/span>/);
-    expect(composerSrc).toMatch(/\.row:is\(\[data-fold="4"\], \[data-fold="5"\], \[data-fold="6"\]\) \.pick-name\.has-short \{\s*max-width: none;/);
+    expect(composerSrc).toMatch(/:is\(\.row, \.inline-tools\):is\(\[data-fold="4"\], \[data-fold="5"\], \[data-fold="6"\]\) \.pick-name\.has-short \{\s*max-width: none;/);
     // The row refolds when the aside's labels change.
     expect(composerSrc).toMatch(/asideModelLabel,\s*asideEffortLabel,/);
   });

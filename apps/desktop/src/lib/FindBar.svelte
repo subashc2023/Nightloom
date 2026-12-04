@@ -416,7 +416,7 @@
 
 {#if open}
   <div class="find-bar" bind:this={bar} role="search" aria-label="Find in page">
-    <input autocorrect="off" autocapitalize="off"
+    <input data-no-swap autocorrect="off" autocapitalize="off"
       class="find-field"
       bind:this={field}
       bind:value={query}

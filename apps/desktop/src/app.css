@@ -1932,7 +1932,10 @@ mark.find-hit {
 .lk-shell {
   position: relative;
 }
-.lk {
+/* Item 1122: `i.lk`, not `.lk` — AskLock's marks are all <i>; a bare `.lk`
+   also caught Settings' key-row links (drawn over the pill, unclickable) and
+   the message box's link spans (BoxLayer, pulled out of the text flow). */
+i.lk {
   position: absolute;
   pointer-events: none;
 }

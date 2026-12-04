@@ -127,6 +127,11 @@
   let failed = $state<string | null>(null);
   let receipt = $state<RefReceipt | null>(null);
   let discarding = $state(false);
+  /** Item 1130 (review): the inline "Discard this draft?" takes Enter — its Discard is focused when it shows. */
+  let discardBtn = $state<HTMLButtonElement>();
+  $effect(() => {
+    if (discarding && discardBtn) discardBtn.focus();
+  });
   // His answer after an RSVP went through; until then the link's own.
   let answered = $state<Rsvp | null>(null);
   const rsvp = $derived(rsvpNow ?? answered ?? rsvpOf(f.rsvp));
@@ -292,7 +297,7 @@
       return;
     }
     if (!card?.contains(e.target as Node)) return;
-    if (view === "confirm" && e.key === "Enter" && !e.shiftKey && (!(e.target instanceof HTMLTextAreaElement) || e.metaKey || e.ctrlKey) && !(e.target instanceof HTMLButtonElement)) {
+    if (view === "confirm" && !discarding && e.key === "Enter" && !e.shiftKey && (!(e.target instanceof HTMLTextAreaElement) || e.metaKey || e.ctrlKey) && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault();
       e.stopPropagation();
       send();
@@ -410,7 +415,7 @@
           <div class="rc-row" role="alertdialog" aria-label="Discard this draft?">
             <span class="rc-ask">Discard this draft? It cannot be brought back.</span>
             <span class="rc-gap"></span>
-            <button type="button" class="ns-btn danger rc-b" onclick={discard}>Discard</button>
+            <button type="button" class="ns-btn danger rc-b" bind:this={discardBtn} onclick={discard}>Discard</button>
             <button type="button" class="ns-btn ghost rc-b" onclick={() => (discarding = false)}>Keep it</button>
           </div>
         {:else}

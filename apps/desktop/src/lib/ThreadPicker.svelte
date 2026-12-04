@@ -266,7 +266,7 @@
         oninput={(e) => setName((e.currentTarget as HTMLInputElement).value)}
       />
       {#if slugShown}
-        <input
+        <input data-no-swap
           type="text"
         autocorrect="off"
         autocapitalize="off"

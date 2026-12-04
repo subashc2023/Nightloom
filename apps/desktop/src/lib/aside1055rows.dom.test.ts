@@ -31,7 +31,8 @@ const MAIN_CONTROLS: Record<string, (root: ParentNode) => Element | null | undef
 /** The rest of a full aside box: the pickers, the toggles, the format chip. */
 const MORE: Record<string, (root: ParentNode) => Element | null | undefined> = {
   model: (r) => r.querySelector(".pick-btn[aria-haspopup='menu']"),
-  thinkingToggle: (r) => [...r.querySelectorAll("button.bottom-toggle")].find((b) => /thinking/.test(b.textContent ?? "")),
+  // Item 1135: "math" stands where "thinking" stood.
+  mathToggle: (r) => [...r.querySelectorAll("button.bottom-toggle")].find((b) => /math/.test(b.textContent ?? "")),
   toolsToggle: (r) => [...r.querySelectorAll("button.bottom-toggle")].find((b) => /tools/.test(b.textContent ?? "")),
   format: (r) => [...r.querySelectorAll("button.bottom-toggle")].find((b) => /format/.test(b.textContent ?? "")),
 };
@@ -114,7 +115,7 @@ describe("1055: an aside's control rows by its size", () => {
     expect(MORE.model!(row)).toBeFalsy();
     const strip = host.querySelector(".composer > .bottom-row.aside-strip")!;
     expect(strip, "the one strip").toBeTruthy();
-    for (const name of ["thinkingToggle", "toolsToggle", "format"]) expect(MORE[name]!(strip), `${name} in the strip`).toBeTruthy();
+    for (const name of ["mathToggle", "toolsToggle", "format"]) expect(MORE[name]!(strip), `${name} in the strip`).toBeTruthy();
     const menu = await openMore(host);
     for (const name of ["askAside", "council", "attach"]) expect(MAIN_CONTROLS[name]!(menu), `${name} in the ⋯ menu`).toBeTruthy();
     expect(MORE.model!(menu), "model in the ⋯ menu").toBeTruthy();
