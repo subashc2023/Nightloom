@@ -20,9 +20,14 @@ const chip = (() => {
 describe("595: the top bar gauge, one form", () => {
   it("draws each reading as a dial with its figure, no bar", () => {
     const readings = chip.match(/<span class="reading" data-reading="[a-z-]+"/g) ?? [];
-    expect(readings).toEqual(['<span class="reading" data-reading="context"', '<span class="reading" data-reading="five-hour"']);
-    expect(chip.match(/<ContextDial/g)?.length).toBe(2);
-    expect(chip.match(/size=\{14\}/g)?.length).toBe(2);
+    // Item 1121 wave 2: a ChatGPT chat's plan reading is a third, in the same form (shown instead of five-hour).
+    expect(readings).toEqual([
+      '<span class="reading" data-reading="context"',
+      '<span class="reading" data-reading="five-hour"',
+      '<span class="reading" data-reading="chatgpt-plan"',
+    ]);
+    expect(chip.match(/<ContextDial/g)?.length).toBe(3);
+    expect(chip.match(/size=\{14\}/g)?.length).toBe(3);
     expect(chip).not.toMatch(/gbar/);
   });
 

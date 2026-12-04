@@ -483,7 +483,7 @@ async fn codex_compacting_mid_reply_leaves_the_line_and_says_so() {
     // Wave 2, review finding 10: the line sits where Codex compacted — after
     // his message, before the reply — once, and the reply's usage follows it,
     // so the context dial reads at once (it read nothing until the next reply).
-    let at = |pred: &dyn Fn(&SessionEvent) -> bool| s.events().iter().position(|e| pred(e));
+    let at = |pred: &dyn Fn(&SessionEvent) -> bool| s.events().iter().position(pred);
     let line = at(&|e| matches!(e, SessionEvent::Compaction { .. })).unwrap();
     let user = at(&|e| matches!(e, SessionEvent::UserMessage { .. })).unwrap();
     let reply = at(&|e| matches!(e, SessionEvent::AssistantMessage { .. })).unwrap();

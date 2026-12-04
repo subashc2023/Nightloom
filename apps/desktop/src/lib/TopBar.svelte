@@ -149,7 +149,7 @@
              five-hour dial takes the rail's colour for it (amber), so the
              two read as one pair; the context arc turns orange past the
              hand-off mark as before. -->
-        {#if T.gauge || T.plan}
+        {#if T.gauge || T.plan || T.chatgptPlan}
           {#if T.gauge}
             <span class="reading" data-reading="context" use:tip={T.gaugeTip}>
               {#if T.gauge.ratio != null}

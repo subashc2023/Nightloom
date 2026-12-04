@@ -135,7 +135,7 @@
         use:tip={T.chipTip}
         onclick={T.toggleGauge}
       >
-        {#if T.gauge || T.plan}
+        {#if T.gauge || T.plan || T.chatgptPlan}
           <span class="bars">
             {#if T.gauge?.ratio != null}
               <span class="gbar ctx" use:tip={T.gaugeTip}><span class="fill" style:width="{T.gauge.ratio * 100}%"></span></span>
@@ -143,10 +143,15 @@
             {#if T.plan}
               <span class="gbar" use:tip={T.planTip}><span class="fill plan-fill" style:width="{Math.min(T.plan.five_hour ?? 0, 100)}%"></span></span>
             {/if}
+            {#if T.chatgptPlan}
+              <!-- Item 1121 wave 2: a ChatGPT chat's plan (the fullest window, named by its length). -->
+              <span class="gbar" data-chatgpt-plan use:tip={T.chatgptPlan.tip}><span class="fill plan-fill" style:width="{T.chatgptPlan.share * 100}%"></span></span>
+            {/if}
           </span>
           {#if T.gauge && T.gauge.ratio == null}<span class="figure" class:dimmed={T.liveEst} use:tip={T.gaugeTip}>{T.af?.estimated || T.liveEst ? "~" : ""}{T.tokens(T.gauge.used)}</span>{#if T.staleCtx}<span class="of">as of last reply</span>{/if}{/if}
           {#if T.weekHot}<span class="of week-hot">wk {T.plan?.seven_day}%</span>{/if}
           {#if T.plan}<span class="of plan-age">{T.planAgeMark}</span>{/if}
+          {#if T.chatgptPlan}<span class="of" class:week-hot={T.chatgptPlan.limit}>{T.chatgptPlan.figure} {T.chatgptPlan.mark}</span>{/if}
         {:else}
           <span class="figure sans">Context</span>
         {/if}

@@ -139,10 +139,9 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
-    fn opened() -> (
-        Arc<Mutex<Vec<String>>>,
-        impl FnOnce(&str) -> Result<(), String>,
-    ) {
+    type Seen = Arc<Mutex<Vec<String>>>;
+
+    fn opened() -> (Seen, impl FnOnce(&str) -> Result<(), String>) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s = seen.clone();
         (seen, move |u: &str| {
