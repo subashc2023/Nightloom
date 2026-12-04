@@ -41,6 +41,7 @@ const PLAIN: Record<string, string> = {
   "lib/HandoffBubbleCard.svelte|handoff.text": "the hand-off message shown verbatim in a <pre>, as it was sent",
   "remote/Remote.svelte|hand.text": "the phone's hand-off message shown verbatim in a <pre>, as it was sent",
   "lib/UserBubble.svelte|seg.text": "a > quote line that needs no rendering (quoteNeedsRender false: no $, \\(, \\[ in it)",
+  "remote/PhoneUserText.svelte|seg.text": "a > quote line that needs no rendering (quoteNeedsRender false: no $, \\(, \\[ in it)",
   "lib/UserBubbleClassic.svelte|seg.text": "a > quote line that needs no rendering (quoteNeedsRender false: no $, \\(, \\[ in it)",
   "lib/AssistantMessage.svelte|g.seg.text": "the app's own notice (stand-in, turn notice), not the model's words",
   "lib/AssistantMessageClassic.svelte|g.seg.text": "the app's own notice (stand-in, turn notice), not the model's words",

@@ -129,6 +129,16 @@ export function queuedNote(engine: string | null | undefined): string {
     : "The Mac is mid-turn — Claude takes your message as soon as it can";
 }
 
+/** Item 1159: the chat's own engine, read from its log (the newest `agent_session` names it), never the Mac's rail,
+ *  which follows whichever chat the Mac shows. A chat with no log yet falls back to `fallback`. */
+export function chatEngineOf(events: readonly { event: string; agent?: string }[], fallback: string | null | undefined): string | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.event === "agent_session" && typeof e.agent === "string") return e.agent;
+  }
+  return events.length === 0 ? (fallback ?? null) : null;
+}
+
 export function hasFeature(state: RemoteState, name: string): boolean {
   return Array.isArray(state.features) && state.features.includes(name);
 }

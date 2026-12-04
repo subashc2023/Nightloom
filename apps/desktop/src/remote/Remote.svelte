@@ -101,6 +101,7 @@
   import { scopeWhere } from "../lib/search"; // Item 1004: the scope's place, named
   import { renderStreamingMarkdown } from "../lib/streamBlocks";
   import MathText from "../lib/MathText.svelte";
+  import PhoneUserText from "./PhoneUserText.svelte";
   // Item 820: pictures and video a reply names, under its text.
   import ReplyMedia from "../lib/ReplyMedia.svelte";
   import { mediaKindOf } from "../lib/replyMedia";
@@ -111,7 +112,7 @@
   import { keyPicks } from "../lib/cardKeys";
   import { filterToolRows, phoneTools } from "./toolView.svelte";
   // Wave 8B F2 (item 300): replies in order, code blocks, the keyboard.
-  import { aimAction, checkpointAction, liveSegments, queuedNote, retryStopping, sentOf } from "./client";
+  import { aimAction, checkpointAction, liveSegments, chatEngineOf, queuedNote, retryStopping, sentOf } from "./client";
   // Item 966: the app's slash commands, the table the Mac's boxes read.
   import { effortLevel, newKind, parseCommand, pickRow, type TypedCommand } from "../lib/appCommands";
   import { retryText } from "../lib/retryLine";
@@ -2144,7 +2145,7 @@
         // in the transcript when its own turn runs, so nothing is drawn
         // yet — a row drawn now would vanish on the re-read.
         // Item 1121 wave 2 (d): a ChatGPT reply takes no message mid-reply from here; it goes when the reply ends.
-        note(queuedNote(remote.engine));
+        note(queuedNote(chatEngineOf(events, remote.engine)));
         return;
       }
       live = emptyTurn();
@@ -4302,7 +4303,7 @@
           {@const hand = ran || r.edited ? null : parseHandoffMessage(r.said)}
           <div class="turn user" data-row={i} class:enter={i >= enterFrom && !still} class:removed={r.removed} use:arrive={{ channel: "phone" }}>
             <div class="bubble" use:press={() => openMenu(r)}>
-              {#if r.images > 0}<span class="pics">{r.images} photo{r.images === 1 ? "" : "s"}</span>{/if}{#each r.files as f, fi (fi)}<span class="file-card"><span class="file-badge">{fileBadgeOf(f)}</span><span class="file-name">{f}</span></span>{/each}{#if hand}<div class="hb-card" data-handoff-bubble><div class="hb-head">Nightloom hand-off · wrap-up sent for you</div><div class="hb-headline">{#if hand.goal}<span class="hb-goal">Goal</span>{/if}{hand.headline}</div><details><summary>The message · {hand.lines} {hand.lines === 1 ? "line" : "lines"}</summary><pre>{hand.text}</pre></details></div>{:else if ran}<div class="ran-card"><div class="ran-head">Ran in terminal · {ran.status}</div><div class="ran-cmd">{ran.command}</div>{#if ran.output}<details><summary>Output</summary><pre>{ran.output}</pre></details>{/if}</div>{:else}<MathText text={r.said} links />{/if}
+              {#if r.images > 0}<span class="pics">{r.images} photo{r.images === 1 ? "" : "s"}</span>{/if}{#each r.files as f, fi (fi)}<span class="file-card"><span class="file-badge">{fileBadgeOf(f)}</span><span class="file-name">{f}</span></span>{/each}{#if hand}<div class="hb-card" data-handoff-bubble><div class="hb-head">Nightloom hand-off · wrap-up sent for you</div><div class="hb-headline">{#if hand.goal}<span class="hb-goal">Goal</span>{/if}{hand.headline}</div><details><summary>The message · {hand.lines} {hand.lines === 1 ? "line" : "lines"}</summary><pre>{hand.text}</pre></details></div>{:else if ran}<div class="ran-card"><div class="ran-head">Ran in terminal · {ran.status}</div><div class="ran-cmd">{ran.command}</div>{#if ran.output}<details><summary>Output</summary><pre>{ran.output}</pre></details>{/if}</div>{:else}<PhoneUserText text={r.said} />{/if}
             </div>
             <div class="stamp">
               {#if r.removed}{"removed from the context · "}{:else if r.edited}{"edited · "}{/if}{shortWhen(r.at)}
