@@ -1,5 +1,5 @@
 // Item 456 harness — see typedmath456.html. The real Composer, app state stubbed, driven by the page.
-// #one | #many | #accepted | #denied | #fence | #perf ; "@C" after it picks the palette (default A).
+// #one | #1152 | #many | #accepted | #denied | #fence | #perf ; "@C" after it picks the palette (default A).
 import "../src/app.css";
 import "@fontsource/ibm-plex-sans/latin-400.css";
 import "@fontsource/ibm-plex-sans/latin-600.css";
@@ -83,6 +83,14 @@ async function main(): Promise<void> {
       await wait(800);
       say(`typed more, after 800 ms: bar ${bar() ? "shown: " + offered() : "not shown (s^2 declined for this draft)"}`);
     }
+  } else if (scene === "1152") {
+    // Item 1152 (his bug): a formula after prose on its line, ending in "=", was never offered.
+    type("a. physical add is like 2^31 so 31\nb. 2GB/4KB which is 2^31/2^12=");
+    await wait(800);
+    say(`his lines a and b typed; after 800 ms offered: ${offered() || "nothing"}`);
+    await tick();
+    const ones = document.querySelectorAll<HTMLElement>(".tm-one");
+    ones.forEach((e) => e.style.setProperty("opacity", "1", "important"));
   } else if (scene === "many") {
     type("x squared plus y squared equals r squared, and is x_1 <= sqrt(x) when alpha = 0.05?");
     await wait(800);
