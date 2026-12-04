@@ -89,6 +89,10 @@ pub struct GeminiOutcome {
     /// This turn started a new session given the chat's history as text
     /// (a rewind, an edit, a fork, a session the CLI lost).
     pub reseeded: bool,
+    /// Messages sent into this turn by Send-now (each one more prompt on
+    /// the session, so one more mark).
+    #[serde(skip)]
+    pub steered: u32,
 }
 
 /// Whether a chat's log says it runs on Gemini.
@@ -130,17 +134,29 @@ pub fn can_run_in(session: &Session) -> Result<(), String> {
 pub(super) struct Live {
     pub(super) client: Option<Client>,
     /// `agentCapabilities` from `initialize`.
-    caps: Value,
+    pub(super) caps: Value,
     /// Sessions this process has started or reopened.
     loaded: HashSet<String>,
     /// The newest `configOptions` seen, by session.
     options: HashMap<String, Value>,
 }
 
+impl Live {
+    /// Whether the server takes image blocks in a prompt.
+    pub(super) fn images_ok(&self) -> bool {
+        self.caps
+            .pointer("/promptCapabilities/image")
+            .and_then(Value::as_bool)
+            == Some(true)
+    }
+}
+
 /// One chat's engine. Cheap until its first turn (no process).
 pub struct GeminiEngine {
     spec: Mutex<GeminiSpec>,
     pub(super) live: tokio::sync::Mutex<Live>,
+    /// Send-now into the chat's running turn ([`super::steer`]).
+    pub(super) steers: super::steer::Inbox,
     /// Each aside's session, by the aside's key, while this server lives.
     pub(super) asides: Mutex<HashMap<String, String>>,
     used: Mutex<Instant>,
@@ -181,6 +197,7 @@ impl GeminiEngine {
             spec: Mutex::new(spec),
             live: tokio::sync::Mutex::new(Live::default()),
             asides: Mutex::new(HashMap::new()),
+            steers: super::steer::Inbox::default(),
             used: Mutex::new(Instant::now()),
         }
     }
@@ -235,15 +252,41 @@ impl GeminiEngine {
         approver: &dyn Approver,
         on_event: &mut (dyn FnMut(TurnEvent) + Send),
     ) -> Result<GeminiOutcome, String> {
+        self.run_turn_with(
+            session,
+            super::attach::GeminiInput::text(text),
+            cancel,
+            approver,
+            on_event,
+        )
+        .await
+    }
+
+    /// [`run_turn`](Self::run_turn) of a message with attachments
+    /// ([`super::attach`]); the turn takes Send-now messages while it
+    /// streams ([`super::steer`]).
+    pub async fn run_turn_with(
+        &self,
+        session: &mut Session,
+        input: super::attach::GeminiInput,
+        cancel: &CancellationToken,
+        approver: &dyn Approver,
+        on_event: &mut (dyn FnMut(TurnEvent) + Send),
+    ) -> Result<GeminiOutcome, String> {
         can_run_in(session)?;
         let spec = self.spec();
         let mut live = self.live.lock().await;
         self.touch();
         let plan = seed::plan(session);
+        let text = input.text.as_str();
         // Rendered before his message is recorded: the history it carries
         // must not hold this message twice.
         let seeded = seed::seeded_text(session, text);
-        session.record_user(text);
+        session.record_user_with_attachments(
+            text.to_string(),
+            input.images.clone(),
+            input.documents.clone(),
+        );
         let mut out = GeminiOutcome {
             model: spec.model.clone(),
             ..GeminiOutcome::default()
@@ -272,12 +315,30 @@ impl GeminiEngine {
         }
         seed::record_turn(session, &sid, k);
         configure(&mut live, &spec, &sid, &mut out).await;
-        let prompt = if fresh { seeded } else { text.to_string() };
+        let images_ok = live.images_ok();
+        let prompt = input.blocks(if fresh { &seeded } else { text }, images_ok);
         let client = live.client.as_mut().expect("started above");
+        let mut steers = self.steers.open().await;
         let gone = turn(
-            client, &sid, &spec, session, &prompt, cancel, approver, on_event, &mut out,
+            client,
+            &sid,
+            &spec,
+            session,
+            prompt,
+            Some((&mut steers, images_ok)),
+            cancel,
+            approver,
+            on_event,
+            &mut out,
         )
         .await;
+        self.steers.close(&mut steers);
+        drop(steers);
+        // Each message sent into the turn was one more prompt: the mark
+        // after them says so, so a rewind to one of them re-seeds.
+        if out.steered > 0 {
+            seed::record_turn(session, &sid, k + out.steered);
+        }
         if gone {
             self.forget(&mut live);
         }
@@ -680,14 +741,39 @@ impl Stream {
     }
 }
 
+/// A prompt's answer, which comes when its turn ends.
+type Answer = tokio::sync::oneshot::Receiver<Result<Value, ClientError>>;
+
+/// The next Send-now, or never when the turn takes none (an aside).
+async fn next_steer(
+    steers: &mut Option<(&mut super::steer::Receiver, bool)>,
+) -> Option<super::steer::Steer> {
+    match steers {
+        Some((rx, _)) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The first of the prompts' answers to come: `(which, what)`.
+async fn first_answer(answers: &mut [Answer]) -> (usize, Result<Value, ClientError>) {
+    if answers.is_empty() {
+        return std::future::pending().await;
+    }
+    let (got, at, _) = futures::future::select_all(answers.iter_mut()).await;
+    (at, got.unwrap_or(Err(ClientError::Closed)))
+}
+
 /// The prompt and its stream. Returns whether the server is gone.
+/// `steers`, for a turn of the chat itself: Send-now messages, and whether
+/// the server takes image blocks.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn turn(
     client: &mut Client,
     sid: &str,
     spec: &GeminiSpec,
     session: &mut Session,
-    prompt: &str,
+    prompt: Vec<Value>,
+    mut steers: Option<(&mut super::steer::Receiver, bool)>,
     cancel: &CancellationToken,
     approver: &dyn Approver,
     on_event: &mut (dyn FnMut(TurnEvent) + Send),
@@ -695,9 +781,9 @@ pub(super) async fn turn(
 ) -> bool {
     let params = json!({
         "sessionId": sid,
-        "prompt": [{ "type": "text", "text": prompt }],
+        "prompt": prompt,
     });
-    let mut answer = match client.start_request("session/prompt", params).await {
+    let answer = match client.start_request("session/prompt", params).await {
         Ok(rx) => rx,
         Err(e) => {
             let fail = Fail::from(&e, "send the message");
@@ -715,6 +801,14 @@ pub(super) async fn turn(
 
     let mut cancelled_at: Option<tokio::time::Instant> = None;
     let mut gone = false;
+    // Every prompt sent this turn — his message, then each Send-now — and
+    // whether it is a Send-now. The turn ends when all have answered; the
+    // last answer is the turn's (Antigravity may end the first prompt as
+    // `cancelled` when a second steers it, and answer the second at the
+    // end). A Send-now refused is a notice: his words are in the log.
+    let mut answers: Vec<Answer> = vec![answer];
+    let mut steered: Vec<bool> = vec![false];
+    let mut last: Option<Result<Value, ClientError>> = None;
     let ended: Option<Result<Value, ClientError>> = loop {
         let grace = cancelled_at.unwrap_or_else(tokio::time::Instant::now) + CANCEL_GRACE;
         let next = tokio::select! {
@@ -728,15 +822,82 @@ pub(super) async fn turn(
                 gone = true;
                 break None;
             }
+            // What streamed before an answer is read first.
             next = client.next() => next,
-            done = &mut answer => break Some(done.unwrap_or(Err(ClientError::Closed))),
+            (at, done) = first_answer(&mut answers) => {
+                answers.remove(at);
+                let was_steer = steered.remove(at);
+                match done {
+                    Err(ClientError::Rpc { message, .. })
+                        if was_steer && cancelled_at.is_none() =>
+                    {
+                        let line = format!(
+                            "Antigravity did not take a message sent mid-reply ({message}); \
+                             it is in the chat, so send it again if the reply missed it."
+                        );
+                        if !notices.contains(&line) {
+                            notices.push(line);
+                        }
+                    }
+                    other => last = Some(other),
+                }
+                if answers.is_empty() {
+                    break last.take().or(Some(Err(ClientError::Closed)));
+                }
+                continue;
+            }
+            Some(steer) = next_steer(&mut steers) => {
+                let images_ok = steers.as_ref().is_some_and(|(_, ok)| *ok);
+                let super::steer::Steer { id, input, done } = steer;
+                if cancelled_at.is_some() {
+                    let _ = done.send(Err(super::steer::NOT_RUNNING.to_string()));
+                    continue;
+                }
+                let params = json!({
+                    "sessionId": sid,
+                    "prompt": input.blocks(&input.text, images_ok),
+                });
+                match client.start_request("session/prompt", params).await {
+                    Ok(rx) => {
+                        let _ = done.send(Ok(()));
+                        answers.push(rx);
+                        steered.push(true);
+                        out.steered += 1;
+                        st.text_open = false;
+                        st.message = None;
+                        st.thinking_open = false;
+                        // The reply so far closes; his words follow it.
+                        sink.emit(TurnEvent::MessageDelivered {
+                            id,
+                            text: input.text,
+                            after: "into the running reply".into(),
+                            images: input.images,
+                            documents: input.documents,
+                        });
+                    }
+                    Err(e) => {
+                        let why = if e == ClientError::Closed {
+                            super::steer::NOT_RUNNING.to_string()
+                        } else {
+                            format!("Antigravity did not take the message: {e}")
+                        };
+                        let _ = done.send(Err(why));
+                    }
+                }
+                continue;
+            }
         };
         match next {
             None => {
-                // The process ended; its answer may have come first.
-                break match answer.try_recv() {
-                    Ok(done) => Some(done),
-                    Err(_) => {
+                // The process ended; the answers may have come first.
+                for mut rx in answers.drain(..) {
+                    if let Ok(done) = rx.try_recv() {
+                        last = Some(done);
+                    }
+                }
+                break match last.take() {
+                    Some(done) => Some(done),
+                    None => {
                         gone = true;
                         None
                     }
@@ -784,6 +945,9 @@ pub(super) async fn turn(
     let mut failure: Option<(String, bool)> = None;
     let reason = match &ended {
         Some(Ok(v)) => match v.get("stopReason").and_then(Value::as_str) {
+            // A prompt a Send-now steered may end `cancelled` though he
+            // stopped nothing.
+            Some("cancelled") if !stopped && out.steered > 0 => "end_turn".to_string(),
             Some("cancelled") => "stopped".to_string(),
             _ if stopped => "stopped".to_string(),
             Some(other) => other.to_string(),

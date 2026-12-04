@@ -22,12 +22,16 @@
 //! `notes/runner-design/1125-usage-pass-2026-12-04.md`.
 
 pub mod aside;
+pub mod attach;
 pub mod engine;
 pub mod models;
 pub mod seed;
 pub mod status;
+pub mod steer;
 pub mod translate;
 
+pub use aside::GeminiAsk;
+pub use attach::GeminiInput;
 pub use engine::{AGENT, GeminiEngine, GeminiLimit, GeminiOutcome, GeminiSpec, is_gemini_chat};
 pub use models::GeminiModel;
 pub use status::{GeminiStatus, gemini_status};

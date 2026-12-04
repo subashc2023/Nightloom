@@ -469,3 +469,253 @@ async fn an_aside_is_a_seeded_side_session_and_its_follow_up_continues_it() {
     assert!(!out.reseeded);
     assert_eq!(seed::mark(&s).unwrap().turn, 2);
 }
+
+/// Item 1125 wave 2: a turn run in its own task, its events sent out, so a
+/// test can steer it while it streams.
+fn spawn_turn(
+    engine: std::sync::Arc<GeminiEngine>,
+    mut session: Session,
+    text: &'static str,
+) -> (
+    tokio::task::JoinHandle<(super::GeminiOutcome, Session)>,
+    tokio::sync::mpsc::UnboundedReceiver<TurnEvent>,
+) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let task = tokio::spawn(async move {
+        let cancel = CancellationToken::new();
+        let ok = Scripted::new(Decision::Allow);
+        let out = engine
+            .run_turn(&mut session, text, &cancel, &ok, &mut |e| {
+                let _ = tx.send(e);
+            })
+            .await
+            .unwrap();
+        (out, session)
+    });
+    (task, rx)
+}
+
+async fn until_text(rx: &mut tokio::sync::mpsc::UnboundedReceiver<TurnEvent>) {
+    let wait = async {
+        while let Some(e) = rx.recv().await {
+            if matches!(e, TurnEvent::TextDelta { .. }) {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), wait)
+        .await
+        .expect("the reply began");
+}
+
+#[tokio::test]
+async fn send_now_goes_into_the_running_turn_and_is_logged_after_the_reply_so_far() {
+    let fake = Fake::new("steer");
+    let engine = std::sync::Arc::new(GeminiEngine::new(spec(&fake)));
+    // Before any turn: refused in Codex's words, the window sends it normally.
+    assert_eq!(
+        engine
+            .steer("m0", super::GeminiInput::text("early"))
+            .await
+            .unwrap_err(),
+        super::steer::NOT_RUNNING
+    );
+    let (task, mut events) = spawn_turn(engine.clone(), Session::new(), "start");
+    until_text(&mut events).await;
+    assert!(engine.takes_steers());
+    engine
+        .steer("m1", super::GeminiInput::text("also this"))
+        .await
+        .unwrap();
+    let (out, s) = task.await.unwrap();
+    assert!(!out.is_error && !out.interrupted, "{out:?}");
+    assert_eq!(out.stop_reason.as_deref(), Some("end_turn"));
+    assert_eq!(out.steered, 1);
+    // Two prompts on one session; the second is his Send-now.
+    let prompts = fake.requests("session/prompt");
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(
+        prompts[0]["params"]["sessionId"],
+        prompts[1]["params"]["sessionId"]
+    );
+    assert_eq!(prompt_text(&prompts[1]), "also this");
+    let mut seen = Vec::new();
+    while let Ok(e) = events.try_recv() {
+        seen.push(e);
+    }
+    assert!(
+        seen.iter()
+            .any(|e| matches!(e, TurnEvent::MessageDelivered { id, .. } if id == "m1"))
+    );
+    // The log: his message, the reply so far, his Send-now, the rest.
+    let texts: Vec<(Role, String)> = s
+        .messages()
+        .iter()
+        .map(|m| {
+            let t = m
+                .content
+                .iter()
+                .filter_map(|b| match b {
+                    ContentBlock::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<String>();
+            (m.role, t)
+        })
+        .collect();
+    let roles: Vec<Role> = texts.iter().map(|(r, _)| *r).collect();
+    assert_eq!(
+        roles,
+        vec![Role::User, Role::Assistant, Role::User, Role::Assistant],
+        "{texts:?}"
+    );
+    assert_eq!(texts[1].1, "Working");
+    assert_eq!(texts[2].1, "also this");
+    assert_eq!(texts[3].1, "Heard: also this");
+    // The mark counts both prompts; a rewind to the Send-now re-seeds.
+    let mark = seed::mark(&s).unwrap();
+    assert_eq!(mark.turn, 2);
+    assert!(!engine.takes_steers(), "the turn closed its inbox");
+    assert_eq!(
+        engine
+            .steer("m2", super::GeminiInput::text("late"))
+            .await
+            .unwrap_err(),
+        super::steer::NOT_RUNNING
+    );
+    let mut cut = s;
+    let at = cut
+        .events()
+        .iter()
+        .rposition(|e| matches!(e, nightloom_core::SessionEvent::UserMessage { .. }))
+        .unwrap();
+    cut.rewind(at).unwrap();
+    assert_eq!(seed::plan(&cut), seed::Plan::Reseed);
+}
+
+#[tokio::test]
+async fn a_send_now_the_cli_refuses_is_a_notice_and_the_turn_ends_as_its_own() {
+    let fake = Fake::new("steer");
+    fake.flag("refuse-steer");
+    let engine = std::sync::Arc::new(GeminiEngine::new(spec(&fake)));
+    let (task, mut events) = spawn_turn(engine.clone(), Session::new(), "start");
+    until_text(&mut events).await;
+    engine
+        .steer("m1", super::GeminiInput::text("also this"))
+        .await
+        .unwrap();
+    let (out, s) = task.await.unwrap();
+    assert!(!out.is_error, "{out:?}");
+    assert_eq!(out.stop_reason.as_deref(), Some("end_turn"));
+    assert!(
+        out.notices
+            .iter()
+            .any(|n| n.contains("did not take a message sent mid-reply")),
+        "{:?}",
+        out.notices
+    );
+    // His words are kept in the log either way.
+    assert!(
+        s.messages()
+            .iter()
+            .any(|m| m.role == Role::User && m.text().contains("also this"))
+    );
+}
+
+fn picture() -> nightloom_core::ImageInput {
+    nightloom_core::ImageInput {
+        media_type: "image/png".into(),
+        data: "aGVsbG8=".into(),
+    }
+}
+
+#[tokio::test]
+async fn an_image_is_an_image_block_when_taken_and_a_named_file_when_not() {
+    let fake = Fake::new("text");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    let input = super::GeminiInput::prepare(
+        &fake.dir,
+        "chat-1",
+        "look".into(),
+        vec![picture()],
+        vec![nightloom_core::DocumentInput {
+            media_type: "application/pdf".into(),
+            name: "paper.pdf".into(),
+            data: "aGVsbG8=".into(),
+        }],
+        &[],
+    )
+    .unwrap();
+    let cancel = CancellationToken::new();
+    let ok = Scripted::new(Decision::Allow);
+    let out = engine
+        .run_turn_with(&mut s, input.clone(), &cancel, &ok, &mut |_| {})
+        .await
+        .unwrap();
+    assert!(!out.is_error, "{out:?}");
+    let prompts = fake.requests("session/prompt");
+    let sent = &prompts[0]["params"]["prompt"];
+    assert_eq!(sent[1]["type"], "image");
+    assert_eq!(sent[1]["mimeType"], "image/png");
+    assert!(prompt_text(&fake.requests("session/prompt")[0]).contains("paper.pdf"));
+    // The log has the chips and the named file.
+    let messages = s.messages();
+    let mine = messages.iter().find(|m| m.role == Role::User).unwrap();
+    assert!(
+        mine.content
+            .iter()
+            .any(|b| matches!(b, ContentBlock::Image { .. }))
+    );
+
+    // A server that takes no images: the saved image is named instead.
+    let fake = Fake::new("text");
+    fake.flag("no-image");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    engine
+        .run_turn_with(&mut s, input, &cancel, &ok, &mut |_| {})
+        .await
+        .unwrap();
+    let prompts = fake.requests("session/prompt");
+    let sent = &prompts[0]["params"]["prompt"];
+    assert_eq!(sent.as_array().unwrap().len(), 1);
+    assert!(prompt_text(&fake.requests("session/prompt")[0]).contains("image-1.png"));
+}
+
+#[tokio::test]
+async fn an_aside_takes_attachments_and_its_own_model() {
+    let fake = Fake::new("text");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    let ok = Scripted::new(Decision::Allow);
+    run(&engine, &mut s, "hi", &ok).await;
+    let mut scratch = Session::new();
+    let cancel = CancellationToken::new();
+    let ask = super::GeminiAsk {
+        key: "a1".into(),
+        input: super::GeminiInput {
+            text: "what is this?".into(),
+            images: vec![picture()],
+            ..Default::default()
+        },
+        model: Some("gemini-4-carbon".into()),
+        effort: None,
+    };
+    let before = s.events().len();
+    let out = engine
+        .ask_aside_with(&s, ask, &mut scratch, &cancel, &ok, &mut |_| {})
+        .await
+        .unwrap();
+    assert!(!out.is_error, "{out:?}");
+    assert_eq!(out.model.as_deref(), Some("gemini-4-carbon"));
+    let prompts = fake.requests("session/prompt");
+    let aside = prompts.last().unwrap();
+    assert_eq!(aside["params"]["prompt"][1]["type"], "image");
+    assert_eq!(s.events().len(), before, "the chat's log is untouched");
+    assert!(
+        fake.requests("session/set_config_option")
+            .iter()
+            .any(|c| c["params"]["value"] == "gemini-4-carbon")
+    );
+}

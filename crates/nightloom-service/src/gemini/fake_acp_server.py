@@ -7,7 +7,9 @@ FAKE_GEMINI_DIR holds `scenario` (what the next prompt does), `calls.jsonl`
 (every line received, a {"pid"} per process, a {"decision"} per permission
 answered) and `sessions.txt` (sessions that survive a restart).
 
-Scenarios: text, tool, approve, hang, deaf, signed-out, quota, exit, slow.
+Scenarios: text, tool, approve, hang, deaf, signed-out, quota, exit, slow,
+steer (a second session/prompt mid-turn steers it; flag `refuse-steer`
+refuses it instead). Flag `no-image` turns image prompts off.
 `--version` prints a version; `models` prints slugs.
 """
 import json, os, sys, uuid, time
@@ -164,6 +166,26 @@ def prompt(msg):
     elif sc == "exit":
         chunk(sid, "Half a")
         sys.exit(3)
+    elif sc == "steer":
+        chunk(sid, "Working")
+        while True:
+            m = next_msg()
+            if m.get("method") == "session/cancel":
+                send({"id": rid, "result": {"stopReason": "cancelled"}})
+                return
+            if m.get("method") != "session/prompt":
+                continue
+            said = " ".join(b.get("text", "") for b in m["params"]["prompt"] if b.get("type") == "text")
+            if flag("refuse-steer"):
+                send({"id": m["id"], "error": {"code": -32603, "message": "a prompt is already running"}})
+                chunk(sid, " and done.")
+                break
+            # The doc's claim, as an ACP server might do it: the first
+            # prompt ends cancelled, the second carries on and ends the turn.
+            send({"id": rid, "result": {"stopReason": "cancelled"}})
+            chunk(sid, "Heard: " + said)
+            send({"id": m["id"], "result": {"stopReason": "end_turn"}})
+            return
     send({"id": rid, "result": {"stopReason": "end_turn"}})
 
 
@@ -182,7 +204,7 @@ def main():
         method = msg.get("method")
         rid = msg.get("id")
         if method == "initialize":
-            caps = {"loadSession": True, "promptCapabilities": {"image": True}}
+            caps = {"loadSession": True, "promptCapabilities": {"image": not flag("no-image")}}
             if not flag("no-resume"):
                 caps["sessionCapabilities"] = {"resume": {}}
             send({"id": rid, "result": {"protocolVersion": 1, "agentCapabilities": caps,

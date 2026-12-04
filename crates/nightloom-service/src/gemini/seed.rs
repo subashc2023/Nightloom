@@ -126,9 +126,19 @@ pub fn record_turn(session: &mut Session, id: &str, turn: u32) {
 /// flagged to re-seed. Call after the fork's events are copied; nothing is
 /// written when the parent was not on Gemini there.
 pub fn carry_to_fork(fork: &mut Session) {
-    if let Some(mut at) = mark(fork) {
+    must_reseed(fork);
+}
+
+/// The log changed in the middle (item 1125 wave 2: a message or block
+/// removed or restored, a message's Save): the session no longer holds what
+/// the log says, so the next turn re-seeds. The live mark is written again
+/// flagged `!seed`; nothing is written on a chat with no live Gemini mark.
+/// A rewind past this line takes the flag with it, and an earlier mark of
+/// the same session then re-seeds anyway (the session is past it).
+pub fn must_reseed(session: &mut Session) {
+    if let Some(mut at) = mark(session) {
         at.seed = true;
-        fork.record_agent_session(AGENT, at.id());
+        session.record_agent_session(AGENT, at.id());
     }
 }
 
@@ -141,7 +151,7 @@ pub fn seeded_text(session: &Session, text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nightloom_core::{ContentBlock, Session};
+    use nightloom_core::{ContentBlock, Session, SessionEvent};
 
     fn reply(s: &mut Session, text: &str) {
         s.record_assistant(
@@ -217,6 +227,55 @@ mod tests {
         assert_eq!(mark(&c), None);
         carry_to_fork(&mut c);
         assert_eq!(c.agent_session(), Some(("codex", "T#u1")));
+    }
+
+    #[test]
+    fn a_removed_message_or_a_save_reseeds_and_undoing_it_still_reseeds() {
+        let mut s = Session::new();
+        s.record_user("alpha-words");
+        record_turn(&mut s, "S", 1);
+        reply(&mut s, "first");
+        s.record_user("two");
+        record_turn(&mut s, "S", 2);
+        reply(&mut s, "second");
+        let first = s
+            .events()
+            .iter()
+            .position(|e| matches!(e, SessionEvent::UserMessage { .. }))
+            .unwrap();
+        // Remove one message in the middle: the mark alone says Continue.
+        s.elide([first]).unwrap();
+        assert!(matches!(plan(&s), Plan::Continue { .. }));
+        must_reseed(&mut s);
+        assert_eq!(plan(&s), Plan::Reseed);
+        // The seed carries the log without the removed message.
+        let text = seeded_text(&s, "three");
+        assert!(
+            !text.contains("alpha-words") && text.contains("second"),
+            "{text}"
+        );
+        // Its Restore: the session still never saw the removal undone in
+        // order, so the next turn re-seeds again (cheap and always right).
+        s.unelide([first]).unwrap();
+        must_reseed(&mut s);
+        assert_eq!(plan(&s), Plan::Reseed);
+        // The next turn's new session is continued after it.
+        s.record_user("three");
+        record_turn(&mut s, "S2", 1);
+        reply(&mut s, "third");
+        assert_eq!(
+            plan(&s),
+            Plan::Continue {
+                session: "S2".into(),
+                next: 2
+            }
+        );
+        // A chat with no Gemini mark gets nothing written.
+        let mut c = Session::new();
+        c.record_user("hi");
+        let n = c.events().len();
+        must_reseed(&mut c);
+        assert_eq!(c.events().len(), n);
     }
 
     #[test]

@@ -166,6 +166,19 @@ impl HomeLock {
     }
 }
 
+/// Away's one line for a chat whose engine only the Mac can reach — a
+/// ChatGPT chat (item 1121 wave 2 (d)) or a Gemini chat (item 1125) — or
+/// `None` for a chat Away runs.
+pub fn away_refusal(session: &Session) -> Option<&'static str> {
+    if crate::codex::is_codex_chat(session) {
+        Some(crate::codex::PHONE_REFUSAL)
+    } else if crate::gemini::is_gemini_chat(session) {
+        Some(crate::gemini::PHONE_REFUSAL)
+    } else {
+        None
+    }
+}
+
 /// Whether a `nightloom-desktop` process is running (any build, any home):
 /// the check for a desktop from before [`HomeLock`], which does not take it.
 pub fn desktop_running() -> bool {
@@ -1139,8 +1152,8 @@ impl ServeHost {
         // Item 1121 wave 2 (d): a ChatGPT chat's aside forks its Codex
         // thread, which only the Mac can reach — Away's one line, not the
         // "no session yet" one below.
-        if crate::codex::is_codex_chat(&session) {
-            return Err(crate::codex::PHONE_REFUSAL.into());
+        if let Some(refusal) = away_refusal(&session) {
+            return Err(refusal.into());
         }
         match session.agent_session() {
             Some((agent, _)) if agent == AGENT => {}
@@ -2461,13 +2474,14 @@ impl Host for ServeHost {
             // A Codex chat is the Mac's alone (item 1120): refused before
             // a copy of it is made here.
             let original = path.clone();
-            let on_codex = tokio::task::spawn_blocking(move || {
-                Session::load(original).is_ok_and(|s| crate::codex::is_codex_chat(&s))
+            // Item 1125: a Gemini chat too.
+            let refused = tokio::task::spawn_blocking(move || {
+                Session::load(original).ok().and_then(|s| away_refusal(&s))
             })
             .await
-            .unwrap_or(false);
-            if on_codex {
-                return Err(crate::codex::PHONE_REFUSAL.into());
+            .unwrap_or(None);
+            if let Some(refusal) = refused {
+                return Err(refusal.into());
             }
             if self.busy() {
                 return Err("a turn is running in another chat; send again when it ends".into());
@@ -2489,9 +2503,9 @@ impl Host for ServeHost {
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
         // Item 1120: a Codex chat runs on the Mac only — never handed to
-        // the Claude CLI here.
-        if crate::codex::is_codex_chat(&session) {
-            return Err(crate::codex::PHONE_REFUSAL.into());
+        // the Claude CLI here. Item 1125: nor a Gemini chat.
+        if let Some(refusal) = away_refusal(&session) {
+            return Err(refusal.into());
         }
         let cancel = self.claim(&session.id)?;
         *lock(&self.active_chat) = Some(session.id.clone());
@@ -5599,6 +5613,48 @@ mod job_hold_tests {
         assert_eq!(refused, crate::codex::PHONE_REFUSAL);
         assert!(!host.busy(), "no turn was claimed");
         assert_eq!(Session::load(&path).unwrap().events().len(), events);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Item 1125 wave 2: Away refuses a Gemini chat's send and aside in
+    /// its one line, before anything is claimed or written.
+    #[tokio::test]
+    async fn a_send_or_an_aside_on_a_gemini_chat_away_is_refused_in_one_line() {
+        let root = std::env::temp_dir().join(format!("nightloom-gemini-{}", uuid::Uuid::new_v4()));
+        let host = host(&root);
+        let mut session =
+            Session::start(root.join("unfiled"), ChatMode::Normal, ChatKind::Build).unwrap();
+        session.record_user("hello");
+        session.record_agent_session(crate::gemini::AGENT, "S#1");
+        let events = session.events().len();
+        let chat = session.id.clone();
+        let path = session.log_path().unwrap().to_path_buf();
+        assert_eq!(host.spec_for(None, &session).resume, None);
+        drop(session);
+        let refused = host
+            .send_with(
+                Some(&chat),
+                SendRequest {
+                    text: "from the phone".into(),
+                    ..SendRequest::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused, crate::gemini::PHONE_REFUSAL);
+        assert!(!host.busy(), "no turn was claimed");
+        assert_eq!(Session::load(&path).unwrap().events().len(), events);
+        let refused = host
+            .ask_aside(
+                &chat,
+                AsideRequest {
+                    text: "why?".into(),
+                    thread: None,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused, crate::gemini::PHONE_REFUSAL);
         let _ = std::fs::remove_dir_all(&root);
     }
 
