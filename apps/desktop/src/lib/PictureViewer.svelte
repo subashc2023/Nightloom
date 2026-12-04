@@ -11,8 +11,9 @@
   import { keyCloses } from "./pictureZoom";
   // Item 879: a transparent picture with dark ink sits on white paper.
   import { paperIfDarkInk } from "./rasterBacking";
-  // Item 1138: a short open/close motion out of (and back into) the clicked picture.
-  import { pvLayer, pvStage, type PictureFrom } from "./pictureMotion";
+  // Item 1138: a short open/close motion out of (and back into) the clicked picture. Item 1138b: the close plays on a
+  // stand-in (`pvClose`) — the viewer itself goes at once, so closing never waits on the motion.
+  import { pvClose, pvLayer, pvStage, type PictureFrom } from "./pictureMotion";
 
   let {
     src,
@@ -55,7 +56,7 @@
 <svelte:window onkeydown={onkey} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
-<div class="pv-over" use:portal role="dialog" aria-modal="true" aria-label={label ? `${label}, full size` : "Picture, full size"} tabindex="-1" onclick={onclose} in:pvLayer|global>
+<div class="pv-over pv-layer" use:portal use:pvClose={{ from }} role="dialog" aria-modal="true" aria-label={label ? `${label}, full size` : "Picture, full size"} tabindex="-1" onclick={onclose} in:pvLayer|global>
   <div class="pv-stage" data-picture-viewer use:zoomable={{ onoutside: onclose }} in:pvStage|global={{ from }}>
     <img class:svg {src} {alt} draggable="false" use:paperIfDarkInk />
   </div>
@@ -74,7 +75,8 @@
 </div>
 
 <style>
-  .pv-over {
+  /* `pv-layer`, not `pv-over`: the close's stand-in (item 1138b, `playClose`) keeps this look but is not the viewer. */
+  .pv-layer {
     position: fixed;
     inset: 0;
     z-index: 1000;
