@@ -69,6 +69,8 @@
 
   function key(e: KeyboardEvent) {
     if (!app.rewindConfirm) return;
+    // Item 1130: Enter that commits an IME composition is not an answer.
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") {
       e.preventDefault();
       answer(null);

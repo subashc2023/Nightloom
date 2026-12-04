@@ -11,6 +11,7 @@
   import { revertShift } from "./state.svelte";
   import { short } from "./nightshift";
   import Icon from "./Icon.svelte";
+  import { pressConfirmOnEnter } from "./confirmEnter";
 
   let {
     shiftId,
@@ -38,12 +39,16 @@
     if (done) onclose();
   }
 
+  let card = $state<HTMLElement>();
+  let goBtn = $state<HTMLButtonElement>();
+
   function key(e: KeyboardEvent) {
     if (e.key === "Escape") onclose();
   }
 </script>
 
-<svelte:window onkeydown={key} />
+<!-- Item 1130: Enter presses the confirm button once it is enabled (confirmEnter.ts). -->
+<svelte:window onkeydown={key} onkeydowncapture={(e) => pressConfirmOnEnter(e, card, goBtn)} />
 
 <div
   class="scrim"
@@ -56,6 +61,7 @@
     aria-modal="true"
     aria-labelledby="revert-title"
     tabindex="-1"
+    bind:this={card}
   >
     <div class="head">
       <span class="warn"><Icon name="revert" size={20} /></span>
@@ -95,6 +101,7 @@
         class="ns-btn danger"
         disabled={!agreed || preview.dirty || busy}
         onclick={() => void go()}
+        bind:this={goBtn}
       >
         {busy ? "Resetting…" : `Reset to ${short(preview.target)}`}
       </button>
