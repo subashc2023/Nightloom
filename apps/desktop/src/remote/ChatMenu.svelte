@@ -41,7 +41,7 @@
     onuncompact?: () => void;
     /** Item 1063: "Never auto-compact this chat" — null while unread or on a host without it. */
     autoNever?: boolean | null;
-    /** The floor in tokens, from the Mac's Settings; null: "150k". */
+    /** The floor in tokens, from the Mac's Settings; null: "200k". */
     autoFloor?: ChatFloor;
     /** Vet row 17 iii: the Mac's Settings switch; off, the row says nothing is compacted. */
     autoOn?: boolean | null;

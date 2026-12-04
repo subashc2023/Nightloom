@@ -93,7 +93,7 @@ fn kit(text: &str, mode: Mode, extra: serde_json::Value, (replies, his): (usize,
         model: Some("claude-opus".into()),
         reply: KitReply {
             sent_ms: SENT,
-            context: 200_000,
+            context: 250_000,
             one_hour: true,
         },
         touched_ms: None,

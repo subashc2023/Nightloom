@@ -57,7 +57,7 @@ export const CONTROLS: readonly Control[] = [
   { id: "cache-keepers", group: "cache", label: "Chats kept warm now", terms: "keep warm cache keepers list open running extend stop hold ping all chats screen" },
   { id: "cache-keepwarm", group: "cache", label: "Keep chats' caches warm automatically", terms: "keep warm cache ping 1-hour hour 6 h six automatic default every chat cold" },
   // Item 1063: automatic compaction just before an idle chat's cache goes cold.
-  { id: "cache-autocompact", group: "cache", label: "Compact idle chats automatically", terms: "auto compact compaction ledger idle cold undo 150k floor big chat" },
+  { id: "cache-autocompact", group: "cache", label: "Compact idle chats automatically", terms: "auto compact compaction ledger idle cold undo 200k floor big chat" },
   // Item 1063b: the away server keeps chats warm while this Mac is closed.
   { id: "cache-flywarm", group: "cache", label: "Keep chats warm from the away server while this Mac is closed", terms: "away server fly lid closed remote cloud" },
   { id: "cache-holdrule", group: "cache", label: "When pinging stops", terms: "sleep asleep night stop rule policy 8 h eight scoreboard score overtake beats switch hours learned" },

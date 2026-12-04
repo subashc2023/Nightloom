@@ -92,31 +92,31 @@ describe("the window's reaction to a claude-compact event", () => {
 
 describe("the Settings switch's sub-line", () => {
   it("shows the floor from Rust", () => {
-    expect(autoCompactSubline(150_000)).toBe(
-      "Claude Code chats over 150k, 5 min before their cache goes cold · Undo on the divider keeps the cache for those 5 min; turns sent since stay out",
+    expect(autoCompactSubline(200_000)).toBe(
+      "Claude Code chats over 200k, 5 min before their cache goes cold · Undo on the divider keeps the cache for those 5 min; turns sent since stay out",
     );
     // Vet row 17 ii: never "Undo any time" (after the 5 min an Undo re-sends the full chat cold).
-    expect(autoCompactSubline(150_000)).not.toMatch(/any time/);
-    expect(autoCompactSubline(200_000)).toMatch(/over 200k/);
-    expect(autoCompactSubline(null)).toMatch(/over 150k/);
+    expect(autoCompactSubline(200_000)).not.toMatch(/any time/);
+    expect(autoCompactSubline(300_000)).toMatch(/over 300k/);
+    expect(autoCompactSubline(null)).toMatch(/over 200k/);
   });
 
   it("says the per-model floors when Rust gives them (1064)", () => {
-    const sub = autoCompactSubline(150_000, { fable: 100_000, sonnetNever: true });
-    expect(sub).toMatch(/^Claude Code chats over 150k \(Fable over 100k, Sonnet never\), 5 min/);
-    expect(autoCompactSubline(150_000, { fable: 150_000, sonnetNever: false })).not.toMatch(/Fable|Sonnet/);
+    const sub = autoCompactSubline(200_000, { fable: 125_000, sonnetNever: true });
+    expect(sub).toMatch(/^Claude Code chats over 200k \(Fable over 125k, Sonnet never\), 5 min/);
+    expect(autoCompactSubline(200_000, { fable: 200_000, sonnetNever: false })).not.toMatch(/Fable|Sonnet/);
   });
 
   it("picks a chat's floor by the model of its last reply", () => {
-    const d = { floor: 150_000, fable: 100_000, sonnetNever: true };
-    expect(floorForModel("claude-opus-5-5", d)).toBe(150_000);
-    expect(floorForModel("claude-fable-5-2", d)).toBe(100_000);
+    const d = { floor: 200_000, fable: 125_000, sonnetNever: true };
+    expect(floorForModel("claude-opus-5-5", d)).toBe(200_000);
+    expect(floorForModel("claude-fable-5-2", d)).toBe(125_000);
     expect(floorForModel("claude-sonnet-5-5", d)).toBe("never");
-    expect(floorForModel(undefined, d)).toBe(150_000);
-    expect(floorForModel("claude-sonnet-5-5", { floor: 150_000 })).toBe(150_000);
+    expect(floorForModel(undefined, d)).toBe(200_000);
+    expect(floorForModel("claude-sonnet-5-5", { floor: 200_000 })).toBe(200_000);
     expect(floorForModel("claude-opus-5-5", {})).toBeNull();
     expect(neverTip(false, "never")).toBe("This model never auto-compacts\nCompact still works");
-    expect(neverTip(false, 100_000)).toMatch(/over 100k/);
+    expect(neverTip(false, 125_000)).toMatch(/over 125k/);
     expect(neverSub(false, "never")).toBe("Off — this model never auto-compacts; Compact still works");
   });
 });
@@ -153,9 +153,9 @@ describe("the phone's per-chat toggle", () => {
 });
 
 describe("follow-up: the floor and the chat's name", () => {
-  it("names the floor Rust gives, 150k only when it gave none", () => {
+  it("names the floor Rust gives, 200k only when it gave none", () => {
     expect(neverTip(false, 200_000)).toMatch(/over 200k/);
-    expect(neverTip(false, null)).toMatch(/over 150k/);
+    expect(neverTip(false, null)).toMatch(/over 200k/);
     expect(neverSub(false, 180_000)).toBe("Off — compacted just before its cache goes cold, over 180k");
     expect(neverSub(null, 180_000)).toBe("Reading this chat's choice…");
   });

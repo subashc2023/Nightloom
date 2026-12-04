@@ -112,7 +112,7 @@ vi.mock("./api", () => ({
     return { never };
   },
   uncompactClaude: async (chat: string) => calls.push(`uncompact ${chat}`),
-  autoCompactDefault: async () => ({ on: true, floor: 150000, fable_floor: 100000, sonnet_never: true }),
+  autoCompactDefault: async () => ({ on: true, floor: 200000, fable_floor: 125000, sonnet_never: true }),
   transcript: async () => [],
 }));
 vi.mock("./asideHistory.svelte", () => ({
@@ -783,17 +783,17 @@ describe("automatic compaction from the phone (item 1063)", () => {
   it("reads and sets Never auto-compact by id, without opening the chat", async () => {
     fake.app.activeSessionId = "c1";
     const read = await runAct("c2", null, { op: "auto_compact_never" });
-    expect(read).toMatchObject({ chat: "c2", events: [], note: "auto 150000" });
+    expect(read).toMatchObject({ chat: "c2", events: [], note: "auto 200000" });
     const set = await runAct("c2", null, { op: "auto_compact_never", never: true });
-    expect(set.note).toBe("never 150000");
+    expect(set.note).toBe("never 200000");
     expect(calls).toEqual(["autoCompactChat c2", "autoCompactChatSet c2 true"]);
     expect(fake.app.activeSessionId).toBe("c1");
   });
 
   it("carries the chat's model's floor in the note (1064)", async () => {
     expect((await runAct("cs", null, { op: "auto_compact_never" })).note).toBe("auto never");
-    expect((await runAct("cf", null, { op: "auto_compact_never" })).note).toBe("auto 100000");
-    expect((await runAct("c2", null, { op: "auto_compact_never" })).note).toBe("auto 150000");
+    expect((await runAct("cf", null, { op: "auto_compact_never" })).note).toBe("auto 125000");
+    expect((await runAct("c2", null, { op: "auto_compact_never" })).note).toBe("auto 200000");
   });
 
   it("refuses Undo when no compaction is live, and undoes the live one", async () => {

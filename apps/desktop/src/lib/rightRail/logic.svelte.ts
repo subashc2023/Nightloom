@@ -377,7 +377,7 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
     const chat = ccChat;
     if (chat && ccShown) void loadNever(chat, app.project?.id ?? null);
   });
-  // The floor the tooltip names, read from Rust once (150k only when the call fails).
+  // The floor the tooltip names, read from Rust once (200k only when the call fails).
   $effect(() => {
     if (ccShown && autoCompactDefaults.floor === null) void loadAutoCompactDefault();
   });

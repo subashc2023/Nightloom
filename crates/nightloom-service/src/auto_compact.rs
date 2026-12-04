@@ -48,10 +48,10 @@ use std::path::Path;
 /// than this is not compacted (1064 fix C: under it the ledger is about as
 /// long as the chat, and recall was lowest on the 62k chat). Opus and any
 /// model without a rule of its own use it; see [`floor_for`].
-pub const FLOOR: u64 = 150_000;
+pub const FLOOR: u64 = 200_000;
 
 /// The Fable floor, lower because a Fable cold resume costs twice Opus's.
-pub const FLOOR_FABLE: u64 = 100_000;
+pub const FLOOR_FABLE: u64 = 125_000;
 
 /// The floor, in tokens, for the model a chat's last reply ran on; `None`
 /// means that model is never compacted automatically (his own Compact click
@@ -60,9 +60,10 @@ pub const FLOOR_FABLE: u64 = 100_000;
 /// returns to a stopped chat with probability 0.54 (28 stops), a compaction
 /// costs about $1.90 per million tokens of context, and a cold resume is
 /// priced at the model's 1-hour write rate. Opus 5.5 (`claude-opus-5*`):
-/// 150k, unchanged. Fable (`claude-fable-*`): 100k. Sonnet
+/// 200k. Fable (`claude-fable-*`): 125k. Sonnet
 /// (`claude-sonnet-*`): never, its expected net saving is about $0 at every
-/// size. Unknown or unnamed models: 150k.
+/// size. Unknown or unnamed models: 200k. The numbers are his pick, blocker 2453 (the middle option, pending item
+/// 1145's recall re-run).
 pub fn floor_for(model: Option<&str>) -> Option<u64> {
     let m = model.unwrap_or("").trim().to_ascii_lowercase();
     if m.starts_with("claude-sonnet-") {
@@ -513,7 +514,7 @@ mod tests {
 
     #[test]
     fn it_compacts_five_minutes_before_the_cache_goes_cold_and_not_before() {
-        let f = facts(200_000);
+        let f = facts(250_000);
         let at = TTL_MS - LEAD_MS;
         assert_eq!(decide(&f, 0), Decision::Wait(at));
         assert_eq!(decide(&f, at - 1), Decision::Wait(at));
@@ -539,7 +540,7 @@ mod tests {
             Decision::No(w) => Some(w),
             _ => None,
         };
-        let f = facts(200_000);
+        let f = facts(250_000);
         assert_eq!(no(Facts { on: false, ..f }), Some(Why::Off));
         assert_eq!(no(Facts { never: true, ..f }), Some(Why::Never));
         // Item 1113: a chat that continues in a next chat is left alone.
@@ -567,12 +568,12 @@ mod tests {
             "incognito and ephemeral"
         );
         assert_eq!(no(Facts { reply: None, ..f }), Some(Why::NoReply));
-        assert_eq!(no(facts(140_000)), Some(Why::Small), "Opus 5.5 at 140k");
-        assert_eq!(decide(&facts(160_000), at), Decision::Compact);
+        assert_eq!(no(facts(190_000)), Some(Why::Small), "Opus 5.5 at 190k");
+        assert_eq!(decide(&facts(210_000), at), Decision::Compact);
         let five_min = Facts {
             reply: Some(Reply {
                 one_hour: false,
-                ..reply(200_000, 0)
+                ..reply(250_000, 0)
             }),
             ..f
         };
@@ -594,23 +595,23 @@ mod tests {
         let small = |model: Option<&str>, ctx: u64| too_small(ctx, floor_for(model));
         let opus = Some("claude-opus-5-5");
         assert!(
-            small(opus, 150_000) && !small(opus, 150_001),
-            "Opus 5.5: 150k"
+            small(opus, 200_000) && !small(opus, 200_001),
+            "Opus 5.5: 200k"
         );
-        assert!(!small(Some("claude-opus-5-5[1m]"), 160_000));
-        assert!(!small(Some("claude-opus-5"), 160_000));
+        assert!(!small(Some("claude-opus-5-5[1m]"), 210_000));
+        assert!(!small(Some("claude-opus-5"), 210_000));
         let fable = Some("claude-fable-5-2");
         assert!(
-            small(fable, 100_000) && !small(fable, 100_001),
-            "Fable: 100k"
+            small(fable, 125_000) && !small(fable, 125_001),
+            "Fable: 125k"
         );
         assert!(small(fable, 90_000));
         assert_eq!(floor_for(Some("claude-sonnet-5-5")), None);
         assert!(small(Some("claude-sonnet-5-5"), 900_000), "Sonnet is never");
         for m in [None, Some("some-unknown-model"), Some("claude-haiku-5-5")] {
-            assert_eq!(floor_for(m), Some(150_000), "{m:?}");
+            assert_eq!(floor_for(m), Some(200_000), "{m:?}");
         }
-        assert!(small(None, 150_000) && !small(None, 150_001));
+        assert!(small(None, 200_000) && !small(None, 200_001));
     }
 
     #[test]
@@ -618,7 +619,7 @@ mod tests {
         // Item 1113 (1110): a chat the rule will compact before its cache
         // goes cold — now, or once keep-warm, a turn or a queued message is
         // done — is compacted rather than wrapped up while he is away.
-        let f = facts(200_000);
+        let f = facts(250_000);
         assert!(will_compact(&f, 0));
         assert!(will_compact(
             &Facts {
@@ -657,11 +658,11 @@ mod tests {
             0
         ));
         assert!(!will_compact(&Facts { reply: None, ..f }, 0));
-        assert!(!will_compact(&facts(140_000), 0));
+        assert!(!will_compact(&facts(190_000), 0));
         let five_min = Facts {
             reply: Some(Reply {
                 one_hour: false,
-                ..reply(200_000, 0)
+                ..reply(250_000, 0)
             }),
             ..f
         };
