@@ -86,7 +86,7 @@ describe("the drafts store keeps comments", () => {
   it("adds, writes notes, and counts as a draft", () => {
     const id = addComment("chat-a", "passage", "reply", 2);
     setCommentNote("chat-a", id, "my words");
-    expect(draftComments("chat-a")).toEqual([{ id, quote: "passage", source: "reply", ordinal: 2, note: "my words" }]);
+    expect(draftComments("chat-a")).toEqual([{ id, quote: "passage", source: "reply", ordinal: 2, note: "my words", made: expect.any(Number) }]);
     expect(hasDraft("chat-a")).toBe(true);
     expect(hasBoxDraft("chat-a")).toBe(true);
   });
@@ -95,7 +95,7 @@ describe("the drafts store keeps comments", () => {
     const id = addComment("chat-b", "passage", "plan", 0);
     setCommentNote("chat-b", id, "change step 2");
     const back = loadDrafts({ getItem: () => serializeDrafts(drafts) });
-    expect(back["chat-b"]?.comments).toEqual([{ id, quote: "passage", source: "plan", ordinal: 0, note: "change step 2" }]);
+    expect(back["chat-b"]?.comments).toEqual([{ id, quote: "passage", source: "plan", ordinal: 0, note: "change step 2", made: expect.any(Number) }]);
   });
 
   it("reads back malformed comments as nothing, not a broken draft", () => {
@@ -164,7 +164,7 @@ describe("wiring", () => {
   it("the composer sends comments with Send, Queue and the council, and the chip × discards at once (item 1149)", () => {
     const s = read("Composer.svelte");
     expect(s.match(/clearDraft\(key, true\)/g)?.length).toBe(3);
-    expect(s).toContain("const typed = sendWithComments(comments, st.words);");
+    expect(s).toContain("const typed = sendWithComments(st.comments, st.words);");
     expect(s).toContain("onclick={() => dropComment(c)}");
   });
 });

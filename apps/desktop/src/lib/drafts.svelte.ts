@@ -554,7 +554,7 @@ export function draftSelection(key: string): DraftSel | null {
 export function addComment(key: string, quote: string, source: CommentSource, ordinal: number, note = ""): number {
   const d = draftFor(key);
   const at = caretAnchor(d);
-  const c: PassageComment = { id: ++commentSeq, quote, source, ordinal, note, ...(at > 0 ? { at } : {}) };
+  const c: PassageComment = { id: ++commentSeq, quote, source, ordinal, note, ...(at > 0 ? { at } : {}), made: Date.now() };
   d.comments = [...(d.comments ?? []), c];
   schedule();
   return c.id;
@@ -573,6 +573,9 @@ export function anchorComment(key: string, id: number): void {
   const c = d?.comments?.find((x) => x.id === id);
   if (!d || !c) return;
   const at = caretAnchor(d);
+  // Item 1147 + 1151: saved now — the order against an answer staged at the same spot.
+  c.made = Date.now();
+  schedule();
   if ((c.at ?? 0) === at) return;
   if (at > 0) c.at = at;
   else delete c.at;

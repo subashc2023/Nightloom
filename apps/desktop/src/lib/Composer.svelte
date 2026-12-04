@@ -213,7 +213,7 @@
   import { sendWithComments, sentComments } from "./sentComments";
   // Item 1151: answers staged from a question card (Add to reply), sent with this box's message.
   import AnswerChips from "./AnswerChips.svelte";
-  import { stagedIn, stagedMessage, takeStaged, type StagedAnswer } from "./stagedAnswers.svelte";
+  import { placeStaged, stagedIn, takeStaged, type StagedAnswer } from "./stagedAnswers.svelte";
   import { fileAnswered } from "./needsBoard.svelte";
   import { commentRequest, takeCommentFocus } from "./commentRequest.svelte";
   import type { Attachment } from "./types";
@@ -408,10 +408,13 @@
   const stagedCount = $derived(stagedIn(key).length);
   /** Nothing to send: no words, no chip, no comment, no staged answer. */
   const boxEmpty = $derived(!text.trim() && draft.attachments.length === 0 && sentCount === 0 && stagedCount === 0);
-  /** Item 1151: the box's staged answers leave it, placed in `words` (the question quoted, his answer). */
-  function withStaged(words: string): { words: string; list: StagedAnswer[] } {
+  /** Item 1151: the box's staged answers leave it, placed in `words` (the question quoted, his answer). Item
+   *  1147 + 1151: in one pass with the comments — their places are carried into the text with the answers in,
+   *  so a comment saved after an answer goes after it, and before it if saved first (`placeStaged`). */
+  function withStaged(words: string, cs: readonly PassageComment[] = []): { words: string; list: StagedAnswer[]; comments: PassageComment[] } {
     const list = takeStaged(key);
-    return { words: stagedMessage(list, words), list };
+    const placed = placeStaged(list, words, cs);
+    return { words: placed.words, list, comments: placed.comments };
   }
   /** Item 1151: once the message went (or was queued), each staged answer is filed as an answered blocker
    *  where its chat's project keeps them — at send, never at staging. */
@@ -2785,8 +2788,8 @@
     // A held message carries finished chips only (item 277).
     if (!(await conversionsDone(key))) return;
     // Item 754: the comments go with it, as one message. Item 1151: and his staged answers, at their places.
-    const st = withStaged(readDraft(key).text);
-    const held = enqueueMessage(key, sendWithComments(readDraft(key).comments, st.words), readDraft(key).attachments.slice());
+    const st = withStaged(readDraft(key).text, readDraft(key).comments);
+    const held = enqueueMessage(key, sendWithComments(st.comments, st.words), readDraft(key).attachments.slice());
     fileStaged(st.list, true);
     // Item 924: a message sent mid-reply flies from the box into its
     // waiting bubble, as a plain send flies into its turn (backlog 194);
@@ -3286,8 +3289,8 @@
     const pending = attachments.slice();
     // Item 754: each comment's passage quoted with his words, then the box's.
     // Item 1151: his staged answers placed in the box's words first.
-    const st = withStaged(text);
-    const typed = sendWithComments(comments, st.words);
+    const st = withStaged(text, comments);
+    const typed = sendWithComments(st.comments, st.words);
     // Where the words were, for the send motion (backlog 194): measured
     // before the box clears.
     launch("chat", boxElement(ta));
@@ -3320,8 +3323,8 @@
     if (filesBlocked(attachments)) return;
     noteActivity();
     const pending = attachments.slice();
-    const st = withStaged(text);
-    const typed = sendWithComments(comments, st.words);
+    const st = withStaged(text, comments);
+    const typed = sendWithComments(st.comments, st.words);
     recordText("sent", typed);
     launch("chat", boxElement(ta));
     clearDraft(key, true);

@@ -17,6 +17,8 @@
  * store, beside the drafts, so the drafts' shape (and item 1147's work in it) is untouched.
  */
 
+import { shiftAnchor } from "./passageComments";
+
 /** One staged answer, as kept. */
 export interface StagedAnswer {
   id: number;
@@ -36,6 +38,8 @@ export interface StagedAnswer {
   files: number[];
   /** Its place in the box's text: a character offset; 0 or missing = before the text. */
   at?: number;
+  /** When it was staged (ms), to order it against a comment saved at the same place (item 1147 + 1151). */
+  made?: number;
   /** Where the answered blocker goes at send (the chat's project); null for an aside, or no project. */
   file?: { chat: string; name: string; project: string; projectName: string | null } | null;
 }
@@ -71,6 +75,7 @@ function readOne(v: unknown): StagedAnswer | null {
     // Attachment ids are per launch: after a reload the files are plain chips in the box.
     files: [],
     ...(typeof m.at === "number" && Number.isInteger(m.at) && m.at > 0 ? { at: m.at } : {}),
+    ...(typeof m.made === "number" && Number.isFinite(m.made) && m.made > 0 ? { made: m.made } : {}),
     file,
   };
 }
@@ -139,11 +144,13 @@ export function stagedFor(whose: string | null, index: number, question: string)
 export function stageAnswer(key: string, a: Omit<StagedAnswer, "id">): number {
   const list = staged[key] ?? [];
   const same = list.findIndex((x) => x.whose === a.whose && x.index === a.index && x.question === a.question);
-  const next: StagedAnswer = { ...a, id: ++seq };
+  const next: StagedAnswer = { made: Date.now(), ...a, id: ++seq };
   if (!next.at) delete next.at;
   if (same >= 0) {
-    const kept = list[same]!.at;
-    staged[key] = list.map((x, i) => (i === same ? { ...next, ...(kept ? { at: kept } : {}) } : x));
+    // Its spot and its turn among the comments there are kept.
+    const kept = list[same]!;
+    const was = { ...(kept.at ? { at: kept.at } : {}), ...(kept.made ? { made: kept.made } : {}) };
+    staged[key] = list.map((x, i) => (i === same ? { ...next, ...was } : x));
   } else staged[key] = [...list, next];
   save();
   return next.id;
@@ -206,35 +213,9 @@ export function restoreStaged(key: string, list: StagedAnswer[]): void {
   save();
 }
 
-/** What one edit of the box did — `old[start, oldEnd)` became `next[start, newEnd)`; `hint` is the caret
- *  before the edit (where typing begins). Pure. (Item 1147 builds the same for comments.) */
-export function textEdit(old: string, next: string, hint?: number): { start: number; oldEnd: number; newEnd: number } {
-  const suffix = (p: number): number => {
-    let k = 0;
-    const max = Math.min(old.length, next.length) - p;
-    while (k < max && old[old.length - 1 - k] === next[next.length - 1 - k]) k++;
-    return k;
-  };
-  if (hint !== undefined && hint >= 0 && hint <= old.length && hint <= next.length && old.slice(0, hint) === next.slice(0, hint)) {
-    const k = suffix(hint);
-    return { start: hint, oldEnd: old.length - k, newEnd: next.length - k };
-  }
-  let p = 0;
-  const max = Math.min(old.length, next.length);
-  while (p < max && old[p] === next[p]) p++;
-  const k = suffix(p);
-  return { start: p, oldEnd: old.length - k, newEnd: next.length - k };
-}
-
-/** A place after the text went from `old` to `next`: before the edit it stays (words typed at it go after
- *  the chip); after it, it moves with the text; inside text taken out, it goes to where that text was. Pure. */
-export function shiftAt(at: number, old: string, next: string, hint?: number): number {
-  if (old === next) return at;
-  const e = textEdit(old, next, hint);
-  if (at <= e.start) return at;
-  if (at >= e.oldEnd) return at + (e.newEnd - e.oldEnd);
-  return e.start;
-}
+/** What one edit of the box did, and a place moved by it: item 1147's helpers, shared (one rule for comments
+ *  and staged answers). Re-exported under the names 1151 first gave them. */
+export { textEdit, shiftAnchor as shiftAt } from "./passageComments";
 
 /** Box `key`'s text changed from `old` to `next` (`setDraftText`): every chip's place moves with it. */
 export function shiftStaged(key: string, old: string, next: string, hint?: number): void {
@@ -243,7 +224,7 @@ export function shiftStaged(key: string, old: string, next: string, hint?: numbe
   let changed = false;
   for (const a of list) {
     if (!a.at) continue;
-    const at = shiftAt(a.at, old, next, hint);
+    const at = shiftAnchor(a.at, old, next, hint);
     if (at === a.at) continue;
     changed = true;
     if (at > 0) a.at = at;
@@ -262,29 +243,82 @@ export function answerBlock(a: Pick<StagedAnswer, "question" | "answer">): strin
   return `${q}\n\n${a.answer.trim()}`;
 }
 
+/** A thing placed in the message at a spot in his text: its spot, when it was made, the order it came in. */
+interface Spot {
+  at: number;
+  made: number;
+  i: number;
+}
+/** `a` goes before `b` at one spot: the earlier made, then the order given. */
+function before(a: Spot, b: Spot): boolean {
+  return a.at < b.at || (a.at === b.at && (a.made < b.made || (a.made === b.made && a.i < b.i)));
+}
+
 /**
- * The message's text with each staged answer at its place: its own paragraph there (the text cut at the place,
- * a blank line either side), answers at one place in the order staged. No answers: `typed` unchanged. Pure.
+ * Items 1147 + 1151, one compile: the message's text with each staged answer at its place (its own paragraph
+ * there: the text cut at the place, a blank line either side), and the comments' places carried into that text,
+ * so `commentsMessage` puts each comment where he saved it — before or after an answer at the same spot by which
+ * he made first. Neither shifts the other: a comment's place is read in his typed text, never in the text with
+ * the answers in. Answers at one place go in the order made. No answers: `typed` and the comments unchanged. Pure;
+ * the inputs are not changed.
  */
-export function stagedMessage(list: readonly StagedAnswer[], typed: string): string {
-  if (list.length === 0) return typed;
-  const placed = list.map((a, i) => ({ a, i, at: Math.max(0, Math.min(a.at ?? 0, typed.length)) })).sort((x, y) => x.at - y.at || x.i - y.i);
-  const parts: string[] = [];
-  const text = (seg: string): void => {
+export function placeStaged<C extends { at?: number; made?: number }>(
+  list: readonly StagedAnswer[],
+  typed: string,
+  comments: readonly C[] = [],
+): { words: string; comments: C[] } {
+  if (list.length === 0) return { words: typed, comments: comments.map((c) => ({ ...c })) };
+  const clamp = (n: number | undefined): number => Math.max(0, Math.min(n ?? 0, typed.length));
+  const placed = list
+    .map((a, i) => ({ a, s: { at: clamp(a.at), made: a.made ?? 0, i } }))
+    .sort((x, y) => (before(x.s, y.s) ? -1 : before(y.s, x.s) ? 1 : 0));
+  let words = "";
+  const add = (part: string): number => {
+    const start = words ? words.length + 2 : 0;
+    words = words ? `${words}
+
+${part}` : part;
+    return start;
+  };
+  // Segment k is his text between answer k-1 and answer k: where it starts in `typed`, how much of its lead was
+  // dropped, its kept length, and where it starts in `words` (or, dropped as blank, where it would have been).
+  const segs: { from: number; drop: number; len: number; start: number }[] = [];
+  const text = (from: number, to: number): void => {
     // A cut mid-line drops the spaces at it; a cut at a line end keeps the next line's indent.
+    const seg = typed.slice(from, to);
     const lead = /^\s*/.exec(seg)![0];
     const nl = lead.lastIndexOf("\n");
-    const t = (nl >= 0 ? seg.slice(nl + 1) : seg.slice(lead.length)).trimEnd();
-    if (t.trim()) parts.push(t);
+    const drop = nl >= 0 ? nl + 1 : lead.length;
+    const t = seg.slice(drop).trimEnd();
+    if (t.trim()) segs.push({ from, drop, len: t.length, start: add(t) });
+    else segs.push({ from, drop: 0, len: 0, start: words.length });
   };
   let from = 0;
   for (const p of placed) {
-    text(typed.slice(from, p.at));
-    from = p.at;
-    parts.push(answerBlock(p.a));
+    text(from, p.s.at);
+    from = p.s.at;
+    add(answerBlock(p.a));
   }
-  text(typed.slice(from));
-  return parts.join("\n\n");
+  text(from, typed.length);
+  const out = comments.map((c, ci) => {
+    const at = clamp(c.at);
+    const me: Spot = { at, made: c.made ?? 0, i: -1 - ci };
+    // How many answers go before it: its segment.
+    let k = 0;
+    while (k < placed.length && before(placed[k]!.s, me)) k++;
+    const g = segs[k]!;
+    const pos = g.start + Math.max(0, Math.min(at - g.from - g.drop, g.len));
+    const next = { ...c };
+    if (pos > 0) next.at = pos;
+    else delete next.at;
+    return next;
+  });
+  return { words, comments: out };
+}
+
+/** The message's text with each staged answer at its place (`placeStaged`, no comments). Pure. */
+export function stagedMessage(list: readonly StagedAnswer[], typed: string): string {
+  return placeStaged(list, typed).words;
 }
 
 /** The chip's first line: the question, one line, cut. Pure. */

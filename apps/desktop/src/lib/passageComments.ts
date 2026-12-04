@@ -39,6 +39,9 @@ export interface PassageComment {
    *  offset, the box's caret when he saved it (Enter); moved with later
    *  edits (`shiftAnchor`). Missing = 0 = before his text (the old place). */
   at?: number;
+  /** Item 1147 + 1151: when it was saved (ms), to order it against an answer
+   *  staged at the same place (earlier goes first). Missing = before any. */
+  made?: number;
 }
 
 const SOURCES: readonly CommentSource[] = ["reply", "message", "plan", "diff"];
@@ -58,6 +61,7 @@ export function readComments(v: unknown): PassageComment[] {
       ordinal: typeof m.ordinal === "number" && Number.isInteger(m.ordinal) && m.ordinal > 0 ? m.ordinal : 0,
       note: typeof m.note === "string" ? m.note : "",
       ...(typeof m.at === "number" && Number.isInteger(m.at) && m.at > 0 ? { at: m.at } : {}),
+      ...(typeof m.made === "number" && Number.isFinite(m.made) && m.made > 0 ? { made: m.made } : {}),
     });
   }
   return out;
@@ -65,7 +69,7 @@ export function readComments(v: unknown): PassageComment[] {
 
 /** A plain copy for storage. Pure. */
 export function copyComments(list: readonly PassageComment[] | undefined): PassageComment[] {
-  return (list ?? []).map((c) => ({ id: c.id, quote: c.quote, source: c.source, ordinal: c.ordinal, note: c.note, ...(c.at ? { at: c.at } : {}) }));
+  return (list ?? []).map((c) => ({ id: c.id, quote: c.quote, source: c.source, ordinal: c.ordinal, note: c.note, ...(c.at ? { at: c.at } : {}), ...(c.made ? { made: c.made } : {}) }));
 }
 
 /** Item 1147: what one edit of the box did — `old[start, oldEnd)` became
