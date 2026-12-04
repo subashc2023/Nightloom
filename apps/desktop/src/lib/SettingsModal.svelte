@@ -5240,7 +5240,7 @@
             {:else}
               <span class="ns-pill live"><span class="dot"></span>API key from the environment</span>
             {/if}
-            <span class="lk">
+            <span class="key-acts">
               <button class="ns-link" onclick={() => (replacing = true)}>
                 {state === "stored" ? "Replace…" : "Store one instead…"}
               </button>
@@ -6323,8 +6323,12 @@
     flex: none;
     flex-wrap: wrap;
   }
-  .keyrow .lk {
+  /* Item 1122: was `.lk`, which app.css's AskLock rule (absolute, no
+     pointer events) also matched — the links drew over the pill and could
+     not be clicked. Wraps as a unit under the pill when the pane is narrow. */
+  .keyrow .key-acts {
     display: flex;
+    flex-wrap: wrap;
     gap: 14px;
     margin-left: auto;
   }
