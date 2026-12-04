@@ -141,6 +141,7 @@
   import PushRow from "./PushRow.svelte";
   import { browserEnv, pushHost, refreshPush, supportHere, syncBadge, watchPushTaps } from "./push";
   import { VIEW_BEAT_MS, ViewingTracker, viewSay, viewedChat } from "./viewing";
+  import { Hand, atEnd } from "./hand";
   import { NEVER_STARTED, loadUnsettled, sameCount, saveUnsettled, settle, withOut, type Unsettled } from "./unsettled";
   import { NOTIFICATIONS_ROW, PUSH_SHEET, pushOpened } from "./pushSheet";
   import ContextSheet from "./ContextSheet.svelte";
@@ -1669,6 +1670,7 @@
     el?.addEventListener("touchstart", stop, { once: true, passive: true });
     el?.addEventListener("wheel", stop, { once: true, passive: true });
     const put = () => {
+      if (finger.on(performance.now())) mine = false; // item 1171
       if (!mine || gen !== pinGen || !el || scroller !== el) return;
       const row = el.querySelector<HTMLElement>(`[data-row="${p.row}"]`);
       if (!row) return;
@@ -1754,11 +1756,11 @@
     const fresh = ids.find((id) => !asksSeen.has(id));
     asksSeen = new Set(ids);
     if (fresh)
-      void tick().then(() =>
-        scroller
-          ?.querySelector(`[data-approval="${CSS.escape(fresh)}"]`)
-          ?.scrollIntoView({ block: "end", behavior: reducedMotion() ? "auto" : "smooth" }),
-      );
+      void tick().then(() => {
+        // Item 1171: brought into view only when his hands are off the list.
+        if (finger.on(performance.now())) return;
+        scroller?.querySelector(`[data-approval="${CSS.escape(fresh)}"]`)?.scrollIntoView({ block: "end", behavior: reducedMotion() ? "auto" : "smooth" });
+      });
     const held = queue.length;
     if (held > heldSeen && nearBottom()) void tick().then(scrollToEnd);
     heldSeen = held;
@@ -2117,6 +2119,13 @@
 
   /** The latest pin of the transcript's scroll; an earlier one stops. */
   let pinGen = 0;
+  /** Item 1171: his finger on the transcript — the page's own scrolls wait for it (`hand.ts`). */
+  const finger = new Hand();
+  $effect(() => {
+    const el = scroller;
+    if (!el) return;
+    return finger.attach(el);
+  });
 
   function nearBottom(): boolean {
     if (!scroller) return true;
@@ -2127,7 +2136,9 @@
    *  background gets no frames, and it should still land at the end). */
   function scrollToEnd() {
     void tick().then(() => {
-      if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: reducedMotion() ? "auto" : "smooth" });
+      // Item 1171: never under his finger, and never a fresh smooth scroll when already there.
+      if (!scroller || finger.on(performance.now()) || atEnd(scroller)) return;
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: reducedMotion() ? "auto" : "smooth" });
     });
   }
 
@@ -2143,6 +2154,8 @@
     el?.addEventListener("touchstart", stop, { once: true, passive: true });
     el?.addEventListener("wheel", stop, { once: true, passive: true });
     const pin = () => {
+      // Item 1171: a finger already down when the pin began (no touchstart after it) lets go of it too.
+      if (finger.on(performance.now())) mine = false;
       if (mine && gen === pinGen && scroller === el && el) el.scrollTop = el.scrollHeight;
     };
     void tick().then(() => {
