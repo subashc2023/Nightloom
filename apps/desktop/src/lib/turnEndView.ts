@@ -1,0 +1,59 @@
+/*
+ * Item 1184 (2026-12-05): a finished turn vanished from the screen for ~5 min.
+ *
+ * A turn ends in two steps: the live reply is cleared at once, and the chat's
+ * log is re-read over IPC (`settleTurnView`). Between them the transcript draws
+ * the last live segments as a "ghost" (backlog 131). ~~The ghost went after a
+ * fixed 2 s ("past any IPC wait")~~ — at a machine load of 100–215 the re-read
+ * took minutes (that turn's first text painted 257 s after it was emitted), so
+ * at 2 s the screen showed the chat up to his message and nothing after it,
+ * until the read landed by itself. The phone did the same (`live = null`
+ * before its re-read, item 361/1169's "it vanished").
+ *
+ * The rule now: a turn shown on screen leaves it only when a completed read
+ * has replaced it with the same or more. These are the two tests.
+ */
+
+/** Entries a log gains without moving the conversation on: none of them is
+ *  the turn's record, so a read that only adds these has not landed it. */
+const LOG_META = new Set([
+  "title",
+  "thread",
+  "agent_session",
+  "todo_state",
+  "prompt_layers",
+  "folders",
+  "kind",
+  "chapter_edit",
+  "auto_hand_off",
+  "unknown",
+]);
+
+/**
+ * Whether `events` (the chat's log, re-read) holds the turn the ghost stands
+ * for: an entry past the `base` entries that were on screen when the ghost was
+ * taken which is not mere metadata (a reply, a tool result — or a rewind, edit
+ * or compaction: the log moved on, and the ghost is no longer what it shows).
+ */
+export function ghostLanded(events: readonly { event: string }[], base: number): boolean {
+  for (let i = Math.max(0, base); i < events.length; i++) if (!LOG_META.has(events[i].event)) return true;
+  return false;
+}
+
+/**
+ * Whether the turn's-end read may replace the log on screen for the same chat:
+ * never one that holds fewer recorded entries than are shown (a read taken
+ * before the log was flushed, or a partial one) — the shown view stays, and a
+ * later read takes over. His own messages are not counted: one drawn at Send
+ * that the backend refused ("nothing was sent") must leave with the read, as
+ * it always has; an entry the model or a tool wrote never does.
+ */
+export function adoptsRead(shown: readonly { event: string }[], read: readonly { event: string }[]): boolean {
+  return recorded(read) >= recorded(shown);
+}
+
+function recorded(events: readonly { event: string }[]): number {
+  let n = 0;
+  for (const e of events) if (e.event !== "user_message") n++;
+  return n;
+}

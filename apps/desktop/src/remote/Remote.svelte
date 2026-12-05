@@ -2,6 +2,7 @@
   import { isImeKey } from "../lib/imeKey";
   import { viewable } from "../lib/pictureOpen";
   import { BY_HOME_TIP } from "../lib/homeRoutes";
+  import { adoptsRead } from "../lib/turnEndView";
   import { takeBlockKey } from "../lib/codeBlockKeys";
   /**
    * The phone page (nightshift backlog 091, Shape B; redesigned in item 246
@@ -414,6 +415,8 @@
   let homeResume = $state<{ chat: string; project: string | null; label: string | null } | null>(null);
   let events = $state<SessionEvent[]>([]);
   let live = $state<LiveTurn | null>(null);
+  /** Item 1184: the live turn that ended, still drawn until a read of the log has it. */
+  let endedLive: LiveTurn | null = null;
   /** The chat whose turn the page started (300 A16/B2): the turn-end toast
    *  asks this, not the host's current chat, which a send moves before the
    *  page reads it again. A turn started elsewhere (the Mac, a curl) leaves
@@ -1054,8 +1057,18 @@
     try {
       const got = await chatClient.transcript(id, sendProject);
       if (id !== chatId) return;
+      // Item 1184: the turn's-end read never takes away what the screen
+      // shows — a read with fewer recorded entries leaves the view (and the
+      // ended reply) as they are; the next read takes over.
+      if (ended && !adoptsRead(events, got)) return;
       const near = nearBottom();
       events = settleMine(id, got, ended);
+      // Item 1184: the ended reply leaves in the same flush as its record
+      // lands (~~`live = null` before the read~~ — on a slow link or a
+      // loaded Mac the reply was gone until the read came back, or for good
+      // when it failed).
+      if (endedLive !== null && live === endedLive) live = null;
+      endedLive = null;
       enterFrom = transcriptRows(got).length;
       // Only follow the end when he was already there (A12): a re-read
       // while he reads higher up leaves him where he is.
@@ -1098,7 +1111,10 @@
   /** The turn is over: the log on disk is whole, the live fold can go, and
    *  anything held in the queue can leave. */
   async function turnEnded() {
-    live = null;
+    // Item 1184: ~~`live = null`~~ — the reply stays drawn until the read
+    // below lands it (`refreshTranscript`); one with nothing in it goes now.
+    if (live !== null && !live.text && live.tools.length === 0) live = null;
+    endedLive = live;
     // The notice may come after the state read that saw the turn end; a
     // chat remembered for a turn whose notice never came is dropped soon.
     const was = turnChat;
@@ -1178,8 +1194,12 @@
         // A turn is running: mark it before the next state poll does.
         if (!remote.busy) remote = { ...remote, busy: true };
         const near = nearBottom();
-        const first = live === null;
-        live = foldTurnEvent(live ?? emptyTurn(), ev);
+        // Item 1184: an ended reply still drawn (its read not landed) is not
+        // this turn's start — a new turn folds from empty and re-reads.
+        const stale = endedLive !== null && live === endedLive;
+        if (stale) endedLive = null;
+        const first = live === null || stale;
+        live = foldTurnEvent(live === null || stale ? emptyTurn() : live, ev);
         if (near) scrollToEnd();
         // 300 A31: a turn sent from another device — its message is on
         // disk before the first event; read it so it shows above the reply.

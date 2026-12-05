@@ -28,6 +28,7 @@ import { clearPendingThread, bindPendingThread, defaultKind, firstTurnChat } fro
 import { chatChoice, saveChatChoices, adoptChatRules } from "./connection.svelte";
 import { canDeleteChat, keepPaneLog, loadPaneLog, refreshPaneLog, providerElsewhere, shownPaneChats } from "./running.svelte";
 import { injectIntoTurn, openChatKey } from "./queue.svelte";
+import { adoptsRead } from "../turnEndView";
 import { app, sendUntyped, refreshSessions, newSession, park, unpark, detach, attach, stopClock, addToast } from "../state.svelte";
 
 /**
@@ -209,8 +210,12 @@ export async function settleTurnView(
     // And the subagent rules typed in its box (backlog 291).
     if (made) adoptChatRules(made);
     if (plan.moveDraft) moveDraft(plan.moveDraft[0], plan.moveDraft[1]);
-    if (plan.adopt) app.events = events;
+    // Item 1184: never a read with fewer entries than are shown — the view
+    // stays, and one more read a little later takes over when it is whole.
+    const whole = adoptsRead(app.events, events);
+    if (plan.adopt && whole) app.events = events;
     if (plan.activeSessionId !== undefined) app.activeSessionId = plan.activeSessionId;
+    if (plan.adopt && !whole) void rereadLater(chat ?? made, viewMark());
     if (plan.realign?.kind === "open") app.events = await api.openSession(plan.realign.id);
     else if (plan.realign?.kind === "new") await api.newSession(app.pendingMode, app.pendingKind);
   } catch {
@@ -218,6 +223,26 @@ export async function settleTurnView(
   } finally {
     // Item 615: the open chat now names it (or he left); the stand-in goes.
     firstTurnChat.chat = null;
+  }
+}
+
+/** Item 1184: the turn's-end read came back shorter than the screen (read
+ *  before the log was flushed): read again, a few times, and adopt the first
+ *  read that is whole — only while the same chat is on screen and idle. */
+async function rereadLater(chat: string | null, mark: { chat: string | null; project: string | null }): Promise<void> {
+  for (const wait of [1_000, 3_000, 10_000]) {
+    await new Promise((r) => setTimeout(r, wait));
+    if (app.busy || !sameView(mark)) return;
+    try {
+      const events = chat ? await api.transcript(false, chat) : await api.transcript(true);
+      if (app.busy || !sameView(mark)) return;
+      if (adoptsRead(app.events, events)) {
+        app.events = events;
+        return;
+      }
+    } catch {
+      // the view stays; the next try may read it
+    }
   }
 }
 
