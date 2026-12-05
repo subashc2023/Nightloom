@@ -46,7 +46,7 @@
   import PendingBubbles from "./PendingBubbles.svelte";
   import KeepWarmNotice from "./KeepWarmNotice.svelte";
   import AsideLayer from "./AsideLayer.svelte";
-  import { openAttachment } from "./attachments.svelte";
+  import { bubbleAttachment, openAttachment } from "./attachments.svelte";
   import ApprovalPrompt from "./ApprovalPrompt.svelte";
   import TurnAskHost from "./TurnAskHost.svelte";
   import AskHandBack from "./AskHandBack.svelte";
@@ -316,22 +316,16 @@
               keep={T.turnFold(item.index, "bubble")}
               custom={earlier !== null || diffShown || !!adoptedMsg.carried}
               plain={handoffIsPlain(item.original, T.chatId ? (versionPlace(versionsOf(T.chatId, item.index), T.chatId)?.n ?? null) : null)}
-              onopenimage={T.inAside ? undefined : (j, rect, size) => {
-                if (!app.activeSessionId) return;
-                openAttachment(
-                  { kind: "attachment", session: app.activeSessionId, turn: shownAt, index: j, media: "image", name: "image" },
-                  rect,
-                  size,
-                );
+              onopenimage={(j, rect, size) => {
+                // Item 1192: an aside's pictures open in the viewer too, read from its turn.
+                const c = bubbleAttachment(T.src.attachmentSeq?.(shownAt) ?? null, shownAt, j, "image", "image");
+                if (c) openAttachment(c, rect, size);
               }}
-              onopendoc={T.inAside ? undefined : (j, rect) => {
-                if (!app.activeSessionId) return;
+              onopendoc={(j, rect) => {
                 const doc = shownSet.documents[j];
                 if (!doc) return;
-                openAttachment(
-                  { kind: "attachment", session: app.activeSessionId, turn: shownAt, index: j, media: "document", name: doc.name },
-                  rect,
-                );
+                const c = bubbleAttachment(T.src.attachmentSeq?.(shownAt) ?? null, shownAt, j, "document", doc.name);
+                if (c) openAttachment(c, rect);
               }}
             >
               {#snippet body()}

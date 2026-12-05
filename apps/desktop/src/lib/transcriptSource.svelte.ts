@@ -71,6 +71,9 @@ export interface TranscriptSource {
   channel: "chat" | "aside";
   /** The Reply pill quotes into this draft; undefined: the chat's box. */
   draftKey?: string;
+  /** Item 1192: an aside's exchange seq for event `index`, so a picture or file in its bubble opens in the
+   *  viewer as the chat's do (read from the aside's turn, not the chat's log). Undefined: the chat's log. */
+  attachmentSeq?: (index: number) => number | null;
   /** Whether selected text offers Reply here. */
   reply: boolean;
   /** Claude Code's session, for a tool result's images. */

@@ -291,6 +291,8 @@
     runFrom: { chat: owner, aside: aside.id },
     channel: "aside",
     draftKey: asideDraftKey(aside),
+    // Item 1192: a picture or file in a question opens in the viewer, read from its exchange.
+    attachmentSeq: (i) => ev.seqOf[i] ?? null,
     reply: open && !aside.draft,
     cliSession: null,
     liveModel: null,

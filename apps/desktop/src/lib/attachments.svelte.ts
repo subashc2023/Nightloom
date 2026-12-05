@@ -12,6 +12,7 @@ import { app } from "./state.svelte";
 import * as tabs from "./tabs";
 import type { Rect } from "./attachmentView";
 import { findChip } from "./drafts.svelte";
+import { findAsideTurn } from "./state/asides.svelte";
 
 export type AttachmentContent = Extract<tabs.TabContent, { kind: "attachment" }>;
 
@@ -29,6 +30,20 @@ export function openAttachment(content: AttachmentContent, from: Rect | null, na
   opening.from = from;
   opening.natural = natural;
   tabs.openFloating(app.tabs, content);
+}
+
+/** Item 1192: where picture or file `j` of the bubble at event `turn` is read from — an aside's turn when
+ *  `seq` is given (the transcript's `attachmentSeq`), else the open chat's log; null with neither. */
+export function bubbleAttachment(
+  seq: number | null,
+  turn: number,
+  j: number,
+  media: "image" | "document",
+  name: string,
+): AttachmentContent | null {
+  if (seq !== null) return { kind: "attachment", session: "", turn, index: j, media, name, aside: { seq } };
+  if (!app.activeSessionId) return null;
+  return { kind: "attachment", session: app.activeSessionId, turn, index: j, media, name };
 }
 
 /** The address of image chip `chip` in the box whose draft is `key`
@@ -56,6 +71,17 @@ export function attachmentBytes(
     const c = findChip(content.draft.key, content.draft.chip);
     if (!c || c.kind !== "image" || c.pending || !c.data) return null;
     return { media_type: c.media_type, data: c.data, name: c.name };
+  }
+  // Item 1192: an aside's question, read from its turn — split as `asideEvents` splits it for the bubble.
+  if (content.aside) {
+    const t = findAsideTurn(content.aside.seq);
+    if (!t) return null;
+    const all = t.attachments ?? [];
+    const images = all.filter((a) => a.kind === "image" && a.data);
+    const docs = all.filter((a) => !(a.kind === "image" && a.data));
+    const a = content.media === "image" ? images[content.index] : docs[content.index];
+    if (!a || !a.data) return null;
+    return { media_type: a.media_type, data: a.data, name: content.media === "image" ? content.name : a.name };
   }
   if (content.session !== app.activeSessionId) return null;
   const e = app.events[content.turn];
