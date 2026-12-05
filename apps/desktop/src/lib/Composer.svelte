@@ -2859,13 +2859,17 @@
 
   async function submitAside() {
     const t = text.trim();
-    if ((!t && attachments.length === 0) || app.busy) return;
+    // Item 1185: ~~`|| app.busy`~~ — asked while the chat's reply runs too (blocker 2273: the card opens at once and
+    // answers when the turn ends). Item 1185: his passage comments in the box go with it, as Send's do.
+    if (!t && attachments.length === 0 && sentCount === 0) return;
     // The chips go with it since backlog 283: an aside takes what a turn
     // takes (images, documents, files), drawn in its bubble.
     const sendKey = key;
     if (!(await conversionsDone(sendKey))) return;
-    if (sendKey !== key || app.busy) return;
+    if (sendKey !== key) return;
     const chips = attachments.map((c) => $state.snapshot(c) as Attachment);
+    const cs = aside ? [] : (readDraft(sendKey).comments ?? []);
+    const words = sendableComments(cs).length > 0 ? commentsMessage(cs, t) : t;
     // Item 694: about the passage the box holds, anchored to it, as the
     // pill's Ask aside would ask; none held, about nothing, as before.
     // Merge round U review (item 814): only a passage whose chip shows — an aside sent with files
@@ -2874,9 +2878,9 @@
     if (held && !heldShown) dropHeld(sendKey);
     // The words fly from the box into the aside's card (backlog 194).
     launch("aside", boxElement(ta));
-    clearDraft(key);
+    clearDraft(key, sendableComments(cs).length > 0);
     afterSend(key);
-    await askAside(t, quote, null, { attachments: chips, anchor });
+    await askAside(words, quote, null, { attachments: chips, anchor });
   }
 
   /*
@@ -3068,7 +3072,7 @@
         if (!arg) addToast("Type the question after /aside");
         else if (offReason(app.connection?.engine, "asides")) addToast(offReason(app.connection?.engine, "asides")!);
         else if (app.events.length === 0) addToast("Ask aside once the chat has a reply — an empty chat has no context to ask");
-        else if (app.busy) addToast("A reply is running — ask aside when it ends");
+        // Item 1185: ~~a running reply refused it ("ask aside when it ends")~~ — asked now, answered after the turn.
         else {
           // The question alone in the box, then the aside button's own path.
           setDraftText(key, arg);
@@ -5261,6 +5265,20 @@
         <!-- Item 1069: ~~`fit > 0`~~ — a small aside's box keeps only ⋯ and Send / Stop in its line at fit 1 too; Queue is
              in the ⋯ menu there. -->
         {#if fit === 2}
+          <!-- Item 1185: Ask aside stays beside Queue while a reply runs (his "why cant i send an aside while a reply is
+               running"); the aside's card opens at once and answers when the turn ends (blocker 2273). Council stays
+               hidden: it sends a turn, and the queue holds plain messages only (backlog 149, blocker 243). -->
+          {#if aside ? asideOnEngine : (app.connection?.engine === "claude-code" || isOtherCli(app.connection?.engine)) && app.events.length > 0}
+            <button
+              class="ns-btn ghost small act fil-btn fil-ghost"
+              data-ask-aside-running
+              use:tip={aside ? "Ask aside: a new aside off the same chat, beside this one — answered from the chat's context, recorded nowhere" : "Ask this of the chat without adding it to the chat: answered from what is already in context once this turn ends, recorded nowhere (Claude Code's /btw)"}
+              disabled={boxEmpty || (aside !== null && asideBlock !== null)}
+              onclick={() => void submitAside()}
+            >
+              <FilamentMark kind="aside" /><span class="fold-word">Ask aside</span><span class="short-word">Aside</span>
+            </button>
+          {/if}
           <button
             class="ns-btn ghost small act"
             use:tip={aside ? "Hold this message; it goes when this answer ends" : "Hold this message; it goes when the turn ends"}
@@ -5597,7 +5615,8 @@
               disabled={boxEmpty}>Queue</button
             >
           {/if}
-          {#if aside && !busy && asideOnEngine}
+          <!-- Item 1185: ~~`!busy`~~ — Ask aside while this answer runs too; its Council still waits for it. -->
+          {#if aside && asideOnEngine}
             <button
               class="ns-btn ghost small act fil-btn fil-ghost"
               data-aside-ask-aside
@@ -5607,7 +5626,7 @@
             >
               <FilamentMark kind="aside" /><span class="fold-word">Ask aside</span><span class="short-word">Aside</span>
             </button>
-            {@render asideCouncil()}
+            {#if !busy}{@render asideCouncil()}{/if}
           {/if}
           {#if handoffStayed}
             <button
