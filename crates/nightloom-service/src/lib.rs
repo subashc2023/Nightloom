@@ -57,6 +57,8 @@ pub mod import;
 pub mod inbox_sort;
 pub mod incognito;
 pub mod jobs;
+#[cfg(all(test, unix))]
+mod jobs_live_1177;
 pub mod keep;
 pub mod keep_warm;
 pub mod knowledge;

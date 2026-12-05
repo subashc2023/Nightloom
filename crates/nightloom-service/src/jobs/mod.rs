@@ -930,7 +930,8 @@ const REFUSED_MARK: &str = "This chat is a Chat now";
 /// A refused tool in his words.
 fn tool_words(name: &str) -> &'static str {
     match name {
-        "Bash" | "BashOutput" | "KillShell" | "KillBash" => "run commands",
+        // Item 1177: Antigravity's `shell` (measured 2026-12-05) beside Claude Code's.
+        "Bash" | "BashOutput" | "KillShell" | "KillBash" | "shell" => "run commands",
         "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => "edit files",
         "Task" | "Agent" => "start helpers",
         "ExitPlanMode" | "EnterPlanMode" => "make a plan",
