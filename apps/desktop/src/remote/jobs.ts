@@ -140,6 +140,20 @@ export function jobEngine(j: Pick<Job, "engine">): JobEngine {
   return j.engine === "codex" || j.engine === "gemini" ? j.engine : "claude";
 }
 
+/** Item 1177g: the phone form's first pick — the engine of the chat it is made from, else Claude. */
+export function formEngine(chatEngine: string | null | undefined): JobEngine {
+  return jobEngine({ engine: chatEngine === "chatgpt" ? "codex" : chatEngine });
+}
+
+/** Item 1177g: the form's last line — where and on what plan its runs go. */
+export function formRunsNote(engine: JobEngine, where: string, projectName: string | null): string {
+  const chat = `in its own chat${projectName ? ` in ${projectName}` : ""}`;
+  const held = "read-only: it can read, search and use the web, not edit files or run commands — until you approve it, once or always.";
+  if (engine === "claude") return `It runs on ${where} ${chat}, ${held} Each run spends some of the weekly limit; the list shows how much.`;
+  const name = engine === "codex" ? "ChatGPT" : "Gemini";
+  return `It runs on ${name}, on the Mac while Nightloom is open, ${chat}, ${held} Each run spends your ${name} plan, not Claude's.`;
+}
+
 /** Item 1177: the card's line for a job off Claude — `null` on Claude. Home's scan says it reads no mail there. */
 export function engineLine(j: Pick<Job, "engine" | "id">): string | null {
   const e = jobEngine(j);
@@ -387,6 +401,8 @@ export interface JobDraft {
   title: string;
   /** Item 794: the form was making a research watch: its topic and pages (one per line). */
   watch?: { topic: string; sources: string } | null;
+  /** Item 1177g: the engine picked on the form (absent: the form's default). */
+  engine?: JobEngine;
 }
 
 function emptyDraft(d: Partial<JobDraft>): boolean {
@@ -398,7 +414,8 @@ export function readJobDraft(store: Pick<Storage, "getItem"> | null = typeof loc
     const d = JSON.parse(store?.getItem(DRAFT_KEY) ?? "null") as Partial<JobDraft> | null;
     if (!d || emptyDraft(d)) return null;
     const w = d.watch && typeof d.watch === "object" ? { topic: String(d.watch.topic ?? ""), sources: String(d.watch.sources ?? "") } : null;
-    return { every: d.every ?? "", text: d.text ?? "", title: d.title ?? "", ...(w ? { watch: w } : {}) };
+    const engine = d.engine === "claude" || d.engine === "codex" || d.engine === "gemini" ? d.engine : null;
+    return { every: d.every ?? "", text: d.text ?? "", title: d.title ?? "", ...(w ? { watch: w } : {}), ...(engine ? { engine } : {}) };
   } catch {
     return null;
   }

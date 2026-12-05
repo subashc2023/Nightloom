@@ -43,8 +43,11 @@
     sourceLines,
     watchLine,
     engineLine,
+    formEngine,
+    formRunsNote,
     jobEngine,
     JOB_ENGINES,
+    type JobEngine,
     WATCH_PRESETS,
     type WatchPrefill,
     weekText,
@@ -65,8 +68,10 @@
     /** A job was made from the composer's words: the page clears them. */
     onmade?: () => void;
     onopen: (chat: string, project: string | null) => void;
+    /** Item 1177g: the engine of the chat the form is opened from (its first pick); none: Claude. */
+    engine?: string | null;
   }
-  let { api, prefill = null, project = null, projectName = null, fromChat = null, where = "the Mac", onmade, onopen }: Props = $props();
+  let { api, prefill = null, project = null, projectName = null, fromChat = null, where = "the Mac", onmade, onopen, engine: chatEngine = null }: Props = $props();
 
   let jobs = $state<Job[] | null>(null);
   // Item 763 H6: Home's spend today, under the title.
@@ -87,6 +92,8 @@
   let title = $state(kept?.title ?? "");
   let topic = $state(untrack(() => prefill?.watch?.topic) ?? kept?.watch?.topic ?? "");
   let sources = $state(proposed?.sources ?? kept?.watch?.sources ?? "");
+  /** Item 1177g: the engine its runs use — the Mac's three choices; the draft keeps the pick. */
+  let engine = $state<JobEngine>(kept?.engine ?? formEngine(untrack(() => chatEngine)));
   /** The instructions as last proposed: while he has not changed them, they follow the topic. */
   let proposal = proposed?.text ?? "";
   function topicChanged() {
@@ -106,7 +113,7 @@
   $effect(() => {
     // The draft follows every keystroke; the composer's own words are the
     // composer's draft, not this one's.
-    if (!fromComposer) writeJobDraft(adding ? { every, text, title, watch: kind === "watch" ? { topic, sources } : null } : null);
+    if (!fromComposer) writeJobDraft(adding ? { every, text, title, watch: kind === "watch" ? { topic, sources } : null, engine } : null);
   });
 
   function said(e: unknown): string {
@@ -153,11 +160,13 @@
         from_chat: fromChat,
         offset_min: offsetMin(),
         tz: phoneTz(),
+        engine,
         ...(watching ? { watch: { topic: topic.trim(), sources: sourceLines(sources) } } : {}),
       });
       adding = false;
       every = text = title = topic = sources = "";
       kind = "job";
+      engine = formEngine(chatEngine);
       writeJobDraft(null);
       if (fromComposer) onmade?.();
       await refresh();
@@ -172,6 +181,7 @@
     adding = false;
     every = text = title = topic = sources = "";
     kind = "job";
+    engine = formEngine(chatEngine);
     formProblem = null;
     writeJobDraft(null);
   }
@@ -228,14 +238,19 @@
     <textarea id="jb-text" class="jb-input" rows={kind === "watch" ? 4 : 3} use:promptBox bind:value={text} placeholder={kind === "watch" ? "Proposed from the topic" : "Check CI on main and tell me what failed"}></textarea>
     <label class="jb-label" for="jb-name">Name (optional)</label>
     <input id="jb-name" class="jb-input" bind:value={title} placeholder={kind === "watch" ? "From the topic" : "From the message"} />
+    <!-- Item 1177g: the engine its runs use — the same three as the Mac's card. -->
+    <p class="jb-label" id="jb-engine">Runs on</p>
+    <div class="jb-chips" role="group" aria-labelledby="jb-engine">
+      {#each JOB_ENGINES as e (e.id)}
+        <button class="jb-chip" class:on={engine === e.id} data-act="job-form-engine" data-engine={e.id} aria-pressed={engine === e.id} onclick={() => (engine = e.id)}>{e.label}</button>
+      {/each}
+    </div>
     {#if kind === "watch"}
       <p class="jb-note">
         Each run appends a dated “what changed” entry to one note in {projectName ?? "your notes"} — earlier entries are never rewritten — and every new claim carries a link the run opened. A run that finds nothing writes one line and sends no notification; one that finds something sends you its first line.
       </p>
     {/if}
-    <p class="jb-note">
-      It runs on {where} in its own chat{projectName ? ` in ${projectName}` : ""}, read-only: it can read, search and use the web, not edit files or run commands — until you approve it, once or always. Each run spends some of the weekly limit; the list shows how much.
-    </p>
+    <p class="jb-note" data-runs-note>{formRunsNote(engine, where, projectName)}</p>
     {#if formProblem}<p class="jb-problem" role="alert">{formProblem}</p>{/if}
     <div class="jb-row">
       <button class="jb-btn primary" data-act="job-save" disabled={busy === "new"} onclick={save}>{busy === "new" ? "Saving…" : kind === "watch" ? "Start watch" : "Save job"}</button>
@@ -396,6 +411,17 @@
   .jb-chip.on {
     border-color: var(--accent);
     color: var(--accent-ink);
+  }
+  /* Item 1177g: a chip answers a press (the app's buttons do). */
+  .jb-chip {
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      transform 120ms ease;
+  }
+  .jb-chip:active {
+    background: var(--line);
+    transform: scale(0.97);
   }
   .jb-note,
   .jb-ask {

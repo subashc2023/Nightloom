@@ -5300,6 +5300,7 @@
             project={(chatProject ?? activePid) || null}
             projectName={projects.find((p) => p.id === ((chatProject ?? activePid) || null))?.name ?? null}
             fromChat={chatId}
+            engine={chatId ? chatEngineOf(events, remote.engine) : null}
             where={hostName(active ?? "mac")}
             onmade={() => setDraft("")}
             onopen={(id, project) => ((sheet = null), void openChat(id, project ?? projectOf(id)))}
