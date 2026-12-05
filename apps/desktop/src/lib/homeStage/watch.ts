@@ -193,6 +193,52 @@ export function handledRows<T extends { at: string; line: string }>(rows: readon
   return { list, unseen, more: all.length - list.length };
 }
 
+// ---- Item 1175 polish (blocker 2479): repeated Handled rows fold into one ----
+
+export interface HandledRun<T> {
+  /** The run's key: its oldest row's key, stable as newer copies join on top ("run:" before it when folded). */
+  key: string;
+  /** Newest first, as the list is; one row for a row that does not repeat. */
+  rows: HandledRow<T>[];
+  /** How many of its rows are unseen. */
+  unseen: number;
+}
+
+/** Two rows say the same thing: same chat, kind, label, line and place (their times may differ). */
+export function sameHandled(a: { kind?: string; label?: string | null; chat?: string | null; project?: string | null; line: string }, b: typeof a): boolean {
+  return a.kind === b.kind && (a.label ?? null) === (b.label ?? null) && (a.chat ?? null) === (b.chat ?? null) && (a.project ?? null) === (b.project ?? null) && a.line === b.line;
+}
+
+/**
+ * Blocker 2479: Handled's list with each run of consecutive identical rows (15 "Exam 4 · Finished" in a row) as one
+ * entry, which the list draws as one row with a count that opens to show each. Order is kept; nothing is dropped.
+ */
+export function handledRuns<T extends { at: string; line: string; kind?: string; label?: string | null; chat?: string | null; project?: string | null }>(list: readonly HandledRow<T>[]): HandledRun<T>[] {
+  const out: HandledRun<T>[] = [];
+  for (const r of list) {
+    const last = out[out.length - 1];
+    if (last && sameHandled(last.rows[0].row, r.row)) last.rows.push(r);
+    else out.push({ key: r.key, rows: [r], unseen: 0 });
+  }
+  for (const run of out) {
+    run.unseen = run.rows.filter((r) => r.unseen).length;
+    if (run.rows.length > 1) run.key = "run:" + run.rows[run.rows.length - 1].key;
+  }
+  return out;
+}
+
+/** The folds he opened that are still runs on the list; `open` itself when none went, so a caller can tell. */
+export function pruneRuns(open: Readonly<Record<string, number>>, runs: readonly { key: string }[]): Record<string, number> {
+  const live = new Set(runs.map((r) => r.key));
+  const out: Record<string, number> = {};
+  let gone = false;
+  for (const k of Object.keys(open)) {
+    if (live.has(k)) out[k] = 1;
+    else gone = true;
+  }
+  return gone ? out : (open as Record<string, number>);
+}
+
 /** The one-at-a-time marks still worth keeping: rows still in the feed and newer than `seenAt`. Returns `marked`
  *  itself when nothing goes, so a caller can tell. */
 export function pruneMarked(marked: Readonly<Record<string, number>>, rows: readonly { at: string; line: string }[], seenAt: string | null): Record<string, number> {

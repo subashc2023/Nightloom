@@ -10,6 +10,7 @@
    * below a cleared one glide up (FLIP, transform). Styles: screens1065.css (§ Notifications 2).
    */
   import { onMount, tick } from "svelte";
+  import { slide } from "svelte/transition";
   import P2Icon from "./P2Icon.svelte";
   import PushRow from "./PushRow.svelte";
   import type { PushHost } from "./push";
@@ -24,6 +25,10 @@
     tone: "ok" | "bad" | "need";
     /** It opens a chat (a row without one is inert, B4). */
     opens: boolean;
+    /** Blocker 2479: a run of identical rows folded into this one — each of them, newest first; absent for a lone row. */
+    kids?: DropRow[];
+    /** The fold is open (kept on this phone). */
+    open?: boolean;
   }
   interface Props {
     rows: DropRow[];
@@ -39,9 +44,11 @@
     onmarkall: () => void;
     onclear: (key: string) => void;
     onopenrow: (key: string) => void;
+    /** Blocker 2479: a folded run's row was tapped — open or shut its fold. */
+    ontogglerun?: (key: string) => void;
     onclose: () => void;
   }
-  let { rows, unseen, older, never, pushHosts, pushFirst, onmarkone, onmarkall, onclear, onopenrow, onclose }: Props = $props();
+  let { rows, unseen, older, never, pushHosts, pushFirst, onmarkone, onmarkall, onclear, onopenrow, ontogglerun, onclose }: Props = $props();
 
   const still = stillNow();
   let inner = $state<HTMLElement | null>(null);
@@ -217,21 +224,30 @@
     </div>
     <div class="b5-list" bind:this={list}>
       {#if rows.length > 0}
-        <div class="p2-eb b5-eb" data-b5-glide>Tonight <span class="n k-need">{rows.length}</span></div>
+        <div class="p2-eb b5-eb" data-b5-glide>Tonight <span class="n k-need">{rows.reduce((n, r) => n + (r.kids?.length ?? 1), 0)}</span></div>
         <div class="p2-rc p2-g b5-rows" data-b5-glide>
-          {#each rows as r, i (r.key)}
+          {#snippet one(r: DropRow, i: number)}
             <div class="b5-row" class:dealt={!dealt} class:gone={leaving === r.key} style:--i={i} data-b5-glide>
               <span class="b5-under" aria-hidden="true"><P2Icon name="check" /> Clear</span>
-              <div class="p2-hrow b5-hrow" class:unseen={r.unseen} class:seen={!r.unseen} class:held={sx?.key === r.key} style:--sx={sx?.key === r.key ? `${sx.dx}px` : null} use:swipe={r.key}>
-                <button class="p2-r" disabled={!r.opens} onclick={() => onopenrow(r.key)}>
+              <div class="p2-hrow b5-hrow" class:b5-run={!!r.kids} class:open={!!r.open} class:unseen={r.unseen} class:seen={!r.unseen} class:held={sx?.key === r.key} style:--sx={sx?.key === r.key ? `${sx.dx}px` : null} use:swipe={r.key}>
+                <button class="p2-r" disabled={!r.opens && !r.kids} aria-expanded={r.kids ? !!r.open : undefined} onclick={() => (r.kids ? ontogglerun?.(r.key) : onopenrow(r.key))}>
                   <span class="p2-nd" class:done={r.tone === "ok"} class:failed={r.tone === "bad"} class:need={r.unseen && r.tone !== "bad"}>{#if r.tone === "ok"}<P2Icon name="check" />{/if}</span>
                   <span class="p2-rb"><b>{r.label}</b><small>{r.sub}</small></span>
+                  {#if r.kids}<span class="p2-ts k-need b5-x" aria-label="{r.kids.length} times">×{r.kids.length}</span>{/if}
                   <span class="p2-ts {r.tone === 'bad' ? 'k-failed' : 'k-done'}">{r.when}</span>
+                  {#if r.kids}<P2Icon name="chev" cls="p2-chev b5-runchev" />{/if}
                 </button>
-                {#if r.unseen}<button class="h-hseen" onclick={() => onmarkone(r.key)} aria-label={`Mark seen — ${r.label}`}><P2Icon name="check" /></button>{/if}
+                {#if r.unseen}<button class="h-hseen" onclick={() => onmarkone(r.key)} aria-label={r.kids ? `Mark all ${r.kids.length} seen — ${r.label}` : `Mark seen — ${r.label}`}><P2Icon name="check" /></button>{/if}
               </div>
+              <!-- Blocker 2479: the fold opens on the phone's own fold motion (a 240 ms slide, none with reduced motion). -->
+              {#if r.kids && r.open}
+                <div class="b5-fold" transition:slide={{ duration: still ? 0 : 240 }} data-b5-fold>
+                  {#each r.kids as k, j (k.key)}{@render one(k, j)}{/each}
+                </div>
+              {/if}
             </div>
-          {/each}
+          {/snippet}
+          {#each rows as r, i (r.key)}{@render one(r, i)}{/each}
         </div>
       {:else}
         <div class="b5-caught" data-b5-glide>
