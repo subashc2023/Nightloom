@@ -2210,14 +2210,16 @@ pub fn reveal_file(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Open a web page in the user's browser. `https://` only: the string comes
+/// Open a web page in the user's browser. `https://`, or plain `http://` to
+/// this machine only (localhost, 127.0.0.1, [::1], *.localhost — item 1189:
+/// a reply's "open http://localhost:8000" was refused): the string comes
 /// from a model's reply, and the platform openers will happily launch a
 /// `file:` or a custom scheme, which is not what a link card is for.
 pub fn open_url(url: &str) -> io::Result<()> {
-    if !url.starts_with("https://") {
+    if !url_may_open(url) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "only https:// links open from a card",
+            "only https:// links (or http:// to this Mac) open from a card",
         ));
     }
     let program = if cfg!(target_os = "windows") {
@@ -2229,6 +2231,63 @@ pub fn open_url(url: &str) -> io::Result<()> {
     };
     std::process::Command::new(program).arg(url).spawn()?;
     Ok(())
+}
+
+/// Whether `open_url` may hand `url` to the platform opener: any `https://`,
+/// or `http://` whose host is a loopback name (item 1189).
+pub fn url_may_open(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return false;
+    }
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        match v6.split_once(']') {
+            Some((h, _)) => h,
+            None => return false,
+        }
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let host = host.to_ascii_lowercase();
+    host == "localhost" || host == "127.0.0.1" || host == "::1" || host.ends_with(".localhost")
+}
+
+#[cfg(test)]
+mod url_may_open_tests {
+    use super::url_may_open;
+
+    #[test]
+    fn https_and_loopback_http_open_and_nothing_else_does() {
+        for ok in [
+            "https://example.com",
+            "http://localhost:8000",
+            "http://localhost:8000/labels?x=1",
+            "http://127.0.0.1:5173/",
+            "http://[::1]:8080/",
+            "http://app.localhost:3000",
+            "http://LOCALHOST",
+        ] {
+            assert!(url_may_open(ok), "{ok}");
+        }
+        for no in [
+            "http://example.com",
+            "http://localhost.evil.com",
+            "http://user@localhost:8000",
+            "http://127.0.0.1.nip.io",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ftp://localhost",
+            "http://[::1",
+        ] {
+            assert!(!url_may_open(no), "{no}");
+        }
+    }
 }
 
 /// A file a reply named that turned out to exist (nightshift backlog 078):
