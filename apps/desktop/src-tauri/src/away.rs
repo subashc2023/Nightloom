@@ -639,6 +639,18 @@ async fn pass(app: &AppHandle, away: &Away, url: &str, pull_too: bool) -> Result
         Ok(_) => {}
         Err(_) => summary.push_str(", Home pages not synced this time"),
     }
+    // Item 1179f: Home's feed rows, both ways (each row once, none dropped).
+    match sync::home_feed::exchange(&client, &config).await {
+        Ok(f) if f.down > 0 => {
+            summary.push_str(&format!(
+                ", {} Home feed row{} came down",
+                f.down,
+                if f.down == 1 { "" } else { "s" }
+            ));
+        }
+        Ok(_) => {}
+        Err(_) => summary.push_str(", Home feed not synced this time"),
+    }
     if let Some(first) = pulled.skipped.first() {
         return Err(format!(
             "{summary}; {} left on the server: {first}",
