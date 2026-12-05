@@ -72,6 +72,8 @@ export interface Job {
   keep_skipping?: string | null;
   /** Item 794: a research watch — each run appends what changed to `watch.note`. */
   watch?: Watch | null;
+  /** Item 1177: "codex" (ChatGPT) or "gemini"; absent is Claude. */
+  engine?: string | null;
 }
 
 /** Item 794: what a research watch keeps current. */
@@ -102,6 +104,8 @@ export interface NewJob {
   tz?: string | null;
   /** Item 794: a research watch's topic and pages. */
   watch?: { topic: string; sources: string[] } | null;
+  /** Item 1177: "claude", "codex" or "gemini"; absent: the chat it is made from's engine. */
+  engine?: string;
 }
 
 export interface JobPatch {
@@ -119,6 +123,29 @@ export interface JobPatch {
   tz?: string;
   /** Item 794: a watch's new topic and pages. */
   watch?: { topic: string; sources: string[] };
+  /** Item 1177: the engine its runs use from now — a change starts a new chat for it. */
+  engine?: JobEngine;
+}
+
+/** Item 1177: the engines a job can run on, by the name he reads. */
+export type JobEngine = "claude" | "codex" | "gemini";
+export const JOB_ENGINES: { id: JobEngine; label: string }[] = [
+  { id: "claude", label: "Claude" },
+  { id: "codex", label: "ChatGPT" },
+  { id: "gemini", label: "Gemini" },
+];
+
+/** Item 1177: the engine a job runs on ("claude" when none is kept). */
+export function jobEngine(j: Pick<Job, "engine">): JobEngine {
+  return j.engine === "codex" || j.engine === "gemini" ? j.engine : "claude";
+}
+
+/** Item 1177: the card's line for a job off Claude — `null` on Claude. Home's scan says it reads no mail there. */
+export function engineLine(j: Pick<Job, "engine" | "id">): string | null {
+  const e = jobEngine(j);
+  if (e === "claude") return null;
+  const name = e === "codex" ? "ChatGPT" : "Gemini";
+  return j.id === "home-morning-scan" ? `Runs on ${name}, on the Mac — no mail or calendar (they need Claude)` : `Runs on ${name}, on the Mac`;
 }
 
 /** What the sheet needs of the client. */

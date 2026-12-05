@@ -42,6 +42,9 @@
     readJobDraft,
     sourceLines,
     watchLine,
+    engineLine,
+    jobEngine,
+    JOB_ENGINES,
     WATCH_PRESETS,
     type WatchPrefill,
     weekText,
@@ -255,6 +258,7 @@
       <span class="jb-name">{j.title}</span>
       <span class="jb-badge" class:write={!j.read_only} class:always={j.approval === "always"}>{approvalBadge(j)}</span>
       {#if j.watch}<span class="jb-line" data-watch>{watchLine(j)}</span>{/if}
+      {#if engineLine(j)}<span class="jb-line" data-engine>{engineLine(j)}</span>{/if}
       <span class="jb-line">{everyText(j)}</span>
       <span class="jb-line" class:live={j.running !== null} class:warn={!j.running && !j.paused && noteShows(j)}>{nextText(j)}</span>
       <span class="jb-line">{lastText(j)}</span>
@@ -282,6 +286,20 @@
         {/if}
         <p class="jb-label">{j.watch ? "What each run looks for" : "The message"}</p>
         <p class="jb-text">{j.text}</p>
+        <!-- Item 1177: the engine its runs use; another one starts a new chat for it. -->
+        <p class="jb-label">Runs on</p>
+        <div class="jb-row" role="group" aria-label="Runs on">
+          {#each JOB_ENGINES as e (e.id)}
+            <button
+              class="jb-btn"
+              data-act="job-engine"
+              data-engine={e.id}
+              aria-pressed={jobEngine(j) === e.id}
+              disabled={busy === j.id || j.running !== null || jobEngine(j) === e.id}
+              onclick={() => act(j, () => api.jobPatch(j.id, { engine: e.id }))}>{e.label}</button
+            >
+          {/each}
+        </div>
         {#if confirm === "delete"}
           <p class="jb-ask">Delete this {j.watch ? "watch" : "job"}? It stops running. Its chat{j.watch ? ", its note" : ""} and past results stay.</p>
           <div class="jb-row">
