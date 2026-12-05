@@ -81,6 +81,7 @@ async fn live_question_turn() {
     if which == "codex" {
         let home = std::env::var("HOME").unwrap();
         let engine = crate::codex::CodexEngine::new(crate::codex::engine::CodexSpec {
+            read_only: None,
             binary: format!("{home}/.nightloom/tools/codex/node_modules/.bin/codex"),
             model: Some("gpt-5.6-luna".into()),
             effort: Some("low".into()),

@@ -29,6 +29,7 @@ impl Approver for Allow {
 
 fn engine(fake: &Fake) -> CodexEngine {
     CodexEngine::new(CodexSpec {
+        read_only: None,
         binary: fake.binary.display().to_string(),
         model: Some("gpt-fake-large".into()),
         effort: None,

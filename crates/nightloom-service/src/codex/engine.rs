@@ -66,11 +66,37 @@ pub struct CodexSpec {
     /// (`model_auto_compact_token_limit` past any context). Read when a
     /// thread is started, resumed or forked into this process.
     pub auto_compact: bool,
+    /// Item 1177: a scheduled job's hold. `Some(true)`: the turn runs in
+    /// Codex's read-only sandbox (the web still reachable) and never asks —
+    /// a job's chat before he approves it; `Some(false)`: the workspace
+    /// sandbox again, also never asking (an approved job); `None`: the
+    /// thread's own (every chat he drives).
+    pub read_only: Option<bool>,
 }
 
 impl CodexSpec {
     fn approval_policy(&self) -> &'static str {
-        if self.approval { "on-request" } else { "never" }
+        if self.approval && self.read_only.is_none() {
+            "on-request"
+        } else {
+            "never"
+        }
+    }
+
+    /// Item 1177: `turn/start`'s `sandboxPolicy` for a job's hold (it
+    /// stands "for this turn and subsequent turns", so an approved job sets
+    /// the workspace sandbox back). `None` leaves the thread's.
+    pub fn sandbox_policy(&self) -> Option<Value> {
+        match self.read_only? {
+            true => Some(json!({ "type": "readOnly", "networkAccess": true })),
+            false => Some(json!({
+                "type": "workspaceWrite",
+                "writableRoots": [],
+                "networkAccess": false,
+                "excludeTmpdirEnvVar": false,
+                "excludeSlashTmp": false,
+            })),
+        }
     }
 }
 
@@ -889,6 +915,9 @@ pub(super) async fn turn(
         "cwd": cwd,
         "approvalPolicy": spec.approval_policy(),
     });
+    if let Some(sandbox) = spec.sandbox_policy() {
+        params["sandboxPolicy"] = sandbox;
+    }
     if let Some(model) = &spec.model {
         params["model"] = json!(model);
     }
@@ -1284,6 +1313,7 @@ mod tests {
 
     fn spec(fake: &Fake, approval: bool) -> CodexSpec {
         CodexSpec {
+            read_only: None,
             binary: fake.binary.display().to_string(),
             model: Some("gpt-fake-large".into()),
             effort: Some("high".into()),
@@ -1453,6 +1483,41 @@ mod tests {
             thread.as_str()
         );
         assert_eq!(replies(&session).len(), 2);
+    }
+
+    /// Item 1177: a scheduled job's hold rides on each turn — read-only
+    /// (web on) before he approves, the workspace sandbox after — and a
+    /// held turn never asks, whatever the rail's approval switch says.
+    #[tokio::test]
+    async fn a_held_jobs_turn_asks_codex_for_the_read_only_sandbox_and_never_asks() {
+        let fake = Fake::new("plain");
+        let mut sp = spec(&fake, true);
+        sp.read_only = Some(true);
+        let engine = CodexEngine::new(sp.clone());
+        let mut session = Session::new();
+        let cancel = CancellationToken::new();
+        let (out, _) = run(&engine, &mut session, "check", &cancel, &allow()).await;
+        assert!(!out.is_error);
+        let turn = &fake.requests("turn/start")[0]["params"];
+        assert_eq!(turn["approvalPolicy"], "never");
+        assert_eq!(
+            turn["sandboxPolicy"],
+            json!({"type": "readOnly", "networkAccess": true})
+        );
+        sp.read_only = Some(false);
+        engine.set_spec(sp.clone());
+        let (out, _) = run(&engine, &mut session, "again", &cancel, &allow()).await;
+        assert!(!out.is_error);
+        let turn = &fake.requests("turn/start")[1]["params"];
+        assert_eq!(turn["sandboxPolicy"]["type"], "workspaceWrite");
+        assert_eq!(turn["approvalPolicy"], "never");
+        // A chat he drives: no sandbox override, his approval switch.
+        sp.read_only = None;
+        engine.set_spec(sp);
+        let (_, _) = run(&engine, &mut session, "third", &cancel, &allow()).await;
+        let turn = &fake.requests("turn/start")[2]["params"];
+        assert!(turn.get("sandboxPolicy").is_none());
+        assert_eq!(turn["approvalPolicy"], "on-request");
     }
 
     #[tokio::test]

@@ -842,6 +842,23 @@ pub fn engine_of_log(path: &Path) -> Option<String> {
     engine_of(Some(agent))
 }
 
+/// Item 1177: a read-only job's turn on Gemini — every permission request
+/// Antigravity makes (an edit, a command) is refused in the Chat policy's
+/// own words, as Claude Code's hook refuses it, so the run's refusals are
+/// recorded and read back as on Claude ([`refused_in`]); a question is put
+/// as the inner approver puts it.
+pub struct HeldApprover<'a>(pub &'a dyn crate::Approver);
+
+#[async_trait::async_trait]
+impl crate::Approver for HeldApprover<'_> {
+    async fn approve(&self, _call: &crate::PendingCall<'_>) -> crate::Decision {
+        crate::Decision::Deny(crate::agent::CHAT_POLICY_REASON.into())
+    }
+    async fn ask_user(&self, call: &crate::PendingCall<'_>) -> Result<serde_json::Value, String> {
+        self.0.ask_user(call).await
+    }
+}
+
 /// Item 1177: the engine by the name he reads, for a job's note.
 pub fn engine_words(engine: Option<&str>) -> &'static str {
     match engine {
@@ -2286,3 +2303,43 @@ pub mod watch;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod held_tests {
+    use super::*;
+
+    struct Yes;
+    #[async_trait::async_trait]
+    impl crate::Approver for Yes {
+        async fn approve(&self, _: &crate::PendingCall<'_>) -> crate::Decision {
+            crate::Decision::Allow
+        }
+    }
+
+    /// Item 1177: the held approver refuses in the Chat policy's words,
+    /// which [`refused_in`] reads back as a change the job wanted.
+    #[tokio::test]
+    async fn a_held_gemini_turn_is_refused_in_the_chat_policys_words() {
+        use crate::Approver;
+        let input = serde_json::json!({});
+        let call = crate::PendingCall {
+            id: "t1",
+            name: "run_command",
+            input: &input,
+            effect: nightloom_core::Effect::Mutating,
+        };
+        let d = HeldApprover(&Yes).approve(&call).await;
+        let crate::Decision::Deny(why) = d else {
+            panic!("refused")
+        };
+        let content = format!("[declined: you refused this, so it did not run]\nYou said: {why}");
+        let events = vec![
+            serde_json::json!({"event": "user_message", "text": "check"}),
+            serde_json::json!({"event": "tool_result", "name": "run_command", "is_error": true, "content": content}),
+        ];
+        assert_eq!(
+            refused_in(&events, "check"),
+            vec!["use tools that make changes"]
+        );
+    }
+}

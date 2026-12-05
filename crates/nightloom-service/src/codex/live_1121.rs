@@ -161,6 +161,7 @@ async fn live_wave1() {
         .and_then(|t| t.parse().ok())
         .unwrap_or(12);
     let engine = std::sync::Arc::new(CodexEngine::new(CodexSpec {
+        read_only: None,
         binary: binary().display().to_string(),
         model,
         effort,

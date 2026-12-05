@@ -329,6 +329,7 @@ pub(crate) fn workspace_for(project: Option<PathBuf>, rail: Option<&str>) -> Pat
 /// The spec `args` asks for.
 pub(crate) fn spec_of(args: CodexConnectArgs, binary: String, workspace: PathBuf) -> CodexSpec {
     CodexSpec {
+        read_only: None,
         binary,
         model: said(args.model),
         effort: said(args.effort),
@@ -829,6 +830,7 @@ mod tests {
     #[test]
     fn idle_engines_are_let_go_but_not_the_turns_own() {
         let spec = CodexSpec {
+            read_only: None,
             binary: "codex".into(),
             model: None,
             effort: None,
