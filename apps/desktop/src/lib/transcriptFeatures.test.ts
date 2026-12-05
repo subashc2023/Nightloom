@@ -5,6 +5,7 @@ import asideCard from "./AsideCard.svelte?raw";
 import asideTranscript from "./AsideTranscript.svelte?raw";
 import source from "./transcriptSource.svelte.ts?raw";
 import { KIND_GUARDS, TRANSCRIPT_FEATURES, TRANSCRIPT_PIECES, featureTable } from "./transcriptFeatures";
+import { ASIDE_GAPS } from "./asideControls";
 import transcriptLogicRaw from "./transcript/logic.svelte.ts?raw";
 import { asOneFile } from "../test/oneFile";
 const transcript = asOneFile(transcriptRaw, transcriptLogicRaw);
@@ -57,6 +58,8 @@ describe("674: one transcript for the chat and its asides", () => {
   it("each main-only or pending feature says why, and the table prints", () => {
     for (const [name, w] of Object.entries(TRANSCRIPT_FEATURES)) {
       if (w.in === "mainOnly" || w.in === "pending") expect(w.why.length, name).toBeGreaterThan(10);
+      // Item 1192: a main-only feature is an open ASIDE_GAPS entry or his answered blocker — never an agent's reason.
+      if (w.in === "mainOnly") expect(w.blocker !== undefined || (w.gap !== undefined && w.gap in ASIDE_GAPS), `${name}: an aside path, an ASIDE_GAPS key, or his answered blocker`).toBe(true);
     }
     expect(featureTable().split("\n").length).toBe(Object.keys(TRANSCRIPT_FEATURES).length);
   });

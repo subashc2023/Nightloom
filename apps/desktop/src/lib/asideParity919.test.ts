@@ -1,8 +1,9 @@
 // @ts-ignore -- node's own module: the suite runs in node; the app's tsconfig carries no node types.
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 // @ts-ignore -- as above.
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { ASIDE_GAPS } from "./asideControls";
 
 // Item 919 (his bug, 2026-11-23): asides kept missing what the main chat has
 // — 698, 699, 732, 768, 774, 775, 776, 777, 786 each fixed one feature with a
@@ -18,8 +19,9 @@ import { describe, expect, it } from "vitest";
 //      empty constant (`[]`, `null`, `false`, `{}`);
 //
 // — and fails on each one that has no row in DECISIONS below: a counterpart
-// the aside has (checked: the named text is in the named file), or "n/a: …"
-// saying why an aside goes without. A new chat-only branch, component or
+// the aside has (checked: the named text is in the named file), ~~or "n/a: …"
+// saying why an aside goes without~~ (item 1192: an ASIDE_GAPS key, or his
+// answered blocker — an agent's reason no longer writes one off). A new chat-only branch, component or
 // source field fails CI until someone decides its aside behaviour. The
 // backend's half (hooks, flags, MCP servers, AgentSpec fields) is
 // `crates/nightloom-service/src/agent/aside_parity.rs`. The composer's
@@ -32,6 +34,9 @@ const env = (globalThis as unknown as { process?: { env: Record<string, string |
 // `fileURLToPath`, not `.pathname`: on Windows the pathname is `/D:/…` (item 1021).
 const ROOT = env.PARITY_ROOT ?? fileURLToPath(new URL("..", import.meta.url));
 const read = (rel: string): string => readFileSync(`${ROOT.replace(/[\\/]$/, "")}/${rel}`, "utf8");
+// Item 1192: his blockers, beside the worktrees on his Mac (as asideHidden1056.test.ts finds them).
+const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+const BLOCKERS = [`${cwd}/../../../nightshift-code/blockers/`, `${cwd}/../../../../nightshift-code/blockers/`];
 /** A counterpart's file, or nothing when the file is not there. */
 const readOr = (rel: string) => {
   try {
@@ -42,58 +47,75 @@ const readOr = (rel: string) => {
 };
 
 /** What the aside does with each chat-only thing: `counterpart: <file> :: <text>`
- *  (the text must be in that file) or `n/a: <why>`. Keys: `<file>: <condition>`
+ *  (the text must be in that file), ~~or `n/a: <why>`~~ (item 1192: an agent's reason no longer writes a gap off)
+ *  `gap: <ASIDE_GAPS key>` (an open difference, listed for him, asideControls.ts), `his: <id>` (his answered
+ *  blocker), `within: <key>` (a piece inside a decided branch) or `branch` (a branch whose pieces each have a row). Keys: `<file>: <condition>`
  *  for a gated branch, `<file>: <condition> > <Component>` for a component in
  *  one, `source.<field>` for a TranscriptSource field. */
 const DECISIONS: Record<string, string> = {
   // --- the composer (Composer.svelte) ---
   "lib/Composer.svelte: !aside && app.activeSessionId": "counterpart: lib/Composer.svelte :: {:else if aside && app.activeSessionId}",
-  "lib/Composer.svelte: !aside && app.activeSessionId > PreviewChip":
-    "n/a: the preview is the chat's dev server (430); an aside's `preview` tool reaches the same chat's preview, whose chip the chat shows",
+  // ~~"n/a: the preview is the chat's dev server (430); an aside's `preview` tool reaches the same chat's preview, whose chip the chat shows"~~ — item 1192
+  "lib/Composer.svelte: !aside && app.activeSessionId > PreviewChip": "gap: composerChips",
   "lib/Composer.svelte: !aside && app.activeSessionId > BrowserChip": "counterpart: lib/Composer.svelte :: <BrowserChip chat={asideBrowserSession(",
-  "lib/Composer.svelte: !aside && app.activeSessionId > TurnCapChip":
-    "n/a: the message's usage cap (538) is set by the chat's brief hook, which an aside does not run (081)",
-  "lib/Composer.svelte: else of aside": "n/a: see each component below",
-  "lib/Composer.svelte: else of aside > Icon": "n/a: an icon inside the chat's own controls below",
+  // ~~"n/a: the message's usage cap (538) is set by the chat's brief hook, which an aside does not run (081)"~~ — item 1192
+  "lib/Composer.svelte: !aside && app.activeSessionId > TurnCapChip": "gap: composerChips",
+  // ~~"n/a: see each component below"~~ — item 1192
+  "lib/Composer.svelte: else of aside": "branch",
+  // ~~"n/a: an icon inside the chat's own controls below"~~ — item 1192
+  "lib/Composer.svelte: else of aside > Icon": "within: lib/Composer.svelte: else of aside",
   "lib/Composer.svelte: else of aside > FilamentMark": "counterpart: lib/Composer.svelte :: <FilamentMark kind=\"aside\" />",
-  "lib/Composer.svelte: else of aside > CouncilPopover":
-    "n/a: a council (149) seats several models on the chat's message; an aside is one question on the chat's warm cache (283: no council)",
-  "lib/Composer.svelte: else of aside > ScheduleMenu":
-    "n/a: a scheduled send (548) is the chat's next message at a time; an aside answers now (283: no schedule ▾)",
-  "lib/Composer.svelte: !aside && handoff.noStartPromptChat !== null && handoff.noStartPromptChat === app.activeSessionId && !text":
-    "n/a: the note of a chat continued from a hand-off (086); an aside is never continued from one",
-  "T.isChat && app.checkpoint && checkpointOwner(T.userIndexes, app.checkpoint) === item.index > Icon": "n/a: as its branch",
-  "T.isChat > AsideLayer": "n/a: the layer that draws asides over the chat; an aside does not hold asides of its own",
+  // ~~"n/a: a council (149) seats several models on the chat's message; an aside is one question on the chat's warm cache (283: no council)"~~ — item 1192
+  "lib/Composer.svelte: else of aside > CouncilPopover": "counterpart: lib/Composer.svelte :: onsend={(p) => void submitAsideCouncil(p)}",
+  // ~~"n/a: a scheduled send (548) is the chat's next message at a time; an aside answers now (283: no schedule ▾)"~~ — item 1192
+  "lib/Composer.svelte: else of aside > ScheduleMenu": "counterpart: lib/aside1056parity.dom.test.ts :: scheduleSend: (r) =>",
+  // ~~"n/a: the note of a chat continued from a hand-off (086); an aside is never continued from one"~~ — item 1192
+  "lib/Composer.svelte: !aside && handoff.noStartPromptChat !== null && handoff.noStartPromptChat === app.activeSessionId && !text": "gap: composerChips",
+  // ~~"n/a: as its branch"~~ — item 1192
+  "T.isChat && app.checkpoint && checkpointOwner(T.userIndexes, app.checkpoint) === item.index > Icon": "within: T.isChat && app.checkpoint && checkpointOwner(T.userIndexes, app.checkpoint) === item.index",
+  // ~~"n/a: the layer that draws asides over the chat; an aside does not hold asides of its own"~~ — item 1192
+  "T.isChat > AsideLayer": "gap: askAsideInAside",
   // --- the shared transcript (Transcript.svelte / TranscriptClassic.svelte) ---
-  "T.isChat && app.checkpoint && checkpointOwner(T.userIndexes, app.checkpoint) === item.index":
-    "n/a: a checkpoint fork starts from the chat's own messages; an aside's exchanges are not the chat's log (104)",
-  "T.isChat": "n/a: see each component below",
+  // ~~"n/a: a checkpoint fork starts from the chat's own messages; an aside's exchanges are not the chat's log (104)"~~ — item 1192
+  "T.isChat && app.checkpoint && checkpointOwner(T.userIndexes, app.checkpoint) === item.index": "gap: checkpoint",
+  // ~~"n/a: see each component below"~~ — item 1192
+  "T.isChat": "branch",
   "T.isChat > AskHandBack": "counterpart: lib/asideAsk.svelte.ts :: resolveAsideApproval",
   // ~~n/a: "an aside … asks in its answer"~~ (struck 2026-11-30, item 1054: its answer's <ask> showed with no X).
   "T.isChat > TurnAskHost": "counterpart: lib/Transcript.svelte :: <TurnAskHost of={T.src.turnAsk} />",
-  "T.isChat && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms":
-    "n/a: the 85% stop line holds the chat's turn (189); an aside runs only while the chat's turn does not (the agent lock)",
-  "T.isChat && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms > BudgetStopCard": "n/a: as its branch",
+  // ~~"n/a: the 85% stop line holds the chat's turn (189); an aside runs only while the chat's turn does not (the agent lock)"~~ — item 1192
+  "T.isChat && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms": "gap: budgetStop",
+  // ~~"n/a: as its branch"~~ — item 1192
+  "T.isChat && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms > BudgetStopCard": "within: T.isChat && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms",
   "T.isChat && app.error": "counterpart: lib/AsideTranscript.svelte :: aside-stalled",
-  "T.isChat && app.rewindRestore && !app.rewindRestore.auto && app.rewindRestore.session === app.activeSessionId":
-    "counterpart: lib/AsideTranscript.svelte :: rewind",
+  // ~~"counterpart: lib/AsideTranscript.svelte :: rewind"~~ — item 1192
+  "T.isChat && app.rewindRestore && !app.rewindRestore.auto && app.rewindRestore.session === app.activeSessionId": "gap: rewoundWrites",
   // Item 1153: the card is its own component now (same decision as before).
-  "T.isChat > RewoundFilesCard":
-    "n/a: the rewound files are the chat's checkpoints; an aside's changes go to the chat as a note (775)",
+  // ~~"n/a: the rewound files are the chat's checkpoints; an aside's changes go to the chat as a note (775)"~~ — item 1192
+  "T.isChat > RewoundFilesCard": "gap: rewoundWrites",
   "T.isChat && !app.connection && app.connectError && !app.connecting":
     "counterpart: lib/AsideTranscript.svelte :: An aside is answered by Claude Code — connect it to ask",
   // Item 1120: a ChatGPT (Codex) chat's plan-limit line. Asides run on Claude only (`engineCaps` asides).
-  "T.isChat && codexLimitOf(app.activeSessionId)": "n/a: the line is a ChatGPT chat's turn stopped by its plan limit; an aside never runs on ChatGPT (engineCaps: asides)",
-  "T.isChat > ChatDividers": "n/a: dividers mark the chat's log (its compactions and cuts); an aside has no log of its own",
-  "T.isChat > SessionCutNotice": "n/a: the chat's own session cut; an aside forks whatever the chat has",
-  "T.isChat > KeepWarmNotice": "counterpart: lib/Composer.svelte :: asideHit",
+  // ~~"n/a: the line is a ChatGPT chat's turn stopped by its plan limit; an aside never runs on ChatGPT (engineCaps: asides)"~~ — item 1192
+  "T.isChat && codexLimitOf(app.activeSessionId)": "gap: chatgptOnly",
+  // ~~"n/a: dividers mark the chat's log (its compactions and cuts); an aside has no log of its own"~~ — item 1192
+  "T.isChat > ChatDividers": "gap: logLines",
+  // ~~"n/a: the chat's own session cut; an aside forks whatever the chat has"~~ — item 1192
+  "T.isChat > SessionCutNotice": "gap: logLines",
+  // ~~"counterpart: lib/Composer.svelte :: asideHit"~~ — item 1192
+  "T.isChat > KeepWarmNotice": "gap: keepWarmNotice",
   // --- the TranscriptSource the aside hands the shared transcript ---
   "source.approvals": "counterpart: lib/AsideTranscript.svelte :: approvals: asideApprovals(",
-  "source.chat": "n/a: an aside is not a chat; `runFrom` names the chat it belongs to",
-  "source.cliSession": "n/a: an aside forks the chat's session and keeps no session of its own (081)",
-  "source.liveModel": "n/a: an aside's answer is drawn under the model it ran on once it lands (283); its composer's picker shows the pick meanwhile",
-  "source.livePick": "n/a: the chat's picker; an aside's own is in its composer (283)",
-  "source.chatActions": "n/a: branch, fork and edit act on the chat's log; an aside's rewind/edit/retry are its `actions`",
+  // ~~"n/a: an aside is not a chat; `runFrom` names the chat it belongs to"~~ — item 1192
+  "source.chat": "counterpart: lib/AsideTranscript.svelte :: runFrom: { chat: owner",
+  // ~~"n/a: an aside forks the chat's session and keeps no session of its own (081)"~~ — item 1192
+  "source.cliSession": "gap: toolImages",
+  // ~~"n/a: an aside's answer is drawn under the model it ran on once it lands (283); its composer's picker shows the pick meanwhile"~~ — item 1192
+  "source.liveModel": "gap: liveModel",
+  // ~~"n/a: the chat's picker; an aside's own is in its composer (283)"~~ — item 1192
+  "source.livePick": "gap: liveModel",
+  // ~~"n/a: branch, fork and edit act on the chat's log; an aside's rewind/edit/retry are its `actions`"~~ — item 1192
+  "source.chatActions": "gap: editReply",
 };
 
 /** Every chat-only branch of a Svelte file's markup: its condition and the components inside it. */
@@ -210,7 +232,7 @@ describe("919: every chat-only thing in the window has its aside behaviour decid
 
   it("every chat-only branch, component and source field has a row", () => {
     const missing = chatOnlyKeys().filter((k) => !(k in DECISIONS));
-    expect(missing, `decide each in DECISIONS (asideParity919.test.ts): a counterpart in asides, or n/a with why`).toEqual([]);
+    expect(missing, `decide each in DECISIONS (asideParity919.test.ts): a counterpart in asides, an ASIDE_GAPS key, or his answered blocker`).toEqual([]);
   });
 
   it("every counterpart it names is there", () => {
@@ -219,7 +241,22 @@ describe("919: every chat-only thing in the window has its aside behaviour decid
     for (const [k, v] of Object.entries(DECISIONS)) {
       if (!keys.has(k)) continue;
       const m = /^counterpart: (\S+) :: ([\s\S]+)$/.exec(v);
-      if (!m && !v.startsWith("n/a: ")) broken.push(`${k}: not a decision: ${v}`);
+      const gap = /^gap: (\w+)$/.exec(v);
+      const within = /^within: ([\s\S]+)$/.exec(v);
+      if (gap) {
+        if (!(gap[1]! in ASIDE_GAPS)) broken.push(`${k}: ${gap[1]} is not in ASIDE_GAPS`);
+      } else if (within) {
+        if (!(within[1]! in DECISIONS) || !/^(gap: |his: |counterpart: |branch$)/.test(DECISIONS[within[1]!]!)) broken.push(`${k}: within an undecided ${within[1]}`);
+      } else if (v === "branch") {
+        if (!Object.keys(DECISIONS).some((o) => o.startsWith(`${k} > `))) broken.push(`${k}: a branch with no pieces`);
+      } else if (/^his: \d+$/.test(v)) {
+        const id = v.slice(5);
+        const dir = BLOCKERS.find((d) => existsSync(d));
+        if (dir) {
+          const f = readdirSync(dir).find((n: string) => n.startsWith(`${id}-`));
+          if (!f || !/status:\s*answered/.test(readFileSync(dir + f, "utf8"))) broken.push(`${k}: blocker ${id} is not one of his answered ones`);
+        }
+      } else if (!m) broken.push(`${k}: not a decision (an agent's n/a no longer counts, item 1192): ${v}`);
       else if (m && !readOr(m[1]).includes(m[2])) broken.push(`${k}: no counterpart — ${m[1]} lacks ${m[2]}`);
     }
     expect(broken).toEqual([]);

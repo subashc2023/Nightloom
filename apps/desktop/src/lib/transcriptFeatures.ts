@@ -13,17 +13,22 @@
  * is the same list for the composer.
  */
 
+import { ASIDE_GAPS } from "./asideControls";
+
 export type Where =
   | { in: "shared" }
-  /** Drawn in the chat only, with why an aside has no use for it. */
-  | { in: "mainOnly"; why: string }
+  /** ~~Drawn in the chat only, with why an aside has no use for it.~~ Item 1192: drawn in the chat only — either his
+   *  answered blocker approved it (`blocker`), or it is an open gap (`gap`, a key of `ASIDE_GAPS`). An agent's
+   *  reason alone no longer writes a feature off. */
+  | { in: "mainOnly"; why: string; gap?: string; blocker?: number }
   /** The aside's own, added by `AsideTranscript.svelte` / its frame. */
   | { in: "asideOnly" }
   /** Should be shared and is not yet: what is missing. */
   | { in: "pending"; why: string };
 
 const shared: Where = { in: "shared" };
-const mainOnly = (why: string): Where => ({ in: "mainOnly", why });
+/** Item 1192: a chat-only feature is an open gap of `ASIDE_GAPS` (its words are the why). */
+const gap = (key: string): Where => ({ in: "mainOnly", why: ASIDE_GAPS[key] ?? "", gap: key });
 const asideOnly: Where = { in: "asideOnly" };
 
 /** The feature table (the 674 map's §1, as built). */
@@ -56,30 +61,36 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "pending bubbles (a message held mid-answer)": shared,
   "usage-limit pause card": shared,
   "drop files on the transcript": shared,
-  "versions of an edited message": mainOnly("versions are session forks; an aside's edit replaces in place"),
-  "in-place versions of a message stopped before reply text (item 1117)": mainOnly("read from the chat's log rewinds; an aside's Ask again already replaces in place"),
-  "edit a reply's text, remove a block or a turn, restore": mainOnly("an aside keeps no context of its own to edit"),
-  "save an edit in place": mainOnly("an aside's exchanges travel as text; Ask again replaces them"),
-  "fork helpers from here, checkpoint line": mainOnly("an aside has no session of its own"),
-  "ask aside on a selection, aside cards": mainOnly("an aside of an aside has no context to fork from"),
-  "comment on a selection (item 754): chips over the chat's box": mainOnly("comments collect in the chat's message box; an aside's thread has Reply for its own box"),
+  "versions of an edited message": gap("versions"),
+  "in-place versions of a message stopped before reply text (item 1117)": gap("versions"),
+  "edit a reply's text, remove a block or a turn, restore": gap("editReply"),
+  "save an edit in place": gap("editReply"),
+  "fork helpers from here, checkpoint line": gap("checkpoint"),
+  "ask aside on a selection, aside cards": gap("askAsideInAside"),
+  "comment on a selection (item 754): chips over the chat's box": gap("comments"),
   "turn-end question card with its X (items 753, 1032, 1054)": shared,
-  "approval prompts, answer hand-back": mainOnly("an aside runs without prompts"),
-  "budget stop card": mainOnly("the 85% hold is on the chat's turn"),
-  "rewound-writes card": mainOnly("an aside writes nothing"),
-  "rewind restore-files card (item 765)": mainOnly("an aside's exchanges have no turn snapshots; its rewind is the window's own"),
-  "message tools greyed on a ChatGPT chat, with the reason (item 1120)": mainOnly("an aside runs on Claude only, so its tools are never greyed by the engine"),
-  "Rewind, Edit and Redo greyed at a message sent into a running reply on a ChatGPT chat (1121 review)": mainOnly(
-    "an aside's messages are its own questions, never sent into a running reply of the chat",
-  ),
-  "ChatGPT plan-limit line (item 1120)": mainOnly("a turn stopped by the ChatGPT plan's limit is a ChatGPT chat's; an aside runs on Claude only"),
-  "subagent groups, council chip, next-chat hand-off": mainOnly("chat-turn features"),
-  "tool-result images, attachments opened as tabs": mainOnly("no session file to read them from"),
-  "keep-warm notice": mainOnly("the chat's cache; the aside rides it"),
-  "connect error card, error banner": mainOnly("the chat's connection; an aside's error is a note under its exchange, in the same look"),
-  "continued-from line": mainOnly("a chat's lineage"),
-  "left-it open at the newest reply (item 771)": mainOnly("the nudge asks about listed chats; an aside is a thread inside one"),
-  "session-cut notice (item 703), resumed": mainOnly("an aside runs no subagents to cut"),
+  // ~~mainOnly("an aside runs without prompts")~~ — item 1192: an aside's tool calls ask through `asideApprovals` /
+  // `resolveAsideApproval` into the same ApprovalPrompt (asideParity919 checks the counterparts).
+  "approval prompts, answer hand-back": shared,
+  "budget stop card": gap("budgetStop"),
+  "rewound-writes card": gap("rewoundWrites"),
+  "rewind restore-files card (item 765)": gap("rewoundWrites"),
+  "message tools greyed on a ChatGPT chat, with the reason (item 1120)": gap("chatgptOnly"),
+  "Rewind, Edit and Redo greyed at a message sent into a running reply on a ChatGPT chat (1121 review)": gap("chatgptOnly"),
+  "ChatGPT plan-limit line (item 1120)": gap("chatgptOnly"),
+  "subagent groups, council chip, next-chat hand-off": gap("subagents"),
+  // ~~"tool-result images, attachments opened as tabs": mainOnly("no session file to read them from")~~ — split
+  // 2026-12-05 (item 1192): his pictures and files in a question open in the viewer (read from the aside's turn).
+  "his pictures and files open in the viewer (item 1192)": shared,
+  "tool-result images": gap("toolImages"),
+  // ~~mainOnly("the chat's cache; the aside rides it")~~ — item 1192: an open gap (the box's chip is not the line).
+  "keep-warm notice": gap("keepWarmNotice"),
+  // ~~mainOnly("the chat's connection; an aside's error is a note under its exchange, in the same look")~~ — item 1192: the aside draws its own connect line and stalled note
+  // (asideParity919 checks both counterparts).
+  "connect error card, error banner": shared,
+  "continued-from line": gap("logLines"),
+  "left-it open at the newest reply (item 771)": gap("logLines"),
+  "session-cut notice (item 703), resumed": gap("logLines"),
   "queued / stalled notice, one aside at a time": asideOnly,
   "stopped-here mark, error under an exchange": asideOnly,
   "quoted passage at the head, Fold into thread at the end": asideOnly,
@@ -140,7 +151,8 @@ export const KIND_GUARDS = {
   // 9 since item 771: "left it?"'s Open at the newest reply, the chat's only.
   // 10 since item 1056: the aside's ~~disabled~~ Fork helpers (blocker 2392; built 2026-12-01, same guard).
   // 12 since item 1117: the in-place versions' ‹ n/N › and the bubble showing an earlier one (log versions; an aside has none).
-  inAside: 12,
+  // 10 since item 1192: the bubble's pictures and files open in the viewer in an aside too (two guards gone).
+  inAside: 10,
   // 12 since item 1120: the greyed Fork button and the message tools' reasons on a ChatGPT chat, classified above.
   // 13 since the 1121 review: a ChatGPT chat's messages sent into a running reply (Rewind, Edit, Redo greyed), classified above.
   "src.chatActions": 13,
@@ -149,7 +161,7 @@ export const KIND_GUARDS = {
 /** The table as markdown rows, for a report. */
 export function featureTable(): string {
   const say = (w: Where) =>
-    w.in === "shared" ? "main and aside" : w.in === "asideOnly" ? "aside only" : w.in === "mainOnly" ? `main only — ${w.why}` : `not yet in asides — ${w.why}`;
+    w.in === "shared" ? "main and aside" : w.in === "asideOnly" ? "aside only" : w.in === "mainOnly" ? `main only — ${w.blocker ? `his blocker ${w.blocker}` : `open gap: ${w.why}`}` : `not yet in asides — ${w.why}`;
   return Object.entries(TRANSCRIPT_FEATURES)
     .map(([name, w]) => `| ${name} | ${say(w)} |`)
     .join("\n");

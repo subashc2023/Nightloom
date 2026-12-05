@@ -7,6 +7,11 @@
  *    an aside's. A control missing from the aside's box fails here. WHEN YOU ADD A CONTROL TO THE CHAT'S COMPOSER,
  *    ADD ITS ROW HERE — an aside must draw it too (enabled, or disabled naming the blocker that asks him).
  * 2. ASIDE_HIDDEN's guard is asideHidden1056.test.ts.
+ * 3. Item 1192 (his "what happened to making sure asides have the same functionality as main chats … for the trillionth
+ *    time"): the TRANSCRIPT, mounted — the chat's (`Transcript` on `chatSource()`) and an aside's (`AsideTranscript`,
+ *    tab and card frames) on the same exchange (his question with a picture and a file; a reply with a link, code,
+ *    maths, a table). Every control drawn in the chat must be drawn in the aside, and each ASIDE_PROBES behaviour must
+ *    act the same — or name an ASIDE_GAPS entry (ASIDE_CONTROL_GAPS) or his answered blocker (APPROVED_BY).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, tick, unmount } from "svelte";
@@ -20,8 +25,11 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {}, emit: as
 await import("./asides.svelte");
 const { app } = await import("./state.svelte");
 const { drafts } = await import("./drafts.svelte");
-const { ASIDE_PENDING } = await import("./asideControls");
+const { ASIDE_PENDING, ASIDE_GAPS, ASIDE_CONTROL_GAPS, ASIDE_CONTROL_SAME, APPROVED_BY, ASIDE_PROBES, controlSignatures } = await import("./asideControls");
+const { attachmentBytes } = await import("./attachments.svelte");
 const Composer = (await import("./Composer.svelte")).default;
+const Transcript = (await import("./Transcript.svelte")).default;
+const AsideTranscript = (await import("./AsideTranscript.svelte")).default;
 
 /** The chat's composer controls: name → how to find it in a mounted box. */
 const MAIN_CONTROLS: Record<string, (root: HTMLElement) => Element | null | undefined> = {
@@ -136,4 +144,137 @@ describe("1056: a scheduled message in an aside's box goes into that aside", () 
     // The live aside (the store's proxy) has the new exchange with his words.
     expect(app.asides[0]!.turns.at(-1)?.question).toBe("check the logs again");
   });
+});
+
+const CHAT = "chat-1192";
+const env = (globalThis as unknown as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const QUESTION = "what does this show?";
+const ANSWER = [
+  "It shows **one pixel** — see [the docs](https://example.com/docs) and $e^{i\\pi}+1=0$.",
+  "",
+  "```sh",
+  "echo hello",
+  "```",
+  "",
+  "| a | b |",
+  "|---|---|",
+  "| 1 | 2 |",
+].join("\n");
+const IMG = { media_type: "image/png", data: PNG };
+const DOC = { media_type: "text/plain", name: "notes.txt", data: "aGVsbG8=" };
+
+function chatEvents() {
+  return [
+    { event: "user_message", text: QUESTION, images: [IMG], documents: [DOC], at: 1 },
+    {
+      event: "assistant_message",
+      blocks: [{ type: "text", text: ANSWER }],
+      model: "claude-opus-5",
+      usage: { input_tokens: 10, output_tokens: 3 },
+      at: 2,
+    },
+    { event: "turn_end", at: 3 },
+  ] as never[];
+}
+function asideOf() {
+  return {
+    id: 1192,
+    uid: "uid-1192",
+    quote: null,
+    draft: false,
+    anchor: null,
+    turns: [
+      {
+        seq: 119_200,
+        question: QUESTION,
+        attachments: [
+          { kind: "image", name: "image.png", ...IMG },
+          { kind: "document", ...DOC },
+        ],
+        partial: ANSWER,
+        answer: ANSWER,
+        error: null,
+        cancelled: false,
+        cacheRead: 0,
+        startedAt: 1,
+        model: "claude-opus-5",
+      },
+    ],
+  } as never;
+}
+
+let mounted1192: ReturnType<typeof mount>[] = [];
+async function settle(): Promise<void> {
+  for (let i = 0; i < 4; i++) {
+    flushSync();
+    await tick();
+  }
+  flushSync();
+}
+// The chat drawn with no asides open: its AsideLayer would draw the aside's own card (an aside's controls) over it.
+let parked: typeof app.asides = [];
+async function drawChat(): Promise<HTMLElement> {
+  parked = app.asides.length ? app.asides : parked;
+  app.asides = [];
+  const host = document.createElement("div");
+  host.className = "host-chat";
+  document.body.appendChild(host);
+  mounted1192.push(mount(Transcript, { target: host, props: {} }));
+  await settle();
+  return host;
+}
+async function drawAside(frame: "full" | "compact"): Promise<HTMLElement> {
+  const host = document.createElement("div");
+  host.className = `host-aside-${frame}`;
+  document.body.appendChild(host);
+  if (!app.asides.length) app.asides = parked;
+  const aside = app.asides[0]!;
+  mounted1192.push(mount(AsideTranscript, { target: host, props: { aside, open: true, owner: CHAT, frame, scrollKey: `t-1192-${frame}` } }));
+  await settle();
+  return host;
+}
+
+describe("1192: the chat's transcript and an aside's, mounted on the same exchange", () => {
+beforeEach(() => {
+  localStorage.clear();
+  document.body.innerHTML = "";
+  app.activeSessionId = CHAT;
+  app.connection = { engine: "claude-code" } as never;
+  app.events = chatEvents();
+  app.busy = false;
+  app.toasts = [];
+  app.asides = [asideOf()];
+  app.tabs.floating = null;
+});
+afterEach(() => {
+  for (const m of mounted1192) unmount(m);
+  mounted1192 = [];
+  app.asides = [];
+  app.events = [];
+  app.tabs.floating = null;
+});
+
+  for (const frame of ["full", "compact"] as const) {
+    it(`frame ${frame}: no control drawn in the chat is missing from the aside`, async () => {
+      const chat = controlSignatures(await drawChat());
+      const asideSigs = controlSignatures(await drawAside(frame));
+      const aside = new Set(asideSigs);
+      if (env.DUMP_1192) console.log(JSON.stringify({ frame, chat, aside: asideSigs }));
+      expect(chat.length, "the chat's drawing has controls (the mount worked)").toBeGreaterThan(3);
+      const missing = [...new Set(chat)].filter((s) => !aside.has(s) && !aside.has(ASIDE_CONTROL_SAME[s] ?? "\u0000") && !((ASIDE_CONTROL_GAPS[s] ?? "") in ASIDE_GAPS) && !(s in APPROVED_BY));
+      expect(missing, "drawn in the chat and not in the aside — give the aside the same control (asideControls.ts)").toEqual([]);
+    });
+  }
+
+  for (const [name, probe] of Object.entries(ASIDE_PROBES)) {
+    it(`probe: ${name}`, async () => {
+      const chat = await probe(await drawChat(), { app, attachmentBytes });
+      app.tabs.floating = null;
+      document.body.innerHTML = "";
+      const aside = await probe(await drawAside("full"), { app, attachmentBytes });
+      expect(chat, `${name}: the chat's own result (the probe works)`).toBeTruthy();
+      expect(aside, `${name}: the aside must do what the chat does`).toEqual(chat);
+    });
+  }
 });
