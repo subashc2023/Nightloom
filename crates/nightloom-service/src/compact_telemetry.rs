@@ -158,6 +158,33 @@ pub struct CompactionLine {
     /// Item 1063: files in the code-written working set (fix B).
     #[serde(default)]
     pub working_set: usize,
+    /// Item 1156: the seed carried the last exchange word for word (its
+    /// section 8); `None` on a line written before that build.
+    #[serde(default)]
+    pub tail_kept: Option<bool>,
+    /// The section's characters as carried, his message's and the reply's
+    /// before any cut, and whether either was cut to head and tail.
+    #[serde(default)]
+    pub tail_chars: usize,
+    #[serde(default)]
+    pub tail_his_chars: usize,
+    #[serde(default)]
+    pub tail_reply_chars: usize,
+    #[serde(default)]
+    pub tail_cut: bool,
+}
+
+impl CompactionLine {
+    /// Item 1156: the last exchange's figures (`None`: no section 8).
+    pub fn note_tail(&mut self, tail: Option<&crate::compact_ledger::Tail>) {
+        self.tail_kept = Some(tail.is_some());
+        if let Some(t) = tail {
+            self.tail_chars = t.text.chars().count();
+            self.tail_his_chars = t.his_chars;
+            self.tail_reply_chars = t.reply_chars;
+            self.tail_cut = t.cut;
+        }
+    }
 }
 
 /// One "Continue from the full chat instead".
@@ -203,6 +230,23 @@ pub struct TurnLine {
     pub flags: Vec<String>,
     /// `ok`, `error` or `stopped`.
     pub outcome: String,
+    /// Item 1156: what his message answers, by 1156a's rules
+    /// (`notes/research/1156/mine.py` `classify`, ported in [`answer_kind`]):
+    /// `NUMBERED_ANSWERS`, `BARE_OK`, `CONTINUE`, `PICK_OPTION`,
+    /// `PASTED_WORK_TO_GRADE`, `PLAN_OR_STEP_REF`, `DRAFT_EDIT`, `CORRECTION`;
+    /// `None` when no rule fires (or a line from before the build).
+    #[serde(default)]
+    pub answers: Option<String>,
+    /// His message was short (at most [`TERSE_CHARS`]), the exam case's shape.
+    #[serde(default)]
+    pub terse: bool,
+    /// Item 1156: signs his message says the previous reply missed
+    /// ([`miss_labels`]): `correction`, `complaint`, `confused`, `repeat`.
+    #[serde(default)]
+    pub miss: Vec<String>,
+    /// The line was labelled by the 1156 build (old lines read as `false`).
+    #[serde(default)]
+    pub labelled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -360,6 +404,168 @@ pub fn undo_line(session: &Session, chat: &str, now: DateTime<Utc>) -> Option<Un
     })
 }
 
+/// Item 1156: a message this short is "terse" (his exam case: "1. b 2. c").
+pub const TERSE_CHARS: usize = 120;
+
+fn rx(r: &str) -> Regex {
+    Regex::new(r).expect("1156 label regex")
+}
+
+// 1156a's rules, from `notes/research/1156/mine.py` (OK, CONTINUE, PICK,
+// PLANREF, CORRECT, DRAFT, GRADE, NUMLINE, QUESTIONY), ported as written.
+static OK: LazyLock<Regex> = LazyLock::new(|| {
+    rx(
+        r"(?i)^(y|ya|yes+|yeah+|yep|yup|ok(ay)?|k|sure|go|go (for it|ahead)|do it|do that|ship it|sounds good|lgtm|perfect|approved?|that works|works|bet|alright|aight|sg|cool|great|nice|fine|proceed|yes (please|go|do it|go ahead)|ok (do it|go|go ahead)|yeah (do it|go|go ahead|sure))[\s.!]*$",
+    )
+});
+static CONTINUE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(
+        r"(?i)^(continue|next|keep going|go on|more|next one|next question|carry on|resume|and\??|then\??)[\s.!]*$",
+    )
+});
+static PICK: LazyLock<Regex> = LazyLock::new(|| {
+    rx(
+        r"(?i)\b(option|choice|approach|version|plan)\s*[a-e1-9]\b|\b(the )?(first|second|third|fourth|last|other) one\b|\bthat one\b|\bboth\b.{0,15}$|^\s*[a-e1-9]\s*[.!)]?\s*$|^\s*(do|go with|pick|take|use)\s+([a-e1-9](\s*(,|and|&|\+)\s*[a-e1-9])*)\b|^\s*[1-9]\s*(,|and|&|\+)\s*[1-9]",
+    )
+});
+static PLANREF: LazyLock<Regex> = LazyLock::new(|| {
+    rx(
+        r"(?i)\b(step|phase|part|point|question|q|number|no\.?|#)\s*[1-9]\b|\bthe plan\b|\byour (plan|list|suggestion|draft|proposal|outline|answer|explanation|example|last (message|reply|response))\b",
+    )
+});
+static CORRECT: LazyLock<Regex> = LazyLock::new(|| {
+    rx(
+        r"(?i)^\s*(no[,. ]|nah|nope|not (that|this|what)|i meant|wrong|that'?s (wrong|not)|actually[, ]|wait[, ])",
+    )
+});
+static DRAFT: LazyLock<Regex> = LazyLock::new(|| {
+    rx(
+        r"(?i)\b(reword|rephrase|shorter|longer|tone|make it|change (it|the|that)|rewrite|the (draft|email|message|paragraph|intro|ending|bio|post|essay|caption|line)|second paragraph|first paragraph|remove the|cut the)\b",
+    )
+});
+static DRAFT_PREV: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"(?i)\b(draft|email|message|post|bio|essay|paragraph)\b"));
+static GRADE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(
+        r"(?i)\b(check (my|this|it)|grade|is (this|that|it) (right|correct)|did i get|am i right|how did i do|here'?s my (answer|work|attempt|code)|my answers?)\b",
+    )
+});
+static NUMLINE: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"^\s*(\(?[1-9][0-9]?[.):]|\(?[a-hA-H][.)])\s+\S"));
+static QUESTIONY: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"(?i)\?|\b(try|exercise|problem|question|quiz|your turn|solve|answer)\b"));
+static OPTION_OR: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)\b(option|or)\b"));
+static CODE_END: LazyLock<Regex> = LazyLock::new(|| rx(r"(?m)[;{}]\s*$"));
+// 1100's miss-complaint regex (`bin/recall_report.py` COMPLAINT), as written.
+static COMPLAINT: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"(?ix)
+ \bi\s+(?:thought|thoguht|though)\s+(?:we|you|u|i)\b
+|\bi\s+(?:already|alr|literally|just)\s+(?:told|said|asked|mentioned)\b
+|\b(?:we|u|you)\s+(?:already|alr|literally)\s+(?:talked|discussed|decided|did|built|fixed|added|said|agreed)\b
+|\bdid\s+(?:you|u)\s+(?:already\s+)?(?:forget|miss)\b
+|\bas\s+i\s+(?:said|told|asked|mentioned)\b
+|\bi\s+(?:told|asked)\s+(?:you|u)\b
+|\bwe\s+(?:talked|tlaked|discussed)\s+(?:about\s+)?(?:this|that|it)\b
+")
+});
+// Item 1156 (spec: "what?"): a bare puzzled reply.
+static CONFUSED: LazyLock<Regex> = LazyLock::new(|| {
+    rx(
+        r"(?i)^\s*(what\s*\?*|huh\s*\?*|\?+|wdym\s*\?*|what do (you|u) mean\s*\?*|what are (you|u) (talking about|on about)\s*\?*)\s*[.!]*$",
+    )
+});
+
+fn numbered_lines(s: &str) -> usize {
+    s.lines().filter(|l| NUMLINE.is_match(l)).count()
+}
+
+fn tail_of(s: &str, n: usize) -> &str {
+    let start = s
+        .char_indices()
+        .rev()
+        .nth(n.saturating_sub(1))
+        .map_or(0, |(i, _)| i);
+    &s[start..]
+}
+
+/// Item 1156: 1156a's `classify` — what his message `his` answers in the
+/// reply before it (`prev`), or `None`. Same order, same thresholds.
+pub fn answer_kind(his: &str, prev: &str) -> Option<&'static str> {
+    let s = his.trim();
+    let n = s.chars().count();
+    let lines: Vec<&str> = s.lines().filter(|l| !l.trim().is_empty()).collect();
+    let prev_tail = tail_of(prev, 3000);
+    let listed = numbered_lines(s);
+    if listed >= 2
+        && n < 4000
+        && (numbered_lines(prev) >= 2 || QUESTIONY.is_match(prev_tail))
+        && lines.iter().filter(|l| NUMLINE.is_match(l)).count() >= (lines.len() / 3).max(2)
+    {
+        return Some("NUMBERED_ANSWERS");
+    }
+    if n <= 60 && OK.is_match(s) {
+        return Some("BARE_OK");
+    }
+    if n <= 40 && CONTINUE.is_match(s) {
+        return Some("CONTINUE");
+    }
+    if n <= 200 && PICK.is_match(s) && (numbered_lines(prev) >= 2 || OPTION_OR.is_match(prev)) {
+        return Some("PICK_OPTION");
+    }
+    if (n >= 600 || GRADE.is_match(s))
+        && (GRADE.is_match(s) || s.contains("```") || CODE_END.is_match(s))
+        && QUESTIONY.is_match(prev_tail)
+    {
+        return Some("PASTED_WORK_TO_GRADE");
+    }
+    if n <= 400 && PLANREF.is_match(s) {
+        return Some("PLAN_OR_STEP_REF");
+    }
+    if n <= 300 && DRAFT.is_match(s) && DRAFT_PREV.is_match(prev) {
+        return Some("DRAFT_EDIT");
+    }
+    if n <= 300 && CORRECT.is_match(s) {
+        return Some("CORRECTION");
+    }
+    None
+}
+
+fn norm(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Item 1156: signs that his message `his` says the reply before it
+/// missed: `correction` (1156a's CORRECT, at most 300 characters),
+/// `complaint` (1100's COMPLAINT), `confused` (a bare "what?"), `repeat`
+/// (he sends again, word for word, one of his `earlier` messages of 20
+/// characters or more — or a message holding one whole).
+pub fn miss_labels(his: &str, earlier: &[&str]) -> Vec<String> {
+    let s = his.trim();
+    let mut out = Vec::new();
+    if s.chars().count() <= 300 && CORRECT.is_match(s) {
+        out.push("correction".to_string());
+    }
+    if COMPLAINT.is_match(s) {
+        out.push("complaint".to_string());
+    }
+    if CONFUSED.is_match(s) {
+        out.push("confused".to_string());
+    }
+    let me = norm(s);
+    if me.chars().count() >= 20
+        && earlier.iter().any(|e| {
+            let e = norm(e);
+            e.chars().count() >= 20 && (e == me || me.contains(&e))
+        })
+    {
+        out.push("repeat".to_string());
+    }
+    out
+}
+
 /// A turn's own figures, from the engine's outcome.
 #[derive(Debug, Clone, Default)]
 pub struct TurnFigures {
@@ -411,11 +617,38 @@ pub fn turn_line(
         outcome: figures.outcome.clone(),
         ..Default::default()
     };
+    // Item 1156: his messages and the newest reply before this turn, for
+    // the labels (read here, never stored).
+    let mut earlier: Vec<&str> = Vec::new();
+    let mut prev = String::new();
+    for e in session.events().iter().take(since) {
+        match e {
+            SessionEvent::UserMessage { text, .. } => {
+                earlier.push(text);
+                prev.clear();
+            }
+            SessionEvent::AssistantMessage { blocks, .. } => {
+                for b in blocks {
+                    if let ContentBlock::Text { text } = b {
+                        if !prev.is_empty() {
+                            prev.push_str("\n\n");
+                        }
+                        prev.push_str(text);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     for e in session.events().iter().skip(since) {
         match e {
             SessionEvent::UserMessage { text, .. } => {
                 line.his_chars = text.chars().count();
                 line.flags = flags(text);
+                line.answers = answer_kind(text, &prev).map(str::to_string);
+                line.terse = line.his_chars <= TERSE_CHARS;
+                line.miss = miss_labels(text, &earlier);
+                line.labelled = true;
             }
             SessionEvent::AssistantMessage { blocks, .. } => {
                 for b in blocks {
@@ -1388,5 +1621,131 @@ mod tests {
         assert_eq!(meta["prompt_kind"], "first");
         assert_eq!(meta["model"], "sonnet");
         assert_eq!(meta["prompt_sha256"].as_str().unwrap().len(), 64);
+    }
+
+    /// Spec 1156's check: a compaction line carries the last exchange's
+    /// figures, and the first turns after it are labelled by 1156a's and
+    /// 1100's rules (what he answers, terse, the signs of a miss).
+    #[test]
+    fn a_compaction_records_its_tail_and_the_turns_after_it_are_labelled() {
+        let dir = scratch().join("telemetry");
+        let chat = "chat-1156";
+        let mut session = Session::new();
+        session.record_user_message("quiz me on heaps", vec![], vec![], false);
+        session.record_agent_session("claude-code", "cli-old");
+        session.record_assistant_priced(
+            "claude-opus",
+            vec![ContentBlock::Text {
+                text: "Quiz:\n1. What shape is a heap?\n2. What does insert cost?".into(),
+            }],
+            Some("end_turn".into()),
+            usage(1, 0, 0, 1),
+            None,
+        );
+        let mark = CompactMark {
+            from_session: "cli-old".into(),
+            record: "/p/.nightloom/compact/chat-1156/record.txt".into(),
+            turn: "T0002".into(),
+            trigger: None,
+        };
+        session.record_compact("seed".into(), 300_000, mark.clone());
+        let tail = crate::compact_ledger::Tail {
+            text: "\n\n## 8. x\nHIM (T0001):\nquiz me\n".into(),
+            his_chars: 16,
+            reply_chars: 58,
+            cut: false,
+        };
+        let mut c = CompactionLine {
+            at: Utc::now(),
+            chat: chat.into(),
+            ok: true,
+            n: 1,
+            ..Default::default()
+        };
+        c.note_tail(Some(&tail));
+        assert_eq!(
+            (
+                c.tail_kept,
+                c.tail_chars,
+                c.tail_his_chars,
+                c.tail_reply_chars,
+                c.tail_cut
+            ),
+            (Some(true), tail.text.chars().count(), 16, 58, false)
+        );
+        append(&dir, &Line::Compaction(Box::new(c))).unwrap();
+        let mut none = CompactionLine::default();
+        none.note_tail(None);
+        assert_eq!((none.tail_kept, none.tail_chars), (Some(false), 0));
+        // A line written before the build reads as "not known", not "not kept".
+        let old: CompactionLine = serde_json::from_str(
+            r#"{"at":"2026-12-02T00:00:00Z","chat":"c","model":null,"engine":"","trigger":"","surface":"","context_before":0,"record_bytes":0,"record_turns":0,"span_turns":0,"ledger_chars":0,"ledger_bytes":0,"ledger_sections":[],"his_carried":0,"seed_chars":0,"request":{"model":null,"input_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"output_tokens":0,"cost_usd":null,"latency_ms":0},"ok":true,"reason":null,"n":1,"merge":false,"from_session":"","turn":null,"total_ms":0,"archive":null}"#,
+        )
+        .unwrap();
+        assert_eq!(old.tail_kept, None);
+
+        let figures = TurnFigures {
+            outcome: "ok".into(),
+            ..Default::default()
+        };
+        let mut turn = |said: &str, reply: &str| -> TurnLine {
+            let before = session.events().len();
+            session.record_user_message(said, vec![], vec![], false);
+            session.record_assistant_priced(
+                "claude-opus",
+                vec![ContentBlock::Text { text: reply.into() }],
+                Some("end_turn".into()),
+                usage(1, 0, 0, 1),
+                None,
+            );
+            turn_line(&session, chat, before, &figures, Utc::now()).unwrap()
+        };
+        // Turn 1: the exam case — terse numbered answers to the quiz.
+        let l1 = turn("1. a complete binary tree\n2. O(log n)", "Both right.");
+        assert_eq!(l1.nth, 1);
+        assert_eq!(l1.answers.as_deref(), Some("NUMBERED_ANSWERS"));
+        assert!(l1.terse && l1.labelled && l1.miss.is_empty());
+        // Turn 2: a bare "what?".
+        let l2 = turn("what?", "I said both answers are right.");
+        assert_eq!((l2.nth, l2.miss.clone()), (2, vec!["confused".to_string()]));
+        // Turn 3: a correction that also says he said it already, and re-pastes it.
+        let l3 = turn(
+            "no, I already said: 1. a complete binary tree\n2. O(log n)",
+            "Sorry.",
+        );
+        assert_eq!(l3.answers.as_deref(), Some("CORRECTION"));
+        assert_eq!(l3.miss, vec!["correction", "complaint", "repeat"]);
+        append(&dir, &Line::Turn(l1)).unwrap();
+        let lines = read_all(&dir);
+        assert!(matches!(&lines[0], Line::Compaction(c) if c.tail_kept == Some(true)));
+        assert!(
+            matches!(&lines[1], Line::Turn(t) if t.answers.as_deref() == Some("NUMBERED_ANSWERS"))
+        );
+    }
+
+    /// 1156a's rules, ported: a sample of each kind and its near misses.
+    #[test]
+    fn answer_kinds_follow_1156a_s_rules() {
+        let quiz = "1. First?\n2. Second?";
+        assert_eq!(answer_kind("1. yes\n2. no", quiz), Some("NUMBERED_ANSWERS"));
+        assert_eq!(answer_kind("1. yes\n2. no", "Done."), None);
+        assert_eq!(answer_kind("ok do it", quiz), Some("BARE_OK"));
+        assert_eq!(answer_kind("next", "x"), Some("CONTINUE"));
+        assert_eq!(answer_kind("go with 2", quiz), Some("PICK_OPTION"));
+        assert_eq!(
+            answer_kind("step 3 again please", "x"),
+            Some("PLAN_OR_STEP_REF")
+        );
+        assert_eq!(
+            answer_kind("make it shorter", "Here is the email draft."),
+            Some("DRAFT_EDIT")
+        );
+        assert_eq!(answer_kind("nah, the other file", "x"), Some("CORRECTION"));
+        assert_eq!(answer_kind("thanks, that was helpful", "x"), None);
+        assert!(miss_labels("as I said, the heap", &[]).contains(&"complaint".to_string()));
+        assert!(
+            miss_labels("short", &["short"]).is_empty(),
+            "under 20 characters is no repeat"
+        );
     }
 }

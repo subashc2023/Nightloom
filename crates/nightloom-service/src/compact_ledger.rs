@@ -913,6 +913,9 @@ pub struct Plan {
     /// Item 1114: the lines of `his-messages.txt` the chat lives on
     /// (`None`: all); the seed copies those and the span's.
     pub his_lines: Option<usize>,
+    /// Item 1156 (his pick A, blocker 2463): his last message and the reply
+    /// after it, word for word, for the seed's last section.
+    pub tail: Option<Tail>,
 }
 
 /// Why a compaction did not happen.
@@ -1051,6 +1054,7 @@ where
     }
     let old_ledger = base.ledger;
     let text = span.text();
+    let tail = last_exchange(jsonl, &span.lines);
     let request = match &old_ledger {
         Some(old) => merge_request(old, &text),
         None => ledger_request(&text),
@@ -1063,6 +1067,7 @@ where
         request,
         working: working_set_with(jsonl, helpers),
         his_lines: base.his,
+        tail,
     })
 }
 
@@ -1651,6 +1656,9 @@ pub struct Done {
     /// The record's last turn id.
     pub turn: String,
     pub ledger_chars: usize,
+    /// Item 1156: the last exchange the seed carries word for word (`None`:
+    /// the span held no reply, so the seed has no section 8).
+    pub tail: Option<Tail>,
 }
 
 impl Plan {
@@ -1807,11 +1815,16 @@ impl Plan {
             return Err(e);
         }
         let record = f.record();
+        let mut seed = seed(&ledger, &his_live, &record, chat_id, &self.working);
+        if let Some(t) = &self.tail {
+            seed.push_str(&t.text);
+        }
         Ok(Done {
-            seed: seed(&ledger, &his_live, &record, chat_id, &self.working),
+            seed,
             record,
             turn: last,
             ledger_chars: ledger.chars().count(),
+            tail: self.tail,
         })
     }
 }
@@ -1838,6 +1851,150 @@ pub fn seed(ledger: &str, his: &str, record: &Path, chat_id: &str, working: &[Wo
         his.trim_end(),
         working_text(working).trim_end()
     )
+}
+
+/// Item 1156: the cap on the last exchange in the seed, in characters
+/// (~8k tokens at ~4 a token) — the 1156b eval's `CAP_CHARS`: a quarter
+/// for his message, three quarters for the reply, each cut past its share
+/// to its head and tail around a pointer into `record.txt`.
+pub const TAIL_CHARS: usize = 32_000;
+
+/// The seed's last section's heading (the eval's arm A, word for word).
+pub const TAIL_HEAD: &str =
+    "\n\n## 8. The last exchange before this compaction, copied by code word for word\n";
+
+/// Item 1156: the last exchange as the seed carries it, and its figures
+/// for telemetry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tail {
+    /// The section as appended to the seed ([`TAIL_HEAD`] and both parts).
+    pub text: String,
+    /// His message and the reply in characters, before any cut.
+    pub his_chars: usize,
+    pub reply_chars: usize,
+    /// Either part was over its share and cut to head and tail.
+    pub cut: bool,
+}
+
+/// `s` whole when it fits in `n` characters, else its first and last
+/// `n / 2` around a line naming where the whole message is.
+fn cap_middle(s: &str, n: usize, pointer: &str) -> (String, bool) {
+    let c: Vec<char> = s.chars().collect();
+    if c.len() <= n {
+        return (s.to_string(), false);
+    }
+    let h: String = c[..n / 2].iter().collect();
+    let t: String = c[c.len() - n / 2..].iter().collect();
+    (
+        format!("{h}\n\n[… cut by code; the whole message is in record.txt ({pointer})]\n\n{t}"),
+        true,
+    )
+}
+
+/// Every typed message of his and every reply, in order, as (his?, text):
+/// the eval's `messages` — a reply's text blocks joined across its tool
+/// calls, a question card's input added to its reply, tool results and
+/// `<…>` notices skipped — with what a compaction put on the wire taken
+/// off his ([`uncarried`]) and `<system-reminder>` blocks dropped.
+fn exchanges(jsonl: &str) -> Vec<(bool, String)> {
+    let mut out: Vec<(bool, String)> = Vec::new();
+    for line in jsonl.lines() {
+        let Ok(o) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if o.get("isSidechain").and_then(Value::as_bool) == Some(true)
+            || o.get("isMeta").and_then(Value::as_bool) == Some(true)
+        {
+            continue;
+        }
+        let his = match o.get("type").and_then(Value::as_str) {
+            Some("user") => true,
+            Some("assistant") => false,
+            _ => continue,
+        };
+        let mut txt = String::new();
+        match o.pointer("/message/content") {
+            Some(Value::String(s)) => txt.push_str(s),
+            Some(Value::Array(bs)) => {
+                if bs
+                    .iter()
+                    .any(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
+                {
+                    continue;
+                }
+                for b in bs {
+                    match b.get("type").and_then(Value::as_str) {
+                        Some("text") => {
+                            if !txt.is_empty() {
+                                txt.push('\n');
+                            }
+                            txt.push_str(b.get("text").and_then(Value::as_str).unwrap_or(""));
+                        }
+                        Some("tool_use")
+                            if b.get("name").and_then(Value::as_str) == Some("AskUserQuestion") =>
+                        {
+                            txt.push_str(&format!(
+                                "\n[question card] {}",
+                                b.get("input").cloned().unwrap_or(Value::Null)
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        let mut txt = clean(&txt);
+        if his {
+            txt = uncarried(&txt);
+        }
+        if txt.is_empty() || (his && txt.starts_with('<')) {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if !his && !last.0 => {
+                last.1.push_str("\n\n");
+                last.1.push_str(&txt);
+            }
+            _ => out.push((his, txt)),
+        }
+    }
+    out
+}
+
+/// Item 1156 (his pick A): the seed's section 8 — his last message and the
+/// reply after it, word for word, capped at [`TAIL_CHARS`] — from the CLI
+/// session text and the span's record lines (whose last HIM turn id the
+/// cut points at). `None` when the session holds no reply.
+pub fn last_exchange(jsonl: &str, span: &[String]) -> Option<Tail> {
+    let ms = exchanges(jsonl);
+    let reply_i = ms.iter().rposition(|m| !m.0)?;
+    let him_i = ms[..reply_i].iter().rposition(|m| m.0);
+    let tid = span
+        .iter()
+        .rev()
+        .find(|l| l.contains(" HIM "))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or("its last turns")
+        .to_string();
+    let mut text = String::from(TAIL_HEAD);
+    let (mut his_chars, mut cut) = (0, false);
+    if let Some(h) = him_i {
+        his_chars = ms[h].1.chars().count();
+        let (t, c) = cap_middle(&ms[h].1, TAIL_CHARS / 4, &tid);
+        cut |= c;
+        text.push_str(&format!("\nHIM ({tid}):\n{t}\n"));
+    }
+    let reply = &ms[reply_i].1;
+    let (t, c) = cap_middle(reply, TAIL_CHARS * 3 / 4, &format!("after {tid}"));
+    cut |= c;
+    text.push_str(&format!("\nAGENT (the reply after it):\n{t}\n"));
+    Some(Tail {
+        text,
+        his_chars,
+        reply_chars: reply.chars().count(),
+        cut,
+    })
 }
 
 /// The one line every later message carries on the wire (lab §5d).
@@ -1972,6 +2129,104 @@ mod tests {
             h.chars().count(),
             "- T0007 [Nov 30 11:05 AM] \"".chars().count() + 260 + 2
         );
+    }
+
+    /// Spec 1156's check: the seed ends with his last message and the reply
+    /// after it, word for word; past the cap each is cut to head and tail
+    /// around a pointer into the record.
+    #[test]
+    fn the_seed_carries_the_last_exchange_word_for_word_and_cuts_past_the_cap() {
+        let session = |his: &str, reply: &str| -> String {
+            format!(
+                "{}\n{}\n{}\n{}",
+                serde_json::json!({"type":"user","uuid":"u1","timestamp":"2026-12-04T08:00:00Z",
+                    "message":{"role":"user","content":"quiz me"}}),
+                serde_json::json!({"type":"assistant","uuid":"a1","timestamp":"2026-12-04T08:00:05Z",
+                    "message":{"role":"assistant","content":[{"type":"text","text":"Sure."}]}}),
+                serde_json::json!({"type":"user","uuid":"u2","timestamp":"2026-12-04T08:01:00Z",
+                    "message":{"role":"user","content": his}}),
+                serde_json::json!({"type":"assistant","uuid":"a2","timestamp":"2026-12-04T08:01:05Z",
+                    "message":{"role":"assistant","content":[
+                        {"type":"text","text": reply},
+                        {"type":"tool_use","id":"t","name":"AskUserQuestion","input":{"q":"Ready?"}}]}})
+            )
+        };
+        let dir = scratch();
+        let his = "Make it harder.\n\nFive questions.";
+        let reply = "Exam:\n\n1. Define a heap.\n2. Cost of insert?\n3. Cost of pop?";
+        let p = plan(Folder::new(dir.join("c")), &session(his, reply), &pst()).unwrap();
+        let done = p.finish(&ledger_reply(), "s-1", "chat-1").unwrap();
+        let tail = done.tail.clone().unwrap();
+        assert!(!tail.cut);
+        assert_eq!(
+            (tail.his_chars, tail.reply_chars),
+            (
+                his.chars().count(),
+                reply.chars().count() + "\n[question card] {\"q\":\"Ready?\"}".len()
+            )
+        );
+        let want = format!(
+            "{TAIL_HEAD}\nHIM (T0003):\n{his}\n\nAGENT (the reply after it):\n{reply}\n[question card] {{\"q\":\"Ready?\"}}\n"
+        );
+        assert!(
+            done.seed.ends_with(&want),
+            "seed tail:\n{}",
+            &done.seed[done.seed.len() - 300..]
+        );
+        assert!(
+            done.seed.starts_with(
+                &seed(
+                    &std::fs::read_to_string(dir.join("c/ledger.md")).unwrap(),
+                    "",
+                    &done.record,
+                    "chat-1",
+                    &[]
+                )[..RULE_HEADER.len()]
+            ),
+            "the rest of the seed is as before"
+        );
+
+        // Past the cap: his message keeps its first and last 4,000
+        // characters, the reply its first and last 12,000.
+        let his = format!("H{}h", "x".repeat(TAIL_CHARS));
+        let reply = format!("R{}r", "y".repeat(TAIL_CHARS));
+        let dir = scratch();
+        let p = plan(Folder::new(dir.join("c")), &session(&his, &reply), &pst()).unwrap();
+        let done = p.finish(&ledger_reply(), "s-1", "chat-1").unwrap();
+        let tail = done.tail.unwrap();
+        assert!(tail.cut);
+        assert_eq!(
+            (tail.his_chars, tail.reply_chars),
+            (
+                TAIL_CHARS + 2,
+                TAIL_CHARS + 2 + "\n[question card] {\"q\":\"Ready?\"}".len()
+            )
+        );
+        assert!(
+            tail.text
+                .contains("[… cut by code; the whole message is in record.txt (T0003)]")
+        );
+        assert!(
+            tail.text
+                .contains("[… cut by code; the whole message is in record.txt (after T0003)]")
+        );
+        assert!(tail.text.contains(&format!(
+            "\nHIM (T0003):\nH{}",
+            "x".repeat(TAIL_CHARS / 8 - 1)
+        )));
+        assert!(
+            tail.text
+                .contains(&format!("{}h\n\nAGENT", "x".repeat(TAIL_CHARS / 8 - 1)))
+        );
+        assert!(tail.text.chars().count() < TAIL_CHARS + 400);
+        assert!(done.seed.ends_with(&tail.text));
+
+        // No reply in the session: no section 8.
+        let only_his =
+            serde_json::json!({"type":"user","uuid":"u","timestamp":"2026-12-04T08:00:00Z",
+            "message":{"role":"user","content":"hello"}})
+            .to_string();
+        assert!(last_exchange(&only_his, &[]).is_none());
     }
 
     fn ledger_reply() -> String {
