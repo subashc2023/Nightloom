@@ -215,7 +215,10 @@ impl Helpers {
         let status = item.get("status").and_then(Value::as_str).unwrap_or("");
         let failed = matches!(status, "failed" | "interrupted");
         let prompt = item.get("prompt").and_then(Value::as_str).unwrap_or("");
-        let model = item.get("model").and_then(Value::as_str);
+        let model = item
+            .get("model")
+            .and_then(Value::as_str)
+            .filter(|m| !m.is_empty());
         let mut out = Vec::new();
         let opened = self.spawning.contains_key(id) || self.collab_open(thread, id);
         if !opened {
