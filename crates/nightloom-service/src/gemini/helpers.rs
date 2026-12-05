@@ -38,7 +38,6 @@ struct Launch {
     id: String,
     description: String,
     prompt: String,
-    kind: String,
     /// The helper's conversation id, once one of its calls named it.
     child: Option<String>,
     status: String,
@@ -157,7 +156,6 @@ impl Helpers {
                 id: id.clone(),
                 description,
                 prompt,
-                kind,
                 child: None,
                 status: "running".into(),
                 started: Instant::now(),
@@ -253,11 +251,6 @@ impl Helpers {
         }
         out
     }
-
-    #[cfg(test)]
-    fn kind(&self, i: usize) -> &str {
-        &self.launches[i].kind
-    }
 }
 
 #[cfg(test)]
@@ -299,7 +292,11 @@ mod tests {
         let mut done = launch.clone();
         done["status"] = json!("completed");
         seen.extend(h.take(&done, true).expect("a launch"));
-        assert_eq!(h.kind(0), "research");
+        let TurnEvent::ToolCall { input, .. } = &seen[0] else {
+            panic!("the launch row")
+        };
+        assert_eq!(input["kind"], "research");
+        assert_eq!(input["subagent_type"], HELPER_TYPE);
         // The chat's own call is not a helper's.
         assert!(
             h.take(&json!({ "toolCallId": "call_9", "kind": "execute" }), true)
