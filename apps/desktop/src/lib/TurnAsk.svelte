@@ -140,13 +140,31 @@
     flyAnswer(shell, pickedRow(), answer, { stamp: "Added to reply", land: true });
     onstage(answer, held);
   }
-  /** Shift+Enter anywhere on the card: Add to reply (Enter alone still sends). */
+  /** Shift+Enter anywhere on the card: Add to reply (Enter alone still sends). Item 1187 (his "the shift enter
+   *  situation thing" does not work): ~~not in an option's comment~~ — there too; the comment's Shift+Enter typed
+   *  nothing (its Enter never types a newline), so it was a dead key. */
   function onShiftEnter(e: KeyboardEvent) {
-    if (!onstage || e.key !== "Enter" || !e.shiftKey || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-    if ((e.target as HTMLElement | null)?.closest(".aq-cmin")) return;
+    if (!onstage || e.key !== "Enter" || !e.shiftKey || e.isComposing || e.keyCode === 229 || e.metaKey || e.ctrlKey || e.altKey) return;
     e.preventDefault();
     e.stopPropagation();
-    if (ready) onstageClick();
+    if (ready && queued === null) onstageClick();
+  }
+  /** Item 1187: Enter with the focus on the card but outside a question (its text, its foot, the card itself after
+   *  a click on it) sends, as Send ↵ says — the question's own keys (AskQuestions) have taken theirs first. */
+  function onCardEnter(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229 || e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target as HTMLElement | null;
+    if (t?.closest("button, textarea, input, a[href]")) return;
+    e.preventDefault();
+    if (ready && queued === null) onquick();
+  }
+  /** Item 1187: a click on the card's text keeps the keys on the card — WebKit leaves the focus on the page then,
+   *  where Enter went to the message box (item 387) and Shift+Enter to nothing. */
+  function holdFocus(e: MouseEvent) {
+    const t = e.target as HTMLElement | null;
+    if (!shell || t?.closest("button, textarea, input, label, a[href], [contenteditable]")) return;
+    if (window.getSelection()?.toString()) return;
+    shell.focus({ preventScroll: true });
   }
 </script>
 
@@ -154,7 +172,8 @@
   <button type="button" class="ta-x" aria-label="Dismiss this question without answering" use:tip={"Dismiss — no answer sent\nShow brings it back"} onclick={() => ondismiss?.()}><Icon name="x" size={12} /></button>
 {/snippet}
 
-<div class="turn-ask lk-shell" class:sending={sending || queued !== null} data-queued={queued !== null ? "1" : undefined} data-turn-ask={idBase} data-stack={stack ? "1" : undefined} aria-busy={sending || queued !== null} bind:this={shell} onkeydowncapture={onShiftEnter}>
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div class="turn-ask lk-shell" class:sending={sending || queued !== null} data-queued={queued !== null ? "1" : undefined} data-turn-ask={idBase} data-stack={stack ? "1" : undefined} aria-busy={sending || queued !== null} bind:this={shell} tabindex="-1" data-keycard onkeydowncapture={onShiftEnter} onkeydown={onCardEnter} onclick={holdFocus}>
   <AskLock />
   <AskQuestions
     {questions}
@@ -191,6 +210,10 @@
 </div>
 
 <style>
+  /* Item 1187: focused by a click on its text (so its keys stay its own); no ring for that. */
+  .turn-ask:focus {
+    outline: none;
+  }
   .turn-ask {
     margin: 14px 0 6px;
     padding: 14px 16px;
