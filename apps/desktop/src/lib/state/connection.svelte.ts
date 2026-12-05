@@ -9,7 +9,7 @@ import { probeAuth } from "../claudeAuth.svelte";
 import { chatIsCold } from "../promptVersions";
 import { CONNECT_DEADLINE_MS, withDeadline } from "../deadline";
 import type { PromptLayer, ProviderInfo } from "../types";
-import { refreshCodexPlan, refreshPlanUsage } from "./usage.svelte";
+import { refreshCodexPlan, refreshGeminiPlan, refreshPlanUsage } from "./usage.svelte";
 import { refreshGemini } from "../geminiState.svelte";
 import { cli } from "../cliUpdate.svelte";
 import { currentCliVersion } from "../modelSeen";
@@ -535,6 +535,8 @@ export async function applyGeminiDraft(): Promise<void> {
     app.connectedFor = { chat, choice: sent };
     chatConnected(chat, sent);
     void refreshGemini();
+    // Item 1182: the Gemini plan's quota for the top bar, the rail and the dial.
+    void refreshGeminiPlan();
   } catch (e) {
     app.connectError = String(e);
     if (app.connection?.engine !== "gemini") app.connection = null;

@@ -119,7 +119,8 @@ const CODEX: EngineCaps = {
   home: CODEX_HOME,
   // ~~"This chat is on ChatGPT, which runs on the Mac only. Send from the Mac."~~ — item 1121 wave 2 (d): the
   // phone with the Mac reachable runs a ChatGPT chat as the window does; Away alone refuses (Rust's `PHONE_REFUSAL`).
-  planGauges: "The plan gauges are the Claude plan's",
+  // ~~"The plan gauges are the Claude plan's"~~ — item 1182: the ChatGPT plan's own gauges, pace and resets.
+  planGauges: true,
   autoResume: "A ChatGPT reply cut by a restart is not resumed; the next message continues its thread",
 };
 
@@ -144,7 +145,8 @@ const GEMINI: EngineCaps = {
   subagents: "Subagents run on Claude",
   council: "The council runs on Claude and ChatGPT chats",
   home: "Home reads your mail and calendar through your Claude account, which a Gemini chat cannot use.",
-  planGauges: "The plan gauges are the Claude plan's",
+  // ~~"The plan gauges are the Claude plan's"~~ — item 1182: `agy usage` gives the Google AI Pro plan's own.
+  planGauges: true,
   autoResume: "A Gemini reply cut by a restart is not resumed; the next message continues the chat",
 };
 

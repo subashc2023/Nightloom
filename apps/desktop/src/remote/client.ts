@@ -275,6 +275,9 @@ export interface Usage {
   /** Item 824: the plan's pace (`pace::read`), for the dials' projected
    *  mark; absent from an older host or one with no reading history. */
   pace?: PlanPace | null;
+  /** Item 1182: the ChatGPT and Gemini plans' last readings the Mac took (each window with its pace); absent when
+   *  none, or from an older host. */
+  engines?: { codex?: import("../lib/api").CodexPlan; gemini?: import("../lib/api").CodexPlan } | null;
 }
 
 /** A council turn's request (the desktop's `CouncilRequest`, council.ts). */

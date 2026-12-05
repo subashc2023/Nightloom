@@ -8,7 +8,8 @@ const KEYS: (keyof EngineCaps)[] = ["rewind", "removeOne", "rewindFiles", "fork"
 // Item 1121: what a ChatGPT chat runs now (the Codex thread follows Nightloom's log), and what stays greyed.
 // Item 1121 wave 2 (c): and the hand-off.
 // Item 1121 wave 2 (d): Fork from here and the phone (with the Mac reachable).
-const ON_1121: (keyof EngineCaps)[] = ["rewind", "editResend", "asides", "compact", "attachments", "handOff", "council", "forkChat", "phone"];
+// Item 1182: and the plan gauges (the ChatGPT plan's own).
+const ON_1121: (keyof EngineCaps)[] = ["rewind", "editResend", "asides", "compact", "attachments", "handOff", "council", "forkChat", "phone", "planGauges"];
 
 describe("engineCaps", () => {
   it("Claude Code has everything", () => {
@@ -48,7 +49,10 @@ describe("engineCaps", () => {
     expect(offReason("codex", "phone")).toBeNull();
     expect(offReason("codex", "forkChat")).toBeNull();
   });
-  it("planGauges", () => expect(offReason("codex", "planGauges")).toBeTruthy());
+  it("planGauges: 1182, the ChatGPT and Gemini plans' own", () => {
+    expect(offReason("codex", "planGauges")).toBeNull();
+    expect(offReason("gemini", "planGauges")).toBeNull();
+  });
   it("resume: a restart does not resume a ChatGPT reply by itself", () => expect(offReason("codex", "autoResume")).toMatch(/next message continues its thread/));
 
   it("the API engine keeps what it had: log edits work, Claude-only things say so in the old words", () => {

@@ -30,7 +30,7 @@
   const s = $derived(scheduledFor(key));
   const plain = $derived(!!s && s.state === "waiting" && !s.note);
   const head = $derived(
-    s ? (plain ? `Waiting to send at ${scheduleWhen(dueAt(s))} · ${kindText(s.kind)}` : scheduleHead(s, scheduleWhen)) : "",
+    s ? (plain ? `Waiting to send at ${scheduleWhen(dueAt(s))} · ${kindText(s.kind, s.plan)}` : scheduleHead(s, scheduleWhen)) : "",
   );
 
   async function giveBack(): Promise<void> {

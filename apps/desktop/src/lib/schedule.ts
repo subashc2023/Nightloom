@@ -16,7 +16,15 @@
 import type { Attachment } from "./types";
 import { isPickInfo } from "./pick";
 
-export type ScheduleKind = "five_hour" | "seven_day" | "time";
+/** Item 1182: `plan_reset` is a ChatGPT or Gemini plan window's reset (`Scheduled.plan` says which). */
+export type ScheduleKind = "five_hour" | "seven_day" | "time" | "plan_reset";
+
+/** Item 1182: which other plan's reset a `plan_reset` waits for. */
+export interface PlanResetOf {
+  engine: "codex" | "gemini";
+  /** For the chip: "ChatGPT 30-day reset". */
+  name: string;
+}
 
 /**
  * `waiting` — for its time, or past it and retrying a delivery that could
@@ -81,6 +89,8 @@ export interface Scheduled {
    * 531 — read as none.
    */
   attachments?: Attachment[];
+  /** Item 1182: a `plan_reset`'s plan; absent on every other kind. */
+  plan?: PlanResetOf;
 }
 
 /** After a reset, the margin before sending (item 164's resume margin). */
@@ -139,8 +149,21 @@ export function dayClockText(ms: number): string {
 }
 
 /** The chip's name for what it waits for. */
-export function kindText(kind: ScheduleKind): string {
+export function kindText(kind: ScheduleKind, plan?: PlanResetOf): string {
+  if (kind === "plan_reset") return plan?.name ?? "plan reset";
   return kind === "five_hour" ? "5-hour reset" : kind === "seven_day" ? "weekly reset" : "set time";
+}
+
+/** Item 1182: a ChatGPT or Gemini plan's reading, as far as "still limited" needs it. */
+export interface OtherPlanReading {
+  limit_reached: boolean;
+  windows: { used_percent: number; resets_at: string | null }[];
+}
+
+/** Item 1182: still limited on that plan — a window full (or the plan says so) and a reset still ahead. */
+export function isOtherLimited(p: OtherPlanReading | null | undefined, nowMs: number): boolean {
+  if (!p || !p.limit_reached) return false;
+  return p.windows.some((w) => resetTime(w.resets_at, nowMs) !== null);
 }
 
 /** The plan reading, as far as this file needs it. */
@@ -168,8 +191,8 @@ export type Delivery = { ok: true } | { ok: false; why: string };
 
 export interface TickDeps {
   now(): number;
-  /** Re-read the plan and say whether a window is still exhausted. */
-  limited(): Promise<boolean>;
+  /** Re-read the plan and say whether a window is still exhausted. Item 1182: `s` says which plan (a `plan_reset`'s). */
+  limited(s?: Scheduled): Promise<boolean>;
   deliver(s: Scheduled): Promise<Delivery>;
   /** Where the chat `key` lives, from its log on disk; null when no
    *  project has it (backlog 535: an entry from before it carried one). */
@@ -212,7 +235,7 @@ export async function tickOne(s: Scheduled, deps: TickDeps): Promise<"sent" | "k
   // Claimed before the first await, so nothing else delivers it meanwhile.
   s.claimed = true;
   try {
-    if (await deps.limited()) {
+    if (await deps.limited(s)) {
       s.tried = true;
       if (s.firstTryAt === null) s.firstTryAt = now;
       if (now - s.firstTryAt >= RETRY_FOR_MS) {
@@ -324,8 +347,9 @@ export function readScheduled(raw: string | null, nowMs: number): Record<string,
     if (typeof m.at !== "number") continue;
     const attachments = readChips(m.attachments);
     if (!m.text && attachments.length === 0) continue;
+    const plan = readPlanOf(m.plan);
     const kind: ScheduleKind =
-      m.kind === "five_hour" || m.kind === "seven_day" || m.kind === "time" ? m.kind : "time";
+      m.kind === "five_hour" || m.kind === "seven_day" || m.kind === "time" ? m.kind : m.kind === "plan_reset" && plan ? "plan_reset" : "time";
     const states: ScheduleState[] = ["waiting", "retrying", "limited", "missed", "held"];
     let state: ScheduleState = states.includes(m.state as ScheduleState) ? (m.state as ScheduleState) : "waiting";
     let note = typeof m.note === "string" ? m.note : null;
@@ -352,9 +376,18 @@ export function readScheduled(raw: string | null, nowMs: number): Record<string,
       attachments,
       ...(project ? { project } : {}),
       ...(tried ? { tried: true } : {}),
+      ...(kind === "plan_reset" && plan ? { plan } : {}),
     };
   }
   return out;
+}
+
+/** Item 1182: a stored `plan_reset`'s plan; undefined when absent or malformed. */
+function readPlanOf(v: unknown): PlanResetOf | undefined {
+  if (v === null || typeof v !== "object") return undefined;
+  const m = v as Record<string, unknown>;
+  if ((m.engine !== "codex" && m.engine !== "gemini") || typeof m.name !== "string") return undefined;
+  return { engine: m.engine, name: m.name };
 }
 
 /** A stored entry's project; undefined when absent or malformed (it is
@@ -423,7 +456,7 @@ function writeChip(a: Attachment, bare: boolean): Attachment | null {
 export function writeScheduled(map: Record<string, Scheduled>, bare = false): string {
   const out: Record<
     string,
-    Pick<Scheduled, "text" | "kind" | "at" | "state" | "note" | "attachments" | "project" | "tried">
+    Pick<Scheduled, "text" | "kind" | "at" | "state" | "note" | "attachments" | "project" | "tried" | "plan">
   > = {};
   for (const [k, s] of Object.entries(map)) {
     if (!s.persist) continue;
@@ -437,6 +470,7 @@ export function writeScheduled(map: Record<string, Scheduled>, bare = false): st
       attachments,
       ...(s.project ? { project: { id: s.project.id, name: s.project.name } } : {}),
       ...(s.tried ? { tried: true } : {}),
+      ...(s.plan ? { plan: { engine: s.plan.engine, name: s.plan.name } } : {}),
     };
   }
   return JSON.stringify(out);
@@ -457,7 +491,7 @@ export function scheduleHead(s: Scheduled, when: (ms: number) => string): string
     case "retrying":
       return s.note ?? "still limited";
     default:
-      return s.note ? `scheduled · ${at} · ${s.note}` : `scheduled · ${at} · ${kindText(s.kind)}`;
+      return s.note ? `scheduled · ${at} · ${s.note}` : `scheduled · ${at} · ${kindText(s.kind, s.plan)}`;
   }
 }
 

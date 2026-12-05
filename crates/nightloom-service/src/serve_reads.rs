@@ -265,7 +265,19 @@ pub async fn usage() -> Result<UsageReply, String> {
         } else {
             serde_json::Value::Null
         };
-        Ok(UsageReply { plan, ledger, pace })
+        // Item 1182: ChatGPT's and Gemini's last readings, kept by the Mac at each read.
+        let engines = crate::engine_plan::last();
+        let engines = if engines.as_object().is_some_and(|m| m.is_empty()) {
+            serde_json::Value::Null
+        } else {
+            engines
+        };
+        Ok(UsageReply {
+            plan,
+            ledger,
+            pace,
+            engines,
+        })
     })
     .await
 }

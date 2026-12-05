@@ -166,6 +166,7 @@
   // Item 824: the Context and Plan card (design B, Dials) as a bottom sheet.
   import PlanDials from "../lib/PlanDials.svelte";
   import { dialWindow, staleTag, stopLine, type DialFigures } from "../lib/planDials";
+  import { codexChip, engineDials, enginePlan } from "../lib/codexPlan";
   import MicButton from "./voice/MicButton.svelte";
   // Item 334: the speech test panel, behind a link in the Hosts sheet.
   import SpeechTest from "./voice/SpeechTest.svelte";
@@ -3105,8 +3106,22 @@
         });
     }
   }
+  /** Item 1182: a ChatGPT or Gemini chat's own plan (the Mac's last reading), not Claude's. */
+  const ownPlan = $derived(
+    enginePlan(remote.engine, { codexPlan: usage?.engines?.codex ?? null, geminiPlan: usage?.engines?.gemini ?? null }),
+  );
+  const ownChip = $derived(ownPlan ? codexChip(ownPlan.plan, now, ownPlan.name) : null);
   const dialFigures = $derived.by((): DialFigures => {
-    const p = usage?.plan && usage.plan.source !== "none" ? usage.plan : null;
+    const p = usage?.plan && usage.plan.source !== "none" && remote.engine !== "codex" && remote.engine !== "gemini" ? usage.plan : null;
+    if (ownPlan)
+      return {
+        head: `Context & ${ownPlan.name} plan`,
+        stale: null,
+        ctx: ctxLine.used !== null ? { used: ctxLine.used, limit: ctxLimit, estimated: false, agents: 0 } : null,
+        ...engineDials(ownPlan, now),
+        stop: stopLine(rail?.limits),
+        spend: null,
+      };
     return {
       head: "Context & plan",
       stale: p ? staleTag(p, now) : null,
@@ -4432,7 +4447,7 @@
             dot={(pid) => (pid === NO_PROJECT ? "k-dim" : `p2-h${projectHue(pid)}`)}
             {rail}
             modelWord={pillFull}
-            readout={`${remote.engine === "claude-code" ? "Claude Code" : remote.engine === "codex" ? "ChatGPT" : remote.engine === "gemini" ? "Gemini" : (remote.engine ?? "No engine")} · ${active === "away" ? "Away" : "the Mac"}${ready ? "" : ` · ${link !== "online" ? status : remote.busy ? "busy in another chat" : status}`}${usage && usage.plan.five_hour !== null ? ` · 5h ${Math.round(usage.plan.five_hour)}%` : ""}${usage && usage.plan.seven_day !== null ? ` · week ${Math.round(usage.plan.seven_day)}%` : ""}`}
+            readout={`${remote.engine === "claude-code" ? "Claude Code" : remote.engine === "codex" ? "ChatGPT" : remote.engine === "gemini" ? "Gemini" : (remote.engine ?? "No engine")} · ${active === "away" ? "Away" : "the Mac"}${ready ? "" : ` · ${link !== "online" ? status : remote.busy ? "busy in another chat" : status}`}${ownChip ? ` · ${ownChip.figure === "limit" ? "limit" : `${ownChip.mark} ${ownChip.figure}`}` : remote.engine === "codex" || remote.engine === "gemini" ? "" : `${usage && usage.plan.five_hour !== null ? ` · 5h ${Math.round(usage.plan.five_hour)}%` : ""}${usage && usage.plan.seven_day !== null ? ` · week ${Math.round(usage.plan.seven_day)}%` : ""}`}`}
             tone={ready ? "ok" : link === "online" && remote.busy ? "run" : "bad"}
             runsOn={`${active === "away" ? "Away" : "the Mac"} · ${remote.engine === "claude-code" ? "Claude Code" : remote.engine === "codex" ? "ChatGPT" : remote.engine === "gemini" ? "Gemini" : (remote.engine ?? "no engine")}`}
             note={`Your first message starts the chat on ${active === "away" ? "Away" : "the Mac"}.`}

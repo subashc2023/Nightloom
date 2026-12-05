@@ -245,6 +245,8 @@ export function startPlanUsageClock(): void {
     if (app.connection?.engine === "claude-code") void refreshPlanUsage(true);
     // Item 1121 wave 2: the ChatGPT plan's windows, on the same five-minute clock.
     else if (app.connection?.engine === "codex") void refreshCodexPlan();
+    // Item 1182: the Gemini plan's quota, on the same clock.
+    else if (app.connection?.engine === "gemini") void refreshGeminiPlan();
   }, PLAN_USAGE_LIVE_EVERY_MS);
 }
 
@@ -266,5 +268,24 @@ export async function refreshCodexPlan(): Promise<void> {
     app.codexPlan = null;
   } finally {
     codexPlanReading = false;
+  }
+}
+
+let geminiPlanReading = false;
+
+/**
+ * Item 1182: re-read the Google AI Pro plan's quota (`agy usage --json`: no
+ * turn, nothing spent) — at connect to Gemini, at each Gemini reply's end,
+ * and on the five-minute clock, as ChatGPT's. A failed read clears it.
+ */
+export async function refreshGeminiPlan(): Promise<void> {
+  if (geminiPlanReading) return;
+  geminiPlanReading = true;
+  try {
+    app.geminiPlan = await api.geminiPlanUsage();
+  } catch {
+    app.geminiPlan = null;
+  } finally {
+    geminiPlanReading = false;
   }
 }

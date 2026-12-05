@@ -3254,9 +3254,12 @@ export interface CodexPlanWindow {
   minutes: number | null;
   used_percent: number;
   resets_at: string | null;
+  /** Item 1182: this window's pace from the engine's reading log (`engine_plan.rs`); absent before the first. */
+  pace?: import("./types").WindowPace | null;
 }
 
-/** The ChatGPT plan's usage (`account/rateLimits/read`): shortest window first. */
+/** The ChatGPT plan's usage (`account/rateLimits/read`): shortest window first.
+ *  Item 1182: the Gemini plan's (`agy usage --json`) has the same shape. */
 export interface CodexPlan {
   windows: CodexPlanWindow[];
   plan: string | null;
@@ -3267,4 +3270,9 @@ export interface CodexPlan {
 /** Read the ChatGPT plan's usage (a read; no turn, nothing spent). Rejects with a sentence when signed out. */
 export function codexPlanUsage(): Promise<CodexPlan> {
   return invoke("codex_plan_usage");
+}
+
+/** Item 1182: read the Google AI Pro plan's quota (`agy usage --json`; no turn, nothing spent). Rejects with a sentence. */
+export function geminiPlanUsage(): Promise<CodexPlan> {
+  return invoke("gemini_plan_usage");
 }

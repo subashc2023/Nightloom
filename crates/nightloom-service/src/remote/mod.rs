@@ -2568,6 +2568,7 @@ mod tests {
                 },
                 ledger: serde_json::Value::Null,
                 pace: serde_json::Value::Null,
+                engines: serde_json::Value::Null,
             })
         }
         async fn cache_rates(

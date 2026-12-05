@@ -56,6 +56,7 @@ import {
   writeScheduled,
   type ChatProject,
   type Delivery,
+  type PlanResetOf,
   type ScheduleKind,
   type Scheduled,
   type TickDeps,
@@ -216,6 +217,8 @@ export function scheduleSend(
   attachments: Attachment[] = [],
   /** The project the chat lives in (backlog 535): where it is delivered. */
   project?: ChatProject,
+  /** Item 1182: a `plan_reset`'s plan (ChatGPT's or Gemini's). */
+  plan?: PlanResetOf,
 ): boolean {
   if (scheduled[key] || (!text.trim() && attachments.length === 0)) return false;
   scheduled[key] = {
@@ -230,6 +233,7 @@ export function scheduleSend(
     persist,
     attachments: attachments.slice(),
     ...(project ? { project: { id: project.id, name: project.name } } : {}),
+    ...(kind === "plan_reset" && plan ? { plan: { engine: plan.engine, name: plan.name } } : {}),
   };
   save();
   rearm();

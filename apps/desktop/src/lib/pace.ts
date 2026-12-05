@@ -20,9 +20,9 @@ import { clockText, dayClockText } from "./schedule";
 export const WARN_PCT = 80;
 
 /** Past checks needed before a time is shown — `pace.rs`'s `MIN_CHECKS`. */
-export const MIN_CHECKS: Record<WindowPace["window"], number> = { five_hour: 20, seven_day: 10 };
+export const MIN_CHECKS: Record<WindowPace["window"], number> = { five_hour: 20, seven_day: 10, month: 10 };
 
-const NAME: Record<WindowPace["window"], string> = { five_hour: "5-hour", seven_day: "Week" };
+const NAME: Record<WindowPace["window"], string> = { five_hour: "5-hour", seven_day: "Week", month: "30-day" };
 
 /** `3:40 PM` today, `Thu 9:00 AM` on another day. */
 export function paceWhen(ms: number, nowMs: number): string {

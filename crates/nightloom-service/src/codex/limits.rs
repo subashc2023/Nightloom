@@ -36,6 +36,10 @@ pub struct PlanWindow {
     pub used_percent: u8,
     /// When it rolls over, RFC 3339.
     pub resets_at: Option<String>,
+    /// Item 1182: this window's pace from the engine's reading log
+    /// ([`crate::engine_plan`]); absent until attached.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pace: Option<crate::pace::WindowPace>,
 }
 
 /// The ChatGPT plan's reading.
@@ -80,7 +84,7 @@ pub fn label(minutes: Option<i64>) -> String {
     }
 }
 
-fn rfc3339(secs: i64) -> Option<String> {
+pub(crate) fn rfc3339(secs: i64) -> Option<String> {
     chrono::DateTime::<chrono::Utc>::from_timestamp(secs, 0).map(|t| t.to_rfc3339())
 }
 
@@ -99,6 +103,7 @@ pub fn parse(answer: &Value, now_ms: i64) -> CodexPlan {
                 minutes,
                 used_percent: used.clamp(0.0, 100.0).round() as u8,
                 resets_at: w.get("resetsAt").and_then(Value::as_i64).and_then(rfc3339),
+                pace: None,
             })
         })
         .collect();

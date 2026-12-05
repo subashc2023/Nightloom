@@ -3,7 +3,7 @@
 // one look binds to something the other does not. Moved verbatim from TopBar.svelte's script.
 import { paceWarn, WARN_PCT } from "../pace";
 import { dialWindow, staleTag, stopLine, type DialFigures } from "../planDials";
-import { codexChip } from "../codexPlan";
+import { codexChip, engineDials, enginePlan } from "../codexPlan";
 import { addToast, app, chatMode, contextUsed, currentTodos, liveFlags, latestSubagents, subagentsOfTurn, liveChats, openSession, chatThread, asideReads, type Aside } from "../state.svelte";
 import { touchedUntil } from "../keepWarm";
 import { keepWarm } from "../keepWarm.svelte";
@@ -366,6 +366,8 @@ export function topBarLogic(props: () => TopBarLogicProps) {
       : null,
     five: plan ? dialWindow(plan.five_hour, plan.five_hour_resets_at, app.planPace?.five_hour, now) : null,
     week: plan ? dialWindow(plan.seven_day, plan.seven_day_resets_at, app.planPace?.seven_day, now) : null,
+    // Item 1182: on a ChatGPT or Gemini chat, that plan's windows by their own length (Claude's `plan` is null there).
+    ...(plan ? {} : engineDials(enginePlan(app.connection?.engine, app), now)),
     stop: stopLine(app.draft.agentLimits),
     spend: spend ? { text: spend.text, complete: spend.complete } : null,
   }));
@@ -395,7 +397,11 @@ export function topBarLogic(props: () => TopBarLogicProps) {
    *  card's foot, which a click opens. */
   const planTip = $derived(plan ? planReadingTip(plan, app.planPace, now) : "");
   /** Item 1121 wave 2: on a ChatGPT chat, the ChatGPT plan's chip in the same place (each window by its own length). */
-  const chatgptPlan = $derived(app.connection?.engine === "codex" ? codexChip(app.codexPlan, now) : null);
+  // Item 1182: Gemini's plan the same way on a Gemini chat (the chip names whose plan).
+  const chatgptPlan = $derived.by(() => {
+    const ep = enginePlan(app.connection?.engine, app);
+    return ep ? codexChip(ep.plan, now, ep.name) : null;
+  });
 
   function tokens(n: number): string {
     if (n >= 1_000_000) return `${parseFloat((n / 1_000_000).toFixed(2))}M`;

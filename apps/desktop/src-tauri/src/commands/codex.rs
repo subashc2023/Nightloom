@@ -284,7 +284,13 @@ pub(crate) async fn codex_plan_usage() -> Result<codex::limits::CodexPlan, Strin
     let configured = status::configured_binary();
     let binary =
         status::find_binary(&configured).ok_or_else(|| status::not_installed(&configured))?;
-    codex::limits::read(&binary).await
+    // Item 1182: logged for the pace, each window's pace attached, kept for the phone.
+    let plan = codex::limits::read(&binary).await?;
+    Ok(
+        tokio::task::spawn_blocking(move || nightloom_service::engine_plan::paced("codex", plan))
+            .await
+            .map_err(|e| e.to_string())?,
+    )
 }
 
 /// What the window sends `connect_codex` as `args` (`api.ts`
