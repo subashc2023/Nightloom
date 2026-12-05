@@ -244,6 +244,7 @@ pub fn cli_check_line(binary: &Path) -> String {
 pub fn follow_copies(layout: &crate::sync::Layout, dirs: &[&Path], mut path: PathBuf) -> PathBuf {
     // A bound, not a limit he meets: each hop is one more send after the
     // Mac took the last copy down.
+    let mut to_mirror = true;
     for _ in 0..64 {
         if !layout.needs_fork(&path) {
             break;
@@ -253,7 +254,25 @@ pub fn follow_copies(layout: &crate::sync::Layout, dirs: &[&Path], mut path: Pat
         };
         match crate::sync::fork::continuation(dirs, &session.id, session.events().len()) {
             Some(next) if next != path => path = next,
-            _ => break,
+            _ => {
+                // Item 1174b: a copy the Mac took back (it changed it
+                // there) is the Mac's chat again — continued from the
+                // Mac's version when the Mac sent one (a marked project),
+                // so the phone's fork holds the turns he had there.
+                let root = layout.root();
+                let mac = path.file_name().and_then(|name| {
+                    dirs.iter()
+                        .map(|d| d.join(name))
+                        .find(|p| p.starts_with(&root) && p.is_file())
+                });
+                match mac {
+                    Some(m) if to_mirror && !path.starts_with(&root) => {
+                        to_mirror = false;
+                        path = m;
+                    }
+                    _ => break,
+                }
+            }
         }
     }
     path
@@ -609,7 +628,10 @@ impl ServeHost {
                     if let Some(h) = told.upgrade() {
                         h.emit("synced", serde_json::json!({ "path": rel }).to_string());
                     }
-                })),
+                }))
+                // Item 1174b: a claim's fork of an unfiled chat runs where
+                // a send's fork would.
+                .with_unfiled_workspace(cfg.unfiled_workspace.clone()),
             );
             Self {
                 me: me.clone(),
@@ -4907,6 +4929,127 @@ esac
         assert!(fresh != copy && fresh != second);
         let text = std::fs::read_to_string(store::find_by_prefix(&own, &fresh).unwrap()).unwrap();
         assert!(text.contains("went on at the mac") && !text.contains("first away"));
+
+        let _ = std::fs::remove_dir_all(home.join("mirror").join("projects").join(&pid));
+        let _ = std::fs::remove_dir_all(home.join("projects").join(&pid));
+        let _ = std::fs::remove_dir_all(home.join("workspaces").join(&pid));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Item 1174 (1172 proof, checks 3 and 3b), with 1174b's take: sends
+    /// into a Mac chat make exactly one Away copy — send 1 to the original
+    /// makes X; the Mac's pass takes X (the Mac awake, as on 12-04) and X
+    /// stays writable; send 2 to the original and send 3 to X both go on in
+    /// X, and each send's 202 names X (or is X itself); the outbox then
+    /// offers X's newer version against the one the Mac took.
+    #[tokio::test]
+    async fn serve_keeps_one_away_copy_for_sends_to_the_original_and_the_copy() {
+        let _one_at_a_time = MARKED_AWAY.lock().await;
+        crate::project::set_config_dir(
+            std::env::temp_dir().join(format!("nightloom-home-{}", std::process::id())),
+        );
+        let home = crate::project::config_dir().unwrap();
+        let root = std::env::temp_dir().join(format!("nightloom-serve-{}", uuid::Uuid::new_v4()));
+        let unfiled = root.join("unfiled").join("sessions");
+        let workspace = root.join("ws");
+        std::fs::create_dir_all(&unfiled).unwrap();
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(root.join("mode"), "reply").unwrap();
+        let pid = format!("p-{}", uuid::Uuid::new_v4().simple());
+        let layout = crate::sync::Layout::new(&home);
+        std::fs::create_dir_all(layout.root()).unwrap();
+        std::fs::write(
+            layout.root().join("projects.json"),
+            serde_json::json!([{ "id": pid, "name": "Marked away" }]).to_string(),
+        )
+        .unwrap();
+        let mut mac =
+            Session::start(layout.sessions(&pid), ChatMode::Normal, ChatKind::Build).unwrap();
+        mac.record_user("asked on the mac");
+        let chat = mac.id.clone();
+        drop(mac);
+        let cfg = ServeConfig {
+            binary: stand_in(&root),
+            model: None,
+            hook_exe: None,
+            assets: None,
+            unfiled_dir: unfiled.clone(),
+            home: home.clone(),
+            unfiled_workspace: workspace.clone(),
+            nightshift_root: None,
+        };
+        let host = ServeHost::new(cfg, Registry::load_from(root.join("projects.json")));
+        let own = home.join("projects").join(&pid).join("sessions");
+        // One send as the route makes it: the turn, then the 202's `chat`.
+        let send = |to: String, text: &'static str| {
+            let host = &host;
+            let pid = pid.clone();
+            async move {
+                let handed = host
+                    .send_with(
+                        Some(&to),
+                        SendRequest {
+                            text: text.into(),
+                            project: Some(pid.clone()),
+                            ..SendRequest::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert!(matches!(handed, Handed::Sent));
+                let start = Instant::now();
+                while host.busy() {
+                    assert!(start.elapsed() < Duration::from_secs(10), "the turn ends");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                let ran = lock(&host.active_chat).clone().unwrap();
+                let named = host.continued_in(Some(&pid), &to).await;
+                (ran, named)
+            }
+        };
+        let copies = || {
+            std::fs::read_dir(&own)
+                .unwrap()
+                .flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+                .count()
+        };
+
+        let (x, named) = send(chat.clone(), "one").await;
+        assert_ne!(x, chat);
+        assert_eq!(named.as_deref(), Some(x.as_str()), "send 1's 202 names X");
+        // The Mac's pass between sends takes X (item 1174b): it records the
+        // version it holds, and X stays writable here.
+        let offered = host.sync.outbox().unwrap();
+        let entry = offered.iter().find(|e| e.chat == x).unwrap().clone();
+        assert_eq!(entry.taken_sha256, None);
+        let took = host
+            .sync
+            .took(&[crate::sync::mirror::Took {
+                chat: x.clone(),
+                sha256: entry.log_sha256.clone(),
+            }])
+            .unwrap();
+        assert_eq!(took, 1);
+        let x_log = store::find_by_prefix(&own, &x).unwrap();
+        assert!(!host.sync.layout().needs_fork(&x_log), "X stays writable");
+        let (ran, named) = send(chat.clone(), "two").await;
+        assert_eq!(ran, x, "send 2 to the original goes on in X");
+        assert_eq!(named.as_deref(), Some(x.as_str()), "send 2's 202 names X");
+        let (ran, named) = send(x.clone(), "three").await;
+        assert_eq!(ran, x, "send 3 to X goes on in X");
+        assert!(
+            named.is_none_or(|n| n == x),
+            "send 3's 202 names X or nothing (it was sent to X)"
+        );
+        assert_eq!(copies(), 1, "one copy, not a chain");
+        let text = std::fs::read_to_string(&x_log).unwrap();
+        assert!(text.contains("one") && text.contains("two") && text.contains("three"));
+        // The Mac's next pass sees X moved on past the version it took.
+        let again = host.sync.outbox().unwrap();
+        let entry2 = again.iter().find(|e| e.chat == x).unwrap();
+        assert_eq!(entry2.taken_sha256.as_ref(), Some(&entry.log_sha256));
+        assert_ne!(entry2.log_sha256, entry.log_sha256);
 
         let _ = std::fs::remove_dir_all(home.join("mirror").join("projects").join(&pid));
         let _ = std::fs::remove_dir_all(home.join("projects").join(&pid));
