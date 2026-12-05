@@ -86,6 +86,18 @@
   .home-row:hover:not(:disabled) .name {
     color: var(--accent-ink);
   }
+  /* Item 1175: the row lights on hover and sinks on a press. */
+  .home-row:hover:not(:disabled, .here) {
+    background: color-mix(in srgb, var(--accent-ink) 5%, transparent);
+  }
+  .home-row:active:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-ink) 11%, transparent);
+    box-shadow: inset 2px 0 0 var(--accent-ink), inset 0 1px 3px rgba(0, 0, 0, 0.22);
+  }
+  .home-row:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent-ink) 60%, transparent);
+    outline-offset: -2px;
+  }
   .home-row.here {
     box-shadow: inset 2px 0 0 var(--accent-ink);
     background: color-mix(in srgb, var(--accent-ink) 6%, transparent);

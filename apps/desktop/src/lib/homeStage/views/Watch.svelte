@@ -10,6 +10,7 @@
   //               answer itself is that view's card, kind C).
   //   Handled   — item 946: no longer a panel here; it is the Handled button in the stage bar's corner
   //               (`HandledMenu.svelte`), so Needs you has the column.
+  import { press } from "../press"; // Item 1175: rows open from the keyboard
   import Icon from "../../Icon.svelte";
   import { app, openRun } from "../../state.svelte";
   import { home, checkReach, refreshSources, checkingOne, checkSource } from "../../home.svelte";
@@ -122,7 +123,7 @@
             {#each g.rows as s (s.id)}
               {@const busy = home.checking || !!checkingOne[s.id]}
               <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-              <div class="h9-item w-src h9-open" class:w-acct={!solo} class:cur={busy} class:h9-brk={!!checkingOne[s.id]} class:isopen={ui.open === s.id} onclick={() => toggle(s.id)}>
+              <div class="h9-item w-src h9-open" class:w-acct={!solo} class:cur={busy} class:h9-brk={!!checkingOne[s.id]} class:isopen={ui.open === s.id} use:press onclick={() => toggle(s.id)}>
                 {#if checkingOne[s.id]}<i class="bk tl"></i><i class="bk tr"></i><i class="bk bl"></i><i class="bk br"></i>{/if}
                 {#if solo}<span class="w-ico"><Icon name={s.icon} size={15} /></span>{:else}<i class="w-light {s.light}" use:tip={s.why}></i>{/if}
                 <span class="w-main">
@@ -149,7 +150,7 @@
             {@const busy = !!board.sending[n.id]}
             {@const draft = board.drafts[n.id] ?? ""}
             <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-            <div class="nd h9-open" class:isopen={ui.open === "n" + n.id} use:keyPicks={{ pick: ".nd-opts button" }} onclick={() => toggle("n" + n.id)}>
+            <div class="nd h9-open" class:isopen={ui.open === "n" + n.id} use:keyPicks={{ pick: ".nd-opts button" }} use:press onclick={() => toggle("n" + n.id)}>
               <span class="nd-who"><span class="nd-wh">{n.tag} · {n.where}</span><span class="g"></span><span class="h9-chev">▸</span></span>
               <p class="nd-q"><InlineMd text={n.title} /></p>
               {#if ui.open === "n" + n.id}

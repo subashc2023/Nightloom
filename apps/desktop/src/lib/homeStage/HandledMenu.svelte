@@ -5,6 +5,7 @@
   // chat; opening it, or its check, marks that one seen; "Mark all seen" moves the feed's seen time, as before.
   // Seen rows stay listed, dimmed — nothing the panel showed is gone. Open or shut, the open row and the scroll are
   // kept with the stage's state (leaving Home, a tab switch, a restart). Kind A throughout: no model call.
+  import { press } from "./press"; // Item 1175: rows open from the keyboard
   import Icon from "../Icon.svelte";
   import { tip } from "../tip";
   import { plainLine } from "./steps"; // Item 991: a row's line drops markdown marks
@@ -125,7 +126,7 @@
           {@const where = placeName(f.project)}
           <!-- Item 873: what each one was — its chat's title (the row's label) and where — not "Finished" alone. -->
           <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-          <div class="h9-item h9-open hm-row" class:seen={!r.unseen} class:isopen={ui.row === r.key} style:--i={Math.min(i, 8)} onclick={() => toggleRow(r.key, r.unseen)}>
+          <div class="h9-item h9-open hm-row" class:seen={!r.unseen} class:isopen={ui.row === r.key} style:--i={Math.min(i, 8)} use:press onclick={() => toggleRow(r.key, r.unseen)}>
             <i class="hm-light {r.unseen ? feedLight(f.kind) : 'off'}"></i>
             <span class="hm-main">
               <span class="hm-ft">{f.label ?? plainLine(f.line)}</span>
