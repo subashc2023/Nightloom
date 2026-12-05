@@ -180,6 +180,11 @@
   import ChatMenu from "./ChatMenu.svelte";
   import { readNever, setNeverOn } from "./autoCompactPhone"; // item 1063
   import { liveCompactLine, undoGoesTo, undoneToast, type ChatFloor } from "../lib/autoCompact"; // item 1063
+  // Item 1173: a compacted chat seen two ways on the phone too — the Summary the model started from, or every turn.
+  import { liveCompaction } from "../lib/autoCompact";
+  import { partsOf, setView, viewOf, wholeOf } from "../lib/fullHistory.svelte";
+  import CompactSummary from "../lib/CompactSummary.svelte";
+  import ContextViewSwitch from "../lib/ContextViewSwitch.svelte";
   import RulesSheet from "./RulesSheet.svelte";
   import { asideKey, connectorWords, type RuleForm } from "./rules";
   import { chatSheetSub, escapeLayer, fitVisual } from "./sheetLayout";
@@ -611,6 +616,19 @@
    *  project is open (300 review 1): read-only, no "new chat there". */
   const unaddressable = $derived(chatProject === NO_PROJECT && !listsUnfiled);
   const rows = $derived(transcriptRows(events));
+  // Item 1173: the live compaction's chapter key, the chat's parts (the last reply's usage is the live part), and in
+  // Model's view the first row drawn — the first one logged after the live compaction.
+  const fhLive = $derived(liveCompaction(events));
+  const fhLiveKey = $derived(fhLive ? `hand_off:${fhLive.index}` : null);
+  const fhParts = $derived.by(() => {
+    const last = [...events].reverse().find((e) => e.event === "assistant_message" && e.usage) as { usage?: { input_tokens: number; output_tokens: number } } | undefined;
+    return partsOf(events, last?.usage ? last.usage.input_tokens + last.usage.output_tokens : null);
+  });
+  const fhFloor = $derived.by(() => {
+    if (!fhLive || fhParts.length === 0 || viewOf(chatId) !== "model") return 0;
+    const at = rows.findIndex((r) => (r.kind === "user" ? r.index : r.kind === "assistant" ? r.indexes[0] : -1) > fhLive.index);
+    return at < 0 ? rows.length : at;
+  });
   // Item 842: the chat's chapters (item 799's marks), with the names he gave
   // them on the Mac — read from the chat's log, so both say the same — drawn
   // as dividers between rows (`placeOnRows`); a removed one is not drawn.
@@ -3943,6 +3961,13 @@
       <span class="cl-label"><span class="cl-kind">{KIND_WORD[c.kind] ?? "Chapter"}</span>{c.shown}</span>
       <span class="cl-rule"></span>
     </div>
+    {#if c.key === fhLiveKey && fhParts.length > 0 && fhLive}
+      {@const v = viewOf(chatId)}
+      <!-- Item 1173 (blocker 2476): no rail on the phone, so the switch sits on the live compaction's line; in Model's
+           view the Summary stands under it and nothing before it is drawn. -->
+      <div class="fh-switch"><ContextViewSwitch view={v} wholeLabel={`Whole chat · ~${kTokens(wholeOf(fhParts))}`} tipM="" tipW="" onpick={(w) => setView(chatId, w)} /></div>
+      {#if v === "model"}<div class="fh-sum"><CompactSummary brief={fhLive.brief} at={fhLive.at} chat={chatId} phone /></div>{/if}
+    {/if}
   {/each}
 {/snippet}
 
@@ -4474,7 +4499,8 @@
         </div>
         {/if}
       {/if}
-      {#each rows as r, i (i)}
+      {#each rows.slice(fhFloor) as r, k (k + fhFloor)}
+        {@const i = k + fhFloor}
         {#if chapterRows.before.has(i)}{@render chapterLines(chapterRows.before.get(i) ?? [])}{/if}
         {#if r.kind === "user"}
           <!-- Item 503: a block he ran at the Mac, its output folded as there. -->
@@ -5148,7 +5174,7 @@
           </div>
         {:else if sheet === "compact"}
           <div class="sheet-title">Compact “{title}”?</div>
-          <p class="sheet-note">{remote.engine === "claude-code" ? "Sonnet writes a ledger of the chat (a minute or two); the next message starts from it, and every earlier turn stays searchable in its record. Nothing is deleted; the Mac can go back to the full chat." : "The Mac summarises the earlier turns for the model, as its own Compact does; the log keeps every message."}</p>
+          <p class="sheet-note">{remote.engine === "claude-code" ? "Sonnet writes a summary of the chat (a minute or two); the next message starts from it, and every earlier turn stays searchable in its record. Nothing is deleted; the Mac can go back to the full chat." : "The Mac summarises the earlier turns for the model, as its own Compact does; the log keeps every message."}</p>
           <div class="actions end">
             <button class="btn" onclick={() => (sheet = "chat")}>Cancel</button>
             <button class="btn accent" data-act="compact-go" disabled={!!actBlocked} onclick={compactChat}>Compact</button>
@@ -8428,5 +8454,15 @@
     background: var(--sheet);
     border-radius: var(--r2);
     box-shadow: inset 0 0 0 1px var(--line);
+  }
+  /* Item 1173: the view switch centred on the live compaction's line; the Summary as wide as the chat's column. */
+  .fh-switch {
+    align-self: stretch;
+    display: flex;
+    justify-content: center;
+    margin: 2px 0 8px;
+  }
+  .fh-sum {
+    align-self: stretch;
   }
 </style>

@@ -80,7 +80,7 @@ export function undoneToast(goesTo: "full" | "earlier" | null, host?: string): s
 /** The Undo button's tooltip on the divider: two short lines. */
 export function undoTip(busy: boolean, earlier = false): string {
   if (busy) return "A reply is running.\nUndo when it ends.";
-  return earlier ? "Back to the earlier compaction\nIts own Undo goes to the full chat" : "Back to the full chat's session\nThe ledger and record stay on disk";
+  return earlier ? "Back to the earlier compaction\nIts own Undo goes to the full chat" : "Back to the full chat's session\nThe summary and record stay on disk";
 }
 
 /** The rail's Undo button: the full chat, or the earlier compaction under a second one. */

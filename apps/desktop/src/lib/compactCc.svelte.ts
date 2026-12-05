@@ -41,7 +41,7 @@ export function compactShown(f: Pick<CompactFacts, "chat" | "engine" | "mode">):
 /** Why the control is off right now (a two-line tooltip), or null when it can go. */
 export function compactBlock(f: CompactFacts, state: CompactState | undefined): string | null {
   if (f.engine === "gemini") return GEMINI_COMPACT_BLOCK;
-  if (state?.stage === "running") return "Compacting now.\nThe ledger takes a minute or two.";
+  if (state?.stage === "running") return "Compacting now.\nThe summary takes a minute or two.";
   if (f.busy) return "A reply is running.\nCompact when it ends.";
   if (!f.hasSession) return f.engine === "codex" ? "Nothing to compact yet.\nThis chat has no Codex thread." : "Nothing to compact yet.\nThis chat has no Claude Code session.";
   return null;
@@ -51,8 +51,8 @@ export function compactBlock(f: CompactFacts, state: CompactState | undefined): 
 export const GEMINI_COMPACT_BLOCK = "Compaction on Gemini comes later\nAntigravity compacts by itself when full";
 
 /** The control's tooltip when it can go: two short lines, numbers first (memory `tooltips-two-short-lines`). */
-export const COMPACT_TIP = "Sonnet writes a ledger (~1–2 min)\nThe next message starts from it; nothing is deleted";
-export const UNDO_TIP = "Resume the full chat's session\nThe ledger and record stay on disk";
+export const COMPACT_TIP = "Sonnet writes a summary (~1–2 min)\nThe next message starts from it; nothing is deleted";
+export const UNDO_TIP = "Resume the full chat's session\nThe summary and record stay on disk";
 /** Item 1121: a ChatGPT chat's Compact — Codex compacts on OpenAI's server; there is no ledger to show. */
 export const CODEX_COMPACT_TIP = "Codex compacts on OpenAI's server\nThe next message continues the thread";
 export const CODEX_UNDO_TIP = "Continue the thread from before\nThe compaction is kept in Codex's history";
@@ -129,11 +129,11 @@ export async function compactNow(
   codex = false,
 ): Promise<api.ClaudeCompactResult | null> {
   if (compacting[chat]?.stage === "running") return null;
-  noteCompact(chat, "running", codex ? "Compacting — Codex is summarizing the thread" : "Compacting — writing the record and the ledger");
+  noteCompact(chat, "running", codex ? "Compacting — Codex is summarizing the thread" : "Compacting — writing the record and the summary");
   try {
     const r = await api.compactClaude(chat, project, trigger, surface);
     noteCompact(chat, "done", `Compacted at ${r.turn}`);
-    toast(codex ? `Compacted at ${r.turn} — the next message continues the compacted thread` : `Compacted at ${r.turn} — the next message starts from the ledger`);
+    toast(codex ? `Compacted at ${r.turn} — the next message continues the compacted thread` : `Compacted at ${r.turn} — the next message starts from the summary`);
     await after();
     return r;
   } catch (e) {
