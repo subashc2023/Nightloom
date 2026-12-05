@@ -547,8 +547,8 @@ if (typeof window !== "undefined") {
   }).catch(() => {});
   $effect.root(() => {
     $effect(() => {
-      void app.busy;
-      void app.activeSessionId;
+      void app?.busy;
+      void app?.activeSessionId;
       untrack(() => void rereadIfStale().catch(() => {}));
     });
   });
