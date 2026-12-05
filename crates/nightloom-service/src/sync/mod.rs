@@ -25,6 +25,8 @@
 //! is [`push::send`] and [`pull::run`] over [`Client`].
 
 pub mod fork;
+/// Item 1179: Home's scan pages, both ways.
+pub mod home_pages;
 pub mod lease;
 pub mod manifest;
 pub mod mirror;

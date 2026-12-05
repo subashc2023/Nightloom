@@ -160,6 +160,8 @@ pub struct SyncServer {
     /// Where an unfiled server chat's turns run (`serve`'s
     /// `unfiled_workspace`): the folder a claim's fork resumes in.
     unfiled_workspace: PathBuf,
+    /// Item 1179: the config folder whose `home/scans` Home reads here.
+    home_config: PathBuf,
     /// One writer at a time on the index and the acked list.
     lock: Mutex<()>,
 }
@@ -179,14 +181,60 @@ impl SyncServer {
     pub fn new(home: impl Into<PathBuf>, claude_projects: impl Into<PathBuf>) -> Self {
         let layout = Layout::new(home);
         let unfiled_workspace = layout.home().join("workspaces").join("unfiled");
+        let home_config = layout.home().to_path_buf();
         Self {
             layout,
             claude_projects: claude_projects.into(),
             busy: Arc::new(|_| false),
             landed: Arc::new(|_| {}),
+            home_config,
             unfiled_workspace,
             lock: Mutex::new(()),
         }
+    }
+
+    /// Item 1179: the config folder Home's pages live under here
+    /// (`Host::home_config`), when not the sync home.
+    pub fn with_home_config(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.home_config = dir.into();
+        self
+    }
+
+    /// Item 1179: this server's day pages.
+    pub fn home_pages(&self) -> io::Result<Vec<super::home_pages::PageEntry>> {
+        super::home_pages::list(&super::home_pages::scans_dir(&self.home_config))
+    }
+
+    /// Item 1179: one day page's bytes.
+    pub fn home_page(&self, name: &str) -> io::Result<Vec<u8>> {
+        if !super::home_pages::is_day_page(name) {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "not a day's page"));
+        }
+        fs::read(super::home_pages::scans_dir(&self.home_config).join(name))
+    }
+
+    /// Item 1179: a page from the Mac, checked against its hash and merged
+    /// in ([`super::home_pages::merge_in`]: never over a page this server
+    /// ran, except its own skipped one, which is kept beside).
+    pub fn put_home_page(
+        &self,
+        name: &str,
+        sha256: &str,
+        bytes: &[u8],
+    ) -> Result<super::home_pages::Merged, PutError> {
+        if !super::home_pages::is_day_page(name) {
+            return Err(PutError::Path(name.to_string()));
+        }
+        if manifest::sha256_hex(bytes) != sha256.trim().to_ascii_lowercase() {
+            return Err(PutError::Hash);
+        }
+        let _g = self.guard();
+        Ok(super::home_pages::merge_in(
+            &super::home_pages::scans_dir(&self.home_config),
+            name,
+            bytes,
+            super::home_pages::Side::Mac,
+        )?)
     }
 
     /// Where an unfiled chat's turns run here (item 1174b: a claim's fork).

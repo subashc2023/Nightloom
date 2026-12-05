@@ -626,6 +626,19 @@ async fn pass(app: &AppHandle, away: &Away, url: &str, pull_too: bool) -> Result
         Ok(_) => {}
         Err(_) => summary.push_str(", asides not brought down this time"),
     }
+    // Item 1179: Home's scan pages, both ways (the morning's scan ran on
+    // whichever machine held the lease). Best effort, like the asides.
+    match sync::home_pages::exchange(&client, &config).await {
+        Ok(p) if !p.down.is_empty() => {
+            summary.push_str(&format!(
+                ", {} Home page{} came down",
+                p.down.len(),
+                if p.down.len() == 1 { "" } else { "s" }
+            ));
+        }
+        Ok(_) => {}
+        Err(_) => summary.push_str(", Home pages not synced this time"),
+    }
     if let Some(first) = pulled.skipped.first() {
         return Err(format!(
             "{summary}; {} left on the server: {first}",

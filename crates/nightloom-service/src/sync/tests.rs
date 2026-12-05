@@ -1172,3 +1172,86 @@ fn a_claim_lets_a_starting_turn_win_and_saves_each_chat_on_its_own() {
 
     fs::remove_dir_all(&root).ok();
 }
+
+/// Item 1179: Home's scan pages flow both ways on the pass. A page only one
+/// machine has reaches the other; when both wrote the same day, neither is
+/// lost — each Home shows its own page and keeps the other's beside it
+/// (`<date>.away.md` / `<date>.mac.md`), except that a real scan wins over
+/// the guard's skipped page; a second pass changes nothing.
+#[tokio::test]
+async fn home_pages_flow_both_ways_and_a_day_both_wrote_keeps_both() {
+    use super::home_pages::{self, is_day_page};
+    let root = scratch("home-pages");
+    let home = root.join("server-home");
+    let mac_config = root.join("mac-config");
+    let (mac_dir, away_dir) = (
+        home_pages::scans_dir(&mac_config),
+        home_pages::scans_dir(&home),
+    );
+    fs::create_dir_all(&mac_dir).unwrap();
+    fs::create_dir_all(&away_dir).unwrap();
+    let page = |d: &str, body: &str| format!("# Morning scan — {d}\n\n{body}\n");
+    fs::write(
+        mac_dir.join("2026-12-01.md"),
+        page("2026-12-01", "mac only"),
+    )
+    .unwrap();
+    fs::write(
+        away_dir.join("2026-12-03.md"),
+        page("2026-12-03", "away only"),
+    )
+    .unwrap();
+    fs::write(mac_dir.join("2026-12-04.md"), page("2026-12-04", "mac ran")).unwrap();
+    fs::write(
+        away_dir.join("2026-12-04.md"),
+        page("2026-12-04", "away ran"),
+    )
+    .unwrap();
+    fs::write(
+        mac_dir.join("2026-12-05.md"),
+        page("2026-12-05", "Skipped: asleep"),
+    )
+    .unwrap();
+    fs::write(
+        away_dir.join("2026-12-05.md"),
+        page("2026-12-05", "away real"),
+    )
+    .unwrap();
+    let sync = Arc::new(SyncServer::new(&home, root.join("claude")));
+    let (server, client) = listen(sync.clone()).await;
+
+    let report = home_pages::exchange(&client, &mac_config).await.unwrap();
+    assert_eq!(report.down.len(), 3, "{report:?}");
+    let read = |p: PathBuf| fs::read_to_string(p).unwrap();
+    // One side only: copied.
+    assert!(read(mac_dir.join("2026-12-03.md")).contains("away only"));
+    assert!(read(away_dir.join("2026-12-01.md")).contains("mac only"));
+    // Both ran: each keeps its own, the other's beside it.
+    assert!(read(mac_dir.join("2026-12-04.md")).contains("mac ran"));
+    assert!(read(mac_dir.join("2026-12-04.away.md")).contains("away ran"));
+    assert!(read(away_dir.join("2026-12-04.md")).contains("away ran"));
+    assert!(read(away_dir.join("2026-12-04.mac.md")).contains("mac ran"));
+    // The Mac's skipped page gives way to the real scan, kept beside.
+    assert!(read(mac_dir.join("2026-12-05.md")).contains("away real"));
+    assert!(read(mac_dir.join("2026-12-05.mac.md")).contains("Skipped"));
+    assert!(!away_dir.join("2026-12-05.mac.md").exists());
+    // Home reads day pages only: the side copies are not "the newest page".
+    assert!(!is_day_page("2026-12-05.mac.md") && is_day_page("2026-12-05.md"));
+    let shown = crate::remote::home_phone_routes::scan_page(
+        &mac_config,
+        chrono::NaiveDate::from_ymd_opt(2026, 12, 6).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(shown.date, "2026-12-05");
+    assert!(shown.text.contains("away real"));
+
+    // A second pass changes nothing.
+    let count = |d: &Path| fs::read_dir(d).unwrap().count();
+    let (m, a) = (count(&mac_dir), count(&away_dir));
+    let again = home_pages::exchange(&client, &mac_config).await.unwrap();
+    assert!(again.down.is_empty(), "{again:?}");
+    assert_eq!((count(&mac_dir), count(&away_dir)), (m, a));
+
+    server.stop().await;
+    fs::remove_dir_all(&root).ok();
+}

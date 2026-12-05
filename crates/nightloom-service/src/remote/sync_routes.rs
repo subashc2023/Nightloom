@@ -63,6 +63,9 @@ where
         // Item 1174b: this build's Mac — taken (stays writable here) and claimed back.
         .route("/sync/took", post(took))
         .route("/sync/claim", post(claim))
+        // Item 1179: Home's scan pages, both ways.
+        .route("/sync/home/pages", get(home_pages))
+        .route("/sync/home/pages/{name}", get(home_page).put(put_home_page))
         // Item 1044, phase 2: the asides asked on this server.
         .route("/sync/asides", get(aside_outbox))
         .route("/sync/asides/{chat}", get(aside_doc))
@@ -221,6 +224,49 @@ async fn aside_outbox(State(sync): State<Arc<SyncServer>>) -> Response {
 async fn aside_doc(State(sync): State<Arc<SyncServer>>, Path(chat): Path<String>) -> Response {
     match blocking(move || sync.aside_doc(&chat).map_err(io_failure)).await {
         Ok(doc) => Json(doc).into_response(),
+        Err(r) => *r,
+    }
+}
+
+async fn home_pages(State(sync): State<Arc<SyncServer>>) -> Response {
+    match blocking(move || sync.home_pages().map_err(io_failure)).await {
+        Ok(rows) => Json(rows).into_response(),
+        Err(r) => *r,
+    }
+}
+
+async fn home_page(State(sync): State<Arc<SyncServer>>, Path(name): Path<String>) -> Response {
+    match blocking(move || sync.home_page(&name).map_err(io_failure)).await {
+        Ok(bytes) => bytes.into_response(),
+        Err(r) => *r,
+    }
+}
+
+async fn put_home_page(
+    State(sync): State<Arc<SyncServer>>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some(sha) = headers
+        .get(SHA_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+    else {
+        return (StatusCode::BAD_REQUEST, format!("{SHA_HEADER} is missing")).into_response();
+    };
+    match blocking(move || {
+        sync.put_home_page(&name, &sha, &body).map_err(|e| {
+            let status = match &e {
+                PutError::Path(_) | PutError::Hash => StatusCode::BAD_REQUEST,
+                PutError::Io(io) => io_status(io),
+            };
+            (status, e.to_string())
+        })
+    })
+    .await
+    {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(r) => *r,
     }
 }

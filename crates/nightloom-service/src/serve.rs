@@ -631,7 +631,9 @@ impl ServeHost {
                 }))
                 // Item 1174b: a claim's fork of an unfiled chat runs where
                 // a send's fork would.
-                .with_unfiled_workspace(cfg.unfiled_workspace.clone()),
+                .with_unfiled_workspace(cfg.unfiled_workspace.clone())
+                // Item 1179: Home's pages are read from the config folder.
+                .with_home_config(crate::project::config_dir().unwrap_or_else(|| cfg.home.clone())),
             );
             Self {
                 me: me.clone(),
