@@ -550,7 +550,7 @@
     const nonce = newNonce();
     try {
       // Item 1014: a dead host is held after the deadline, not a minute later.
-      const st = await client.send(chat, text, { project, nonce, deadlineMs: SEND_DEADLINE_MS });
+      const { status: st } = await client.send(chat, text, { project, nonce, deadlineMs: SEND_DEADLINE_MS });
       onnote(st === "queued" ? "Sent — it goes when the running turn ends" : "Sent");
       return true;
     } catch (e) {

@@ -71,7 +71,7 @@ export function phoneStageHost(d: PhoneStageDeps): StageHost {
       d.client()
         .send(chat, text, { project })
         .then(
-          (st) => d.note(st === "queued" ? "Told Home — it reads it when the running turn ends" : "Told Home"),
+          (st) => d.note(st.status === "queued" ? "Told Home — it reads it when the running turn ends" : "Told Home"),
           (e) => {
             d.note(clickNotSent(e));
             fallback();

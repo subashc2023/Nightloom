@@ -1394,13 +1394,14 @@ export class Client {
   /** 202: the turn runs on the Mac — or, `"queued"`, waits behind the one
    *  running in that chat and goes when it ends (backlog 132). A 409 is
    *  the desktop's sentence for not taking it, and the text is ours to
-   *  keep. */
-  async send(chat: string | null, text: string, extras: SendExtras = {}): Promise<"sent" | "queued"> {
+   *  keep. Item 1172: `chat` is the chat the message went into when
+   *  that is not the one named — Away's copy of a Mac chat — else null. */
+  async send(chat: string | null, text: string, extras: SendExtras = {}): Promise<SendReply> {
     const path = chat ? `/chats/${encodeURIComponent(chat)}/send` : "/send";
     const init: RequestInit = { method: "POST", body: JSON.stringify(sendBody(text, extras)) };
     if (extras.deadlineMs) init.signal = deadlineSignal(extras.deadlineMs);
     const r = await this.call(path, init);
-    return parseSendReply(await r.text());
+    return sendReply(await r.text(), chat);
   }
 
   /** Item 800: the saved message prompts `/name` offers in the boxes —
@@ -2226,6 +2227,26 @@ export function streamDead(open: boolean, lastBytesAt: number, now: number): boo
 /** The reconnect wait after `n` failures: 1 s, 2 s, 4 s, … capped at 15 s. */
 export function backoffMs(n: number): number {
   return Math.min(15000, 1000 * 2 ** Math.max(0, Math.min(n, 4)));
+}
+
+/** Item 1172: a send's 202 — its status, and the chat it went into when
+ *  the host put it into another (`{"status":"sent","chat":"<copy id>"}`:
+ *  Away's copy of a Mac chat). `chat` is null when the body names none, or
+ *  names the chat the send was for. */
+export interface SendReply {
+  status: "sent" | "queued";
+  chat: string | null;
+}
+
+export function sendReply(body: string, sentTo: string | null = null): SendReply {
+  let chat: string | null = null;
+  try {
+    const v = JSON.parse(body) as { chat?: unknown };
+    if (v && typeof v.chat === "string" && v.chat !== "" && v.chat !== sentTo) chat = v.chat;
+  } catch {
+    // No body, or not JSON: the chat sent to.
+  }
+  return { status: parseSendReply(body), chat };
 }
 
 /** The 202's body: `{"status":"queued"}` or `{"status":"sent"}`; a bare or

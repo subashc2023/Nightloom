@@ -1810,7 +1810,7 @@
     navigating = true;
     try {
       if (p.home) openHome();
-      else if (p.chat) void openChat(p.chat, p.project, p.host && clients[p.host] ? p.host : active);
+      else if (p.chat) void openChat(copies.get(p.chat) ?? p.chat, p.project, p.host && clients[p.host] ? p.host : active);
       else startNew(p.project);
     } finally {
       navigating = false;
@@ -2250,10 +2250,13 @@
     // Item 1014: shown at once as "sending…" (never nowhere), and held after a deadline when the host is gone.
     const flying = startSending(text);
     try {
-      const status = await chatClient!.send(chatId, text, { project, images, documents, nonce: attempt.nonce, ...textDeadline(images, documents) });
+      const sentTo = chatId;
+      const { status, chat: into } = await chatClient!.send(sentTo, text, { project, images, documents, nonce: attempt.nonce, ...textDeadline(images, documents) });
       endSending(flying);
       lastTry = null;
       remote = { ...remote, busy: true };
+      // Item 1172: Away put it into its copy of the Mac chat — the page goes there, so the reply streams here.
+      followCopy(sentTo, into);
       if (status !== "queued") turnChat = chatId;
       // The Mac opened the chat's project to send (blocker 665).
       if (project) void refreshProjects();
@@ -2503,6 +2506,36 @@
     note(link === "online" && sameHost ? "Held — goes when the turn ends" : `Held — goes when ${who} is reachable`);
   }
 
+  /** Item 1172: Back or Forward to a Mac chat whose sends now go into Away's copy shows the copy. */
+  const copies = new Map<string, string>();
+
+  /**
+   * Item 1172: the host put a send for `from` into another chat — Away's
+   * copy of a Mac chat (the 202's `chat`). When `from` is on screen the page
+   * moves to the copy so `busyHere` and the live reply match it: the same
+   * rows and scroll (nothing is re-read), the half-typed draft under the
+   * copy's key, and the history entry replaced, so Back never lands on the
+   * pre-copy id. `answering`: the host that took it is the one whose state
+   * the page reads (`remote`), whose open chat is the copy now.
+   */
+  function followCopy(from: string | null, to: string | null, answering = true) {
+    if (!from || !to || to === from) return;
+    copies.set(from, to);
+    if (answering && remote.active_chat === from) remote = { ...remote, active_chat: to };
+    if (turnChat === from) turnChat = to;
+    if (homeResume?.chat === from) homeResume = { ...homeResume, chat: to };
+    if (chatId !== from) return;
+    const typed = draft;
+    // The title stays the chat's own until the host lists the copy.
+    chatLabel = currentChat?.label ?? chatLabel;
+    chatId = to;
+    if (asked?.chat === from) asked = { ...asked, chat: to };
+    saveDraft(draftKey(from, null), "");
+    if (typed.trim()) saveDraft(draftKey(to, null), typed);
+    place(true);
+    void refreshChats();
+  }
+
   /**
    * A message in a chat of the host not answering now (wave 3): it goes to
    * that chat's own host, never the answering one. When that host cannot
@@ -2515,9 +2548,11 @@
     photos = [];
     const flying = startSending(text);
     try {
-      const status = await chatClient.send(chatId, text, { project: sendProject, images, documents, nonce, ...textDeadline(images, documents) });
+      const sentTo = chatId;
+      const { status, chat: into } = await chatClient.send(sentTo, text, { project: sendProject, images, documents, nonce, ...textDeadline(images, documents) });
       endSending(flying);
       lastTry = null;
+      followCopy(sentTo, into, false);
       // Backlog 374: the Mac hands a queued message to the running turn at
       // its next step (and holds it for the turn's end only when it cannot).
       note(status === "queued" ? (chatRole === "away" ? "Sent to Away — it goes when its turn ends" : "Sent to the Mac mid-turn — Claude takes it as soon as it can") : `Sent to ${chatRole === "away" ? "Away" : "the Mac"}`);
@@ -2596,16 +2631,19 @@
     const next = nextHeldFor(triable(queue), active);
     if (!next) return;
     try {
-      const status = await client.send(next.chat, next.text, { project: next.project ?? null, nonce: next.nonce ?? next.id });
+      const { status, chat: into } = await client.send(next.chat, next.text, { project: next.project ?? null, nonce: next.nonce ?? next.id });
       queue = queue.filter((q) => q.id !== next.id);
       saveQueue(queue);
       remote = { ...remote, busy: true };
-      if (status !== "queued") turnChat = next.chat;
+      // Item 1172: as a send's — the held message went into Away's copy; the page follows when it shows that chat.
+      followCopy(next.chat, into);
+      const went = into ?? next.chat;
+      if (status !== "queued") turnChat = went;
       if (status === "queued") {
         note("The Mac is mid-turn — the held message goes when it ends");
         return;
       }
-      if (next.chat === chatId) {
+      if (went === chatId) {
         live = emptyTurn();
         unsettle(chatId, next.text);
         events = [...events, { event: "user_message", text: next.text, at: new Date().toISOString() }];
@@ -3317,8 +3355,10 @@
     const attempt = nonceFor(lastTry, `council:${chatId}\n${text}`);
     lastTry = attempt;
     try {
-      const status = await chatClient.send(chatId, text, { project, council, nonce: attempt.nonce });
+      const sentTo = chatId;
+      const { status, chat: into } = await chatClient.send(sentTo, text, { project, council, nonce: attempt.nonce });
       lastTry = null;
+      followCopy(sentTo, into);
       if (status !== "queued") turnChat = chatId;
       setDraft("");
       sheet = null;
