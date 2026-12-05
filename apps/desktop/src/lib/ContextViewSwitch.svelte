@@ -31,7 +31,9 @@
     margin-top: 8px;
   }
   .fh-lock :global(.jb) {
-    flex: 1;
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 6px;
   }
   /* The lit half: the question card's lock-on (AskQuestions.svelte ~860–918): two 7 px corner ticks in the
      accent that slide in on hover and stay on the picked one, its text in accent-ink. */
