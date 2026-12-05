@@ -140,6 +140,9 @@
   import RailSheet from "./RailSheet.svelte";
   import PushRow from "./PushRow.svelte";
   import { browserEnv, pushHost, refreshPush, supportHere, syncBadge, watchPushTaps } from "./push";
+  import { VIEW_BEAT_MS, ViewingTracker, viewSay, viewedChat } from "./viewing";
+  import { Hand, atEnd } from "./hand";
+  import { NEVER_STARTED, loadUnsettled, sameCount, saveUnsettled, settle, withOut, type Unsettled } from "./unsettled";
   import { NOTIFICATIONS_ROW, PUSH_SHEET, pushOpened } from "./pushSheet";
   import ContextSheet from "./ContextSheet.svelte";
   import RunningSheet from "./RunningSheet.svelte";
@@ -286,6 +289,38 @@
     if (!env.remembered()) return;
     void (refresh ? refreshPush(env, pushHosts) : Promise.resolve(null)).then(() => syncBadge(env, pushHosts)).catch(() => {});
   }
+  /** Item 1170: the chat he is looking at, told to every paired host so it sends no push for it. */
+  let pageVisible = $state(typeof document === "undefined" || document.visibilityState === "visible");
+  let pageFocused = $state(typeof document === "undefined" || document.hasFocus());
+  const viewing = new ViewingTracker(() => paired.map((r) => viewSay({ token: hosts[r]!.token, base: hosts[r]!.base === origin ? "" : hosts[r]!.base })));
+  $effect(() => {
+    viewing.set(viewedChat({ chat: chatId, home, visible: pageVisible, focused: pageFocused }));
+  });
+  $effect(() => {
+    const seen = () => {
+      pageVisible = document.visibilityState === "visible";
+      pageFocused = document.hasFocus();
+    };
+    const t = setInterval(() => {
+      seen();
+      viewing.beat();
+    }, VIEW_BEAT_MS);
+    const gone = () => (pageVisible = false);
+    document.addEventListener("visibilitychange", seen);
+    window.addEventListener("focus", seen);
+    window.addEventListener("blur", seen);
+    window.addEventListener("pagehide", gone);
+    window.addEventListener("pageshow", seen);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", seen);
+      window.removeEventListener("focus", seen);
+      window.removeEventListener("blur", seen);
+      window.removeEventListener("pagehide", gone);
+      window.removeEventListener("pageshow", seen);
+      viewing.set(null);
+    };
+  });
   /** Item 993f: why a card's action cannot reach the Mac now (it runs only there), else null. */
   const refOffline = () =>
     !clients.mac
@@ -399,6 +434,10 @@
   let heldAsk = $state<string | null>(null);
   let draft = $state("");
   let queue = $state<Queued[]>(loadQueue());
+  /** Item 1170: his messages sent from here and not yet in the chat's log (`unsettled.ts`). */
+  let unsettled = $state<Unsettled[]>(loadUnsettled());
+  /** The host's last words about a turn (a `turn-notice` other than "the turn ended"): a failed send's reason. */
+  let lastNotice: { text: string; at: number } | null = null;
   let scroller = $state<HTMLElement | null>(null);
   /** Rows at or past this index arrived while he watched and rise in. */
   let enterFrom = $state(0);
@@ -1009,14 +1048,14 @@
     }
   }
 
-  async function refreshTranscript(stick = false) {
+  async function refreshTranscript(stick = false, ended = false) {
     if (!chatClient || !chatId) return;
     const id = chatId;
     try {
       const got = await chatClient.transcript(id, sendProject);
       if (id !== chatId) return;
       const near = nearBottom();
-      events = got;
+      events = settleMine(id, got, ended);
       enterFrom = transcriptRows(got).length;
       // Only follow the end when he was already there (A12): a re-read
       // while he reads higher up leaves him where he is.
@@ -1025,6 +1064,35 @@
     } catch (e) {
       fail(e, true);
     }
+  }
+
+  /** Item 1170: remember a message sent from here until the chat's log has it. */
+  function unsettle(chat: string | null, text: string) {
+    if (!chat) return;
+    const drawn = unsettled.filter((u) => u.chat === chat && u.text.trim() === text.trim()).length;
+    unsettled = [...unsettled, { chat, text, host: chatRole ?? null, project: sendProject ?? null, before: Math.max(0, sameCount(events, text) - drawn), at: Date.now() }];
+    saveUnsettled(unsettled);
+  }
+
+  /** Item 1170: the log read back. Landed messages are forgotten; one still
+   *  on its way stays drawn; one whose turn ended without it becomes a held
+   *  message that failed — his words, the reason, Retry — never nothing. */
+  function settleMine(chat: string, got: SessionEvent[], ended: boolean): SessionEvent[] {
+    if (!unsettled.some((u) => u.chat === chat)) return got;
+    const running = remote.busy && remote.active_chat === chat;
+    const r = settle(unsettled, chat, got, { ended, running, now: Date.now() });
+    if (r.failed.length > 0) {
+      const t0 = Math.min(...r.failed.map((u) => u.at));
+      const why = lastNotice && lastNotice.at >= t0 - 1000 ? lastNotice.text : NEVER_STARTED;
+      queue = [
+        ...queue,
+        ...r.failed.map((u) => ({ ...newQueued(u.chat, u.text, new Date(u.at), u.project, u.host), failed: why })),
+      ];
+      saveQueue(queue);
+    }
+    unsettled = r.keep;
+    saveUnsettled(unsettled);
+    return withOut(got, r.out);
   }
 
   /** The turn is over: the log on disk is whole, the live fold can go, and
@@ -1039,7 +1107,7 @@
     }, 5000);
     // Its notice, if it has not come yet, is for this turn (300 review 2).
     if (Date.now() - noticedAt > LATE_NOTICE_MS) endedTurn = { turn: was, host: remote.active_chat, at: Date.now() };
-    await refreshTranscript();
+    await refreshTranscript(false, was === null || was === chatId);
     await refreshChats();
     await drainQueue();
   }
@@ -1165,7 +1233,10 @@
           said = data;
         }
         if (said === "the turn ended") turnEndedNotice();
-        else note(said);
+        else {
+          lastNotice = { text: said, at: Date.now() };
+          note(said);
+        }
         break;
       }
       case "pass-event":
@@ -1599,6 +1670,7 @@
     el?.addEventListener("touchstart", stop, { once: true, passive: true });
     el?.addEventListener("wheel", stop, { once: true, passive: true });
     const put = () => {
+      if (finger.on(performance.now())) mine = false; // item 1171
       if (!mine || gen !== pinGen || !el || scroller !== el) return;
       const row = el.querySelector<HTMLElement>(`[data-row="${p.row}"]`);
       if (!row) return;
@@ -1684,11 +1756,11 @@
     const fresh = ids.find((id) => !asksSeen.has(id));
     asksSeen = new Set(ids);
     if (fresh)
-      void tick().then(() =>
-        scroller
-          ?.querySelector(`[data-approval="${CSS.escape(fresh)}"]`)
-          ?.scrollIntoView({ block: "end", behavior: reducedMotion() ? "auto" : "smooth" }),
-      );
+      void tick().then(() => {
+        // Item 1171: brought into view only when his hands are off the list.
+        if (finger.on(performance.now())) return;
+        scroller?.querySelector(`[data-approval="${CSS.escape(fresh)}"]`)?.scrollIntoView({ block: "end", behavior: reducedMotion() ? "auto" : "smooth" });
+      });
     const held = queue.length;
     if (held > heldSeen && nearBottom()) void tick().then(scrollToEnd);
     heldSeen = held;
@@ -2047,6 +2119,13 @@
 
   /** The latest pin of the transcript's scroll; an earlier one stops. */
   let pinGen = 0;
+  /** Item 1171: his finger on the transcript — the page's own scrolls wait for it (`hand.ts`). */
+  const finger = new Hand();
+  $effect(() => {
+    const el = scroller;
+    if (!el) return;
+    return finger.attach(el);
+  });
 
   function nearBottom(): boolean {
     if (!scroller) return true;
@@ -2057,7 +2136,9 @@
    *  background gets no frames, and it should still land at the end). */
   function scrollToEnd() {
     void tick().then(() => {
-      if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: reducedMotion() ? "auto" : "smooth" });
+      // Item 1171: never under his finger, and never a fresh smooth scroll when already there.
+      if (!scroller || finger.on(performance.now()) || atEnd(scroller)) return;
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: reducedMotion() ? "auto" : "smooth" });
     });
   }
 
@@ -2073,6 +2154,8 @@
     el?.addEventListener("touchstart", stop, { once: true, passive: true });
     el?.addEventListener("wheel", stop, { once: true, passive: true });
     const pin = () => {
+      // Item 1171: a finger already down when the pin began (no touchstart after it) lets go of it too.
+      if (finger.on(performance.now())) mine = false;
       if (mine && gen === pinGen && scroller === el && el) el.scrollTop = el.scrollHeight;
     };
     void tick().then(() => {
@@ -2186,6 +2269,7 @@
       // It flies up from the box (backlog 194); the box's words are gone
       // already, but it has not moved.
       launch("phone", box);
+      unsettle(chatId, text);
       // Drawn at once rather than after the log's re-read: his message is
       // the one thing on the page he already knows the text of.
       events = [
@@ -2437,6 +2521,7 @@
       // Backlog 374: the Mac hands a queued message to the running turn at
       // its next step (and holds it for the turn's end only when it cannot).
       note(status === "queued" ? (chatRole === "away" ? "Sent to Away — it goes when its turn ends" : "Sent to the Mac mid-turn — Claude takes it as soon as it can") : `Sent to ${chatRole === "away" ? "Away" : "the Mac"}`);
+      if (status !== "queued") unsettle(chatId, text);
       events = [
         ...events,
         {
@@ -2522,6 +2607,7 @@
       }
       if (next.chat === chatId) {
         live = emptyTurn();
+        unsettle(chatId, next.text);
         events = [...events, { event: "user_message", text: next.text, at: new Date().toISOString() }];
         scrollToEnd();
       }
@@ -4657,7 +4743,9 @@
                   <button class="btn small" onclick={() => (heldAsk = null)}>Keep</button>
                 </span>
               {:else if q.failed}
-                <span class="held-meta" title={q.failed}>Couldn't send</span>
+                <!-- Item 1170: the reason in words on the row itself (a title is never seen on a phone). -->
+                <span class="held-meta" data-held-failed title={q.failed}>Couldn't send</span>
+                <span class="held-why">{q.failed}</span>
                 <button class="btn small" onclick={() => retryHeld(q.id)}>Retry</button>
                 <button class="icon-btn small" onclick={() => takeBack(q.id)} aria-label="Take it back">{@render icon("x")}</button>
               {:else}
@@ -6439,6 +6527,18 @@
     color: var(--dim);
   }
   /* Item 300 (A30, A36): a refused held message, and the ✕'s question. */
+  /* Item 1170: a failed message's reason, under its words, the whole row wide. */
+  .held-why {
+    flex-basis: 100%;
+    order: 10;
+    padding: 0 0 6px;
+    font-size: 12px;
+    line-height: 1.35;
+    color: var(--dim);
+  }
+  .held.failed {
+    flex-wrap: wrap;
+  }
   .held.failed .held-meta {
     color: var(--failed);
   }

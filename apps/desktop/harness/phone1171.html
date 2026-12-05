@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- Items 1170 + 1171 (2026-12-04): the whole phone page over a stubbed Away whose turn dies, for bin/snap. It sends a
+     message, then plays his scroll: finger down 300 px above the end while the reply streams and the page re-reads,
+     and writes every scrollTop jump the page made under his finger into the caption. ?t=<ms> stops at that time.
+     Not shipped. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Phone pending message + scroll — 1171</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="cap" style="position:fixed;left:0;top:0;right:0;font:10px/1.3 ui-monospace,monospace;color:#fff;background:#000d;padding:3px 6px;white-space:pre-wrap;z-index:99999"></div>
+    <script>
+      window.addEventListener("error", (e) => (document.getElementById("cap").textContent += "\nERROR " + e.message));
+      window.addEventListener("unhandledrejection", (e) => (document.getElementById("cap").textContent += "\nREJECT " + String(e.reason)));
+    </script>
+    <script type="module" src="./phone1171.ts"></script>
+  </body>
+</html>

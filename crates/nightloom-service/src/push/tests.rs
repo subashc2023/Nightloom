@@ -322,6 +322,42 @@ async fn the_badge_counts_chats_waiting_and_falls_when_one_is_seen() {
 }
 
 #[tokio::test]
+async fn no_push_for_the_chat_he_is_looking_at() {
+    // Item 1170: "a notification saying nightloom finished responding even
+    // tho im literally in the app and on the page".
+    let (p, rec, _) = push("viewing");
+    let key = p.public_key().unwrap();
+    p.subscribe(phone(APPLE, &key)).unwrap();
+    p.viewing("c1", true);
+    for what in [What::Done, What::Failed, What::Approval] {
+        let sent = p.notify(note(what, "c1")).await;
+        assert_eq!(sent.skipped, Some("he is looking at this chat"));
+    }
+    assert_eq!(rec.posts().len(), 0);
+    assert_eq!(p.status().unwrap().waiting, 0);
+    assert!(p.feed().is_empty());
+    // Another chat still pushes.
+    assert_eq!(p.notify(note(What::Done, "c2")).await.sent, 1);
+    // He left the chat (or hid the page): its end pushes again.
+    p.viewing("c1", false);
+    assert_eq!(p.notify(note(What::Done, "c1")).await.sent, 1);
+    assert_eq!(rec.posts().len(), 2);
+}
+
+#[test]
+fn a_page_that_went_quiet_stops_muting_its_chat() {
+    let (p, _, _) = push("viewing-stale");
+    p.viewing("c1", true);
+    assert!(p.is_viewed("c1"));
+    p.lock()
+        .viewing
+        .insert("c1".into(), Instant::now() - VIEW_FRESH);
+    assert!(!p.is_viewed("c1"));
+    p.viewing("", true);
+    assert!(!p.is_viewed(""));
+}
+
+#[tokio::test]
 async fn a_failed_or_paused_turn_is_not_also_called_finished() {
     let (p, rec, _) = push("same-end");
     let key = p.public_key().unwrap();
