@@ -102,6 +102,11 @@
     note = null;
     stage.focus = t.id;
   }
+  /** Item 1175: Watching in focus, as a tap on its tab does — Home's tiles (above the stage) jump into its sections. */
+  export function showWatching() {
+    const t = all.find((x) => x.view === "watch");
+    if (t) pick(t);
+  }
 
   // The rules (focus.ts): a task he asked for takes the screen at once unless he is typing; anything else only with
   // Follow on, after 10 s without his touch, over a lower rank — else its tab says "<View> ready →". A switch the
