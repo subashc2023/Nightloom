@@ -827,6 +827,27 @@ impl Host for DesktopHost {
         }
     }
 
+    /// Item 1177: a ChatGPT or Gemini job's run — the window's off-screen
+    /// send on that engine (`runJob` reads `engine`).
+    async fn job_send_on(
+        &self,
+        project: Option<&str>,
+        chat: &str,
+        text: &str,
+        engine: Option<&str>,
+    ) -> Result<Handed, String> {
+        let Some(engine) = engine else {
+            return self.job_send(project, chat, text).await;
+        };
+        let body =
+            serde_json::json!({ "chat": chat, "project": project, "text": text, "engine": engine });
+        match self.call("remote-job", body, JOB_WAIT).await {
+            Ok(_) => Ok(Handed::Sent),
+            Err(e) if e == STARTED_LATE => Ok(Handed::Sent),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Item 993f: the Mac runs a card's actions for the phone's sheet.
     fn ref_acts(&self) -> bool {
         true

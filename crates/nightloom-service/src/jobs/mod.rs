@@ -1222,7 +1222,7 @@ impl Jobs {
 
     /// Item 1177: the engine of the chat a job is made from, read from its
     /// log in `project`; `None` (Claude) when it cannot be found.
-    fn from_chat_engine(&self, project: Option<&str>, chat: Option<&str>) -> Option<String> {
+    fn engine_of_source_chat(&self, project: Option<&str>, chat: Option<&str>) -> Option<String> {
         let (project, chat) = (project?, chat?);
         if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             return None;
@@ -1310,7 +1310,7 @@ impl Jobs {
         // Item 1177: the engine named, else the chat it was made from's.
         let engine = match req.engine.as_deref() {
             Some(word) => engine_of(Some(word)),
-            None => self.from_chat_engine(req.project.as_deref(), req.from_chat.as_deref()),
+            None => self.engine_of_source_chat(req.project.as_deref(), req.from_chat.as_deref()),
         };
         let mut jobs = self.lock();
         if jobs.len() >= MAX_JOBS {

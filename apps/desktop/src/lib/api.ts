@@ -3144,9 +3144,12 @@ export function sendCodex(
   documents: DocumentInput[] = [],
   files: FileInput[] = [],
   council: import("./council").CouncilRequest | null = null,
+  // Item 1177: a scheduled job's run, in its own chat and project, off screen.
+  job: JobTarget | null = null,
 ): Promise<import("./types").CodexTurn> {
   // Item 1121: only what is set crosses, so a text-only turn stays `{ text, stopKey }`.
   const extra: Record<string, unknown> = {};
+  if (job) Object.assign(extra, job);
   if (images.length) extra.images = images;
   if (documents.length) extra.documents = documents;
   if (files.length) extra.files = files;
@@ -3188,6 +3191,13 @@ export function connectGemini(args: CodexConnectArgs): Promise<ConnectResult> {
   return invoke("connect_gemini", { args });
 }
 
+/** Item 1177: where a scheduled job's ChatGPT or Gemini run goes (`send_codex` / `send_gemini`). */
+export interface JobTarget {
+  chat: string;
+  project: string | null;
+  job: true;
+}
+
 /** Item 1125: one turn on the `gemini` engine; streams the `turn-event`s `send` does. */
 export function sendGemini(
   text: string,
@@ -3195,8 +3205,11 @@ export function sendGemini(
   images: ImageInput[] = [],
   documents: DocumentInput[] = [],
   files: FileInput[] = [],
+  // Item 1177: a scheduled job's run, in its own chat and project, off screen.
+  job: JobTarget | null = null,
 ): Promise<import("./types").GeminiTurn> {
   const extra: Record<string, unknown> = {};
+  if (job) Object.assign(extra, job);
   if (images.length) extra.images = images;
   if (documents.length) extra.documents = documents;
   if (files.length) extra.files = files;

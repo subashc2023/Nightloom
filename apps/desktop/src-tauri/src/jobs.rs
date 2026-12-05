@@ -77,6 +77,9 @@ pub(crate) async fn prepare_outside(state: &AppState, prep: Prep) -> Result<Stri
 }
 
 async fn prepare_as(state: &AppState, prep: Prep, any_project: bool) -> Result<String, String> {
+    if let Some(engine) = prep.engine.clone() {
+        return prepare_cli(state, prep, &engine).await;
+    }
     let mut home = None;
     let mut filed = None;
     let (dir, workspace) = match prep.project.as_deref() {
@@ -182,6 +185,68 @@ async fn prepare_as(state: &AppState, prep: Prep, any_project: bool) -> Result<S
         state.agents.connectors_for_job(&id, off)?;
     }
     Ok(id)
+}
+
+/// Item 1177: a ChatGPT or Gemini job's chat — made or held as a Claude
+/// job's is (the Chat policy until he approves; the engine's turn reads it,
+/// `send_codex` / `send_gemini` with `job`). No Claude agent, model or
+/// connectors. The CLI must be installed (and, for ChatGPT, signed in):
+/// else the run waits, saying so on the job's card.
+async fn prepare_cli(state: &AppState, prep: Prep, engine: &str) -> Result<String, String> {
+    match engine {
+        "codex" => {
+            let binary = nightloom_service::codex::status::configured_binary();
+            let found = nightloom_service::codex::status::status_of(&binary).await;
+            if !found.installed {
+                return Err("ChatGPT (the Codex CLI) is not installed on the Mac".into());
+            }
+            if found.signed_in == Some(false) {
+                return Err(
+                    "ChatGPT is signed out on the Mac — sign in from the engine picker".into(),
+                );
+            }
+        }
+        "gemini" => {
+            let binary = nightloom_service::gemini::status::configured_binary();
+            if nightloom_service::gemini::status::find_binary(&binary).is_none() {
+                return Err("Gemini (the Antigravity CLI) is not installed on the Mac".into());
+            }
+        }
+        other => return Err(format!("this build cannot run a job on {other}")),
+    }
+    let dir = match prep.project.as_deref() {
+        Some(p) => {
+            let ws = state.workspaces.lock().await;
+            ws.registry
+                .find(p)
+                .ok_or_else(|| "its project is gone from the Mac".to_string())?
+                .session_dir()
+        }
+        None => state.default_log_dir.clone(),
+    };
+    let want = kind_for(prep.read_only);
+    let existing = prep
+        .chat
+        .clone()
+        .filter(|c| is_id(c) && dir.join(format!("{c}.jsonl")).is_file());
+    match existing {
+        Some(chat) => {
+            if let Some((_, log)) = state.chats.find(&chat) {
+                let mut open = log
+                    .try_lock()
+                    .map_err(|_| "its chat is running a turn".to_string())?;
+                hold(&mut open, want);
+            } else {
+                let path = dir.join(format!("{chat}.jsonl"));
+                blocking(move || nightloom_service::jobs::hold_on_disk(&path, want, None)).await?;
+            }
+            Ok(chat)
+        }
+        None => {
+            let title = prep.title.clone();
+            blocking(move || make_chat(&dir, title, want, None)).await
+        }
+    }
 }
 
 /// Home's agent spec for an off-screen run (item 763 H4): the one the

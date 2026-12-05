@@ -580,15 +580,29 @@ pub(crate) async fn send_codex(
     // Item 1121 wave 2 (c): a council turn, as `send_agent` takes it — the
     // seats ChatGPT models on forks of the chat's thread, the chat chairs.
     council: Option<nightloom_service::council::CouncilRequest>,
+    // Item 1177: a scheduled job's run, off screen in its own chat and
+    // project (`runJob`), whatever engine the rail is on.
+    chat: Option<String>,
+    project: Option<String>,
+    job: Option<bool>,
 ) -> Result<CodexOutcome, String> {
-    // The chat this message was typed into, read once, as `send` does.
-    let target = state.chats.target();
-    let spec = state
+    // The chat this message was typed into, read once, as `send` does —
+    // or the job's own (item 1177).
+    let target = match &chat {
+        Some(id) => commands::chat::chat_target(&state, id, project.as_deref()).await?,
+        None => state.chats.target(),
+    };
+    let job = job.unwrap_or(false);
+    let rail = state
         .codex_spec
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .clone()
-        .ok_or_else(|| "not connected".to_string())?;
+        .clone();
+    let mut spec = if job {
+        job_spec(&state, rail, project.as_deref()).await
+    } else {
+        rail.ok_or_else(|| "not connected".to_string())?
+    };
     // The Mac stays awake for the turn, to the end of this function.
     let _awake = power.acquire();
 
@@ -604,6 +618,10 @@ pub(crate) async fn send_codex(
     // Refused before anything is announced: a chat with another engine's
     // replies gets no `turn-chat` and no row for a turn that cannot run.
     codex::engine::can_run_in(session)?;
+    // Item 1177: a job's chat holds its run — read-only until he approves.
+    if job {
+        spec.read_only = Some(session.kind() == ChatKind::Chat);
+    }
     state.chats.mark_turn(&session.id);
     let chat_id = session.id.clone();
     if session.log_path().is_some() {
@@ -666,6 +684,35 @@ pub(crate) async fn send_codex(
     }
     // `outcome.notices` ride on the answer: the window toasts them itself.
     outcome
+}
+
+/// Item 1177: the Codex spec a scheduled job's run uses — the rail's model
+/// and effort when the rail is on ChatGPT (else Codex's own), the job's
+/// project folder, never asking (its hold is the sandbox, set per turn).
+pub(crate) async fn job_spec(
+    state: &AppState,
+    rail: Option<CodexSpec>,
+    project: Option<&str>,
+) -> CodexSpec {
+    let folder = match project {
+        Some(p) => state
+            .workspaces
+            .lock()
+            .await
+            .registry
+            .find(p)
+            .map(Project::workspace_dir),
+        None => None,
+    };
+    CodexSpec {
+        binary: status::configured_binary(),
+        model: rail.as_ref().and_then(|r| r.model.clone()),
+        effort: rail.as_ref().and_then(|r| r.effort.clone()),
+        workspace: workspace_for(folder, None),
+        approval: false,
+        auto_compact: true,
+        read_only: Some(true),
+    }
 }
 
 /// Send-now mid-reply on a ChatGPT chat (item 1121): his message goes into

@@ -84,6 +84,7 @@ import {
   useProject,
   chatRuns,
   sendInChat,
+  runCliInChat,
 } from "./state.svelte";
 import { EDITABLE_LAYERS } from "./types";
 import { MAX_SEATS, MIN_SEATS, type CouncilPrefs, type CouncilRequest } from "./council";
@@ -1119,9 +1120,35 @@ const JOB_REFUSAL_MS = 2500;
  * this (`jobs.rs`). Answers once the turn is on its way; a refusal before
  * anything was sent is thrown, and the job tries again in a minute.
  */
-export async function runJob(p: { id?: number; chat: string; project: string | null; text: string }): Promise<{ status: "sent" }> {
-  if (app.connection?.engine !== "claude-code") throw new Error("jobs run on the Claude Code engine — connect it on the Mac");
+export async function runJob(p: {
+  id?: number;
+  chat: string;
+  project: string | null;
+  text: string;
+  engine?: string | null;
+}): Promise<{ status: "sent" }> {
+  // Item 1177: a ChatGPT or Gemini job runs on its own engine, whatever the rail is on.
+  const cli = p.engine === "codex" || p.engine === "gemini" ? p.engine : null;
+  if (!cli && app.connection?.engine !== "claude-code") throw new Error("jobs run on the Claude Code engine — connect it on the Mac");
   if (chatRuns(p.chat)) throw new Error("its chat is still running a turn");
+  if (cli) {
+    await mustClaim(p.id);
+    const name = app.projects.find((x) => x.id === p.project)?.name ?? null;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        resolve({ status: "sent" });
+      }, JOB_REFUSAL_MS);
+      void runCliInChat(p.chat, cli, p.text, { id: p.project, name }, (why) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error(why || "the Mac could not start the run"));
+      });
+    });
+  }
   await api.canSendInChat(p.chat, p.project);
   await mustClaim(p.id);
   const name = app.projects.find((x) => x.id === p.project)?.name ?? null;
@@ -1180,9 +1207,9 @@ export async function installRemoteHandlers(): Promise<void> {
   });
   await listen("remote-renamed", () => void refreshSessions());
   // Item 746: a recurring job's run, off screen in its own chat.
-  await listen<{ id: number; chat: string; project?: string | null; text: string }>("remote-job", (e) => {
-    const { id, chat, project, text } = e.payload;
-    void answer(id, () => runJob({ id, chat, project: project ?? null, text }));
+  await listen<{ id: number; chat: string; project?: string | null; text: string; engine?: string | null }>("remote-job", (e) => {
+    const { id, chat, project, text, engine } = e.payload;
+    void answer(id, () => runJob({ id, chat, project: project ?? null, text, engine: engine ?? null }));
   });
   // Item 246, wave 1: every answered call.
   await listen<Chatted & { action: ChatAction }>("remote-act", (e) => {

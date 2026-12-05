@@ -2293,6 +2293,69 @@ export async function runInChat(
 }
 
 /**
+ * Item 1177: a scheduled job's run on ChatGPT or Gemini, off screen in its
+ * own chat and project (`send_codex` / `send_gemini` with `job`: the Mac
+ * builds the engine's spec for it whatever the rail is on, and holds it
+ * read-only until he approves). It runs as any chat's turn off screen —
+ * its tab, its pane, its end banner and toast (`endBackground`). A refusal
+ * before anything was sent goes to `refusedTo`; `true` when sent.
+ */
+export async function runCliInChat(
+  id: string,
+  engine: "codex" | "gemini",
+  text: string,
+  project: { id: string | null; name: string | null },
+  refusedTo: (why: string) => void,
+): Promise<boolean> {
+  const turn: TurnCtx = { chat: id, detached: true, key: newTurnKey(), pendingKey: null };
+  const mine: SessionEvent = { event: "user_message", text, at: new Date().toISOString() };
+  app.background[id] = {
+    session: id,
+    pendingMode: "normal",
+    pendingKind: app.pendingKind,
+    events: [mine],
+    live: { segments: [] },
+    liveUsage: null,
+    approvals: [],
+    budget: null,
+    agentInit: null,
+    project: project.id,
+    projectName: project.name,
+    name: null,
+  };
+  bgTurns.set(id, turn);
+  void api
+    .transcript(false, id)
+    .then((events) => {
+      const b = app.background[id];
+      if (b && bgTurns.get(id) === turn) b.events = [...events, mine];
+    })
+    .catch(() => {});
+  const target = { chat: id, project: project.id, job: true as const };
+  let failed: string | null = null;
+  let codexEnd: CodexTurn | null = null;
+  let geminiEnd: GeminiTurn | null = null;
+  try {
+    if (engine === "codex") codexEnd = await api.sendCodex(text, turn.key, [], [], [], null, target);
+    else geminiEnd = await api.sendGemini(text, turn.key, [], [], [], target);
+  } catch (e) {
+    failed = String(e);
+  }
+  // Rust refuses only before the turn starts (no chat, another engine's
+  // chat, a file it could not save): nothing was sent.
+  if (failed !== null) {
+    delete app.background[id];
+    bgTurns.delete(id);
+    refusedTo(failed);
+    return false;
+  }
+  if (codexEnd) noteCodexEnd(turn, id, codexEnd);
+  if (geminiEnd) noteGeminiEnd(turn, id, geminiEnd);
+  endBackground(turn, null, null, codexEnd ?? geminiEnd);
+  return true;
+}
+
+/**
  * Send a message into chat `id` of `project` now — that chat, whatever is
  * on screen (nightshift backlog 535: a scheduled message, the limit card's
  * resume). The caller has checked that no turn runs in it (`chatRuns`).

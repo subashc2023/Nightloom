@@ -240,14 +240,35 @@ pub(crate) async fn send_gemini(
     images: Option<Vec<ImageInput>>,
     documents: Option<Vec<DocumentInput>>,
     files: Option<Vec<nightloom_service::attach::FileInput>>,
+    // Item 1177: a scheduled job's run, off screen in its own chat and
+    // project (`runJob`), whatever engine the rail is on.
+    chat: Option<String>,
+    project: Option<String>,
+    job: Option<bool>,
 ) -> Result<GeminiOutcome, String> {
-    let target = state.chats.target();
-    let spec = state
+    let target = match &chat {
+        Some(id) => commands::chat::chat_target(&state, id, project.as_deref()).await?,
+        None => state.chats.target(),
+    };
+    let job = job.unwrap_or(false);
+    let rail = state
         .gemini_spec
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .clone()
-        .ok_or_else(|| "not connected".to_string())?;
+        .clone();
+    let mut spec = if job {
+        let codex = commands::codex::job_spec(&state, None, project.as_deref()).await;
+        GeminiSpec {
+            binary: status::configured_binary(),
+            model: rail.as_ref().and_then(|r| r.model.clone()),
+            effort: rail.as_ref().and_then(|r| r.effort.clone()),
+            workspace: codex.workspace,
+            approval: true,
+            home: nightloom_service::project::config_dir(),
+        }
+    } else {
+        rail.ok_or_else(|| "not connected".to_string())?
+    };
     let _awake = power.acquire();
     let away_project = state.active().await.map(|p| p.id);
     let log_dir = state.log_dir().await;
@@ -259,6 +280,12 @@ pub(crate) async fn send_gemini(
         .await?;
     let session: &mut Session = &mut held;
     gemini::engine::can_run_in(session)?;
+    // Item 1177: a job's chat holds its run — every permission refused in
+    // the Chat policy's words until he approves; approved, none is asked.
+    let held = job && session.kind() == ChatKind::Chat;
+    if job {
+        spec.approval = held;
+    }
     state.chats.mark_turn(&session.id);
     let chat_id = session.id.clone();
     if session.log_path().is_some() {
@@ -300,8 +327,10 @@ pub(crate) async fn send_gemini(
         let _ = app.emit("turn-event", ChatEvent::new(&chat_id, &e));
     };
     let sealed_before = session.write_failure().is_some();
+    let held_approver = nightloom_service::jobs::HeldApprover(&approver);
+    let approver: &dyn nightloom_service::Approver = if held { &held_approver } else { &approver };
     let outcome = engine
-        .run_turn_with(session, input, &cancel, &approver, &mut on_event)
+        .run_turn_with(session, input, &cancel, approver, &mut on_event)
         .await;
     crate::away::after_turn(&app, away_project.as_deref());
     if !sealed_before && let Some(failure) = session.write_failure() {
