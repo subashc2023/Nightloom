@@ -123,7 +123,7 @@ const CODEX: EngineCaps = {
   autoResume: "A ChatGPT reply cut by a restart is not resumed; the next message continues its thread",
 };
 
-/** Item 1125: Rust's `gemini::COMPACT_GREYED` — Compact on a Gemini chat. */
+/** ~~Item 1125: Rust's `gemini::COMPACT_GREYED` — Compact on a Gemini chat.~~ Unused since item 1181 (Compact runs there). */
 export const GEMINI_COMPACT = "Compaction on a Gemini chat comes later — Antigravity compacts by itself when the context is full.";
 /** Item 1125: what a rewind on a Gemini chat does not do. */
 export const GEMINI_REWIND_FILES = "Rewind on a Gemini chat restores the conversation only, not files";
@@ -140,12 +140,9 @@ const GEMINI: EngineCaps = {
   ...ALL,
   rewindFiles: GEMINI_REWIND_FILES,
   fork: "Helpers fork for subagents, which run on Claude",
-  compact: GEMINI_COMPACT,
   keepWarm: "Keep-warm is for Claude's prompt cache",
   cacheChip: "Gemini plan: no cache timer or cost",
-  handOff: "The hand-off runs on Claude and ChatGPT chats",
   subagents: "Subagents run on Claude",
-  council: "The council runs on Claude and ChatGPT chats",
   home: "Home reads your mail and calendar through your Claude account, which a Gemini chat cannot use.",
   planGauges: "The plan gauges are the Claude plan's",
   autoResume: "A Gemini reply cut by a restart is not resumed; the next message continues the chat",
@@ -187,7 +184,8 @@ export function isOtherCli(engine: Engine | string | null | undefined): boolean 
 /** Item 1121 wave 2 (c): whether the context-full hand-off reads the fill on this engine — Claude Code and,
  *  since this item, ChatGPT. The API engine's chats keep their own wrap-up path (unchanged). */
 export function handsOffOn(engine: Engine | string | null | undefined): boolean {
-  return engine === "claude-code" || engine === "codex";
+  // Item 1181: and Gemini (its turn's usage against its 1M window; the next chat stays on Gemini).
+  return engine === "claude-code" || engine === "codex" || engine === "gemini";
 }
 
 /** The cap a phone action on a chat needs (`remoteHandlers.runAct`'s ops):

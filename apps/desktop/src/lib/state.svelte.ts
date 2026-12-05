@@ -2557,7 +2557,8 @@ export async function send(
     provider: true,
     pendingKey,
     // Item 1121 wave 2 (c): a ChatGPT turn's end off screen fills the hand-off against its own window.
-    ...(onCodex ? { codex: true, contextLimit: app.connection.contextLimit ?? null } : {}),
+    // Item 1181: a Gemini turn's the same (against its 1M window).
+    ...(onCodex || onGemini ? { codex: true, contextLimit: app.connection.contextLimit ?? null } : {}),
   };
   fg = turn;
   firstTurnChat.chat = null; // item 615: a new turn, no stand-in yet
@@ -2627,7 +2628,8 @@ export async function send(
   if (geminiEnd) noteGeminiEnd(turn, turn.chat ?? (app.parked ? null : app.activeSessionId), geminiEnd);
   // Item 1121 wave 2 (c): the hand-off reads a ChatGPT turn's end as it reads a Claude one's — the fill
   // against the ChatGPT model's window, and the wrap-up's reply for its start prompt.
-  if (codexEnd) {
+  // Item 1181: a Gemini turn's end the same (its next chat stays on Gemini).
+  if (cliEnd) {
     noteAgentTurnEnd(
       codexBrowsed ? codexRanIn : app.activeSessionId,
       codexBrowsed ? codexParkedUsed : contextUsed(),
@@ -2635,9 +2637,9 @@ export async function send(
       codexBrowsed ? null : app.events,
     );
     // A wrap-up that failed (signed out, the plan's limit) wrote no hand-off: back to the notice.
-    if (codexEnd.is_error) abortWrapUp(codexBrowsed ? codexRanIn : app.activeSessionId);
+    if (cliEnd.is_error) abortWrapUp(codexBrowsed ? codexRanIn : app.activeSessionId);
     // Away, a reply with the next chat's prompt continues by itself (544), on screen.
-    if (!codexBrowsed) noteCodexHandOff(app.activeSessionId, codexEnd.is_error || failed !== null, lastReplyText(app.events), homeFor(app.activeSessionId));
+    if (!codexBrowsed) noteCodexHandOff(app.activeSessionId, cliEnd.is_error || failed !== null, lastReplyText(app.events), homeFor(app.activeSessionId));
   }
   // Item 464: a thread chat's `<handoff>` prompt is kept on its thread.
   if (!app.parked) noteThreadHandoff(app.activeSessionId, app.events);

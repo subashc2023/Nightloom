@@ -40,14 +40,18 @@ export function compactShown(f: Pick<CompactFacts, "chat" | "engine" | "mode">):
 
 /** Why the control is off right now (a two-line tooltip), or null when it can go. */
 export function compactBlock(f: CompactFacts, state: CompactState | undefined): string | null {
-  if (f.engine === "gemini") return GEMINI_COMPACT_BLOCK;
+  // ~~Item 1125: greyed on a Gemini chat (`GEMINI_COMPACT_BLOCK`)~~ — item 1181: Nightloom's own compaction runs there.
   if (state?.stage === "running") return "Compacting now.\nThe ledger takes a minute or two.";
   if (f.busy) return "A reply is running.\nCompact when it ends.";
-  if (!f.hasSession) return f.engine === "codex" ? "Nothing to compact yet.\nThis chat has no Codex thread." : "Nothing to compact yet.\nThis chat has no Claude Code session.";
+  if (!f.hasSession) {
+    if (f.engine === "codex") return "Nothing to compact yet.\nThis chat has no Codex thread.";
+    if (f.engine === "gemini") return "Nothing to compact yet.\nThis chat has no Gemini reply.";
+    return "Nothing to compact yet.\nThis chat has no Claude Code session.";
+  }
   return null;
 }
 
-/** Item 1125: Compact on a Gemini chat, greyed — Rust's `gemini::COMPACT_GREYED` in two short lines. */
+/** ~~Item 1125: Compact on a Gemini chat, greyed~~ (unused since item 1181; kept for the record) — Rust's `gemini::COMPACT_GREYED` in two short lines. */
 export const GEMINI_COMPACT_BLOCK = "Compaction on Gemini comes later\nAntigravity compacts by itself when full";
 
 /** The control's tooltip when it can go: two short lines, numbers first (memory `tooltips-two-short-lines`). */

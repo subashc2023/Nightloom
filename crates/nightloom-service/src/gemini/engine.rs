@@ -100,8 +100,24 @@ pub struct GeminiOutcome {
 }
 
 /// Whether a chat's log says it runs on Gemini.
+///
+/// Item 1181: a chat handed off in place (his Compact) has no live agent
+/// session until its next turn, and is still Gemini's: the newest mark
+/// any engine wrote says whose it is.
 pub fn is_gemini_chat(session: &Session) -> bool {
-    matches!(session.agent_session(), Some((agent, _)) if agent == AGENT)
+    last_agent(session) == Some(AGENT)
+}
+
+/// The engine of the newest live agent-session mark, past any hand-off.
+fn last_agent(session: &Session) -> Option<&str> {
+    session
+        .live_events()
+        .into_iter()
+        .rev()
+        .find_map(|(_, e)| match e {
+            SessionEvent::AgentSession { agent, .. } => Some(agent.as_str()),
+            _ => None,
+        })
 }
 
 /// Whether a Gemini turn may run in this chat: a new chat, or one already
@@ -112,6 +128,8 @@ pub fn can_run_in(session: &Session) -> Result<(), String> {
         Some(_) => {
             return Err("This chat runs on another engine; Gemini starts in a new chat.".into());
         }
+        // Item 1181: compacted (or handed off in place) on Gemini.
+        None if last_agent(session) == Some(AGENT) => return Ok(()),
         None => {}
     }
     let answered = session.live_events().into_iter().any(|(_, e)| match e {
@@ -289,6 +307,12 @@ impl GeminiEngine {
         // Rendered before his message is recorded: the history it carries
         // must not hold this message twice.
         let seeded = seed::seeded_text(session, wire);
+        // Item 1181: a continued turn of a compacted chat says where its
+        // earlier turns are, as a Claude chat's does.
+        let continued = match seed::compact_reminder(session) {
+            Some(line) => format!("{wire}\n\n{line}"),
+            None => wire.to_string(),
+        };
         session.record_user_with_attachments(
             text.to_string(),
             input.images.clone(),
@@ -324,7 +348,7 @@ impl GeminiEngine {
         seed::record_turn(session, &sid, k);
         configure(&mut live, &spec, &sid, &mut out).await;
         let images_ok = live.images_ok();
-        let prompt = input.blocks(if fresh { &seeded } else { wire }, images_ok);
+        let prompt = input.blocks(if fresh { &seeded } else { &continued }, images_ok);
         let client = live.client.as_mut().expect("started above");
         let mut steers = self.steers.open().await;
         let gone = turn(

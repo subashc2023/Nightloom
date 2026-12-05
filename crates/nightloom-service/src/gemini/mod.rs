@@ -23,6 +23,7 @@
 
 pub mod aside;
 pub mod attach;
+pub mod compact;
 /// Item 1181: the council on a Gemini chat.
 pub mod council;
 pub mod engine;

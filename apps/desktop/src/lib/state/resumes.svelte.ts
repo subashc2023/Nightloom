@@ -5,7 +5,7 @@ import { hasHiddenChars } from "../shellRun";
 import * as api from "../api";
 import { carryReadOrder, clearAwaySent, firstMessage, awayNow, extractStartPrompt, handoff, idleAway, isUnattended, markUnattended, neverHandsOff, noteAwayWrapUp, noteChatProject, noteCompacted, noteSystemIdle, noteThread, leaveHandoff, projectFor, setHandedOffReader, threadFor, undoAwayWrapUp, waitingCards, warmForAwayWrapUp, withHistory, wrapUpToSend } from "../handoff.svelte";
 import { handoffChildren } from "../chatList";
-import { handsOffOn, isCodex } from "../engineCaps";
+import { handsOffOn, isOtherCli } from "../engineCaps";
 import { freshlyCompacted } from "../autoCompact";
 import { setDraftText } from "../drafts.svelte";
 import { isFolded } from "../handoffFold.svelte";
@@ -244,7 +244,8 @@ async function handOffUnattended(chat: string, prompt: string, home: { id: strin
   const onScreen = chat === app.activeSessionId && (app.project?.id ?? null) === home.id;
   // Item 1121 wave 2 (c): a ChatGPT chat hands off by itself on screen only — the off-screen route sends
   // the next chat's prompt by id on the Claude Code engine (`sendInChat`); off screen its card waits for him.
-  if (!onScreen && isCodex(app.connection?.engine)) return null;
+  // Item 1181: a Gemini chat the same.
+  if (!onScreen && isOtherCli(app.connection?.engine)) return null;
   if (!awayNow(onScreen)) return null;
   if (handedOff.has(once) || chatRuns(chat)) return null;
   handedOff.add(once);
