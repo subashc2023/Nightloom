@@ -23,6 +23,8 @@
 
 pub mod aside;
 pub mod attach;
+/// Item 1181: the council on a Gemini chat.
+pub mod council;
 pub mod engine;
 pub mod models;
 pub mod seed;

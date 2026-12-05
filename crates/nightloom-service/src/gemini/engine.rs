@@ -93,6 +93,10 @@ pub struct GeminiOutcome {
     /// the session, so one more mark).
     #[serde(skip)]
     pub steered: u32,
+    /// Item 1181: a council turn's seat blocks and record, pushed into the
+    /// chair's reply before it closes (`council.rs`). Not sent.
+    #[serde(skip)]
+    pub council: Option<super::council::CouncilTail>,
 }
 
 /// Whether a chat's log says it runs on Gemini.
@@ -279,9 +283,12 @@ impl GeminiEngine {
         self.touch();
         let plan = seed::plan(session);
         let text = input.text.as_str();
+        // Item 1181: a council's chair prompt goes instead of his words;
+        // the log keeps what he typed.
+        let wire = input.wire.as_deref().unwrap_or(text);
         // Rendered before his message is recorded: the history it carries
         // must not hold this message twice.
-        let seeded = seed::seeded_text(session, text);
+        let seeded = seed::seeded_text(session, wire);
         session.record_user_with_attachments(
             text.to_string(),
             input.images.clone(),
@@ -289,6 +296,7 @@ impl GeminiEngine {
         );
         let mut out = GeminiOutcome {
             model: spec.model.clone(),
+            council: input.council.clone(),
             ..GeminiOutcome::default()
         };
         if let Err(why) = self.ensure_server(&mut live, &spec).await {
@@ -305,7 +313,7 @@ impl GeminiEngine {
                 return Ok(out);
             }
         };
-        out.reseeded = fresh && seeded != text;
+        out.reseeded = fresh && seeded != wire;
         if out.reseeded && matches!(plan, Plan::Reseed) {
             out.notices.push(
                 "Gemini cannot go back in a conversation, so this message started a new one \
@@ -316,7 +324,7 @@ impl GeminiEngine {
         seed::record_turn(session, &sid, k);
         configure(&mut live, &spec, &sid, &mut out).await;
         let images_ok = live.images_ok();
-        let prompt = input.blocks(if fresh { &seeded } else { text }, images_ok);
+        let prompt = input.blocks(if fresh { &seeded } else { wire }, images_ok);
         let client = live.client.as_mut().expect("started above");
         let mut steers = self.steers.open().await;
         let gone = turn(
@@ -1171,6 +1179,13 @@ pub(super) async fn turn(
         }
     };
 
+    // Item 1181: a council's seat blocks and record, blocks of the chair's
+    // reply, whichever way it ended (as `agent_turn` writes them).
+    if let Some(tail) = out.council.take() {
+        for block in tail.blocks() {
+            sink.rec.push_block(block);
+        }
+    }
     let Sink { rec, .. } = sink;
     let wrote = rec.finish(Some(&reason));
     if !wrote {

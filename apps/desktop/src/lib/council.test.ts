@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_COUNCIL,
   codexSeats,
+  geminiChatModel,
+  geminiSeats,
   councilOfTurn,
   lastCouncil,
   parseCouncilPrefs,
@@ -158,5 +160,27 @@ describe("codexSeats (item 1121 wave 2 (c))", () => {
   it("a chat model not on the list falls to the list's first; no list leaves the roster as it is", () => {
     expect(codexSeats([S("opus")], ["gpt-6"], "")).toEqual([S("gpt-6")]);
     expect(codexSeats([S("opus"), S("fable")], [], "gpt-6")).toEqual([S("opus"), S("fable")]);
+  });
+});
+
+describe("geminiSeats (item 1181)", () => {
+  const S = (model: string) => ({ model, engine: "subscription" as const });
+  const M = [
+    { id: "gemini-4-neon", is_default: true },
+    { id: "gemini-4-carbon", is_default: false },
+  ];
+  it("a Claude alias sits on this chat's Gemini model (the pick, else the default); a Gemini id stays; the count stays", () => {
+    expect(geminiSeats([S("opus"), S("gemini-4-carbon"), S("fable")], M, "")).toEqual([S("gemini-4-neon"), S("gemini-4-carbon"), S("gemini-4-neon")]);
+    expect(geminiSeats([S("opus"), S("sonnet")], M, "gemini-4-carbon")).toEqual([S("gemini-4-carbon"), S("gemini-4-carbon")]);
+  });
+  it("a pick not on the list falls to the list's first; no list leaves the roster as it is", () => {
+    expect(geminiSeats([S("opus")], M, "gemini-9")).toEqual([S("gemini-4-neon")]);
+    expect(geminiSeats([S("opus"), S("fable")], [], "gemini-4-neon")).toEqual([S("opus"), S("fable")]);
+  });
+  it("geminiChatModel: the pick, else the default, else the first, else none", () => {
+    expect(geminiChatModel(M, " gemini-4-carbon ")).toBe("gemini-4-carbon");
+    expect(geminiChatModel(M, "")).toBe("gemini-4-neon");
+    expect(geminiChatModel([{ id: "a", is_default: false }], "")).toBe("a");
+    expect(geminiChatModel([], "")).toBe("");
   });
 });

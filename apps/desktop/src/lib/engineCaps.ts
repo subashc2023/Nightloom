@@ -129,6 +129,9 @@ export const GEMINI_COMPACT = "Compaction on a Gemini chat comes later — Antig
 export const GEMINI_REWIND_FILES = "Rewind on a Gemini chat restores the conversation only, not files";
 /** Item 1125: Rust's `gemini::PHONE_REFUSAL` — Away (the Mac asleep) refuses a Gemini chat's send. */
 export const GEMINI_PHONE = "This chat runs on Gemini, which Away cannot reach — send it when your Mac is awake.";
+/** Item 1181: the chat's council runs on a Gemini chat (Gemini seats, the chat chairs); an aside's council is not
+ *  built there yet — as on ChatGPT (`CODEX_ASIDE_COUNCIL`). */
+export const GEMINI_ASIDE_COUNCIL = "An aside's council is not built for Gemini chats yet. Send to the council from the chat's own box.";
 
 /** Item 1125: a Gemini chat (Google AI Pro through the Antigravity CLI). Its session follows Nightloom's log
  *  by re-seeding (ACP has no fork), so rewind, edit, redo, remove-one, Save and forks all work; what stays

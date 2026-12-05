@@ -12,8 +12,8 @@ import * as api from "./api";
 import { isCodex, isGemini } from "./engineCaps";
 import { limitLine } from "./pickerGroups";
 import { codex, setCodexLimit } from "./codexState.svelte";
-import { setGeminiLimit } from "./geminiState.svelte";
-import { codexSeats } from "./council";
+import { gemini, setGeminiLimit } from "./geminiState.svelte";
+import { codexSeats, geminiSeats } from "./council";
 import type { CodexTurn, GeminiTurn } from "./types";
 import { replacesInPlace } from "./inPlaceEdit";
 import { wakeNotice } from "./capWake";
@@ -2565,12 +2565,15 @@ export async function send(
   // Item 1120: how a Codex turn ended — its plan limit and its notices.
   let codexEnd: CodexTurn | null = null;
   if (onCodex) setCodexLimit(turn.chat, null);
-  // Item 1125: how a Gemini turn ended (its quota and notices); no council on Gemini (engineCaps greys it).
+  // Item 1125: how a Gemini turn ended (its quota and notices). Item 1181: a council turn seats Gemini models
+  // (`geminiSeats`: a Claude alias from Settings sits on this chat's model); the chat chairs. Rust refuses one before
+  // the chat's first Gemini reply, in a sentence.
   let geminiEnd: GeminiTurn | null = null;
   if (onGemini) setGeminiLimit(turn.chat, null);
   try {
     if (onGemini) {
-      geminiEnd = await api.sendGemini(text, turn.key, images, documents, files);
+      const geminiCouncil = council ? { ...council, seats: geminiSeats(council.seats, gemini.models, app.draft.geminiModel) } : null;
+      geminiEnd = await api.sendGemini(text, turn.key, images, documents, files, null, geminiCouncil);
     } else if (onCodex) {
       // Item 1121 wave 2 (c): a council turn seats ChatGPT models (`codexSeats`: a Claude alias from Settings sits
       // on this chat's model); the chat chairs. Rust refuses one before the chat's first reply, in a sentence.

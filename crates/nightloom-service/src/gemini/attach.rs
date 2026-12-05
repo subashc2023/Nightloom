@@ -35,6 +35,11 @@ pub struct GeminiInput {
     /// Every file [`prepare`](Self::prepare) saved, so a Send-now the turn
     /// refused can take them back ([`discard`](Self::discard)).
     pub saved: Vec<PathBuf>,
+    /// Item 1181: what goes to Antigravity instead of `text` — a council's
+    /// chair prompt; the log keeps `text` as he typed it.
+    pub wire: Option<String>,
+    /// Item 1181: a council turn's seats, for the chair's reply.
+    pub council: Option<super::council::CouncilTail>,
 }
 
 fn image_name(i: usize, media_type: &str) -> String {
@@ -108,6 +113,7 @@ impl GeminiInput {
             documents,
             image_note,
             saved,
+            ..Self::default()
         })
     }
 

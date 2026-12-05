@@ -18,6 +18,10 @@
   import { codex } from "./codexState.svelte";
   import { codexModelLabel, codexStateLine, codexStateOf } from "./pickerGroups";
   import { codexChatModel } from "./state.svelte";
+  import { geminiChatModel, geminiSeats } from "./council";
+  import { isGemini } from "./engineCaps";
+  import { gemini, geminiModelLabel } from "./geminiState.svelte";
+  import { GEMINI_NOT_INSTALLED } from "./pickerGroups";
 
   let {
     anchor = null,
@@ -40,8 +44,13 @@
   // Claude aliases sits on this chat's model, seat for seat.
   const onCodex = isCodex(app.connection?.engine);
   const codexIds = $derived(codex.models.map((m) => m.id));
+  // Item 1181: on a Gemini chat the seats are Gemini models (the list Antigravity's last session offered), the
+  // same way.
+  const onGemini = isGemini(app.connection?.engine);
+  const geminiIds = $derived(gemini.models.map((m) => m.id));
   function opening(): CouncilPrefs {
     const p = structuredClone(councilFor(app.activeSessionId));
+    if (onGemini) return { ...p, seats: geminiSeats(p.seats, gemini.models, app.draft.geminiModel) };
     return onCodex ? { ...p, seats: codexSeats(p.seats, codex.models.map((m) => m.id), codexChatModel()) } : p;
   }
   let prefs = $state<CouncilPrefs>(opening());
@@ -49,14 +58,19 @@
     setCouncilFor(app.activeSessionId, prefs);
   }
   // Item 272: the list Settings edits (`model-list.json`), not a constant.
-  const models = $derived(onCodex ? codexIds : modelList.models);
-  /** A seat's name: a ChatGPT model by its display name. */
-  const nameOf = (m: string): string => (onCodex ? codexModelLabel(codex.models, m) : m);
+  const models = $derived(onCodex ? codexIds : onGemini ? geminiIds : modelList.models);
+  /** A seat's name: a ChatGPT or Gemini model by its display name. */
+  const nameOf = (m: string): string => (onCodex ? codexModelLabel(codex.models, m) : onGemini ? geminiModelLabel(gemini.models, m) : m);
   /** No ChatGPT list (signed out, not installed): why, and Send is off. */
   const codexOff = $derived.by((): string | null => {
     if (!onCodex || codex.models.length > 0) return null;
     const st = codexStateOf(codex.status, codex.models);
     return st === "ready" ? "ChatGPT's models could not be read" : codexStateLine(st);
+  });
+  /** Item 1181: no Gemini list (not installed, none cached): why, and Send is off. */
+  const geminiOff = $derived.by((): string | null => {
+    if (!onGemini || gemini.models.length > 0) return null;
+    return gemini.status && !gemini.status.installed ? GEMINI_NOT_INSTALLED : "Gemini's models could not be read";
   });
   function setModel(i: number, model: string): void {
     prefs.seats[i] = { ...prefs.seats[i], model };
@@ -70,7 +84,7 @@
   function add(): void {
     if (prefs.seats.length >= MAX_SEATS) return;
     const last = prefs.seats[prefs.seats.length - 1];
-    const seat: Seat = { model: last?.model ?? (onCodex ? codexChatModel() : "opus"), engine: "subscription" };
+    const seat: Seat = { model: last?.model ?? (onCodex ? codexChatModel() : onGemini ? geminiChatModel(gemini.models, app.draft.geminiModel) : "opus"), engine: "subscription" };
     prefs.seats.push(seat);
     keep();
   }
@@ -112,7 +126,7 @@
             <option value={m}>{nameOf(m)}</option>
           {/each}
         </select>
-        <span class="council-engine">{onCodex ? "ChatGPT" : "subscription"}</span>
+        <span class="council-engine">{onCodex ? "ChatGPT" : onGemini ? "Gemini" : "subscription"}</span>
         <button
           class="remove"
           use:tip={prefs.seats.length <= MIN_SEATS ? `A council needs ${MIN_SEATS} seats` : "Remove this seat"}
@@ -128,7 +142,9 @@
     <span class="council-hint"
       >{onCodex
         ? "the chair is this chat's model; each seat reads a copy of this chat's ChatGPT conversation and only reads files"
-        : "the chair is this chat's model; a seat on it reads the chat's cache, the others start cold"}</span
+        : onGemini
+          ? "the chair is this chat's model; each seat starts a new Gemini conversation given this chat as text, and only reads files"
+          : "the chair is this chat's model; a seat on it reads the chat's cache, the others start cold"}</span
     >
   </div>
   <div class="council-line council-mode" role="radiogroup" aria-label="Mode">
@@ -158,6 +174,8 @@
   <div class="council-line council-budget">
     <span class="council-hint">{onCodex
         ? (codexOff ?? "Each seat is a ChatGPT reply on your ChatGPT plan")
+        : onGemini
+        ? (geminiOff ?? "Each seat is a Gemini reply on your Google AI Pro plan")
         : app.draft.agentLimits.off.budget_pct
         ? "No per-message budget (switched off)"
         : councilBudgetLine(
@@ -169,7 +187,7 @@
   <div class="council-line council-send">
     <button class="ns-btn ghost small" onclick={onclose}>Cancel</button>
     <span class="spacer"></span>
-    <button class="ns-btn accent small" disabled={disabled || codexOff !== null} onclick={() => onsend(prefs)}>Send to the council</button>
+    <button class="ns-btn accent small" disabled={disabled || codexOff !== null || geminiOff !== null} onclick={() => onsend(prefs)}>Send to the council</button>
   </div>
 </div>
 

@@ -61,6 +61,27 @@ export function codexSeats(seats: readonly Seat[], ids: readonly string[], chat:
   return seats.map((s) => ({ model: ids.includes(s.model) ? s.model : fallback, engine: "subscription" }));
 }
 
+/** Item 1181: the model a Gemini chat runs on, as an id of the Gemini list — the draft's pick, else the list's
+ *  default, else the list's first ("" with no list: Antigravity's own default). */
+export function geminiChatModel(models: readonly { id: string; is_default: boolean }[], picked: string): string {
+  const t = picked.trim();
+  if (t) return t;
+  return models.find((m) => m.is_default)?.id ?? models[0]?.id ?? "";
+}
+
+/**
+ * Item 1181: a council on a Gemini chat seats Gemini models, as `codexSeats` does for ChatGPT — a seat whose model
+ * is not on the Gemini list (a Claude alias from Settings) sits on this chat's model; the count stays; no list
+ * leaves the roster as it is (the popover's Send is off then).
+ */
+export function geminiSeats(seats: readonly Seat[], models: readonly { id: string; is_default: boolean }[], picked: string): Seat[] {
+  return codexSeats(
+    seats,
+    models.map((m) => m.id),
+    geminiChatModel(models, picked),
+  );
+}
+
 export const MIN_SEATS = 2;
 export const MAX_SEATS = 6;
 

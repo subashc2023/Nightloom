@@ -245,6 +245,9 @@ pub(crate) async fn send_gemini(
     chat: Option<String>,
     project: Option<String>,
     job: Option<bool>,
+    // Item 1181: a council turn, as `send_codex` takes it — Gemini seats on
+    // new sessions seeded with the chat, the chat chairs.
+    council: Option<nightloom_service::council::CouncilRequest>,
 ) -> Result<GeminiOutcome, String> {
     let target = match &chat {
         Some(id) => commands::chat::chat_target(&state, id, project.as_deref()).await?,
@@ -329,9 +332,18 @@ pub(crate) async fn send_gemini(
     let sealed_before = session.write_failure().is_some();
     let held_approver = nightloom_service::jobs::HeldApprover(&approver);
     let approver: &dyn nightloom_service::Approver = if held { &held_approver } else { &approver };
-    let outcome = engine
-        .run_turn_with(session, input, &cancel, approver, &mut on_event)
-        .await;
+    let outcome = match council {
+        Some(request) => {
+            engine
+                .run_council(session, input, request, &cancel, approver, &mut on_event)
+                .await
+        }
+        None => {
+            engine
+                .run_turn_with(session, input, &cancel, approver, &mut on_event)
+                .await
+        }
+    };
     crate::away::after_turn(&app, away_project.as_deref());
     if !sealed_before && let Some(failure) = session.write_failure() {
         let _ = app.emit("turn-notice", failure.summary());
