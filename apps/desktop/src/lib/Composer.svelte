@@ -399,9 +399,10 @@
    * passage he highlighted and his words about it (`passageComments.ts`).
    * Part of the draft, so they outlive a switch, a reload and a quit;
    * Send (and Queue, and the council) sends them with the box's text as
-   * one message. The aside's box has none.
+   * one message. ~~The aside's box has none.~~ Item 1191 (2026-12-05): the aside's box holds the comments made on
+   * its own replies, sent with its next question (asides mirror the main chat).
    */
-  const comments = $derived<PassageComment[]>(aside ? [] : (draft.comments ?? []));
+  const comments = $derived<PassageComment[]>(draft.comments ?? []);
   // Item 1144: the chips' words, told apart when two would read the same.
   const commentWords = $derived(chipLabels(comments, undefined, { math: true }));
   /** Item 1146: how many quotes would go (a comment with no words does not; one passage is one quote). */
@@ -431,7 +432,6 @@
   let commentTa = $state<HTMLTextAreaElement | null>(null);
   $effect(() => {
     void commentRequest.id;
-    if (aside) return;
     const id = untrack(() => takeCommentFocus(key));
     if (!id) return;
     openComment = id;
@@ -2895,7 +2895,8 @@
     const a = aside;
     if (!a) return;
     const t = text.trim();
-    if (!t && attachments.length === 0 && stagedCount === 0) return;
+    // Item 1191: his comments on the aside's replies go with it, as the chat's Send sends them.
+    if (!t && attachments.length === 0 && stagedCount === 0 && sentCount === 0) return;
     if (asideBlock) return;
     recordText("sent", text);
     if (asideBusy) {
@@ -2910,10 +2911,11 @@
         if (sendKey !== key || aside !== a || asideBlock) return;
         if (queue.length === 0 && asideRestartable(asideAsking(a))) {
           const pending = attachments.map((c) => $state.snapshot(c) as Attachment);
-          // Item 1151: his staged answers, at their places.
-          const typed = withStaged(text).words;
+          // Item 1151: his staged answers, at their places. Item 1191: and his comments.
+          const st = withStaged(text, readDraft(key).comments);
+          const typed = sendWithComments(st.comments, st.words);
           launch("aside", boxElement(ta));
-          clearDraft(key);
+          clearDraft(key, true);
           afterSend(key);
           if (await joinAsideAsking(a, typed, { attachments: pending })) {
             await asideDrain();
@@ -2931,10 +2933,11 @@
     if (!(await conversionsDone(sendKey))) return;
     if (sendKey !== key || asideBusy || asideBlock) return;
     const pending = attachments.map((c) => $state.snapshot(c) as Attachment);
-    // Item 1151: his staged answers, at their places.
-    const typed = withStaged(text).words;
+    // Item 1151: his staged answers, at their places. Item 1191: and his comments.
+    const st = withStaged(text, readDraft(key).comments);
+    const typed = sendWithComments(st.comments, st.words);
     launch("aside", boxElement(ta));
-    clearDraft(key);
+    clearDraft(key, true);
     afterSend(key);
     await asideDispatch(a, typed, pending);
   }

@@ -163,7 +163,8 @@ describe("wiring", () => {
   });
   it("the composer sends comments with Send, Queue and the council, and the chip × discards at once (item 1149)", () => {
     const s = read("Composer.svelte");
-    expect(s.match(/clearDraft\(key, true\)/g)?.length).toBe(3);
+    // Item 1191: + the aside's two sends (plain and restart-with-both), which now carry its comments too.
+    expect(s.match(/clearDraft\(key, true\)/g)?.length).toBe(5);
     expect(s).toContain("const typed = sendWithComments(st.comments, st.words);");
     expect(s).toContain("onclick={() => dropComment(c)}");
   });

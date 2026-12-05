@@ -2564,7 +2564,11 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   // no pill (piece 5).
   // Item 1121: the selection pill's Ask aside on a ChatGPT chat too (`engineCaps`' `asides`).
   const canAsk = $derived(offReason(app.connection?.engine, "asides") === null && isChat);
-  const canComment = $derived(isChat && !src.draftKey);
+  // Item 1191: an aside's reply takes comments too (asides mirror the main chat); the chips land in the aside's
+  // own box (its `draftKey`), sent with its next question. A pane still offers none.
+  const canComment = $derived(isChat ? !src.draftKey : inAside && !!src.draftKey);
+  /** The box a comment goes to: the aside's own, else the chat's. */
+  const commentBoxKey = (): string => (inAside && src.draftKey ? src.draftKey : chatBoxKey());
 
   // Per turn index, the message's 1-based place among the live messages
   // of its kind — "your 3rd reply" in the framing. Rewound and removed
@@ -2768,7 +2772,7 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     if (!pill || !canComment) return;
     document.getSelection()?.removeAllRanges();
     asidePill = null;
-    const k = chatBoxKey();
+    const k = commentBoxKey();
     const ordinal = pill.source === "plan" ? 0 : pill.quote.ordinal;
     const id = addComment(k, pill.quote.text, pill.source, ordinal);
     requestCommentFocus(k, id);
