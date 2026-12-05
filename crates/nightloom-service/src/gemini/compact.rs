@@ -229,7 +229,10 @@ mod tests {
         let first = seed::seeded_text(&s, "next");
         assert!(first.starts_with("THE SEED\n---"), "{first}");
         assert!(!first.contains("alpha-old"), "{first}");
-        assert!(seed::compact_reminder(&s).is_none(), "the seed goes this turn");
+        assert!(
+            seed::compact_reminder(&s).is_none(),
+            "the seed goes this turn"
+        );
         s.record_user("next");
         seed::record_turn(&mut s, "S2", 1);
         reply(&mut s, "after");
@@ -245,7 +248,10 @@ mod tests {
         // A re-seed after it (a rewind, say) carries the seed and what came after.
         seed::must_reseed(&mut s);
         let again = seed::seeded_text(&s, "third");
-        assert!(again.starts_with("THE SEED") && again.contains("after"), "{again}");
+        assert!(
+            again.starts_with("THE SEED") && again.contains("after"),
+            "{again}"
+        );
         assert!(!again.contains("alpha-old"), "{again}");
         // A Claude chat handed off is not Gemini's.
         let mut c = Session::new();
