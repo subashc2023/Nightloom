@@ -115,6 +115,10 @@ pub struct Claimed {
     /// the Mac took it; it comes down on the next pass.
     #[serde(default)]
     pub fork: Option<String>,
+    /// Why this chat was not claimed (it is as it was; the next pass
+    /// asks again).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// One chat with aside exchanges asked on the server (item 1044, phase
@@ -434,14 +438,22 @@ impl SyncServer {
     /// Item 1174b: the Mac changed these chats itself, so each is the
     /// Mac's again (read-only here, as [`SyncServer::ack`] leaves it). One
     /// that also moved on here since the Mac took it — the phone and the
-    /// Mac both wrote it — is first forked into a new server chat holding
+    /// Mac both wrote it — is then forked into a new server chat holding
     /// the server's version (blocker 652: never lose either side; one
     /// copy). A send to the original then follows into that fork
-    /// ([`crate::sync::fork::continuation`]). A chat running a turn is
-    /// skipped (the Mac asks again next pass).
+    /// ([`crate::sync::fork::continuation`]).
+    ///
+    /// Review fix 1: the chat is frozen first (on the acked list, saved,
+    /// and 0444), and only then hashed and forked, so a phone send cannot
+    /// append to it after the fork was cut; one whose turn started anyway
+    /// is let go again and left for the next pass. Review fix 2: each
+    /// chat's outcome is saved as it is decided, and a chat that fails is
+    /// put back as it was and reported in its row (`error`), never leaving
+    /// the others half-done. A chat running a turn is skipped.
     pub fn claim(&self, chats: &[String]) -> io::Result<Vec<Claimed>> {
         let _g = self.guard();
         let state = self.layout.state();
+        fs::create_dir_all(&state)?;
         let mut acked = read_acked(&state);
         let mut taken = read_taken(&state);
         let mut out = Vec::new();
@@ -456,36 +468,91 @@ impl SyncServer {
                 out.push(Claimed {
                     chat: chat.clone(),
                     fork: None,
+                    error: None,
                 });
                 continue;
             }
-            let (_, now) = manifest::hash_file(&log)?;
-            let mut fork = None;
-            if taken.get(chat) != Some(&now) {
-                let cwd = match &project {
-                    Some(p) => self.layout.home().join("workspaces").join(p),
-                    None => self.unfiled_workspace.clone(),
-                };
-                fs::create_dir_all(&cwd)?;
-                let made = self
-                    .fork(project.as_deref(), &log, &cwd)
-                    .map_err(io::Error::other)?;
-                fork = Some(made.chat);
+            let row = match self.freeze(&state, &mut acked, chat, &log) {
+                Ok(true) => self.claim_frozen(chat, project.as_deref(), &log, &taken),
+                Ok(false) => Err("a turn started in it here; the next pass claims it".into()),
+                Err(e) => Err(e.to_string()),
+            };
+            match row {
+                Ok(fork) => {
+                    taken.remove(chat);
+                    save(&state, TAKEN_FILE, &taken)?;
+                    out.push(Claimed {
+                        chat: chat.clone(),
+                        fork,
+                        error: None,
+                    });
+                }
+                Err(e) => {
+                    self.thaw(&state, &mut acked, chat, &log)?;
+                    out.push(Claimed {
+                        chat: chat.clone(),
+                        fork: None,
+                        error: Some(e),
+                    });
+                }
             }
-            set_read_only(&log)?;
-            acked.insert(chat.clone());
-            taken.remove(chat);
-            out.push(Claimed {
-                chat: chat.clone(),
-                fork,
-            });
         }
-        fs::create_dir_all(&state)?;
-        let body = serde_json::to_vec_pretty(&acked).map_err(io::Error::other)?;
-        write_whole(&state.join(ACKED_FILE), &body, false)?;
-        let body = serde_json::to_vec_pretty(&taken).map_err(io::Error::other)?;
-        write_whole(&state.join(TAKEN_FILE), &body, false)?;
         Ok(out)
+    }
+
+    /// A frozen chat's fork when its log moved on past the version the Mac
+    /// took; `None` when it did not.
+    fn claim_frozen(
+        &self,
+        chat: &str,
+        project: Option<&str>,
+        log: &Path,
+        taken: &std::collections::BTreeMap<String, String>,
+    ) -> Result<Option<String>, String> {
+        let (_, now) = manifest::hash_file(log).map_err(|e| e.to_string())?;
+        if taken.get(chat) == Some(&now) {
+            return Ok(None);
+        }
+        let cwd = match project {
+            Some(p) => self.layout.home().join("workspaces").join(p),
+            None => self.unfiled_workspace.clone(),
+        };
+        fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
+        self.fork(project, log, &cwd).map(|made| Some(made.chat))
+    }
+
+    /// Review fix 1: put `chat` on the acked list (saved) and its log 0444
+    /// — from then on a send forks it and nothing appends to it. Its turn
+    /// slot is asked again after: a turn that started in between (it may
+    /// hold the log open) wins, the chat is let go (`Ok(false)`).
+    fn freeze(
+        &self,
+        state: &Path,
+        acked: &mut BTreeSet<String>,
+        chat: &str,
+        log: &Path,
+    ) -> io::Result<bool> {
+        acked.insert(chat.to_string());
+        save(state, ACKED_FILE, acked)?;
+        set_read_only(log)?;
+        if (self.busy)(chat) {
+            self.thaw(state, acked, chat, log)?;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// Undo [`SyncServer::freeze`]: writable again, off the acked list.
+    fn thaw(
+        &self,
+        state: &Path,
+        acked: &mut BTreeSet<String>,
+        chat: &str,
+        log: &Path,
+    ) -> io::Result<()> {
+        set_writable(log)?;
+        acked.remove(chat);
+        save(state, ACKED_FILE, acked)
     }
 
     /// The Mac has these chats now: each log goes read-only and its id on
@@ -493,27 +560,26 @@ impl SyncServer {
     /// the phone forks it ([`Layout::needs_fork`]). A chat running a turn
     /// is not acknowledged (the Mac's copy would be a turn behind). Returns
     /// how many were. ~~The Mac's only answer~~ — since item 1174b an
-    /// older Mac's; this build's Mac sends [`SyncServer::took`].
+    /// older Mac's; this build's Mac sends [`SyncServer::took`]. Review fix
+    /// 1 (2026-12-05): frozen as a claim is — the list saved before the
+    /// chmod, a turn that started meanwhile wins and the chat waits.
     pub fn ack(&self, chats: &[String]) -> io::Result<usize> {
         let _g = self.guard();
         let state = self.layout.state();
+        fs::create_dir_all(&state)?;
         let mut acked = read_acked(&state);
         let mut n = 0;
         for chat in chats {
-            if (self.busy)(chat) {
+            if (self.busy)(chat) || acked.contains(chat) {
                 continue;
             }
             let Some((_, log)) = self.find_own(chat) else {
                 continue;
             };
-            set_read_only(&log)?;
-            if acked.insert(chat.clone()) {
+            if self.freeze(&state, &mut acked, chat, &log)? {
                 n += 1;
             }
         }
-        fs::create_dir_all(&state)?;
-        let body = serde_json::to_vec_pretty(&acked).map_err(io::Error::other)?;
-        write_whole(&state.join(ACKED_FILE), &body, false)?;
         Ok(n)
     }
 
@@ -710,6 +776,28 @@ fn make_replaceable(path: &Path) {
 
 #[cfg(not(windows))]
 fn make_replaceable(_path: &Path) {}
+
+/// Save a state file (pretty JSON, written whole).
+fn save<T: Serialize>(state: &Path, name: &str, value: &T) -> io::Result<()> {
+    let body = serde_json::to_vec_pretty(value).map_err(io::Error::other)?;
+    write_whole(&state.join(name), &body, false)
+}
+
+/// The owner may write `path` again (a claim let go, review fix 1).
+fn set_writable(path: &Path) -> io::Result<()> {
+    let mut perms = fs::metadata(path)?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        perms.set_mode(perms.mode() | 0o200);
+    }
+    #[cfg(not(unix))]
+    {
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+    }
+    fs::set_permissions(path, perms)
+}
 
 fn set_read_only(path: &Path) -> io::Result<()> {
     let mut perms = fs::metadata(path)?.permissions();

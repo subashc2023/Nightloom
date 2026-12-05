@@ -1,6 +1,7 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
 import * as api from "../api";
 import { listen } from "@tauri-apps/api/event";
+import { untrack } from "svelte";
 import { isCodex, isGemini, offReason } from "../engineCaps";
 import { compactNow } from "../compactCc.svelte";
 import { enqueueMessage, moveDraft, nextAttachmentId } from "../drafts.svelte";
@@ -25,7 +26,7 @@ import { readCheckpoint } from "./usage.svelte";
 import { refreshProjects, useProject } from "./projects.svelte";
 import { clearPendingThread, bindPendingThread, defaultKind, firstTurnChat } from "./threads.svelte";
 import { chatChoice, saveChatChoices, adoptChatRules } from "./connection.svelte";
-import { canDeleteChat, keepPaneLog, loadPaneLog, refreshPaneLog, providerElsewhere } from "./running.svelte";
+import { canDeleteChat, keepPaneLog, loadPaneLog, refreshPaneLog, providerElsewhere, shownPaneChats } from "./running.svelte";
 import { injectIntoTurn, openChatKey } from "./queue.svelte";
 import { app, sendUntyped, refreshSessions, newSession, park, unpark, detach, attach, stopClock, addToast } from "../state.svelte";
 
@@ -493,29 +494,50 @@ export async function remoteNewChat(
   return "sent";
 }
 
+/** Item 1174b review fix 5: replaced chats the window could not re-read
+ *  then (a turn ran here); re-read when the turn ends. */
+const staleReplaced = new Set<string>();
+
 /**
  * Item 1174b: a sync pass swapped the phone's newer version of these chats
  * in over the Mac's untouched copies (the backend re-read each held one in
  * place). The open chat's events are re-read where they stand: the new
  * turns join the end, the rows already drawn stay (scroll kept, no flash),
  * and the composer's draft is untouched (drafts live in the window, never
- * in the log). Not while a turn runs here (the pass skipped such a chat).
- * Another pane showing one re-reads its log.
+ * in the log). While a turn runs here it is marked stale and re-read at
+ * the turn's end ([`rereadIfStale`]). A pane showing one re-reads its log;
+ * a chat shown nowhere is left alone (review fix 6).
  */
 export async function rereadReplaced(chats: string[]): Promise<void> {
   for (const id of chats) {
     if (id !== app.activeSessionId) {
-      void loadPaneLog(id);
+      // Opened later, it is read from disk then.
+      if (shownPaneChats().has(id)) void loadPaneLog(id);
       continue;
     }
     await inViewLane(async () => {
-      if (app.busy || app.background[id] || app.activeSessionId !== id) return;
+      if (app.busy || app.background[id] || app.activeSessionId !== id) {
+        staleReplaced.add(id);
+        return;
+      }
       const events = await api.openSession(id);
-      if (app.activeSessionId !== id || app.busy) return;
+      if (app.activeSessionId !== id || app.busy) {
+        staleReplaced.add(id);
+        return;
+      }
+      staleReplaced.delete(id);
       app.events = events;
       app.subagents = mergeRows(app.subagents, rowsFromLog(events, id));
     });
   }
+}
+
+/** Review fix 5: the open chat, replaced while a turn ran here, is re-read
+ *  once no turn runs. */
+export async function rereadIfStale(): Promise<void> {
+  const id = app.activeSessionId;
+  if (app.busy || !id || !staleReplaced.has(id)) return;
+  await rereadReplaced([id]);
 }
 
 if (typeof window !== "undefined") {
@@ -523,4 +545,11 @@ if (typeof window !== "undefined") {
     const chats = Array.isArray(e.payload?.chats) ? e.payload.chats.filter((c): c is string => typeof c === "string") : [];
     if (chats.length > 0) void rereadReplaced(chats).catch(() => {});
   }).catch(() => {});
+  $effect.root(() => {
+    $effect(() => {
+      void app.busy;
+      void app.activeSessionId;
+      untrack(() => void rereadIfStale().catch(() => {}));
+    });
+  });
 }

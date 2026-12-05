@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { app } from "./state.svelte";
-import { rereadReplaced } from "./state/sessions.svelte";
+import { rereadIfStale, rereadReplaced } from "./state/sessions.svelte";
 import { drafts } from "./drafts.svelte";
 import type { SessionEvent } from "./types";
 
@@ -40,6 +40,13 @@ describe("a chat brought up to date from the phone (item 1174b)", () => {
     await rereadReplaced(["x", "y"]);
     expect(opened).not.toHaveBeenCalled();
     expect(app.events).toEqual(OLD);
+    // Review fix 5: re-read once the turn ends.
     app.busy = false;
+    await rereadIfStale();
+    expect(opened).toHaveBeenCalledWith("x");
+    expect(app.events).toEqual(NEW);
+    opened.mockClear();
+    await rereadIfStale();
+    expect(opened).not.toHaveBeenCalled();
   });
 });

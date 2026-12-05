@@ -1109,3 +1109,66 @@ async fn a_copy_changed_only_on_the_mac_is_claimed_back_without_a_fork() {
     server.stop().await;
     fs::remove_dir_all(&root).ok();
 }
+
+/// Item 1174b review fixes 1 and 2: a claim freezes the chat before it
+/// forks, and a turn that starts in between wins (the chat is let go,
+/// writable, not acked, no fork); a chat that fails is put back and
+/// reported in its row while the others are saved claimed.
+#[cfg(unix)]
+#[test]
+fn a_claim_lets_a_starting_turn_win_and_saves_each_chat_on_its_own() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let root = scratch("claim-race");
+    let home = root.join("server-home");
+    let sessions = home.join("unfiled").join("sessions");
+    let a = chat_with_cli(&sessions, &uuid::Uuid::new_v4().to_string());
+    let b = chat_with_cli(&sessions, &uuid::Uuid::new_v4().to_string());
+    let (a_log, b_log) = (
+        a.log_path().unwrap().to_path_buf(),
+        b.log_path().unwrap().to_path_buf(),
+    );
+    let (a_id, b_id) = (a.id.clone(), b.id.clone());
+    drop((a, b));
+
+    // Fix 1: the busy check says no, then a turn starts in A.
+    let asks = Arc::new(AtomicUsize::new(0));
+    let n = asks.clone();
+    let racing = SyncServer::new(&home, root.join("claude")).with_busy(Arc::new(move |_: &str| {
+        n.fetch_add(1, Ordering::SeqCst) > 0
+    }));
+    let rows = racing.claim(std::slice::from_ref(&a_id)).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(
+        rows[0].error.is_some() && rows[0].fork.is_none(),
+        "{rows:?}"
+    );
+    let layout = Layout::new(&home);
+    assert!(!layout.needs_fork(&a_log), "not acked");
+    assert!(!fs::metadata(&a_log).unwrap().permissions().readonly());
+    assert_eq!(fs::read_dir(&sessions).unwrap().count(), 2, "no fork made");
+    // The same for an older Mac's ack.
+    asks.store(0, Ordering::SeqCst);
+    assert_eq!(racing.ack(std::slice::from_ref(&a_id)).unwrap(), 0);
+    assert!(!layout.needs_fork(&a_log));
+    assert!(!fs::metadata(&a_log).unwrap().permissions().readonly());
+
+    // Fix 2: B cannot be read; A (first) is claimed and saved, B is put back.
+    fs::set_permissions(&b_log, fs::Permissions::from_mode(0o000)).unwrap();
+    let sync = SyncServer::new(&home, root.join("claude"));
+    let rows = sync.claim(&[a_id.clone(), b_id.clone()]).unwrap();
+    fs::set_permissions(&b_log, fs::Permissions::from_mode(0o644)).unwrap();
+    let row_a = rows.iter().find(|r| r.chat == a_id).unwrap();
+    let row_b = rows.iter().find(|r| r.chat == b_id).unwrap();
+    assert!(row_a.error.is_none(), "{rows:?}");
+    assert!(
+        row_a.fork.is_some(),
+        "never taken, so the server's version is forked"
+    );
+    assert!(row_b.error.is_some(), "{rows:?}");
+    assert!(layout.needs_fork(&a_log), "A's claim was saved");
+    assert!(!layout.needs_fork(&b_log), "B is as it was");
+    assert!(!fs::metadata(&b_log).unwrap().permissions().readonly());
+
+    fs::remove_dir_all(&root).ok();
+}

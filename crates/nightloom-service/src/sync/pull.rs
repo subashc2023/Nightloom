@@ -325,6 +325,17 @@ pub fn replace(
             .claude_projects
             .join(cli_session::project_folder(&cwd))
             .join(format!("{}.jsonl", meta.session_id));
+        // Review fix 3: the Mac's own session file is kept beside it when
+        // it differs (`<sid>.pre-1174b`, no `.jsonl`, so the CLI never lists
+        // it). The CLI file goes first on purpose: a pass cut off before the
+        // log is written leaves the Mac's log the taken version, so the next
+        // pass replaces both again; log first would leave a newer log over
+        // an older session file that no pass repairs.
+        if let Ok(mine) = std::fs::read(&dest)
+            && mine != moved.as_bytes()
+        {
+            write_over(&dest.with_extension("pre-1174b"), &mine)?;
+        }
         write_over(&dest, moved.as_bytes())?;
     }
     write_over(local, log)?;
@@ -462,9 +473,15 @@ pub async fn run_with(
         }
     }
     if !claims.is_empty() {
-        report.claimed = client
+        let rows: Vec<Claimed> = client
             .post_json("claim", &ClaimRequest { chats: claims })
             .await?;
+        for row in rows {
+            match &row.error {
+                Some(e) => report.skipped.push(format!("chat {}: {e}", row.chat)),
+                None => report.claimed.push(row),
+            }
+        }
     }
     Ok(report)
 }
