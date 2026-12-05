@@ -1,5 +1,6 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
 import * as api from "../api";
+import { listen } from "@tauri-apps/api/event";
 import { isCodex, isGemini, offReason } from "../engineCaps";
 import { compactNow } from "../compactCc.svelte";
 import { enqueueMessage, moveDraft, nextAttachmentId } from "../drafts.svelte";
@@ -24,7 +25,7 @@ import { readCheckpoint } from "./usage.svelte";
 import { refreshProjects, useProject } from "./projects.svelte";
 import { clearPendingThread, bindPendingThread, defaultKind, firstTurnChat } from "./threads.svelte";
 import { chatChoice, saveChatChoices, adoptChatRules } from "./connection.svelte";
-import { canDeleteChat, keepPaneLog, refreshPaneLog, providerElsewhere } from "./running.svelte";
+import { canDeleteChat, keepPaneLog, loadPaneLog, refreshPaneLog, providerElsewhere } from "./running.svelte";
 import { injectIntoTurn, openChatKey } from "./queue.svelte";
 import { app, sendUntyped, refreshSessions, newSession, park, unpark, detach, attach, stopClock, addToast } from "../state.svelte";
 
@@ -490,4 +491,36 @@ export async function remoteNewChat(
   if (!app.connection) throw new Error("no engine is connected on the desktop — connect one there first");
   void sendUntyped(text);
   return "sent";
+}
+
+/**
+ * Item 1174b: a sync pass swapped the phone's newer version of these chats
+ * in over the Mac's untouched copies (the backend re-read each held one in
+ * place). The open chat's events are re-read where they stand: the new
+ * turns join the end, the rows already drawn stay (scroll kept, no flash),
+ * and the composer's draft is untouched (drafts live in the window, never
+ * in the log). Not while a turn runs here (the pass skipped such a chat).
+ * Another pane showing one re-reads its log.
+ */
+export async function rereadReplaced(chats: string[]): Promise<void> {
+  for (const id of chats) {
+    if (id !== app.activeSessionId) {
+      void loadPaneLog(id);
+      continue;
+    }
+    await inViewLane(async () => {
+      if (app.busy || app.background[id] || app.activeSessionId !== id) return;
+      const events = await api.openSession(id);
+      if (app.activeSessionId !== id || app.busy) return;
+      app.events = events;
+      app.subagents = mergeRows(app.subagents, rowsFromLog(events, id));
+    });
+  }
+}
+
+if (typeof window !== "undefined") {
+  void listen<{ chats: string[] }>("away-replaced", (e) => {
+    const chats = Array.isArray(e.payload?.chats) ? e.payload.chats.filter((c): c is string => typeof c === "string") : [];
+    if (chats.length > 0) void rereadReplaced(chats).catch(() => {});
+  }).catch(() => {});
 }
