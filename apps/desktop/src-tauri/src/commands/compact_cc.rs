@@ -374,6 +374,8 @@ async fn write_compaction(
         draft.line.ledger_sections = telemetry::ledger_sections(&ledger);
         draft.line.his_carried = his.lines().filter(|l| !l.trim().is_empty()).count();
         draft.line.seed_chars = done.seed.chars().count();
+        // Item 1156: the last exchange the seed carries word for word.
+        draft.line.note_tail(done.tail.as_ref());
         draft.line.turn = Some(done.turn.clone());
         draft.record_text = Some(text);
         draft.ledger = Some(ledger);
