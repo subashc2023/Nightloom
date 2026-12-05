@@ -67,19 +67,25 @@ pub struct CodexSpec {
     /// thread is started, resumed or forked into this process.
     pub auto_compact: bool,
     /// Item 1177: a scheduled job's hold. `Some(true)`: the turn runs in
-    /// Codex's read-only sandbox (the web still reachable) and never asks —
-    /// a job's chat before he approves it; `Some(false)`: the workspace
-    /// sandbox again, also never asking (an approved job); `None`: the
-    /// thread's own (every chat he drives).
+    /// Codex's read-only sandbox (the web still reachable) and asks for
+    /// anything past it, which the job's approver refuses in the Chat
+    /// policy's words (`jobs::HeldApprover`, item 1177g) — so the job's
+    /// card asks him, as on Claude; `Some(false)`: the workspace sandbox
+    /// again, never asking (an approved job); `None`: the thread's own
+    /// (every chat he drives).
     pub read_only: Option<bool>,
 }
 
 impl CodexSpec {
     fn approval_policy(&self) -> &'static str {
-        if self.approval && self.read_only.is_none() {
-            "on-request"
-        } else {
-            "never"
+        match self.read_only {
+            // Item 1177g: a held job's turn asks, so a change it wanted is
+            // refused on the record (`jobs::refused_in`) rather than never
+            // tried.
+            Some(true) => "on-request",
+            Some(false) => "never",
+            None if self.approval => "on-request",
+            None => "never",
         }
     }
 
@@ -1486,12 +1492,13 @@ mod tests {
     }
 
     /// Item 1177: a scheduled job's hold rides on each turn — read-only
-    /// (web on) before he approves, the workspace sandbox after — and a
-    /// held turn never asks, whatever the rail's approval switch says.
+    /// (web on) before he approves, asking past it (item 1177g); the
+    /// workspace sandbox after, never asking — whatever the rail's
+    /// approval switch says.
     #[tokio::test]
-    async fn a_held_jobs_turn_asks_codex_for_the_read_only_sandbox_and_never_asks() {
+    async fn a_held_jobs_turn_asks_codex_for_the_read_only_sandbox() {
         let fake = Fake::new("plain");
-        let mut sp = spec(&fake, true);
+        let mut sp = spec(&fake, false);
         sp.read_only = Some(true);
         let engine = CodexEngine::new(sp.clone());
         let mut session = Session::new();
@@ -1499,7 +1506,7 @@ mod tests {
         let (out, _) = run(&engine, &mut session, "check", &cancel, &allow()).await;
         assert!(!out.is_error);
         let turn = &fake.requests("turn/start")[0]["params"];
-        assert_eq!(turn["approvalPolicy"], "never");
+        assert_eq!(turn["approvalPolicy"], "on-request");
         assert_eq!(
             turn["sandboxPolicy"],
             json!({"type": "readOnly", "networkAccess": true})
@@ -1513,11 +1520,40 @@ mod tests {
         assert_eq!(turn["approvalPolicy"], "never");
         // A chat he drives: no sandbox override, his approval switch.
         sp.read_only = None;
+        sp.approval = true;
         engine.set_spec(sp);
         let (_, _) = run(&engine, &mut session, "third", &cancel, &allow()).await;
         let turn = &fake.requests("turn/start")[2]["params"];
         assert!(turn.get("sandboxPolicy").is_none());
         assert_eq!(turn["approvalPolicy"], "on-request");
+    }
+
+    /// Item 1177g: a held job's command is refused by the job's approver in
+    /// the Chat policy's words, Codex is told no, and the job reads the
+    /// refusal back from the log — the card then asks him, as on Claude.
+    #[tokio::test]
+    async fn a_held_jobs_command_is_refused_on_the_record_so_the_card_asks() {
+        let fake = Fake::new("approval");
+        let mut sp = spec(&fake, false);
+        sp.read_only = Some(true);
+        let engine = CodexEngine::new(sp);
+        let mut session = Session::new();
+        let cancel = CancellationToken::new();
+        let inner = allow();
+        let held = crate::jobs::HeldApprover(&inner);
+        let (out, _) = run(&engine, &mut session, "make it", &cancel, &held).await;
+        assert!(!out.is_error);
+        assert!(fake.calls().iter().any(|c| c["decision"] == "decline"));
+        assert!(inner.asked.lock().unwrap().is_empty());
+        let events: Vec<Value> = session
+            .events()
+            .iter()
+            .filter_map(|e| serde_json::to_value(e).ok())
+            .collect();
+        assert_eq!(
+            crate::jobs::refused_in(&events, "make it"),
+            vec!["run commands"]
+        );
     }
 
     #[tokio::test]
