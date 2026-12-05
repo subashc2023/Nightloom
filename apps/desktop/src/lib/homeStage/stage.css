@@ -375,3 +375,15 @@
 .md-block a { color: var(--home); text-decoration: underline; text-underline-offset: 2px; }
 .md-block blockquote { margin: 4px 0; padding-left: 10px; border-left: 2px solid var(--line2); color: var(--dim); }
 .md-block .nl-ask { margin: 6px 0 2px; }
+
+/* Item 1175: every Home control answers the pointer and the keyboard. Hover lights it (the ones that had no hover),
+   a press sinks it (a row darkens into the accent; a small button also drops a pixel), and a keyboard focus shows the
+   accent ring. Prefixed by the stage so these win over each control's own scoped rule. */
+[data-home-stage] :is(.b-count, .t-tag, .t-ag, .t-ag-slot):hover:not(:disabled) { background: var(--well); border-color: color-mix(in srgb, var(--accent) 50%, var(--line2)); color: var(--ink); }
+[data-home-stage] :is(.h9-open, .b-count, .t-band, .t-ev, .r-node, .w-else):active:not(:disabled) { background: color-mix(in srgb, var(--accent) 10%, var(--well)); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.28), inset 2px 0 0 var(--accent); transition: none; }
+[data-home-stage] :is(.h9-tab, .h9-x, .hm-seen, .sp-head, .lb-undo, .d-box, .t-tag, .t-ag, .t-ag-slot):active:not(:disabled) { transform: translateY(1px); background: color-mix(in srgb, var(--accent) 14%, var(--well)); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.3); transition: none; }
+[data-home-stage] :is(.h9-open, .h9-tab, .hm-seen, .sp-head, .lb-undo, .b-count, .d-box, .r-node, .t-band, .t-ev, .t-tag, .t-ag, .t-ag-slot, .w-else, .ns-switch, .jb, .hm-btn):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
+[data-home-stage] .ns-switch:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 55%, var(--line2)); }
+[data-home-stage] .ns-switch:active:not(:disabled) > i { transform: scale(0.92); }
+[data-home-stage] .hm-btn:active { transform: translateY(1px); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.3); }
+@media (prefers-reduced-motion: reduce) { [data-home-stage] :is(.h9-tab, .h9-x, .hm-seen, .sp-head, .lb-undo, .d-box, .t-tag, .t-ag, .t-ag-slot, .hm-btn):active { transform: none; } }

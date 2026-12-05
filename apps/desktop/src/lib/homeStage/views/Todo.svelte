@@ -5,6 +5,7 @@
   //   Tick, Undo, Hand to Home, Take back — kind B: kept here at once and told to Home for its next look (`tell`).
   //   (The short turn those start, 846's contract, comes in batch 4; until then Home reads them at its next look.)
   //   Opening a row — kind A.
+  import { press } from "../press"; // Item 1175: rows open from the keyboard
   import { flip } from "svelte/animate";
   import { crossfade } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
@@ -65,7 +66,7 @@
           {@const s = st(i)}
           <div class="d-wrap" animate:flip={{ duration: 380 }} in:receive={{ key: i.id }} out:send={{ key: i.id }}>
             <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-            <div class="h9-item d-item h9-open" class:cur={s === "doing"} class:h9-brk={s === "doing"} class:isopen={ui.open === i.id} onclick={() => toggle(i.id)}>
+            <div class="h9-item d-item h9-open" class:cur={s === "doing"} class:h9-brk={s === "doing"} class:isopen={ui.open === i.id} use:press onclick={() => toggle(i.id)}>
               {#if s === "doing"}<i class="bk tl"></i><i class="bk tr"></i><i class="bk bl"></i><i class="bk br"></i><i class="d-beam"></i>{/if}
               <button class="d-box" aria-label="Mark done" onclick={(e) => (e.stopPropagation(), tick(i))}></button>
               <span class="d-main">
@@ -99,7 +100,7 @@
         {#each done as i (i.id)}
           <div class="d-wrap" animate:flip={{ duration: 380 }} in:receive={{ key: i.id }} out:send={{ key: i.id }}>
             <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-            <div class="h9-item d-item d-done h9-open" class:isopen={ui.open === i.id} onclick={() => toggle(i.id)}>
+            <div class="h9-item d-item d-done h9-open" class:isopen={ui.open === i.id} use:press onclick={() => toggle(i.id)}>
               <span class="d-box on"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M2.5 6.2l2.4 2.4 4.6-5" /></svg></span>
               <span class="d-main"><span class="d-t"><InlineMd text={i.text} /></span><span class="d-m ok">{#if ui.mine[i.id]}You ticked it{:else}<InlineMd text={i.result || "Done by Home"} />{/if}</span></span>
               {#if ui.mine[i.id]}<Btn small icon="revert" tip={"Put it back on the list"} onclick={() => untick(i)}>Undo</Btn>{/if}

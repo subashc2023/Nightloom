@@ -6,6 +6,7 @@
   // "Keep as a note" writes the page into Home's notes as a new file (never over one he has); once kept, it says so.
   // Item 898: with `task`, the same page draws a page Home wrote with update_task (view "brief", data {title, body})
   // instead of the morning scan.
+  import { press } from "../press"; // Item 1175: rows open from the keyboard
   import { onDestroy } from "svelte";
   import { clock, dateLabel, factsWords, scanFacts } from "../../home";
   import { tip } from "../../tip";
@@ -140,7 +141,7 @@
         {#each brief.sections as s, i (s.key)}
           {@const open = isOpen(s.key, i)}
           <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-          <div class="h9-item h9-open h9-stagein b-sec" style:--i={i} class:isopen={open} onclick={() => toggle(s.key, i)}><span class="h9-chev">▸</span><span class="b-title">{s.title}</span>{#if s.lines}<span class="h9-mono h9-dim">{s.lines} line{s.lines === 1 ? "" : "s"}</span>{/if}</div>
+          <div class="h9-item h9-open h9-stagein b-sec" style:--i={i} class:isopen={open} use:press onclick={() => toggle(s.key, i)}><span class="h9-chev">▸</span><span class="b-title">{s.title}</span>{#if s.lines}<span class="h9-mono h9-dim">{s.lines} line{s.lines === 1 ? "" : "s"}</span>{/if}</div>
           {#if open}<div class="b-body md-block" use:reveal>{@html renderReply(s.body)}</div>{/if}
         {/each}
         {#if brief.writing}<Loading label="Home is still writing" lines={2} />{/if}

@@ -11,6 +11,7 @@
   //     Home sends it into the chat (`send_chat`, gated by the route's own Start card when the chat may write).
   //   Open chat — kind A. Opening a step or a helper — kind A.
   //   How a routed chat ended reaches Home as a row in the same block (`home::tasks::record_route_end`), in code.
+  import { press } from "../press"; // Item 1175: rows open from the keyboard
   import Icon from "../../Icon.svelte";
   import Panel from "../Panel.svelte";
   import Steps from "../Steps.svelte";
@@ -109,7 +110,7 @@
       <Panel title="Helpers" sub="{r.agents.filter((a) => a.state === 'live').length} running">
         {#each r.agents as a, i (a.id)}
           <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-          <div class="h9-item h9-stagein h9-open r-agent" style:--i={i} class:cur={a.state === "live"} class:isopen={ui.open === a.id} onclick={() => toggle(a.id)}>
+          <div class="h9-item h9-stagein h9-open r-agent" style:--i={i} class:cur={a.state === "live"} class:isopen={ui.open === a.id} use:press onclick={() => toggle(a.id)}>
             <span class="r-av {a.state}"><Icon name="agent" size={13} /></span>
             <span class="r-am"><span class="r-an"><span>{a.name}</span>{#if a.tokens !== null}<span class="h9-mono h9-dim r-tok">{a.tokens}k tokens</span>{/if}</span><span class="r-at">{a.state === "done" ? "reported" : a.state === "failed" ? "stopped with an error" : a.task}</span></span><span class="h9-chev">▸</span>
           </div>

@@ -6,6 +6,7 @@
   // submit, send) — is a card of its own.
   //   Allow once / Not now / I'll do it myself — kind C: an answer to the hold, kept here at once and told to Home.
   //   Undo on an answer — kind B. Opening a field — kind A.
+  import { press } from "../press"; // Item 1175: rows open from the keyboard
   import Icon from "../../Icon.svelte";
   import { tip } from "../../tip";
   import Panel from "../Panel.svelte";
@@ -75,7 +76,7 @@
             {#each b.fields as f, i (f.label + i)}
               {@const k = `f${i}`}
               <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-              <div class="h9-item h9-open h9-stagein w-field" style:--i={i} class:isopen={ui.open === k} onclick={() => toggle(k)}>
+              <div class="h9-item h9-open h9-stagein w-field" style:--i={i} class:isopen={ui.open === k} use:press onclick={() => toggle(k)}>
                 <span class="w-fl">{f.label}</span><span class="w-fv">{f.value || "—"}</span><span class="h9-chev">▸</span>
               </div>
               {#if ui.open === k}<Detail rows={[["Field", f.label], ["Home typed", f.value || "Nothing yet"], ["Where", b.url || b.site || "The page Home is on"]]} />{/if}
