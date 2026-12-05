@@ -70,6 +70,10 @@ pub trait Approver: Send + Sync {
     }
 }
 
+/// Why a call was refused when the window could not show its card — the
+/// window's gate says it (item 1178: Gemini keeps the question's text then).
+pub const CARD_NOT_SHOWN: &str = "the app could not show an approval prompt";
+
 /// Why a question went unanswered where nobody can be asked.
 pub const NO_ONE_TO_ASK: &str =
     "Nobody can answer questions here. Decide yourself and say what you chose.";

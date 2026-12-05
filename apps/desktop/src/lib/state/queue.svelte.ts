@@ -37,14 +37,16 @@ export async function injectIntoTurn(key: string, q: { id: number; text: string;
   // stale key (a composer torn down by a chat or project switch) must not
   // hand another chat's row to the turn on screen.
   if (!turnOwnsKey(turn, key)) return noteHand(key, q.id, "other-chat");
-  // The provider engine has no inbox (item 536): nothing to hand in to.
-  if (turn.provider) return noteHand(key, q.id, "provider");
   // A prompt waits on him (item 522): no process runs to take a message,
   // and the turn only goes on by an answer — so the message is the answer.
+  // Before the provider check (item 1178): a ChatGPT or Gemini turn is a
+  // `provider` turn here, and its question card takes a message the same way.
   if (pendingFor(app.pendingApprovals, app.connection?.engine)) {
     await replyToPending(key, q);
     return;
   }
+  // The provider engine has no inbox (item 536): nothing to hand in to.
+  if (turn.provider) return noteHand(key, q.id, "provider");
   const wire = midTurnWire(q.attachments);
   if (!wire) return noteHand(key, q.id, "files");
   if (!q.text.trim() && wire.images.length + wire.documents.length === 0) return noteHand(key, q.id, "empty");

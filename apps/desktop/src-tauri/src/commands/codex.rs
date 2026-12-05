@@ -525,7 +525,7 @@ where
             forget(true);
             return (
                 key.clone(),
-                Decision::Deny("the app could not show an approval prompt".into()),
+                Decision::Deny(nightloom_service::approval::CARD_NOT_SHOWN.into()),
             );
         }
         let decision = tokio::select! {
@@ -1058,5 +1058,18 @@ mod tests {
         assert_eq!(got, Err("skipped".to_string()));
         assert!(pending.lock().unwrap().is_empty() && calls.lock().unwrap().is_empty());
         assert!(answers.lock().unwrap().is_empty());
+        // Item 1178: his message while the card waits — what `approve_call`
+        // puts on the gate — reaches the turn as the marked reply.
+        let sent = serde_json::json!({
+            "answers": nightloom_service::question::reply_answers(Some("row-1"), "green")
+        });
+        let (got, ()) = tokio::join!(
+            approver.ask_user(&call),
+            answer(Decision::Allow, Some(sent))
+        );
+        assert_eq!(
+            nightloom_service::question::replied(&got),
+            Some((Some("row-1".to_string()), "green".to_string()))
+        );
     }
 }

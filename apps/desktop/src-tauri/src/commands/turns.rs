@@ -1120,6 +1120,31 @@ pub(crate) fn approve_call(
         }
         return Ok(());
     }
+    // His message while a ChatGPT or Gemini question waits (item 1178): the
+    // question is answered with it, as Claude's is (item 522) — the gate
+    // hands the turn the marked answer (`question::reply_answers`), and the
+    // turn reports the message delivered under `reply_id`.
+    if let Some(text) = reply.as_deref().filter(|t| !t.trim().is_empty())
+        && decision == "deny"
+        && name == nightloom_service::question::QUESTION_TOOL
+        && commands::codex::is_codex_call(&state, &id)
+        && state
+            .gate
+            .pending
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains_key(&id)
+    {
+        let answers = nightloom_service::question::reply_answers(reply_id.as_deref(), text);
+        state
+            .gate
+            .answers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(id.clone(), serde_json::json!({ "answers": answers }));
+        state.gate.resolve(&id, Decision::Allow);
+        return Ok(());
+    }
     // A reply to a prompt nothing is waiting on must not be dropped as a
     // refusal of some other engine's call: the window keeps the message.
     if reply.is_some() {

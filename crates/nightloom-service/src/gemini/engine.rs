@@ -610,6 +610,12 @@ struct Stream {
     /// Rows already finished here (an answered question), whose later
     /// updates from Antigravity add nothing.
     finished: HashSet<String>,
+    /// Text the model wrote while its question waits (item 1178):
+    /// Antigravity prints the question and its options as text before the
+    /// prompt ends. Held, not shown: dropped once the card is up, since the
+    /// card says it; let out as text if the card could not be shown, or the
+    /// text says more than the question, so nothing is lost.
+    held: Vec<(Option<String>, String)>,
 }
 
 impl Stream {
@@ -617,6 +623,61 @@ impl Stream {
         if delta.is_empty() {
             return;
         }
+        if self.question.is_some() {
+            self.held
+                .push((message.map(String::from), delta.to_string()));
+            return;
+        }
+        self.show_text(message, delta, sink);
+    }
+
+    /// The held text (item 1178), shown as it came.
+    fn release_held(&mut self, sink: &mut Sink<'_, '_>) {
+        for (message, delta) in std::mem::take(&mut self.held) {
+            self.show_text(message.as_deref(), &delta, sink);
+        }
+    }
+
+    /// Whether the held text is only the question the card shows: every
+    /// question's text in it, and nothing past the question and its options.
+    fn held_is_the_question(&self, card: &Value) -> bool {
+        let said: String = self.held.iter().map(|(_, d)| d.as_str()).collect();
+        let questions = card
+            .get("questions")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if questions.is_empty() {
+            return false;
+        }
+        let mut rest = said.clone();
+        for q in questions {
+            let text = q
+                .get("question")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if text.is_empty() || !said.contains(text) {
+                return false;
+            }
+            rest = rest.replacen(text, "", 1);
+            for o in q
+                .get("options")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(label) = o.get("label").and_then(Value::as_str) {
+                    rest = rest.replacen(label, "", 1);
+                }
+            }
+        }
+        // What is left is list marks, numbers and punctuation — "- [1]",
+        // "1.", "*" — never words.
+        !rest.chars().any(char::is_alphabetic)
+    }
+
+    fn show_text(&mut self, message: Option<&str>, delta: &str, sink: &mut Sink<'_, '_>) {
         if self.text_open && message.is_some() && self.message.as_deref() != message {
             sink.emit(TurnEvent::TextBoundary);
         }
@@ -798,21 +859,35 @@ async fn question(
     };
     let got = tokio::select! {
         got = approver.ask_user(&call) => got,
-        _ = cancel.cancelled() => return None,
+        _ = cancel.cancelled() => {
+            st.release_held(sink);
+            return None;
+        }
     };
     st.open.remove(id);
     st.inputs.remove(id);
     st.finished.insert(id.to_string());
-    let (content, is_error) = match &got {
-        Ok(answers) => (crate::question::answered_line(answers), false),
-        Err(why) => (crate::question::unanswered_words(why), true),
-    };
+    // The question as text (item 1178): the card showed it, so the copy
+    // goes — unless no card could be shown, or the text says more.
+    let shown = !matches!(&got, Err(why) if why == crate::approval::NO_ONE_TO_ASK
+        || why == crate::approval::CARD_NOT_SHOWN);
+    if shown && st.held_is_the_question(&input) {
+        st.held.clear();
+    } else {
+        st.release_held(sink);
+    }
+    let (content, is_error) = crate::question::row_result(&got);
     sink.emit(TurnEvent::ToolResult {
         tool_use_id: id.to_string(),
         name: crate::question::QUESTION_TOOL.to_string(),
         content,
         is_error,
     });
+    // His message in place of an answer (item 1178): reported after the
+    // row's result, as on Claude's engine.
+    if let Some(e) = crate::question::delivered(&got) {
+        sink.emit(e);
+    }
     Some(crate::question::to_gemini(&input, &got))
 }
 
@@ -1045,6 +1120,10 @@ pub(super) async fn turn(
             }
         }
     };
+    // A question never asked (stopped, failed, the server gone): the text
+    // held for its card is shown after all (item 1178).
+    st.question = None;
+    st.release_held(&mut sink);
 
     let stopped = cancelled_at.is_some();
     let mut failure: Option<(String, bool)> = None;

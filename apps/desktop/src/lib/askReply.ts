@@ -10,6 +10,11 @@
 // the model's question (`AskUserQuestion`), the plan card (`ExitPlanMode` — his words are why it keeps
 // planning), a permission prompt (his words are the deny reason) and Playwright's card. Not covered: the
 // provider (API key) engine's prompt, whose turn holds its process open and has no way in for a message.
+//
+// ChatGPT (Codex) and Gemini (item 1178): their question card (`AskUserQuestion`, item 1176) is answered the
+// same way — the backend's gate hands the turn his words as the answer, worded as Claude's refusal, and the
+// turn reports the message delivered. Their permission prompts are not covered: a message then goes into the
+// running turn as before.
 import type { ApprovalRequest, Attachment } from "./types";
 
 export type AskKind = "question" | "plan" | "browser" | "call";
@@ -22,13 +27,18 @@ export function askKind(name: string): AskKind {
   return "call";
 }
 
+/** Engines whose question card a message answers, beside Claude Code's every prompt (item 1178). */
+const QUESTION_ENGINES = new Set(["codex", "gemini"]);
+
 /**
- * The prompt a message would answer: the oldest one waiting in the chat on screen, on the Claude Code engine
- * only. `null` — nothing waits, or the engine has no deferred calls.
+ * The prompt a message would answer: the oldest one waiting in the chat on screen, on the Claude Code engine;
+ * the oldest question card on ChatGPT and Gemini (item 1178). `null` — nothing waits, or the engine has no
+ * prompt a message answers.
  */
 export function pendingFor(approvals: readonly ApprovalRequest[], engine: string | null | undefined): ApprovalRequest | null {
-  if (engine !== "claude-code") return null;
-  return approvals[0] ?? null;
+  if (engine === "claude-code") return approvals[0] ?? null;
+  if (engine && QUESTION_ENGINES.has(engine)) return approvals.find((r) => askKind(r.name) === "question") ?? null;
+  return null;
 }
 
 /**

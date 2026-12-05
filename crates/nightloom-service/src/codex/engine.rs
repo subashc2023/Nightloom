@@ -1233,16 +1233,18 @@ async fn question(
     };
     st.open.remove(&item_id);
     st.inputs.remove(&item_id);
-    let (content, is_error) = match &got {
-        Ok(answers) => (crate::question::answered_line(answers), false),
-        Err(why) => (crate::question::unanswered_words(why), true),
-    };
+    let (content, is_error) = crate::question::row_result(&got);
     sink.emit(TurnEvent::ToolResult {
         tool_use_id: item_id,
         name: crate::question::QUESTION_TOOL.to_string(),
         content,
         is_error,
     });
+    // His message in place of an answer (item 1178): reported after the
+    // row's result, so his queued row leaves and the log keeps it.
+    if let Some(e) = crate::question::delivered(&got) {
+        sink.emit(e);
+    }
     crate::question::to_codex(&ids, &got)
 }
 
@@ -1982,6 +1984,55 @@ mod tests {
         );
         assert!(events.iter().any(|e| matches!(e,
             TurnEvent::ToolResult { tool_use_id, is_error: true, .. } if tool_use_id == "ask_1")));
+    }
+
+    /// Item 1178: a message he sends while the question waits answers it,
+    /// as on Claude — every question carries his words in Claude's refusal
+    /// wording, the row says so, and the message is reported delivered
+    /// after the row's result so his queued row leaves.
+    #[tokio::test]
+    async fn a_message_sent_while_the_codex_question_waits_answers_it() {
+        let fake = Fake::new("questions");
+        let engine = CodexEngine::new(spec(&fake, true));
+        let mut session = Session::new();
+        let approver = Answers {
+            answers: Ok(crate::question::reply_answers(
+                Some("row-7"),
+                "  neither, use green  ",
+            )),
+            shown: Mutex::new(Vec::new()),
+        };
+        let cancel = CancellationToken::new();
+        let (out, events) = run(&engine, &mut session, "ask me", &cancel, &approver).await;
+        assert!(!out.is_error);
+        let words = crate::agent::ask::reply_reason("neither, use green");
+        let answers = fake
+            .calls()
+            .into_iter()
+            .find_map(|c| c.get("unanswered").cloned())
+            .expect("the fake logged the answers");
+        assert_eq!(
+            answers[0]["result"],
+            json!({"answers": {"q1": {"answers": [words.clone()]}}})
+        );
+        let result = events
+            .iter()
+            .position(|e| {
+                matches!(e,
+                TurnEvent::ToolResult { tool_use_id, content, is_error: true, .. }
+                    if tool_use_id == "ask_1" && *content == words)
+            })
+            .expect("the row says he replied");
+        let delivered = events
+            .iter()
+            .position(|e| {
+                matches!(e,
+                TurnEvent::MessageDelivered { id, text, after, .. }
+                    if id == "row-7" && text == "neither, use green"
+                        && after == "in place of an answer to AskUserQuestion")
+            })
+            .expect("his message is reported delivered");
+        assert!(result < delivered, "after the row's result");
     }
 
     #[tokio::test]

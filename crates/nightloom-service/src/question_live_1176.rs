@@ -2,7 +2,8 @@
 //! own turn code. Never run by `cargo test`: `#[ignore]`, and nothing
 //! happens unless `NIGHTLOOM_1176_LIVE=codex` or `=gemini`. One turn each
 //! in `NIGHTLOOM_1176_LIVE_DIR` (a scratch folder), the cheapest model of
-//! that engine; the "card" answers Blue.
+//! that engine; the "card" answers Blue — or, with `NIGHTLOOM_1178_REPLY`
+//! set, his message in place of an answer (item 1178): "green".
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -27,6 +28,12 @@ impl Approver for Card {
     async fn ask_user(&self, call: &PendingCall<'_>) -> Result<Value, String> {
         println!("CARD {} {} {}", call.id, call.name, call.input);
         self.0.lock().unwrap().push(call.input.clone());
+        if std::env::var("NIGHTLOOM_1178_REPLY").is_ok() {
+            return Ok(crate::question::reply_answers(
+                Some("row-live"),
+                "Neither. I like green best.",
+            ));
+        }
         let q = call.input["questions"][0]["question"]
             .as_str()
             .unwrap_or("")
@@ -47,6 +54,11 @@ fn show(events: &[TurnEvent]) -> String {
                 is_error,
                 ..
             } => println!("  RESULT {tool_use_id} error={is_error} {content}"),
+            TurnEvent::MessageDelivered {
+                id, text, after, ..
+            } => {
+                println!("  DELIVERED {id} [{text}] {after}")
+            }
             _ => {}
         }
     }
@@ -100,5 +112,16 @@ async fn live_question_turn() {
     }
     let text = show(&ev);
     assert_eq!(card.0.lock().unwrap().len(), 1, "the card was shown once");
-    assert!(text.contains("Blue"), "the turn went on with his answer");
+    if std::env::var("NIGHTLOOM_1178_REPLY").is_ok() {
+        assert!(
+            text.to_lowercase().contains("green"),
+            "the turn went on with his message"
+        );
+        assert!(
+            ev.iter()
+                .any(|e| matches!(e, TurnEvent::MessageDelivered { id, .. } if id == "row-live"))
+        );
+    } else {
+        assert!(text.contains("Blue"), "the turn went on with his answer");
+    }
 }

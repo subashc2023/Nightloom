@@ -88,13 +88,72 @@ pub fn from_codex(params: &Value) -> (Value, Vec<(String, String)>) {
     (json!({ "questions": questions }), ids)
 }
 
+/// The key of the card's answers map that carries his message in place of
+/// an answer (item 1178) — a key no question's text has. Set by the window's
+/// gate when he sends a message while the card waits; read by [`replied`].
+pub const REPLIED: &str = "\u{1}replied";
+
+/// The answers map for his message in place of an answer (item 1178): `id`
+/// is the window's id for the queued row, reported back in the turn's
+/// `MessageDelivered` so the row leaves his queue.
+pub fn reply_answers(id: Option<&str>, text: &str) -> Value {
+    json!({ REPLIED: { "id": id, "text": text.trim() } })
+}
+
+/// His message in place of an answer, when that is what came back: the
+/// row's id (if the window gave one) and his words.
+pub fn replied(got: &Result<Value, String>) -> Option<(Option<String>, String)> {
+    let r = got.as_ref().ok()?.get(REPLIED)?;
+    let text = r.get("text").and_then(Value::as_str)?.trim().to_string();
+    if text.is_empty() {
+        return None;
+    }
+    let id = r
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|i| !i.trim().is_empty())
+        .map(String::from);
+    Some((id, text))
+}
+
+/// The row's result and whether it is an error: answered in Claude Code's
+/// wording; his message in place of an answer in the words Claude's engine
+/// refuses with (item 522's [`reply_reason`](crate::agent::ask::reply_reason),
+/// so all three engines read the same); unanswered with the reason.
+pub fn row_result(got: &Result<Value, String>) -> (String, bool) {
+    if let Some((_, text)) = replied(got) {
+        return (crate::agent::ask::reply_reason(&text), true);
+    }
+    match got {
+        Ok(answers) => (answered_line(answers), false),
+        Err(why) => (unanswered_words(why), true),
+    }
+}
+
+/// The turn's report that his message went in place of an answer (item
+/// 1178), as Claude's engine reports it (item 522): after the call's
+/// result, under the row's id. `None` when no message did, or it had no id.
+pub fn delivered(got: &Result<Value, String>) -> Option<crate::TurnEvent> {
+    let (id, text) = replied(got)?;
+    Some(crate::TurnEvent::MessageDelivered {
+        id: id?,
+        text,
+        after: format!("in place of an answer to {QUESTION_TOOL}"),
+        images: Vec::new(),
+        documents: Vec::new(),
+    })
+}
+
 /// His answers (or why there are none) as Codex's
 /// `ToolRequestUserInputResponse`. Unanswered, every question carries the
-/// reason, so the model reads it rather than an empty form.
+/// reason, so the model reads it rather than an empty form; his message in
+/// place of an answer goes as every question's answer (item 1178).
 pub fn to_codex(ids: &[(String, String)], got: &Result<Value, String>) -> Value {
+    let reply = replied(got).map(|(_, t)| crate::agent::ask::reply_reason(&t));
     let mut answers = Map::new();
     for (id, text) in ids {
         let said = match got {
+            _ if reply.is_some() => reply.clone().unwrap_or_default(),
             Ok(a) => match a.get(text).and_then(Value::as_str) {
                 Some(s) => s.to_string(),
                 None => continue,
@@ -134,6 +193,11 @@ pub fn from_gemini(raw: &Value) -> Value {
 /// What goes to Antigravity as the next prompt: one answer alone (what it
 /// takes as the answer, measured), several as `question: answer` lines.
 pub fn to_gemini(card: &Value, got: &Result<Value, String>) -> String {
+    // His message in place of an answer (item 1178): the next prompt says
+    // so, in his words — Antigravity takes it as the question's answer.
+    if let Some((_, text)) = replied(got) {
+        return crate::agent::ask::reply_reason(&text);
+    }
     let answers = match got {
         Ok(a) => a,
         Err(why) => return unanswered_words(why),
@@ -215,6 +279,32 @@ mod tests {
             skipped["answers"]["why"]["answers"][0],
             "The user did not answer this question: skipped"
         );
+    }
+
+    #[test]
+    fn a_message_in_place_of_an_answer_reads_as_on_claude() {
+        // Item 1178.
+        let got = Ok(reply_answers(Some("row-1"), " use green "));
+        assert_eq!(
+            replied(&got),
+            Some((Some("row-1".into()), "use green".into()))
+        );
+        let words = crate::agent::ask::reply_reason("use green");
+        assert_eq!(row_result(&got), (words.clone(), true));
+        let ids = vec![("a".to_string(), "A?".to_string())];
+        assert_eq!(
+            to_codex(&ids, &got),
+            json!({"answers": {"a": {"answers": [words.clone()]}}})
+        );
+        let card = from_gemini(&json!({"questions": [{"question": "A?", "options": ["x"]}]}));
+        assert_eq!(to_gemini(&card, &got), words);
+        assert!(matches!(delivered(&got),
+            Some(crate::TurnEvent::MessageDelivered { id, text, .. }) if id == "row-1" && text == "use green"));
+        // No id: answered all the same, nothing reported.
+        assert!(delivered(&Ok(reply_answers(None, "x"))).is_none());
+        // An ordinary answer is not a reply.
+        assert_eq!(replied(&Ok(json!({"A?": "x"}))), None);
+        assert!(row_result(&Err("skipped".into())).1);
     }
 
     #[test]

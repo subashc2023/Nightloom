@@ -831,6 +831,110 @@ async fn a_gemini_question_shows_the_card_and_the_turn_goes_on_with_his_answer()
     assert!(text.ends_with("You chose Blue."), "{text}");
 }
 
+fn text_of(events: &[TurnEvent]) -> String {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            TurnEvent::TextDelta { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Item 1178: the question shows only as the card — Antigravity's copy of
+/// it as text is not shown beside it.
+#[tokio::test]
+async fn a_gemini_question_shows_only_as_the_card() {
+    let fake = Fake::new("ask");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    let approver = Answers(
+        Ok(serde_json::json!({"Which color do you prefer?": "Blue"})),
+        Mutex::new(Vec::new()),
+    );
+    let (_, events) = run(&engine, &mut s, "ask me", &approver).await;
+    let text = text_of(&events);
+    assert!(!text.contains("Which color do you prefer?"), "{text}");
+    assert!(!text.contains("[2] Blue"), "{text}");
+    assert_eq!(text, "You chose Blue.");
+}
+
+/// Item 1178: no card could be shown — the question's text stays, so
+/// nothing is lost.
+#[tokio::test]
+async fn a_gemini_question_no_card_could_show_keeps_its_text() {
+    for why in [
+        crate::approval::CARD_NOT_SHOWN,
+        crate::approval::NO_ONE_TO_ASK,
+    ] {
+        let fake = Fake::new("ask");
+        let engine = GeminiEngine::new(spec(&fake));
+        let mut s = Session::new();
+        let approver = Answers(Err(why.to_string()), Mutex::new(Vec::new()));
+        let (_, events) = run(&engine, &mut s, "ask me", &approver).await;
+        let text = text_of(&events);
+        assert!(
+            text.starts_with("Which color do you prefer?\n- [1] Red\n- [2] Blue"),
+            "{why}: {text}"
+        );
+        // Before the row's result, where it was said.
+        let shown = events
+            .iter()
+            .position(
+                |e| matches!(e, TurnEvent::TextDelta { text } if text.contains("Which color")),
+            )
+            .unwrap();
+        let result = events
+            .iter()
+            .position(|e| matches!(e, TurnEvent::ToolResult { .. }))
+            .unwrap();
+        assert!(shown < result);
+    }
+}
+
+/// Item 1178: a message he sends while the question waits answers it, as
+/// on Claude: the next prompt carries his words in Claude's refusal
+/// wording, the row says so, and the message is reported delivered after
+/// the row's result.
+#[tokio::test]
+async fn a_message_sent_while_the_gemini_question_waits_answers_it() {
+    let fake = Fake::new("ask");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    let approver = Answers(
+        Ok(crate::question::reply_answers(
+            Some("row-9"),
+            "green, actually",
+        )),
+        Mutex::new(Vec::new()),
+    );
+    let (out, events) = run(&engine, &mut s, "ask me", &approver).await;
+    assert!(!out.is_error);
+    let words = crate::agent::ask::reply_reason("green, actually");
+    assert!(
+        fake.calls().iter().any(|c| c["answer"] == words.as_str()),
+        "his words reached the CLI as the answer"
+    );
+    let result = events
+        .iter()
+        .position(|e| {
+            matches!(e,
+            TurnEvent::ToolResult { content, is_error: true, .. } if *content == words)
+        })
+        .expect("the row says he replied");
+    let delivered = events
+        .iter()
+        .position(|e| {
+            matches!(e,
+            TurnEvent::MessageDelivered { id, text, .. }
+                if id == "row-9" && text == "green, actually")
+        })
+        .expect("his message is reported delivered");
+    assert!(result < delivered);
+    // The question's copy as text went with the card here too.
+    assert!(!text_of(&events).contains("[1] Red"));
+}
+
 /// Item 1176: Stop with the question up ends the turn; nothing is sent.
 #[tokio::test]
 async fn stop_with_the_question_up_sends_nothing() {

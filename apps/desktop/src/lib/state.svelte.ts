@@ -3149,7 +3149,8 @@ export async function resolveApproval(
     // left. While its turn still runs here the card comes back, to be
     // answered again; either way he is told.
     answerLanded(id);
-    if (deferredCall && app.busy && !app.pendingApprovals.some((r) => r.id === id)) {
+    // A reply's card comes back on any engine (item 1178: ChatGPT and Gemini questions take one too).
+    if ((deferredCall || reply !== undefined) && app.busy && !app.pendingApprovals.some((r) => r.id === id)) {
       app.pendingApprovals.splice(Math.min(i, app.pendingApprovals.length), 0, req);
     }
     addToast(`Your answer was not taken: ${String(e)}`);
