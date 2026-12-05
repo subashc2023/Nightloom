@@ -291,6 +291,7 @@ pub(crate) async fn send_gemini(
     let approver = commands::codex::CodexApprover {
         pending: &state.gate.pending,
         calls: &state.codex_calls,
+        answers: &state.gate.answers,
         chat: &chat_id,
         cancel: &cancel,
         show: |request: ApprovalRequest<'_>| app.emit("tool-approval", request).is_ok(),

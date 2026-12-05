@@ -1195,6 +1195,7 @@ async fn ask_codex(
     let approver = commands::codex::CodexApprover {
         pending: &state.gate.pending,
         calls: &state.codex_calls,
+        answers: &state.gate.answers,
         chat: &chat,
         cancel,
         show: |request: ApprovalRequest<'_>| app.emit("tool-approval", request).is_ok(),
@@ -1333,6 +1334,7 @@ async fn ask_gemini(
     let approver = commands::codex::CodexApprover {
         pending: &state.gate.pending,
         calls: &state.codex_calls,
+        answers: &state.gate.answers,
         chat: &chat,
         cancel,
         show: |request: ApprovalRequest<'_>| app.emit("tool-approval", request).is_ok(),

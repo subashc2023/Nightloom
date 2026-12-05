@@ -750,3 +750,116 @@ async fn an_aside_takes_attachments_and_its_own_model() {
             .any(|c| c["params"]["value"] == "gemini-4-carbon")
     );
 }
+
+/// Answers the question card with a fixed map; keeps what it was shown.
+struct Answers(Result<Value, String>, Mutex<Vec<(String, String, Value)>>);
+
+#[async_trait::async_trait]
+impl Approver for Answers {
+    async fn approve(&self, _call: &PendingCall<'_>) -> Decision {
+        Decision::Allow
+    }
+    async fn ask_user(&self, call: &PendingCall<'_>) -> Result<Value, String> {
+        self.1.lock().unwrap().push((
+            call.id.to_string(),
+            call.name.to_string(),
+            call.input.clone(),
+        ));
+        self.0.clone()
+    }
+}
+
+/// Item 1176: Antigravity's `ask_question` is Claude Code's card; his
+/// answer goes as the next prompt in the same turn, which goes on with it.
+#[tokio::test]
+async fn a_gemini_question_shows_the_card_and_the_turn_goes_on_with_his_answer() {
+    let fake = Fake::new("ask");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    let approver = Answers(
+        Ok(serde_json::json!({"Which color do you prefer?": "Blue"})),
+        Mutex::new(Vec::new()),
+    );
+    let (out, events) = run(&engine, &mut s, "ask me", &approver).await;
+    assert!(!out.is_error);
+    assert_eq!(out.stop_reason.as_deref(), Some("end_turn"));
+    let shown = approver.1.lock().unwrap().clone();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].0, "call_q1");
+    assert_eq!(shown[0].1, "AskUserQuestion");
+    assert_eq!(
+        shown[0].2["questions"][0]["question"],
+        "Which color do you prefer?"
+    );
+    assert_eq!(shown[0].2["questions"][0]["options"][1]["label"], "Blue");
+    // One row, the card's tool, answered in Claude's words — Antigravity's
+    // own completion after it adds no second result.
+    let calls: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e, TurnEvent::ToolCall { .. }))
+        .collect();
+    assert_eq!(calls.len(), 1);
+    assert!(matches!(calls[0],
+        TurnEvent::ToolCall { id, name, .. } if id == "call_q1" && name == "AskUserQuestion"));
+    let results: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            TurnEvent::ToolResult {
+                content, is_error, ..
+            } => Some((content.clone(), *is_error)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert!(
+        results[0]
+            .0
+            .contains("\"Which color do you prefer?\"=\"Blue\"")
+    );
+    assert!(!results[0].1);
+    assert!(
+        fake.calls().iter().any(|c| c["answer"] == "Blue"),
+        "his answer reached the CLI"
+    );
+    let text: String = events
+        .iter()
+        .filter_map(|e| match e {
+            TurnEvent::TextDelta { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(text.ends_with("You chose Blue."), "{text}");
+}
+
+/// Item 1176: Stop with the question up ends the turn; nothing is sent.
+#[tokio::test]
+async fn stop_with_the_question_up_sends_nothing() {
+    let fake = Fake::new("ask");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    struct Never;
+    #[async_trait::async_trait]
+    impl Approver for Never {
+        async fn approve(&self, _call: &PendingCall<'_>) -> Decision {
+            Decision::Allow
+        }
+        async fn ask_user(&self, _call: &PendingCall<'_>) -> Result<Value, String> {
+            std::future::pending().await
+        }
+    }
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        stop.cancel();
+    });
+    let out = tokio::time::timeout(
+        Duration::from_secs(30),
+        engine.run_turn(&mut s, "ask me", &cancel, &Never, &mut |_| {}),
+    )
+    .await
+    .expect("the turn ended")
+    .unwrap();
+    assert!(!out.is_error);
+    assert!(!fake.calls().iter().any(|c| c.get("answer").is_some()));
+}

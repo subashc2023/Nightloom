@@ -18,7 +18,7 @@ FAKE_GEMINI_DIR holds `scenario` (what the next prompt does), `calls.jsonl`
 (every line received, a {"pid"} per process, a {"decision"} per permission
 answered) and `sessions.txt` (sessions that survive a restart).
 
-Scenarios: text, tool, approve, hang, deaf, signed-out, quota, exit, slow,
+Scenarios: text, tool, approve, ask (item 1176), hang, deaf, signed-out, quota, exit, slow,
 steer (a second session/prompt mid-turn steers it; flag `refuse-steer`
 refuses it instead). Flag `no-image` turns image prompts off.
 `--version` prints a version; `models` prints slugs.
@@ -26,6 +26,7 @@ refuses it instead). Flag `no-image` turns image prompts off.
 import json, os, sys, uuid, time
 
 DIR = os.environ.get("FAKE_GEMINI_DIR", ".")
+ASKED = set()
 
 
 def log(obj):
@@ -223,6 +224,25 @@ def prompt(msg):
     elif sc == "exit":
         chunk(sid, "Half a")
         sys.exit(3)
+    elif sc == "ask":
+        # Item 1176, as the real one did (2026-12-05): `ask_question` goes
+        # `pending`, the question is said as text, the prompt ends
+        # `end_turn`; the next prompt is the answer and completes the call.
+        q = {"questions": [{"is_multi_select": False, "options": ["Red", "Blue"],
+                            "question": "Which color do you prefer?"}]}
+        call = {"toolCallId": "call_q1", "name": "ask_question", "args": q, "kind": "other",
+                "title": "Run ask_question", "rawInput": q}
+        if sid not in ASKED:
+            ASKED.add(sid)
+            update(sid, dict(call, sessionUpdate="tool_call", status="in_progress"))
+            update(sid, dict(call, sessionUpdate="tool_call_update", status="pending"))
+            chunk(sid, "Which color do you prefer?\n- [1] Red\n- [2] Blue")
+        else:
+            said = " ".join(b.get("text", "") for b in msg["params"]["prompt"] if b.get("type") == "text")
+            log({"answer": said})
+            update(sid, dict(call, sessionUpdate="tool_call_update", status="in_progress"))
+            update(sid, dict(call, sessionUpdate="tool_call_update", status="completed"))
+            chunk(sid, "You chose " + said + ".")
     elif sc == "steer":
         chunk(sid, "Working")
         while True:
