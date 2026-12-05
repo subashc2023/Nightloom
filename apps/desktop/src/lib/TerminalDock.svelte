@@ -337,12 +337,12 @@
         <Icon name="eye-off" size={13} /><span class="term-word">Hide</span><kbd class="term-kbd">⌃`</kbd>
       </button>
       <button
-        class="ns-btn ghost small term-btn term-close"
-        use:tip={`Close the terminal: every shell in it ends${shells.length > 1 ? ` (${shells.length} tabs)` : ""}`}
-        aria-label="Close the terminal"
+        class="ns-btn small danger term-btn term-close"
+        use:tip={`Kill all: every shell in it ends, running commands too${shells.length > 1 ? ` (${shells.length} tabs)` : ""}`}
+        aria-label="Kill all shells"
         onclick={() => closePane(key)}
       >
-        <Icon name="x" size={13} /><span class="term-word">Close</span>
+        <Icon name="x" size={13} /><span class="term-word">Kill all</span>
       </button>
     </div>
     {/if}
@@ -595,6 +595,10 @@
     border: 1px solid var(--line2);
     border-radius: 4px;
     line-height: 14px;
+  }
+  /* Kill all (item 1193): red at rest, like Stop — it ends every shell. */
+  .term-close {
+    color: var(--failed);
   }
   .term-close:hover:not(:disabled) {
     color: var(--failed);

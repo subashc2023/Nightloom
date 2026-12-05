@@ -126,7 +126,7 @@
       <button class="term-ctl" use:tip={"Hide the pane (⌃`) — the shells keep running"} aria-label="Hide the terminal" onclick={() => hidePane(key)}>
         <Icon name="chevr" size={12} />
       </button>
-      <button class="term-ctl" use:tip={"Close the terminal — every shell in it ends"} aria-label="Close the terminal" onclick={() => closePane(key)}>
+      <button class="term-ctl" use:tip={"Kill all — every shell in it ends, running commands too"} aria-label="Kill all shells" onclick={() => closePane(key)}>
         <Icon name="x" size={12} />
       </button>
     </div>
