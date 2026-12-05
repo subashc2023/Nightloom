@@ -87,7 +87,7 @@
   import HomeStage from "./HomeStage.svelte";
   import HapticTap from "./HapticTap.svelte";
   import P2Icon from "./P2Icon.svelte";
-  import { fly } from "svelte/transition";
+  import { fly, slide } from "svelte/transition";
   import { chatsToday, doneWindow, elapsedShort, inWindow, loadDetailRef, projectHue, relWhen, saveDetailRef, standingAllow, type DetailRef } from "./phoneShell";
   import { isSend } from "../lib/sendGuard";
   import { isIncognitoRead } from "../lib/incognitoRead";
@@ -792,7 +792,7 @@
           {@const k = `${b.project}:${b.id}`}
           <p class="nd-sub">{plainLine(row.line)}</p>
           {#if openBlocker === k && blockerViews[k]}
-            <BlockerAnswer {ns} project={b.project} blocker={blockerViews[k]!} live={false} onanswered={() => { openBlocker = null; void load(); }} />
+            <div class="h-fold" transition:slide={{ duration: ms(240) }}><BlockerAnswer {ns} project={b.project} blocker={blockerViews[k]!} live={false} onanswered={() => { openBlocker = null; void load(); }} /></div>
           {:else}
             <div class="nd-btns"><button class="p2-a" class:off={blockerReading === k} aria-busy={blockerReading === k} onclick={() => showBlocker(b)}>{blockerReading === k ? "Reading…" : "Answer"}</button></div>
           {/if}
@@ -828,6 +828,7 @@
         <span class="h-else-n">in the count above</span>
       </button>
       {#if !folded("held")}
+        <div class="h-fold" transition:slide={{ duration: ms(240) }}>
         {#each heldRows as row (row.key)}
           {#if row.blocker}
             {@const b = row.blocker}
@@ -836,13 +837,14 @@
               <div class="nd-who"><i class="nd-dot"></i><span class="h-kind blocker">Blocker</span><span class="nd-title">{row.title}</span></div>
               <p class="nd-sub">{plainLine(row.line)}</p>
               {#if openBlocker === k && blockerViews[k]}
-                <BlockerAnswer {ns} project={b.project} blocker={blockerViews[k]!} live={false} onanswered={() => { openBlocker = null; void load(); }} />
+                <div class="h-fold" transition:slide={{ duration: ms(240) }}><BlockerAnswer {ns} project={b.project} blocker={blockerViews[k]!} live={false} onanswered={() => { openBlocker = null; void load(); }} /></div>
               {:else}
                 <div class="nd-btns"><button class="p2-a" class:off={blockerReading === k} aria-busy={blockerReading === k} onclick={() => showBlocker(b)}>{blockerReading === k ? "Reading…" : "Answer"}</button></div>
               {/if}
             </div>
           {/if}
         {/each}
+        </div>
       {/if}
     {/if}
   </div>
@@ -902,6 +904,8 @@
   <div class="h-sec p2-arrive" class:fil data-home-section="scan">
     {@render head("scan", scan && !scan.today ? "Last scan" : "Today's scan", null, scan ? scanWhen(scan, (ms) => clock12(ms)) : null)}
     {#if !folded("scan")}
+      <!-- Item 1175: a fold opens and closes on a slide (none with reduced motion). -->
+      <div class="h-fold" transition:slide={{ duration: ms(240) }}>
       {#if !scanLoaded}
         <p class="h-empty">Reading…</p>
       {:else if !scan}
@@ -913,6 +917,7 @@
         <div class="h-scan md">{@html renderMarkdown(body.text, { localImagesAsText: true })}</div>
         {#if home.chat}<div class="h-acts"><button class="h-btn quiet" onclick={() => onopen(home.chat!, home.project)}>Open Home's chat</button></div>{/if}
       {/if}
+      </div>
     {/if}
   </div>
   {/if}
@@ -945,7 +950,7 @@
   {#if HomeSources && !onsettings}
     <div class="h-sec" data-home-section="sources">
       {@render head("sources", "Home on this Mac", null)}
-      {#if !folded("sources")}<HomeSources {client} />{/if}
+      {#if !folded("sources")}<div class="h-fold" transition:slide={{ duration: ms(240) }}><HomeSources {client} /></div>{/if}
     </div>
   {/if}
   <div class="h-foot"></div>
@@ -1031,8 +1036,17 @@
               <HapticTap class="p2-bg p2-g danger" onpress={() => { const r0 = row; detail = null; void decide(r0, "deny"); }}>Deny</HapticTap>
               {#if row.chat}<button class="p2-bg p2-g" onclick={() => { const r0 = row; detail = null; onopen(r0.chat!, r0.project); }}>Open chat</button>{/if}
             </div>
-          {:else if row.chat}
-            <button class="p2-a wide" onclick={() => { const r0 = row; detail = null; onopen(r0.chat!, r0.project); }}>Open to answer</button>
+          {:else if row.kind === "job" && row.job}
+            <!-- Item 1175: a job's detail answers it too (it has no chat to open, so it was a dead end). -->
+            {@const j = row.job}
+            {#if row.confirm}
+              <JobRunConfirm job={j} busy={busyKey === row.key} onanswer={(run) => { const j0 = j; detail = null; void confirmJob(j0, run); }} />
+            {:else}
+              <JobApproval job={j} busy={busyKey === row.key} onanswer={(how) => { const j0 = j; detail = null; void answerJob(j0, how); }} />
+            {/if}
+          {/if}
+          {#if row.chat && !(row.kind === "approval" && req && cardKind(req) === "call")}
+            <button class="p2-a wide" onclick={() => { const r0 = row; detail = null; onopen(r0.chat!, r0.project); }}>{row.kind === "job" ? "Open its chat" : "Open to answer"}</button>
           {/if}
         </div>
       {:else}

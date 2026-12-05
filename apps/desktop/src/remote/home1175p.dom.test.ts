@@ -198,7 +198,7 @@ describe("1175p: every control on the phone's Home answers a press", () => {
     const fetchStub = vi.fn(async () => {
       n++;
       if (n === 1) return new Promise<Response>((r) => (fail = r));
-      return new Response(JSON.stringify({ id: "2480", title: "Pick a colour", question: "Pick a colour?", status: "open", answer: null, body: "" }), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify({ id: "2480", title: "Pick a colour", question: "Pick a colour?", status: "open", guess: "Teal", blocks: "the look", answer: "", body: "" }), { status: 200, headers: { "content-type": "application/json" } });
     });
     vi.stubGlobal("fetch", fetchStub);
     const { client } = fixture();
@@ -222,6 +222,8 @@ describe("1175p: every control on the phone's Home answers a press", () => {
     // The read failed: the Answer button is back, and ONE tap reads again (it used to close a box that never opened).
     await press(byText("Answer", blk()));
     expect(fetchStub).toHaveBeenCalledTimes(2);
+    // The second read came: the answer box opens under the row.
+    expect(blk().textContent).toContain("Teal");
     expect(errors).toEqual([]);
   });
 
@@ -261,6 +263,20 @@ describe("1175p: every control on the phone's Home answers a press", () => {
     await press(need("Deploy chat")?.querySelector(".nd-who"));
     await press(byText("Open chat"));
     expect(cb.open).toContainEqual(["a1", "p"]);
+    expect(errors).toEqual([]);
+  });
+
+  it("a job's detail answers the job (it has no chat, so the sheet used to hold nothing but Back)", async () => {
+    const job = { id: "j1", title: "Inbox sweep", text: "", every_words: "every day at 8:00 AM", read_only: true, project: null, chat: null, paused: false, next_run: "", running: null, last: null, week: { points: 0, runs: 0 }, note: null, runs: 3, wanted: { at: iso(60_000), what: ["write files"] } };
+    const { client, calls } = fixture({ jobs: async () => ({ jobs: [job], now: "" }), jobPatch: async (...a: unknown[]) => void (calls.jobPatch ??= []).push(a) });
+    open(client);
+    await settle();
+    await press(need("Inbox sweep")?.querySelector(".nd-who"));
+    const sheet = q('[data-home-detail="need"]');
+    expect(sheet).toBeTruthy();
+    await press(sheet!.querySelector('[data-act="job-keep-readonly"]'), "Keep read-only in the detail");
+    expect(calls.jobPatch?.[0]?.[0]).toBe("j1");
+    expect(q("[data-home-detail]")).toBeNull();
     expect(errors).toEqual([]);
   });
 
