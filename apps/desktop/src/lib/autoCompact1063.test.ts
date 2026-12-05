@@ -25,9 +25,9 @@ describe("the divider's line", () => {
     const [cold] = handOffsOf([sess("a"), comp("a", "auto-cold")]);
     const [fly] = handOffsOf([sess("a"), comp("a", "fly")]);
     expect(click.trigger).toBe("click");
-    expect(handOffLine(click)).toMatch(/^Compacted · 212k → ledger · /);
-    expect(handOffLine(cold)).toMatch(/^Compacted automatically while idle · 212k → ledger · \d{1,2}:\d{2} [AP]M$/);
-    expect(handOffLine(fly)).toMatch(/^Compacted automatically while your Mac was closed · 212k → ledger · /);
+    expect(handOffLine(click)).toMatch(/^Compacted · 212k → summary · /);
+    expect(handOffLine(cold)).toMatch(/^Compacted automatically while idle · 212k → summary · \d{1,2}:\d{2} [AP]M$/);
+    expect(handOffLine(fly)).toMatch(/^Compacted automatically while your Mac was closed · 212k → summary · /);
   });
 
   it("says undone after an Undo (the chat resumed the session it left)", () => {

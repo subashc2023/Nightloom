@@ -95,6 +95,7 @@ import { followStep, holdsSelection, restDistance, sendJumps } from "../sendScro
 import { hasText, turnClock } from "../turnTiming";
 // The dot ground the pointer pushes (item 621).
 import { dotField } from "../dotField";
+import { modelFloor, setView, viewOf } from "../fullHistory.svelte";
 import { forgetEditorHistory } from "../editorHistory";
 // Item 674: what is drawn — the open chat, a pane's chat, or an aside.
 import { chatSource, paneSource, type TranscriptSource } from "../transcriptSource.svelte";
@@ -1797,7 +1798,10 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   });
   /** What is drawn: the window, never past the chat's last `FIRST_ITEMS`
    *  (a log re-read shorter than the window was must still draw its foot). */
-  const drawFrom = $derived(Math.min(windowFrom, Math.max(0, items.length - FIRST_ITEMS)));
+  // Item 1173: in Model's view nothing before the live compaction is drawn — the window's floor; the Summary card
+  // stands under the divider instead. Whole chat (the default) has no floor.
+  const drawFloor = $derived(modelFloor(items, liveCompactIndex, viewOf(chatId)));
+  const drawFrom = $derived(Math.max(drawFloor, Math.min(windowFrom, Math.max(0, items.length - FIRST_ITEMS))));
   let growing = false;
   let fillTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -1805,7 +1809,7 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
    *  it, so the view moves down by however much taller the page became. */
   async function growTo(to: number): Promise<void> {
     const vp = viewport;
-    if (to >= drawFrom) return;
+    if (to >= drawFrom || drawFrom <= drawFloor) return;
     if (!vp) {
       windowFrom = to;
       return;
@@ -1832,7 +1836,7 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     growing = true;
     const key = sessionKey;
     try {
-      while (viewport && sessionKey === key && wantsMore(drawFrom, viewport.scrollTop, viewport.clientHeight, screens)) {
+      while (viewport && sessionKey === key && drawFrom > drawFloor && wantsMore(drawFrom, viewport.scrollTop, viewport.clientHeight, screens)) {
         if (later) await new Promise<void>((r) => (fillTimer = setTimeout(r, 0)));
         if (!viewport || sessionKey !== key) return;
         await growTo(grown(drawFrom));
@@ -1862,6 +1866,11 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
 
   async function revealTurn(index: number): Promise<void> {
     const at = items.findIndex((it) => it.index >= index);
+    // Item 1173: a turn before the live compaction is not drawn in Model's view — going to it shows the whole chat.
+    if (at >= 0 && at < drawFloor) {
+      setView(chatId, "whole");
+      await tick();
+    }
     await growTo(windowFor(drawFrom, at));
   }
 
@@ -1881,7 +1890,7 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
       if (viewport && atBottom()) noteFoot(sessionKey);
       measureNav();
       // Near the top of what is drawn: the next batches above.
-      if (viewport && wantsMore(drawFrom, viewport.scrollTop, viewport.clientHeight, BUFFER_SCREENS / 2))
+      if (viewport && drawFrom > drawFloor && wantsMore(drawFrom, viewport.scrollTop, viewport.clientHeight, BUFFER_SCREENS / 2))
         void fillWindow(BUFFER_SCREENS, true);
     });
   }

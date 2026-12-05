@@ -9,6 +9,8 @@
   import { keptOpen } from "./keptFolds.svelte";
   import { carriedLabel, dividerWords, handOffTip, lastCarried, type Divider } from "./home";
   import { undoOffered, undoTip } from "./autoCompact";
+  import { viewOf } from "./fullHistory.svelte";
+  import CompactSummary from "./CompactSummary.svelte";
 
   let {
     dividers,
@@ -19,6 +21,7 @@
     undoEarlier = false,
     onundo,
     codex = false,
+    chat = null,
   }: {
     dividers: readonly Divider[];
     /** Where a hand-off's fold is kept, by its log index; null keeps nothing. */
@@ -34,7 +37,11 @@
     onundo?: () => void;
     /** Item 1121: the chat is on ChatGPT — a compaction's divider says Codex keeps its summary. */
     codex?: boolean;
+    /** Item 1173: the chat these dividers are in — in its Model's view the live compaction's Summary stands under
+     *  its divider, and an earlier compaction's divider is not drawn (nothing before the live one is). */
+    chat?: string | null;
   } = $props();
+  const model = $derived(liveCompact != null && viewOf(chat) === "model");
 </script>
 
 {#each dividers as d (d.kind === "date" ? `d:${d.day}` : `h:${d.index}`)}
@@ -44,6 +51,8 @@
       <span class="day-label">{d.label}</span>
       <span class="day-line"></span>
     </div>
+  {:else if model && d.index < (liveCompact ?? 0)}
+    <!-- Item 1173: Model's view — an earlier compaction is part of what the Summary replaced. -->
   {:else}
     {@const entry = lastCarried(d.brief)}
     {@const words = dividerWords(d, codex)}
@@ -79,6 +88,10 @@
         <div class="ho-head">{words.head}</div>{words.body}
       </div>
     </details>
+    {#if model && d.index === liveCompact}
+      <!-- Item 1173 (blocker 2476, B3): what the model started from, on Home's Steps rail. -->
+      <CompactSummary brief={codex || !d.brief ? words.body : d.brief} at={d.at} {chat} undo={onundo && undoOffered(d, liveCompact) ? onundo : null} {undoBusy} undoTipText={undoTip(undoBusy, undoEarlier)} />
+    {/if}
   {/if}
 {/each}
 

@@ -91,7 +91,7 @@ describe("item 1058: the log after a compaction", () => {
   it("draws the divider as a compaction, in both transcripts and on the phone's chapters", () => {
     const [h] = handOffsOf([sess("old"), compactEv("old")]);
     expect(h.reason).toBe("compact");
-    expect(handOffLine(h)).toMatch(/^Compacted · 312k → ledger/);
+    expect(handOffLine(h)).toMatch(/^Compacted · 312k → summary/);
     expect(handOffTip(h).split("\n")).toHaveLength(2);
     expect(handOffLine({ context: 212_000, at, reason: "soft" })).toMatch(/^Handed off in place/);
     const ch = chaptersOf([user("hi"), sess("old"), compactEv("old"), user("after")], [true, true, true, true]);

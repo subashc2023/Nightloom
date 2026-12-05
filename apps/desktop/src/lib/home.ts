@@ -287,7 +287,7 @@ export function handOffLine(
   if (h.reason === "compact") {
     const head = compactHead(h.trigger);
     if (h.undone) return `${head} · undone`;
-    return `${head} · ${kTokens(h.context)} → ledger${t ? ` · ${t}` : ""}`;
+    return `${head} · ${kTokens(h.context)} → summary${t ? ` · ${t}` : ""}`;
   }
   return `Handed off in place · ${kTokens(h.context)} → fresh${t ? ` · ${t}` : ""}`;
 }
@@ -303,7 +303,7 @@ export function dividerWords(
 ): { line: string; head: string; body: string } {
   const line = handOffLine(h);
   if (codex && h.reason === "compact") {
-    return { line: line.replace(" → ledger", " → compacted by Codex"), head: "What Codex kept", body: CODEX_COMPACT_SUMMARY };
+    return { line: line.replace(" → summary", " → compacted by Codex"), head: "What Codex kept", body: CODEX_COMPACT_SUMMARY };
   }
   return { line, head: "What the fresh start was given", body: h.brief || "No brief was recorded." };
 }

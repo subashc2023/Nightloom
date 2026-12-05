@@ -5,7 +5,6 @@
   import TaskPanel from "./TaskPanel.svelte";
   import ContextDial from "./ContextDial.svelte";
   import DialMotion from "./DialMotion.svelte";
-  import { app } from "./state.svelte";
   import { compactCount, duration, modelName, resetClock, usd, type StackPart } from "./usageFigures";
   import { usd as usdShort } from "./cacheCost";
   import { modelShort, shortTokens, WEEK_HOT } from "./contextDial";
@@ -13,6 +12,10 @@
   import { railFold, toggleRailFold } from "./railFold.svelte";
   import { liveLegend, liveTip } from "./liveContext";
   import { handOffBlock } from "./manualHandoff.svelte";
+  import { app, contextUsed } from "./state.svelte";
+  import { kTokens } from "./home";
+  import { partsOf, setView, viewOf, wholeOf } from "./fullHistory.svelte";
+  import ContextViewSwitch from "./ContextViewSwitch.svelte";
   import { rightRailLogic, type RightRailLogicProps } from "./rightRail/logic.svelte";
 
   // Item 856: the behaviour lives once, in `rightRail/logic.svelte.ts`; this file is the look.
@@ -137,6 +140,21 @@
                 <i class="s"></i><span>Once cold</span><b>≈ {usdShort(T.nextEst.cold)}</b>
               </div>
             {/if}
+          {/if}
+        {/if}
+        {#if !T.aside && app.activeSessionId}
+          {@const parts = partsOf(app.events, contextUsed())}
+          {#if parts.length > 0}
+            <!-- Item 1173 (blocker 2476): a compacted chat seen two ways — what the model works from (the Summary and
+                 the turns since) or every turn of it. Kept per chat. -->
+            <div class="fh-view">
+              <ContextViewSwitch
+                view={viewOf(app.activeSessionId)}
+                tipM={`${kTokens(contextUsed() ?? 0)} · the summary and the turns since\nWhat the model sees now`}
+                tipW={`~${kTokens(wholeOf(parts))} · every turn, ${parts.length} parts\nAll kept in the chat's log`}
+                onpick={(v) => setView(app.activeSessionId, v)}
+              />
+            </div>
           {/if}
         {/if}
       </div>
@@ -1012,5 +1030,9 @@
     .bar i {
       transition: width 300ms ease;
     }
+  }
+  /* Item 1173: the view switch sits under the readings, a row of its own (the readings' gap). */
+  .fh-view {
+    margin-top: 8px;
   }
 </style>
