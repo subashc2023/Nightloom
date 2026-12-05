@@ -370,6 +370,23 @@ describe("1175p: the place he left is there when he comes back", () => {
     expect(errors).toEqual([]);
   });
 
+  it("the stage's Follow switch answers a press and is kept", async () => {
+    const { client } = fixture();
+    open(client);
+    await settle();
+    const follow = () => q('[aria-label="Follow Home"]');
+    const was = follow()?.getAttribute("aria-pressed");
+    await press(follow(), "Follow");
+    const now = follow()?.getAttribute("aria-pressed");
+    expect(now).not.toBe(was);
+    close();
+    open(fixture().client, {}, false);
+    await settle(20);
+    expect(follow()?.getAttribute("aria-pressed")).toBe(now);
+    await press(follow());
+    expect(errors).toEqual([]);
+  });
+
   it("half-typed words in a question's reply and in Tell Home survive leaving and coming back", async () => {
     const { client } = fixture();
     open(client);
