@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { CODEX_ASIDE_COUNCIL, CODEX_HOME, actCap, companyOf, engineCaps, engineChipWord, engineLabel, handsOffOn, isCodex, offReason, type EngineCaps } from "./engineCaps";
+import { CODEX_ASIDE_COUNCIL, CODEX_ASK_HELPER, CODEX_FORK, CODEX_HOME, actCap, helperEngine, companyOf, engineCaps, engineChipWord, engineLabel, handsOffOn, isCodex, offReason, type EngineCaps } from "./engineCaps";
 
 // Item 1120, usage pass group B: what a ChatGPT (Codex) chat has in this
 // build. One row of the pass per test; the string is the hint he reads.
 
-const KEYS: (keyof EngineCaps)[] = ["rewind", "removeOne", "rewindFiles", "fork", "forkChat", "editResend", "asides", "compact", "keepWarm", "cacheChip", "handOff", "subagents", "attachments", "council", "home", "phone", "planGauges", "autoResume"];
+const KEYS: (keyof EngineCaps)[] = ["rewind", "removeOne", "rewindFiles", "fork", "forkChat", "editResend", "asides", "compact", "keepWarm", "cacheChip", "handOff", "subagents", "askHelper", "attachments", "council", "home", "phone", "planGauges", "autoResume"];
 // Item 1121: what a ChatGPT chat runs now (the Codex thread follows Nightloom's log), and what stays greyed.
 // Item 1121 wave 2 (c): and the hand-off.
 // Item 1121 wave 2 (d): Fork from here and the phone (with the Mac reachable).
-const ON_1121: (keyof EngineCaps)[] = ["rewind", "editResend", "asides", "compact", "attachments", "handOff", "council", "forkChat", "phone"];
+// Item 1183: Codex's own helpers show in the subagents panel.
+const ON_1121: (keyof EngineCaps)[] = ["rewind", "editResend", "asides", "compact", "attachments", "handOff", "council", "forkChat", "phone", "subagents"];
 
 describe("engineCaps", () => {
   it("Claude Code has everything", () => {
@@ -28,14 +29,23 @@ describe("engineCaps", () => {
   it("removeOne: a middle cut says Rust's sentence", () =>
     expect(offReason("codex", "removeOne")).toBe("Codex's history can only be cut from its end, so one message in the middle cannot be removed."));
   it("rewindFiles: a rewind restores the conversation only", () => expect(offReason("codex", "rewindFiles")).toBe("Rewind on a ChatGPT chat restores the conversation only, not files"));
-  it("fork (helpers): subagents run on Claude", () => expect(offReason("codex", "fork")).toBe("Helpers fork for subagents, which run on Claude"));
+  // ~~"Helpers fork for subagents, which run on Claude"~~ — item 1183: helpers run; only the fork point is Claude's.
+  it("fork (helpers): 1183 — a fork point is Claude's", () => expect(offReason("codex", "fork")).toBe(CODEX_FORK));
   it("keepWarm", () => expect(offReason("codex", "keepWarm")).toBe("Keep-warm is for Claude's prompt cache"));
   it("cacheChip", () => expect(offReason("codex", "cacheChip")).toBe("ChatGPT plan: tokens only, no cache timer or cost"));
   it("handOff: 1121 wave 2 (c) — a ChatGPT chat hands off; the fill is read on Claude Code and ChatGPT only", () => {
     expect(offReason("codex", "handOff")).toBeNull();
     expect([handsOffOn("claude-code"), handsOffOn("codex"), handsOffOn("provider"), handsOffOn(null)]).toEqual([true, true, false, false]);
   });
-  it("subagents", () => expect(offReason("codex", "subagents")).toBe("Subagents run on Claude"));
+  // ~~"Subagents run on Claude"~~ — item 1183.
+  it("subagents: 1183 — Codex's own helpers show in the panel; asking one stays Claude's", () => {
+    expect(offReason("codex", "subagents")).toBeNull();
+    expect(offReason("codex", "askHelper")).toBe(CODEX_ASK_HELPER);
+    expect(offReason("gemini", "subagents")).toBeNull();
+    expect(offReason("gemini", "askHelper")).toBeTruthy();
+    expect(offReason("claude-code", "askHelper")).toBeNull();
+    expect([helperEngine("ChatGPT helper"), helperEngine("Gemini helper"), helperEngine("general-purpose"), helperEngine(undefined)]).toEqual(["codex", "gemini", null, null]);
+  });
   it("council: 1121 wave 2 (c) — runs on a ChatGPT chat; an aside's council says why it is not built there", () => {
     expect(offReason("codex", "council")).toBeNull();
     expect(CODEX_ASIDE_COUNCIL).toMatch(/from the chat's own box/);

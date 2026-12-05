@@ -24,6 +24,7 @@
 pub mod aside;
 pub mod attach;
 pub mod engine;
+pub mod helpers;
 pub mod models;
 pub mod seed;
 pub mod status;
@@ -116,5 +117,8 @@ pub(crate) mod testkit {
 
 #[cfg(all(test, unix))]
 mod live_1125;
+/// Item 1183: one live helper run, `#[ignore]` and env-gated.
+#[cfg(all(test, unix))]
+mod live_1183;
 #[cfg(all(test, unix))]
 mod tests;

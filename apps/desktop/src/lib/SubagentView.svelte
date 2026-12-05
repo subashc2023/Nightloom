@@ -22,6 +22,7 @@
   import { openSession } from "./state.svelte";
   import * as api from "./api";
   import { followUpsOf, type FollowUp } from "./subagentAsk";
+  import { helperEngine, offReason } from "./engineCaps";
   import {
     adoptedChat,
     agentAsk,
@@ -103,8 +104,15 @@
     };
   });
   let asking = $state(false);
+  // Item 1183: a ChatGPT or Gemini chat's helper — its notes and questions ride Claude Code's
+  // hook and agent session, so the box is greyed and says why.
+  const askOff = $derived.by(() => {
+    const engine = helperEngine(row?.subagent_type);
+    return engine ? offReason(engine, "askHelper") : null;
+  });
+
   async function ask(): Promise<void> {
-    if (!row || asking) return;
+    if (!row || asking || askOff) return;
     const text = (agentAsk.drafts[key] ?? "").trim();
     if (!text) return;
     asking = true;
@@ -134,10 +142,12 @@
   }
   // The hint under the box: one line, the whole explanation on the "?".
   const hintShort = $derived(
-    live ? "Reaches it with its next tool call" : adopted ? "Goes to its own chat" : "It answers in a new chat that carries its run",
+    askOff ? "Its report goes to the chat's agent" : live ? "Reaches it with its next tool call" : adopted ? "Goes to its own chat" : "It answers in a new chat that carries its run",
   );
   const hintLong = $derived(
-    live
+    askOff
+      ? askOff
+      : live
       ? "It is still running: what you send reaches it with its next tool call, and is marked here when it does. If it makes no further call, the note goes as your first question once it has finished."
       : adopted
         ? "Your questions go to its own chat, which carries its run; the main chat is not told."
@@ -319,13 +329,14 @@
           <textarea
             class="ask"
             rows="2"
-            placeholder={live ? "A note for it while it runs" : "Ask this agent"}
+            placeholder={askOff ?? (live ? "A note for it while it runs" : "Ask this agent")}
             aria-label={live ? "A note for it while it runs" : "Ask this agent"}
+            disabled={!!askOff}
             value={agentAsk.drafts[key] ?? ""}
             oninput={(e) => setAgentDraft(key, e.currentTarget.value)}
             onkeydown={onKey}
           ></textarea>
-          <button class="send" disabled={asking || !(agentAsk.drafts[key] ?? "").trim()} onclick={() => void ask()}>
+          <button class="send" disabled={!!askOff || asking || !(agentAsk.drafts[key] ?? "").trim()} use:tip={askOff ?? ""} onclick={() => void ask()}>
             {live ? "Send" : "Ask"}
           </button>
         </div>
@@ -344,14 +355,15 @@
           autocorrect="off"
           autocapitalize="off"
           spellcheck="false"
-          placeholder={live ? "A note for it while it runs" : "Ask this agent"}
+          placeholder={askOff ?? (live ? "A note for it while it runs" : "Ask this agent")}
           aria-label={live ? "A note for it while it runs" : "Ask this agent"}
+          disabled={!!askOff}
           value={agentAsk.drafts[key] ?? ""}
           oninput={(e) => setAgentDraft(key, e.currentTarget.value)}
           onkeydown={onKey}
         ></textarea>
         <div class="ask-foot">
-          {#if live}
+          {#if live && !askOff}
             <button
               type="button"
               class="tell-chip"
@@ -371,7 +383,7 @@
             <button class="link" onclick={() => adopted && openSession(adopted)}>Open that chat</button>
           {/if}
           <span class="ask-spacer"></span>
-          <button class="ns-btn accent ask-send" disabled={asking || !(agentAsk.drafts[key] ?? "").trim()} onclick={() => void ask()}>
+          <button class="ns-btn accent ask-send" disabled={!!askOff || asking || !(agentAsk.drafts[key] ?? "").trim()} use:tip={askOff ?? ""} onclick={() => void ask()}>
             {live ? "Send" : "Ask"}
           </button>
         </div>
