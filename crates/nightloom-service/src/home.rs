@@ -240,13 +240,65 @@ pub fn row_for_note(note: &crate::push::Note, at: DateTime<Utc>) -> FeedRow {
     }
 }
 
-/// Every row, oldest first; a damaged line is skipped.
+/// Every row, oldest first; a damaged line is skipped. Item 1179f: rows
+/// another machine wrote are appended when they arrive, so the file is not
+/// in time order; a stable sort by `at` puts them in their place (rows
+/// with the same time keep the file's order).
 pub fn read_feed(config: &Path) -> Vec<FeedRow> {
-    std::fs::read_to_string(dir_in(config).join("feed.jsonl"))
+    let mut rows: Vec<FeedRow> = std::fs::read_to_string(dir_in(config).join("feed.jsonl"))
         .unwrap_or_default()
         .lines()
         .filter_map(|l| serde_json::from_str(l).ok())
-        .collect()
+        .collect();
+    rows.sort_by_key(|r| r.at);
+    rows
+}
+
+/// Item 1179f: a row's identity across machines. Rows carry no id, so the
+/// row itself is its id: the same event written once is the same row on
+/// both sides; two machines' rows for one day (each its own scan) differ
+/// and are both kept.
+pub fn row_key(row: &FeedRow) -> String {
+    serde_json::to_string(row).unwrap_or_default()
+}
+
+/// Item 1179f: append each of `incoming` this feed lacks (by [`row_key`]),
+/// in one write, oldest first. Never rewrites or drops a line already here
+/// (a damaged one included). Returns how many rows were added.
+pub fn merge_rows(config: &Path, incoming: &[FeedRow]) -> std::io::Result<usize> {
+    use std::io::Write;
+    let mut have: std::collections::HashSet<String> =
+        read_feed(config).iter().map(row_key).collect();
+    let mut add: Vec<&FeedRow> = incoming
+        .iter()
+        .filter(|r| have.insert(row_key(r)))
+        .collect();
+    if add.is_empty() {
+        return Ok(0);
+    }
+    add.sort_by_key(|r| r.at);
+    let mut text = String::new();
+    for r in &add {
+        text.push_str(&serde_json::to_string(r).map_err(std::io::Error::other)?);
+        text.push('\n');
+    }
+    let dir = dir_in(config);
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("feed.jsonl");
+    // A torn last line (no newline) must not swallow the first new row.
+    let torn = std::fs::read(&path)
+        .ok()
+        .and_then(|b| b.last().copied())
+        .is_some_and(|c| c != b'\n');
+    if torn {
+        text.insert(0, '\n');
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    f.write_all(text.as_bytes())?;
+    Ok(add.len())
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

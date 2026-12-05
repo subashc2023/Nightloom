@@ -301,3 +301,52 @@ claude.ai Google Drive: u - ✔ Connected\n";
 
 mod e2e;
 mod scenarios847;
+
+/// Item 1179f: the merge of another machine's feed rows — each row once,
+/// same-day rows of both machines side by side in time order, nothing
+/// already here dropped (a damaged line and a torn last line included).
+#[test]
+fn feed_rows_merge_once_in_time_order_and_drop_nothing() {
+    let c = scratch("feed-merge");
+    let row = |h, kind: &str, line: &str| FeedRow {
+        at: at(h, 0),
+        kind: kind.into(),
+        label: None,
+        chat: Some(format!("chat-{kind}")),
+        project: None,
+        line: line.into(),
+    };
+    let mac_scan = row(8, "scan", "Mac scan: 3 need you");
+    let mac_done = row(10, "done", "Done");
+    append(&c, &mac_scan);
+    append(&c, &mac_done);
+    // A damaged line and a torn (unterminated) last line, as a crash leaves.
+    let path = dir_in(&c).join("feed.jsonl");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str("{not json\n{\"at\":\"2026-11-17T11");
+    std::fs::write(&path, &text).unwrap();
+
+    let away_scan = row(7, "scan", "Away scan: 1 needs you");
+    let away_failed = row(9, "job_failed", "Inbox sweep failed");
+    let incoming = vec![
+        away_scan.clone(),
+        mac_scan.clone(), // already here: not written again
+        away_failed.clone(),
+        away_failed.clone(), // twice in one batch: once
+    ];
+    assert_eq!(merge_rows(&c, &incoming).unwrap(), 2);
+    let rows = read_feed(&c);
+    assert_eq!(
+        rows,
+        vec![away_scan, mac_scan, away_failed, mac_done],
+        "both machines' scan rows for the day, in time order"
+    );
+    // Nothing that was in the file is gone.
+    let after = std::fs::read_to_string(&path).unwrap();
+    assert!(after.starts_with(&text), "appended, never rewritten");
+    assert!(after.contains("{not json\n"));
+    // A second merge of the same rows adds nothing.
+    assert_eq!(merge_rows(&c, &incoming).unwrap(), 0);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+    std::fs::remove_dir_all(&c).ok();
+}

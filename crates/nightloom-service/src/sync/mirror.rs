@@ -205,6 +205,18 @@ impl SyncServer {
         super::home_pages::list(&super::home_pages::scans_dir(&self.home_config))
     }
 
+    /// Item 1179f: this server's Home feed rows, oldest first.
+    pub fn home_feed(&self) -> Vec<crate::home::FeedRow> {
+        crate::home::read_feed(&self.home_config)
+    }
+
+    /// Item 1179f: rows from the Mac, appended where this feed lacks them
+    /// ([`crate::home::merge_rows`]: nothing here is rewritten or dropped).
+    pub fn put_home_feed(&self, rows: &[crate::home::FeedRow]) -> io::Result<usize> {
+        let _g = self.guard();
+        crate::home::merge_rows(&self.home_config, rows)
+    }
+
     /// Item 1179: one day page's bytes.
     pub fn home_page(&self, name: &str) -> io::Result<Vec<u8>> {
         if !super::home_pages::is_day_page(name) {

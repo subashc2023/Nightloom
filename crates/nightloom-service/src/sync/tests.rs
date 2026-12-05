@@ -1255,3 +1255,59 @@ async fn home_pages_flow_both_ways_and_a_day_both_wrote_keeps_both() {
     server.stop().await;
     fs::remove_dir_all(&root).ok();
 }
+
+/// Item 1179f: Home's feed rows on the real sync routes — the away
+/// server's rows reach the Mac, the Mac's reach the server, each once.
+#[tokio::test]
+async fn home_feed_rows_flow_both_ways_once() {
+    use crate::home::{self, FeedRow};
+    let root = scratch("home-feed");
+    let home_dir = root.join("server-home");
+    let mac_config = root.join("mac-config");
+    let row = |at: &str, kind: &str, line: &str| FeedRow {
+        at: chrono::DateTime::parse_from_rfc3339(at)
+            .unwrap()
+            .with_timezone(&chrono::Utc),
+        kind: kind.into(),
+        label: Some("Home".into()),
+        chat: None,
+        project: None,
+        line: line.into(),
+    };
+    let shared = row("2026-12-04T15:00:00Z", "done", "Done");
+    let mac_scan = row("2026-12-05T16:00:00Z", "scan", "Mac scan");
+    let away_scan = row("2026-12-05T16:00:05Z", "scan", "Away scan");
+    let away_q = row("2026-12-05T17:00:00Z", "question", "A question waits");
+    for r in [&shared, &mac_scan] {
+        home::append(&mac_config, r);
+    }
+    for r in [&shared, &away_scan, &away_q] {
+        home::append(&home_dir, r);
+    }
+    let sync = Arc::new(SyncServer::new(&home_dir, root.join("claude")));
+    let (server, client) = listen(sync.clone()).await;
+
+    let report = super::home_feed::exchange(&client, &mac_config)
+        .await
+        .unwrap();
+    assert_eq!((report.down, report.up), (2, 1), "{report:?}");
+    let want = vec![
+        shared.clone(),
+        mac_scan.clone(),
+        away_scan.clone(),
+        away_q.clone(),
+    ];
+    assert_eq!(home::read_feed(&mac_config), want);
+    assert_eq!(home::read_feed(&home_dir), want);
+
+    // A second pass changes nothing on either side.
+    let again = super::home_feed::exchange(&client, &mac_config)
+        .await
+        .unwrap();
+    assert_eq!((again.down, again.up), (0, 0));
+    assert_eq!(home::read_feed(&mac_config).len(), 4);
+    assert_eq!(home::read_feed(&home_dir).len(), 4);
+
+    server.stop().await;
+    fs::remove_dir_all(&root).ok();
+}

@@ -66,6 +66,13 @@ where
         // Item 1179: Home's scan pages, both ways.
         .route("/sync/home/pages", get(home_pages))
         .route("/sync/home/pages/{name}", get(home_page).put(put_home_page))
+        // Item 1179f: Home's feed rows, both ways.
+        .route(
+            "/sync/home/feed",
+            get(home_feed)
+                .post(post_home_feed)
+                .layer(DefaultBodyLimit::max(MANIFEST_LIMIT)),
+        )
         // Item 1044, phase 2: the asides asked on this server.
         .route("/sync/asides", get(aside_outbox))
         .route("/sync/asides/{chat}", get(aside_doc))
@@ -231,6 +238,23 @@ async fn aside_doc(State(sync): State<Arc<SyncServer>>, Path(chat): Path<String>
 async fn home_pages(State(sync): State<Arc<SyncServer>>) -> Response {
     match blocking(move || sync.home_pages().map_err(io_failure)).await {
         Ok(rows) => Json(rows).into_response(),
+        Err(r) => *r,
+    }
+}
+
+async fn home_feed(State(sync): State<Arc<SyncServer>>) -> Response {
+    match blocking(move || Ok(sync.home_feed())).await {
+        Ok(rows) => Json(rows).into_response(),
+        Err(r) => *r,
+    }
+}
+
+async fn post_home_feed(
+    State(sync): State<Arc<SyncServer>>,
+    Json(rows): Json<Vec<crate::home::FeedRow>>,
+) -> Response {
+    match blocking(move || sync.put_home_feed(&rows).map_err(io_failure)).await {
+        Ok(added) => Json(crate::sync::home_feed::Added { added }).into_response(),
         Err(r) => *r,
     }
 }
