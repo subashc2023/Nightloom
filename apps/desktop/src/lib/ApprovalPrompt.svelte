@@ -56,7 +56,10 @@
   // folds it to one line, and — the question form and the plan card — a cap
   // on its height with a drag edge at the foot. The API engine's prompt
   // below them is left exactly as it was.
-  const deferred = $derived(app.connection?.engine === "claude-code");
+  // ~~Claude Code alone~~ — item 1176: a ChatGPT or Gemini chat's question (the turn holds open on it; the answer
+  // goes through the window gate, `approve_call`) is this same card, every control as on Claude: the note, the X,
+  // the own answer, files. No other engine names a call `AskUserQuestion`.
+  const deferred = $derived(app.connection?.engine === "claude-code" || req.name === "AskUserQuestion");
   const kind = $derived<"question" | "plan" | "call">(
     !deferred ? "call"
     : req.name === "AskUserQuestion" ? "question"

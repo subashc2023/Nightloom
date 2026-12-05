@@ -444,7 +444,11 @@ class Server:
         if kind == "questions":
             a = self.ask("item/tool/requestUserInput",
                          {"threadId": thread, "turnId": turn, "itemId": "ask_1",
-                          "questions": [{"id": "q1", "question": "Which one?"}], "autoResolutionMs": None})
+                          "questions": [{"id": "q1", "header": "Pick", "question": "Which one?",
+                                         "isOther": True, "isSecret": False,
+                                         "options": [{"label": "Red", "description": "warm"},
+                                                     {"label": "Blue", "description": "calm"}]}],
+                          "isBlocking": True, "autoResolutionMs": None})
             b = self.ask("item/permissions/requestApproval",
                          {"threadId": thread, "turnId": turn, "itemId": "perm_1", "cwd": "/tmp",
                           "permissions": {"network": {"enabled": True}}})
@@ -452,7 +456,13 @@ class Server:
                          {"threadId": thread, "turnId": turn, "serverName": "docs", "mode": "form",
                           "message": "Fill this in", "requestedSchema": {"type": "object"}})
             log({"unanswered": [a, b, c]})
-            self.agent_message(thread, turn, "msg_1", ["I went on without them."])
+            # Item 1176: the turn goes on with his answer.
+            try:
+                chose = a["result"]["answers"]["q1"]["answers"][0]
+                said = "You chose " + chose + "." if chose in ("Red", "Blue") else "I went on without them."
+            except (KeyError, TypeError, IndexError):
+                said = "I went on without them."
+            self.agent_message(thread, turn, "msg_1", [said])
             self.usage(thread, turn)
             return self.done(thread, turn)
         if kind == "nodelta":
@@ -622,8 +632,8 @@ class Server:
         return err("Unknown method: %s" % method, code=-32601)
 
 
-def app_server():
-    log({"pid": os.getpid()})
+def app_server(flags=()):
+    log({"pid": os.getpid(), "flags": list(flags)})
     server = Server()
     for line in sys.stdin:
         line = line.strip()
@@ -653,7 +663,7 @@ def main(argv):
         print("Successfully logged out")
         return 0
     if argv[:1] == ["app-server"]:
-        app_server()
+        app_server(argv[1:])
         return 0
     sys.stderr.write("fake codex: unknown arguments %r\n" % (argv,))
     return 2

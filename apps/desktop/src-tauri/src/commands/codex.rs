@@ -441,6 +441,9 @@ pub(crate) struct CodexApprover<'a, F> {
     pub(crate) pending:
         &'a std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<Decision>>>,
     pub(crate) calls: &'a std::sync::Mutex<std::collections::HashSet<String>>,
+    /// A question card's answers by card key (item 1176): `approve_call`
+    /// puts the card's `answer` here before it resolves the allow.
+    pub(crate) answers: &'a std::sync::Mutex<HashMap<String, serde_json::Value>>,
     pub(crate) chat: &'a str,
     pub(crate) cancel: &'a CancellationToken,
     /// Show the card; `false` when there is no window to show it in.
@@ -453,6 +456,35 @@ where
     F: Fn(ApprovalRequest<'_>) -> bool + Send + Sync,
 {
     async fn approve(&self, call: &PendingCall<'_>) -> Decision {
+        self.card(call).await.1
+    }
+
+    /// The model's question (item 1176): the same card and gate, drawn as
+    /// Claude Code's question card by its tool name; the answers are what
+    /// the card sent with its allow.
+    async fn ask_user(&self, call: &PendingCall<'_>) -> Result<serde_json::Value, String> {
+        let (key, decision) = self.card(call).await;
+        let sent = self
+            .answers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&key);
+        match decision {
+            Decision::Allow | Decision::AllowAlways => sent
+                .and_then(|a| a.get("answers").cloned())
+                .filter(serde_json::Value::is_object)
+                .ok_or_else(|| "the card came back without answers".to_string()),
+            Decision::Deny(why) => Err(why),
+        }
+    }
+}
+
+impl<F> CodexApprover<'_, F>
+where
+    F: Fn(ApprovalRequest<'_>) -> bool + Send + Sync,
+{
+    /// The card up, and its key and answer once he answers.
+    async fn card(&self, call: &PendingCall<'_>) -> (String, Decision) {
         let (tx, rx) = tokio::sync::oneshot::channel();
         // The card's id (item 1120 review): Codex's item id, which the
         // window matches to the tool row — unless another card already
@@ -491,19 +523,25 @@ where
         if !shown {
             // No window to ask: refusing is the only safe reading.
             forget(true);
-            return Decision::Deny("the app could not show an approval prompt".into());
+            return (
+                key.clone(),
+                Decision::Deny("the app could not show an approval prompt".into()),
+            );
         }
         let decision = tokio::select! {
             _ = self.cancel.cancelled() => {
                 forget(true);
-                return Decision::Deny("the turn was interrupted before this was approved".into());
+                return (
+                    key.clone(),
+                    Decision::Deny("the turn was interrupted before this was approved".into()),
+                );
             }
             answer = rx => answer.unwrap_or_else(|_| {
                 Decision::Deny("the approval prompt was dismissed".into())
             }),
         };
         forget(false);
-        decision
+        (key.clone(), decision)
     }
 }
 
@@ -600,6 +638,7 @@ pub(crate) async fn send_codex(
     let approver = CodexApprover {
         pending: &state.gate.pending,
         calls: &state.codex_calls,
+        answers: &state.gate.answers,
         chat: &chat_id,
         cancel: &cancel,
         show: |request: ApprovalRequest<'_>| app.emit("tool-approval", request).is_ok(),
@@ -815,11 +854,13 @@ mod tests {
     async fn an_approval_goes_through_the_gate_and_names_its_chat() {
         let pending = Pending::default();
         let calls = std::sync::Mutex::new(std::collections::HashSet::new());
+        let answers = std::sync::Mutex::new(HashMap::new());
         let cancel = CancellationToken::new();
         let shown = std::sync::Mutex::new(Vec::new());
         let approver = CodexApprover {
             pending: &pending,
             calls: &calls,
+            answers: &answers,
             chat: "chat-1",
             cancel: &cancel,
             show: |request: ApprovalRequest<'_>| {
@@ -864,6 +905,7 @@ mod tests {
     async fn two_chats_with_one_item_id_get_their_own_answers() {
         let pending = Pending::default();
         let calls = std::sync::Mutex::new(std::collections::HashSet::new());
+        let answers = std::sync::Mutex::new(HashMap::new());
         let cancel = CancellationToken::new();
         let input = serde_json::json!({ "command": "ls" });
         let call = PendingCall {
@@ -876,6 +918,7 @@ mod tests {
         let a = CodexApprover {
             pending: &pending,
             calls: &calls,
+            answers: &answers,
             chat: "a",
             cancel: &cancel,
             show: shown,
@@ -883,6 +926,7 @@ mod tests {
         let b = CodexApprover {
             pending: &pending,
             calls: &calls,
+            answers: &answers,
             chat: "b",
             cancel: &cancel,
             show: shown,
@@ -917,6 +961,7 @@ mod tests {
     async fn stop_refuses_a_waiting_approval_and_no_window_refuses_at_once() {
         let pending = Pending::default();
         let calls = std::sync::Mutex::new(std::collections::HashSet::new());
+        let answers = std::sync::Mutex::new(HashMap::new());
         let input = serde_json::json!({});
         let call = PendingCall {
             id: "item-2",
@@ -929,6 +974,7 @@ mod tests {
         let stopped = CodexApprover {
             pending: &pending,
             calls: &calls,
+            answers: &answers,
             chat: "c",
             cancel: &cancel,
             show: |_: ApprovalRequest<'_>| true,
@@ -940,11 +986,77 @@ mod tests {
         let windowless = CodexApprover {
             pending: &pending,
             calls: &calls,
+            answers: &answers,
             chat: "c",
             cancel: &running,
             show: |_: ApprovalRequest<'_>| false,
         };
         assert!(matches!(windowless.approve(&call).await, Decision::Deny(_)));
         assert!(pending.lock().unwrap().is_empty() && calls.lock().unwrap().is_empty());
+    }
+
+    /// Item 1176: the model's question is the same gate; the answers the
+    /// card sent with its allow come back, a skip's reason comes back as
+    /// the refusal, and nothing is left behind.
+    #[tokio::test]
+    async fn a_question_card_returns_the_answers_it_was_sent_with() {
+        let pending = Pending::default();
+        let calls = std::sync::Mutex::new(std::collections::HashSet::new());
+        let answers = std::sync::Mutex::new(HashMap::new());
+        let cancel = CancellationToken::new();
+        let shown = std::sync::Mutex::new(Vec::new());
+        let approver = CodexApprover {
+            pending: &pending,
+            calls: &calls,
+            answers: &answers,
+            chat: "chat-q",
+            cancel: &cancel,
+            show: |request: ApprovalRequest<'_>| {
+                shown
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::to_value(&request).unwrap());
+                true
+            },
+        };
+        let input = serde_json::json!({ "questions": [{ "question": "Which one?",
+            "header": "", "options": [{ "label": "Blue", "description": "" }], "multiSelect": false }] });
+        let call = PendingCall {
+            id: "ask_1",
+            name: "AskUserQuestion",
+            input: &input,
+            effect: Effect::Mutating,
+        };
+        // What `approve_call` does with an allow that carries an answer.
+        let answer = |decision: Decision, sent: Option<serde_json::Value>| async {
+            loop {
+                let tx = pending.lock().unwrap().remove("ask_1");
+                if let Some(tx) = tx {
+                    if let Some(a) = sent {
+                        answers.lock().unwrap().insert("ask_1".to_string(), a);
+                    }
+                    let _ = tx.send(decision);
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        };
+        let sent = serde_json::json!({ "questions": [], "answers": { "Which one?": "Blue" } });
+        let (got, ()) = tokio::join!(
+            approver.ask_user(&call),
+            answer(Decision::Allow, Some(sent))
+        );
+        assert_eq!(got, Ok(serde_json::json!({ "Which one?": "Blue" })));
+        let card = shown.lock().unwrap()[0].clone();
+        assert_eq!(card["name"], "AskUserQuestion");
+        assert_eq!(card["chat"], "chat-q");
+        assert_eq!(card["input"]["questions"][0]["question"], "Which one?");
+        let (got, ()) = tokio::join!(
+            approver.ask_user(&call),
+            answer(Decision::Deny("skipped".into()), None)
+        );
+        assert_eq!(got, Err("skipped".to_string()));
+        assert!(pending.lock().unwrap().is_empty() && calls.lock().unwrap().is_empty());
+        assert!(answers.lock().unwrap().is_empty());
     }
 }

@@ -603,6 +603,13 @@ struct Stream {
     /// (Antigravity 1.5.24 offers Allow and Deny only, measured
     /// 2026-12-04), so it was allowed once.
     always_once: bool,
+    /// The model's question waiting on him (item 1176): Antigravity's
+    /// `ask_question` goes `pending` and its prompt ends; the turn shows
+    /// the card and sends his answer as the next prompt.
+    question: Option<String>,
+    /// Rows already finished here (an answered question), whose later
+    /// updates from Antigravity add nothing.
+    finished: HashSet<String>,
 }
 
 impl Stream {
@@ -643,11 +650,16 @@ impl Stream {
             .filter(|s| !s.is_empty())
             .map(String::from)
             .unwrap_or_else(|| format!("gemini-call-{}", uuid::Uuid::new_v4()));
-        if self.open.contains_key(&id) {
+        if self.open.contains_key(&id) || self.finished.contains(&id) {
             return id;
         }
-        let name = translate::tool_name(call);
-        let input = translate::tool_input(call);
+        let mut name = translate::tool_name(call);
+        let mut input = translate::tool_input(call);
+        // The model's question is Claude Code's card and row (item 1176).
+        if name == crate::question::GEMINI_TOOL {
+            name = crate::question::QUESTION_TOOL.to_string();
+            input = crate::question::from_gemini(call.get("rawInput").unwrap_or(&Value::Null));
+        }
         self.open.insert(id.clone(), name.clone());
         self.inputs.insert(id.clone(), input.clone());
         self.text_open = false;
@@ -664,8 +676,17 @@ impl Stream {
     /// A call's update: a result when it finished, a tail while it runs.
     fn tool_update(&mut self, update: &Value, sink: &mut Sink<'_, '_>) {
         let id = self.announce(update, sink);
+        if self.finished.contains(&id) {
+            return;
+        }
         let status = update.get("status").and_then(Value::as_str).unwrap_or("");
         let content = translate::content_text(update);
+        if status == "pending"
+            && self.open.get(&id).map(String::as_str) == Some(crate::question::QUESTION_TOOL)
+        {
+            self.question = Some(id);
+            return;
+        }
         match status {
             "completed" | "failed" => {
                 let Some(name) = self.open.remove(&id) else {
@@ -756,6 +777,43 @@ async fn next_steer(
         Some((rx, _)) => rx.recv().await,
         None => std::future::pending().await,
     }
+}
+
+/// The model's question (item 1176): the card through
+/// [`Approver::ask_user`], the answered row, and what goes to Antigravity
+/// as the next prompt — `None` when the turn was stopped first.
+async fn question(
+    id: &str,
+    st: &mut Stream,
+    sink: &mut Sink<'_, '_>,
+    approver: &dyn Approver,
+    cancel: &CancellationToken,
+) -> Option<String> {
+    let input = st.inputs.get(id).cloned().unwrap_or(Value::Null);
+    let call = PendingCall {
+        id,
+        name: crate::question::QUESTION_TOOL,
+        input: &input,
+        effect: Effect::Mutating,
+    };
+    let got = tokio::select! {
+        got = approver.ask_user(&call) => got,
+        _ = cancel.cancelled() => return None,
+    };
+    st.open.remove(id);
+    st.inputs.remove(id);
+    st.finished.insert(id.to_string());
+    let (content, is_error) = match &got {
+        Ok(answers) => (crate::question::answered_line(answers), false),
+        Err(why) => (crate::question::unanswered_words(why), true),
+    };
+    sink.emit(TurnEvent::ToolResult {
+        tool_use_id: id.to_string(),
+        name: crate::question::QUESTION_TOOL.to_string(),
+        content,
+        is_error,
+    });
+    Some(crate::question::to_gemini(&input, &got))
 }
 
 /// The first of the prompts' answers to come: `(which, what)`.
@@ -856,6 +914,30 @@ pub(super) async fn turn(
                         }
                     }
                     other => last = Some(other),
+                }
+                // The model asked (item 1176): its prompt ended on the
+                // question; the card, then his answer as the next prompt,
+                // and the turn goes on.
+                if answers.is_empty()
+                    && cancelled_at.is_none()
+                    && matches!(&last, Some(Ok(_)))
+                    && let Some(qid) = st.question.take()
+                {
+                    let text = question(&qid, &mut st, &mut sink, approver, cancel).await;
+                    if let Some(text) = text {
+                        let params = json!({
+                            "sessionId": sid,
+                            "prompt": [{ "type": "text", "text": text }],
+                        });
+                        if let Ok(rx) = client.start_request("session/prompt", params).await {
+                            answers.push(rx);
+                            steered.push(false);
+                            st.text_open = false;
+                            st.message = None;
+                            st.thinking_open = false;
+                            continue;
+                        }
+                    }
                 }
                 if answers.is_empty() {
                     break last.take().or(Some(Err(ClientError::Closed)));

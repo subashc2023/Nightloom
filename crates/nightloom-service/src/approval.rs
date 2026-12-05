@@ -54,7 +54,25 @@ pub trait Approver: Send + Sync {
     /// Takes `&self` because the policy is shared and long-lived; anything
     /// it remembers between calls needs interior mutability.
     async fn approve(&self, call: &PendingCall<'_>) -> Decision;
+
+    /// The model's own question (item 1176): `call.input` is the question
+    /// card's input in the Claude Code shape — `{"questions": [{"question",
+    /// "header", "options": [{"label", "description"}], "multiSelect"}]}` —
+    /// whichever engine asked, so every engine shows the same card. `Ok` is
+    /// his answers, question text → answer (several picks joined with ", ",
+    /// his own words as typed); `Err` is why there is none (skipped,
+    /// dismissed, Stop), which the model is told.
+    ///
+    /// A policy with nobody to ask keeps the default: no answer.
+    async fn ask_user(&self, call: &PendingCall<'_>) -> Result<Value, String> {
+        let _ = call;
+        Err(NO_ONE_TO_ASK.to_string())
+    }
 }
+
+/// Why a question went unanswered where nobody can be asked.
+pub const NO_ONE_TO_ASK: &str =
+    "Nobody can answer questions here. Decide yourself and say what you chose.";
 
 /// The policy every shell wants: [`Effect::ReadOnly`] and
 /// [`Effect::Session`] calls pass without asking, [`Effect::Mutating`] ones
@@ -127,6 +145,12 @@ impl Approver for AutoApprove {
             self.always.lock().unwrap().insert(call.name.to_string());
         }
         decision
+    }
+
+    /// A question always goes to the person: no effect waves it through and
+    /// no "always" answers it.
+    async fn ask_user(&self, call: &PendingCall<'_>) -> Result<Value, String> {
+        self.inner.ask_user(call).await
     }
 }
 

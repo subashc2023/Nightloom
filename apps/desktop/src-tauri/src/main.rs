@@ -493,6 +493,10 @@ struct WindowApprover {
     app: AppHandle,
     cancel: Arc<std::sync::Mutex<CancellationToken>>,
     pending: std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<Decision>>>,
+    /// A question card's answers by card id (item 1176), put by
+    /// `approve_call` before the allow; a Codex or Gemini turn's
+    /// `ask_user` takes them ([`commands::codex::CodexApprover`]).
+    answers: std::sync::Mutex<HashMap<String, serde_json::Value>>,
     /// The provider turn running now, by its chat (backlog 159, A4): one
     /// at a time — the engine's subagent handle and its compaction flag
     /// are one per engine — and its prompts name that chat, so a turn off
@@ -1577,6 +1581,7 @@ fn main() {
                 app: app.handle().clone(),
                 cancel: cancel.clone(),
                 pending: std::sync::Mutex::new(HashMap::new()),
+                answers: std::sync::Mutex::new(HashMap::new()),
                 turn: std::sync::Mutex::new(None),
             });
             app.manage(AppState {

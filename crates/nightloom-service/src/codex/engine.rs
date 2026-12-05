@@ -312,6 +312,14 @@ impl CodexEngine {
     }
 }
 
+/// `codex app-server` with the model's question tool offered outside Plan
+/// mode too (item 1176): Codex 0.173 offers `request_user_input` in Plan
+/// mode alone unless `default_mode_request_user_input` is on (`codex
+/// features list`: "under development", off). Nightloom answers it with
+/// the question card.
+pub(super) const APP_SERVER_ARGS: [&str; 3] =
+    ["app-server", "--enable", "default_mode_request_user_input"];
+
 /// Start `codex app-server` in the chat's folder, or say why not in words.
 pub(super) async fn start_server(spec: &CodexSpec) -> Result<Client, String> {
     let Some(binary) = status::find_binary(&spec.binary) else {
@@ -319,7 +327,7 @@ pub(super) async fn start_server(spec: &CodexSpec) -> Result<Client, String> {
     };
     Client::spawn(
         &binary,
-        &["app-server"],
+        &APP_SERVER_ARGS,
         Some(&spec.workspace),
         &ClientInfo::nightloom(),
     )
@@ -996,14 +1004,11 @@ pub(super) async fn turn(
                             .respond(id, json!({ "action": "decline", "content": null }))
                             .await
                     }
+                    // The model's question (item 1176): Claude Code's card,
+                    // his answers back by question id.
                     "item/tool/requestUserInput" => {
-                        st.notice(
-                            "Codex asked a question. Nightloom cannot show Codex's questions \
-                             yet, so it went unanswered.",
-                        );
-                        client
-                            .respond_error(id, -32601, "this client does not answer questions yet")
-                            .await
+                        let reply = question(&params, &mut st, &mut sink, approver, cancel).await;
+                        client.respond(id, reply).await
                     }
                     _ => {
                         client
@@ -1192,6 +1197,53 @@ async fn ask(
         }
         None => "cancel",
     }
+}
+
+/// The model's question (item 1176): its row, the card through
+/// [`Approver::ask_user`], the answered row, and Codex's answer.
+async fn question(
+    params: &Value,
+    st: &mut Stream,
+    sink: &mut Sink<'_, '_>,
+    approver: &dyn Approver,
+    cancel: &CancellationToken,
+) -> Value {
+    let item_id = params
+        .get("itemId")
+        .and_then(Value::as_str)
+        .filter(|i| !i.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| format!("codex-question-{}", uuid::Uuid::new_v4()));
+    let (input, ids) = crate::question::from_codex(params);
+    st.announce(
+        &item_id,
+        crate::question::QUESTION_TOOL,
+        input.clone(),
+        sink,
+    );
+    let call = PendingCall {
+        id: &item_id,
+        name: crate::question::QUESTION_TOOL,
+        input: &input,
+        effect: Effect::Mutating,
+    };
+    let got = tokio::select! {
+        got = approver.ask_user(&call) => got,
+        _ = cancel.cancelled() => Err("the reply was stopped before this was answered".to_string()),
+    };
+    st.open.remove(&item_id);
+    st.inputs.remove(&item_id);
+    let (content, is_error) = match &got {
+        Ok(answers) => (crate::question::answered_line(answers), false),
+        Err(why) => (crate::question::unanswered_words(why), true),
+    };
+    sink.emit(TurnEvent::ToolResult {
+        tool_use_id: item_id,
+        name: crate::question::QUESTION_TOOL.to_string(),
+        content,
+        is_error,
+    });
+    crate::question::to_codex(&ids, &got)
 }
 
 #[cfg(all(test, unix))]
@@ -1840,6 +1892,98 @@ mod tests {
         assert_eq!(out.stop_reason.as_deref(), Some("end_turn"));
     }
 
+    /// Answers the question card with a fixed map; keeps what it was shown.
+    struct Answers {
+        answers: Result<Value, String>,
+        shown: Mutex<Vec<(String, String, Value)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Approver for Answers {
+        async fn approve(&self, _call: &PendingCall<'_>) -> Decision {
+            Decision::Allow
+        }
+        async fn ask_user(&self, call: &PendingCall<'_>) -> Result<Value, String> {
+            self.shown.lock().unwrap().push((
+                call.id.to_string(),
+                call.name.to_string(),
+                call.input.clone(),
+            ));
+            self.answers.clone()
+        }
+    }
+
+    /// Item 1176: Codex's question is Claude Code's card; his answer goes
+    /// back by question id and the turn goes on with it. The app-server is
+    /// started with the question tool offered outside Plan mode.
+    #[tokio::test]
+    async fn a_codex_question_shows_the_card_and_the_turn_goes_on_with_his_answer() {
+        let fake = Fake::new("questions");
+        let engine = CodexEngine::new(spec(&fake, true));
+        let mut session = Session::new();
+        let approver = Answers {
+            answers: Ok(json!({"Which one?": "Blue"})),
+            shown: Mutex::new(Vec::new()),
+        };
+        let cancel = CancellationToken::new();
+        let (out, events) = run(&engine, &mut session, "ask me", &cancel, &approver).await;
+        assert!(!out.is_error);
+        let shown = approver.shown.lock().unwrap().clone();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].0, "ask_1");
+        assert_eq!(shown[0].1, "AskUserQuestion");
+        assert_eq!(shown[0].2["questions"][0]["question"], "Which one?");
+        assert_eq!(shown[0].2["questions"][0]["options"][1]["label"], "Blue");
+        // The row: announced as the card's tool, answered in Claude's words.
+        assert!(events.iter().any(|e| matches!(e,
+            TurnEvent::ToolCall { id, name, .. } if id == "ask_1" && name == "AskUserQuestion")));
+        assert!(events.iter().any(|e| matches!(e,
+            TurnEvent::ToolResult { tool_use_id, content, is_error: false, .. }
+                if tool_use_id == "ask_1" && content.contains("\"Which one?\"=\"Blue\""))));
+        let calls = fake.calls();
+        let answers = calls
+            .iter()
+            .find_map(|c| c.get("unanswered").cloned())
+            .expect("the fake logged the answers");
+        assert_eq!(
+            answers[0]["result"],
+            json!({"answers": {"q1": {"answers": ["Blue"]}}})
+        );
+        assert_eq!(said(&session), "You chose Blue.");
+        assert!(
+            calls
+                .iter()
+                .any(|c| c["flags"] == json!(["--enable", "default_mode_request_user_input"]))
+        );
+        // The other two are still declined with a notice.
+        assert_eq!(out.notices.len(), 2, "{:?}", out.notices);
+    }
+
+    /// Item 1176: skipped (or nobody to ask), every question carries why.
+    #[tokio::test]
+    async fn a_skipped_codex_question_tells_the_model_why() {
+        let fake = Fake::new("questions");
+        let engine = CodexEngine::new(spec(&fake, true));
+        let mut session = Session::new();
+        let approver = Answers {
+            answers: Err("the user skipped the question; decide yourself".into()),
+            shown: Mutex::new(Vec::new()),
+        };
+        let cancel = CancellationToken::new();
+        let (_, events) = run(&engine, &mut session, "ask me", &cancel, &approver).await;
+        let answers = fake
+            .calls()
+            .into_iter()
+            .find_map(|c| c.get("unanswered").cloned())
+            .expect("the fake logged the answers");
+        assert_eq!(
+            answers[0]["result"]["answers"]["q1"]["answers"][0],
+            "The user did not answer this question: the user skipped the question; decide yourself"
+        );
+        assert!(events.iter().any(|e| matches!(e,
+            TurnEvent::ToolResult { tool_use_id, is_error: true, .. } if tool_use_id == "ask_1")));
+    }
+
     #[tokio::test]
     async fn requests_this_build_does_not_answer_are_declined_with_a_notice() {
         let fake = Fake::new("questions");
@@ -1849,7 +1993,9 @@ mod tests {
         let cancel = CancellationToken::new();
         let (out, _) = run(&engine, &mut session, "ask me", &cancel, &approver).await;
         assert!(!out.is_error);
-        assert_eq!(out.notices.len(), 3, "{:?}", out.notices);
+        // ~~3 notices, the question among them~~ (item 1176: the question
+        // is the card now; with nobody to ask it goes back unanswered).
+        assert_eq!(out.notices.len(), 2, "{:?}", out.notices);
         assert!(out.notices.iter().all(|n| n.contains("yet")));
         assert!(approver.asked.lock().unwrap().is_empty());
         let answers = fake
@@ -1857,7 +2003,12 @@ mod tests {
             .into_iter()
             .find_map(|c| c.get("unanswered").cloned())
             .expect("the fake logged the three answers");
-        assert_eq!(answers[0]["error"]["code"], -32601);
+        assert!(
+            answers[0]["result"]["answers"]["q1"]["answers"][0]
+                .as_str()
+                .unwrap()
+                .starts_with("The user did not answer")
+        );
         assert_eq!(answers[1]["result"], json!({"permissions": {}}));
         assert_eq!(
             answers[2]["result"],

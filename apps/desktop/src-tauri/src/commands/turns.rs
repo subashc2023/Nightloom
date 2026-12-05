@@ -1150,6 +1150,18 @@ pub(crate) fn approve_call(
         "later" => Decision::Deny(nightloom_service::agent::ask::LATER_REASON.to_string()),
         other => return Err(format!("unknown decision: {other}")),
     };
+    // A question card's answers (item 1176), for the Codex or Gemini turn
+    // that asked: taken with the allow.
+    if decision == Decision::Allow
+        && let Some(answer) = answer
+    {
+        state
+            .gate
+            .answers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(id.clone(), answer);
+    }
     state.gate.resolve(&id, decision);
     Ok(())
 }
