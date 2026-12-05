@@ -839,6 +839,7 @@ pub fn engine_of(word: Option<&str>) -> Option<String> {
 pub fn engine_of_log(path: &Path) -> Option<String> {
     let session = nightloom_core::Session::load(path).ok()?;
     let (agent, _) = session.agent_session()?;
+    // any-engine: the name is what is read here (codex::AGENT, gemini::AGENT).
     engine_of(Some(agent))
 }
 
