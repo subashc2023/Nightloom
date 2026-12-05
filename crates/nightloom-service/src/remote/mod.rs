@@ -34,7 +34,7 @@ mod feedback_routes;
 mod home_routes;
 mod ref_routes;
 // Item 763 H8: what the phone's Home reads (feed, scan, held blockers, Siri's needs).
-mod home_phone_routes;
+pub(crate) mod home_phone_routes;
 mod job_routes;
 pub mod nightshift_routes;
 mod push_routes;

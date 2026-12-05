@@ -372,6 +372,11 @@ pub fn scan_page(config: &Path, today: chrono::NaiveDate) -> Option<ScanPage> {
             .ok()?
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| p.extension().is_some_and(|x| x == "md"))
+            // Item 1179: a day's page, never a side copy (`<date>.away.md`).
+            .filter(|p| {
+                p.file_name()
+                    .is_some_and(|n| crate::sync::home_pages::is_day_page(&n.to_string_lossy()))
+            })
             .collect();
         pages.sort();
         pages.pop()?

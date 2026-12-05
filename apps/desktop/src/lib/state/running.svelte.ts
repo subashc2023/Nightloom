@@ -419,7 +419,7 @@ export function paneChat(id: string): PaneChat<Segment, ApprovalRequest> | null 
 }
 
 /** The chats the panes show now: each pane's active chat tab. */
-function shownPaneChats(): Set<string> {
+export function shownPaneChats(): Set<string> {
   const out = new Set<string>();
   for (const p of app.tabs.panes) {
     const c = tabs.activeTab(p).content;

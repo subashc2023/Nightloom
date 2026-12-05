@@ -582,13 +582,34 @@ async fn pass(app: &AppHandle, away: &Away, url: &str, pull_too: bool) -> Result
 
     // Down.
     let mac = pull::mac_side(&config, projects);
-    let pulled = pull::run(&client, &mac).await?;
+    let pulled = pull::run_with(&client, &mac, Arc::new(WindowSwap { app: app.clone() })).await?;
     away.update(|s| s.last_pull = Some(Utc::now()));
     let n = pulled.placed.len();
     summary.push_str(&format!(
         "; {n} chat{} came down from the server",
         if n == 1 { "" } else { "s" }
     ));
+    // Item 1174b: the phone's newer turns in chats he left alone here, and
+    // the chats he changed here taken back (one copy made where both did).
+    if !pulled.replaced.is_empty() {
+        let r = pulled.replaced.len();
+        summary.push_str(&format!(
+            ", {r} chat{} brought up to date from the phone",
+            if r == 1 { "" } else { "s" }
+        ));
+        let _ = app.emit(
+            "away-replaced",
+            serde_json::json!({ "chats": pulled.replaced }),
+        );
+    }
+    let forks = pulled.claimed.iter().filter(|c| c.fork.is_some()).count();
+    if forks > 0 {
+        summary.push_str(&format!(
+            ", {forks} chat{} changed on both the Mac and the phone (the phone's version comes \
+             down beside it as a copy)",
+            if forks == 1 { "" } else { "s" }
+        ));
+    }
     // Item 1044, phase 2: the asides the phone asked on the server, merged
     // beside their chats by exchange id; the window folds them into its
     // threads. Best effort, like the key — a server from before this, or
@@ -605,6 +626,19 @@ async fn pass(app: &AppHandle, away: &Away, url: &str, pull_too: bool) -> Result
         Ok(_) => {}
         Err(_) => summary.push_str(", asides not brought down this time"),
     }
+    // Item 1179: Home's scan pages, both ways (the morning's scan ran on
+    // whichever machine held the lease). Best effort, like the asides.
+    match sync::home_pages::exchange(&client, &config).await {
+        Ok(p) if !p.down.is_empty() => {
+            summary.push_str(&format!(
+                ", {} Home page{} came down",
+                p.down.len(),
+                if p.down.len() == 1 { "" } else { "s" }
+            ));
+        }
+        Ok(_) => {}
+        Err(_) => summary.push_str(", Home pages not synced this time"),
+    }
     if let Some(first) = pulled.skipped.first() {
         return Err(format!(
             "{summary}; {} left on the server: {first}",
@@ -612,6 +646,40 @@ async fn pass(app: &AppHandle, away: &Away, url: &str, pull_too: bool) -> Result
         ));
     }
     Ok(summary)
+}
+
+/// Item 1174b: the window's side of swapping a chat's newer server
+/// version in. A chat whose turn runs here is left for a later pass; a
+/// chat the window holds (open, or kept for a tab) is written while its
+/// lock is held — so no turn of the window's appends to the old bytes —
+/// and then re-read in place, so its next turn carries the phone's turns.
+/// The window re-reads an open chat on `away-replaced`.
+struct WindowSwap {
+    app: AppHandle,
+}
+
+impl pull::ReplaceHook for WindowSwap {
+    fn replace(
+        &self,
+        chat: &str,
+        write: Box<dyn FnOnce() -> Result<PathBuf, String> + Send>,
+    ) -> Result<(), String> {
+        const RUNNING: &str = "a turn is running in it on the Mac; the next pass brings it";
+        let state = self.app.state::<AppState>();
+        if state.agents.busy(chat) {
+            return Err(RUNNING.into());
+        }
+        let held = state.chats.find(chat).filter(|(id, _)| id == chat);
+        let Some((_, log)) = held else {
+            return write().map(|_| ());
+        };
+        let Ok(mut session) = log.try_lock() else {
+            return Err(RUNNING.into());
+        };
+        let path = write()?;
+        *session = nightloom_core::Session::load(&path).map_err(|e| e.to_string())?;
+        Ok(())
+    }
 }
 
 /// The card's read.

@@ -528,12 +528,13 @@ fn the_server_refuses_odd_paths_and_bad_hashes() {
     fs::remove_dir_all(&root).ok();
 }
 
-/// Outbox → pull → ack: a chat started on the server comes to the Mac's
+/// Outbox → pull → took: a chat started on the server comes to the Mac's
 /// project with its CLI file under the Mac's folder and its `cwd` fields
-/// rewritten; the server's copy goes read-only and leaves the outbox; a
-/// Mac file in the way is never overwritten; a running chat waits.
+/// rewritten; ~~the server's copy goes read-only and leaves the outbox~~
+/// (item 1174b: it is taken — writable, listed with the version the Mac
+/// has); a Mac file in the way is never overwritten; a running chat waits.
 #[tokio::test]
-async fn outbox_pull_ack_round_trip_never_overwrites_and_leaves_the_server_copy_read_only() {
+async fn outbox_pull_took_round_trip_never_overwrites_and_keeps_the_taken_copy_writable() {
     let root = scratch("pull");
     let home = root.join("server-home");
     let server_claude = root.join("server-claude");
@@ -623,24 +624,23 @@ async fn outbox_pull_ack_round_trip_never_overwrites_and_leaves_the_server_copy_
     assert!(!text.contains("/srv/nightloom"));
     assert!(cli_session::CliSession::parse(&text).is_ok());
 
-    // The server: the taken chat is read-only and out of the outbox; the
-    // clash and the running chat stay.
-    assert!(
-        fs::metadata(chat.log_path().unwrap())
-            .unwrap()
-            .permissions()
-            .readonly()
-    );
-    assert!(
-        !fs::metadata(clash.log_path().unwrap())
-            .unwrap()
-            .permissions()
-            .readonly()
-    );
-    let left: Vec<String> = sync.outbox().unwrap().into_iter().map(|e| e.chat).collect();
-    assert_eq!(left, vec![clash.id.clone()]);
-    assert!(Layout::new(&home).needs_fork(chat.log_path().unwrap()));
-    assert!(!Layout::new(&home).needs_fork(clash.log_path().unwrap()));
+    // The server (item 1174b): the taken chat stays writable, listed with
+    // the version the Mac has; the clash stays untaken.
+    for c in [&chat, &clash] {
+        assert!(
+            !fs::metadata(c.log_path().unwrap())
+                .unwrap()
+                .permissions()
+                .readonly()
+        );
+        assert!(!Layout::new(&home).needs_fork(c.log_path().unwrap()));
+    }
+    let left = sync.outbox().unwrap();
+    let taken = left.iter().find(|e| e.chat == chat.id).unwrap();
+    assert_eq!(taken.taken_sha256.as_ref(), Some(&taken.log_sha256));
+    let untaken = left.iter().find(|e| e.chat == clash.id).unwrap();
+    assert_eq!(untaken.taken_sha256, None);
+    assert_eq!(left.len(), 2);
 
     // The running chat's turn ends: it comes down on the next pass.
     *busy.lock().unwrap() = None;
@@ -664,6 +664,7 @@ async fn outbox_pull_ack_round_trip_never_overwrites_and_leaves_the_server_copy_
             log_size: 0,
             log_sha256: manifest::sha256_hex(&fs::read(chat.log_path().unwrap()).unwrap()),
             cli: None,
+            taken_sha256: None,
         },
         &fs::read(chat.log_path().unwrap()).unwrap(),
         None,
@@ -907,4 +908,350 @@ fn homes_mirror_row_carries_its_source_and_no_other_does() {
     let old: MirrorProject = serde_json::from_str(r#"{"id":"a","name":"b"}"#).unwrap();
     assert_eq!(old.source, None);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Item 1174b: what the pass does with each outbox chat, from the version
+/// the Mac took, the server's, and the Mac's own.
+#[test]
+fn the_pass_step_follows_who_changed_the_chat() {
+    let entry = |server: &str, taken: Option<&str>| mirror::OutboxEntry {
+        chat: "c".into(),
+        project: None,
+        log_size: 0,
+        log_sha256: server.into(),
+        cli: None,
+        taken_sha256: taken.map(str::to_string),
+    };
+    use pull::Step;
+    // Never taken.
+    assert_eq!(pull::step(&entry("s", None), None), Step::Place);
+    assert_eq!(pull::step(&entry("s", None), Some("s")), Step::Took);
+    assert_eq!(pull::step(&entry("s", None), Some("x")), Step::Place);
+    // Taken, nothing changed anywhere.
+    assert_eq!(pull::step(&entry("t", Some("t")), Some("t")), Step::Nothing);
+    // The phone moved it on; the Mac's copy untouched → swap in.
+    assert_eq!(pull::step(&entry("s", Some("t")), Some("t")), Step::Replace);
+    // The Mac already holds the newer one (a pass cut off before `took`).
+    assert_eq!(pull::step(&entry("s", Some("t")), Some("s")), Step::Took);
+    // He changed it on the Mac: claimed back, phone moved on or not.
+    assert_eq!(pull::step(&entry("t", Some("t")), Some("m")), Step::Claim);
+    assert_eq!(pull::step(&entry("s", Some("t")), Some("m")), Step::Claim);
+    // Deleted on the Mac: newer phone turns come back; else it stays away.
+    assert_eq!(pull::step(&entry("s", Some("t")), None), Step::Place);
+    assert_eq!(pull::step(&entry("t", Some("t")), None), Step::Nothing);
+}
+
+/// Item 1174b (blocker 2475): one Away copy ever. The Mac takes X; the
+/// phone's sends 2 and 3 go on in X (no new copy); each pass swaps the
+/// newer X in over the Mac's untouched one; when both the phone and the
+/// Mac changed X, the server forks its version exactly once and neither
+/// side's turns are lost; the fork comes down next pass.
+#[tokio::test]
+async fn a_taken_copy_is_swapped_in_while_untouched_and_forked_once_when_both_changed() {
+    let root = scratch("one-copy");
+    let home = root.join("server-home");
+    let server_claude = root.join("server-claude");
+    let pid = uuid::Uuid::new_v4().to_string();
+    let sessions = home.join("projects").join(&pid).join("sessions");
+    let sid = uuid::Uuid::new_v4().to_string();
+    let x = chat_with_cli(&sessions, &sid);
+    let server_ws = home.join("workspaces").join(&pid);
+    let slug = cli_session::project_folder(&server_ws);
+    fs::create_dir_all(server_claude.join(&slug)).unwrap();
+    let server_cli = server_claude.join(&slug).join(format!("{sid}.jsonl"));
+    fs::write(&server_cli, cli_fixture(&sid, &server_ws.to_string_lossy())).unwrap();
+    let x_log = x.log_path().unwrap().to_path_buf();
+    drop(x);
+    let sync = Arc::new(SyncServer::new(&home, &server_claude));
+    let (server, client) = listen(sync.clone()).await;
+
+    let mac_ws = root.join("mac-ws");
+    fs::create_dir_all(&mac_ws).unwrap();
+    let mac_project = project(&pid, "Shared", &mac_ws, true);
+    fs::create_dir_all(mac_project.session_dir()).unwrap();
+    let side = MacSide {
+        projects: vec![mac_project.clone()],
+        unfiled_sessions: root.join("mac-unfiled"),
+        claude_projects: root.join("mac-claude"),
+        chat_dir: Some(root.join("mac-chat")),
+        unfiled_cwd: root.join("mac-home"),
+    };
+    let x_id = x_log.file_stem().unwrap().to_string_lossy().into_owned();
+    let mac_log = mac_project.session_dir().join(format!("{x_id}.jsonl"));
+    let logs = || {
+        fs::read_dir(&sessions)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+            .count()
+    };
+    let phone_send = |text: &str| {
+        let mut s = Session::load(&x_log).unwrap();
+        s.record_user(text);
+    };
+
+    // The Mac's pass takes X (the Mac awake, as on 12-04).
+    let report = pull::run(&client, &side).await.unwrap();
+    assert_eq!(report.placed.len(), 1, "{report:?}");
+    assert_eq!(fs::read(&mac_log).unwrap(), fs::read(&x_log).unwrap());
+    assert!(!Layout::new(&home).needs_fork(&x_log), "X stays writable");
+
+    // Phone sends 2 and 3 land in X; each pass swaps the newer X in.
+    for text in ["phone two", "phone three"] {
+        phone_send(text);
+        let report = pull::run(&client, &side).await.unwrap();
+        assert_eq!(report.replaced, vec![x_id.clone()], "{report:?}");
+        assert!(report.placed.is_empty() && report.claimed.is_empty());
+        assert_eq!(fs::read(&mac_log).unwrap(), fs::read(&x_log).unwrap());
+    }
+    assert_eq!(logs(), 1, "one copy, not a chain");
+    assert!(
+        fs::read_to_string(&mac_log)
+            .unwrap()
+            .contains("phone three")
+    );
+    // Nothing changed since: the next pass does nothing.
+    let report = pull::run(&client, &side).await.unwrap();
+    assert!(
+        report.replaced.is_empty() && report.claimed.is_empty(),
+        "{report:?}"
+    );
+
+    // Both change it: a phone send and a Mac turn between two passes.
+    phone_send("phone four");
+    let mut on_mac = Session::load(&mac_log).unwrap();
+    on_mac.record_user("mac five");
+    drop(on_mac);
+    let report = pull::run(&client, &side).await.unwrap();
+    assert!(report.replaced.is_empty(), "{report:?}");
+    assert_eq!(report.claimed.len(), 1, "{report:?}");
+    let fork_id = report.claimed[0].fork.clone().expect("one fork");
+    let mac_text = fs::read_to_string(&mac_log).unwrap();
+    assert!(mac_text.contains("mac five") && !mac_text.contains("phone four"));
+    assert!(
+        Layout::new(&home).needs_fork(&x_log),
+        "X is the Mac's again"
+    );
+    assert!(fs::read_to_string(&x_log).unwrap().contains("phone four"));
+    assert_eq!(logs(), 2, "exactly one fork");
+    // A send to X on the phone now follows into the fork.
+    let dirs = [sessions.as_path()];
+    let followed = crate::serve::follow_copies(&Layout::new(&home), &dirs, x_log.clone());
+    assert_eq!(
+        followed.file_stem().unwrap().to_string_lossy(),
+        fork_id.as_str()
+    );
+    // The fork comes down next pass, holding the phone's turn.
+    let report = pull::run(&client, &side).await.unwrap();
+    assert_eq!(report.placed.len(), 1, "{report:?}");
+    assert_eq!(report.placed[0].chat, fork_id);
+    let fork_text = fs::read_to_string(&report.placed[0].log).unwrap();
+    assert!(fork_text.contains("phone four") && fork_text.contains("phone three"));
+    assert_eq!(logs(), 2);
+
+    server.stop().await;
+    fs::remove_dir_all(&root).ok();
+}
+
+/// Item 1174b: he changed a taken copy on the Mac while the phone left it
+/// alone — the pass claims it back without a fork, and a later phone send
+/// goes from the Mac's version (the mirror's) when the Mac sent one.
+#[tokio::test]
+async fn a_copy_changed_only_on_the_mac_is_claimed_back_without_a_fork() {
+    let root = scratch("claim-only");
+    let home = root.join("server-home");
+    let server_claude = root.join("server-claude");
+    let pid = uuid::Uuid::new_v4().to_string();
+    let sessions = home.join("projects").join(&pid).join("sessions");
+    let x = chat_with_cli(&sessions, &uuid::Uuid::new_v4().to_string());
+    let x_log = x.log_path().unwrap().to_path_buf();
+    let x_id = x.id.clone();
+    drop(x);
+    let sync = Arc::new(SyncServer::new(&home, &server_claude));
+    let (server, client) = listen(sync.clone()).await;
+    let mac_ws = root.join("mac-ws");
+    fs::create_dir_all(&mac_ws).unwrap();
+    let mac_project = project(&pid, "Shared", &mac_ws, true);
+    fs::create_dir_all(mac_project.session_dir()).unwrap();
+    let side = MacSide {
+        projects: vec![mac_project.clone()],
+        unfiled_sessions: root.join("mac-unfiled"),
+        claude_projects: root.join("mac-claude"),
+        chat_dir: Some(root.join("mac-chat")),
+        unfiled_cwd: root.join("mac-home"),
+    };
+    pull::run(&client, &side).await.unwrap();
+    let mac_log = mac_project.session_dir().join(format!("{x_id}.jsonl"));
+    let mut on_mac = Session::load(&mac_log).unwrap();
+    on_mac.record_user("typed on the mac");
+    drop(on_mac);
+
+    let report = pull::run(&client, &side).await.unwrap();
+    assert_eq!(report.claimed.len(), 1, "{report:?}");
+    assert_eq!(report.claimed[0].fork, None);
+    assert!(Layout::new(&home).needs_fork(&x_log));
+    assert!(
+        fs::read_to_string(&mac_log)
+            .unwrap()
+            .contains("typed on the mac")
+    );
+    // The Mac's push of the project mirrors its version: a phone send to X
+    // goes from there.
+    let layout = Layout::new(&home);
+    let mirrored = layout.sessions(&pid).join(format!("{x_id}.jsonl"));
+    fs::create_dir_all(mirrored.parent().unwrap()).unwrap();
+    fs::copy(&mac_log, &mirrored).unwrap();
+    let mirror_sessions = layout.sessions(&pid);
+    let dirs = [sessions.as_path(), mirror_sessions.as_path()];
+    let followed = crate::serve::follow_copies(&layout, &dirs, x_log.clone());
+    assert_eq!(followed, mirrored);
+
+    server.stop().await;
+    fs::remove_dir_all(&root).ok();
+}
+
+/// Item 1174b review fixes 1 and 2: a claim freezes the chat before it
+/// forks, and a turn that starts in between wins (the chat is let go,
+/// writable, not acked, no fork); a chat that fails is put back and
+/// reported in its row while the others are saved claimed.
+#[cfg(unix)]
+#[test]
+fn a_claim_lets_a_starting_turn_win_and_saves_each_chat_on_its_own() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let root = scratch("claim-race");
+    let home = root.join("server-home");
+    let sessions = home.join("unfiled").join("sessions");
+    let a = chat_with_cli(&sessions, &uuid::Uuid::new_v4().to_string());
+    let b = chat_with_cli(&sessions, &uuid::Uuid::new_v4().to_string());
+    let (a_log, b_log) = (
+        a.log_path().unwrap().to_path_buf(),
+        b.log_path().unwrap().to_path_buf(),
+    );
+    let (a_id, b_id) = (a.id.clone(), b.id.clone());
+    drop((a, b));
+
+    // Fix 1: the busy check says no, then a turn starts in A.
+    let asks = Arc::new(AtomicUsize::new(0));
+    let n = asks.clone();
+    let racing = SyncServer::new(&home, root.join("claude")).with_busy(Arc::new(move |_: &str| {
+        n.fetch_add(1, Ordering::SeqCst) > 0
+    }));
+    let rows = racing.claim(std::slice::from_ref(&a_id)).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(
+        rows[0].error.is_some() && rows[0].fork.is_none(),
+        "{rows:?}"
+    );
+    let layout = Layout::new(&home);
+    assert!(!layout.needs_fork(&a_log), "not acked");
+    assert!(!fs::metadata(&a_log).unwrap().permissions().readonly());
+    assert_eq!(fs::read_dir(&sessions).unwrap().count(), 2, "no fork made");
+    // The same for an older Mac's ack.
+    asks.store(0, Ordering::SeqCst);
+    assert_eq!(racing.ack(std::slice::from_ref(&a_id)).unwrap(), 0);
+    assert!(!layout.needs_fork(&a_log));
+    assert!(!fs::metadata(&a_log).unwrap().permissions().readonly());
+
+    // Fix 2: B cannot be read; A (first) is claimed and saved, B is put back.
+    fs::set_permissions(&b_log, fs::Permissions::from_mode(0o000)).unwrap();
+    let sync = SyncServer::new(&home, root.join("claude"));
+    let rows = sync.claim(&[a_id.clone(), b_id.clone()]).unwrap();
+    fs::set_permissions(&b_log, fs::Permissions::from_mode(0o644)).unwrap();
+    let row_a = rows.iter().find(|r| r.chat == a_id).unwrap();
+    let row_b = rows.iter().find(|r| r.chat == b_id).unwrap();
+    assert!(row_a.error.is_none(), "{rows:?}");
+    assert!(
+        row_a.fork.is_some(),
+        "never taken, so the server's version is forked"
+    );
+    assert!(row_b.error.is_some(), "{rows:?}");
+    assert!(layout.needs_fork(&a_log), "A's claim was saved");
+    assert!(!layout.needs_fork(&b_log), "B is as it was");
+    assert!(!fs::metadata(&b_log).unwrap().permissions().readonly());
+
+    fs::remove_dir_all(&root).ok();
+}
+
+/// Item 1179: Home's scan pages flow both ways on the pass. A page only one
+/// machine has reaches the other; when both wrote the same day, neither is
+/// lost — each Home shows its own page and keeps the other's beside it
+/// (`<date>.away.md` / `<date>.mac.md`), except that a real scan wins over
+/// the guard's skipped page; a second pass changes nothing.
+#[tokio::test]
+async fn home_pages_flow_both_ways_and_a_day_both_wrote_keeps_both() {
+    use super::home_pages::{self, is_day_page};
+    let root = scratch("home-pages");
+    let home = root.join("server-home");
+    let mac_config = root.join("mac-config");
+    let (mac_dir, away_dir) = (
+        home_pages::scans_dir(&mac_config),
+        home_pages::scans_dir(&home),
+    );
+    fs::create_dir_all(&mac_dir).unwrap();
+    fs::create_dir_all(&away_dir).unwrap();
+    let page = |d: &str, body: &str| format!("# Morning scan — {d}\n\n{body}\n");
+    fs::write(
+        mac_dir.join("2026-12-01.md"),
+        page("2026-12-01", "mac only"),
+    )
+    .unwrap();
+    fs::write(
+        away_dir.join("2026-12-03.md"),
+        page("2026-12-03", "away only"),
+    )
+    .unwrap();
+    fs::write(mac_dir.join("2026-12-04.md"), page("2026-12-04", "mac ran")).unwrap();
+    fs::write(
+        away_dir.join("2026-12-04.md"),
+        page("2026-12-04", "away ran"),
+    )
+    .unwrap();
+    fs::write(
+        mac_dir.join("2026-12-05.md"),
+        page("2026-12-05", "Skipped: asleep"),
+    )
+    .unwrap();
+    fs::write(
+        away_dir.join("2026-12-05.md"),
+        page("2026-12-05", "away real"),
+    )
+    .unwrap();
+    let sync = Arc::new(SyncServer::new(&home, root.join("claude")));
+    let (server, client) = listen(sync.clone()).await;
+
+    let report = home_pages::exchange(&client, &mac_config).await.unwrap();
+    assert_eq!(report.down.len(), 3, "{report:?}");
+    let read = |p: PathBuf| fs::read_to_string(p).unwrap();
+    // One side only: copied.
+    assert!(read(mac_dir.join("2026-12-03.md")).contains("away only"));
+    assert!(read(away_dir.join("2026-12-01.md")).contains("mac only"));
+    // Both ran: each keeps its own, the other's beside it.
+    assert!(read(mac_dir.join("2026-12-04.md")).contains("mac ran"));
+    assert!(read(mac_dir.join("2026-12-04.away.md")).contains("away ran"));
+    assert!(read(away_dir.join("2026-12-04.md")).contains("away ran"));
+    assert!(read(away_dir.join("2026-12-04.mac.md")).contains("mac ran"));
+    // The Mac's skipped page gives way to the real scan, kept beside.
+    assert!(read(mac_dir.join("2026-12-05.md")).contains("away real"));
+    assert!(read(mac_dir.join("2026-12-05.mac.md")).contains("Skipped"));
+    assert!(!away_dir.join("2026-12-05.mac.md").exists());
+    // Home reads day pages only: the side copies are not "the newest page".
+    assert!(!is_day_page("2026-12-05.mac.md") && is_day_page("2026-12-05.md"));
+    let shown = crate::remote::home_phone_routes::scan_page(
+        &mac_config,
+        chrono::NaiveDate::from_ymd_opt(2026, 12, 6).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(shown.date, "2026-12-05");
+    assert!(shown.text.contains("away real"));
+
+    // A second pass changes nothing.
+    let count = |d: &Path| fs::read_dir(d).unwrap().count();
+    let (m, a) = (count(&mac_dir), count(&away_dir));
+    let again = home_pages::exchange(&client, &mac_config).await.unwrap();
+    assert!(again.down.is_empty(), "{again:?}");
+    assert_eq!((count(&mac_dir), count(&away_dir)), (m, a));
+
+    server.stop().await;
+    fs::remove_dir_all(&root).ok();
 }
