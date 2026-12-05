@@ -104,7 +104,9 @@ describe("691 — editing a chat's first message never draws the new chat page",
     app.events = [
       { event: "session_created", id: A },
       { event: "user_message", text: "one", at: "2026-11-13T01:00:00Z" },
-      { event: "assistant_message", text: "reply" },
+      // Item 1184: the log's real shape (`blocks`) — the turn's-end read no
+      // longer empties the view, so the hand-off reads this reply.
+      { event: "assistant_message", blocks: [{ type: "text", text: "reply" }] },
       { event: "user_message", text: "two", at: "2026-11-13T01:01:00Z" },
       { event: "assistant_message", blocks: [{ type: "text", text: "Part of a" }] },
     ] as never[];

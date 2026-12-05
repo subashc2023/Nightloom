@@ -96,6 +96,7 @@ import { hasText, turnClock } from "../turnTiming";
 // The dot ground the pointer pushes (item 621).
 import { dotField } from "../dotField";
 import { forgetEditorHistory } from "../editorHistory";
+import { ghostLanded } from "../turnEndView";
 // Item 674: what is drawn — the open chat, a pane's chat, or an aside.
 import { chatSource, paneSource, type TranscriptSource } from "../transcriptSource.svelte";
 
@@ -2108,15 +2109,19 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   });
   let ghost = $state<Shown | null>(null);
   let ghostKey: string | null = null;
-  let ghostTimer = 0;
+  // Item 1184: how many log entries were on screen when the ghost was taken —
+  // the re-read swaps it out only once it holds more than that.
+  let ghostBase = 0;
+  // The log's length as last seen while the reply was live: the ghost's
+  // base, so a log that grew in the very flush the live reply cleared (an
+  // aside's answer) counts as landed.
+  let liveBase = 0;
   let lastLive: Shown | null = null;
   const shown = $derived<Shown | null>(
     liveNow ? { segments: liveNow.segments, since: liveSince } : ghost,
   );
 
   function dropGhost(anchored: boolean): void {
-    clearTimeout(ghostTimer);
-    ghostTimer = 0;
     if (!ghost) return;
     const hold = anchored && !pinned ? readingPlace() : null;
     ghost = null;
@@ -2135,6 +2140,7 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     untrack(() => {
       if (live) {
         lastLive = { segments: live.segments, since };
+        liveBase = evs.length;
         ghostKey = sessionKey;
         if (ghost) dropGhost(false);
         return;
@@ -2144,23 +2150,31 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
         return;
       }
       ghost = lastLive;
+      ghostBase = liveBase;
       lastLive = null;
-      // The re-sync can fail (its catch keeps the local view); the ghost
-      // must not outlive that. Two seconds is past any IPC wait.
-      ghostTimer = window.setTimeout(() => dropGhost(true), 2000);
+      // ~~The re-sync can fail (its catch keeps the local view); the ghost
+      // must not outlive that. Two seconds is past any IPC wait.~~ — item
+      // 1184 (2026-12-05): at a load of 215 the re-read took ~5 min and the
+      // reply vanished at 2 s. The ghost IS the local view: it stays until
+      // the re-read lands, a new turn starts, or the chat on screen changes.
     });
   });
 
   // The re-synced log replaces `app.events` whole (a new array, whatever
   // its length), which is the moment to swap. Before the DOM updates, so
   // the anchor is measured against the ghost and the swap is one flush.
+  // Item 1184: ~~any new array~~ — only one that holds the turn (another
+  // write to the log in the wait, a title, is not the reply); another chat
+  // on screen drops it at once.
   $effect.pre(() => {
     void evs;
     void evs.length;
     const key = sessionKey;
     untrack(() => {
+      if (liveNow) liveBase = evs.length;
       if (!ghost) return;
-      dropGhost(key === ghostKey);
+      if (key !== ghostKey) dropGhost(false);
+      else if (ghostLanded(evs, ghostBase)) dropGhost(true);
     });
   });
 
