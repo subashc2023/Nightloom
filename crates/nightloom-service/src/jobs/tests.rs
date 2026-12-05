@@ -221,6 +221,9 @@ struct FakeHost {
     fresh_asks: Mutex<u32>,
     /// Item 1050: the chats `cancel` was asked to stop.
     cancels: Mutex<Vec<Option<String>>>,
+    /// Item 1177: every `Prep` whole, and the engine each send named.
+    full_preps: Mutex<Vec<Prep>>,
+    send_engines: Mutex<Vec<Option<String>>>,
 }
 
 fn host() -> Arc<FakeHost> {
@@ -239,6 +242,8 @@ fn host() -> Arc<FakeHost> {
         fresh: Mutex::default(),
         fresh_asks: Mutex::default(),
         cancels: Mutex::default(),
+        full_preps: Mutex::default(),
+        send_engines: Mutex::default(),
     })
 }
 
@@ -297,7 +302,21 @@ impl Host for FakeHost {
     fn jobs(&self) -> Option<Arc<Jobs>> {
         Some(self.jobs.clone())
     }
+    async fn job_send_on(
+        &self,
+        project: Option<&str>,
+        chat: &str,
+        text: &str,
+        engine: Option<&str>,
+    ) -> Result<Handed, String> {
+        self.send_engines
+            .lock()
+            .unwrap()
+            .push(engine.map(str::to_string));
+        self.job_send(project, chat, text).await
+    }
     async fn job_prepare(&self, prep: Prep) -> Result<String, String> {
+        self.full_preps.lock().unwrap().push(prep.clone());
         self.preps
             .lock()
             .unwrap()
@@ -1074,6 +1093,8 @@ fn home_host() -> (Arc<FakeHost>, PathBuf) {
         fresh: Mutex::default(),
         fresh_asks: Mutex::default(),
         cancels: Mutex::default(),
+        full_preps: Mutex::default(),
+        send_engines: Mutex::default(),
     });
     (h, cfg)
 }
@@ -1535,6 +1556,8 @@ fn host_with_home() -> (Arc<FakeHost>, std::path::PathBuf) {
         fresh: Mutex::default(),
         fresh_asks: Mutex::default(),
         cancels: Mutex::default(),
+        full_preps: Mutex::default(),
+        send_engines: Mutex::default(),
     });
     (h, home)
 }
@@ -1908,4 +1931,166 @@ async fn homes_scan_is_stopped_at_its_limit_and_other_jobs_are_not() {
 fn the_pace_never_skips_the_morning_scan_but_still_guards_homes_other_jobs() {
     assert!(!super::pace_guards(crate::home::SCAN_JOB_ID));
     assert!(super::pace_guards("a-job-in-home"));
+}
+
+/// Item 1177: a job named for ChatGPT keeps `codex`; its run is prepared
+/// and sent on that engine, without Claude's model or connectors, and the
+/// Claude plan at 100% does not hold it (it spends another plan, so its
+/// mark keeps no Claude points). Switching it back to Claude starts a new
+/// chat for it.
+#[tokio::test]
+async fn a_chatgpt_job_runs_on_its_engine_past_the_claude_plan_limit() {
+    let h = host();
+    let made = at(2026, 11, 16, 15, 0);
+    let mut req = new_job("every morning");
+    req.engine = Some("chatgpt".into());
+    let job = h.jobs.create(req, made).unwrap().job;
+    assert_eq!(job.engine.as_deref(), Some("codex"));
+
+    *h.week.lock().unwrap() = Some(100);
+    h.jobs.tick(h.as_ref(), at(2026, 11, 16, 16, 0)).await;
+    let prep = h.full_preps.lock().unwrap()[0].clone();
+    assert_eq!(prep.engine.as_deref(), Some("codex"));
+    assert!(prep.read_only && prep.model.is_none() && !prep.connectors);
+    assert_eq!(
+        *h.send_engines.lock().unwrap(),
+        vec![Some("codex".to_string())]
+    );
+    let j = h.jobs.list().remove(0).job;
+    assert_eq!(j.chat.as_deref(), Some("job-chat"));
+    let mark = j.running.unwrap();
+    assert_eq!((mark.week_before, mark.five_before), (None, None));
+
+    // A Claude job at the same figure waits for the reset.
+    h.jobs.create(new_job("every morning"), made).unwrap();
+    h.jobs.tick(h.as_ref(), at(2026, 11, 16, 16, 0)).await;
+    assert_eq!(
+        h.full_preps.lock().unwrap().len(),
+        1,
+        "the Claude job waits"
+    );
+
+    let back = h
+        .jobs
+        .patch(
+            &job.id,
+            JobPatch {
+                engine: Some("claude".into()),
+                ..JobPatch::default()
+            },
+            at(2026, 11, 16, 17, 0),
+        )
+        .unwrap()
+        .job;
+    assert_eq!(back.engine, None);
+    assert_eq!(back.chat, None, "Claude runs in a chat of its own");
+}
+
+/// Item 1177: Home's scan switched to Gemini runs on Gemini past Home's
+/// spend guard (the guard holds the Claude plan), with no Claude model and
+/// no connectors.
+#[tokio::test]
+async fn homes_scan_on_gemini_runs_without_claudes_model_or_connectors() {
+    let (h, _cfg) = home_host();
+    let t0 = at(2026, 11, 17, 15, 0);
+    assert!(h.jobs.ensure_home_scan("home-p", t0));
+    let scan = crate::home::SCAN_JOB_ID;
+    h.jobs
+        .patch(
+            scan,
+            JobPatch {
+                engine: Some("gemini".into()),
+                ..JobPatch::default()
+            },
+            t0,
+        )
+        .unwrap();
+    *h.five.lock().unwrap() = Some(95);
+    h.jobs.run_now(scan).unwrap();
+    h.jobs.tick(h.as_ref(), at(2026, 11, 17, 16, 0)).await;
+    let prep = h.full_preps.lock().unwrap()[0].clone();
+    assert_eq!(prep.engine.as_deref(), Some("gemini"));
+    assert!(prep.model.is_none() && !prep.connectors);
+    assert_eq!(
+        *h.send_engines.lock().unwrap(),
+        vec![Some("gemini".to_string())]
+    );
+    assert_eq!(
+        *h.fresh_asks.lock().unwrap(),
+        0,
+        "no Claude reading is taken"
+    );
+    let j = home_row(&h, scan);
+    assert!(j.running.is_some() && j.note.is_none());
+}
+
+/// Item 1177: made from a ChatGPT chat, a job runs on ChatGPT; the words
+/// he reads; a host that cannot run the CLI says why the run waits.
+#[tokio::test]
+async fn a_job_takes_its_chats_engine_and_a_host_without_it_says_why() {
+    let dir = std::env::temp_dir().join(format!("nightloom-1177-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = nightloom_core::Session::start(
+        &dir,
+        nightloom_core::ChatMode::Normal,
+        nightloom_core::ChatKind::Build,
+    )
+    .unwrap();
+    s.record_agent_session("codex", "thread-1");
+    let path = s.log_path().unwrap().to_path_buf();
+    drop(s);
+    assert_eq!(engine_of_log(&path).as_deref(), Some("codex"));
+    assert_eq!(engine_of(Some("gemini")).as_deref(), Some("gemini"));
+    assert_eq!(engine_of(Some("claude")), None);
+    assert_eq!(
+        engine_elsewhere("codex"),
+        "it runs on ChatGPT, which runs while Nightloom is open on the Mac"
+    );
+    // The trait's default: another engine's run is refused, saying why.
+    struct Bare;
+    #[async_trait::async_trait]
+    impl Host for Bare {
+        async fn state(&self) -> RemoteState {
+            RemoteState::default()
+        }
+        async fn chats(&self, _: Option<&str>) -> Result<Vec<ChatRow>, String> {
+            Ok(Vec::new())
+        }
+        async fn projects(&self) -> Result<Vec<ProjectRow>, String> {
+            Ok(Vec::new())
+        }
+        async fn transcript(&self, _: Option<&str>, _: &str) -> Result<Vec<SessionEvent>, String> {
+            Ok(Vec::new())
+        }
+        async fn send(&self, _: Option<&str>, _: &str) -> Result<Handed, String> {
+            Err("no".into())
+        }
+        async fn new_chat(&self, _: Option<&str>, _: &str) -> Result<Handed, String> {
+            Err("no".into())
+        }
+        async fn rename(&self, _: &str, _: &str) -> Result<(), String> {
+            Err("no".into())
+        }
+        async fn open(&self, _: &str) -> Result<(), String> {
+            Err("no".into())
+        }
+        async fn approve(&self, _: ApproveRequest) -> Result<(), String> {
+            Err("no".into())
+        }
+        async fn cancel(&self, _: Option<&str>) -> Result<(), String> {
+            Err("no".into())
+        }
+        fn events(&self) -> broadcast::Receiver<Event> {
+            broadcast::channel(1).1
+        }
+        fn asset(&self, _: &str) -> Option<Asset> {
+            None
+        }
+    }
+    let refused = Bare.job_send_on(None, "c", "hi", Some("gemini")).await;
+    assert_eq!(
+        refused.err().as_deref(),
+        Some("it runs on Gemini, which runs while Nightloom is open on the Mac")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

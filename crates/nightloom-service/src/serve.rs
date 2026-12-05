@@ -3161,6 +3161,11 @@ impl Host for ServeHost {
     /// so a job whose approval was taken back would run with the writers.
     /// The job goes on in a new chat of its own instead.
     async fn job_prepare(&self, prep: crate::jobs::Prep) -> Result<String, String> {
+        // Item 1177: the closed-app runner and Away run Claude only; a
+        // ChatGPT or Gemini job waits for the Mac's window, saying so.
+        if let Some(engine) = &prep.engine {
+            return Err(crate::jobs::engine_elsewhere(engine));
+        }
         let project = self.project(prep.project.as_deref())?;
         // 804's review: Home's scan reads the accounts of the last
         // connector check — checked again here when old or missing (no
@@ -6189,6 +6194,7 @@ mod job_hold_tests {
             auto_hand_off: None,
             model: None,
             connectors: false,
+            engine: None,
         }
     }
 

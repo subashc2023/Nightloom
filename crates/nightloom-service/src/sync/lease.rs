@@ -214,7 +214,10 @@ impl MacAway {
 
     /// Whether the away server has a copy of `job` (its project is marked).
     pub fn covers(&self, job: &Job) -> bool {
+        // Item 1177 (blocker 2466's default): a ChatGPT or Gemini job runs
+        // on the Mac only — Away runs Claude alone.
         !job.stand_in
+            && job.engine.is_none()
             && match job.project.as_deref() {
                 Some(p) => self.marked.contains(p),
                 None => self.no_project,

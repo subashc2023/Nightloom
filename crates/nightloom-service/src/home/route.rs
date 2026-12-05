@@ -1059,6 +1059,7 @@ async fn start(host: &dyn Host, config: &Path, mut route: Route, now: DateTime<U
             auto_hand_off: None,
             model: None,
             connectors: false,
+            engine: None,
         })
         .await;
     let chat = match prepared {

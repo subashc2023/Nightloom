@@ -548,6 +548,7 @@ pub fn scan_job(project: &str) -> crate::jobs::NewJob {
         offset_min: 0,
         tz: None,
         watch: None,
+        engine: None,
     }
 }
 

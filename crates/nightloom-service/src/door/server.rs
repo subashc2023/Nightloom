@@ -133,6 +133,7 @@ impl Door {
                 auto_hand_off: None,
                 model: None,
                 connectors: false,
+                engine: None,
             })
             .await?;
         // Marked before the message goes: the row is never seen unmarked.
@@ -174,6 +175,7 @@ impl Door {
                 auto_hand_off: None,
                 model: None,
                 connectors: false,
+                engine: None,
             })
             .await?;
         self.host

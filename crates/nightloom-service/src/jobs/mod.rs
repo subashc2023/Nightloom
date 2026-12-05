@@ -624,6 +624,10 @@ pub struct Job {
     /// note ([`watch`]). `None`: an ordinary job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watch: Option<watch::Watch>,
+    /// Item 1177: the engine its runs use — `"codex"` (ChatGPT) or
+    /// `"gemini"`; `None` is Claude. Made from a chat, the chat's engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
 }
 
 /// A job as `/api/jobs` lists it: the job, its schedule in words, and
@@ -695,11 +699,19 @@ pub struct NewJob {
     /// Item 794: a research watch's topic and pages (its note is named here).
     #[serde(default)]
     pub watch: Option<watch::Watch>,
+    /// Item 1177: `"codex"`, `"gemini"` or `"claude"`; absent: the engine of
+    /// [`from_chat`](Self::from_chat)'s log, else Claude.
+    #[serde(default)]
+    pub engine: Option<String>,
 }
 
 /// `POST /api/jobs/{id}`: each field only when it changes.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct JobPatch {
+    /// Item 1177: `"claude"`, `"codex"` or `"gemini"` — the engine its runs
+    /// use from now; a change starts a new chat for the job.
+    #[serde(default)]
+    pub engine: Option<String>,
     #[serde(default)]
     pub paused: Option<bool>,
     #[serde(default)]
@@ -807,6 +819,45 @@ pub struct Prep {
     /// scan reads mail and calendars; the chat is held read-only, so a
     /// connector action that writes is refused).
     pub connectors: bool,
+    /// Item 1177: the engine the run uses — `"codex"` or `"gemini"`;
+    /// `None` is Claude.
+    pub engine: Option<String>,
+}
+
+/// Item 1177: a job's engine as kept — `"codex"`, `"gemini"`, or `None`
+/// for Claude (any other word too). Pure.
+pub fn engine_of(word: Option<&str>) -> Option<String> {
+    match word.map(str::trim) {
+        Some("codex") | Some("chatgpt") => Some("codex".into()),
+        Some("gemini") => Some("gemini".into()),
+        _ => None,
+    }
+}
+
+/// Item 1177: the engine a chat's log says it runs on (its agent session's
+/// name), as [`engine_of`] keeps it; `None` for Claude or no replies yet.
+pub fn engine_of_log(path: &Path) -> Option<String> {
+    let session = nightloom_core::Session::load(path).ok()?;
+    let (agent, _) = session.agent_session()?;
+    engine_of(Some(agent))
+}
+
+/// Item 1177: the engine by the name he reads, for a job's note.
+pub fn engine_words(engine: Option<&str>) -> &'static str {
+    match engine {
+        Some("codex") => "ChatGPT",
+        Some("gemini") => "Gemini",
+        _ => "Claude",
+    }
+}
+
+/// Item 1177: why a host that cannot run `engine`'s CLI leaves the run
+/// waiting (the closed-app runner, the away server).
+pub fn engine_elsewhere(engine: &str) -> String {
+    format!(
+        "it runs on {}, which runs while Nightloom is open on the Mac",
+        engine_words(Some(engine))
+    )
 }
 
 /// A title from the message when he gave none: its first line, cut.
@@ -1152,6 +1203,20 @@ impl Jobs {
         self.dir.parent()?.parent().map(Path::to_path_buf)
     }
 
+    /// Item 1177: the engine of the chat a job is made from, read from its
+    /// log in `project`; `None` (Claude) when it cannot be found.
+    fn from_chat_engine(&self, project: Option<&str>, chat: Option<&str>) -> Option<String> {
+        let (project, chat) = (project?, chat?);
+        if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return None;
+        }
+        let config = self.config_dir()?;
+        let dir = crate::project::Registry::load_in(&config)
+            .find(project)?
+            .session_dir();
+        engine_of_log(&dir.join(format!("{chat}.jsonl")))
+    }
+
     /// The morning scan's message (item 763): [`crate::home::SCAN_LINE`]
     /// and the facts collected now.
     fn scan_text(&self, now: DateTime<Utc>, read_only: bool) -> String {
@@ -1225,6 +1290,11 @@ impl Jobs {
         let zone = zone_of(tz.as_deref(), req.offset_min);
         let every = Every::parse(&req.every, weekday_at(now, &zone))?;
         let watch = req.watch.map(watch::Watch::cleaned).transpose()?;
+        // Item 1177: the engine named, else the chat it was made from's.
+        let engine = match req.engine.as_deref() {
+            Some(word) => engine_of(Some(word)),
+            None => self.from_chat_engine(req.project.as_deref(), req.from_chat.as_deref()),
+        };
         let mut jobs = self.lock();
         if jobs.len() >= MAX_JOBS {
             return Err(format!(
@@ -1278,6 +1348,7 @@ impl Jobs {
             keep_skipping: None,
             stand_in: false,
             watch,
+            engine,
         };
         jobs.push(job.clone());
         self.save(&jobs)?;
@@ -1351,6 +1422,17 @@ impl Jobs {
             }
             if let Some(title) = patch.title {
                 job.title = title.trim().to_string();
+            }
+            // Item 1177: another engine runs in a chat of its own (a chat's
+            // engine is fixed by its replies); the next run makes it.
+            if let Some(word) = patch.engine.as_deref() {
+                let engine = engine_of(Some(word));
+                if engine != job.engine {
+                    job.engine = engine;
+                    job.chat = None;
+                    job.note = None;
+                    job.retry_at = None;
+                }
             }
             if job.tz.is_none() {
                 job.offset_min = offset;
@@ -1677,11 +1759,21 @@ impl Jobs {
                 j.retry_at = Some(now + Duration::seconds(secs));
             });
         };
-        let mut plan = host.usage().await.ok().map(|u| u.plan);
+        // Item 1177: a ChatGPT or Gemini run spends another plan — the
+        // Claude plan's gates and points do not hold it.
+        let claude = job.engine.is_none();
+        let mut plan = if claude {
+            host.usage().await.ok().map(|u| u.plan)
+        } else {
+            None
+        };
         // Item 951: Home's guard decides on a reading refreshed now (no
         // older than two minutes where the host can run `/usage`).
         let home = self.is_home_job(job);
-        if home && let Ok(fresh) = host.usage_fresh(crate::home::guard::GUARD_MAX_AGE).await {
+        if home
+            && claude
+            && let Ok(fresh) = host.usage_fresh(crate::home::guard::GUARD_MAX_AGE).await
+        {
             plan = Some(fresh);
         }
         // Item 763 H6: Home's unattended runs stop short of his limits.
@@ -1690,7 +1782,10 @@ impl Jobs {
         // its reading and page (the 80% stop covers it) instead of waiting
         // silently for the reset.
         let forced = job.run_now && job.force_once;
-        if !forced && let Some(why) = self.home_guard(job, plan.as_ref(), now) {
+        if !forced
+            && claude
+            && let Some(why) = self.home_guard(job, plan.as_ref(), now)
+        {
             return self.skip(job, &why, plan.as_ref(), job.run_now, now);
         }
         if plan.as_ref().is_some_and(limited) {
@@ -1708,13 +1803,14 @@ impl Jobs {
                 auto_hand_off: (job.id == crate::home::SCAN_JOB_ID)
                     .then_some((crate::hand_off::SOFT_TOKENS, crate::hand_off::HARD_TOKENS)),
                 // Blocker 2041: the scan runs on Home's model and effort.
-                model: (job.id == crate::home::SCAN_JOB_ID).then(|| {
+                model: (claude && job.id == crate::home::SCAN_JOB_ID).then(|| {
                     (
                         crate::home::MODEL.to_string(),
                         crate::home::EFFORT.to_string(),
                     )
                 }),
-                connectors: job.id == crate::home::SCAN_JOB_ID,
+                connectors: claude && job.id == crate::home::SCAN_JOB_ID,
+                engine: job.engine.clone(),
             })
             .await
         {
@@ -1726,7 +1822,9 @@ impl Jobs {
         // Item 763: the morning scan's message is its line plus the facts
         // collected now, in code.
         let text = if job.id == crate::home::SCAN_JOB_ID {
-            self.scan_text(now, !job.writable())
+            // Item 1177: off Claude, no connectors — the page is built from
+            // the facts alone.
+            self.scan_text(now, !job.writable() && claude)
         } else if let Some(w) = &job.watch {
             // Item 794: his instructions, the sources, the note's latest
             // entries and the answer's shape; its turn end pushes nothing.
@@ -1743,7 +1841,10 @@ impl Jobs {
         // Item 763: from before the send (a quick turn's end push must
         // find it), the run's own row is this chat's only one.
         crate::home::job_run_started(&chat);
-        match host.job_send(job.project.as_deref(), &chat, &text).await {
+        match host
+            .job_send_on(job.project.as_deref(), &chat, &text, job.engine.as_deref())
+            .await
+        {
             Ok(Handed::Sent | Handed::Queued) => {
                 let _ = self.change(&job.id, |j| {
                     j.running = Some(RunMark {
@@ -1754,7 +1855,8 @@ impl Jobs {
                         five_before: plan.as_ref().filter(|p| !p.stale).and_then(|p| p.five_hour),
                         five_resets_at: plan.as_ref().and_then(|p| p.five_hour_resets_at.clone()),
                         forced,
-                        reading: home.then(|| crate::home::guard::GuardReading::of(plan.as_ref())),
+                        reading: (home && claude)
+                            .then(|| crate::home::guard::GuardReading::of(plan.as_ref())),
                     });
                     j.run_now = false;
                     j.force_once = false;
@@ -1762,7 +1864,7 @@ impl Jobs {
                     j.retry_at = None;
                     // Item 951: a Home run with no reading at all (none on
                     // this machine, or the host did not answer) says so.
-                    j.note = (home && crate::home::guard::reading_missing(plan.as_ref()))
+                    j.note = (home && claude && crate::home::guard::reading_missing(plan.as_ref()))
                         .then(|| NO_READING_NOTE.to_string());
                     j.runs += 1;
                     // Approve once is used by this run; the next one asks.

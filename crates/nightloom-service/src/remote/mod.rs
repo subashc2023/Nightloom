@@ -521,6 +521,21 @@ pub trait Host: Send + Sync + 'static {
     async fn outside_prepare(&self, prep: crate::jobs::Prep) -> Result<String, String> {
         self.job_prepare(prep).await
     }
+    /// Item 1177: a job's run on `engine` (`"codex"`, `"gemini"`; `None` is
+    /// Claude). The default runs Claude's ([`Host::job_send`]) and leaves
+    /// another engine's waiting: only the Mac's window runs those CLIs.
+    async fn job_send_on(
+        &self,
+        project: Option<&str>,
+        chat: &str,
+        text: &str,
+        engine: Option<&str>,
+    ) -> Result<Handed, String> {
+        match engine {
+            Some(e) => Err(crate::jobs::engine_elsewhere(e)),
+            None => self.job_send(project, chat, text).await,
+        }
+    }
     /// A job's run: `text` into its chat, wherever the host's screen is.
     /// The default is a send that names the chat's project.
     async fn job_send(
