@@ -95,7 +95,8 @@ export function addRunButtons(root: HTMLElement, read: () => RunBlocks | null | 
     const b = document.createElement("button");
     b.type = "button";
     b.className = "code-run";
-    b.textContent = "Run";
+    // The play mark alone (item 1188, his ask 2026-12-05: "no run text jus the icon"); its name
+    // rides on aria-label and the tooltip, like Copy (item 402).
     b.setAttribute("aria-label", RUN_BLOCK);
     b.title = RUN_BLOCK;
     b.addEventListener("click", (e) => {

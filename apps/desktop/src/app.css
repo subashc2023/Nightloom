@@ -494,10 +494,12 @@ button {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  /* Icon only (item 1188): square, the size of Copy beside it. */
+  width: 24px;
   height: 24px;
   margin: 8px 2px 0 8px;
-  padding: 0 10px 0 9px;
+  padding: 0 0 0 2px;
   border-radius: var(--r1, 5px);
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line2));
   background: var(--accent-soft);
@@ -517,8 +519,8 @@ button {
     box-shadow 120ms,
     transform 80ms ease-out;
 }
-/* The play mark, drawn in CSS: the button is made in codeCopy.ts, its word
-   stays its text. */
+/* The play mark, drawn in CSS: the button is made in codeCopy.ts, icon only
+   (item 1188); its name is on aria-label and the tooltip. */
 .markdown pre > .code-run::before {
   content: "";
   width: 7px;

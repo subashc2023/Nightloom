@@ -146,7 +146,7 @@ describe("503 review 1: Run is for marked's own fences, and what shows is what r
     ul.appendChild(li);
     const r = rootOf(wrap, ul);
     add(r);
-    expect(runs(r).map((b) => b.parent?.textContent.trim())).toEqual(["ls\nRun"]);
+    expect(runs(r).map((b) => b.parent?.textContent.trim())).toEqual(["ls"]);
   });
   it("a reply carrying a style element gets none", () => {
     const r = rootOf(new El("STYLE"), fence("ls"));
@@ -198,7 +198,7 @@ describe("503 review 10: while a reply streams the last block waits", () => {
   it("however closed its fence looks; the ones before it do not", () => {
     const r = rootOf(fence("one"), fence("two"));
     add(r, () => {}, "```bash\none\n```\n```bash\ntwo\n```\nmore", true);
-    expect(runs(r).map((b) => b.parent?.textContent.trim())).toEqual(["one\nRun"]);
+    expect(runs(r).map((b) => b.parent?.textContent.trim())).toEqual(["one"]);
     add(r, () => {}, "```bash\none\n```\n```bash\ntwo\n```\nmore", false);
     expect(runs(r)).toHaveLength(2);
   });
