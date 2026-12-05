@@ -88,8 +88,8 @@
         <span class="val">nothing sent</span>
       {/if}
     </div>
-    {#if f.five}{@render planDial("5 h", "five-hour", f.five, fiveHot)}{/if}
-    {#if f.week}{@render planDial("Week", "week", f.week, weekHot)}{/if}
+    {#if f.five}{@render planDial(f.names?.five ?? "5 h", "five-hour", f.five, fiveHot)}{/if}
+    {#if f.week}{@render planDial(f.names?.week ?? "Week", "week", f.week, weekHot)}{/if}
   </div>
   {#if f.spend || itemise}
     <div class="foot">

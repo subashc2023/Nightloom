@@ -1,7 +1,7 @@
 // Item 856 (2026-11-19): the behaviour of RightRail, once. `RightRail.svelte` (Jarvis) and
 // `RightRailClassic.svelte` mount this and keep only their markup and CSS; `logic.test.ts` beside it fails when
 // one look binds to something the other does not. Moved verbatim from RightRail.svelte's script.
-import { codexRailRows } from "../codexPlan";
+import { codexRailRows, enginePlan } from "../codexPlan";
 import { ContextDrive } from "../contextDrive.svelte";
 import { addToast, app, asideReads, chatMode, asidesOf, chatAgentSession, contextUsed, currentTodos, type Aside } from "../state.svelte";
 import * as api from "../api";
@@ -548,9 +548,11 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
       return pct;
     },
     /** Item 1121 wave 2: the ChatGPT plan's windows on a ChatGPT chat (the rail's "Plan use"). */
+    // Item 1182: Gemini's plan the same way on a Gemini chat; `name` says whose.
     get chatgptPlan() {
-      if (!column || app.connection?.engine !== "codex" || !app.codexPlan) return null;
-      return { rows: codexRailRows(app.codexPlan), limit: app.codexPlan.limit_reached, plan: app.codexPlan.plan };
+      const ep = column ? enginePlan(app.connection?.engine, app) : null;
+      if (!ep) return null;
+      return { rows: codexRailRows(ep.plan), limit: ep.plan.limit_reached, plan: ep.plan.plan, name: ep.name };
     },
     get plan() {
       return plan;

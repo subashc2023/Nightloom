@@ -181,7 +181,7 @@ import { showNote, showGraph, leaveNote, currentModelId, followToolMoves, review
 import { reflectTabs, frontOpenChat, tabOpening, showContentOf, newTab, closeTab, stepTab, splitActiveTab, dropNoteTabs, flushTabs, shownContent, openContent, dropContent, focusPane, moveTab, splitTab, registerTerminalHooks, flushNewProject, startContentDrag, endContentDrag, droppedContent } from "./state/tabs.svelte";
 import { history, chatScope, undo, redo, inTextField, editAttachments, sendInFork, contextUsed, undoLabel, redoLabel, syncUndoMenu, saveEdit, removeTurn, restoreTurn, removeBlock, restoreBlock, saveReplyEdit, editContextItems, renameSession, sessionCost, roundCost, cacheHitRate } from "./state/edits.svelte";
 import { refreshDreamStatus, refreshCaptureStatus, maybeAutoDream, maybeHandoffPass, refreshCentre, maybeDailyPass, startDailyClock, startMemoryClock, maybeBackfill, refreshBackfillStatus, passTargetFor, runCapture, saveMemoryFromChat, stopCapture, runDream, stopDream, centreCount, markCentreSeen, dismissNotice, openNotice, revertDreamFile, revertApplied, openInstructions, setDailyPrefs, runDailyPass, type AutoPassKind } from "./state/passes.svelte";
-import { refreshPlanUsage, refreshPlanPace, readPlanAtReplyEnd, planUsageFromTurn, readTurnBudget, readCheckpoint, startBudgetPoll, ensureBudgetPoll, startPlanUsageClock, PLAN_USAGE_LIVE_EVERY_MS, TURN_BUDGET_EVERY_MS, setCheckpoint, refreshCodexPlan } from "./state/usage.svelte";
+import { refreshPlanUsage, refreshPlanPace, readPlanAtReplyEnd, planUsageFromTurn, readTurnBudget, readCheckpoint, startBudgetPoll, ensureBudgetPoll, startPlanUsageClock, PLAN_USAGE_LIVE_EVERY_MS, TURN_BUDGET_EVERY_MS, setCheckpoint, refreshCodexPlan, refreshGeminiPlan } from "./state/usage.svelte";
 import { refreshProjects, refreshNotes, refreshKnowledge, refreshProjectsFolder, useProject, openProjectFolder, showNewProject, importFromClaude, restoreTabs, refreshProposals, useProjectsFolder, useKnowledgeDir, offerPracticesClaudeMd, closeNewProject, discardNewProject, pickNewProjectFolder, resolveNewProjectPath, createNewProject, renameProject, forgetProject, revealFolder, tabsOwner } from "./state/projects.svelte";
 import { layersBeforeTurn, refreshLayerVersions, updateLayerNow, chooseLayerVersion, setAutoLayers, promptLayersOff, sameLayers, setPromptLayer, promptLayerEdits, sameEdits, setPromptLayerText, promoteLayerText, syncPromptLayers, retryConnect } from "./state/layers.svelte";
 import { subagentRow, upsertSubagentRow, subagentRunning, findCall, applyToSegments, openChatSubagents, latestSubagents, subagentsOfTurn, denialReason, currentTodos } from "./state/segments.svelte";
@@ -222,7 +222,7 @@ export { resumes, clearResumes, limitWakeDue, resumeAfterLimit };
 export { openChatSubagents, latestSubagents, subagentRunning, subagentsOfTurn, applyToSegments, denialReason, currentTodos };
 export { refreshLayerVersions, updateLayerNow, chooseLayerVersion, setAutoLayers, promptLayersOff, sameLayers, setPromptLayer, promptLayerEdits, sameEdits, setPromptLayerText, promoteLayerText, syncPromptLayers, retryConnect };
 export { refreshProjects, refreshNotes, refreshProposals, refreshKnowledge, refreshProjectsFolder, useProjectsFolder, useKnowledgeDir, useProject, openProjectFolder, offerPracticesClaudeMd, showNewProject, closeNewProject, discardNewProject, pickNewProjectFolder, resolveNewProjectPath, createNewProject, importFromClaude, renameProject, forgetProject, revealFolder, tabsOwner, restoreTabs };
-export { refreshPlanUsage, refreshPlanPace, readPlanAtReplyEnd, planUsageFromTurn, PLAN_USAGE_LIVE_EVERY_MS, TURN_BUDGET_EVERY_MS, readTurnBudget, readCheckpoint, setCheckpoint, refreshCodexPlan };
+export { refreshPlanUsage, refreshPlanPace, readPlanAtReplyEnd, planUsageFromTurn, PLAN_USAGE_LIVE_EVERY_MS, TURN_BUDGET_EVERY_MS, readTurnBudget, readCheckpoint, setCheckpoint, refreshCodexPlan, refreshGeminiPlan };
 export { refreshDreamStatus, refreshCaptureStatus, maybeBackfill, refreshBackfillStatus, passTargetFor, runCapture, saveMemoryFromChat, stopCapture, runDream, maybeHandoffPass, stopDream, refreshCentre, centreCount, markCentreSeen, dismissNotice, openNotice, revertDreamFile, revertApplied, openInstructions, setDailyPrefs, runDailyPass, maybeDailyPass };
 export type { AutoPassKind };
 export { history, chatScope, undoLabel, redoLabel, undo, redo, inTextField, syncUndoMenu, saveEdit, removeTurn, restoreTurn, removeBlock, restoreBlock, saveReplyEdit, editContextItems, renameSession, contextUsed, sessionCost, roundCost, cacheHitRate };
@@ -755,6 +755,8 @@ export const app = $state({
   planUsage: null as PlanUsage | null,
   /** Item 1121 wave 2: the ChatGPT plan's usage windows, while the rail is on ChatGPT (`refreshCodexPlan`). */
   codexPlan: null as import("./api").CodexPlan | null,
+  /** Item 1182: the Gemini plan's quota windows, while the rail is on Gemini (`refreshGeminiPlan`). */
+  geminiPlan: null as import("./api").CodexPlan | null,
   /**
    * The plan's pace (item 769): each window's forecast 80% and empty times
    * from his own reading history, with the forecast's measured error.
@@ -2591,6 +2593,8 @@ export async function send(
   // Off screen at its end (A4): nothing below is about the chat on screen.
   // Item 1121 wave 2: the ChatGPT plan's windows moved with this reply (or a limit was hit).
   if (onCodex) void refreshCodexPlan();
+  // Item 1182: the Gemini plan's quota, the same.
+  if (onGemini) void refreshGeminiPlan();
   if (turn.detached) {
     if (codexEnd) noteCodexEnd(turn, turn.chat, codexEnd);
     if (geminiEnd) noteGeminiEnd(turn, turn.chat, geminiEnd);

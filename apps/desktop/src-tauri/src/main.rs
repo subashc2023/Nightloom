@@ -1882,6 +1882,7 @@ fn main() {
             commands::codex::codex_plan_usage,
             commands::gemini::gemini_status,
             commands::gemini::gemini_models,
+            commands::gemini::gemini_plan_usage,
             commands::gemini::connect_gemini,
             commands::gemini::send_gemini,
             commands::gemini::steer_gemini,

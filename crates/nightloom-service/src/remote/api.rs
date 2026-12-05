@@ -549,6 +549,11 @@ pub struct UsageReply {
     /// with no plan reading (the away server); absent from an older host.
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub pace: serde_json::Value,
+    /// Item 1182: the ChatGPT and Gemini plans' last readings
+    /// (`{"codex": CodexPlan, "gemini": CodexPlan}`, each window with its
+    /// pace), for the phone on a chat on that engine; absent when none.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub engines: serde_json::Value,
 }
 
 /// `GET /api/search?q=&scope=`: this chat's project, every project, or

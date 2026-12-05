@@ -725,7 +725,8 @@ export interface PaceBacktest {
  * the reset.
  */
 export interface WindowPace {
-  window: "five_hour" | "seven_day";
+  /** Item 1182: "month" is a ChatGPT 30-day window's (`engine_plan.rs`). */
+  window: "five_hour" | "seven_day" | "month";
   pct: number;
   at_ms: number;
   resets_at_ms: number | null;

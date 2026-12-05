@@ -84,6 +84,9 @@ impl From<&crate::turn_usage::Reading> for Logged {
 pub enum Kind {
     FiveHour,
     Week,
+    /// Item 1182: a 30-day window (his free ChatGPT plan's one window),
+    /// the week's knobs over a month, so its log is not cut at seven days.
+    Month,
 }
 
 impl Kind {
@@ -91,6 +94,7 @@ impl Kind {
         match self {
             Kind::FiveHour => 5 * HOUR_MS,
             Kind::Week => 7 * 24 * HOUR_MS,
+            Kind::Month => 30 * 24 * HOUR_MS,
         }
     }
     /// The longest gap between two readings whose rise is spread over it.
@@ -98,6 +102,7 @@ impl Kind {
         match self {
             Kind::FiveHour => 5 * HOUR_MS,
             Kind::Week => 24 * HOUR_MS,
+            Kind::Month => 24 * HOUR_MS,
         }
     }
     /// How far back "his rate right now" looks.
@@ -105,6 +110,7 @@ impl Kind {
         match self {
             Kind::FiveHour => HOUR_MS,
             Kind::Week => 3 * HOUR_MS,
+            Kind::Month => 3 * HOUR_MS,
         }
     }
     /// How fast the recent rate gives way to the slot's (e-folding time).
@@ -112,12 +118,14 @@ impl Kind {
         match self {
             Kind::FiveHour => 45 * MIN_MS,
             Kind::Week => 6 * HOUR_MS,
+            Kind::Month => 6 * HOUR_MS,
         }
     }
     fn step_ms(self) -> i64 {
         match self {
             Kind::FiveHour => 5 * MIN_MS,
             Kind::Week => 15 * MIN_MS,
+            Kind::Month => 15 * MIN_MS,
         }
     }
     /// How far ahead a back-test check looks.
@@ -125,6 +133,7 @@ impl Kind {
         match self {
             Kind::FiveHour => HOUR_MS,
             Kind::Week => 24 * HOUR_MS,
+            Kind::Month => 24 * HOUR_MS,
         }
     }
     /// The spacing of back-test checks within a window.
@@ -132,12 +141,14 @@ impl Kind {
         match self {
             Kind::FiveHour => 20 * MIN_MS,
             Kind::Week => 4 * HOUR_MS,
+            Kind::Month => 4 * HOUR_MS,
         }
     }
     fn name(self) -> &'static str {
         match self {
             Kind::FiveHour => "five_hour",
             Kind::Week => "seven_day",
+            Kind::Month => "month",
         }
     }
 }
@@ -173,7 +184,7 @@ pub const MIN_CHECKS: [u32; 2] = [20, 10];
 fn min_checks(k: Kind) -> u32 {
     match k {
         Kind::FiveHour => MIN_CHECKS[0],
-        Kind::Week => MIN_CHECKS[1],
+        Kind::Week | Kind::Month => MIN_CHECKS[1],
     }
 }
 
@@ -193,7 +204,7 @@ pub fn series(log: &[Logged], kind: Kind) -> Vec<Pt> {
         .filter_map(|l| {
             let (p, r) = match kind {
                 Kind::FiveHour => (l.fh?, l.fr),
-                Kind::Week => (l.sd?, l.sr),
+                Kind::Week | Kind::Month => (l.sd?, l.sr),
             };
             Some(Pt {
                 t: l.t,

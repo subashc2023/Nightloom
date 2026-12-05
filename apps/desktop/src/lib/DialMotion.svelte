@@ -59,6 +59,7 @@
   import type { GearView } from "./dialDrive";
   import { tip as tipAction } from "./tip";
   import { shortClock } from "./newChatPage";
+  import { resetClock } from "./usageFigures";
   import {
     drive,
     escapement,
@@ -94,7 +95,7 @@
     /** Leave gaps in the wave for the quarter labels. */
     labelGaps?: boolean;
     /** The 5-hour window, for the slow hand; null draws none. */
-    plan?: { used: number | null; resetsAt: string | null } | null;
+    plan?: { used: number | null; resetsAt: string | null; windowMs?: number; name?: string } | null;
     /**
      * Item 585: the right column's dial — every layer at 60 % and no glow,
      * so it never pulls his eye from the chat. Off on the new-chat page.
@@ -230,7 +231,8 @@
   let minute = $state(Date.now());
   const slow = $derived.by(() => {
     if (compact || !plan?.resetsAt) return null;
-    const share = windowElapsed(plan.resetsAt, hook?.at != null ? wall() : minute);
+    // Item 1182: another plan's window by its own length (a ChatGPT 30-day window, Gemini's week).
+    const share = windowElapsed(plan.resetsAt, hook?.at != null ? wall() : minute, plan.windowMs);
     if (share == null) return null;
     const R = size / 2;
     const k = size / 330;
@@ -240,7 +242,7 @@
       share,
       x: margin + box / 2 + r * Math.sin(a),
       y: margin + box / 2 - r * Math.cos(a),
-      tip: windowTip(plan.used, plan.resetsAt, minute, shortClock(plan.resetsAt)),
+      tip: windowTip(plan.used, plan.resetsAt, minute, plan.windowMs ? resetClock(plan.resetsAt, minute) : shortClock(plan.resetsAt), plan.name),
     };
   });
 

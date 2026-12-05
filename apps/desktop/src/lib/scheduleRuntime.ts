@@ -36,6 +36,8 @@ import {
   chatRuns,
   followUpAside,
   limitWakeDue,
+  refreshCodexPlan,
+  refreshGeminiPlan,
   refreshPlanUsage,
   resumeAfterLimit,
   resumes,
@@ -47,7 +49,7 @@ import { asideBoxOpen } from "./state/queue.svelte";
 import type { Aside } from "./state/asides.svelte";
 import { checkAwayHandoffs } from "./state/resumes.svelte";
 import * as api from "./api";
-import { deliverTo, isLimited, type ChatProject, type Delivery, type Scheduled, type TickDeps } from "./schedule";
+import { deliverTo, isLimited, isOtherLimited, type ChatProject, type Delivery, type Scheduled, type TickDeps } from "./schedule";
 import {
   logEveryIntervalTick,
   restoreScheduled,
@@ -239,7 +241,16 @@ export function drainWithoutBox(
 
 export const scheduleDeps: TickDeps = {
   now: () => Date.now(),
-  async limited() {
+  async limited(s) {
+    // Item 1182: a ChatGPT or Gemini reset checks that plan (a short read: no turn, nothing spent).
+    if (s?.kind === "plan_reset" && s.plan) {
+      if (s.plan.engine === "codex") {
+        await refreshCodexPlan();
+        return isOtherLimited(app.codexPlan, Date.now());
+      }
+      await refreshGeminiPlan();
+      return isOtherLimited(app.geminiPlan, Date.now());
+    }
     // File reads only (no model call): the reading the top bar shows.
     await refreshPlanUsage(false);
     return isLimited(app.planUsage, Date.now());

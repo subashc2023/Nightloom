@@ -22,6 +22,8 @@
   import Composer from "./Composer.svelte";
   import ContextDial from "./ContextDial.svelte";
   import DialMotion from "./DialMotion.svelte";
+  import { enginePaceLine, enginePlan, handWindow, shortLabel } from "./codexPlan";
+  import { resetClock } from "./usageFigures";
   import { projectSwitch } from "./projectSwitch.svelte";
   import SwitchCover from "./SwitchCover.svelte";
   import Icon from "./Icon.svelte";
@@ -325,8 +327,12 @@
       },
     };
   }
-  /** The 5-hour window for the slow hand (Claude Code's plan use). */
+  /** Item 1182: a ChatGPT or Gemini chat's own plan (null on Claude, whose figures are below). */
+  const ownPlan = $derived(enginePlan(app.connection?.engine, app));
+  /** The 5-hour window for the slow hand (Claude Code's plan use). Item 1182: on ChatGPT or Gemini, that plan's
+   *  shortest window, by its own length. */
   const motionPlan = $derived.by(() => {
+    if (ownPlan) return handWindow(ownPlan);
     if (app.connection?.engine !== "claude-code") return null;
     const u = app.planUsage;
     if (!u || u.source === "none" || !u.five_hour_resets_at) return null;
@@ -375,6 +381,19 @@
       vault: app.vault.length,
       chats: app.sessions.length,
       plan,
+      enginePlan: ownPlan
+        ? {
+            name: ownPlan.name,
+            limit: ownPlan.plan.limit_reached,
+            windows: ownPlan.plan.windows.map((w) => ({
+              label: w.label,
+              mark: shortLabel(w),
+              pct: w.used_percent,
+              resets: resetClock(w.resets_at, now.getTime()),
+              pace: enginePaceLine(w.pace, now.getTime()),
+            })),
+          }
+        : null,
       nightshift: app.project
         ? {
             enabled: !!openRow?.nightshift,

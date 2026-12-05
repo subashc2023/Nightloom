@@ -37,6 +37,8 @@ pub mod credentials;
 pub mod credits;
 pub mod door;
 pub mod dream;
+/// Item 1182: ChatGPT's and Gemini's plan readings — logged, paced, kept for the phone.
+pub mod engine_plan;
 pub mod evidence;
 pub mod feedback;
 pub mod flat_canary;

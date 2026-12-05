@@ -129,6 +129,7 @@
   // Item 644: the box takes the chat's model family (Opus Copper, Fable Lilac glass, others today's).
   import { composerModelId, modelFamily } from "./modelFamily";
   import { CODEX_ASIDE_COUNCIL, COMPANY_LABEL, handsOffOn, isCodex, isGemini, isOtherCli, offReason } from "./engineCaps";
+  import { enginePlan, planResetFor } from "./codexPlan";
   import { ACCOUNTS_HINT, chatgptGroup, claudeRowFrom, codexEffortLabel, codexEffortRows, codexModelLabel, codexStateLine, codexStateOf, geminiEffortLabel, geminiEffortRows, geminiGroup, GEMINI_LIST_LATER, GEMINI_NOT_INSTALLED } from "./pickerGroups";
   import { gemini, geminiModelLabel, refreshGemini } from "./geminiState.svelte";
   import { codex, refreshCodex } from "./codexState.svelte";
@@ -3217,8 +3218,11 @@
       // Item 1056 (blocker 2392): /fork in an aside — its newest exchange is where its helpers fork from.
       forkAsideHere: () => (aside ? forkAsideAt(aside, aside.turns.length - 1) : false),
       scheduleBlocked: () => scheduleBlocked ?? (scheduledFor(key) !== null ? "this chat already has a scheduled message — Edit or Cancel it first" : null),
+      // Item 1182: on a ChatGPT or Gemini chat a reset is that plan's own window's.
       scheduleTime: (kind, hhmm) =>
-        kind === "five_hour"
+        kind !== "time" && enginePlan(app.connection?.engine, app)
+          ? resetTime(planResetFor(enginePlan(app.connection?.engine, app), kind)?.resetsAt, Date.now())
+          : kind === "five_hour"
           ? resetTime(app.planUsage?.five_hour_resets_at, Date.now())
           : kind === "seven_day"
             ? resetTime(app.planUsage?.seven_day_resets_at, Date.now())

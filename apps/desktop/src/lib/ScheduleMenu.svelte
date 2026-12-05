@@ -16,7 +16,9 @@
   import { NEW_DRAFT_PREFIX } from "./drafts.svelte";
   import { floatMenu } from "./floatMenu";
   import { tip } from "./tip";
-  import { atTime, clockText, dayClockText, dueAt, resetTime, type ScheduleKind } from "./schedule";
+  import { atTime, clockText, dayClockText, dueAt, resetTime, type PlanResetOf, type ScheduleKind } from "./schedule";
+  import { enginePlan, planResetFor, resetAdjective } from "./codexPlan";
+  import { resetClock } from "./usageFigures";
   import { scheduleSend, scheduledFor, sendScheduledNow, stashChips } from "./scheduled.svelte";
   import { scheduledHere } from "./scheduleRuntime";
   import { ASIDE_DRAFT_PREFIX } from "./asides";
@@ -49,6 +51,23 @@
   const five = $derived(resetTime(app.planUsage?.five_hour_resets_at, now));
   const week = $derived(resetTime(app.planUsage?.seven_day_resets_at, now));
   const typed = $derived(atTime(when, now));
+  /** Item 1182: on a ChatGPT or Gemini chat the resets offered are that plan's windows, each by its own length —
+   *  Claude's 5-hour and week are not this chat's. */
+  const otherEngine = $derived(
+    app.connection?.engine === "codex" ? "ChatGPT" : app.connection?.engine === "gemini" ? "Gemini" : null,
+  );
+  const otherRows = $derived.by(() => {
+    const own = enginePlan(app.connection?.engine, app);
+    if (!own) return [];
+    return own.plan.windows.map((w) => ({
+      key: `${w.label}-${w.minutes ?? 0}`,
+      label: `At the ${own.name} ${resetAdjective(w.label)} reset`,
+      at: resetTime(w.resets_at, now),
+      clock: resetClock(w.resets_at, now),
+      iso: w.resets_at,
+      plan: { engine: own.engine, name: `${own.name} ${resetAdjective(w.label)} reset` } as PlanResetOf,
+    }));
+  });
   /** Item 840: a reading whose reset has gone by is not "unknown". */
   const passed = (iso: string | null | undefined): boolean => !!iso && resetTime(iso, now) === null && !Number.isNaN(Date.parse(iso));
   const noReset = (iso: string | null | undefined): string =>
@@ -81,10 +100,15 @@
   /** Item 967: `/schedule <time> <message>` runs this same pick, with the
    *  message its words gave (the box holds the command). True once held. */
   export function scheduleWords(words: string, kind: ScheduleKind, at: number): Promise<boolean> {
+    // Item 1182: on a ChatGPT or Gemini chat a reset is that plan's (`Composer`'s `scheduleTime` read its time).
+    if (otherEngine && (kind === "five_hour" || kind === "seven_day")) {
+      const r = planResetFor(enginePlan(app.connection?.engine, app), kind);
+      if (r) return pick("plan_reset", at, words, r.plan);
+    }
     return pick(kind, at, words);
   }
 
-  async function pick(kind: ScheduleKind, at: number | null, words: string = text): Promise<boolean> {
+  async function pick(kind: ScheduleKind, at: number | null, words: string = text, plan?: PlanResetOf): Promise<boolean> {
     if (at === null || allOff || starting) return false;
     const chips = $state.snapshot(attachments) as Attachment[];
     let to = key;
@@ -110,7 +134,7 @@
     const inAside = to.startsWith(ASIDE_DRAFT_PREFIX);
     const here = !inAside && app.activeSessionId === to;
     const project = here || inAside ? { id: app.project?.id ?? null, name: app.project?.name ?? null } : undefined;
-    if (scheduleSend(to, words, kind, at, persist, kept, project)) {
+    if (scheduleSend(to, words, kind, at, persist, kept, project, plan)) {
       // The backend keeps this chat's agent spec for that send (an aside forks the chat's at its time).
       if (here) scheduledHere(to);
       open = false;
@@ -171,6 +195,26 @@
   >
     <div class="sched-head hud-head">Send later</div>
     {#if allOff}<div class="sched-why">{allOff}</div>{/if}
+    {#if otherEngine}
+      <!-- Item 1182: a ChatGPT or Gemini chat's own plan resets, each window by its own length. -->
+      {#each otherRows as r (r.key)}
+        <button
+          type="button"
+          class="sched-row"
+          role="menuitem"
+          disabled={!!allOff || r.at === null}
+          onclick={() => void pick("plan_reset", r.at, text, r.plan)}
+        >
+          <span class="sched-label">{r.label}{r.at !== null && r.clock ? ` (${r.clock})` : ""}</span>
+          <span class="sched-line">{r.at === null ? noReset(r.iso) : "sends a minute after the reset"}</span>
+        </button>
+      {:else}
+        <button type="button" class="sched-row" role="menuitem" disabled>
+          <span class="sched-label">At the {otherEngine} plan's reset</span>
+          <span class="sched-line">reset time unknown — no {otherEngine} usage reading yet</span>
+        </button>
+      {/each}
+    {:else}
     <button
       type="button"
       class="sched-row"
@@ -195,6 +239,7 @@
         >{week === null ? noReset(app.planUsage?.seven_day_resets_at) : "sends a minute after the reset"}</span
       >
     </button>
+    {/if}
     <div class="sched-sep hud-rule"></div>
     <div class="sched-row at" role="group" aria-label="At a time">
       <span class="sched-label">At a time…</span>

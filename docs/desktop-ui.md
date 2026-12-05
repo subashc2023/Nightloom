@@ -2876,6 +2876,16 @@ message; nothing is sent to Codex at the moment of a rewind). So on a ChatGPT ch
   window, its mark (`30d`, `5h`, `wk`) and a two-line tip; at the limit it reads "limit" and the tip says when it
   resets. The right rail's "Plan use" (`RightRail.svelte`, `RightRailClassic.svelte` `data-chatgpt-plan`) lists
   every window with its reset; "limit reached" in its head. A failed read (signed out) clears it.
+- **Item 1182 (2026-12-05): ChatGPT's and Gemini's plans everywhere Claude's are.** Gemini's quota is
+  `agy usage --json` (the Antigravity CLI's "Show account quota usage": no turn; his Google AI Pro plan reads one
+  weekly window), `app.geminiPlan`, read as ChatGPT's (`refreshGeminiPlan`). Every reading passes through
+  `engine_plan.rs`: logged to `<config>/<engine>-plan-readings.jsonl`, each window paced by `pace.rs` (a 30-day
+  window is `Kind::Month`), kept in `<config>/<engine>-plan.json` for the phone (`GET /api/usage` `engines`). On a
+  ChatGPT or Gemini chat (`codexPlan.ts` `enginePlan`): the top bar chip and rail rows lead their tips with the pace;
+  the gauge card's plan dials are that plan's windows named by length (`engineDials`, `DialFigures.names`); the
+  new-chat dial's Plan read-out and slow hand follow the shortest window by its own length (`handWindow`); Send
+  later offers that plan's resets (`ScheduleKind` `plan_reset`, `Scheduled.plan`; still-limited checks that plan),
+  and `/schedule reset|week` maps to them; the phone's engine line and dial sheet show that plan.
 - **Send-now race** (1121 review finding 5): a steer that lands just as the reply ends is refused at once
   (`steer.rs` `refuse_if_closed`), so the window sends it as a normal message rather than waiting for the next turn.
 - **Codex's own mid-reply compaction** (finding 10) is logged when it happens (`engine.rs` `compacted_now`,

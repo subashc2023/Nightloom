@@ -29,6 +29,8 @@ pub mod seed;
 pub mod status;
 pub mod steer;
 pub mod translate;
+/// Item 1182: the Google AI Pro plan's quota (`agy usage --json`).
+pub mod usage;
 
 pub use aside::GeminiAsk;
 pub use attach::GeminiInput;

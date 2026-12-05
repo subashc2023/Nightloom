@@ -47,6 +47,9 @@ export interface DialFigures {
   stop: number | null;
   /** `$14.37`; null when nothing is known. */
   spend: { text: string; complete: boolean } | null;
+  /** Item 1182: the two plan dials' names when they are not Claude's 5 h and week (a ChatGPT "30 d", Gemini's
+   *  "Week"); absent reads as "5 h" / "Week". */
+  names?: { five?: string; week?: string };
 }
 
 /** `172k`, `1M`, `1.25M`, `840`. */

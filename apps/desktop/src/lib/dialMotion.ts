@@ -120,14 +120,20 @@ export function leftWords(ms: number): string {
   const min = Math.round(ms / 60_000);
   const h = Math.floor(min / 60);
   const m = min % 60;
+  // Item 1182: a long window (ChatGPT's 30 days, Gemini's week) in days and hours.
+  if (h >= 48) {
+    const d = Math.floor(h / 24);
+    const rh = h % 24;
+    return rh === 0 ? `${d} days` : `${d} days ${rh} h`;
+  }
   if (h === 0) return `${m} min`;
   return m === 0 ? `${h} h` : `${h} h ${m} min`;
 }
 
-/** The hover on the 5-hour hand. */
-export function windowTip(used: number | null, resetsAt: string, nowMs: number, clock: string | null): string {
+/** The hover on the 5-hour hand. Item 1182: `name` names another plan's window ("ChatGPT 30-day window"). */
+export function windowTip(used: number | null, resetsAt: string, nowMs: number, clock: string | null, name: string = "5-hour window"): string {
   const left = new Date(resetsAt).getTime() - nowMs;
-  const head = used != null ? `5-hour window: ${Math.round(used)}% used` : "5-hour window";
+  const head = used != null ? `${name}: ${Math.round(used)}% used` : name;
   if (!(left > 0)) return `${head} · it has reset`;
   return `${head} · resets${clock ? ` ${clock}` : ""} (in ${leftWords(left)})\nThe slow hand is how far through the window you are.`;
 }

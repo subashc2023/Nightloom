@@ -44,6 +44,12 @@ export interface ReadingsInput {
   vault: number;
   chats: number;
   plan: { five: number; week: number | null; resets: string | null } | null;
+  /** Item 1182: on a ChatGPT or Gemini chat, that plan's windows by their own length (`codexPlan.ts`). */
+  enginePlan?: {
+    name: string;
+    windows: { label: string; mark: string; pct: number; resets: string | null; pace: string | null }[];
+    limit: boolean;
+  } | null;
   nightshift: {
     enabled: boolean;
     live: boolean;
@@ -143,6 +149,24 @@ export function readings(i: ReadingsInput): Reading[] {
       sub: i.plan.resets ? `resets ${i.plan.resets}` : "account-wide",
       ok: false,
       warn: false,
+    });
+  }
+
+  // Item 1182: a ChatGPT or Gemini chat's own plan, each window by its own length; the tightest's reset and pace below.
+  const ep = i.enginePlan;
+  if (!i.plan && ep && ep.windows.length > 0) {
+    const top = ep.windows.reduce((a, w) => (w.pct > a.pct ? w : a), ep.windows[0]);
+    out.push({
+      key: "plan",
+      label: `${ep.name} plan`,
+      short: ep.limit ? "limit" : ep.windows.map((w) => `${w.pct}% ${w.mark}`).join(" · "),
+      value: ep.windows.map((w) => `${w.label} ${w.pct}%`).join(" · "),
+      sub: ep.limit
+        ? `limit reached${top.resets ? ` · resets ${top.resets}` : ""}`
+        : top.pace ?? (top.resets ? `resets ${top.resets}` : "account-wide"),
+      ok: false,
+      warn: ep.limit,
+      title: [top.resets ? `${top.label} resets ${top.resets}` : null, top.pace].filter(Boolean).join("\n") || undefined,
     });
   }
 

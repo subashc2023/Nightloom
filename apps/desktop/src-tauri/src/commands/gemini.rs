@@ -116,6 +116,21 @@ pub(crate) async fn gemini_status() -> Result<GeminiStatus, String> {
     Ok(gemini::gemini_status().await)
 }
 
+/// Item 1182: the Google AI Pro plan's quota windows (`agy usage --json`:
+/// no turn, nothing spent), paced and kept for the phone as ChatGPT's are.
+/// `Err` is a sentence (not installed, signed out, no answer).
+#[tauri::command]
+pub(crate) async fn gemini_plan_usage()
+-> Result<nightloom_service::codex::limits::CodexPlan, String> {
+    let configured = status::configured_binary();
+    let binary =
+        status::find_binary(&configured).ok_or_else(|| status::not_installed(&configured))?;
+    let plan = gemini::usage::read(&binary).await?;
+    tokio::task::spawn_blocking(move || nightloom_service::engine_plan::paced("gemini", plan))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// The Gemini models the last session offered (cached by every turn);
 /// empty before the first Gemini turn — the picker then has the CLI's
 /// default only (`models.rs` says why no session is started to ask).
