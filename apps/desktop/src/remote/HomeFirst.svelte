@@ -423,12 +423,16 @@
   let stageRef = $state<{ showWatching: () => void } | null>(null);
   async function jump(id: "needs" | "running" | "done" | "recent") {
     if ((id === "running" && runCount === 0) || (id === "done" && doneRows.length === 0)) return;
-    if (!watching) {
+    const switched = !watching;
+    if (switched) {
       stageRef?.showWatching();
       await tick();
+      // The sections just drew above the stage: let that layout settle, then jump (a smooth scroll started in the same
+      // frame was cut short — measured in the harness: the Needs section ended 721 px above the screen).
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
     }
     const el = scroller?.querySelector(`#p2-${id}`);
-    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+    el?.scrollIntoView({ behavior: switched ? "auto" : "smooth", block: "start" });
   }
   let scroller = $state<HTMLElement | null>(null);
   let restored = false;
@@ -1414,6 +1418,8 @@
   .h-sec {
     max-width: 760px;
     margin: 14px auto 0;
+    /* Item 1175: a tile's jump lands its section under the sticky top bar (52 px), not behind it (measured: top 0). */
+    scroll-margin-top: 62px;
   }
   .h-head {
     display: flex;
