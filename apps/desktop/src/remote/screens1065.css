@@ -169,6 +169,14 @@
 .b5-hrow .h-hseen svg { width: 13px; height: 13px; }
 .b5-hrow .h-hseen:hover { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
 .b5-hrow .h-hseen:active { transform: scale(0.86); }
+/* Blocker 2479: a run of identical rows is one row with its count (the mono read-out the rows' times use) and a
+   chevron that turns as its fold opens; the fold's rows (each keeps its own ground, over its swipe's Clear) sit
+   under a rule. */
+.b5-run .b5-x { margin-right: -4px; }
+.b5-run .b5-runchev { transition: transform 200ms var(--p2-ease); }
+.b5-run.open .b5-runchev { transform: rotate(90deg); }
+.b5-fold { border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent); }
+@media (prefers-reduced-motion: reduce) { .b5-run .b5-runchev { transition: none; } }
 .b5-caught { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 0 10px; }
 .b5-caught b { font-size: 16px; font-weight: 600; margin-top: 4px; color: var(--ink); }
 .b5-caught small { font: 11.5px var(--mono); color: var(--dim); }

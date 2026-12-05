@@ -263,10 +263,12 @@ export interface HomeKept {
   handledOpen: boolean;
   /** Item 946: rows he marked seen one at a time, by key (`handledRows`); "Mark all seen" clears what it covers. */
   marked: Record<string, number>;
+  /** Blocker 2479: the folds of repeated Handled rows he opened, by run key (`handledRuns`). */
+  runs: Record<string, number>;
 }
 
 export function emptyHomeKept(): HomeKept {
-  return { scroll: 0, folds: {}, scanRead: null, scanFoldFor: null, handledOpen: false, marked: {} };
+  return { scroll: 0, folds: {}, scanRead: null, scanFoldFor: null, handledOpen: false, marked: {}, runs: {} };
 }
 
 const SECTIONS: HomeSection[] = ["needs", "scan", "done", "running", "sources", "held"];
@@ -285,6 +287,7 @@ export function readHomeKept(v: unknown): HomeKept {
   if (typeof o.scanFoldFor === "string" && o.scanFoldFor) out.scanFoldFor = o.scanFoldFor;
   if (o.handledOpen === true) out.handledOpen = true;
   if (o.marked && typeof o.marked === "object" && !Array.isArray(o.marked)) for (const k of Object.keys(o.marked as object).slice(0, 400)) out.marked[k] = 1;
+  if (o.runs && typeof o.runs === "object" && !Array.isArray(o.runs)) for (const k of Object.keys(o.runs as object).slice(0, 100)) out.runs[k] = 1;
   return out;
 }
 

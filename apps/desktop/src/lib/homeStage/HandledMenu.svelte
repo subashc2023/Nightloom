@@ -15,13 +15,17 @@
   import { clock, dateLabel, feedTag } from "../home";
   import Btn from "./Btn.svelte";
   import Detail from "./Detail.svelte";
-  import { bag } from "./stageState.svelte";
-  import { handledRows, pruneMarked, unseenWords } from "./watch";
+  import { bag, reveal } from "./stageState.svelte";
+  import { handledRows, handledRuns, pruneMarked, pruneRuns, unseenWords, type HandledRow } from "./watch";
+  import type { FeedRow } from "../home";
   import { arriveWhen } from "./arrive";
   import { classic } from "../layout.svelte";
 
-  const ui = bag("handled", { open: false, scroll: 0, row: null as string | null, marked: {} as Record<string, number> });
+  // Blocker 2479: `runs` holds the folds he opened (a run of identical rows shown as one row with a count), kept
+  // with the rest of the list's place, so a fold he opened is still open after leaving Home and coming back.
+  const ui = bag("handled", { open: false, scroll: 0, row: null as string | null, marked: {} as Record<string, number>, runs: {} as Record<string, number> });
   const h = $derived(handledRows(home.rows, home.seenAt, ui.marked));
+  const runs = $derived(handledRuns(h.list));
   /** Item 873: a feed row's project is its id; his name for it, "Home" when none. */
   const placeName = (id: string | null) => (id ? (app.projects.find((p) => p.id === id)?.name ?? (app.project?.id === id ? app.project.name : id)) : "Home");
   const feedLight = (kind: string) =>
@@ -43,6 +47,21 @@
     ui.row = ui.row === key ? null : key;
     if (unseen) mark(key);
   }
+  function toggleRun(key: string) {
+    const { [key]: was, ...rest } = ui.runs;
+    ui.runs = was ? rest : { ...ui.runs, [key]: 1 };
+  }
+  /** The fold row's check marks every row in it seen. */
+  function markRun(rows: HandledRow<FeedRow>[]) {
+    const add: Record<string, number> = {};
+    for (const r of rows) if (r.unseen && !ui.marked[r.key]) add[r.key] = 1;
+    if (Object.keys(add).length) ui.marked = { ...ui.marked, ...add };
+  }
+  // Folds no longer on the list (their rows left the feed) are let go.
+  $effect(() => {
+    const kept = pruneRuns(ui.runs, runs);
+    if (home.rows.length && kept !== ui.runs) ui.runs = kept;
+  });
   async function all() {
     await markHomeSeen();
     ui.marked = pruneMarked(ui.marked, home.rows, home.seenAt);
@@ -121,7 +140,7 @@
         {#if h.unseen}<Btn small icon="check" disabled={home.marking} tip={"Every row is seen\nThey stay listed"} onclick={() => void all()}>Mark all seen</Btn>{/if}
       </div>
       <div class="hm-list" use:place>
-        {#each h.list as r, i (r.key)}
+        {#snippet one(r: HandledRow<FeedRow>, i: number)}
           {@const f = r.row}
           {@const where = placeName(f.project)}
           <!-- Item 873: what each one was — its chat's title (the row's label) and where — not "Finished" alone. -->
@@ -139,6 +158,33 @@
             <Detail rows={[["When", `${dateLabel(f.at)}, ${clock(f.at)}`], ["What", `${feedTag(f.kind)} — ${f.line}`], ["Where", where], ...(f.label ? ([["From", f.label]] as [string, string][]) : [])]}>
               {#if f.chat}<Btn small icon="chat" onclick={() => (mark(r.key), void openRun({ session: f.chat!, project: f.project, onScreen: false }))}>Open chat</Btn>{/if}
             </Detail>
+          {/if}
+        {/snippet}
+        {#each runs as run, i (run.key)}
+          {#if run.rows.length === 1}
+            {@render one(run.rows[0], i)}
+          {:else}
+            {@const f = run.rows[0].row}
+            {@const where = placeName(f.project)}
+            {@const isOpen = !!ui.runs[run.key]}
+            <!-- Blocker 2479: a run of identical rows is one row with its count; a click opens it to each row. -->
+            <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+            <div class="h9-item h9-open hm-row hm-run" class:seen={!run.unseen} class:isopen={isOpen} style:--i={Math.min(i, 8)} aria-expanded={isOpen} data-handled-run use:press onclick={() => toggleRun(run.key)}>
+              <i class="hm-light {run.unseen ? feedLight(f.kind) : 'off'}"></i>
+              <span class="hm-main">
+                <span class="hm-ft">{f.label ?? plainLine(f.line)}</span>
+                <span class="hm-fsub">{f.label ? plainLine(f.line) : feedTag(f.kind)} · {where}</span>
+              </span>
+              <b class="h9-mono h9-num hm-x" aria-label="{run.rows.length} times">×{run.rows.length}</b>
+              <span class="h9-chev" aria-hidden="true">›</span>
+              <span class="h9-mono h9-dim hm-at" use:tip={`Last ${clock(f.at)}\nFirst ${clock(run.rows[run.rows.length - 1].row.at)}`}>{clock(f.at)}</span>
+              {#if run.unseen}<button class="hm-seen" aria-label="Mark all {run.rows.length} seen — {f.label ?? f.line}" use:tip={`Mark all ${run.rows.length} seen\nThey stay listed`} onclick={(e) => (e.stopPropagation(), markRun(run.rows))}><Icon name="check" size={12} /></button>{:else}<span class="hm-seen gap" aria-hidden="true"></span>{/if}
+            </div>
+            {#if isOpen}
+              <div class="hm-fold" use:reveal data-handled-fold>
+                {#each run.rows as r, j (r.key)}{@render one(r, j)}{/each}
+              </div>
+            {/if}
           {/if}
         {/each}
         {#if h.more > 0}<span class="h9-dim hm-none">{h.more} older, seen — not shown</span>{/if}
@@ -183,12 +229,17 @@
   .hm-light.warn { background: var(--partial); box-shadow: 0 0 7px color-mix(in srgb, var(--partial) 70%, transparent); }
   .hm-light.bad { background: var(--failed); box-shadow: 0 0 7px color-mix(in srgb, var(--failed) 70%, transparent); }
   .hm-light.live { background: var(--signal); box-shadow: 0 0 6px color-mix(in srgb, var(--signal) 65%, transparent); }
+  /* Blocker 2479: the fold row's count is a mono read-out, like Home's other counts; its rows open under it with
+     the stage's own unfold (h9-unfold, the same motion as a row's detail), on a thread back to the fold row. */
+  .hm-x { flex: none; font-size: 11px; font-weight: 500; color: var(--accent-ink); letter-spacing: 0.02em; }
+  .hm-run.seen .hm-x { color: var(--ink2); }
+  .hm-fold { margin: 0 0 4px 12px; padding-left: 4px; border-left: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); animation: h9-unfold 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both; transform-origin: top; }
   .hm-none { display: block; padding: 8px 6px 4px; font-size: 12px; }
   /* Classic and calm: the same button and list, plain — no glow, no drop. */
   :global([data-layout="classic"]) .hm-btn.on, :global([data-light="calm"]) .hm-btn.on { box-shadow: none; }
   :global([data-layout="classic"]) .hm-n, :global([data-light="calm"]) .hm-n { box-shadow: none; }
   :global([data-layout="classic"]) .hm-light, :global([data-light="calm"]) .hm-light { box-shadow: none; }
   :global([data-layout="classic"]) .hm-light.off, :global([data-light="calm"]) .hm-light.off { box-shadow: inset 0 0 0 1.5px var(--line2); }
-  :global([data-layout="classic"]) .hm-row { animation: none; }
-  @media (prefers-reduced-motion: reduce) { .hm-row { animation: none; } .hm-chev { transition: none; } }
+  :global([data-layout="classic"]) .hm-row, :global([data-layout="classic"]) .hm-fold { animation: none; }
+  @media (prefers-reduced-motion: reduce) { .hm-row, .hm-fold { animation: none; } .hm-chev { transition: none; } }
 </style>

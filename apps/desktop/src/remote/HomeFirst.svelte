@@ -51,7 +51,7 @@
   import JobApproval from "./JobApproval.svelte";
   import JobRunConfirm from "./JobRunConfirm.svelte";
   import BlockerAnswer from "./BlockerAnswer.svelte";
-  import { handledRows, pruneMarked } from "../lib/homeStage/watch";
+  import { handledRows, handledRuns, pruneMarked, pruneRuns } from "../lib/homeStage/watch";
   import NotifyDrop from "./NotifyDrop.svelte"; // Item 1065: Notifications 2
   import { loadCleared, pruneCleared, saveCleared, shownRows } from "./screens1065";
   import type { PushHost } from "./push";
@@ -334,8 +334,9 @@
     }
   });
   function clearRow(key: string) {
+    const keys = runKeys(key);
     markOne(key);
-    cleared = { ...cleared, [key]: 1 };
+    cleared = { ...cleared, ...Object.fromEntries(keys.map((k) => [k, 1])) };
     saveCleared(cleared);
   }
   /** The drop opened from another door (the drawer's Notifications, a push link): the push card first. */
@@ -352,10 +353,34 @@
     if (!kept.handledOpen) bellPush = false;
   });
   function markOne(key: string) {
-    if (kept.marked[key]) return;
-    kept = { ...kept, marked: { ...kept.marked, [key]: 1 } };
+    const keys = runKeys(key).filter((k) => !kept.marked[k]);
+    if (!keys.length) return;
+    kept = { ...kept, marked: { ...kept.marked, ...Object.fromEntries(keys.map((k) => [k, 1])) } };
     saveHomeKept(kept);
   }
+  // ---- Blocker 2479: a run of identical Handled rows is one row with its count; tapped, it opens to each ----
+  // The bell's fold and the Done card's fold of one run open on their own ("done:" before the Done card's key).
+  const bellRuns = $derived(handledRuns(shown.rows));
+  /** A run's rows' keys (a lone row: its own key). */
+  function runKeys(key: string): string[] {
+    if (!key.startsWith("run:")) return [key];
+    const k = key.replace(/^done:/, "");
+    return [...bellRuns, ...doneRuns].find((r) => r.key === k)?.rows.map((h) => h.key) ?? [];
+  }
+  function toggleRun(key: string) {
+    const { [key]: was, ...rest } = kept.runs;
+    kept = { ...kept, runs: was ? rest : { ...kept.runs, [key]: 1 } };
+    saveHomeKept(kept);
+  }
+  // Folds whose run has left the list (cleared, or out of the feed) are let go, so the kept place does not grow.
+  $effect(() => {
+    if (!feed) return;
+    const next = pruneRuns(kept.runs, [...bellRuns, ...doneRuns.map((r) => ({ key: "done:" + r.key }))]);
+    if (next !== kept.runs) {
+      kept = { ...kept, runs: next };
+      saveHomeKept(kept);
+    }
+  });
   // ---- Item 1048: the round-2 Home ----
   let now = $state(Date.now());
   const nowTimer = setInterval(() => (now = Date.now()), 30_000);
@@ -363,6 +388,7 @@
   const runCount = $derived(running?.chats.length ?? 0);
   const doneWin = $derived(doneWindow(now));
   const doneRows = $derived(handled.list.filter((h) => inWindow(h.row.at, doneWin.from)));
+  const doneRuns = $derived(handledRuns(doneRows));
   const todayCount = $derived(chatsToday(recent, now));
   type Detail = { kind: "run"; c: RunningChat } | { kind: "need"; row: NeedRow } | { kind: "done"; h: (typeof handled.list)[number] };
   let detail = $state<Detail | null>(null);
@@ -875,13 +901,34 @@
   <div class="h-sec" data-home-section="done" id="p2-done">
     <div class="p2-eb k-done">{doneWin.label} <span class="n">{doneRows.length}</span><button class="p2-bt" onclick={toggleHandled}>See all</button></div>
     <div class="p2-rc p2-g p2-rail">
-      {#each doneRows.slice(0, 3) as h, i (h.key)}
+      {#snippet doneRow(h: (typeof doneRows)[number], i: number)}
         {@const m = doneMark(h.row.kind)}
         <button class="p2-r" onclick={() => (detail = { kind: "done", h })} style:--d="{i * 0.1}s">
           <span class="p2-nd" class:done={m.tone !== "bad"} class:failed={m.tone === "bad"}>{#if m.tone !== "bad"}<P2Icon name="check" />{/if}</span>
           <span class="p2-rb"><b class="p2-rv {m.tone === 'bad' ? 'k-failed' : 'k-done'}">{h.row.label ?? m.mark}</b><small>{plainLine(h.row.line)}</small></span>
           <span class="p2-ts {m.tone === 'bad' ? 'k-failed' : 'k-done'}">{clock12(Date.parse(h.row.at))}</span><P2Icon name="chev" cls="p2-chev" />
         </button>
+      {/snippet}
+      {#each doneRuns.slice(0, 3) as run, i (run.key)}
+        {#if run.rows.length === 1}
+          {@render doneRow(run.rows[0], i)}
+        {:else}
+          {@const h = run.rows[0]}
+          {@const m = doneMark(h.row.kind)}
+          {@const open = !!kept.runs["done:" + run.key]}
+          <!-- Blocker 2479: a run of identical rows is one row with its count; tapped, it opens to each row. -->
+          <button class="p2-r h-run" class:open onclick={() => toggleRun("done:" + run.key)} aria-expanded={open} style:--d="{i * 0.1}s" data-done-run>
+            <span class="p2-nd" class:done={m.tone !== "bad"} class:failed={m.tone === "bad"}>{#if m.tone !== "bad"}<P2Icon name="check" />{/if}</span>
+            <span class="p2-rb"><b class="p2-rv {m.tone === 'bad' ? 'k-failed' : 'k-done'}">{h.row.label ?? m.mark}</b><small>{plainLine(h.row.line)}</small></span>
+            <span class="p2-ts k-need" aria-label="{run.rows.length} times">×{run.rows.length}</span>
+            <span class="p2-ts {m.tone === 'bad' ? 'k-failed' : 'k-done'}">{clock12(Date.parse(h.row.at))}</span><P2Icon name="chev" cls="p2-chev h-runchev" />
+          </button>
+          {#if open}
+            <div class="h-fold h-runfold" transition:slide={{ duration: ms(240) }} data-done-fold>
+              {#each run.rows as k, j (k.key)}{@render doneRow(k, j)}{/each}
+            </div>
+          {/if}
+        {/if}
       {/each}
     </div>
   </div>
@@ -968,10 +1015,13 @@
   <!-- Item 1065, Notifications 2 (his pick of round 2): a drop from the bell that unrolls and deals its rows in, as tall
        as they need up to the full screen; swipe a row left to clear it; push is its last card. -->
   <NotifyDrop
-    rows={shown.rows.map((h) => {
-      const r = h.row;
-      const m = doneMark(r.kind);
-      return { key: h.key, unseen: h.unseen, label: r.label ?? "A chat", sub: `${m.mark} · ${plainLine(r.line)}`, when: shortWhen(r.at), tone: m.tone === "ok" ? "ok" : m.tone === "bad" ? "bad" : "need", opens: !!r.chat };
+    rows={bellRuns.map((run) => {
+      const drop = (h: (typeof run.rows)[number]) => {
+        const r = h.row;
+        const m = doneMark(r.kind);
+        return { key: h.key, unseen: h.unseen, label: r.label ?? "A chat", sub: `${m.mark} · ${plainLine(r.line)}`, when: shortWhen(r.at), tone: (m.tone === "ok" ? "ok" : m.tone === "bad" ? "bad" : "need") as "ok" | "bad" | "need", opens: !!r.chat };
+      };
+      return run.rows.length === 1 ? drop(run.rows[0]) : { ...drop(run.rows[0]), key: run.key, unseen: run.unseen > 0, kids: run.rows.map(drop), open: !!kept.runs[run.key] };
     })}
     unseen={handled.unseen}
     older={handled.more + shown.cleared}
@@ -981,6 +1031,7 @@
     onmarkone={markOne}
     onmarkall={markSeen}
     onclear={clearRow}
+    ontogglerun={toggleRun}
     onopenrow={(key) => {
       const h = handled.list.find((x) => x.key === key);
       if (!h) return;
@@ -1449,6 +1500,22 @@
   }
   .h-chev.shut {
     transform: none;
+  }
+  /* Blocker 2479: a folded run's chevron turns as its fold opens; its rows sit under it on the rows' own rule. */
+  :global(.h-run .h-runchev) {
+    transition: transform 0.2s var(--p2-ease);
+  }
+  :global(.h-run.open .h-runchev) {
+    transform: rotate(90deg);
+  }
+  .h-runfold {
+    border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+    background: color-mix(in srgb, var(--well) 45%, transparent);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(.h-run .h-runchev) {
+      transition: none;
+    }
   }
   .h-count {
     min-width: 20px;
