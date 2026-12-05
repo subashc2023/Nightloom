@@ -133,7 +133,8 @@ call GET '/api/search'
 call GET '/api/notes?scope=project'
 # Item 1050: a host with no open project has no shared notes folder and says
 # so with a 409 (the away server between chats); that is an answer, not a fault.
-if [ "$STATUS" = 409 ] && [ -z "${ACTIVE:-}" ]; then
+# Item 1175: an open chat with no project (an unfiled chat) answers the same.
+if [ "$STATUS" = 409 ] && grep -q 'no project is open' "$BODY"; then
   pass "GET /api/notes is 409 with no project open"
 else
   expect "GET /api/notes" notes 'type == "array"'
