@@ -419,8 +419,14 @@
   }
   /** B4: the card that was just allowed shows "Allowed" a moment before it leaves. */
   let allowedKey = $state<string | null>(null);
-  function jump(id: "needs" | "running" | "done" | "recent") {
+  /** Item 1175: the stage, so a tile pressed while a task tab is in focus brings Watching (and its sections) back. */
+  let stageRef = $state<{ showWatching: () => void } | null>(null);
+  async function jump(id: "needs" | "running" | "done" | "recent") {
     if ((id === "running" && runCount === 0) || (id === "done" && doneRows.length === 0)) return;
+    if (!watching) {
+      stageRef?.showWatching();
+      await tick();
+    }
     const el = scroller?.querySelector(`#p2-${id}`);
     el?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -520,19 +526,27 @@
     }
   }
 
+  /** Item 1175: the blocker being read (its Answer says "Reading…" and a second tap waits). */
+  let blockerReading = $state<string | null>(null);
   async function showBlocker(b: HeldBlockerWire) {
     const k = `${b.project}:${b.id}`;
-    if (openBlocker === k) {
+    if (blockerReading === k) return;
+    if (openBlocker === k && blockerViews[k]) {
       openBlocker = null;
       return;
     }
     openBlocker = k;
     if (blockerViews[k]) return;
+    blockerReading = k;
     try {
       blockerViews = { ...blockerViews, [k]: await ns.blocker(b.project, b.id) };
     } catch {
-      blockerViews = { ...blockerViews, [k]: null };
+      // Item 1175: a read that failed leaves the row closed, so the next tap reads again (it used to close a box
+      // that never opened — two taps for one retry).
+      if (openBlocker === k) openBlocker = null;
       onnote("Could not read the blocker — try again");
+    } finally {
+      if (blockerReading === k) blockerReading = null;
     }
   }
 
@@ -780,7 +794,7 @@
           {#if openBlocker === k && blockerViews[k]}
             <BlockerAnswer {ns} project={b.project} blocker={blockerViews[k]!} live={false} onanswered={() => { openBlocker = null; void load(); }} />
           {:else}
-            <div class="nd-btns"><button class="p2-a" onclick={() => showBlocker(b)}>Answer</button></div>
+            <div class="nd-btns"><button class="p2-a" class:off={blockerReading === k} aria-busy={blockerReading === k} onclick={() => showBlocker(b)}>{blockerReading === k ? "Reading…" : "Answer"}</button></div>
           {/if}
         {:else if row.kind === "question" && row.chat && !req}
           <!-- A turn-end question: his reply is the next message, kept as the chat's own draft. -->
@@ -824,7 +838,7 @@
               {#if openBlocker === k && blockerViews[k]}
                 <BlockerAnswer {ns} project={b.project} blocker={blockerViews[k]!} live={false} onanswered={() => { openBlocker = null; void load(); }} />
               {:else}
-                <div class="nd-btns"><button class="p2-a" onclick={() => showBlocker(b)}>Answer</button></div>
+                <div class="nd-btns"><button class="p2-a" class:off={blockerReading === k} aria-busy={blockerReading === k} onclick={() => showBlocker(b)}>{blockerReading === k ? "Reading…" : "Answer"}</button></div>
               {/if}
             </div>
           {/if}
@@ -906,7 +920,7 @@
 
   <!-- Item 845: Home's stage (Watching, the brief, Home's tasks, Chat) — kept, below the cards. -->
   <div class="p2-eb">Home's desk</div>
-  <HomeStage {client} {home} {scan} needs={total} {fil} tick={bump} bind:watching bind:where={stageWhere} onopen={(c, p) => onopen(c, p)} {onnote} />
+  <HomeStage {client} {home} {scan} needs={total} {fil} bind:this={stageRef} tick={bump} bind:watching bind:where={stageWhere} onopen={(c, p) => onopen(c, p)} {onnote} />
 
   <!-- 5. Tell Home: the box stays, under everything (item 1048: under Home's stage). -->
   <div class="h-sec tell" data-home-section="tell">
