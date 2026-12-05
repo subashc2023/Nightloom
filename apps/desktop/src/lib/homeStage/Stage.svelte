@@ -297,6 +297,23 @@
     stage.focus = id;
     setTimeout(() => (picked = false), 0);
   }
+  // Item 1175: the tab row from the keyboard — ← and → move to the next tab and show it (a tab list's keys), Delete
+  // or Backspace closes the task tab in focus (the × beside its name; Home's work goes on).
+  function tabKey(e: KeyboardEvent, id: string) {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const ids = row.map((t) => t.id);
+      const i = ids.indexOf(id);
+      const next = ids[(i + (e.key === "ArrowRight" ? 1 : ids.length - 1)) % ids.length];
+      if (!next || next === id) return;
+      e.preventDefault();
+      pick(next);
+      chips[next]?.focus();
+    } else if ((e.key === "Delete" || e.key === "Backspace") && focus.id === id && taskOf(id)) {
+      e.preventDefault();
+      void close(taskOf(id)!);
+    }
+  }
   async function close(t: HomeTask) {
     if (focus.id === `task:${t.id}`) pick("watch");
     await closeTask(t.id);
@@ -320,7 +337,7 @@
   <div class="h9-tabs" role="tablist">
     {#each row as t (t.id)}
       {@const ready = fk.ready.includes(t.id) && focus.id !== t.id}
-      <button class="h9-tab" class:on={focus.id === t.id} class:ready class:two={second?.id === t.id} role="tab" aria-selected={focus.id === t.id} bind:this={chips[t.id]} onclick={() => pick(t.id)} use:tip={`${t.name}\n${t.needs > 0 ? `${t.needs} need${t.needs === 1 ? "s" : ""} you` : `${def(t.view).name} view`}`}>
+      <button class="h9-tab" class:on={focus.id === t.id} class:ready class:two={second?.id === t.id} role="tab" aria-selected={focus.id === t.id} bind:this={chips[t.id]} onclick={() => pick(t.id)} onkeydown={(e) => tabKey(e, t.id)} use:tip={`${t.name}\n${t.needs > 0 ? `${t.needs} need${t.needs === 1 ? "s" : ""} you` : `${def(t.view).name} view`}`}>
         <Icon name={def(t.view).icon} size={13} /><span class="tn">{t.name}</span>
         {#if t.live}<i class="pulse" class:amber={t.needs > 0}></i>{/if}
         {#if t.needs > 0}<span class="cnt" aria-label="{t.needs} need you">{t.needs}</span>{/if}
