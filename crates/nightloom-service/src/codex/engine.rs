@@ -67,10 +67,11 @@ pub struct CodexSpec {
     /// thread is started, resumed or forked into this process.
     pub auto_compact: bool,
     /// Item 1177: a scheduled job's hold. `Some(true)`: the turn runs in
-    /// Codex's read-only sandbox (the web still reachable) and asks for
-    /// anything past it, which the job's approver refuses in the Chat
-    /// policy's words (`jobs::HeldApprover`, item 1177g) — so the job's
-    /// card asks him, as on Claude; `Some(false)`: the workspace sandbox
+    /// Codex's read-only sandbox (the web still reachable) under
+    /// `untrusted` — only Codex's known-safe reading commands run unasked;
+    /// anything else asks first, and the job's approver refuses it in the
+    /// Chat policy's words (`jobs::HeldApprover`, item 1177g) — so the
+    /// job's card asks him, as on Claude; `Some(false)`: the workspace sandbox
     /// again, never asking (an approved job); `None`: the thread's own
     /// (every chat he drives).
     pub read_only: Option<bool>,
@@ -79,10 +80,13 @@ pub struct CodexSpec {
 impl CodexSpec {
     fn approval_policy(&self) -> &'static str {
         match self.read_only {
-            // Item 1177g: a held job's turn asks, so a change it wanted is
-            // refused on the record (`jobs::refused_in`) rather than never
-            // tried.
-            Some(true) => "on-request",
+            // Item 1177g: a held job's turn asks before anything but a
+            // known-safe read, so a change it wanted is refused on the
+            // record (`jobs::refused_in`). Measured 2026-12-05 10:42 AM:
+            // under "on-request" gpt-6-luna ran `echo hi > f` in the
+            // read-only sandbox, got "operation not permitted" and never
+            // asked — nothing on the record, no card.
+            Some(true) => "untrusted",
             Some(false) => "never",
             None if self.approval => "on-request",
             None => "never",
@@ -1492,7 +1496,8 @@ mod tests {
     }
 
     /// Item 1177: a scheduled job's hold rides on each turn — read-only
-    /// (web on) before he approves, asking past it (item 1177g); the
+    /// (web on) before he approves, asking before all but a safe read
+    /// (`untrusted`, item 1177g); the
     /// workspace sandbox after, never asking — whatever the rail's
     /// approval switch says.
     #[tokio::test]
@@ -1506,7 +1511,7 @@ mod tests {
         let (out, _) = run(&engine, &mut session, "check", &cancel, &allow()).await;
         assert!(!out.is_error);
         let turn = &fake.requests("turn/start")[0]["params"];
-        assert_eq!(turn["approvalPolicy"], "on-request");
+        assert_eq!(turn["approvalPolicy"], "untrusted");
         assert_eq!(
             turn["sandboxPolicy"],
             json!({"type": "readOnly", "networkAccess": true})
