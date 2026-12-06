@@ -54,13 +54,14 @@ export function driveKey(chat: string | null | undefined, input: unknown, what: 
 export const DRIVE_DECLINED =
   "The user declined to take the page. Do not ask again in this reply unless they say to; carry on without it or say what you could not do.";
 
-export const DRIVE_HEAD = "Home asks you to take the page";
+// Item 1203: served in every chat with Claude's browser, not Home's alone — the words say Claude.
+export const DRIVE_HEAD = "Claude asks you to take the page";
 /** No reason given by the model. */
 export const DRIVE_NO_WHY = "It did not say what to do there.";
 /** The card's one line on what happens. */
 export const DRIVE_WHERE = "Claude's browser waits while you have it. Nothing is read or clicked until you hand it back.";
-/** No browser to take: Home called before opening a page. */
-export const DRIVE_NO_BROWSER = "Claude's browser is not open in this chat, so there is no page to take. Decline, or reply to tell Home to open the page first.";
+/** No browser to take: Claude called before opening a page. */
+export const DRIVE_NO_BROWSER = "Claude's browser is not open in this chat, so there is no page to take. Decline, or reply to tell Claude to open the page first.";
 /** After Take control, back on the card. */
 export const DRIVE_TOOK = "You took the page. Hand it back when you are done there.";
 /** The phone's line: the Mac's browser cannot be driven from it. */
@@ -68,6 +69,6 @@ export const DRIVE_PHONE = "Open Nightloom on your Mac to take the page.";
 
 /** The buttons' tips (two short lines at most). */
 export const TAKE_TIP = "Opens Claude's browser tab, held for you.\nClaude waits.";
-export const HAND_BACK_TIP = "Gives the browser back.\nHome gets the page you left it on and your note.";
-export const DRIVE_LATER_TIP = "Home does the rest of the task first,\nthen asks you again.";
-export const DRIVE_DECLINE_TIP = "Home carries on without it.";
+export const HAND_BACK_TIP = "Gives the browser back.\nClaude gets the page you left it on and your note.";
+export const DRIVE_LATER_TIP = "Claude does the rest of the task first,\nthen asks you again.";
+export const DRIVE_DECLINE_TIP = "Claude carries on without it.";

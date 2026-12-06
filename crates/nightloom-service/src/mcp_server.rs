@@ -143,7 +143,8 @@ const INCOGNITO_INSTRUCTIONS: &str = "Nightloom's tools. For the whole text of a
 pub(crate) const BROWSER_INSTRUCTION: &str = " Your browser (playwright) is headless: the user \
      sees it only as a tab inside Nightloom, from the Claude's browser chip above their message \
      box — never a separate window, the Dock or Cmd+Tab. For a sign-in or anything needing their \
-     hands, use ask_user_to_drive if you have it; else ask them to open the chip, do it, and tell you.";
+     hands, call mcp__nightloom__ask_user_to_drive if listed; else ask them to open the chip, do it, \
+     and tell you.";
 
 /// The sentence for `send_file` (nightshift backlog 343), present only when
 /// the server serves it — a server started with `--root`. On this engine
@@ -363,10 +364,15 @@ fn instructions_for(tools: &[Box<dyn Tool>]) -> String {
     {
         out.push_str(crate::home::reminders::INSTRUCTION);
     }
-    // Item 872 step 5: `ask_user_to_drive`, where it is served.
+    // Item 872 step 5: `ask_user_to_drive`'s longer sentence, Home's chats
+    // only. Item 1203 serves the tool in every chat; the others read
+    // [`BROWSER_INSTRUCTION`]'s clause on it, so their prefix grows less.
     if tools
         .iter()
         .any(|t| t.def().name == crate::home::drive::TOOL)
+        && tools
+            .iter()
+            .any(|t| t.def().name == crate::home::tasks::TOOL)
     {
         out.push_str(crate::home::drive::INSTRUCTION);
     }
@@ -1313,15 +1319,12 @@ pub async fn serve(
             args.preview.clone(),
         )));
     }
-    // `ask_user_to_drive` (item 872 step 5): where Home's stage is served
-    // and the chat's directory is named — its gate's hook and the turn's
-    // hand-back note both live there. After the Reminders writer, so the
-    // tools above keep their places.
-    if let (Some(dir), None) = (&args.budget_dir, &args.dream)
-        && tools
-            .iter()
-            .any(|t| t.def().name == crate::home::tasks::TOOL)
-    {
+    // `ask_user_to_drive` (item 872 step 5): where the chat's directory is
+    // named — its gate's hook and the turn's hand-back note both live
+    // there. ~~Home's chats only~~ (until 2026-12-06): item 1203, his bug —
+    // every chat has Claude's browser, so every chat can hand him the page.
+    // After the Reminders writer, so the tools above keep their places.
+    if let (Some(dir), None) = (&args.budget_dir, &args.dream) {
         tools.push(Box::new(crate::home::drive::AskUserToDrive::new(
             dir.clone(),
         )));
@@ -2674,7 +2677,13 @@ mod tests {
     #[test]
     fn the_browser_sentence_names_the_tab_and_the_hand_over() {
         let s = BROWSER_INSTRUCTION;
-        for must in ["headless", "tab inside Nightloom", "Claude's browser chip", "never a separate window", "ask_user_to_drive"] {
+        for must in [
+            "headless",
+            "tab inside Nightloom",
+            "Claude's browser chip",
+            "never a separate window",
+            "ask_user_to_drive",
+        ] {
             assert!(s.contains(must), "{must}: {s}");
         }
         // Short: it is in every chat's cached prefix (~4 characters a token).

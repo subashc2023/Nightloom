@@ -179,8 +179,9 @@ pub fn handed_back_reply(h: &HandedBack) -> String {
     out
 }
 
-/// `ask_user_to_drive`, served beside Home's stage tools where the chat's
-/// directory is named. It asks nothing itself: the card does.
+/// `ask_user_to_drive`, served wherever the chat's directory is named
+/// (~~beside Home's stage tools~~ until 2026-12-06; every chat since item
+/// 1203). It asks nothing itself: the card does.
 pub struct AskUserToDrive {
     chat_dir: PathBuf,
 }
