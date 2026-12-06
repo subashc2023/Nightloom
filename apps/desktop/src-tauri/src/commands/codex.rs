@@ -622,9 +622,12 @@ pub(crate) async fn send_codex(
     // Refused before anything is announced: a chat with another engine's
     // replies gets no `turn-chat` and no row for a turn that cannot run.
     codex::engine::can_run_in(session)?;
-    // Item 1177: a job's chat holds its run — read-only until he approves.
+    // Item 1177: a job's chat holds its run — read-only until he approves;
+    // held, every ask past the sandbox is refused in the Chat policy's words
+    // (item 1177g), so the job's card asks him as on Claude.
+    let held = job && session.kind() == ChatKind::Chat;
     if job {
-        spec.read_only = Some(session.kind() == ChatKind::Chat);
+        spec.read_only = Some(held);
     }
     state.chats.mark_turn(&session.id);
     let chat_id = session.id.clone();
@@ -670,15 +673,17 @@ pub(crate) async fn send_codex(
         let _ = app.emit("turn-event", ChatEvent::new(&chat_id, &e));
     };
     let sealed_before = session.write_failure().is_some();
+    let held_approver = nightloom_service::jobs::HeldApprover(&approver);
+    let approver: &dyn nightloom_service::Approver = if held { &held_approver } else { &approver };
     let outcome = match council {
         Some(request) => {
             engine
-                .run_council(session, input, request, &cancel, &approver, &mut on_event)
+                .run_council(session, input, request, &cancel, approver, &mut on_event)
                 .await
         }
         None => {
             engine
-                .run_turn_with(session, input, &cancel, &approver, &mut on_event)
+                .run_turn_with(session, input, &cancel, approver, &mut on_event)
                 .await
         }
     };
