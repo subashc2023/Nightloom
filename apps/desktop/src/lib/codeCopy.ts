@@ -12,6 +12,11 @@ import { endsInOpenFence, hasHiddenChars, isShellClass, RUN_FENCE_ATTR, RUN_MARK
 export const COPY_BLOCK = "Copy this block";
 /** The Run button's name (item 503). */
 export const RUN_BLOCK = "Run this in a terminal tab and send the output to the chat";
+/** The Queue button's tooltip (item 1197): two short lines. */
+export const QUEUE_BLOCK = "Queue: runs after the running command\nIn the same tab; output to the chat";
+/** Its mark: two lines and a play mark, "this, then that". */
+const QUEUE_ICON =
+  '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 3h6M1.5 6h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M7 7.2v3.6l3.2-1.8z" fill="currentColor"/></svg>';
 
 /** The text Copy puts on the clipboard: the block's code, as shown. */
 export function codeText(pre: Element): string {
@@ -26,6 +31,9 @@ export function codeText(pre: Element): string {
  */
 export interface RunBlocks {
   onRun: ((command: string) => void) | null;
+  /** Item 1197: the tab Run would use is running a block — Queue runs this after it. */
+  onQueue?: ((command: string) => void) | null;
+  canQueue?: boolean;
   text: string;
   streaming: boolean;
 }
@@ -87,10 +95,15 @@ export function addRunButtons(root: HTMLElement, read: () => RunBlocks | null | 
   const open = !!run && ((run.streaming && !(last && drawnAfter(last, root))) || endsInOpenFence(run.text));
   all.forEach((pre, i) => {
     const have = pre.querySelector(":scope > .code-run");
+    const queue = pre.querySelector(":scope > .code-queue");
     if (!run?.onRun || (open && i === all.length - 1) || runCommand(pre, root) === null) {
       have?.remove();
+      queue?.remove();
       return;
     }
+    // Item 1197: Queue beside Run while the tab Run would use is busy.
+    if (!run.onQueue || !run.canQueue) queue?.remove();
+    else if (!queue) pre.appendChild(queueButton(pre, root, read));
     if (have) return;
     const b = document.createElement("button");
     b.type = "button";
@@ -111,6 +124,27 @@ export function addRunButtons(root: HTMLElement, read: () => RunBlocks | null | 
     });
     pre.appendChild(b);
   });
+}
+
+/** Queue (item 1197): pressed like Run, a double click queues once. */
+function queueButton(pre: Element, root: HTMLElement, read: () => RunBlocks | null | undefined): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "code-queue";
+  b.setAttribute("aria-label", QUEUE_BLOCK.replace("\n", ". "));
+  b.title = QUEUE_BLOCK;
+  b.innerHTML = QUEUE_ICON;
+  b.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const onQueue = read()?.onQueue;
+    const command = runCommand(pre, root);
+    if (b.disabled || !onQueue || command === null) return;
+    b.disabled = true;
+    setTimeout(() => (b.disabled = false), RUN_PRESSED_MS);
+    onQueue(command);
+  });
+  return b;
 }
 
 /** Adds a Copy button to each `pre` under `root` that has none. */

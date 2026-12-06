@@ -322,31 +322,92 @@ export async function openRunShell(pane: string, cwd: string, run: RunState): Pr
   try {
     const grid = firstGrid(pane);
     const info = await api.terminalRun(cwd, grid.cols, grid.rows, run.command);
-    const row: ShellRow = { ...info, title: info.shell, exit: null, pane, run };
-    const capture = new RunCapture();
-    for (const c of pending.get(row.id)?.chunks ?? []) capture.add(c);
-    captures.set(row.id, capture);
-    term.shells.push(row);
-    term.docks[pane] ??= { open: true, collapsed: false, active: null };
-    const dock = term.docks[pane];
-    dock.active = row.id;
-    dock.open = true;
-    dock.collapsed = false;
-    term.pane ??= pane;
-    term.cwd ??= cwd;
-    requestFocus(pane);
-    const live = term.shells.find((s) => s.id === row.id)!;
-    const early = earlyExits.get(row.id);
-    if (early) {
-      earlyExits.delete(row.id);
-      live.exit = early;
-      onRunEnd?.(live);
-    }
-    return live;
+    return adoptRun(pane, info, run);
   } catch (e) {
     addToast(`Could not run the block: ${String(e)}`);
     return null;
   }
+}
+
+/**
+ * Item 1197: a block in a tab that has nothing running (a block's that ended,
+ * or a shell of his that ended): a new pty under his login shell takes the
+ * same tab — its place in the strip, its xterm and scrollback, the `$ command`
+ * line under what was there. Null if the tab cannot take it (gone, running, a
+ * view) or the pty would not start; a tab closed while the pty started gets
+ * a tab of its own in the same dock instead, so the block is never lost.
+ */
+export async function reuseRunShell(id: number, cwd: string, run: RunState): Promise<ShellRow | null> {
+  const first = term.shells.find((s) => s.id === id);
+  if (!first || !first.exit || first.agentChat) return null;
+  const pane = first.pane ?? "";
+  let info: Awaited<ReturnType<typeof api.terminalRun>>;
+  try {
+    const grid = lives.get(id)?.size?.() ?? firstGrid(pane);
+    info = await api.terminalRun(cwd, grid.cols, grid.rows, run.command);
+  } catch (e) {
+    addToast(`Could not run the block: ${String(e)}`);
+    return null;
+  }
+  const row = term.shells.find((s) => s.id === id);
+  if (!row) return adoptRun(pane, info, run);
+  // The old pty has ended; forgetting it on the Rust side cannot fail.
+  void api.terminalClose(id).catch(() => {});
+  const sink = sinks.get(id);
+  sinks.delete(id);
+  pending.delete(id);
+  captures.delete(id);
+  continuedTo.delete(id);
+  earlyExits.delete(id);
+  const live = lives.get(id);
+  if (live) {
+    lives.delete(id);
+    lives.set(info.id, live);
+    live.exitWritten = false;
+    live.announce?.(run.command);
+  }
+  const capture = new RunCapture();
+  for (const c of pending.get(info.id)?.chunks ?? []) capture.add(c);
+  captures.set(info.id, capture);
+  // In place: the component's handlers hold this row and read its id at each call.
+  Object.assign(row, { id: info.id, pid: info.pid, shell: info.shell, cwd: info.cwd, title: info.shell, exit: null, run });
+  // What printed before now is replayed into the same xterm, after the header.
+  if (sink) registerSink(info.id, sink);
+  const dock = (term.docks[pane] ??= { open: true, collapsed: false, active: null });
+  dock.active = info.id;
+  dock.open = true;
+  dock.collapsed = false;
+  requestFocus(pane);
+  return settleEarly(row);
+}
+
+/** A pty's answer for a block, as a new tab in `pane`'s dock, in front. */
+function adoptRun(pane: string, info: Awaited<ReturnType<typeof api.terminalRun>>, run: RunState): ShellRow {
+  const row: ShellRow = { ...info, title: info.shell, exit: null, pane, run };
+  const capture = new RunCapture();
+  for (const c of pending.get(row.id)?.chunks ?? []) capture.add(c);
+  captures.set(row.id, capture);
+  term.shells.push(row);
+  term.docks[pane] ??= { open: true, collapsed: false, active: null };
+  const dock = term.docks[pane];
+  dock.active = row.id;
+  dock.open = true;
+  dock.collapsed = false;
+  term.pane ??= pane;
+  term.cwd ??= info.cwd;
+  requestFocus(pane);
+  return settleEarly(term.shells.find((s) => s.id === row.id)!);
+}
+
+/** An end reported before `terminal_run` had answered reaches the row now. */
+function settleEarly(live: ShellRow): ShellRow {
+  const early = earlyExits.get(live.id);
+  if (early) {
+    earlyExits.delete(live.id);
+    live.exit = early;
+    onRunEnd?.(live);
+  }
+  return live;
 }
 
 /** The ended run the store could not see end itself (Stop past its grace):
@@ -355,6 +416,10 @@ export function markRunEnded(row: ShellRow, exit: NonNullable<ShellRow["exit"]>)
   if (row.exit) return;
   row.exit = exit;
   onRunEnd?.(row);
+}
+
+function tabTitle(row: ShellRow): string {
+  return row.run?.title ?? row.title;
 }
 
 // ---- Agent commands (item 503) --------------------------------------------
@@ -546,6 +611,9 @@ export function closeShell(id: number): void {
   } else void api.terminalClose(id).catch(() => {});
   // Nothing is asked (blocker 041), but nothing goes half-way unsaid either.
   if (gone.run && !gone.exit) addToast(`Closed "${gone.run.title}" while it ran: it was ended, and nothing was sent to the chat.`);
+  // Item 1197: what waited on this tab goes with it, said aloud.
+  const waiting = gone.queue?.length ?? 0;
+  if (waiting > 0) addToast(`Closed "${tabTitle(gone)}": ${waiting === 1 ? "the command queued after it was" : `the ${waiting} commands queued after it were`} not run.`);
   nextActive(pane, id, at);
   if (shellsIn(pane).length === 0) dropDockIfEmpty(pane);
   else requestFocus(pane);

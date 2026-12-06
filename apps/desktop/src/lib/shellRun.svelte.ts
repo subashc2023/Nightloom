@@ -28,16 +28,18 @@ import { asideDraftKey } from "./asides";
 import { enqueueMessage, readDraft } from "./drafts.svelte";
 import {
   chatOfPane,
+  dockAt,
   markRunEnded,
   openRunShell,
   registerRunEnd,
+  reuseRunShell,
   runCapture,
   term,
   terminalCwd,
 } from "./terminal.svelte";
 import { auth, probeAuth } from "./claudeAuth.svelte";
 import type { ShellRow } from "./terminal";
-import { ranMessage, routeRun, runStatus, runTabTitle } from "./shellRun";
+import { pickRunTab, ranMessage, routeRun, runStatus, runTabTitle, type TabPick } from "./shellRun";
 
 /** How long Stop's ⌃C has before the tab's process is killed. */
 export const STOP_GRACE_MS = 1500;
@@ -77,8 +79,13 @@ async function folder(): Promise<string | null> {
   return auth.home ?? (await probeAuth())?.home ?? null;
 }
 
-/** The click on Run. */
-export async function runBlock(command: string, from: RunFrom): Promise<ShellRow | null> {
+/** Where a block came from and where it runs, fixed at his click (a queued one keeps them). */
+interface Held {
+  source: Source;
+  cwd: string;
+}
+
+async function hold(from: RunFrom): Promise<Held | null> {
   const cwd = await folder();
   if (!cwd) {
     addToast("No folder to run this in: the chat has none, and the home folder could not be read.");
@@ -93,17 +100,108 @@ export async function runBlock(command: string, from: RunFrom): Promise<ShellRow
     projectName: app.project?.name ?? null,
     name: session ? chatName(session.title, session.first_user) : null,
   };
-  const row = await openRunShell(paneFor(from.chat), cwd, {
-    command,
-    title: runTabTitle(command),
-    note: null,
-    stopped: false,
-    finished: false,
-  });
-  if (row) sources.set(row.id, source);
+  return { source, cwd };
+}
+
+/** Item 1197: Runs taking a tab right now (the pty is starting), by the tab's id. */
+const claiming = new Set<number>();
+
+/** The tab a block from `chat` would go to, and what it would do there (item 1197). */
+function pickFor(chat: string | null): { pane: string; pick: TabPick } {
+  const pane = paneFor(chat);
+  const active = dockAt(pane)?.active;
+  const row = active == null ? undefined : term.shells.find((s) => s.id === active);
+  return { pane, pick: pickRunTab(row, row ? claiming.has(row.id) : false) };
+}
+
+/** Whether a block from `chat` gets Queue: the tab it would go to is running a block (item 1197). */
+export function canQueue(chat: string | null): boolean {
+  return pickFor(chat).pick.kind === "busy";
+}
+
+/** A block into a tab: the one named (reused), else a new tab in `pane`'s dock. */
+async function start(command: string, held: Held, pane: string, reuse: number | null): Promise<ShellRow | null> {
+  const state = { command, title: runTabTitle(command), note: null, stopped: false, finished: false };
+  let row: ShellRow | null;
+  if (reuse !== null) {
+    claiming.add(reuse);
+    try {
+      row = (await reuseRunShell(reuse, held.cwd, state)) ?? (await openRunShell(pane, held.cwd, state));
+    } finally {
+      claiming.delete(reuse);
+    }
+  } else row = await openRunShell(pane, held.cwd, state);
+  if (row) sources.set(row.id, held.source);
   // A `true` can have ended before the source was recorded.
   if (row?.run && row.exit && !row.run.finished) void finish(row);
   return row;
+}
+
+/** The click on Run: the front tab when nothing runs in it (item 1197), else a new tab, as before. */
+export async function runBlock(command: string, from: RunFrom): Promise<ShellRow | null> {
+  const held = await hold(from);
+  if (!held) return null;
+  const { pane, pick } = pickFor(from.chat);
+  return start(command, held, pane, pick.kind === "reuse" ? pick.id : null);
+}
+
+/** Queued blocks' sources, by their key; the rows themselves sit on the tab (`ShellRow.queue`). */
+const waiting = new Map<number, Held>();
+let nextKey = 1;
+
+/**
+ * The click on Queue (item 1197, his words: "queues it by sending it in the
+ * terminal that's alr running to make it happen after"). Not typed ahead into
+ * the pty, where the running program could read it: held here, on the tab, and
+ * started in that tab when its block ends. If the tab stopped being busy by the
+ * click, it is a Run.
+ */
+export async function queueBlock(command: string, from: RunFrom): Promise<void> {
+  const held = await hold(from);
+  if (!held) return;
+  const { pane, pick } = pickFor(from.chat);
+  if (pick.kind !== "busy") {
+    await start(command, held, pane, pick.kind === "reuse" ? pick.id : null);
+    return;
+  }
+  const row = term.shells.find((s) => s.id === pick.id);
+  if (!row) return;
+  const key = nextKey++;
+  waiting.set(key, held);
+  (row.queue ??= []).push({ key, command, title: runTabTitle(command) });
+  // Seen queued: its dock comes up with the busy tab in front.
+  const dock = dockAt(row.pane);
+  if (dock) {
+    dock.open = true;
+    dock.collapsed = false;
+    dock.active = row.id;
+  }
+}
+
+/** The × on a queued command: it is dropped, never run. */
+export function cancelQueued(id: number, key: number): void {
+  const row = term.shells.find((s) => s.id === id);
+  if (!row?.queue) return;
+  row.queue = row.queue.filter((q) => q.key !== key);
+  waiting.delete(key);
+}
+
+/** A block ended in `row`: the next queued one starts in the same tab; Stop cancels them all. */
+function startNext(row: ShellRow): void {
+  const q = row.queue;
+  if (!q?.length) return;
+  if (row.run?.stopped) {
+    for (const r of q) waiting.delete(r.key);
+    row.queue = [];
+    addToast(`Stopped "${row.run.title}": ${q.length === 1 ? "the command queued after it was" : `the ${q.length} commands queued after it were`} not run.`);
+    return;
+  }
+  const next = q[0];
+  const held = waiting.get(next.key);
+  row.queue = q.slice(1);
+  waiting.delete(next.key);
+  if (!held) return startNext(row);
+  void start(next.command, held, row.pane ?? paneFor(held.source.chat), row.id);
 }
 
 /**
@@ -212,8 +310,13 @@ async function finish(row: ShellRow): Promise<void> {
   // ended first is finished by `runBlock`.
   if (!run || run.finished || !sources.has(row.id)) return;
   run.finished = true;
-  await send(row, { stopped: run.stopped, exit: row.exit });
-  sources.delete(row.id);
+  // `send` reads the capture and the source before its first await; the next
+  // queued block (item 1197) may take the tab while the message is on its way.
+  const id = row.id;
+  const sent = send(row, { stopped: run.stopped, exit: row.exit });
+  sources.delete(id);
+  startNext(row);
+  await sent;
 }
 registerRunEnd((row) => void finish(row));
 

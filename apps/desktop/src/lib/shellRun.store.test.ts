@@ -57,7 +57,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 const { app } = await import("./state.svelte");
 const store = await import("./state.svelte");
 const { initTerminalEvents, term } = await import("./terminal.svelte");
-const { runBlock, sendSoFar, stopRun, STOP_GRACE_MS, STOP_RESEND_MS } = await import("./shellRun.svelte");
+const { runBlock, sendSoFar, stopRun, STOP_GRACE_MS, STOP_RESEND_MS, queueBlock, cancelQueued, canQueue } = await import("./shellRun.svelte");
 const { enqueueMessage, readDraft, drafts, requeueFront, shiftQueue } = await import("./drafts.svelte");
 const { parseRan } = await import("./shellRun");
 
@@ -447,5 +447,116 @@ describe("503 review 6 and 12: the Agent commands tab's source", () => {
     const src = (await import("./AgentTerminal.svelte?raw")).default;
     expect(src).toContain("if (!held && !disk) return;");
     expect(src).toContain("xterm?.focus()");
+  });
+});
+
+describe("1197: a new block reuses the tab in front when nothing runs in it", () => {
+  it("Run twice on idle blocks: both run in one tab, and each output reaches the chat", async () => {
+    const first = await runBlock("echo one", { chat: "a" });
+    const firstId = first!.id;
+    const tab = term.shells.find((s) => s.id === firstId)!;
+    data(firstId, "one\r\n");
+    exit(firstId, 0);
+    await settle();
+    const second = await runBlock("echo two", { chat: "a" });
+    expect(term.shells).toHaveLength(1);
+    expect(second).toBe(tab);
+    expect(second!.id).not.toBe(firstId);
+    expect(second!.run?.title).toBe("echo two");
+    expect(second!.exit).toBeNull();
+    expect(h.closed).toContain(firstId);
+    expect(term.docks[second!.pane!].active).toBe(second!.id);
+    data(second!.id, "two\r\n");
+    exit(second!.id, 0);
+    await settle();
+    expect(queued("a").map((m) => m?.output)).toEqual(["one", "two"]);
+  });
+  it("Run while a block still runs: a new tab, as before", async () => {
+    const first = await runBlock("npm run dev", { chat: "a" });
+    expect(canQueue("a")).toBe(true);
+    const second = await runBlock("ls", { chat: "a" });
+    expect(term.shells).toHaveLength(2);
+    expect(second!.id).not.toBe(first!.id);
+    expect(term.shells.find((s) => s.id === first!.id)?.exit).toBeNull();
+    // The new tab is in front and running: the next Run would also open one.
+    expect(canQueue("a")).toBe(true);
+  });
+  it("a block that ends before terminal_run answers, in a reused tab, is still delivered", async () => {
+    const first = await runBlock("true", { chat: "a" });
+    exit(first!.id, 0);
+    await settle();
+    h.before = (id) => {
+      data(id, "fast\r\n");
+      exit(id, 0);
+    };
+    await runBlock("echo fast", { chat: "a" });
+    await settle();
+    expect(term.shells).toHaveLength(1);
+    expect(queued("a")[1]).toEqual({ command: "echo fast", status: "exit 0", output: "fast" });
+  });
+});
+
+describe("1197: Queue runs a block in the busy tab after its command", () => {
+  it("held on the tab, started there when the running one ends, whatever its code", async () => {
+    const first = await runBlock("make", { chat: "a" });
+    expect(canQueue("a")).toBe(true);
+    await queueBlock("make test", { chat: "a" });
+    await queueBlock("echo done", { chat: "b" });
+    const tab = term.shells.find((s) => s.id === first!.id)!;
+    expect(tab.queue?.map((q) => q.command)).toEqual(["make test", "echo done"]);
+    // Nothing was typed into the running program.
+    expect(h.written).toEqual([]);
+    expect(h.run.map((r) => r.command)).toEqual(["make"]);
+    exit(first!.id, 2);
+    await settle();
+    expect(h.run.map((r) => r.command)).toEqual(["make", "make test"]);
+    expect(term.shells).toHaveLength(1);
+    expect(tab.run?.command).toBe("make test");
+    expect(tab.queue?.map((q) => q.command)).toEqual(["echo done"]);
+    exit(tab.id, 0);
+    await settle();
+    expect(tab.run?.command).toBe("echo done");
+    expect(tab.queue).toEqual([]);
+    data(tab.id, "done\r\n");
+    exit(tab.id, 0);
+    await settle();
+    expect(queued("a").map((m) => m?.command)).toEqual(["make", "make test"]);
+    // Each block's output goes to the chat it came from: b is off screen and idle on Claude Code, so sent there.
+    expect(queued("b")).toEqual([]);
+    expect(h.sendAgent.map((x) => parseRan(x.text))).toEqual([{ command: "echo done", status: "exit 0", output: "done" }]);
+    expect(canQueue("a")).toBe(false);
+  });
+  it("Queue on a tab that is no longer busy runs at once, reusing it", async () => {
+    const first = await runBlock("true", { chat: "a" });
+    exit(first!.id, 0);
+    await settle();
+    expect(canQueue("a")).toBe(false);
+    await queueBlock("echo now", { chat: "a" });
+    expect(h.run.map((r) => r.command)).toEqual(["true", "echo now"]);
+    expect(term.shells).toHaveLength(1);
+  });
+  it("the × drops a queued block: it never runs", async () => {
+    const first = await runBlock("sleep 5", { chat: "a" });
+    await queueBlock("echo never", { chat: "a" });
+    const tab = term.shells.find((s) => s.id === first!.id)!;
+    cancelQueued(tab.id, tab.queue![0].key);
+    exit(first!.id, 0);
+    await settle();
+    expect(h.run.map((r) => r.command)).toEqual(["sleep 5"]);
+  });
+  it("Stop cancels what was queued after it, and says so", async () => {
+    vi.useFakeTimers();
+    try {
+      const first = await runBlock("sleep 100", { chat: "a" });
+      await queueBlock("echo after", { chat: "a" });
+      await stopRun(first!.id);
+      exit(first!.id, null, "SIGINT");
+      await vi.advanceTimersByTimeAsync(STOP_GRACE_MS + 10);
+      expect(h.run.map((r) => r.command)).toEqual(["sleep 100"]);
+      expect(term.shells.find((s) => s.id === first!.id)?.queue).toEqual([]);
+      expect(app.toasts.some((t) => /queued after it was not run/.test(t.text))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

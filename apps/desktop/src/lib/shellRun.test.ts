@@ -10,6 +10,7 @@ import {
   ranMessage,
   hasHiddenChars,
   isRunFence,
+  pickRunTab,
   routeRun,
   runStatus,
   runTabTitle,
@@ -214,5 +215,33 @@ describe("a hand-off's fence (item 503)", () => {
   it("a shell tag with start-prompt is not a command", () => {
     expect(isRunFence({ lang: "bash" })).toBe(true);
     expect(isRunFence({ lang: "bash start-prompt" })).toBe(false);
+  });
+});
+
+describe("1197: which tab a new block runs in", () => {
+  const ended = { code: 0, signal: null };
+  const run = { command: "ls", title: "ls", note: null, stopped: false, finished: false };
+  it("reuses a Run tab whose block ended", () => {
+    expect(pickRunTab({ id: 1, exit: ended, run })).toEqual({ kind: "reuse", id: 1 });
+  });
+  it("a Run tab still running is busy: Run opens a new tab, Queue waits on it", () => {
+    expect(pickRunTab({ id: 2, exit: null, run })).toEqual({ kind: "busy", id: 2 });
+  });
+  it("an ended Run tab with blocks queued is still busy: the next one is about to start", () => {
+    expect(pickRunTab({ id: 3, exit: ended, run, queue: [{ key: 1, command: "pwd", title: "pwd" }] })).toEqual({ kind: "busy", id: 3 });
+  });
+  it("his own live shell is never written into, idle or running", () => {
+    expect(pickRunTab({ id: 4, exit: null })).toEqual({ kind: "new" });
+  });
+  it("his own shell that ended is reused: nothing of his is lost", () => {
+    expect(pickRunTab({ id: 5, exit: { code: null, signal: "SIGHUP" } })).toEqual({ kind: "reuse", id: 5 });
+  });
+  it("no tab, or the Agent commands view, gets a new tab", () => {
+    expect(pickRunTab(undefined)).toEqual({ kind: "new" });
+    expect(pickRunTab({ id: -1, exit: null, agentChat: "a" })).toEqual({ kind: "new" });
+  });
+  it("a tab another Run is taking right now gets a new tab, and no Queue", () => {
+    expect(pickRunTab({ id: 6, exit: ended, run }, true)).toEqual({ kind: "new" });
+    expect(pickRunTab({ id: 7, exit: null, run }, true)).toEqual({ kind: "new" });
   });
 });

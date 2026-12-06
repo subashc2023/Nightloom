@@ -29,7 +29,7 @@
   import TerminalStripClassic from "./TerminalStripClassic.svelte";
   import { classic } from "./layout.svelte";
   import AgentTerminal from "./AgentTerminal.svelte";
-  import { sendSoFar, stopRun } from "./shellRun.svelte";
+  import { cancelQueued, sendSoFar, stopRun } from "./shellRun.svelte";
   import {
     chatOfPane,
     closePane,
@@ -284,6 +284,7 @@
               >{#if n.what}<span class="term-tab-sep">·</span><span class="term-tab-what">{n.what}</span>{/if}</span
             >
             {#if isRunning(s)}<span class="term-dot" aria-hidden="true"></span>{/if}
+            {#if s.queue?.length}<span class="term-queued" use:tip={`${s.queue.length} queued\nRun${s.queue.length === 1 ? "s" : ""} here when this ends`}>+{s.queue.length}</span>{/if}
             {#if mark}
               <span class="term-mark {mark.kind}" aria-hidden="true">
                 {#if mark.kind === "ok"}<Icon name="check" size={11} />
@@ -370,6 +371,22 @@
           <button class="ns-btn small danger" use:tip={"Stop the command: it gets ⌃C, and is ended if it has not stopped a moment later"} onclick={() => front && void stopRun(front.id)}><Icon name="stop" size={10} />Stop</button>
         {/if}
       </div>
+      {#if front.queue?.length}
+        <!-- Item 1197: what Queue holds for this tab, in order; each runs here when the one before ends. -->
+        <div class="term-run term-queue" role="list" aria-label="Queued after this command">
+          <span class="term-run-cap" use:tip={"Queued: each runs in this tab\nwhen the one before it ends"}>Next</span>
+          {#each front.queue as q (q.key)}
+            <span class="term-queue-chip mono" role="listitem" use:tip={q.command}
+              ><span class="term-queue-text">{q.title}</span><button
+                class="term-queue-x"
+                aria-label="Cancel queued {q.title}"
+                use:tip={"Cancel: it will not run"}
+                onclick={() => front && cancelQueued(front.id, q.key)}><Icon name="x" size={10} /></button
+              ></span
+            >
+          {/each}
+        </div>
+      {/if}
     {/if}
     <div class="term-body" class:hidden={d.collapsed}>
       {#each shells as s (s.id)}
@@ -695,6 +712,74 @@
     letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--dim);
+  }
+  .term-queued {
+    flex: none;
+    padding: 0 4px;
+    border-radius: 4px;
+    font: 600 10px var(--mono);
+    color: var(--accent-ink);
+    background: var(--accent-soft);
+  }
+  .term-queue {
+    gap: 6px;
+    overflow-x: auto;
+  }
+  .term-queue-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+    max-width: 260px;
+    height: 22px;
+    padding: 0 2px 0 8px;
+    border-radius: var(--r1, 5px);
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line2));
+    background: var(--well);
+    font-size: 11.5px;
+    color: var(--ink);
+    animation: term-queue-in 160ms ease-out;
+  }
+  .term-queue-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .term-queue-x {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--dim);
+    cursor: pointer;
+    transition:
+      background-color 120ms,
+      color 120ms,
+      transform 80ms ease-out;
+  }
+  .term-queue-x:hover {
+    background: var(--line2);
+    color: var(--ink);
+  }
+  .term-queue-x:active {
+    transform: scale(0.92);
+  }
+  @keyframes term-queue-in {
+    from {
+      opacity: 0;
+      transform: translateY(2px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .term-queue-chip {
+      animation: none;
+    }
   }
   .term-run-note {
     min-width: 0;

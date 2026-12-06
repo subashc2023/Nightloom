@@ -5,6 +5,8 @@
  * a pty. `shellRun.svelte.ts` holds the calls; `codeCopy.ts` puts the button.
  */
 
+import type { ShellRow } from "./terminal";
+
 /** The fence languages that are his shell's. A fence with none gets no Run. */
 const SHELL_LANGS = new Set(["bash", "sh", "shell", "zsh"]);
 
@@ -265,4 +267,25 @@ export function routeRun(s: {
   if (s.queued || s.runningElsewhere) return { kind: "queue" };
   if (s.open === s.chat) return s.busy ? { kind: "inject" } : { kind: "send" };
   return s.engine === "claude-code" ? { kind: "background" } : { kind: "queue" };
+}
+
+/**
+ * Item 1197: where a new block runs, by the tab in front of the dock it opens
+ * in. `reuse`: that tab has nothing running and nothing of his to lose, so a
+ * new pty takes it. `busy`: its block is still running, so Run opens a new tab
+ * and Queue may wait for it. `new`: anything else, as before 1197. His own live
+ * shell is never written into, idle or not: a half-typed line of his would be
+ * clobbered, and Run's exit code and output could not be told apart from his
+ * (blocker 2503). `claimed`: another Run is taking this tab right now.
+ */
+export type TabPick = { kind: "reuse"; id: number } | { kind: "busy"; id: number } | { kind: "new" };
+export function pickRunTab(
+  row: Pick<ShellRow, "id" | "exit" | "run" | "agentChat" | "queue"> | undefined,
+  claimed = false,
+): TabPick {
+  if (!row || row.agentChat) return { kind: "new" };
+  if (row.run && (!row.exit || (row.queue?.length ?? 0) > 0)) return claimed ? { kind: "new" } : { kind: "busy", id: row.id };
+  if (claimed) return { kind: "new" };
+  if (row.exit) return { kind: "reuse", id: row.id };
+  return { kind: "new" };
 }

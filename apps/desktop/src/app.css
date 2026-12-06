@@ -548,9 +548,66 @@ button {
   opacity: 0.55;
   cursor: default;
 }
+/* Queue (item 1197), between Run and Copy while the tab Run would use is busy:
+   the same Jarvis button as Run, one step quieter (the well's ground, the
+   accent's line), solid accent on hover, the same press sink. */
+.markdown pre > .code-queue {
+  order: 2;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: 8px 2px 0 0;
+  padding: 0;
+  border-radius: var(--r1, 5px);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line2));
+  background: var(--well);
+  color: var(--accent-ink);
+  cursor: pointer;
+  animation: code-queue-in 160ms ease-out;
+  transition:
+    background-color 120ms,
+    border-color 120ms,
+    color 120ms,
+    box-shadow 120ms,
+    transform 80ms ease-out;
+}
+.markdown pre > .code-queue:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    var(--glow-main, none);
+}
+.markdown pre > .code-queue:active:not(:disabled) {
+  transform: translateY(0.5px) scale(0.97);
+  transition-duration: 40ms;
+}
+.markdown pre > .code-queue:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.markdown pre > .code-queue:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+@keyframes code-queue-in {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .markdown pre > .code-queue {
+    animation: none;
+  }
+}
 /* Copy, docked beside Run: in the strip's flow, not floated over the code. */
 .markdown pre:has(> .code-run) > .code-copy {
-  order: 2;
+  order: 3;
   position: static;
   flex: none;
   width: 24px;
