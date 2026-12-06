@@ -74,7 +74,8 @@
     // on `open`, and a detached element measures as nothing.
     t.open(host);
     // A block's tab says what it runs (item 503): the pty never prints it.
-    if (shell.run) t.write(`\x1b[2m$ ${stripAnsi(shell.run.command).trim().split("\n").join("\r\n> ")}\x1b[0m\r\n`);
+    const header = (command: string) => `\x1b[2m$ ${stripAnsi(command).trim().split("\n").join("\r\n> ")}\x1b[0m\r\n`;
+    if (shell.run) t.write(header(shell.run.command));
     // The pane's chords stay the window's: ⌃` (open · focus · hide) and,
     // on macOS, the ⌘ chords the dock handles while it has the focus
     // (⌘T, ⌘W, ⌘⇧], ⌘⇧[). Every other ⌘ chord is the app's too — ⌘K the
@@ -134,6 +135,9 @@
       xterm: t,
       fit: f,
       exitWritten: false,
+      // Item 1197: a block reusing this tab opens at the drawn grid, under a line of its own.
+      size: () => ({ cols: t.cols, rows: t.rows }),
+      announce: (command) => t.write(`\r\n${header(command)}`),
       dispose: () => {
         unData.dispose();
         unResize.dispose();

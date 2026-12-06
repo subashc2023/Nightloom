@@ -30,6 +30,17 @@ export interface LiveShell<X = unknown, F = unknown> {
   dispose: () => void;
   /** What the Agent commands view has written so far (item 503). */
   written?: string;
+  /** Item 1197: the grid as drawn, so a block reusing this tab opens at it. */
+  size?: () => { cols: number; rows: number };
+  /** Item 1197: a block reusing this tab writes its `$ command` line first. */
+  announce?: (command: string) => void;
+}
+
+/** A block queued on a busy Run tab (item 1197): it starts in that tab when the running one ends. */
+export interface QueuedRun {
+  key: number;
+  command: string;
+  title: string;
 }
 
 /**
@@ -70,6 +81,8 @@ export interface ShellRow {
   agentChat?: string;
   /** A block run from a reply (item 503). */
   run?: RunState;
+  /** Blocks queued to run in this tab after the running one (item 1197), in order. */
+  queue?: QueuedRun[];
 }
 
 /** The pane's default height (the boards' 220–260px), its floor, and the

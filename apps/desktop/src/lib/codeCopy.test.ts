@@ -254,3 +254,31 @@ describe("503 review 2: AssistantMessage", () => {
     expect(msgSrc).not.toContain("const from = runFrom");
   });
 });
+
+describe("1197: Queue beside Run while the tab Run would use is busy", () => {
+  const queues = (r: El) => r.all().filter((e) => e.className === "code-queue");
+  it("shows only while canQueue holds, and goes when the tab is free", () => {
+    const r = rootOf(fence("make test"));
+    let canQueue = false;
+    const got: string[] = [];
+    const read = () => ({ onRun: () => {}, onQueue: (c: string) => void got.push(c), canQueue, text: "", streaming: false });
+    addRunButtons(r as unknown as HTMLElement, read);
+    expect(queues(r)).toHaveLength(0);
+    canQueue = true;
+    addRunButtons(r as unknown as HTMLElement, read);
+    expect(queues(r)).toHaveLength(1);
+    expect(runs(r)).toHaveLength(1);
+    expect(queues(r)[0].title).toBe("Queue: runs after the running command\nIn the same tab; output to the chat");
+    queues(r)[0].click!();
+    queues(r)[0].click!();
+    expect(got).toEqual(["make test"]);
+    canQueue = false;
+    addRunButtons(r as unknown as HTMLElement, read);
+    expect(queues(r)).toHaveLength(0);
+  });
+  it("a block that may not run gets no Queue either", () => {
+    const r = rootOf(fence("echo x​"));
+    addRunButtons(r as unknown as HTMLElement, () => ({ onRun: () => {}, onQueue: () => {}, canQueue: true, text: "", streaming: false }));
+    expect(queues(r)).toHaveLength(0);
+  });
+});

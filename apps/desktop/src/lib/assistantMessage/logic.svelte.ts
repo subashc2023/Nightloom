@@ -18,7 +18,7 @@ import { type NextChat } from "../handoffButton";
 import { shownHandoffTexts } from "../handoffTag";
 import { renderReply } from "../markdown";
 import { renderStreamingParts } from "../streamBlocks";
-import { runBlock, type RunFrom } from "../shellRun.svelte";
+import { canQueue, queueBlock, runBlock, type RunFrom } from "../shellRun.svelte";
 import { flipOverride, resolveOpen, segmentIds, toolHidden, transcript, type BlockKind, type Override } from "../transcriptPrefs.svelte";
 import { groupSegments, modelOmitsThinking, resolveFolded, waitingLabel } from "../activity";
 import { type IconName } from "../icons";
@@ -300,7 +300,16 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
 
   function runBlocks(text: string): RunBlocks | null {
     // `runFrom` is read at the click: this element may be drawing another chat by then.
-    return runFrom ? { text, streaming, onRun: (command) => runFrom && void runBlock(command, runFrom) } : null;
+    return runFrom
+      ? {
+          text,
+          streaming,
+          onRun: (command) => runFrom && void runBlock(command, runFrom),
+          // Item 1197: read here, so the block's buttons follow the terminal's state.
+          onQueue: (command) => runFrom && void queueBlock(command, runFrom),
+          canQueue: canQueue(runFrom.chat),
+        }
+      : null;
   }
 
   // Per-block clicks, keyed by the block's stable id (`segmentIds`) rather
