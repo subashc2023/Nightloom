@@ -5273,6 +5273,7 @@
             onask={askAside}
             onstop={stopAside}
             oncopy={copy}
+            {toolBox}
           />
         {:else if sheet === "rules"}
           {@const key = chatId ?? ""}

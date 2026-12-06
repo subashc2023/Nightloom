@@ -9,7 +9,9 @@
    * composer's drafts) until the Mac takes it, so closing the sheet or a
    * refused ask loses nothing.
    */
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
+  // Item 1201: the answer's calls in order, and code blocks dressed, as the phone's main chat draws a reply.
+  import { codeBlocks } from "./codeBlocks";
   import { takeBlockKey } from "../lib/codeBlockKeys";
   import { promptBox } from "./promptBox"; // Item 800: saved prompts after a `/`.
   import { renderMarkdown } from "../lib/markdown";
@@ -21,7 +23,7 @@
   // Item 770: a page an answer wrote, drawn where its block stands (asides mirror the chat).
   import { replyPages } from "../lib/replyPages";
   import { COPIED_MS, copyIconSvg } from "../lib/copyIcon";
-  import { loadDraft, saveDraft, type Aside, type PastAside } from "./client";
+  import { liveSegments, loadDraft, saveDraft, type Aside, type PastAside, type ToolRow } from "./client";
   import { missingSentence } from "./hosts";
   // Item 1054: the X on the answer's question box, as on the chat's newest reply (1032's phone box).
   import { loadPhoneDismissed, phoneAskX, savePhoneDismissed, toggled } from "./askDismissPhone";
@@ -50,8 +52,44 @@
     onask: (text: string) => Promise<boolean>;
     onstop: () => void;
     oncopy: (text: string) => void;
+    /** Item 1201: the main chat's own tool box (Remote.svelte's `toolBox` snippet): a run of calls, folded past
+     *  three, the chat menu's tool-call view, a subagent's steps under its Agent row. */
+    toolBox?: Snippet<[ToolRow[], string, boolean]>;
   }
-  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, onask, onstop, oncopy }: Props = $props();
+  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, onask, onstop, oncopy, toolBox = undefined }: Props = $props();
+
+  /** Item 1201: an answer's words and calls in the order they happened (the chat's `liveSegments`). */
+  const segsOf = (answer: string, tools: ToolRow[] | undefined) => liveSegments({ text: answer, tools: tools ?? [], compacted: false });
+
+  // Item 1201: the main chat's row under a reply — Copy, and More for the rest. An aside's More: copy his question,
+  // put it back in the box to change, or ask it again now. Which exchange's menu is open (`now` or a past index).
+  let menuFor = $state<string | null>(null);
+  let copiedQ = $state<string | null>(null);
+  function copyWith(id: string, q: string): void {
+    oncopy(q);
+    copiedQ = id;
+    setTimeout(() => (copiedQ = copiedQ === id ? null : copiedQ), COPIED_MS);
+  }
+  function editQuestion(q: string): void {
+    // His own words already in the box stay, after the question (nothing typed is lost).
+    text = text.trim() ? `${q}\n\n${text}` : q;
+    saveDraft(key, text);
+    menuFor = null;
+    queueMicrotask(() => {
+      asBox?.focus();
+      asBox?.setSelectionRange(q.length, q.length);
+    });
+  }
+  async function askAgain(q: string): Promise<void> {
+    if (sending || asking) return;
+    menuFor = null;
+    const kept = text;
+    text = q;
+    await ask();
+    // What did not go stays in the box: his own draft comes back.
+    if (kept.trim()) text = text.trim() && text !== q ? text : kept;
+    saveDraft(key, text);
+  }
 
   const key = $derived(`aside:${chat}`);
   let text = $state("");
@@ -117,6 +155,21 @@
   };
 </script>
 
+{#snippet more(id: string, q: string)}
+  <!-- Item 1201: the chat's More under a reply; here it opens the exchange's own menu. -->
+  <button class="as-btn icon" class:on={menuFor === id} aria-label="More: copy, edit or ask your question again" aria-expanded={menuFor === id} onclick={() => (menuFor = menuFor === id ? null : id)}
+    ><svg class="as-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3" /><circle cx="12" cy="12" r="1.3" /><circle cx="19" cy="12" r="1.3" /></svg></button
+  >
+{/snippet}
+
+{#snippet menu(id: string, q: string)}
+  <div class="as-menu" role="menu" data-aside-menu={id}>
+    <button class="as-mi" role="menuitem" onclick={() => copyWith(`q${id}`, q)}>{copiedQ === `q${id}` ? "Copied" : "Copy your question"}</button>
+    <button class="as-mi" role="menuitem" onclick={() => editQuestion(q)}>Edit your question</button>
+    <button class="as-mi" role="menuitem" disabled={sending || asking} onclick={() => void askAgain(q)}>Ask again</button>
+  </div>
+{/snippet}
+
 <div class="as-title">Ask aside</div>
 <div class="as-sub">Beside “{title}” — the answer stays out of the chat.</div>
 <!-- Item 786: the chat's cache, as its header line reads it — the aside reads the same. -->
@@ -127,14 +180,23 @@
   {#if aside}
     <div class="as-card">
       <div class="as-q"><PhoneUserText text={aside.question} /></div>
-      {#if aside.answer}
-        <div
-          class="as-md"
-          use:replyPages={asking ? { off: true } : { copy: oncopy }}
-          use:replyMediaInline={{ chat, off: !media }}
-          use:phoneAskX={{ chat: `aside:${chat}`, at: String(aside.seq), last: !asking, keys: dismissedKeys, set: setDismissed, card }}
-        >{@html renderMarkdown(aside.answer, { localImagesAsText: true })}</div>
-        {#if media && !asking}<ReplyMedia items={stripMedia(aside.answer, [])} {chat} />{/if}
+      {#if aside.answer || (aside.tools?.length ?? 0) > 0}
+        {@const parts = segsOf(aside.answer, aside.tools)}
+        {@const lastText = parts.findLastIndex((x) => x.kind === "text")}
+        {#each parts as s, k (k)}
+          {#if s.kind === "tools"}
+            {#if toolBox}{@render toolBox(s.tools, `aside${aside.seq}.${k}`, asking)}{/if}
+          {:else}
+            <div
+              class="as-md"
+              use:codeBlocks={oncopy}
+              use:replyPages={asking ? { off: true } : { copy: oncopy }}
+              use:replyMediaInline={{ chat, off: !media }}
+              use:phoneAskX={{ chat: `aside:${chat}`, at: String(aside.seq), last: !asking && k === lastText, keys: dismissedKeys, set: setDismissed, card }}
+            >{@html renderMarkdown(s.text, { localImagesAsText: true })}</div>
+          {/if}
+        {/each}
+        {#if media && !asking && aside.answer}<ReplyMedia items={stripMedia(aside.answer, [])} {chat} />{/if}
       {:else if asking}
         <span class="as-thinking"><i></i><i></i><i></i></span>
       {/if}
@@ -152,7 +214,11 @@
             onclick={() => copyAnswer(aside!.answer)}>{@html copyIconSvg(answerCopied, 20)}</button
           >
         {/if}
+        {#if !asking}
+          {@render more("now", aside.question)}
+        {/if}
       </div>
+      {#if !asking && menuFor === "now"}{@render menu("now", aside.question)}{/if}
     </div>
   {/if}
   <textarea
@@ -178,8 +244,22 @@
         <details>
           <summary><MathText text={p.question} /></summary>
           <small class="as-thread">{p.thread}</small>
-          <div class="as-md" use:replyPages={{ copy: oncopy }} use:replyMediaInline={{ chat, off: !media }}>{@html renderMarkdown(p.answer, { localImagesAsText: true })}</div>
+          {#each segsOf(p.answer, p.tools) as s, k (k)}
+            {#if s.kind === "tools"}
+              {#if toolBox}{@render toolBox(s.tools, `aside-past${i}.${k}`, false)}{/if}
+            {:else}
+              <div class="as-md" use:codeBlocks={oncopy} use:replyPages={{ copy: oncopy }} use:replyMediaInline={{ chat, off: !media }}>{@html renderMarkdown(s.text, { localImagesAsText: true })}</div>
+            {/if}
+          {/each}
           {#if media}<ReplyMedia items={stripMedia(p.answer, [])} {chat} />{/if}
+          <div class="as-actions">
+            <span class="as-grow"></span>
+            <button class="as-btn icon" aria-label={copiedQ === `a${i}` ? "Copied" : "Copy the answer"} onclick={() => copyWith(`a${i}`, p.answer)}
+              >{@html copyIconSvg(copiedQ === `a${i}`, 20)}</button
+            >
+            {@render more(`p${i}`, p.question)}
+          </div>
+          {#if menuFor === `p${i}`}{@render menu(`p${i}`, p.question)}{/if}
         </details>
       {/each}
     </div>
@@ -260,6 +340,54 @@
     font-family: var(--mono);
     font-size: 0.9em;
   }
+  /* Item 1201: a code block's header (language, Copy) as the main chat's (Remote.svelte's `.md :global(.code-box)`
+     rules, 300 A24 / item 402; codeBlocks.ts dresses both). */
+  .as-md :global(.code-box) {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--sheet);
+    margin: 0.4em 0;
+    overflow: hidden;
+  }
+  .as-md :global(.code-head) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px 0 12px;
+    font-size: 12px;
+    color: var(--dim);
+    border-bottom: 1px solid var(--line);
+    background: var(--well);
+  }
+  .as-md :global(.code-copy) {
+    all: unset;
+    cursor: pointer;
+    display: inline-grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    color: var(--accent-ink);
+  }
+  .as-md :global(.code-body) {
+    position: relative;
+  }
+  .as-md :global(.code-body pre) {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    overflow-wrap: normal;
+    -webkit-overflow-scrolling: touch;
+  }
+  .as-md :global(.code-body.more)::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 28px;
+    pointer-events: none;
+    background: linear-gradient(to right, transparent, var(--sheet));
+  }
   .as-live {
     font-size: 13px;
     color: var(--live);
@@ -334,6 +462,65 @@
     color: var(--on-accent);
     border-color: var(--accent);
     font-weight: 600;
+  }
+  /* Item 1201: the exchange's menu — the sheet's own rows, highlighted on hover and press, opening with a short rise. */
+  .as-btn.on {
+    background: var(--well);
+  }
+  .as-btn:not(:disabled):hover {
+    background: var(--well);
+  }
+  .as-btn:not(:disabled):active {
+    transform: scale(0.97);
+  }
+  .as-btn.accent:not(:disabled):hover {
+    background: var(--accent);
+    filter: brightness(1.08);
+  }
+  .as-ico {
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
+  }
+  .as-menu {
+    display: flex;
+    flex-direction: column;
+    background: var(--well);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+    animation: as-rise 0.16s ease-out;
+  }
+  .as-mi {
+    all: unset;
+    cursor: pointer;
+    min-height: 44px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    font-size: 15px;
+  }
+  .as-mi + .as-mi {
+    border-top: 1px solid var(--line);
+  }
+  .as-mi:hover,
+  .as-mi:active {
+    background: var(--paper);
+  }
+  .as-mi:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  @keyframes as-rise {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .as-menu {
+      animation: none;
+    }
   }
   .as-label {
     font-size: 13px;

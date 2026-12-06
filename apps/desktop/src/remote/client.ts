@@ -482,6 +482,9 @@ export interface Aside {
   answer: string;
   state: "asking" | "done" | "failed";
   error?: string;
+  /** Item 1201: the answer's calls, in order, each with where in `answer`
+   *  it came (`textAt`) — drawn by the main chat's tool box. */
+  tools?: ToolRow[];
 }
 
 /** `POST /api/chats/{id}/aside`'s 202. */
@@ -497,7 +500,9 @@ export interface AsideStarted {
  *  delta. Null for a payload the page cannot read. */
 export type AsideEvent =
   | { kind: "delta"; seq: number; text: string }
-  | { kind: "done"; seq: number; answer: string | null; error: string | null; cancelled: boolean };
+  /** Item 1201: a call, its result or a subagent's call, as the chat's turn events. */
+  | { kind: "turn"; seq: number; event: TurnEvent }
+  | { kind: "done"; seq: number; answer: string | null; error: string | null; cancelled: boolean; segs?: unknown };
 // (An `error` event — `{kind: "error", seq, error, answer, cancelled}` — is
 // read as a `done` with its `error` set.)
 
@@ -532,6 +537,8 @@ export function parseAsideEvent(data: string): AsideEvent | null {
   const seq = v.seq;
   const kind = typeof v.kind === "string" ? v.kind : "delta";
   if (kind === "delta" && typeof v.text === "string") return { kind, seq, text: v.text };
+  if (kind === "turn" && v.event && typeof v.event === "object" && typeof (v.event as { type?: unknown }).type === "string")
+    return { kind, seq, event: v.event as TurnEvent };
   if (kind === "done" || kind === "error")
     return {
       kind: "done",
@@ -539,6 +546,7 @@ export function parseAsideEvent(data: string): AsideEvent | null {
       answer: typeof v.answer === "string" ? v.answer : null,
       error: typeof v.error === "string" && v.error.trim() ? v.error : kind === "error" ? "The aside failed." : null,
       cancelled: v.cancelled === true,
+      ...(Array.isArray(v.segs) ? { segs: v.segs } : {}),
     };
   return null;
 }
@@ -549,10 +557,58 @@ export function parseAsideEvent(data: string): AsideEvent | null {
 export function foldAside(a: Aside, ev: AsideEvent): Aside {
   if (ev.seq !== a.seq) return a;
   if (ev.kind === "delta") return a.state === "asking" ? { ...a, answer: a.answer + ev.text } : a;
+  if (ev.kind === "turn") {
+    // Item 1201: the chat's own fold, over the answer so far — each call keeps where it came.
+    if (a.state !== "asking") return a;
+    const live = foldTurnEvent({ text: a.answer, tools: a.tools ?? [], compacted: false }, ev.event);
+    return { ...a, tools: live.tools };
+  }
   const answer = ev.answer && ev.answer.trim() ? ev.answer : a.answer;
-  if (ev.cancelled) return { ...a, answer, state: "failed", error: "Stopped — what had arrived is kept." };
-  if (ev.error) return { ...a, answer, state: "failed", error: ev.error };
-  return { ...a, answer, state: "done" };
+  // The calls as kept: when none came live (a host that sends only its end), or the end's whole text replaced the deltas.
+  const kept = segsTools(ev.segs, answer);
+  const tools = (a.tools?.length ?? 0) > 0 && answer === a.answer ? a.tools : kept.length > 0 ? kept : a.tools;
+  const t = tools && tools.length > 0 ? { tools } : {};
+  if (ev.cancelled) return { ...a, ...t, answer, state: "failed", error: "Stopped — what had arrived is kept." };
+  if (ev.error) return { ...a, ...t, answer, state: "failed", error: ev.error };
+  return { ...a, ...t, answer, state: "done" };
+}
+
+/**
+ * Item 1201: an aside's calls from its kept segments (the window's stored
+ * shape, `asides.ts` `StoredSeg`: `th` / `rd` / `tx` with its length / `tl`
+ * with its result) as the chat's tool rows, each placed in `answer` by the
+ * text runs before it — or all before the words when the runs do not add
+ * up to the answer (the window's own reading, `loadSegs`). Thinking is not
+ * drawn on the phone (the main chat draws none either).
+ */
+export function segsTools(segs: unknown, answer: string): ToolRow[] {
+  if (!Array.isArray(segs)) return [];
+  const runs = segs.filter((x) => x && typeof x === "object" && (x as { k?: unknown }).k === "tx").map((x) => Number((x as { n?: unknown }).n));
+  const whole = runs.length > 0 && runs.every((n) => Number.isInteger(n) && n >= 0) && runs.reduce((p, n) => p + n, 0) === answer.length;
+  const out: ToolRow[] = [];
+  let at = 0;
+  for (const raw of segs) {
+    if (!raw || typeof raw !== "object") continue;
+    const x = raw as Record<string, unknown>;
+    if (x.k === "tx" && whole) at += Number(x.n);
+    else if (x.k === "tl" && typeof x.id === "string" && typeof x.name === "string") {
+      const r = x.result && typeof x.result === "object" ? (x.result as Record<string, unknown>) : null;
+      const content = r && typeof r.content === "string" ? r.content : null;
+      const isError = r?.is_error === true;
+      const sent = content === null ? undefined : sentFrom(x.name, content, isError);
+      out.push({
+        id: x.id,
+        name: x.name,
+        summary: toolSummary(x.name, x.input),
+        ok: content === null ? null : !isError,
+        children: [],
+        textAt: whole ? at : 0,
+        ...(sent ? { sent } : {}),
+        ...editInput(x.name, x.input),
+      });
+    }
+  }
+  return out;
 }
 
 /** One thread of `GET /api/chats/{id}/asides` (oldest first; open threads,
@@ -563,7 +619,7 @@ export interface AsideThread {
   open: boolean;
   name?: string | null;
   quote?: string | null;
-  turns: { seq: number | null; question: string; answer: string; error?: string | null; cancelled?: boolean; asking?: boolean }[];
+  turns: { seq: number | null; question: string; answer: string; error?: string | null; cancelled?: boolean; asking?: boolean; segs?: unknown }[];
 }
 
 /** An earlier exchange, for the sheet's list. */
@@ -572,6 +628,8 @@ export interface PastAside {
   question: string;
   answer: string;
   thread: string;
+  /** Item 1201: its calls, from the row's kept segments. */
+  tools?: ToolRow[];
 }
 
 /** One row of the flat list 2A serves (current version): Past threads
@@ -588,6 +646,8 @@ export interface AsideRow {
   error?: string | null;
   cancelled?: boolean;
   asking?: boolean;
+  /** Item 1201: the answer's thinking and calls (the stored shape). */
+  segs?: unknown;
 }
 
 /** The exchanges, newest first, without `skip` (the one on the sheet's
@@ -609,6 +669,7 @@ export function pastAsides(list: (AsideThread | AsideRow)[], skip: number | null
               answer: (x as AsideRow).answer,
               error: (x as AsideRow).error ?? null,
               asking: (x as AsideRow).asking,
+              segs: (x as AsideRow).segs,
             },
           ],
         },
@@ -619,7 +680,9 @@ export function pastAsides(list: (AsideThread | AsideRow)[], skip: number | null
     void i;
     for (const turn of t.turns) {
       if (turn.asking || (skip !== null && turn.seq === skip)) continue;
-      out.push({ seq: turn.seq, question: turn.question, answer: turn.answer || turn.error || "", thread: label });
+      const answer = turn.answer || turn.error || "";
+      const tools = turn.answer ? segsTools(turn.segs, turn.answer) : [];
+      out.push({ seq: turn.seq, question: turn.question, answer, thread: label, ...(tools.length > 0 ? { tools } : {}) });
     }
   });
   return out.reverse();

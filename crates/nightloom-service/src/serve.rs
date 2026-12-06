@@ -531,6 +531,8 @@ struct AsideEnd {
     cancelled: bool,
     ms: i64,
     outcome: Option<crate::agent::AgentOutcome>,
+    /// Item 1201: the answer's thinking and calls, as the exchange keeps them.
+    segs: Option<Vec<serde_json::Value>>,
 }
 
 /// The windowless host.
@@ -1443,13 +1445,23 @@ impl ServeHost {
         }
         agent.learn_secrets(&chat);
         let mut answer = String::new();
+        // Item 1201: the answer's thinking and calls — kept with the
+        // exchange, and each call sent to the phone as it happens (the
+        // page folds it as the chat's turn events).
+        let mut segs = crate::aside_store::SegsBuilder::default();
         let host = self;
         let mut on_event = |e: TurnEvent| {
+            segs.push(&e);
             if let TurnEvent::TextDelta { text } = &e {
                 answer.push_str(text);
                 host.emit(
                     "aside-event",
                     serde_json::json!({ "kind": "delta", "seq": seq, "text": text }).to_string(),
+                );
+            } else if let Some(event) = crate::aside_store::phone_event(&e) {
+                host.emit(
+                    "aside-event",
+                    serde_json::json!({ "kind": "turn", "seq": seq, "event": event }).to_string(),
                 );
             }
         };
@@ -1474,6 +1486,7 @@ impl ServeHost {
                     .into(),
             ),
             Some(Err(e)) => AsideEnd {
+                segs: segs.finish(&answer),
                 answer,
                 cancelled: cancel.is_cancelled(),
                 error: Some(e.to_string()),
@@ -1498,6 +1511,7 @@ impl ServeHost {
                     None
                 };
                 AsideEnd {
+                    segs: segs.finish(&answer),
                     answer,
                     error,
                     cancelled,
@@ -1532,6 +1546,7 @@ impl ServeHost {
                 .find(|t| t.id == turn_id)
             {
                 t.answer = end.answer.clone();
+                t.segs = end.segs.clone();
                 // A stop is its own mark; the card shows what had arrived.
                 t.error = end.error.clone().filter(|_| !end.cancelled);
                 t.cancelled = end.cancelled;
@@ -1587,10 +1602,12 @@ impl ServeHost {
             None => serde_json::json!({
                 "kind": "done", "chat": chat, "thread": thread, "seq": seq,
                 "answer": end.answer, "is_error": false, "cost_usd": null,
+                "segs": end.segs,
             }),
             Some(e) => serde_json::json!({
                 "kind": "error", "chat": chat, "thread": thread, "seq": seq,
                 "error": e, "answer": end.answer, "cancelled": end.cancelled,
+                "segs": end.segs,
             }),
         };
         self.emit("aside-event", event.to_string());

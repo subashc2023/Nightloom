@@ -240,6 +240,8 @@ pub fn rows_with_away(
                 "cancelled": t.get("cancelled").and_then(Value::as_bool).unwrap_or(false),
                 "asking": false,
                 "at": at,
+                // Item 1201: its thinking and calls, for the phone's rows.
+                "segs": t.get("segs").filter(|v| v.is_array()),
             }));
         }
     }
@@ -262,6 +264,7 @@ pub fn rows_with_away(
                 "cancelled": t.cancelled || (t.asking && !asking),
                 "asking": asking,
                 "at": null,
+                "segs": t.segs,
             }));
         }
     }
@@ -356,6 +359,10 @@ pub struct AwayTurn {
     pub first_read: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_write: Option<u64>,
+    /// Item 1201: the answer's thinking and calls in the window's stored
+    /// shape ([`SegsBuilder`]); absent on a text-only answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segs: Option<Vec<serde_json::Value>>,
 }
 
 /// An answer's tokens, in the window's own names.
@@ -540,6 +547,8 @@ pub struct ViewTurn {
     /// already tells elsewhere (a thread he closed) or dropped (one he
     /// deleted): still part of the thread for a follow-up's wording.
     pub listed: bool,
+    /// Item 1201: its thinking and calls (`segs`, the stored shape).
+    pub segs: Option<serde_json::Value>,
 }
 
 impl ViewThread {
@@ -626,6 +635,7 @@ pub fn open_view(mac: Option<&serde_json::Value>, away: &AwayDoc) -> Vec<ViewThr
         away_id: Some(t.id.clone()),
         at_ms: iso_ms(t.at.as_deref()),
         listed,
+        segs: t.segs.clone().map(serde_json::Value::Array),
     };
     let mut out: Vec<ViewThread> = Vec::new();
     let mut attached: std::collections::HashSet<&str> = std::collections::HashSet::new();
@@ -651,6 +661,7 @@ pub fn open_view(mac: Option<&serde_json::Value>, away: &AwayDoc) -> Vec<ViewThr
                 away_id: str_of(t.get("awayId")),
                 at_ms: iso_ms(t.get("at").and_then(Value::as_str)),
                 listed: true,
+                segs: t.get("segs").filter(|v| v.is_array()).cloned(),
             })
             .collect();
         let mut away_key = key.clone();
@@ -827,6 +838,159 @@ pub fn turn_prefix_changed(dir: &Path, now: &BTreeMap<String, String>) -> Vec<St
         .find(|p| matches!(p.kind, Kind::Turn | Kind::Rewind))
         .map(|p| changed(&p.print, now, Some(&CACHE_PARTS)))
         .unwrap_or_default()
+}
+
+// ---- Item 1201: an aside's thinking and calls, kept and sent to the phone ----
+
+/// The most of a thinking block, a call's input (as JSON) and a call's
+/// result an exchange keeps — the window's `ASIDE_SEG_MAX` (`asides.ts`).
+pub const SEG_MAX_THINKING: usize = 8000;
+pub const SEG_MAX_INPUT: usize = 2000;
+pub const SEG_MAX_RESULT: usize = 2000;
+
+fn cut_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// An exchange's segments as its answer streams, in the window's stored
+/// shape (`asides.ts` `StoredSeg`): `{k:"th",text}` thinking, `{k:"rd"}`
+/// a redacted block, `{k:"tx",n}` a run of the answer's text by its
+/// length in UTF-16 units (JavaScript's `length`, which the window cuts
+/// the answer back out by), `{k:"tl",id,name,input,result?}` a call. So
+/// the Mac's pull (`asideAway.ts` reads an away exchange as its own stored
+/// turn), the phone's list and the phone's sheet all read the same thing.
+/// A subagent's own calls are not kept (the stored shape has no nesting);
+/// they reach the phone live only.
+#[derive(Debug, Default)]
+pub struct SegsBuilder {
+    segs: Vec<serde_json::Value>,
+    said: String,
+}
+
+impl SegsBuilder {
+    /// Fold one event of the answer in.
+    pub fn push(&mut self, e: &crate::turn::TurnEvent) {
+        use crate::turn::TurnEvent;
+        use serde_json::{Value, json};
+        match e {
+            TurnEvent::TextDelta { text } => {
+                self.said.push_str(text);
+                let n = text.encode_utf16().count() as u64;
+                if let Some(last) = self.segs.last_mut()
+                    && last.get("k").and_then(Value::as_str) == Some("tx")
+                {
+                    let was = last.get("n").and_then(Value::as_u64).unwrap_or(0);
+                    last["n"] = json!(was + n);
+                    return;
+                }
+                self.segs.push(json!({ "k": "tx", "n": n }));
+            }
+            TurnEvent::ThinkingDelta { text } => {
+                if let Some(last) = self.segs.last_mut()
+                    && last.get("k").and_then(Value::as_str) == Some("th")
+                {
+                    let was = last.get("text").and_then(Value::as_str).unwrap_or("");
+                    let joined = format!("{was}{text}");
+                    last["text"] = json!(cut_chars(&joined, SEG_MAX_THINKING));
+                    return;
+                }
+                self.segs
+                    .push(json!({ "k": "th", "text": cut_chars(text, SEG_MAX_THINKING) }));
+            }
+            TurnEvent::RedactedThinking => self.segs.push(json!({ "k": "rd" })),
+            TurnEvent::ToolCall { id, name, input } => {
+                let fits =
+                    serde_json::to_string(input).map_or(0, |s| s.chars().count()) <= SEG_MAX_INPUT;
+                let input = if fits { input.clone() } else { json!({}) };
+                self.segs
+                    .push(json!({ "k": "tl", "id": id, "name": name, "input": input }));
+            }
+            TurnEvent::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+                ..
+            } => self.result(tool_use_id, content, *is_error),
+            TurnEvent::ToolDenied {
+                tool_use_id,
+                reason,
+                ..
+            } => self.result(tool_use_id, reason, true),
+            _ => {}
+        }
+    }
+
+    fn result(&mut self, id: &str, content: &str, is_error: bool) {
+        use serde_json::{Value, json};
+        if let Some(seg) = self.segs.iter_mut().rev().find(|s| {
+            s.get("k").and_then(Value::as_str) == Some("tl")
+                && s.get("id").and_then(Value::as_str) == Some(id)
+        }) {
+            seg["result"] = json!({
+                "content": cut_chars(content, SEG_MAX_RESULT),
+                "is_error": is_error,
+            });
+        }
+    }
+
+    /// The segments to keep with an exchange whose answer is `answer`, or
+    /// `None` when its text says it all (no thinking and no calls) — the
+    /// window's `storeSegs`. When the text runs do not add up to `answer`
+    /// (the end's whole text replaced the deltas), they are left out and
+    /// the window puts the answer after the rest.
+    pub fn finish(&self, answer: &str) -> Option<Vec<serde_json::Value>> {
+        use serde_json::Value;
+        let not_text = |s: &Value| s.get("k").and_then(Value::as_str) != Some("tx");
+        if !self.segs.iter().any(not_text) {
+            return None;
+        }
+        Some(if self.said == answer {
+            self.segs.clone()
+        } else {
+            self.segs.iter().filter(|s| not_text(s)).cloned().collect()
+        })
+    }
+}
+
+/// The event a phone draws in an aside's answer as it streams (item
+/// 1201): a call, its result, a refusal, and a subagent's own calls under
+/// its `Agent` row — the main chat's `foldTurnEvent` reads them. A result's
+/// text is cut to [`SEG_MAX_RESULT`] (the phone reads it only for a sent
+/// file's chip). `None` for anything else: the words come as `delta`s.
+pub fn phone_event(e: &crate::turn::TurnEvent) -> Option<serde_json::Value> {
+    use crate::turn::TurnEvent;
+    use serde_json::json;
+    match e {
+        TurnEvent::ToolCall { .. } | TurnEvent::ToolDenied { .. } => serde_json::to_value(e).ok(),
+        TurnEvent::ToolResult {
+            tool_use_id,
+            name,
+            content,
+            is_error,
+        } => Some(json!({
+            "type": "tool_result",
+            "tool_use_id": tool_use_id,
+            "name": name,
+            "content": cut_chars(content, SEG_MAX_RESULT),
+            "is_error": is_error,
+        })),
+        TurnEvent::Subagent {
+            parent_tool_use_id,
+            event,
+        } => phone_event(event).map(|inner| {
+            json!({
+                "type": "subagent",
+                "parent_tool_use_id": parent_tool_use_id,
+                "event": inner,
+            })
+        }),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1137,5 +1301,135 @@ mod tests {
         assert_eq!(r[2]["quote"], "the passage");
         assert_eq!(r[2]["name"], "Why");
         assert_eq!(r[3]["cancelled"], true);
+    }
+
+    #[test]
+    fn an_answers_calls_are_kept_in_the_windows_stored_shape_and_listed() {
+        use crate::turn::TurnEvent;
+        let mut b = SegsBuilder::default();
+        for e in [
+            TurnEvent::ThinkingDelta { text: "hm".into() },
+            TurnEvent::ThinkingDelta { text: "m".into() },
+            TurnEvent::TextDelta {
+                text: "Looking ".into(),
+            },
+            TurnEvent::TextDelta {
+                text: "é…".into()
+            },
+            TurnEvent::ToolCall {
+                id: "t1".into(),
+                name: "Bash".into(),
+                input: json!({"command": "ls"}),
+            },
+            TurnEvent::ToolResult {
+                tool_use_id: "t1".into(),
+                name: "Bash".into(),
+                content: "a\nb".into(),
+                is_error: false,
+            },
+            TurnEvent::ToolCall {
+                id: "t2".into(),
+                name: "Write".into(),
+                input: json!({"content": "x".repeat(SEG_MAX_INPUT + 1)}),
+            },
+            TurnEvent::ToolDenied {
+                tool_use_id: "t2".into(),
+                name: "Write".into(),
+                reason: "no".into(),
+            },
+            TurnEvent::TextDelta {
+                text: "done".into(),
+            },
+        ] {
+            b.push(&e);
+        }
+        let answer = "Looking é…done";
+        let segs = b.finish(answer).unwrap();
+        assert_eq!(
+            serde_json::Value::Array(segs.clone()),
+            json!([
+                {"k": "th", "text": "hmm"},
+                // UTF-16 units, as the window's `answer.slice` counts them.
+                {"k": "tx", "n": 10},
+                {"k": "tl", "id": "t1", "name": "Bash", "input": {"command": "ls"},
+                 "result": {"content": "a\nb", "is_error": false}},
+                {"k": "tl", "id": "t2", "name": "Write", "input": {},
+                 "result": {"content": "no", "is_error": true}},
+                {"k": "tx", "n": 4},
+            ])
+        );
+        // The end's whole text replaced the deltas: the runs go, the rest stays.
+        let other = b.finish("something else").unwrap();
+        assert!(other.iter().all(|s| s["k"] != "tx") && other.len() == 3);
+        // Text alone keeps nothing.
+        let mut plain = SegsBuilder::default();
+        plain.push(&TurnEvent::TextDelta { text: "hi".into() });
+        assert_eq!(plain.finish("hi"), None);
+
+        // Kept on the exchange, listed to the phone with it.
+        let mut doc = AwayDoc::new("c");
+        doc.threads.push(AwayThread {
+            key: "k".into(),
+            turns: vec![AwayTurn {
+                id: "x1".into(),
+                question: "q".into(),
+                answer: answer.into(),
+                segs: Some(segs),
+                ..AwayTurn::default()
+            }],
+            ..AwayThread::default()
+        });
+        let back: AwayDoc = serde_json::from_str(&serde_json::to_string(&doc).unwrap()).unwrap();
+        assert_eq!(back, doc);
+        let rows = rows_with_away(None, &doc, &Default::default());
+        assert_eq!(rows[0]["segs"][2]["name"], "Bash");
+        // The Mac's own stored turns carry theirs too.
+        let mac = json!({"open": [{"uid": "u", "turns": [
+            {"question": "mq", "answer": "ma", "segs": [{"k": "rd"}]}
+        ]}], "past": []});
+        let rows = rows_with_away(Some(&mac), &AwayDoc::default(), &Default::default());
+        assert_eq!(rows[0]["segs"], json!([{"k": "rd"}]));
+    }
+
+    #[test]
+    fn the_phone_is_sent_calls_results_and_a_subagents_calls_only() {
+        use crate::turn::TurnEvent;
+        let call = TurnEvent::ToolCall {
+            id: "t1".into(),
+            name: "Agent".into(),
+            input: json!({"description": "look"}),
+        };
+        assert_eq!(phone_event(&call).unwrap()["type"], "tool_call");
+        let long = TurnEvent::ToolResult {
+            tool_use_id: "t1".into(),
+            name: "Agent".into(),
+            content: "y".repeat(SEG_MAX_RESULT * 2),
+            is_error: false,
+        };
+        let r = phone_event(&long).unwrap();
+        assert_eq!(r["type"], "tool_result");
+        assert_eq!(
+            r["content"].as_str().unwrap().chars().count(),
+            SEG_MAX_RESULT
+        );
+        let child = TurnEvent::Subagent {
+            parent_tool_use_id: "t1".into(),
+            event: Box::new(TurnEvent::ToolCall {
+                id: "c1".into(),
+                name: "Read".into(),
+                input: json!({"file_path": "/a"}),
+            }),
+        };
+        let s = phone_event(&child).unwrap();
+        assert_eq!(s["type"], "subagent");
+        assert_eq!(s["event"]["name"], "Read");
+        assert!(phone_event(&TurnEvent::TextDelta { text: "w".into() }).is_none());
+        assert!(
+            phone_event(&TurnEvent::Subagent {
+                parent_tool_use_id: "t1".into(),
+                event: Box::new(TurnEvent::TextDelta { text: "w".into() }),
+            })
+            .is_none()
+        );
     }
 }
