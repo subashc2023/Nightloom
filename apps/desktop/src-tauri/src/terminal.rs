@@ -969,7 +969,11 @@ fn zsh_integration(cmd: &mut CommandBuilder) -> Option<String> {
         }
     }
     let token = uuid::Uuid::new_v4().simple().to_string();
-    match cmd.get_env("ZDOTDIR").and_then(|v| v.to_str()).map(str::to_string) {
+    match cmd
+        .get_env("ZDOTDIR")
+        .and_then(|v| v.to_str())
+        .map(str::to_string)
+    {
         Some(theirs) if !theirs.is_empty() => {
             cmd.env("NIGHTLOOM_USER_ZDOTDIR", theirs);
             cmd.env("NIGHTLOOM_ZDOTDIR_SET", "1");
@@ -1441,8 +1445,11 @@ mod tests {
         let tok = info.mark.clone().expect("zsh gets a token");
         let prompt = format!("\x1b]1202;{tok};A;");
         read_until(&rx, |o| o.contains(&prompt) && o.contains("\x1b[?2004h"));
-        t.write(info.id, "nlhi; echo \"[${ZDOTDIR-unset}][${NIGHTLOOM_MARK-none}]\"\r")
-            .unwrap();
+        t.write(
+            info.id,
+            "nlhi; echo \"[${ZDOTDIR-unset}][${NIGHTLOOM_MARK-none}]\"\r",
+        )
+        .unwrap();
         // Read until a command's end and the line editor back after it.
         let ended = |o: &str| {
             o.find(&format!("\x1b]1202;{tok};D;"))
@@ -1451,17 +1458,28 @@ mod tests {
         let out = read_until(&rx, ended);
         assert!(out.contains(&format!("\x1b]1202;{tok};D;0\x07")), "{out:?}");
         assert!(out.contains("ALIAS-yes"), "his files ran: {out:?}");
-        assert!(out.contains("[unset][none]"), "nothing of Nightloom's left: {out:?}");
+        assert!(
+            out.contains("[unset][none]"),
+            "nothing of Nightloom's left: {out:?}"
+        );
         assert!(out.contains(&format!("\x1b]1202;{tok};C\x07")), "{out:?}");
         // A pasted block of two lines: one start, one end, the last line's code.
-        t.write(info.id, "\x1b[200~echo ONE\n(exit 3)\x1b[201~\r").unwrap();
+        t.write(info.id, "\x1b[200~echo ONE\n(exit 3)\x1b[201~\r")
+            .unwrap();
         let out = read_until(&rx, ended);
         assert!(out.contains("ONE"), "{out:?}");
-        assert_eq!(out.matches(&format!("\x1b]1202;{tok};C\x07")).count(), 1, "{out:?}");
+        assert_eq!(
+            out.matches(&format!("\x1b]1202;{tok};C\x07")).count(),
+            1,
+            "{out:?}"
+        );
         assert!(out.contains(&format!("\x1b]1202;{tok};D;3\x07")), "{out:?}");
         // An empty line: a prompt, and no end of a command that never ran.
         t.write(info.id, "\r").unwrap();
-        let out = read_until(&rx, |o| o.find(&prompt).is_some_and(|i| o[i..].contains("\x1b[?2004h")));
+        let out = read_until(&rx, |o| {
+            o.find(&prompt)
+                .is_some_and(|i| o[i..].contains("\x1b[?2004h"))
+        });
         assert!(!out.contains(&format!("{tok};D;")), "{out:?}");
         t.close(info.id);
         let _ = std::fs::remove_dir_all(&home);
@@ -1474,7 +1492,9 @@ mod tests {
         let t = Terminals::default();
         let (sink, _rx) = sink();
         let d = dir.to_str().unwrap();
-        let sh = t.open_as(sink.clone(), d, 80, 24, None, &[("SHELL", "/bin/sh")]).unwrap();
+        let sh = t
+            .open_as(sink.clone(), d, 80, 24, None, &[("SHELL", "/bin/sh")])
+            .unwrap();
         assert_eq!(sh.mark, None);
         if std::path::Path::new("/bin/zsh").exists() {
             let run = t
