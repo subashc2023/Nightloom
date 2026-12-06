@@ -1497,10 +1497,16 @@ export async function activateTab(tabId: string): Promise<void> {
   }
   // Item 1186: the switch's timing line, click to first paint.
   const timing = tabClick(c.kind, c.kind === "chat" ? c.session : tabId);
+  // Item 1186: whether the open chat's view is in front now (`tabOpening.inPlace`).
+  const live = tabs.liveTab(app.tabs, app.activeSessionId);
+  const viewUp = !!live && tabs.paneOf(app.tabs, live.id)?.active === live.id;
   tabs.activate(app.tabs, tabId);
   activating += 1;
   const opening = c.kind === "chat" && c.session !== null && c.session !== app.activeSessionId ? c.session : null;
-  if (opening) tabOpening.chat = opening;
+  if (opening) {
+    tabOpening.chat = opening;
+    tabOpening.inPlace = viewUp;
+  }
   try {
     await showContentOf(c);
     tabMark("switched", c.kind === "chat" ? `${app.events.length} entries` : undefined);
@@ -1508,7 +1514,10 @@ export async function activateTab(tabId: string): Promise<void> {
     tabMounted(timing);
   } finally {
     activating -= 1;
-    if (opening && tabOpening.chat === opening) tabOpening.chat = null;
+    if (opening && tabOpening.chat === opening) {
+      tabOpening.chat = null;
+      tabOpening.inPlace = false;
+    }
   }
 }
 

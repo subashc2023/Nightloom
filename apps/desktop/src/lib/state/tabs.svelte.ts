@@ -95,8 +95,14 @@ export function frontOpenChat(): void {
  * every switch, for a view replaced the moment `openSession` returns. While
  * this names the chat the pane waits; cleared when the open settles, so a
  * failed open still reads it.
+ *
+ * `inPlace` (item 1186): the open chat's view was in front of that pane at
+ * the click, so the opened chat takes it over in place (item 882). From a
+ * note, a file or a page the view is not up; building it for the chat being
+ * left, only to rebuild it for the opened one, measured 40–60 ms a switch,
+ * so then the pane waits for the log and the view is built once.
  */
-export const tabOpening = $state<{ chat: string | null }>({ chat: null });
+export const tabOpening = $state<{ chat: string | null; inPlace: boolean }>({ chat: null, inPlace: false });
 
 /**
  * Make the globals show `c` — the view, the open chat, the open note —
