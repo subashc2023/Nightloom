@@ -4588,6 +4588,8 @@
     <!-- The message's usage cap (item 538): only while it runs under one. -->
     <TurnCapChip plain={classic()} />
   {:else if aside && app.activeSessionId}
+    <!-- Item 1192b: the chat's preview in an aside's box too — the aside's `preview` tool reaches the same dev server. -->
+    <PreviewChip chat={app.activeSessionId} />
     <!-- Item 919: the aside's own browser, a tab of its own in the pane. -->
     <BrowserChip chat={asideBrowserSession(app.activeSessionId, aside.uid ?? String(aside.id))} name={asideLabel(aside)} />
   {/if}

@@ -72,7 +72,8 @@ export const ASIDE_GAPS: Record<string, string> = {
   rewoundWrites: "the rewound-writes card and the restore-files card after a rewind — an aside's exchanges keep no file snapshots",
   logLines: "the continued-from line, the hand-off and compaction dividers, the session-cut notice, the 'left it?' Open at newest reply — all read from the chat's own log",
   chatgptOnly: "ChatGPT-chat notices (tools greyed with the reason, the plan-limit line) — asides always run on Claude, so these never come up there (blocker 2498 asks to write this one off)",
-  composerChips: "the preview chip, the per-message usage-cap chip and the 'continued from a hand-off' note in the box — the chat's dev server, brief hook and lineage",
+  // ~~composerChips: "the preview chip, the per-message usage-cap chip and …"~~ — item 1192b: the preview chip is drawn in an aside's box now.
+  composerChips: "the per-message usage-cap chip and the 'continued from a hand-off' note in the box — the chat's brief hook and lineage",
   prewarm: "prewarming the next answer's process — an aside answers off the chat's warm cache",
   // --- phone: the Ask aside sheet (remote/AsideSheet.svelte) draws an exchange's question and markdown answer only ---
   phoneSelection: "phone: Reply / Add to reply / Ask aside / Comment on a selected passage",

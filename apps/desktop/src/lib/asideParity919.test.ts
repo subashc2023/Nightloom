@@ -56,7 +56,8 @@ const DECISIONS: Record<string, string> = {
   // --- the composer (Composer.svelte) ---
   "lib/Composer.svelte: !aside && app.activeSessionId": "counterpart: lib/Composer.svelte :: {:else if aside && app.activeSessionId}",
   // ~~"n/a: the preview is the chat's dev server (430); an aside's `preview` tool reaches the same chat's preview, whose chip the chat shows"~~ — item 1192
-  "lib/Composer.svelte: !aside && app.activeSessionId > PreviewChip": "gap: composerChips",
+  // ~~"gap: composerChips"~~ — item 1192b: the aside's box draws the chat's PreviewChip too.
+  "lib/Composer.svelte: !aside && app.activeSessionId > PreviewChip": "counterpart: lib/Composer.svelte :: <!-- Item 1192b: the chat's preview in an aside's box too",
   "lib/Composer.svelte: !aside && app.activeSessionId > BrowserChip": "counterpart: lib/Composer.svelte :: <BrowserChip chat={asideBrowserSession(",
   // ~~"n/a: the message's usage cap (538) is set by the chat's brief hook, which an aside does not run (081)"~~ — item 1192
   "lib/Composer.svelte: !aside && app.activeSessionId > TurnCapChip": "gap: composerChips",
