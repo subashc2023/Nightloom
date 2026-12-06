@@ -326,6 +326,8 @@ pub(crate) async fn open_session(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<Vec<SessionEvent>, String> {
+    // Item 1186: its own time, for the tab-switch timing line.
+    let began = std::time::Instant::now();
     // A focus, not a swap (backlog 159, A1): a chat already held — the
     // one whose turn is running, most often — is focused as it is, never
     // loaded a second time (two writers on one log), and its events are
@@ -343,6 +345,7 @@ pub(crate) async fn open_session(
             }
         };
         adopt_agent_session(&state, resume).await;
+        crate::startup_log::tab_rust("open_session (held)", began.elapsed(), events.len());
         return Ok(events);
     }
     let path = store::find_by_prefix(&state.log_dir().await, &id).map_err(|e| e.to_string())?;
@@ -357,6 +360,7 @@ pub(crate) async fn open_session(
     let resume = resume_of(&session);
     state.chats.open(session);
     adopt_agent_session(&state, resume).await;
+    crate::startup_log::tab_rust("open_session", began.elapsed(), events.len());
     Ok(events)
 }
 

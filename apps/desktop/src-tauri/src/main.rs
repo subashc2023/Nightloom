@@ -1928,6 +1928,7 @@ fn main() {
             commands::notes::mark_applied,
             commands::notes::knowledge_info,
             startup_log::startup_mark,
+            startup_log::tab_timing,
             handoff_log::handoff_log,
             commands::notes::model_instructions_dir,
             commands::notes::chat_instructions_path,

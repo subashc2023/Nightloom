@@ -4,6 +4,7 @@ import { noteContextLive, noteStepMark } from "./liveContext.svelte";
 import { passingEvent } from "./bashOutput.svelte";
 import { isShellCall as isShellForPassing } from "./agentCommands";
 import { tick, untrack } from "svelte";
+import { tabClick, tabMark, tabMounted } from "./tabTiming";
 import { noteThreadHandoff, takeThreadHandoff } from "./threadHandoff.svelte";
 import { noteHandoffOpened, noteNextTurns, type HandoffOpened } from "./handoffLog";
 import { switchSameToChoose } from "./subagentSwitch";
@@ -1475,12 +1476,17 @@ export async function activateTab(tabId: string): Promise<void> {
     addToast("This chat is having its first turn — New chat opens when it ends");
     return;
   }
+  // Item 1186: the switch's timing line, click to first paint.
+  const timing = tabClick(c.kind, c.kind === "chat" ? c.session : tabId);
   tabs.activate(app.tabs, tabId);
   activating += 1;
   const opening = c.kind === "chat" && c.session !== null && c.session !== app.activeSessionId ? c.session : null;
   if (opening) tabOpening.chat = opening;
   try {
     await showContentOf(c);
+    tabMark("switched", c.kind === "chat" ? `${app.events.length} entries` : undefined);
+    await tick();
+    tabMounted(timing);
   } finally {
     activating -= 1;
     if (opening && tabOpening.chat === opening) tabOpening.chat = null;

@@ -29,6 +29,7 @@ import { chatChoice, saveChatChoices, adoptChatRules } from "./connection.svelte
 import { canDeleteChat, keepPaneLog, loadPaneLog, refreshPaneLog, providerElsewhere, shownPaneChats } from "./running.svelte";
 import { injectIntoTurn, openChatKey } from "./queue.svelte";
 import { adoptsRead } from "../turnEndView";
+import { tabMark } from "../tabTiming";
 import { app, sendUntyped, refreshSessions, newSession, park, unpark, detach, attach, stopClock, addToast } from "../state.svelte";
 
 /**
@@ -278,7 +279,9 @@ async function openNow(id: string): Promise<void> {
   const leaving = app.activeSessionId;
   const leavingEvents = app.events;
   try {
-    app.events = await api.openSession(id);
+    const events = await api.openSession(id);
+    tabMark("read"); // item 1186
+    app.events = events;
     // The aside thread stays with the chat being left and the opened
     // chat's comes back (backlog 130).
     switchAside(id);
