@@ -4,7 +4,7 @@ import { noteContextLive, noteStepMark } from "./liveContext.svelte";
 import { passingEvent } from "./bashOutput.svelte";
 import { isShellCall as isShellForPassing } from "./agentCommands";
 import { tick, untrack } from "svelte";
-import { tabClick, tabFlush, tabMark, tabMounted } from "./tabTiming";
+import { tabClick, tabMark, tabMounted } from "./tabTiming";
 import { noteThreadHandoff, takeThreadHandoff } from "./threadHandoff.svelte";
 import { noteHandoffOpened, noteNextTurns, type HandoffOpened } from "./handoffLog";
 import { switchSameToChoose } from "./subagentSwitch";
@@ -1498,7 +1498,6 @@ export async function activateTab(tabId: string): Promise<void> {
   // Item 1186: the switch's timing line, click to first paint.
   const timing = tabClick(c.kind, c.kind === "chat" ? c.session : tabId);
   tabs.activate(app.tabs, tabId);
-  tabFlush("strip"); // item 1186, bench only: the strip and workspace drawn
   activating += 1;
   const opening = c.kind === "chat" && c.session !== null && c.session !== app.activeSessionId ? c.session : null;
   if (opening) tabOpening.chat = opening;

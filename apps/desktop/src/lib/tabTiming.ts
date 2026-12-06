@@ -46,6 +46,10 @@ export function tabMark(step: string, detail?: string): void {
  * In a bench bundle only (`VITE_TAB_BENCH`): draw what is pending now and
  * mark it, so the line splits Svelte's work by the step that caused it.
  * His app never flushes here — Svelte draws on its own microtask, as ever.
+ * Only where a flush draws what the app would draw anyway (after `set`):
+ * a flush between `tabs.activate` and `tabOpening` drew a state his app
+ * never shows (the view torn down, then built again) — measured +30–40 ms
+ * of work that is not his (1186 report, 10:25 PM).
  */
 export function tabFlush(step: string): void {
   if (!run || !import.meta.env.VITE_TAB_BENCH) return;
