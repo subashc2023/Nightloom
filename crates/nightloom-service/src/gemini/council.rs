@@ -36,6 +36,9 @@ use crate::{Approver, Decision, PendingCall, TurnEvent};
 /// What a council is refused with before the chat's first Gemini reply.
 pub const NOTHING_TO_READ: &str = "Send to the council after this chat's first Gemini reply: there is no conversation for its members to read yet.";
 
+/// The second prompt a seat that ended its first without a word is sent.
+pub const WRITE_IT_OUT: &str = "You ended without writing your answer. Write it now, as text, in the output form asked for above.";
+
 /// The seats' answers and the chair's words as they stream, for the
 /// blocks the chair's reply closes with.
 #[derive(Debug, Clone)]
@@ -99,11 +102,16 @@ async fn run_seat(
     cancel: CancellationToken,
     emit: &mut (dyn FnMut(TurnEvent) + Send),
 ) -> SeatRun {
-    let mut said = String::new();
+    // A lock, not a borrow: whether the seat said anything is read between
+    // its prompts.
+    let said = Mutex::new(String::new());
     let mut tool_uses = 0u32;
     let mut on_event = |e: TurnEvent| {
         match &e {
-            TurnEvent::TextDelta { text } => said.push_str(text),
+            TurnEvent::TextDelta { text } => said
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push_str(text),
             TurnEvent::ToolCall { .. } => tool_uses += 1,
             _ => {}
         }
@@ -140,7 +148,7 @@ async fn run_seat(
     let mut scratch = Session::new();
     let prompt = vec![json!({ "type": "text", "text": seeded })];
     let client = live.client.as_mut().expect("started above");
-    engine::turn(
+    let gone = engine::turn(
         client,
         &sid,
         &spec,
@@ -153,7 +161,34 @@ async fn run_seat(
         &mut out,
     )
     .await;
+    // Measured 2026-12-05 against agy 1.5.24: a seat told to search ran its
+    // searches and thought, then ended its prompt `end_turn` with no message
+    // text at all. Once, it is asked for the answer it worked out.
+    let silent = said
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .trim()
+        .is_empty();
+    if silent && !cancel.is_cancelled() && !out.is_error && !gone {
+        out.notices.clear();
+        let again = vec![json!({ "type": "text", "text": WRITE_IT_OUT })];
+        let client = live.client.as_mut().expect("started above");
+        engine::turn(
+            client,
+            &sid,
+            &spec,
+            &mut scratch,
+            again,
+            None,
+            &cancel,
+            &NoAsks,
+            &mut on_event,
+            &mut out,
+        )
+        .await;
+    }
     drop(live);
+    let said = said.into_inner().unwrap_or_else(|p| p.into_inner());
     let text = said.trim().to_string();
     let error = if cancel.is_cancelled() {
         Some("stopped".to_string())
@@ -166,7 +201,10 @@ async fn run_seat(
                 .trim_start_matches("error: ")
                 .to_string()
         } else {
-            "no answer".to_string()
+            match out.stop_reason.as_deref() {
+                Some(r) if r != "end_turn" => format!("no answer ({r})"),
+                _ => "no answer".to_string(),
+            }
         })
     } else {
         None

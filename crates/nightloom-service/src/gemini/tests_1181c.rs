@@ -337,3 +337,86 @@ async fn no_seat_answering_is_an_ordinary_turn_with_a_notice() {
     let texts = last_reply_texts(&s);
     assert!(!texts.iter().any(|t| t.starts_with(SEAT_OPEN)));
 }
+
+/// Item 1181 follow-up: one real seat, every event printed (1 Gemini turn).
+#[tokio::test]
+#[ignore]
+async fn live_probe_one_seat() {
+    if std::env::var("NIGHTLOOM_GEMINI_LIVE").is_err() {
+        return;
+    }
+    let dir = std::path::PathBuf::from(std::env::var("NIGHTLOOM_GEMINI_LIVE_DIR").unwrap());
+    let spec = GeminiSpec {
+        binary: crate::gemini::status::configured_binary(),
+        model: None,
+        effort: Some("low".into()),
+        workspace: dir.clone(),
+        approval: true,
+        home: None,
+    };
+    let mut s = Session::new();
+    s.record_user("Remember the code word PLUM-42.");
+    let history = s.messages();
+    let req = request(&["gemini-4-hydrogen"]);
+    let mut on = |i: usize, e: TurnEvent| {
+        let line = format!("{e:?}");
+        println!("SEAT{i} {}", line.chars().take(400).collect::<String>());
+    };
+    let results = super::run_seats(
+        &spec,
+        &history,
+        &req,
+        "Is PLUM-42 a good code word? One sentence.",
+        7,
+        &CancellationToken::new(),
+        &mut on,
+    )
+    .await;
+    for r in &results {
+        println!(
+            "RESULT text={:?} error={:?} model={:?}",
+            r.text, r.error, r.model
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_seat_that_ends_without_a_word_is_asked_once_to_write_it_out() {
+    let fake = Fake::new("text");
+    let engine = engine(&fake);
+    let mut s = Session::new();
+    send(&engine, &mut s, "one").await;
+    fake.set("silent-seat");
+    let cancel = CancellationToken::new();
+    let mut events = Vec::new();
+    let out = council(
+        &engine,
+        &mut s,
+        "what now?",
+        request(&["gemini-4-neon", "gemini-4-carbon"]),
+        &cancel,
+        &Allow::default(),
+        &mut events,
+    )
+    .await
+    .expect("ran");
+    assert!(
+        out.notices.iter().all(|n| !n.starts_with("council seat")),
+        "{:?}",
+        out.notices
+    );
+    let prompts = fake.requests("session/prompt");
+    // The first turn, two seats asked twice each, the chair.
+    assert_eq!(prompts.len(), 6);
+    assert_eq!(
+        prompts
+            .iter()
+            .filter(|p| prompt_text(p) == super::WRITE_IT_OUT)
+            .count(),
+        2
+    );
+    let wire = prompt_text(prompts.last().unwrap());
+    assert!(wire.contains("Written out."), "{wire}");
+    let texts = last_reply_texts(&s);
+    assert_eq!(texts.iter().filter(|t| t.starts_with(SEAT_OPEN)).count(), 2);
+}
