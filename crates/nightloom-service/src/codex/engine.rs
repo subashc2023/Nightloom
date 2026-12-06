@@ -505,6 +505,8 @@ struct Stream {
     compacted: bool,
     /// Steers Codex took and has not yet put into the thread (`steer.rs`).
     steered: Vec<super::steer::Taken>,
+    /// Codex's own helpers and their threads (item 1183).
+    helpers: super::helpers::Helpers,
 }
 
 impl Stream {
@@ -563,6 +565,17 @@ impl Stream {
         });
     }
 
+    /// A helper's event (item 1183): a row of the chat's own starts a new
+    /// block, as any call does.
+    fn helper_event(&mut self, event: TurnEvent, sink: &mut Sink<'_, '_>) {
+        if matches!(event, TurnEvent::ToolCall { .. }) {
+            self.text_open = false;
+            self.text_item = None;
+            self.thinking_open = false;
+        }
+        sink.emit(event);
+    }
+
     /// One notification; `Some` when it ends the turn.
     fn notification(
         &mut self,
@@ -570,6 +583,14 @@ impl Stream {
         params: &Value,
         sink: &mut Sink<'_, '_>,
     ) -> Option<Finished> {
+        // A helper's thread (item 1183): never the chat's own reply.
+        if let Some(thread) = self.helpers.other_thread(params) {
+            let thread = thread.to_string();
+            for e in self.helpers.notification(&thread, method, params) {
+                self.helper_event(e, sink);
+            }
+            return None;
+        }
         let item_id = || {
             params
                 .get("itemId")
@@ -612,6 +633,13 @@ impl Stream {
             "item/started" => {
                 let item = params.get("item").unwrap_or(&Value::Null);
                 self.read_steer(item, sink);
+                if item.get("type").and_then(Value::as_str) == Some("collabAgentToolCall") {
+                    let main = self.helpers.main().to_string();
+                    for e in self.helpers.collab(&main, item, false) {
+                        self.helper_event(e, sink);
+                    }
+                    return None;
+                }
                 let id = item.get("id").and_then(Value::as_str).unwrap_or("");
                 if let Some(name) = translate::tool_name(item)
                     && !id.is_empty()
@@ -687,6 +715,13 @@ impl Stream {
 
     fn completed(&mut self, item: &Value, sink: &mut Sink<'_, '_>) {
         self.read_steer(item, sink);
+        if item.get("type").and_then(Value::as_str) == Some("collabAgentToolCall") {
+            let main = self.helpers.main().to_string();
+            for e in self.helpers.collab(&main, item, true) {
+                self.helper_event(e, sink);
+            }
+            return;
+        }
         let id = item.get("id").and_then(Value::as_str).unwrap_or("");
         if let Some(name) = translate::tool_name(item) {
             if id.is_empty() {
@@ -956,6 +991,7 @@ pub(super) async fn turn(
             .pointer("/turn/id")
             .and_then(Value::as_str)
             .map(String::from),
+        helpers: super::helpers::Helpers::new(&thread_id),
         ..Stream::default()
     };
     if let Some(note) = &fell_back {
@@ -1167,13 +1203,20 @@ async fn ask(
         .map(String::from)
         .unwrap_or_else(|| format!("codex-approval-{}", uuid::Uuid::new_v4()));
     // The row's own input (the command, the changes), with why Codex asks.
-    let mut input = st.inputs.get(&item_id).cloned().unwrap_or_else(|| {
-        if command {
-            json!({ "command": translate::command_text(params.get("command")) })
-        } else {
-            json!({ "changes": [] })
-        }
-    });
+    // A helper's row (item 1183) keeps its own input and stays under it.
+    let helpers = st.helpers.owns_item(&item_id);
+    let mut input = st
+        .inputs
+        .get(&item_id)
+        .cloned()
+        .or_else(|| st.helpers.item_input(&item_id))
+        .unwrap_or_else(|| {
+            if command {
+                json!({ "command": translate::command_text(params.get("command")) })
+            } else {
+                json!({ "changes": [] })
+            }
+        });
     for (key, from) in [
         ("cwd", "cwd"),
         ("reason", "reason"),
@@ -1187,7 +1230,7 @@ async fn ask(
         }
     }
     // A request for a row never announced still gets its row.
-    if !st.open.contains_key(&item_id) {
+    if !st.open.contains_key(&item_id) && !helpers {
         st.announce(&item_id, name, input.clone(), sink);
     }
     let call = PendingCall {

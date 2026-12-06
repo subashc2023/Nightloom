@@ -21,7 +21,9 @@ describe("engineCaps on a Gemini chat", () => {
     const c = engineCaps("gemini");
     for (const k of ["rewind", "removeOne", "saveEdit", "editResend", "forkChat", "asides", "attachments", "compact", "handOff", "council"] as const) expect(c[k]).toBe(true);
     expect(c.compact).not.toBe(GEMINI_COMPACT);
-    for (const k of ["keepWarm", "cacheChip", "subagents", "home", "rewindFiles", "fork"] as const) expect(typeof c[k]).toBe("string");
+    // ~~"subagents"~~ greyed — item 1183: Antigravity's helpers show in the subagents panel.
+    for (const k of ["keepWarm", "cacheChip", "home", "rewindFiles", "fork"] as const) expect(typeof c[k]).toBe("string");
+    expect(c.subagents).toBe(true);
     expect(offReason("gemini", "rewind")).toBeNull();
     expect(isOtherCli("gemini")).toBe(true);
     expect(engineLabel("gemini")).toBe("Gemini");

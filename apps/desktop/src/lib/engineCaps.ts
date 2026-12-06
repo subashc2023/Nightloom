@@ -35,6 +35,8 @@ export interface EngineCaps {
   cacheChip: Cap;
   handOff: Cap;
   subagents: Cap;
+  /** Item 1183: the Ask / note box in a helper's tab (Claude Code's hook carries it). */
+  askHelper: Cap;
   attachments: Cap;
   council: Cap;
   home: Cap;
@@ -58,6 +60,7 @@ const ALL: EngineCaps = {
   cacheChip: true,
   handOff: true,
   subagents: true,
+  askHelper: true,
   attachments: true,
   council: true,
   home: true,
@@ -77,6 +80,7 @@ const PROVIDER: EngineCaps = {
   keepWarm: `Keep-warm ${CC_ONLY}`,
   handOff: `The hand-off ${CC_ONLY}`,
   subagents: `Subagents run on the Claude Code engine`,
+  askHelper: `Asking a helper ${CC_ONLY}`,
   council: "The council runs on the Claude Code engine",
   home: `Home ${CC_ONLY}`,
   planGauges: "The plan gauges are the Claude plan's",
@@ -105,6 +109,23 @@ export const CODEX_ASIDE_COUNCIL = "An aside's council is not built for ChatGPT 
  *  account's connectors (item 804), which Codex cannot reach. */
 export const CODEX_HOME = "Home reads your mail and calendar through your Claude account, which a ChatGPT chat cannot use.";
 
+/** Item 1183: why a ChatGPT chat's helpers have no fork point — Codex starts each from its task alone
+ *  (measured: the helper's thread opened with its prompt only). One line, as every greyed reason here. */
+export const CODEX_FORK = "ChatGPT's helpers start fresh from their task; a fork point is Claude's";
+/** Item 1183: the helper tab's Ask box on a ChatGPT chat — notes ride Claude Code's hook. */
+export const CODEX_ASK_HELPER = "A ChatGPT helper reports to the chat's agent; talking to it directly is Claude's";
+/** Item 1183: the same two for a Gemini chat. */
+export const GEMINI_FORK = "Gemini's helpers start fresh from their task; a fork point is Claude's";
+export const GEMINI_ASK_HELPER = "A Gemini helper reports to the chat's agent; talking to it directly is Claude's";
+
+/** Item 1183: the engine a subagent row's helper ran on, by the type Rust gives it
+ *  (`codex/helpers.rs`, `gemini/helpers.rs`); null for a Claude Code subagent. */
+export function helperEngine(subagentType: string | null | undefined): Engine | null {
+  if (subagentType === "ChatGPT helper") return "codex";
+  if (subagentType === "Gemini helper") return "gemini";
+  return null;
+}
+
 /** Item 1121: rewind, edit, redo, asides, compaction and attachments run on a ChatGPT chat (the Codex thread
  *  follows Nightloom's log); what stays greyed says why. Item 1120's "not built yet" lines are gone. */
 const CODEX: EngineCaps = {
@@ -112,10 +133,12 @@ const CODEX: EngineCaps = {
   removeOne: CODEX_REMOVE_ONE,
   rewindFiles: CODEX_REWIND_FILES,
   saveEdit: CODEX_SAVE_EDIT,
-  fork: "Helpers fork for subagents, which run on Claude",
+  // ~~"Helpers fork for subagents, which run on Claude"~~, ~~subagents: "Subagents run on Claude"~~ — item 1183:
+  // Codex's own helpers show in the subagents panel; only the fork point and talking to a helper stay Claude's.
+  fork: CODEX_FORK,
   keepWarm: "Keep-warm is for Claude's prompt cache",
   cacheChip: "ChatGPT plan: tokens only, no cache timer or cost",
-  subagents: "Subagents run on Claude",
+  askHelper: CODEX_ASK_HELPER,
   home: CODEX_HOME,
   // ~~"This chat is on ChatGPT, which runs on the Mac only. Send from the Mac."~~ — item 1121 wave 2 (d): the
   // phone with the Mac reachable runs a ChatGPT chat as the window does; Away alone refuses (Rust's `PHONE_REFUSAL`).
@@ -140,10 +163,12 @@ export const GEMINI_ASIDE_COUNCIL = "An aside's council is not built for Gemini 
 const GEMINI: EngineCaps = {
   ...ALL,
   rewindFiles: GEMINI_REWIND_FILES,
-  fork: "Helpers fork for subagents, which run on Claude",
+  // ~~"Helpers fork for subagents, which run on Claude"~~, ~~subagents: "Subagents run on Claude"~~ — item 1183.
+  // compact, hand-off and council: on since item 1181.
+  fork: GEMINI_FORK,
   keepWarm: "Keep-warm is for Claude's prompt cache",
   cacheChip: "Gemini plan: no cache timer or cost",
-  subagents: "Subagents run on Claude",
+  askHelper: GEMINI_ASK_HELPER,
   home: "Home reads your mail and calendar through your Claude account, which a Gemini chat cannot use.",
   // ~~"The plan gauges are the Claude plan's"~~ — item 1182: `agy usage` gives the Google AI Pro plan's own.
   planGauges: true,

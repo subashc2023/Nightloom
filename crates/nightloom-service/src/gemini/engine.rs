@@ -648,6 +648,8 @@ struct Stream {
     /// card says it; let out as text if the card could not be shown, or the
     /// text says more than the question, so nothing is lost.
     held: Vec<(Option<String>, String)>,
+    /// Antigravity's own helpers (item 1183).
+    helpers: super::helpers::Helpers,
 }
 
 impl Stream {
@@ -736,6 +738,28 @@ impl Stream {
         });
     }
 
+    /// A helper's event (item 1183): a row of the chat's own starts a new
+    /// block, as any call does.
+    fn helper_event(&mut self, event: TurnEvent, sink: &mut Sink<'_, '_>) {
+        if matches!(event, TurnEvent::ToolCall { .. }) {
+            self.text_open = false;
+            self.message = None;
+            self.thinking_open = false;
+        }
+        sink.emit(event);
+    }
+
+    /// A launch or a helper's call (item 1183): its events, and `true`.
+    fn helper_call(&mut self, call: &Value, finish: bool, sink: &mut Sink<'_, '_>) -> bool {
+        let Some(events) = self.helpers.take(call, finish) else {
+            return false;
+        };
+        for e in events {
+            self.helper_event(e, sink);
+        }
+        true
+    }
+
     fn announce(&mut self, call: &Value, sink: &mut Sink<'_, '_>) -> String {
         let id = call
             .get("toolCallId")
@@ -743,6 +767,9 @@ impl Stream {
             .filter(|s| !s.is_empty())
             .map(String::from)
             .unwrap_or_else(|| format!("gemini-call-{}", uuid::Uuid::new_v4()));
+        if self.helper_call(call, false, sink) {
+            return id;
+        }
         if self.open.contains_key(&id) || self.finished.contains(&id) {
             return id;
         }
@@ -768,6 +795,9 @@ impl Stream {
 
     /// A call's update: a result when it finished, a tail while it runs.
     fn tool_update(&mut self, update: &Value, sink: &mut Sink<'_, '_>) {
+        if self.helper_call(update, true, sink) {
+            return;
+        }
         let id = self.announce(update, sink);
         if self.finished.contains(&id) {
             return;
@@ -1203,6 +1233,10 @@ pub(super) async fn turn(
         }
     };
 
+    // Its helpers end with it (item 1183).
+    for e in st.helpers.finish(&reason) {
+        st.helper_event(e, &mut sink);
+    }
     // Item 1181: a council's seat blocks and record, blocks of the chair's
     // reply, whichever way it ended (as `agent_turn` writes them).
     if let Some(tail) = out.council.take() {
@@ -1250,8 +1284,20 @@ async fn ask(
     let call = params.get("toolCall").unwrap_or(&Value::Null);
     let options = params.get("options").unwrap_or(&Value::Null);
     let id = st.announce(call, sink);
-    let name = st.open.get(&id).cloned().unwrap_or_else(|| "tool".into());
-    let input = st.inputs.get(&id).cloned().unwrap_or_else(|| json!({}));
+    // A helper's call (item 1183) keeps its row under the helper.
+    let mine = st.helpers.call(&id);
+    let name = st
+        .open
+        .get(&id)
+        .cloned()
+        .or_else(|| mine.as_ref().map(|m| m.0.clone()))
+        .unwrap_or_else(|| "tool".into());
+    let input = st
+        .inputs
+        .get(&id)
+        .cloned()
+        .or_else(|| mine.map(|m| m.1))
+        .unwrap_or_else(|| json!({}));
     let pending = PendingCall {
         id: &id,
         name: &name,

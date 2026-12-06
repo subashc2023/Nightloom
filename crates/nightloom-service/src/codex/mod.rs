@@ -45,6 +45,7 @@ pub mod compact;
 /// Item 1121 wave 2 (c): the council on a ChatGPT chat.
 pub mod council;
 pub mod engine;
+pub mod helpers;
 pub mod limits;
 pub mod login;
 pub mod models;
@@ -162,6 +163,10 @@ mod tests_1121c;
 /// Item 1121: live runs on his login, `#[ignore]` and env-gated.
 #[cfg(all(test, unix))]
 mod live_1121;
+
+/// Item 1183: one live helper run, `#[ignore]` and env-gated.
+#[cfg(all(test, unix))]
+mod live_1183;
 
 /// Item 1120's pin: a Codex thread id must never reach `claude --resume`.
 #[cfg(test)]
