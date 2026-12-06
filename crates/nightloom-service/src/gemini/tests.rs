@@ -967,3 +967,69 @@ async fn stop_with_the_question_up_sends_nothing() {
     assert!(!out.is_error);
     assert!(!fake.calls().iter().any(|c| c.get("answer").is_some()));
 }
+
+/// Item 1199: a follow-up in an aside seeded before a Rewind (Edit and
+/// Remove cut the log the same way) seeds a new session from the chat as
+/// it stands: the dropped exchange never reaches Antigravity. While the
+/// chat is unchanged the follow-up continues the aside's session with its
+/// words alone; a turn in the chat since re-seeds too, as a Claude Code
+/// aside reads the chat as it stands.
+#[tokio::test]
+async fn an_asides_follow_up_after_a_rewind_reseeds_from_the_chat_as_it_stands() {
+    let fake = Fake::new("text");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    let ok = Scripted::new(Decision::Allow);
+    run(&engine, &mut s, "my name is Ada", &ok).await;
+    let second = s.events().len();
+    run(&engine, &mut s, "forget it", &ok).await;
+    let cancel = CancellationToken::new();
+    let ask = |s: &Session, text: &str| {
+        let mut scratch = Session::new();
+        // The window's copy of the chat (`ask_gemini`).
+        let mut copy = Session::new();
+        for e in s.events() {
+            copy.record(e.clone());
+        }
+        let (engine, ok, cancel) = (&engine, &ok, &cancel);
+        let text = text.to_string();
+        async move {
+            let out = engine
+                .ask_aside(&copy, "a1", &text, &mut scratch, cancel, ok, &mut |_| {})
+                .await
+                .unwrap();
+            assert!(!out.is_error, "{out:?}");
+        }
+    };
+    let sessions = || fake.requests("session/new").len();
+    let last = || prompt_text(fake.requests("session/prompt").last().unwrap());
+
+    ask(&s, "what did I say?").await;
+    let seeded = sessions();
+    assert!(last().contains("forget it"), "{}", last());
+    // Unchanged chat: the same session, his words alone.
+    ask(&s, "and then?").await;
+    assert_eq!(sessions(), seeded);
+    assert_eq!(last(), "and then?");
+
+    // Rewind "forget it": a new seed without it.
+    s.rewind(second).unwrap();
+    ask(&s, "and now?").await;
+    assert_eq!(sessions(), seeded + 1);
+    let sent = last();
+    assert!(sent.contains("my name is Ada"), "{sent}");
+    assert!(!sent.contains("forget it"), "{sent}");
+    assert!(sent.trim_end().ends_with("and now?"), "{sent}");
+    // Its next follow-up, the chat unchanged, continues the new session.
+    ask(&s, "go on").await;
+    assert_eq!(sessions(), seeded + 1);
+    assert_eq!(last(), "go on");
+
+    // A turn in the chat since: re-seeded with it.
+    run(&engine, &mut s, "my name is Grace", &ok).await;
+    let before = sessions();
+    ask(&s, "who am I?").await;
+    assert_eq!(sessions(), before + 1);
+    assert!(last().contains("my name is Grace"), "{}", last());
+    assert!(!last().contains("forget it"), "{}", last());
+}

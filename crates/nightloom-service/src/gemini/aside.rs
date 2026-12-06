@@ -4,7 +4,12 @@
 //! The first question of an aside starts its own Antigravity session given
 //! the chat so far as text ([`crate::carry_transcript`]) — the re-seed a
 //! rewind uses, since ACP has no fork. Follow-ups continue that session
-//! while this server lives; after a restart a follow-up seeds a new one.
+//! while this server lives and the chat is as it was seeded; after a
+//! restart, or once the chat has changed — a turn, or a Rewind, Edit or
+//! Remove that dropped exchanges (item 1199) — a follow-up seeds a new one
+//! from the chat as it stands, as a Claude Code aside forks the chat's
+//! session on every question (the aside's own exchanges travel in the
+//! question's words either way).
 //! The chat's log is not written: the answer is recorded into a scratch
 //! log the caller may show and drop, as a Claude aside's is.
 
@@ -98,12 +103,16 @@ impl GeminiEngine {
             unanswered(scratch, &spec, &mut out, &why, false);
             return Ok(out);
         }
+        // Item 1199: a session seeded before the chat changed still holds
+        // what a Rewind, Edit or Remove dropped — never reused.
+        let seeded = seed_print(chat);
         let known = self
             .asides
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get(key)
-            .cloned();
+            .filter(|(_, print)| *print == seeded)
+            .map(|(sid, _)| sid.clone());
         let (sid, prompt) = match known {
             Some(sid) => (sid, question.to_string()),
             None => {
@@ -113,7 +122,7 @@ impl GeminiEngine {
                         self.asides
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
-                            .insert(key.to_string(), sid.clone());
+                            .insert(key.to_string(), (sid.clone(), seeded));
                         (sid, crate::carry_transcript(chat, question))
                     }
                     Err(fail) => {
@@ -147,4 +156,13 @@ impl GeminiEngine {
             .unwrap_or_else(|p| p.into_inner())
             .remove(key);
     }
+}
+
+/// What an aside's seed carries of the chat ([`crate::carry_transcript`]
+/// without the question), as a print: equal prints, the same seed.
+fn seed_print(chat: &Session) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    crate::carry_transcript(chat, "").hash(&mut h);
+    h.finish()
 }

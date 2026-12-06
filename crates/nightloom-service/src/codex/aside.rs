@@ -1,6 +1,11 @@
 //! An aside on a ChatGPT chat (item 1121): a fork of the chat's thread at
 //! its newest mark, the question a turn there, streamed by the same events
-//! a turn's are. A follow-up continues that aside's fork. The chat's own
+//! a turn's are. A follow-up continues that aside's fork while the chat
+//! still stands where the fork was cut; once the chat has moved — a turn,
+//! or a Rewind, Edit or Remove that dropped exchanges (item 1199) — it
+//! forks the chat again where it stands now, as a Claude Code aside forks
+//! the chat's session on every question (the aside's own exchanges travel
+//! in the question's words either way). The chat's own
 //! thread and the chat's log are never touched: the aside's turn records
 //! into a scratch session that is dropped.
 //!
@@ -25,7 +30,8 @@ pub const NOTHING_TO_READ: &str =
 /// One aside question.
 pub struct AsideAsk {
     /// The aside's own key (the window's): a follow-up under the same key
-    /// continues the same fork while this app-server lives.
+    /// continues the same fork while this app-server lives and the chat
+    /// still stands at the fork's mark (item 1199).
     pub key: Option<String>,
     /// Where the chat stands ([`thread_sync::mark`] of its log).
     pub at: Mark,
@@ -72,9 +78,12 @@ impl CodexEngine {
         }
         let server = client.as_mut().expect("started above");
 
-        // The aside's thread: its earlier fork, else a new fork of the
-        // chat's thread where the chat stands.
-        let known = ask.key.as_deref().and_then(|k| self.aside_thread(k));
+        // The aside's thread: its earlier fork while the chat stands where
+        // that fork was cut, else a new fork of the chat's thread where the
+        // chat stands now. Item 1199: a fork cut before a Rewind, Edit or
+        // Remove still holds the exchanges the chat dropped — never reused.
+        let at = ask.at.id();
+        let known = ask.key.as_deref().and_then(|k| self.aside_thread(k, &at));
         let fork = match known {
             Some(fork) => fork,
             None => {
@@ -102,7 +111,7 @@ impl CodexEngine {
             }
         };
         if let Some(key) = &ask.key {
-            self.remember_aside(key, &fork);
+            self.remember_aside(key, &fork, &at);
         }
 
         // The turn, on the fork, into a log of its own.
@@ -137,19 +146,22 @@ impl CodexEngine {
         Ok(out)
     }
 
-    fn aside_thread(&self, key: &str) -> Option<String> {
+    /// The aside's fork, when it was cut where the chat stands now (`at`,
+    /// the chat's [`Mark::id`]).
+    fn aside_thread(&self, key: &str, at: &str) -> Option<String> {
         self.asides
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get(key)
-            .cloned()
+            .filter(|(_, cut)| cut == at)
+            .map(|(fork, _)| fork.clone())
     }
 
-    fn remember_aside(&self, key: &str, fork: &str) {
+    fn remember_aside(&self, key: &str, fork: &str, at: &str) {
         self.asides
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(key.to_string(), fork.to_string());
+            .insert(key.to_string(), (fork.to_string(), at.to_string()));
     }
 
     /// A new app-server has none of the old one's forks loaded: a
