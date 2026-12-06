@@ -115,7 +115,7 @@ fn last_agent(session: &Session) -> Option<&str> {
         .into_iter()
         .rev()
         .find_map(|(_, e)| match e {
-            SessionEvent::AgentSession { agent, .. } => Some(agent.as_str()),
+            SessionEvent::AgentSession { agent, .. } => Some(agent.as_str()), // any-engine: the newest mark
             _ => None,
         })
 }

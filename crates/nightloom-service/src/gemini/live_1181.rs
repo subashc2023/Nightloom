@@ -76,7 +76,7 @@ async fn turn(engine: &GeminiEngine, s: &mut Session, text: &str) -> super::Gemi
     println!(
         "TURN {text:?} -> {:?} | mark {:?} | reseeded {} | stop {:?} | in {} out {}",
         last_reply(s).chars().take(300).collect::<String>(),
-        s.agent_session(),
+        s.agent_session(), // any-engine: printed as it stands
         out.reseeded,
         out.stop_reason,
         out.usage.input_tokens,
