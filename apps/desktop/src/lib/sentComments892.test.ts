@@ -92,7 +92,8 @@ describe("sentComments (item 892)", () => {
   });
 
   it("every send path records; rewind and a failed send restore", () => {
-    expect(composerRaw.match(/sendWithComments\(/g)?.length).toBe(3);
+    // 3 chat send paths + 2 aside send paths since item 1191 (an aside's comments go with its next question).
+    expect(composerRaw.match(/sendWithComments\(/g)?.length).toBe(5);
     expect(composerRaw).toContain("if (sc) restoreComments(back, sc.comments);");
     expect(rewindRaw).toContain("withComments(rewoundMessage(app.events, here, nextAttachmentId))");
     expect(rewindRaw).toContain("withdrawComments(key, swap.commentIds ?? [])");

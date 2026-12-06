@@ -134,8 +134,9 @@ describe("the wiring (item 694)", () => {
     const c = src("Composer.svelte");
     const body = c.slice(c.indexOf("async function submitAside()"), c.indexOf("async function asideSubmit()"));
     expect(body).toContain("boxAsideArgs(sendKey)");
-    expect(body).toMatch(/askAside\(t, quote, null, \{ attachments: chips, anchor \}\)/);
-    expect(body).not.toContain("askAside(t, null, null");
+    // Item 1185: the box's passage comments go with it, so it asks `words` (the comments + `t`), not `t`.
+    expect(body).toMatch(/askAside\(words, quote, null, \{ attachments: chips, anchor \}\)/);
+    expect(body).not.toContain("askAside(words, null, null");
   });
 
   it("Send drops the held passage", () => {

@@ -121,7 +121,7 @@ export const ASIDE_BEHAVIOURS: Record<string, { tab: Parity; card: Parity; where
   palette: { tab: "same", card: "same", where: "App.svelte ⌘K/⌘P: the window's, not a box's" },
   ghost: { tab: "fixed-853", card: "fixed-853", where: "item 1056: Composer ghost — the chat's prediction (blocker 2392)" },
   heldPassage: { tab: "n/a: the held passage is taken by Ask aside, which an aside's box is", card: "n/a: as tab", where: "Composer held (item 694)" },
-  passageComments: { tab: "n/a: comments go with a chat message; an aside's question travels as text", card: "n/a: as tab", where: "Composer comments (item 754)" },
+  passageComments: { tab: "same", card: "same", where: "Composer comments (item 754); an aside's box since item 1191 — the chip goes with its next question" },
   prewarm: { tab: "n/a: prewarms the chat's next CLI process; an aside answers off the chat's cache", card: "n/a: as tab", where: "prewarm.ts wantsWarm" },
 };
 
@@ -136,7 +136,6 @@ export const COMPOSER_ASIDE_GATES: { match: string; behaviour: string; why: stri
   { match: "aside.suggestion = null;", behaviour: "ghost", why: "both: each box drops its own prediction — the aside's own (item 1056, blocker 2392), the chat's" },
   { match: "return () => dropHeld(k);", behaviour: "heldPassage", why: "chat-only: ASIDE_BEHAVIOURS.heldPassage" },
   { match: "untrack(() => dropHeld(key));", behaviour: "heldPassage", why: "chat-only: ASIDE_BEHAVIOURS.heldPassage" },
-  { match: "takeCommentFocus(key)", behaviour: "passageComments", why: "chat-only: ASIDE_BEHAVIOURS.passageComments" },
   { match: "noteThread(chat, slug)", behaviour: "handoff", why: "chat-only: the hand-off tracking runs once, in the chat's box; an aside's box shows its card (item 1056)" },
   { match: "refreshThreadFlags(boundThread)", behaviour: "handoff", why: "chat-only: the hand-off tracking runs once, in the chat's box; an aside's box shows its card (item 1056)" },
   { match: "probeCodeProject(chat, root)", behaviour: "handoff", why: "chat-only: the hand-off tracking runs once, in the chat's box; an aside's box shows its card (item 1056)" },

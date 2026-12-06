@@ -180,8 +180,9 @@ describe("the place survives", () => {
 });
 
 describe("asides", () => {
-  it("have no comments: Comment is chat-only by design (asideControls.ts passageComments row)", async () => {
+  // Item 1191: ~~chat-only by design~~ — an aside's box takes Comment chips as the chat's does.
+  it("have comments as the chat does since item 1191 (asideControls.ts passageComments row)", async () => {
     const { ASIDE_BEHAVIOURS } = await import("./asideControls");
-    expect(String((ASIDE_BEHAVIOURS as Record<string, { tab: string }>).passageComments?.tab)).toMatch(/^n\/a/);
+    expect(String((ASIDE_BEHAVIOURS as Record<string, { tab: string }>).passageComments?.tab)).toBe("same");
   });
 });
