@@ -14,6 +14,7 @@
  * The Rust side stamps the wall clock and the machine's 1-minute load.
  */
 import { invoke } from "@tauri-apps/api/core";
+import { flushSync } from "svelte";
 
 interface Run {
   seq: number;
@@ -39,6 +40,17 @@ export function tabMark(step: string, detail?: string): void {
   if (!run) return;
   run.marks.push([step, now() - run.t0]);
   if (detail) run.detail.push(detail);
+}
+
+/**
+ * In a bench bundle only (`VITE_TAB_BENCH`): draw what is pending now and
+ * mark it, so the line splits Svelte's work by the step that caused it.
+ * His app never flushes here — Svelte draws on its own microtask, as ever.
+ */
+export function tabFlush(step: string): void {
+  if (!run || !import.meta.env.VITE_TAB_BENCH) return;
+  flushSync();
+  tabMark(step);
 }
 
 /** The line for a finished run (exported for the tests). */

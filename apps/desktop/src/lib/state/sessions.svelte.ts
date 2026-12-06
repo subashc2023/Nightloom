@@ -29,7 +29,8 @@ import { chatChoice, saveChatChoices, adoptChatRules } from "./connection.svelte
 import { canDeleteChat, keepPaneLog, loadPaneLog, refreshPaneLog, providerElsewhere, shownPaneChats } from "./running.svelte";
 import { injectIntoTurn, openChatKey } from "./queue.svelte";
 import { adoptsRead } from "../turnEndView";
-import { tabMark } from "../tabTiming";
+import { tabFlush, tabMark } from "../tabTiming";
+import { readOpened } from "../openedLogs";
 import { app, sendUntyped, refreshSessions, newSession, park, unpark, detach, attach, stopClock, addToast } from "../state.svelte";
 
 /**
@@ -278,8 +279,9 @@ async function openNow(id: string): Promise<void> {
   // The chat being left, for the other pane when it shows it (piece 5).
   const leaving = app.activeSessionId;
   const leavingEvents = app.events;
+  tabMark("lane"); // item 1186: the view's lane let this open run
   try {
-    const events = await api.openSession(id);
+    const events = await readOpened(id); // item 1186: an unchanged log is not sent again
     tabMark("read"); // item 1186
     app.events = events;
     // The aside thread stays with the chat being left and the opened
@@ -303,6 +305,8 @@ async function openNow(id: string): Promise<void> {
     // changes nothing global (a thread's) — its tab comes forward.
     if (inFront) frontOpenChat();
     if (inFront) app.openNext = "replace";
+    tabMark("set"); // item 1186: the globals are set; Svelte draws them next
+    tabFlush("drawn"); // bench only: Svelte's drawing of them, measured
   } catch (e) {
     app.error = String(e);
     app.openNext = "replace";

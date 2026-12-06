@@ -1698,6 +1698,7 @@ fn main() {
             commands::sessions::set_chapter_edit,
             commands::sessions::new_session,
             commands::sessions::open_session,
+            commands::sessions::open_session_since,
             commands::sessions::peek_session,
             commands::sessions::transcript,
             commands::sessions::turn_session,

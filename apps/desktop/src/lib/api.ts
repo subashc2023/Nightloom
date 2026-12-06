@@ -822,6 +822,16 @@ export function openSession(id: string): Promise<SessionEvent[]> {
   return invoke("open_session", { id });
 }
 
+/** `open_session` for a tab switch (item 1186): `events` is null when
+ *  `stamp` — what the window was last sent this chat's log under — is still
+ *  the log file's; `stamp` is null for a chat whose turn is running. */
+export function openSessionSince(
+  id: string,
+  stamp: string | null,
+): Promise<{ events: SessionEvent[] | null; stamp: string | null }> {
+  return invoke("open_session_since", { id, stamp });
+}
+
 /** A chat's log read from disk without opening it (backlog 159): the view
  *  while a turn runs elsewhere. */
 export function peekSession(id: string): Promise<SessionEvent[]> {
