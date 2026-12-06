@@ -29,6 +29,12 @@ export type Where =
 const shared: Where = { in: "shared" };
 /** Item 1192: a chat-only feature is an open gap of `ASIDE_GAPS` (its words are the why). */
 const gap = (key: string): Where => ({ in: "mainOnly", why: ASIDE_GAPS[key] ?? "", gap: key });
+/** Item 1192c: a difference his answered blocker approved (it can never arise in an aside), with the words it had as a gap. */
+const his = (key: string, blocker: number): Where => ({ in: "mainOnly", why: APPROVED_WHY[key] ?? "", blocker });
+const APPROVED_WHY: Record<string, string> = {
+  logLines: "the chat's own log lines (continued-from, dividers, session cut, 'left it?') — an aside has no log of its own (his blocker 2499)",
+  nextChat: "the next-chat hand-off line — read from the chat's lineage; an aside has none (his blocker 2499)",
+};
 const asideOnly: Where = { in: "asideOnly" };
 
 /** The feature table (the 674 map's §1, as built). */
@@ -61,8 +67,11 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "pending bubbles (a message held mid-answer)": shared,
   "usage-limit pause card": shared,
   "drop files on the transcript": shared,
-  "versions of an edited message": gap("versions"),
-  "in-place versions of a message stopped before reply text (item 1117)": gap("versions"),
+  // ~~gap("versions")~~ ×2 — item 1192c: an aside's question asked again in place keeps what it replaced, and the same
+  // ‹ n/N › (source `versionsAt`) steps through them; the chat's two kinds (another chat's version, a stopped one's
+  // words) are one kind in an aside, where nothing is forked.
+  "versions of an edited message": shared,
+  "in-place versions of a message stopped before reply text (item 1117)": shared,
   "edit a reply's text, remove a block or a turn, restore": gap("editReply"),
   "save an edit in place": gap("editReply"),
   // ~~gap("checkpoint")~~ — item 1192b: an aside's fork point draws the same always-on checkpoint line.
@@ -77,12 +86,14 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "budget stop card": shared,
   "rewound-writes card": gap("rewoundWrites"),
   "rewind restore-files card (item 765)": gap("rewoundWrites"),
-  "message tools greyed on a ChatGPT chat, with the reason (item 1120)": gap("chatgptOnly"),
-  "Rewind, Edit and Redo greyed at a message sent into a running reply on a ChatGPT chat (1121 review)": gap("chatgptOnly"),
-  "ChatGPT plan-limit line (item 1120)": gap("chatgptOnly"),
+  // ~~gap("chatgptOnly")~~ ×3 — item 1192c: a ChatGPT chat's aside draws the plan-limit line (source `planLimit`) and
+  // greys Remove and Fork helpers with the chat's reasons (source `offWhy`); the mid-turn greying is narrowed.
+  "message tools greyed on a ChatGPT chat, with the reason (item 1120)": shared,
+  "Rewind, Edit and Redo greyed at a message sent into a running reply on a ChatGPT chat (1121 review)": gap("chatgptMidTurn"),
+  "ChatGPT plan-limit line (item 1120)": shared,
   // ~~"subagent groups, council chip, next-chat hand-off": gap("subagents")~~ — item 1192b: split.
   "subagent groups, council chip": shared,
-  "next-chat hand-off line": gap("nextChat"),
+  "next-chat hand-off line": his("nextChat", 2499),
   // ~~"tool-result images, attachments opened as tabs": mainOnly("no session file to read them from")~~ — split
   // 2026-12-05 (item 1192): his pictures and files in a question open in the viewer (read from the aside's turn).
   "his pictures and files open in the viewer (item 1192)": shared,
@@ -96,9 +107,9 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   // ~~mainOnly("the chat's connection; an aside's error is a note under its exchange, in the same look")~~ — item 1192: the aside draws its own connect line and stalled note
   // (asideParity919 checks both counterparts).
   "connect error card, error banner": shared,
-  "continued-from line": gap("logLines"),
-  "left-it open at the newest reply (item 771)": gap("logLines"),
-  "session-cut notice (item 703), resumed": gap("logLines"),
+  "continued-from line": his("logLines", 2499),
+  "left-it open at the newest reply (item 771)": his("logLines", 2499),
+  "session-cut notice (item 703), resumed": his("logLines", 2499),
   "queued / stalled notice, one aside at a time": asideOnly,
   "stopped-here mark, error under an exchange": asideOnly,
   "quoted passage at the head, Fold into thread at the end": asideOnly,
@@ -163,7 +174,8 @@ export const KIND_GUARDS = {
   // 12 since item 1117: the in-place versions' ‹ n/N › and the bubble showing an earlier one (log versions; an aside has none).
   // 10 since item 1192: the bubble's pictures and files open in the viewer in an aside too (two guards gone).
   // 11 since item 1192b: an aside's fork point draws the checkpoint line (classified: "fork helpers from here, checkpoint line", shared).
-  inAside: 11,
+  // 12 since item 1192c: an aside's Fork helpers greyed with the chat's reason on a ChatGPT / Gemini chat (classified: "message tools greyed on a ChatGPT chat, with the reason", shared).
+  inAside: 12,
   // 12 since item 1120: the greyed Fork button and the message tools' reasons on a ChatGPT chat, classified above.
   // 13 since the 1121 review: a ChatGPT chat's messages sent into a running reply (Rewind, Edit, Redo greyed), classified above.
   "src.chatActions": 13,

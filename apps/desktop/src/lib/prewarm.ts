@@ -128,3 +128,22 @@ export async function prewarmAfterTurn(
   }
   return false;
 }
+
+/** Item 1192c: what an aside's box asks to start — the model, effort and
+ *  seat its Send would ask with (`asideWire`), so the process matches. */
+export type AsideWarmAsk = { model?: string; effort?: string; aside?: string };
+
+let asideAsk: AsideWarmAsk = {};
+/** The aside's prewarmer (item 1192c, the aside's half of item 256): the
+ *  same throttle as the chat's, the newest box's ask kept. The backend
+ *  (`prewarm_aside`) keeps an aside's waiting process in a slot of its own,
+ *  so it never costs the chat's its head start. */
+export const asidePrewarmer = new Prewarmer(() => {
+  void invoke("prewarm_aside", { ...asideAsk }).catch(() => {});
+});
+
+/** Ask for an aside's next process (throttled); a failed ask costs only the head start. */
+export function prewarmAside(ask: AsideWarmAsk): void {
+  asideAsk = ask;
+  asidePrewarmer.poke();
+}

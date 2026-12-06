@@ -293,7 +293,7 @@
   } from "./state.svelte";
   import { asideDraftKey, asideLabel } from "./asides";
   // Item 1056 (blocker 2392): Fork helpers from here, on an aside.
-  import { forkAsideAt } from "./state/asides.svelte";
+  import { asideWire, forkAsideAt } from "./state/asides.svelte";
   // Item 1134: a message sent before the answer shows text joins it.
   import { asideRestartable, joinAsideAsking } from "./state/asides.svelte";
   import { composerShows } from "./asideControls";
@@ -304,6 +304,7 @@
   import {
     prewarmAfterTurn,
     prewarmer,
+    prewarmAside,
     turnEnded,
     wantsWarm,
     wantsWarmAtTurnEnd,
@@ -559,6 +560,13 @@
   // finds the CLI, his hooks and the MCP servers already done.
   $effect(() => {
     if (wantsWarm({ engine: app.connection?.engine, busy: app.busy, aside: !!aside, text })) prewarmer.poke();
+  });
+  // Item 1192c: an aside's box starts the aside's next process too (`prewarm_aside`), the command its Send asks for.
+  $effect(() => {
+    const t = aside;
+    if (!t || !wantsWarm({ engine: app.connection?.engine, busy: app.busy || asideBusy, aside: false, text })) return;
+    const w = asideWire(t, []);
+    prewarmAside({ model: w.model, effort: w.effort, aside: w.aside });
   });
   // Blocker 1240: and the moment the open chat's turn ends, so a message
   // pasted or dictated and sent at once still finds it started.
@@ -4590,6 +4598,8 @@
   {:else if aside && app.activeSessionId}
     <!-- Item 1192b: the chat's preview in an aside's box too — the aside's `preview` tool reaches the same dev server. -->
     <PreviewChip chat={app.activeSessionId} />
+    <!-- Item 1192c (blocker 2501, default): the chat's running message's usage cap, read-only — an aside spends from the same plan. -->
+    <TurnCapChip plain={classic()} readonly />
     <!-- Item 919: the aside's own browser, a tab of its own in the pane. -->
     <BrowserChip chat={asideBrowserSession(app.activeSessionId, aside.uid ?? String(aside.id))} name={asideLabel(aside)} />
   {/if}
@@ -5831,9 +5841,9 @@
     <div class="hint">{connectHint}</div>
   {:else if dragDepth > 0}
     <div class="hint">drop images or PDFs to attach</div>
-  {:else if !aside && handoff.noStartPromptChat !== null && handoff.noStartPromptChat === app.activeSessionId && !text}
+  {:else if handoff.noStartPromptChat !== null && handoff.noStartPromptChat === app.activeSessionId && !text}
     <!-- The continued chat whose box was left empty (backlog 086 pass 2):
-         the note lives here, under the box, until he types. -->
+         the note lives here, under the box, until he types. Item 1192c: an aside's box in that chat says it too. -->
     <div class="hint">continued from the earlier chat — its wrap-up reply had no &lt;handoff&gt; prompt, so the box is empty; say which files to read first{#if codeProjectFor(app.activeSessionId)} (HANDOFF.md is in the project){:else if codeHere} (HANDOFF.md, if the wrap-up could write one){/if}</div>
   {/if}
 </div>

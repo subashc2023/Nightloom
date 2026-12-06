@@ -405,6 +405,30 @@
                 </span>
               {/if}
             {/if}
+            {#if T.src.versionsAt && T.editing?.index !== item.index}
+              {@const av = T.src.versionsAt(item.index)}
+              {#if av}
+                <!-- Item 1192c: an aside's question asked again in place (Edit / Ask again) keeps what it replaced:
+                     the same ‹ n/N ›, each version with the exchanges after it, shown here in the aside. -->
+                <span class="versions" role="group" aria-label="Versions of this message">
+                  <button
+                    class="ver-btn"
+                    disabled={av.n <= 1 || T.src.busy}
+                    aria-label="Previous version"
+                    use:tip={"Show the previous version of this question, with its answer"}
+                    onclick={() => av.show(av.n - 1)}>‹</button
+                  >
+                  <span class="ver-count">{av.n}/{av.total}</span>
+                  <button
+                    class="ver-btn"
+                    disabled={av.n >= av.total || T.src.busy}
+                    aria-label="Next version"
+                    use:tip={"Show the next version of this question, with its answer"}
+                    onclick={() => av.show(av.n + 1)}>›</button
+                  >
+                </span>
+              {/if}
+            {/if}
             {#if T.chatId && !T.inAside && T.editing?.index !== item.index}
               {@const ipl = inPlaceVersions(T.evs, item.index)}
               {#if ipl}
@@ -538,7 +562,10 @@
                   <button
                     class="tool-btn danger"
                     data-aside-remove
-                    use:tip={"Remove this exchange from the aside\nLater questions no longer carry it (Undo on the notice)"}
+                    disabled={!!T.src.offWhy?.remove}
+                    data-off={T.src.offWhy?.remove ? "remove" : undefined}
+                    data-why={T.src.offWhy?.remove ?? undefined}
+                    use:tip={T.src.offWhy?.remove ?? "Remove this exchange from the aside\nLater questions no longer carry it (Undo on the notice)"}
                     aria-label="Remove this exchange from the aside"
                     onclick={() => T.src.actions.removeExchange?.(item.index)}
                   >
@@ -557,6 +584,11 @@
                       aria-label="Fork helpers from here"
                       onclick={() => T.src.actions.forkFrom?.(item.index)}
                     >
+                      <Icon name="branch" size={14} />
+                    </button>
+                  {:else if T.inAside && T.src.offWhy?.fork}
+                    <!-- Item 1192c: greyed with the chat's reason on a ChatGPT or Gemini chat's aside, as the chat's own is. -->
+                    <button class="tool-btn" disabled data-off="fork" data-why={T.src.offWhy.fork} use:tip={T.src.offWhy.fork} aria-label="Fork helpers from here">
                       <Icon name="branch" size={14} />
                     </button>
                   {/if}
@@ -909,12 +941,13 @@
     {/if}
     <!-- Item 1120: a turn the ChatGPT plan's limit stopped — one plain line, with the
          reset time when Codex gave one; it stays until the next message in this chat. -->
-    {#if T.isChat && codexLimitOf(app.activeSessionId)}
+    <!-- Item 1192c: and a ChatGPT chat's aside, whose own answer that limit stopped (`T.src.planLimit`). -->
+    {#if T.isChat ? codexLimitOf(app.activeSessionId) : T.src.planLimit}
       <div class="limit-card" role="status" data-codex-limit>
         <div class="limit-head">
           <span class="ns-chip mono">plan limit</span>
         </div>
-        <div class="limit-text">{codexLimitOf(app.activeSessionId)}</div>
+        <div class="limit-text">{T.src.planLimit ?? codexLimitOf(app.activeSessionId)}</div>
       </div>
     {/if}
     <!-- A turn paused by the usage limit (nightshift backlog 164): not

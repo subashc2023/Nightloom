@@ -417,6 +417,56 @@ describe("1192b: what the chat draws, an aside draws", () => {
     expect(heads.at(-1), "the live answer's header names its model").toMatch(/opus-5|Opus 5/);
   }, 30_000);
 
+  it("‹ n/N › on a question asked again in place: each version with its answer, kept across a relaunch (item 1192c)", async () => {
+    const { keepAsideVersion } = await import("./state/asides.svelte");
+    const { saveAsides, loadAsides } = await import("./asides");
+    const a = app.asides[0] as unknown as { turns: Record<string, unknown>[] };
+    const old = a.turns[0]!;
+    // Ask again in place: the old exchange leaves (as rewindAside returns it), the new one lands at its place.
+    const gone = a.turns.splice(0) as never[];
+    a.turns.push({ ...old, seq: 119_299, question: "the same, again", partial: "A NEWER ANSWER", answer: "A NEWER ANSWER" });
+    keepAsideVersion(app.asides[0]!, 0, gone);
+    const side = await drawAside("full");
+    const count = () => side.querySelector(".versions .ver-count")?.textContent;
+    expect(count(), "the aside draws the chat's ‹ n/N ›").toBe("2/2");
+    side.querySelector<HTMLButtonElement>('.versions [aria-label="Previous version"]')!.click();
+    await settle();
+    expect(count()).toBe("1/2");
+    expect(side.textContent, "the earlier version's answer is shown").toContain("It shows one pixel");
+    expect(side.textContent).not.toContain("A NEWER ANSWER");
+    // Stored and read back: the versions survive a relaunch.
+    const store = new Map<string, string>();
+    saveAsides(new Map([[CHAT, app.asides]]), { setItem: (k, v) => void store.set(k, v) });
+    const back = loadAsides({ getItem: (k) => store.get(k) ?? null }).get(CHAT)![0]!;
+    expect(back.turns[0]!.versions?.n).toBe(1);
+    expect(back.turns[0]!.versions?.tails[0]?.[0]?.answer).toBe("A NEWER ANSWER");
+  }, 30_000);
+
+  it("a ChatGPT chat's aside: the plan-limit line and the greyed Remove / Fork helpers, as the chat's (item 1192c)", async () => {
+    const { setCodexLimit } = await import("./codexState.svelte");
+    app.connection = { engine: "codex" } as never;
+    setCodexLimit(CHAT, "ChatGPT plan limit reached");
+    try {
+      const chat = await drawChat();
+      expect(chat.querySelector("[data-codex-limit]")?.textContent, "the chat draws its line (the setup works)").toContain("ChatGPT plan limit reached");
+      for (const m of mounted1192) unmount(m);
+      mounted1192 = [];
+      document.body.innerHTML = "";
+      const a = parked[0] as unknown as { turns: Record<string, unknown>[] };
+      a.turns[a.turns.length - 1]!.planLimit = "ChatGPT plan limit reached";
+      app.asides = parked;
+      const side = await drawAside("full");
+      expect(side.querySelector("[data-codex-limit]")?.textContent, "the aside draws the same line").toContain("ChatGPT plan limit reached");
+      const rm = side.querySelector<HTMLButtonElement>("[data-aside-remove]");
+      expect(rm?.disabled, "Remove one exchange greyed, as the chat's").toBe(true);
+      expect(rm?.getAttribute("data-why")).toMatch(/cut from its end/);
+      expect(side.querySelector('[data-off="fork"]'), "Fork helpers greyed with the reason, as the chat's").toBeTruthy();
+    } finally {
+      setCodexLimit(CHAT, null);
+      app.connection = { engine: "claude-code" } as never;
+    }
+  }, 30_000);
+
   it("the chat's asides pill (☾ n) over an aside's tab, as over the chat", async () => {
     // The chat's own: its AsideLayer draws it while the chat has asides.
     const host = document.createElement("div");
@@ -430,4 +480,64 @@ describe("1192b: what the chat draws, an aside draws", () => {
     await drawAside("full");
     expect(document.querySelector(".asides-pill"), "the aside's tab draws the chat's pill").toBeTruthy();
   }, 30_000);
+});
+
+// Item 1192c: what the chat's box draws above and under it, an aside's box draws too (the composerChips gap).
+describe("1192c: the chat's box chips, in an aside's box", () => {
+  it("the 'continued from the earlier chat' note: under the chat's box and under an aside's", async () => {
+    const { handoff } = await import("./handoff.svelte");
+    handoff.noStartPromptChat = "chat-1056";
+    try {
+      const said = (r: HTMLElement) => [...r.querySelectorAll(".hint")].some((h) => /continued from the earlier chat/.test(h.textContent ?? ""));
+      expect(said(await box({})), "the chat's box says it (the setup works)").toBe(true);
+      expect(said(await box({ aside: thread })), "the aside's box says it too").toBe(true);
+    } finally {
+      handoff.noStartPromptChat = null;
+    }
+  });
+
+  it("the message's usage-cap chip: in the chat's box, and read-only in an aside's (blocker 2501)", async () => {
+    app.busy = true;
+    app.budgetSession = "chat-1056";
+    app.turnBudget = { cap: { percent: 60, mode: "finish_within", source: "model" }, latest_pct: 40, start_pct: 30 } as never;
+    try {
+      const main = (await box({})).querySelector<HTMLButtonElement>(".cap-chip");
+      expect(main, "the chat's box draws the cap chip (the setup works)").toBeTruthy();
+      const side = (await box({ aside: thread })).querySelector<HTMLButtonElement>(".cap-chip");
+      expect(side, "the aside's box draws the chat's cap chip").toBeTruthy();
+      expect(side!.textContent).toBe(main!.textContent);
+      expect(side!.hasAttribute("data-readonly")).toBe(true);
+      side!.click();
+      flushSync();
+      await tick();
+      expect(side!.parentElement!.querySelector(".cap-pop"), "read-only: no popover in the aside").toBeNull();
+    } finally {
+      app.busy = false;
+      app.budgetSession = null;
+      app.turnBudget = null;
+    }
+  });
+
+  it("prewarm: a draft in the chat's box starts the chat's next process; one in an aside's, the aside's", async () => {
+    const { prewarmer, asidePrewarmer } = await import("./prewarm");
+    const chatPoke = vi.spyOn(prewarmer, "poke").mockImplementation(() => {});
+    const asidePoke = vi.spyOn(asidePrewarmer, "poke").mockImplementation(() => {});
+    const type = async (r: HTMLElement) => {
+      const ta = r.querySelector("textarea")!;
+      ta.value = "a draft";
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      flushSync();
+      await tick();
+      flushSync();
+    };
+    try {
+      await type(await box({}));
+      expect(chatPoke, "the chat's box warms (the setup works)").toHaveBeenCalled();
+      await type(await box({ aside: thread }));
+      expect(asidePoke, "the aside's box warms the aside's process").toHaveBeenCalled();
+    } finally {
+      chatPoke.mockRestore();
+      asidePoke.mockRestore();
+    }
+  });
 });

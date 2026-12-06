@@ -87,3 +87,13 @@ describe("turn-end prewarm (blocker 1240)", () => {
     expect(err).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("an aside's prewarm (item 1192c)", () => {
+  it("asks prewarm_aside with the model, effort and seat its Send would ask with", async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const { prewarmAside } = await import("./prewarm");
+    (invoke as unknown as { mockClear(): void }).mockClear();
+    prewarmAside({ model: "haiku", effort: "low", aside: "uid-1" });
+    expect(invoke).toHaveBeenCalledWith("prewarm_aside", { model: "haiku", effort: "low", aside: "uid-1" });
+  });
+});

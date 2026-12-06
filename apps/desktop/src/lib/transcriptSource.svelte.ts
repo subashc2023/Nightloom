@@ -145,6 +145,15 @@ export interface TranscriptSource {
   /** Item 1192b: the 85% stop card is drawn here too (an aside tab is a screen he may be on while the chat's call
    *  waits). Absent: the open chat's alone. */
   budgetStop?: boolean;
+  /** Item 1192c: the ‹ n/N › of a message asked again in place, for a source whose versions live outside the chat's
+   *  log (an aside's exchanges): the place of the message at `index`, and showing version `m`. Absent: the chat's. */
+  versionsAt?: (index: number) => { n: number; total: number; show: (m: number) => void } | null;
+  /** Item 1192c: the ChatGPT plan-limit line, for a source not the open chat (a ChatGPT chat's aside whose last
+   *  exchange that limit stopped). Absent: the chat's own (`codexLimitOf`). */
+  planLimit?: string | null;
+  /** Item 1192c: an aside's message tools greyed with the chat's reasons on a ChatGPT or Gemini chat (the chat's
+   *  `off`): Remove of one exchange (a ChatGPT aside continues its own fork, cut from its end only) and Fork helpers. */
+  offWhy?: { remove: string | null; fork: string | null };
 }
 
 /** Item 1054 (his words: "why … isnt there an x on the question as soon as it's an Aside"): what an aside

@@ -60,7 +60,8 @@ const DECISIONS: Record<string, string> = {
   "lib/Composer.svelte: !aside && app.activeSessionId > PreviewChip": "counterpart: lib/Composer.svelte :: <!-- Item 1192b: the chat's preview in an aside's box too",
   "lib/Composer.svelte: !aside && app.activeSessionId > BrowserChip": "counterpart: lib/Composer.svelte :: <BrowserChip chat={asideBrowserSession(",
   // ~~"n/a: the message's usage cap (538) is set by the chat's brief hook, which an aside does not run (081)"~~ — item 1192
-  "lib/Composer.svelte: !aside && app.activeSessionId > TurnCapChip": "gap: composerChips",
+  // ~~"gap: composerChips"~~ — item 1192c (blocker 2501): the aside's box draws the chat's cap chip, read-only.
+  "lib/Composer.svelte: !aside && app.activeSessionId > TurnCapChip": "counterpart: lib/Composer.svelte :: <TurnCapChip plain={classic()} readonly />",
   // ~~"n/a: see each component below"~~ — item 1192
   "lib/Composer.svelte: else of aside": "branch",
   // ~~"n/a: an icon inside the chat's own controls below"~~ — item 1192
@@ -71,7 +72,8 @@ const DECISIONS: Record<string, string> = {
   // ~~"n/a: a scheduled send (548) is the chat's next message at a time; an aside answers now (283: no schedule ▾)"~~ — item 1192
   "lib/Composer.svelte: else of aside > ScheduleMenu": "counterpart: lib/aside1056parity.dom.test.ts :: scheduleSend: (r) =>",
   // ~~"n/a: the note of a chat continued from a hand-off (086); an aside is never continued from one"~~ — item 1192
-  "lib/Composer.svelte: !aside && handoff.noStartPromptChat !== null && handoff.noStartPromptChat === app.activeSessionId && !text": "gap: composerChips",
+  // ~~"lib/Composer.svelte: !aside && handoff.noStartPromptChat … && !text": "gap: composerChips"~~ — item 1192c: the note's
+  // branch is no longer the chat's alone (an aside's box in that chat says it too), so it has no key.
   // ~~"n/a: as its branch"~~ — item 1192
   "T.isChat && app.checkpoint && checkpointOwner(T.userIndexes, app.checkpoint) === item.index > Icon": "within: T.isChat && app.checkpoint && checkpointOwner(T.userIndexes, app.checkpoint) === item.index",
   // ~~"n/a: the layer that draws asides over the chat; an aside does not hold asides of its own"~~ — item 1192
@@ -101,11 +103,15 @@ const DECISIONS: Record<string, string> = {
     "counterpart: lib/AsideTranscript.svelte :: An aside is answered by Claude Code — connect it to ask",
   // Item 1120: a ChatGPT (Codex) chat's plan-limit line. Asides run on Claude only (`engineCaps` asides).
   // ~~"n/a: the line is a ChatGPT chat's turn stopped by its plan limit; an aside never runs on ChatGPT (engineCaps: asides)"~~ — item 1192
-  "T.isChat && codexLimitOf(app.activeSessionId)": "gap: chatgptOnly",
+  // ~~"T.isChat && codexLimitOf(app.activeSessionId)": "gap: chatgptOnly"~~ — item 1192c: a ChatGPT chat's aside draws the
+  // line too, from its own exchange (blocker 2498's premise was false: such an aside runs on ChatGPT, codex/aside.rs).
+  "T.isChat ? codexLimitOf(app.activeSessionId) : T.src.planLimit": "counterpart: lib/AsideTranscript.svelte :: planLimit: asking ? null",
   // ~~"n/a: dividers mark the chat's log (its compactions and cuts); an aside has no log of its own"~~ — item 1192
-  "T.isChat > ChatDividers": "gap: logLines",
+  // ~~logLines"~~ — his blocker 2499 (answered 2026-12-05 9:02 PM, "yeah sure").
+  "T.isChat > ChatDividers": "his: 2499",
   // ~~"n/a: the chat's own session cut; an aside forks whatever the chat has"~~ — item 1192
-  "T.isChat > SessionCutNotice": "gap: logLines",
+  // ~~logLines"~~ — his blocker 2499 (answered 2026-12-05 9:02 PM, "yeah sure").
+  "T.isChat > SessionCutNotice": "his: 2499",
   // ~~"counterpart: lib/Composer.svelte :: asideHit"~~ — item 1192
   // ~~"gap: keepWarmNotice"~~ — item 1192b: the line reads `T.chatId ?? T.src.warmChat`; an aside's is its chat's.
   "T.isChat > KeepWarmNotice": "counterpart: lib/AsideTranscript.svelte :: warmChat: open ? owner : null",

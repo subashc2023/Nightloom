@@ -1,4 +1,5 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
+import { limitLine } from "../pickerGroups";
 import type { AsideSize } from "../asideFit";
 import * as api from "../api";
 import { offReason } from "../engineCaps";
@@ -138,6 +139,12 @@ export interface AsideTurn {
   /** Item 1044, phase 2: asked on the away server — that exchange's id there, so the pull's fold
    *  (`asideAway.ts`) takes it once. */
   awayId?: string;
+  /** Item 1192c: the chat's ‹ n/N › in an aside — this exchange's other versions (an Edit or Ask again in place
+   *  kept what it replaced), each the exchange at this place and the ones after it then. `n` (1-based) is the
+   *  shown one's place among all `tails.length + 1`, oldest first. On the first exchange of the shown tail only. */
+  versions?: { tails: AsideTurn[][]; n: number };
+  /** Item 1192c: the ChatGPT plan-limit line when that limit stopped this exchange (a ChatGPT chat's aside). */
+  planLimit?: string;
 }
 
 /** A moved card's place (item 734), in the chat column's px — `asideMove.ts`. */
@@ -571,6 +578,9 @@ async function runAsideInner(
     // Item 674: the plan share the shared footer shows, and the limit card.
     if (res.plan_est) t.planEst = { ...res.plan_est };
     if (res.limit) t.limit = limitPauseFrom({ limit: res.limit }, null) ?? undefined;
+    // Item 1192c: the ChatGPT plan's limit stopped it — the chat's plan-limit line, under this exchange (in memory,
+    // as the chat keeps its own until its next message).
+    if (res.codex_limit) t.planLimit = limitLine(res.codex_limit) ?? undefined;
     // Item 677: the answer's read of the chat's cache, for the cache bar.
     if (!res.is_error && typeof res.sent_ms === "number" && typeof res.round_read === "number") {
       t.readAt = res.sent_ms;
@@ -737,6 +747,40 @@ export function rewindAside(a: Aside, index: number, intoBox = true): AsideTurn[
     if (chips.length > 0) setDraftAttachments(key, [...readDraft(key).attachments, ...chips]);
   }
   return gone;
+}
+
+/** Item 1192c: the versions of exchange `at` — its place `n` of `total` — or null when it was never asked again. */
+export function asideVersions(a: Aside, at: number): { n: number; total: number } | null {
+  const v = a.turns[at]?.versions;
+  return v && v.tails.length > 0 ? { n: v.n, total: v.tails.length + 1 } : null;
+}
+
+/** Item 1192c: what an exchange asked again in place keeps — the replaced tail (`gone`, as `rewindAside` returned
+ *  it) joins the versions, the new exchange is the newest. Call once the new exchange is at `at`. */
+export function keepAsideVersion(a: Aside, at: number, gone: readonly AsideTurn[]): void {
+  const now = a.turns[at];
+  const head = gone[0];
+  if (!now || !head || now === head) return;
+  const prior = head.versions;
+  // The replaced tail, its head without the list (the list moves to the new head).
+  const tail = [{ ...head, versions: undefined }, ...gone.slice(1)];
+  const all = prior ? [...prior.tails.slice(0, prior.n - 1), tail, ...prior.tails.slice(prior.n - 1)] : [tail];
+  now.versions = { tails: all, n: all.length + 1 };
+}
+
+/** Item 1192c: show version `m` of exchange `at` (the chat's ‹ ›): the shown tail and the picked one swap places.
+ *  Not while the aside answers. `false` when there is no such version. */
+export function showAsideVersion(a: Aside, at: number, m: number): boolean {
+  const head = a.turns[at];
+  const v = head?.versions;
+  if (!head || !v || asideAsking(a) || m === v.n || m < 1 || m > v.tails.length + 1) return false;
+  const shown = [{ ...head, versions: undefined }, ...a.turns.slice(at + 1)];
+  const all = [...v.tails.slice(0, v.n - 1), shown, ...v.tails.slice(v.n - 1)];
+  const picked = all[m - 1]!;
+  const rest = all.filter((_, i) => i !== m - 1);
+  a.turns.splice(at, a.turns.length - at, { ...picked[0]!, versions: { tails: rest, n: m } }, ...picked.slice(1));
+  a.draft = false;
+  return true;
 }
 
 /** Undo a rewind (backlog 283): the exchanges back at the thread's end,

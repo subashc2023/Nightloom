@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { offReason } from "./engineCaps";
+  import { isOtherCli, offReason } from "./engineCaps";
   import type { Snippet } from "svelte";
   import { tip } from "./tip";
   import {
@@ -17,7 +17,7 @@
   import type { Attachment } from "./types";
   import { scheduleAsideSave } from "./asides.svelte";
   // Item 1056 (blocker 2392): Fork helpers from here, on an aside.
-  import { forkAsideAt } from "./state/asides.svelte";
+  import { asideVersions, forkAsideAt, keepAsideVersion, showAsideVersion } from "./state/asides.svelte";
   import { asideDraftKey } from "./asides";
   import { asideWait, quietLabel } from "./asideWait";
   import { rewindAsideWithUndo } from "./asideRewind.svelte";
@@ -165,9 +165,10 @@
       },
     });
     // Not awaited to its end by the caller's editor: the ask is under way.
-    void (aside.draft ? askAside(words, aside.quote, aside, { attachments: chips }) : followUpAside(words, aside, { attachments: chips })).then(
-      () => scheduleAsideSave(),
-    );
+    const asked = aside.draft ? askAside(words, aside.quote, aside, { attachments: chips }) : followUpAside(words, aside, { attachments: chips });
+    // Item 1192c: what it replaced stays a version (‹ n/N ›), as an edited message's does in the chat.
+    keepAsideVersion(aside, at, gone);
+    void asked.then(() => scheduleAsideSave());
     return true;
   }
   /** Item 859: an option clicked on a question box in this aside goes as its follow-up, as typed would. */
@@ -348,6 +349,25 @@
     asidesPill: frame === "full" && open && owner ? { onbring: (id: number) => void openAsideTab(owner, id) } : null,
     // Item 1192b: the 85% stop card in an aside's tab (the card frame floats over the chat, which draws it).
     budgetStop: frame === "full",
+    // Item 1192c: the chat's greyed tools and reasons on a ChatGPT or Gemini chat (`off` in transcript/logic).
+    offWhy: isOtherCli(app.connection?.engine)
+      ? { remove: offReason(app.connection?.engine, "removeOne"), fork: offReason(app.connection?.engine, "fork") }
+      : { remove: null, fork: null },
+    // Item 1192c: the ChatGPT plan-limit line under the last exchange that limit stopped, as the chat draws its own.
+    planLimit: asking ? null : (aside.turns[aside.turns.length - 1]?.planLimit ?? null),
+    // Item 1192c: ‹ n/N › on a question asked again in place (Edit / Ask again keep what they replaced).
+    versionsAt: (index: number) => {
+      const i = ev.turnOf[index];
+      const v = i === undefined ? null : asideVersions(aside, i);
+      return v && i !== undefined
+        ? {
+            ...v,
+            show: (m: number) => {
+              if (showAsideVersion(aside, i, m)) scheduleAsideSave();
+            },
+          }
+        : null;
+    },
   });
   const View = $derived(classic() ? TranscriptClassic : Transcript);
   $effect(() => {

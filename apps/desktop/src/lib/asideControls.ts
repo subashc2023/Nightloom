@@ -55,7 +55,7 @@ export const APPROVED_BY: Record<string, number> = {};
  *  2026-12-05 (item 1192). Plain words for him: what the chat has — what closes it. MAY ONLY SHRINK. */
 export const ASIDE_GAPS: Record<string, string> = {
   // --- Mac aside (tab and card) ---
-  versions: "‹ n/N › on an edited message (and the in-place versions of item 1117) — an aside's edit or Ask again replaces the old exchange in place, so there is nothing to step back to",
+  // ~~versions: "‹ n/N › on an edited message (and the in-place versions of item 1117) — an aside's edit or Ask again replaces the old exchange in place, so there is nothing to step back to"~~ — closed 2026-12-05 (item 1192c): Edit / Ask again keep what they replaced (AsideTurn.versions, stored), the shared ‹ n/N › steps through them; aside1056parity.dom.test.ts asserts it.
   editReply: "edit a reply's text, remove one block, save an edit in place, restore — the chat edits its own log; an aside has only Edit/Rewind/Retry of his message and Remove exchange",
   // ~~checkpoint: "the checkpoint line under his message and its fork marker — an aside's fork helpers are its own (item 1056), the chat's checkpoint line is not drawn"~~ — closed 2026-12-05 (item 1192b), shared code; aside1056parity.dom.test.ts asserts it.
   askAsideInAside: "Ask aside on a selection inside an aside (an aside of an aside) — the selection layer mounts in the chat only; items 1190/1191 are reworking it",
@@ -66,15 +66,16 @@ export const ASIDE_GAPS: Record<string, string> = {
   // ~~subagents: "subagent groups, the council chip on a reply, the next-chat hand-off line — not wired for an aside's answer"~~ — item 1192b:
   // a landed aside answer keeps its subagent rows (asideTranscript.ts subagentBlocks), the council chip reads the
   // aside's council record as the chat's does; what is left is the hand-off line alone.
-  nextChat: "the next-chat hand-off line under a reply (continue in a new chat from here) — read from the chat's lineage; an aside has none",
+  // ~~nextChat: "the next-chat hand-off line under a reply (continue in a new chat from here) — read from the chat's lineage; an aside has none"~~ — approved 2026-12-05 by his blocker 2499 ("yeah sure", 9:02 PM): it can never arise in an aside.
   // ~~keepWarmNotice: "the keep-warm line under his latest message (kept warm until when, with its toggle) — an aside's box has the cache chip and keep-warm switch (item 786), not the line"~~ — closed 2026-12-05 (item 1192b), shared code; aside1056parity.dom.test.ts asserts it.
   // ~~budgetStop: "the 85% budget stop card — the hold is on the chat's turn"~~ — closed 2026-12-05 (item 1192b), shared code; aside1056parity.dom.test.ts asserts it.
   rewoundWrites: "the rewound-writes card and the restore-files card after a rewind — an aside's exchanges keep no file snapshots",
-  logLines: "the continued-from line, the hand-off and compaction dividers, the session-cut notice, the 'left it?' Open at newest reply — all read from the chat's own log",
-  chatgptOnly: "ChatGPT-chat notices (tools greyed with the reason, the plan-limit line) — asides always run on Claude, so these never come up there (blocker 2498 asks to write this one off)",
+  // ~~logLines: "the continued-from line, the hand-off and compaction dividers, the session-cut notice, the 'left it?' Open at newest reply — all read from the chat's own log"~~ — approved 2026-12-05 by his blocker 2499 ("yeah sure", 9:02 PM): it can never arise in an aside.
+  // ~~chatgptOnly: "ChatGPT-chat notices (tools greyed with the reason, the plan-limit line) — asides always run on Claude, so these never come up there (blocker 2498 asks to write this one off)"~~ — item 1192c: blocker 2498's premise was false (a ChatGPT chat's aside runs on ChatGPT, codex/aside.rs); built: the plan-limit line under the aside's exchange and its Remove / Fork helpers greyed with the chat's reasons. What is left is narrowed below.
+  chatgptMidTurn: "ChatGPT chat: Rewind, Edit and Redo greyed at a message sent into a running reply — an aside's box queues behind its running answer (no inbox), so no aside message is ever sent into one (blocker 2502 asks to approve it)",
   // ~~composerChips: "the preview chip, the per-message usage-cap chip and …"~~ — item 1192b: the preview chip is drawn in an aside's box now.
-  composerChips: "the per-message usage-cap chip and the 'continued from a hand-off' note in the box — the chat's brief hook and lineage",
-  prewarm: "prewarming the next answer's process — an aside answers off the chat's warm cache",
+  // ~~composerChips: "the per-message usage-cap chip and the 'continued from a hand-off' note in the box — the chat's brief hook and lineage"~~ — closed 2026-12-05 (item 1192c): the aside's box draws the chat's cap chip (read-only, blocker 2501) and the note; aside1056parity.dom.test.ts asserts both.
+  // ~~prewarm: "prewarming the next answer's process — an aside answers off the chat's warm cache"~~ — closed 2026-12-05 (item 1192c): an aside's box starts the aside's next process (prewarm_aside, its own warm slot); warm.rs and aside1056parity.dom.test.ts assert it.
   // --- phone: the Ask aside sheet (remote/AsideSheet.svelte) draws an exchange's question and markdown answer only ---
   phoneSelection: "phone: Reply / Add to reply / Ask aside / Comment on a selected passage",
   phoneTrace: "phone: thinking blocks, tool rows and subagent rows in an aside's answer (the sheet gets the answer's text only)",
@@ -172,7 +173,8 @@ export const ASIDE_BEHAVIOURS: Record<string, { tab: Parity; card: Parity; where
   // ~~n/a~~ rows below became ASIDE_GAPS keys (item 1192): an agent's reason no longer writes one off.
   heldPassage: { tab: "gap: heldPassage", card: "gap: heldPassage", where: "Composer held (item 694)" },
   passageComments: { tab: "gap: comments", card: "gap: comments", where: "Composer comments (item 754)" },
-  prewarm: { tab: "gap: prewarm", card: "gap: prewarm", where: "prewarm.ts wantsWarm" },
+  // ~~prewarm: { tab: "gap: prewarm", card: "gap: prewarm", where: "prewarm.ts wantsWarm" }~~ — item 1192c.
+  prewarm: { tab: "same", card: "same", where: "Composer prewarmAside → prewarm_aside, the aside's own warm slot (item 1192c)" },
 };
 
 /**

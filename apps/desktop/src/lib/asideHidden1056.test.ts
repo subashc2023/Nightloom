@@ -39,7 +39,11 @@ describe("1056: nothing is hidden from asides without his answered blocker", () 
   // Item 1192: the open differences may only shrink. Lower this number when you close one; never raise it — a new
   // chat-only feature gets an aside path, or his answered blocker (`his: <id>` / `blocker`).
   // 19 since item 1192b (2026-12-05): checkpoint, liveModel, keepWarmNotice, budgetStop closed.
-  const ASIDE_GAPS_MAX = 19;
+  // 18 since item 1192c (2026-12-05): composerChips closed.
+  // 17 since item 1192c: prewarm closed.
+  // 16 since item 1192c: versions closed.
+  // 14 since item 1192c: logLines and nextChat approved (his blocker 2499); chatgptOnly built, narrowed to chatgptMidTurn.
+  const ASIDE_GAPS_MAX = 14;
   it("1192: ASIDE_GAPS may only shrink, and every gap is still used by a parity row", () => {
     expect(Object.keys(ASIDE_GAPS).length, "ASIDE_GAPS grew — give the aside the feature, or ask him (a blocker)").toBeLessThanOrEqual(ASIDE_GAPS_MAX);
     for (const [k, words] of Object.entries(ASIDE_GAPS)) expect(words.length, k).toBeGreaterThan(20);

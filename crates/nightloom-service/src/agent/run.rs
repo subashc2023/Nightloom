@@ -66,6 +66,11 @@ pub struct ClaudeCodeAgent {
     /// The next message's process, started while he types (item 256,
     /// [`warm`]); taken by [`Self::run_turn`] when it is the same command.
     pub(super) warm: warm::WarmSlot,
+    /// An aside's next process, started while he types in its box (item
+    /// 1192c, as [`Self::warm`] is the chat's); taken by an aside asked with
+    /// exactly that command. Its own slot, so the chat's waiting process
+    /// and an aside's never kill each other.
+    pub(super) aside_warm: warm::WarmSlot,
     /// Messages he sends into the running turn (backlog 328, [`inbox`]).
     inbox: inbox::Inbox,
     /// The secrets he typed on a card for this chat (item 766): every
@@ -84,6 +89,7 @@ impl ClaudeCodeAgent {
             silent_resume: SILENT_RESUME,
             limit_grace: LIMIT_GRACE,
             warm: warm::WarmSlot::default(),
+            aside_warm: warm::WarmSlot::default(),
             inbox: inbox::Inbox::default(),
             scrub: crate::secret::Scrub::default(),
         }
@@ -113,6 +119,52 @@ impl ClaudeCodeAgent {
         }
         self.warm
             .fill(warm::Key::of(&self.spec, &self.spec.stdin_args()))
+    }
+
+    /// Start an aside's next `claude` process while he types in its box
+    /// (item 1192c, the aside's half of item 256): the command
+    /// [`Self::ask_aside_at`] would spawn for the same model, effort and
+    /// seat. `false` when the same one is already waiting, or there is no
+    /// session to fork. An aside asked otherwise (another model, a fork
+    /// point picked since) spawns cold, as before.
+    pub fn prewarm_aside(
+        &self,
+        model: Option<&str>,
+        effort: Option<&str>,
+        seat: Option<&AsideSeat>,
+    ) -> std::io::Result<bool> {
+        let Some(spec) = self.aside_spec(model, effort, seat) else {
+            return Ok(false);
+        };
+        if spec
+            .resume
+            .as_deref()
+            .is_some_and(|id| super::dev_guard::foreign_resume(id).is_some())
+        {
+            return Ok(false);
+        }
+        self.aside_warm
+            .fill(warm::Key::of(&spec, &spec.stdin_args()))
+    }
+
+    /// The spec an aside runs under: the chat's aside shape with his
+    /// model and effort, seated on its own place when the window asked it.
+    fn aside_spec(
+        &self,
+        model: Option<&str>,
+        effort: Option<&str>,
+        seat: Option<&AsideSeat>,
+    ) -> Option<AgentSpec> {
+        let mut spec = self.spec.aside_with(model, effort)?;
+        if let Some(seat) = seat {
+            spec.seat_aside(seat);
+        }
+        Some(spec)
+    }
+
+    /// Whether an aside's process is waiting (tests and the report).
+    pub fn aside_warm_waiting(&self) -> bool {
+        self.aside_warm.waiting()
     }
 
     /// Mark this turn's stages on `timing` from the next process on, until
@@ -517,10 +569,7 @@ impl ClaudeCodeAgent {
         cancel: &CancellationToken,
         on_event: &mut (dyn FnMut(TurnEvent) + Send),
     ) -> Option<Result<AgentOutcome, AgentError>> {
-        let mut spec = self.spec.aside_with(model, effort)?;
-        if let Some(seat) = seat {
-            spec.seat_aside(seat);
-        }
+        let spec = self.aside_spec(model, effort, seat)?;
         // Item 766 (merge round T review, 2026-11-17): the aside's card is
         // a live view like the window's — its deltas are held and scrubbed
         // as the turn's are, and its final text too. Before, the caller
@@ -694,6 +743,10 @@ impl ClaudeCodeAgent {
                 Ok(t) => (Some(t), None),
                 Err(why) => (None, Some(why.to_string())),
             }
+        } else if piped && input.is_some() && spec.fork_session && spec.no_session_persistence {
+            // Item 1192c: an aside's process, started while he typed in its
+            // box — taken only when it is exactly this command.
+            (self.aside_warm.take_if_same(&key), None)
         } else {
             (None, None)
         };

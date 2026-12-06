@@ -65,6 +65,10 @@ pub(crate) struct AsideResult {
     /// after the chair's text (`agent_turn.rs`). Empty otherwise.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     council_blocks: Vec<String>,
+    /// Item 1192c: a ChatGPT chat's aside stopped by the ChatGPT plan's
+    /// limit — the window draws the chat's plan-limit line under it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    codex_limit: Option<nightloom_service::codex::CodexLimit>,
 }
 
 /// A piece of an aside's answer as it streams (nightshift backlog 128):
@@ -718,6 +722,7 @@ pub(crate) async fn ask_aside(
         marks_chat,
         suggestion,
         council_blocks,
+        codex_limit: None,
     })
 }
 
@@ -839,6 +844,41 @@ impl Drop for Seated {
     fn drop(&mut self) {
         SEATED.lock().unwrap().remove(&self.0);
     }
+}
+
+/// Start an aside's next `claude` process while he types in its box
+/// (nightshift item 1192c — the aside's half of `prewarm_agent`, item 256):
+/// the command `ask_aside` would spawn for the same model, effort and seat,
+/// so Send finds the CLI, his hooks and the MCP servers done. Skipped
+/// (`false`) while anything holds the chat's agent — its turn, another
+/// aside — or the chat is not on Claude Code; the aside then spawns as
+/// before.
+#[tauri::command]
+pub(crate) async fn prewarm_aside(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    model: Option<String>,
+    effort: Option<String>,
+    aside: Option<String>,
+) -> Result<bool, String> {
+    let target = state.chats.target();
+    if commands::codex::is_codex_target(&state, &target)
+        || commands::gemini::is_gemini_target(&state, &target)
+    {
+        return Ok(false);
+    }
+    let agents::Found::Ready(slot) = state.agents.slot(target.id()) else {
+        return Ok(false);
+    };
+    let Ok(agent) = slot.try_lock() else {
+        return Ok(false);
+    };
+    let seat = aside
+        .as_deref()
+        .and_then(|key| seat_for(&app, agent.spec(), target.id(), key));
+    agent
+        .prewarm_aside(model.as_deref(), effort.as_deref(), seat.as_ref())
+        .map_err(|e| e.to_string())
 }
 
 /// The aside's seat (item 919): its own directory under the chat's ask
@@ -1258,6 +1298,7 @@ async fn ask_codex(
         marks_chat: false,
         suggestion: None,
         council_blocks: Vec::new(),
+        codex_limit: out.limit,
     })
 }
 
@@ -1397,5 +1438,6 @@ async fn ask_gemini(
         marks_chat: false,
         suggestion: None,
         council_blocks: Vec::new(),
+        codex_limit: None,
     })
 }
