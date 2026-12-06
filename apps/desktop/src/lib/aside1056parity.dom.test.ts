@@ -199,6 +199,9 @@ function asideOf() {
         cacheRead: 0,
         startedAt: 1,
         model: "claude-opus-5",
+        // Item 1192b: a landed exchange keeps its tokens and when it landed (state/asides.svelte.ts t.usage / t.at).
+        usage: { input_tokens: 10, output_tokens: 3 },
+        at: "1970-01-01T00:00:00.002Z",
       },
     ],
   } as never;
@@ -277,4 +280,154 @@ afterEach(() => {
       expect(aside, `${name}: the aside must do what the chat does`).toEqual(chat);
     }, 30_000); // The first mount of the whole transcript is slow on a loaded Mac.
   }
+});
+
+/*
+ * Item 1192b: what the chat DRAWS beside its controls — each one set up the same way for both, then looked for in the
+ * chat's drawing and the aside tab's. A gap closed here cannot drift back: the same component draws both.
+ */
+type Drawn = { setup: () => void | Promise<void>; find: string; card?: boolean };
+const DRAWN: Record<string, Drawn> = {
+  "the reply's footer: its tokens and when it landed": {
+    setup: () => {},
+    find: ".footer .meta.when",
+    card: true,
+  },
+  "the keep-warm line under the latest message": {
+    setup: async () => {
+      const { keepWarm } = await import("./keepWarm.svelte");
+      keepWarm.byChat[CHAT] = { chat: CHAT, mode: "off", warm_until_ms: Date.now() + 3_600_000 } as never;
+    },
+    find: ".keep-warm-notice",
+    card: true,
+  },
+  "the checkpoint line on the exchange helpers fork from": {
+    setup: () => {
+      app.checkpoint = { index: 0, uuid: "u-1", set_by: "user", at_ms: 1 } as never;
+      (app.asides[0] as unknown as { forkAt: number }).forkAt = 0;
+    },
+    find: ".checkpoint-mark",
+    card: true,
+  },
+  "a subagent's rows under the call that spawned it (a landed answer)": {
+    setup: () => {
+      const SUB = "Look at the logs\n▸ Read {\"file_path\":\"/tmp/a.log\"}\n  ↳ 12 lines\nThe logs are clean.";
+      app.events = [
+        { event: "user_message", text: QUESTION, at: 1 },
+        {
+          event: "assistant_message",
+          blocks: [
+            { type: "tool_use", id: "toolu_1", name: "Agent", input: { description: "check logs", prompt: "Look at the logs" } },
+            { type: "text", text: `<subagent parent="toolu_1">\n${SUB}\n</subagent>` },
+            { type: "text", text: "Done." },
+          ],
+          model: "claude-opus-5",
+          usage: { input_tokens: 10, output_tokens: 3 },
+          at: 2,
+        },
+        { event: "tool_result", tool_use_id: "toolu_1", name: "Agent", content: "clean", at: 2 },
+        { event: "turn_end", at: 3 },
+      ] as never;
+      const t = (app.asides[0] as unknown as { turns: Record<string, unknown>[] }).turns[0]!;
+      t.segments = [
+        {
+          kind: "tool",
+          call: {
+            id: "toolu_1",
+            name: "Agent",
+            input: { description: "check logs", prompt: "Look at the logs" },
+            result: { content: "clean", is_error: false },
+            children: [
+              { kind: "text", text: "Look at the logs" },
+              { kind: "tool", call: { id: "toolu_2", name: "Read", input: { file_path: "/tmp/a.log" }, result: { content: "12 lines", is_error: false } } },
+              { kind: "text", text: "The logs are clean." },
+            ],
+          },
+        },
+        { kind: "text", text: "Done." },
+      ];
+    },
+    find: "details.sub",
+    card: true,
+  },
+  "the 85% budget stop card (tab)": {
+    setup: () => {
+      app.busy = true;
+      app.budgetSession = CHAT;
+      app.turnBudget = { pending_since_ms: Date.now() } as never;
+    },
+    find: ".stop-card",
+  },
+};
+
+describe("1192b: what the chat draws, an aside draws", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    document.body.innerHTML = "";
+    app.activeSessionId = CHAT;
+    app.connection = { engine: "claude-code" } as never;
+    app.events = chatEvents();
+    app.busy = false;
+    app.toasts = [];
+    app.asides = [asideOf()];
+    app.tabs.floating = null;
+    app.checkpoint = null;
+    app.budgetSession = null;
+    app.turnBudget = null;
+  });
+  afterEach(async () => {
+    for (const m of mounted1192) unmount(m);
+    mounted1192 = [];
+    app.asides = [];
+    app.events = [];
+    app.busy = false;
+    app.checkpoint = null;
+    app.budgetSession = null;
+    app.turnBudget = null;
+    const { keepWarm } = await import("./keepWarm.svelte");
+    for (const k of Object.keys(keepWarm.byChat)) delete keepWarm.byChat[k];
+  });
+
+  for (const [name, d] of Object.entries(DRAWN)) {
+    for (const frame of d.card ? (["full", "compact"] as const) : (["full"] as const)) {
+      it(`${name} — frame ${frame}`, async () => {
+        await d.setup();
+        const chat = await drawChat();
+        expect(chat.querySelector(d.find), `${name}: drawn in the chat (the setup works)`).toBeTruthy();
+        const side = await drawAside(frame);
+        expect(side.querySelector(d.find), `${name}: drawn in the chat, missing from the aside`).toBeTruthy();
+      }, 30_000);
+    }
+  }
+
+  it("the reply's footer says the same tokens in both", async () => {
+    const chat = (await drawChat()).querySelector(".footer .meta")?.textContent?.trim();
+    const side = (await drawAside("full")).querySelector(".footer .meta")?.textContent?.trim();
+    expect(chat).toMatch(/token/);
+    expect(side).toBe(chat);
+  }, 30_000);
+
+  it("the model name under a live answer, as the chat's (the aside's pick while it runs)", async () => {
+    const a = asideOf() as unknown as { turns: Record<string, unknown>[]; model: string };
+    a.model = "claude-opus-5";
+    a.turns.push({ seq: 119_201, question: "and now?", partial: "Working on it", segments: [{ kind: "text", text: "Working on it" }], answer: null, error: null, cancelled: false, cacheRead: 0, startedAt: 3, heardAt: 4 });
+    app.asides = [a as never];
+    const side = await drawAside("full");
+    const heads = [...side.querySelectorAll(".assistant-turn, [data-nav-live]")].map((e) => e.textContent ?? "");
+    expect(heads.at(-1), "the live answer's header names its model").toMatch(/opus-5|Opus 5/);
+  }, 30_000);
+
+  it("the chat's asides pill (☾ n) over an aside's tab, as over the chat", async () => {
+    // The chat's own: its AsideLayer draws it while the chat has asides.
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    mounted1192.push(mount(Transcript, { target: host, props: {} }));
+    await settle();
+    expect(host.ownerDocument.querySelector(".asides-pill"), "the chat draws its pill (the setup works)").toBeTruthy();
+    for (const m of mounted1192) unmount(m);
+    mounted1192 = [];
+    document.body.innerHTML = "";
+    await drawAside("full");
+    expect(document.querySelector(".asides-pill"), "the aside's tab draws the chat's pill").toBeTruthy();
+  }, 30_000);
 });

@@ -57,15 +57,18 @@ export const ASIDE_GAPS: Record<string, string> = {
   // --- Mac aside (tab and card) ---
   versions: "‹ n/N › on an edited message (and the in-place versions of item 1117) — an aside's edit or Ask again replaces the old exchange in place, so there is nothing to step back to",
   editReply: "edit a reply's text, remove one block, save an edit in place, restore — the chat edits its own log; an aside has only Edit/Rewind/Retry of his message and Remove exchange",
-  checkpoint: "the checkpoint line under his message and its fork marker — an aside's fork helpers are its own (item 1056), the chat's checkpoint line is not drawn",
+  // ~~checkpoint: "the checkpoint line under his message and its fork marker — an aside's fork helpers are its own (item 1056), the chat's checkpoint line is not drawn"~~ — closed 2026-12-05 (item 1192b), shared code; aside1056parity.dom.test.ts asserts it.
   askAsideInAside: "Ask aside on a selection inside an aside (an aside of an aside) — the selection layer mounts in the chat only; items 1190/1191 are reworking it",
   comments: "Comment on a selection, the comment chips and the yellow highlight — item 1191 (in progress, w-1190)",
   heldPassage: "the held passage (text Ask aside took from the transcript waits in the box) — tied to Ask aside inside an aside",
   toolImages: "screenshots and images a tool returned, under its row — read from the chat's session file; an aside has none of its own yet (needs the aside fork's session file, a backend change)",
-  liveModel: "the model name under an answer while it runs — an aside shows it once the answer lands",
-  subagents: "subagent groups, the council chip on a reply, the next-chat hand-off line — not wired for an aside's answer",
-  keepWarmNotice: "the keep-warm line under his latest message (kept warm until when, with its toggle) — an aside's box has the cache chip and keep-warm switch (item 786), not the line",
-  budgetStop: "the 85% budget stop card — the hold is on the chat's turn",
+  // ~~liveModel: "the model name under an answer while it runs — an aside shows it once the answer lands"~~ — closed 2026-12-05 (item 1192b), shared code; aside1056parity.dom.test.ts asserts it.
+  // ~~subagents: "subagent groups, the council chip on a reply, the next-chat hand-off line — not wired for an aside's answer"~~ — item 1192b:
+  // a landed aside answer keeps its subagent rows (asideTranscript.ts subagentBlocks), the council chip reads the
+  // aside's council record as the chat's does; what is left is the hand-off line alone.
+  nextChat: "the next-chat hand-off line under a reply (continue in a new chat from here) — read from the chat's lineage; an aside has none",
+  // ~~keepWarmNotice: "the keep-warm line under his latest message (kept warm until when, with its toggle) — an aside's box has the cache chip and keep-warm switch (item 786), not the line"~~ — closed 2026-12-05 (item 1192b), shared code; aside1056parity.dom.test.ts asserts it.
+  // ~~budgetStop: "the 85% budget stop card — the hold is on the chat's turn"~~ — closed 2026-12-05 (item 1192b), shared code; aside1056parity.dom.test.ts asserts it.
   rewoundWrites: "the rewound-writes card and the restore-files card after a rewind — an aside's exchanges keep no file snapshots",
   logLines: "the continued-from line, the hand-off and compaction dividers, the session-cut notice, the 'left it?' Open at newest reply — all read from the chat's own log",
   chatgptOnly: "ChatGPT-chat notices (tools greyed with the reason, the plan-limit line) — asides always run on Claude, so these never come up there (blocker 2498 asks to write this one off)",

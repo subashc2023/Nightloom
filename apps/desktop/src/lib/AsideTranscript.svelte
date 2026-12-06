@@ -36,6 +36,11 @@
   import { noteWaiting } from "./asideNotes.svelte";
   // Item 919: the chat's approval card, in the aside, for the aside alone.
   import { asideApprovals, startAsideAsks } from "./asideAsk.svelte";
+  // Item 1192b: the live answer's model line, as the chat's (the model this aside asks: its own pick, else the chat's).
+  import { modelIdFor } from "./changeCost";
+  import { modelSeen } from "./modelSeen.svelte";
+  // Item 1192b: the chat's asides pill in an aside's tab — a row opens that thread's tab.
+  import { openAsideTab } from "./asideSidebar.svelte";
 
   /**
    * An aside's thread, drawn by the chat's own transcript (item 674,
@@ -295,7 +300,10 @@
     attachmentSeq: (i) => ev.seqOf[i] ?? null,
     reply: open && !aside.draft,
     cliSession: null,
-    liveModel: null,
+    // Item 1192b: the model under the live answer, as the chat shows its own while a reply runs — the one this aside
+    // asks (its pick, else the chat's); the footer names the model that answered once it lands.
+    liveModel: asking ? (asking.model ?? modelIdFor(aside.model || app.draft.agentModel, modelSeen.byAlias)) : null,
+    livePick: asking ? modelIdFor(aside.model || app.draft.agentModel, modelSeen.byAlias) : null,
     chatActions: false,
     actions: {
       rewind,
@@ -333,6 +341,13 @@
     },
     waitNote,
     turnAsk,
+    // Item 1192b: the keep-warm line under the latest message — the chat's cache, which the aside answers off and its
+    // box's switch keeps (Composer `kwChat`: the owner while its chat is open).
+    warmChat: open ? owner : null,
+    // Item 1192b: the chat's ☾ n pill over an aside's tab, as over the chat; a row opens that thread's tab.
+    asidesPill: frame === "full" && open && owner ? { onbring: (id: number) => void openAsideTab(owner, id) } : null,
+    // Item 1192b: the 85% stop card in an aside's tab (the card frame floats over the chat, which draws it).
+    budgetStop: frame === "full",
   });
   const View = $derived(classic() ? TranscriptClassic : Transcript);
   $effect(() => {

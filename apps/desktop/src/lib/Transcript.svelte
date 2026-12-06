@@ -51,6 +51,7 @@
   import TurnAskHost from "./TurnAskHost.svelte";
   import AskHandBack from "./AskHandBack.svelte";
   import BudgetStopCard from "./BudgetStopCard.svelte";
+  import AsidesList from "./AsidesList.svelte";
   import Icon from "./Icon.svelte";
   import Navigator from "./Navigator.svelte";
   // Edits as versions (item 299): ‹ n/N › under an edited message.
@@ -166,7 +167,7 @@
           <ScanCard text={item.text} at={item.at} foldKey={T.turnFold(item.index, "scan")} />
           {@render notes(item.index)}
         </div>
-        {#if item.index === T.warmNoticeIndex && T.chatId}<KeepWarmNotice chat={T.chatId} />{/if}
+        {#if item.index === T.warmNoticeIndex && (T.chatId ?? T.src.warmChat)}<KeepWarmNotice chat={(T.chatId ?? T.src.warmChat)!} />{/if}
       {:else if item.kind === "user"}
         <div
           class="user-turn"
@@ -590,6 +591,12 @@
                 <Icon name="branch" size={12} />
                 {checkpointLine(app.checkpoint, false)}
               </span>
+            {:else if T.inAside && T.src.forkOwner === item.index}
+              <!-- Item 1192b: an aside's fork point (item 1056) marked as the chat's checkpoint is — always drawn. -->
+              <span class="checkpoint-mark" data-aside-checkpoint use:tip={"Helpers this aside starts fork from the end of this exchange\nThe chat, then this aside up to here"}>
+                <Icon name="branch" size={12} />
+                helpers fork from here
+              </span>
             {/if}
             <span class="you-k">You</span>
             {#if T.editing?.index !== item.index && !item.superseded && !item.removed}
@@ -616,7 +623,7 @@
         <!-- Keep-warm (backlog 582): under his latest message until a reply
              arrives (item 663 moves it under the reply), while
              the chat's cache is being kept warm; one click switches it off. -->
-        {#if item.index === T.warmNoticeIndex && T.chatId}<KeepWarmNotice chat={T.chatId} />{/if}
+        {#if item.index === T.warmNoticeIndex && (T.chatId ?? T.src.warmChat)}<KeepWarmNotice chat={(T.chatId ?? T.src.warmChat)!} />{/if}
       {:else if item.kind === "compaction"}
         <details class="compaction" class:superseded={item.superseded} use:keptOpen={{ key: T.turnFold(item.index, "compaction") }}>
           <summary>conversation compacted — earlier turns replaced by a summary</summary>
@@ -743,7 +750,7 @@
             </span>
           {/if}
         </div>
-        {#if item.index === T.warmNoticeIndex && T.chatId}<KeepWarmNotice chat={T.chatId} side="reply" />{/if}
+        {#if item.index === T.warmNoticeIndex && (T.chatId ?? T.src.warmChat)}<KeepWarmNotice chat={(T.chatId ?? T.src.warmChat)!} side="reply" />{/if}
       {/if}
     {/each}
     <!-- The aside (nightshift backlog 081): a side question answered off the
@@ -821,7 +828,7 @@
          backlog 189): ~~only in the chat the turn runs in~~ — since 192 in
          the chat on screen whichever it is, naming the running chat when
          that is another (review 2026-09-23 finding 3), while it runs. -->
-    {#if T.isChat && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms}
+    {#if (T.isChat || T.src.budgetStop) && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms}
       <BudgetStopCard
         session={app.budgetSession}
         elsewhere={app.parked && app.activeSessionId !== app.budgetSession ? runningChatName() : null}
@@ -947,6 +954,8 @@
          column's last children, absolute under their passages, stuck
          above the composer when there is none. -->
     {@render T.foot?.()}
+    <!-- Item 1192b: the chat's ☾ n pill over an aside's tab too (the chat's own is its AsideLayer's, below). -->
+    {#if T.src.asidesPill}<AsidesList viewport={T.viewport} onbring={T.src.asidesPill.onbring} />{/if}
     {#if T.isChat}
       <AsideLayer viewport={T.viewport} inner={T.inner} proseBlocks={T.proseBlocks} version={T.items.length} drawn={T.turnDrawn} reveal={T.revealTurn} />
     {/if}

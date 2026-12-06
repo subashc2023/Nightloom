@@ -65,26 +65,34 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "in-place versions of a message stopped before reply text (item 1117)": gap("versions"),
   "edit a reply's text, remove a block or a turn, restore": gap("editReply"),
   "save an edit in place": gap("editReply"),
-  "fork helpers from here, checkpoint line": gap("checkpoint"),
+  // ~~gap("checkpoint")~~ — item 1192b: an aside's fork point draws the same always-on checkpoint line.
+  "fork helpers from here, checkpoint line": shared,
   "ask aside on a selection, aside cards": gap("askAsideInAside"),
   "comment on a selection (item 754): chips over the chat's box": gap("comments"),
   "turn-end question card with its X (items 753, 1032, 1054)": shared,
   // ~~mainOnly("an aside runs without prompts")~~ — item 1192: an aside's tool calls ask through `asideApprovals` /
   // `resolveAsideApproval` into the same ApprovalPrompt (asideParity919 checks the counterparts).
   "approval prompts, answer hand-back": shared,
-  "budget stop card": gap("budgetStop"),
+  // ~~gap("budgetStop")~~ — item 1192b: drawn in an aside's tab too (its card floats over the chat, which draws it).
+  "budget stop card": shared,
   "rewound-writes card": gap("rewoundWrites"),
   "rewind restore-files card (item 765)": gap("rewoundWrites"),
   "message tools greyed on a ChatGPT chat, with the reason (item 1120)": gap("chatgptOnly"),
   "Rewind, Edit and Redo greyed at a message sent into a running reply on a ChatGPT chat (1121 review)": gap("chatgptOnly"),
   "ChatGPT plan-limit line (item 1120)": gap("chatgptOnly"),
-  "subagent groups, council chip, next-chat hand-off": gap("subagents"),
+  // ~~"subagent groups, council chip, next-chat hand-off": gap("subagents")~~ — item 1192b: split.
+  "subagent groups, council chip": shared,
+  "next-chat hand-off line": gap("nextChat"),
   // ~~"tool-result images, attachments opened as tabs": mainOnly("no session file to read them from")~~ — split
   // 2026-12-05 (item 1192): his pictures and files in a question open in the viewer (read from the aside's turn).
   "his pictures and files open in the viewer (item 1192)": shared,
+  // Item 1192b: the model under a live answer (the aside's pick, else the chat's), and the chat's ☾ n asides pill in an aside's tab.
+  "model name under a live answer": shared,
+  "asides pill (☾ n) over the column": shared,
   "tool-result images": gap("toolImages"),
   // ~~mainOnly("the chat's cache; the aside rides it")~~ — item 1192: an open gap (the box's chip is not the line).
-  "keep-warm notice": gap("keepWarmNotice"),
+  // ~~gap("keepWarmNotice")~~ — item 1192b: the line under an aside's latest message, for its chat's cache (`warmChat`).
+  "keep-warm notice": shared,
   // ~~mainOnly("the chat's connection; an aside's error is a note under its exchange, in the same look")~~ — item 1192: the aside draws its own connect line and stalled note
   // (asideParity919 checks both counterparts).
   "connect error card, error banner": shared,
@@ -131,6 +139,8 @@ export const TRANSCRIPT_PIECES: Record<string, Where> = {
   // its own fold name (its one `inAside` guard), and lists chapters only once it has a mark past its start.
   ChapterRule: shared,
   ChapterContents: shared,
+  // Item 1192b: the chat's asides pill, over an aside's tab too.
+  AsidesList: TRANSCRIPT_FEATURES["asides pill (☾ n) over the column"]!,
   // Item 1153: the rewound-writes card, its own component now.
   RewoundFilesCard: TRANSCRIPT_FEATURES["rewound-writes card"]!,
 };
@@ -152,7 +162,8 @@ export const KIND_GUARDS = {
   // 10 since item 1056: the aside's ~~disabled~~ Fork helpers (blocker 2392; built 2026-12-01, same guard).
   // 12 since item 1117: the in-place versions' ‹ n/N › and the bubble showing an earlier one (log versions; an aside has none).
   // 10 since item 1192: the bubble's pictures and files open in the viewer in an aside too (two guards gone).
-  inAside: 10,
+  // 11 since item 1192b: an aside's fork point draws the checkpoint line (classified: "fork helpers from here, checkpoint line", shared).
+  inAside: 11,
   // 12 since item 1120: the greyed Fork button and the message tools' reasons on a ChatGPT chat, classified above.
   // 13 since the 1121 review: a ChatGPT chat's messages sent into a running reply (Rewind, Edit, Redo greyed), classified above.
   "src.chatActions": 13,

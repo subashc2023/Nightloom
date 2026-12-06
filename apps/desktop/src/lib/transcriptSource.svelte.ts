@@ -136,6 +136,15 @@ export interface TranscriptSource {
   /** Item 1054: the turn-end question card (TurnAskHost) for a source that is not the open chat — an
    *  aside's. The open chat's card reads the app's own state; absent here: no card. */
   turnAsk?: TurnAskSource;
+  /** Item 1192b: the chat whose keep-warm line is drawn under the latest message — an aside's is its chat's (the
+   *  aside answers off that cache; its box's switch is the same chat's). Absent: the source's own `chat`. */
+  warmChat?: string | null;
+  /** Item 1192b: the chat's asides pill (☾ n) over this column, with what a row's click does here — an aside tab
+   *  opens that thread's tab. Absent: the chat's own pill, drawn by its AsideLayer. */
+  asidesPill?: { onbring: (id: number) => void } | null;
+  /** Item 1192b: the 85% stop card is drawn here too (an aside tab is a screen he may be on while the chat's call
+   *  waits). Absent: the open chat's alone. */
+  budgetStop?: boolean;
 }
 
 /** Item 1054 (his words: "why … isnt there an x on the question as soon as it's an Aside"): what an aside

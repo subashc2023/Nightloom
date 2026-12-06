@@ -77,14 +77,17 @@ const DECISIONS: Record<string, string> = {
   "T.isChat > AsideLayer": "gap: askAsideInAside",
   // --- the shared transcript (Transcript.svelte / TranscriptClassic.svelte) ---
   // ~~"n/a: a checkpoint fork starts from the chat's own messages; an aside's exchanges are not the chat's log (104)"~~ — item 1192
-  "T.isChat && app.checkpoint && checkpointOwner(T.userIndexes, app.checkpoint) === item.index": "gap: checkpoint",
+  // ~~"gap: checkpoint"~~ — item 1192b: the aside's fork point draws the same line in the else-if beside it.
+  "T.isChat && app.checkpoint && checkpointOwner(T.userIndexes, app.checkpoint) === item.index": "counterpart: lib/Transcript.svelte :: {:else if T.inAside && T.src.forkOwner === item.index}",
   // ~~"n/a: see each component below"~~ — item 1192
   "T.isChat": "branch",
   "T.isChat > AskHandBack": "counterpart: lib/asideAsk.svelte.ts :: resolveAsideApproval",
   // ~~n/a: "an aside … asks in its answer"~~ (struck 2026-11-30, item 1054: its answer's <ask> showed with no X).
   "T.isChat > TurnAskHost": "counterpart: lib/Transcript.svelte :: <TurnAskHost of={T.src.turnAsk} />",
   // ~~"n/a: the 85% stop line holds the chat's turn (189); an aside runs only while the chat's turn does not (the agent lock)"~~ — item 1192
-  "T.isChat && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms": "gap: budgetStop",
+  // ~~"gap: budgetStop"~~ — item 1192b: the condition reads `(T.isChat || T.src.budgetStop)`; an aside's tab sets it.
+  "(T.isChat || T.src.budgetStop) && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms": "counterpart: lib/AsideTranscript.svelte :: budgetStop: frame === \"full\"",
+  "(T.isChat || T.src.budgetStop) && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms > BudgetStopCard": "within: (T.isChat || T.src.budgetStop) && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms",
   // ~~"n/a: as its branch"~~ — item 1192
   "T.isChat && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms > BudgetStopCard": "within: T.isChat && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms",
   "T.isChat && app.error": "counterpart: lib/AsideTranscript.svelte :: aside-stalled",
@@ -103,7 +106,8 @@ const DECISIONS: Record<string, string> = {
   // ~~"n/a: the chat's own session cut; an aside forks whatever the chat has"~~ — item 1192
   "T.isChat > SessionCutNotice": "gap: logLines",
   // ~~"counterpart: lib/Composer.svelte :: asideHit"~~ — item 1192
-  "T.isChat > KeepWarmNotice": "gap: keepWarmNotice",
+  // ~~"gap: keepWarmNotice"~~ — item 1192b: the line reads `T.chatId ?? T.src.warmChat`; an aside's is its chat's.
+  "T.isChat > KeepWarmNotice": "counterpart: lib/AsideTranscript.svelte :: warmChat: open ? owner : null",
   // --- the TranscriptSource the aside hands the shared transcript ---
   "source.approvals": "counterpart: lib/AsideTranscript.svelte :: approvals: asideApprovals(",
   // ~~"n/a: an aside is not a chat; `runFrom` names the chat it belongs to"~~ — item 1192
@@ -111,9 +115,11 @@ const DECISIONS: Record<string, string> = {
   // ~~"n/a: an aside forks the chat's session and keeps no session of its own (081)"~~ — item 1192
   "source.cliSession": "gap: toolImages",
   // ~~"n/a: an aside's answer is drawn under the model it ran on once it lands (283); its composer's picker shows the pick meanwhile"~~ — item 1192
-  "source.liveModel": "gap: liveModel",
+  // ~~"gap: liveModel"~~ — item 1192b: the aside hands its live model (AsideTranscript `liveModel:`).
+  "source.liveModel": "counterpart: lib/AsideTranscript.svelte :: liveModel: asking ?",
   // ~~"n/a: the chat's picker; an aside's own is in its composer (283)"~~ — item 1192
-  "source.livePick": "gap: liveModel",
+  // ~~"gap: liveModel"~~ — item 1192b.
+  "source.livePick": "counterpart: lib/AsideTranscript.svelte :: livePick: asking ?",
   // ~~"n/a: branch, fork and edit act on the chat's log; an aside's rewind/edit/retry are its `actions`"~~ — item 1192
   "source.chatActions": "gap: editReply",
 };
