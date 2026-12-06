@@ -62,6 +62,13 @@ pub fn hidden() -> bool {
     cfg!(debug_assertions) && std::env::var("NIGHTLOOM_OFFSCREEN").as_deref() == Ok("hidden")
 }
 
+/// `"1440x900"` as logical width and height; anything else is `None`.
+fn parse_size(v: &str) -> Option<(f64, f64)> {
+    let (w, h) = v.trim().split_once('x')?;
+    let (w, h) = (w.parse::<f64>().ok()?, h.parse::<f64>().ok()?);
+    (w >= 100.0 && h >= 100.0).then_some((w, h))
+}
+
 /// The file a harness writes to ask for a shot of the page: its one line
 /// is the absolute path the PNG goes to (item 448).
 pub fn capture_request_path() -> Option<PathBuf> {
@@ -135,6 +142,17 @@ pub fn apply<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     let Some(view) = app.get_webview("main") else {
         return;
     };
+    // `NIGHTLOOM_OFFSCREEN_SIZE=1440x900` (item 1186): a bench measures at
+    // his window's size, not the built default.
+    if let Some((w, h)) = std::env::var("NIGHTLOOM_OFFSCREEN_SIZE")
+        .ok()
+        .and_then(|v| parse_size(&v))
+    {
+        if let Some(win) = app.get_window("main") {
+            let _ = win.set_size(tauri::LogicalSize::new(w, h));
+            log!("[offscreen] window sized {w}x{h}");
+        }
+    }
     let _ = view.with_webview(|native| {
         #[cfg(target_os = "macos")]
         // SAFETY: `with_webview` runs this on the main thread with the live
@@ -259,6 +277,15 @@ mod macos {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bench_size_reads_as_width_by_height_and_nothing_else() {
+        assert_eq!(parse_size("1440x900"), Some((1440.0, 900.0)));
+        assert_eq!(parse_size(" 1440x900\n"), Some((1440.0, 900.0)));
+        assert_eq!(parse_size("1440"), None);
+        assert_eq!(parse_size("wide x tall"), None);
+        assert_eq!(parse_size("10x10"), None);
+    }
 
     /// A writer whose pipe is closed, as stderr is once `cargo tauri dev`'s
     /// parent has exited.

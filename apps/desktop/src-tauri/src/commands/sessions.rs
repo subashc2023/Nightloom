@@ -326,26 +326,84 @@ pub(crate) async fn open_session(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<Vec<SessionEvent>, String> {
+    open_log(&app, &state, &id).await.map(|(events, _)| events)
+}
+
+/// What [`open_session_since`] answers (item 1186): the chat's log, or no
+/// log when the window's copy is still the file's, and the file's stamp to
+/// send back next time.
+#[derive(serde::Serialize)]
+pub(crate) struct OpenedLog {
+    events: Option<Vec<SessionEvent>>,
+    stamp: Option<String>,
+}
+
+/// A log file's size and modified time (item 1186): equal stamps mean the
+/// same bytes, so the same events as the window was sent with that stamp.
+fn log_stamp(path: &std::path::Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    let at = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(format!("{}:{}", meta.len(), at.as_nanos()))
+}
+
+/// [`open_session`] for a tab switch (item 1186, his "still pretty decent
+/// lag when i clik on another tab"): the chat opens exactly as there, but
+/// when `stamp` — what the window was sent this chat's log with — is still
+/// the file's, the log is not sent again. A 300-entry chat's log crossing
+/// the bridge and parsed again was most of a switch. A held chat (its turn
+/// running, its log in memory) has no stamp and is always sent.
+#[tauri::command]
+pub(crate) async fn open_session_since(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    stamp: Option<String>,
+) -> Result<OpenedLog, String> {
+    let (events, now) = open_log(&app, &state, &id).await?;
+    let same = now.is_some() && now == stamp;
+    Ok(OpenedLog {
+        events: (!same).then_some(events),
+        stamp: now,
+    })
+}
+
+/// The open itself, shared by both commands: the events, and the log
+/// file's stamp when the events are the file's (`None` for a held chat).
+async fn open_log(
+    app: &AppHandle,
+    state: &AppState,
+    id: &str,
+) -> Result<(Vec<SessionEvent>, Option<String>), String> {
+    // Item 1186: its own time, for the tab-switch timing line.
+    let began = std::time::Instant::now();
     // A focus, not a swap (backlog 159, A1): a chat already held — the
     // one whose turn is running, most often — is focused as it is, never
     // loaded a second time (two writers on one log), and its events are
     // read without waiting for its turn: `try_lock`, and while the turn
     // holds it, the log on disk, which is what the turn has appended so
     // far (the window draws the rest from the stream).
-    if let Some(log) = state.chats.focus_held(&id) {
+    if let Some(log) = state.chats.focus_held(id) {
         let (events, resume) = match log.try_lock() {
             Ok(session) => (session.events().to_vec(), resume_of(&session)),
             Err(_) => {
-                let path = store::find_by_prefix(&state.log_dir().await, &id)
-                    .map_err(|e| e.to_string())?;
+                let path =
+                    store::find_by_prefix(&state.log_dir().await, id).map_err(|e| e.to_string())?;
                 let session = Session::load(path).map_err(|e| e.to_string())?;
                 (session.events().to_vec(), resume_of(&session))
             }
         };
-        adopt_agent_session(&state, resume).await;
-        return Ok(events);
+        adopt_agent_session(state, resume).await;
+        crate::startup_log::tab_rust("open_session (held)", began.elapsed(), events.len());
+        return Ok((events, None));
     }
-    let path = store::find_by_prefix(&state.log_dir().await, &id).map_err(|e| e.to_string())?;
+    let path = store::find_by_prefix(&state.log_dir().await, id).map_err(|e| e.to_string())?;
+    // Before the read: a write landing between the two makes the stamp
+    // older than the events, so the next switch sends them again.
+    let stamp = log_stamp(&path);
     let session = Session::load(path).map_err(|e| e.to_string())?;
     if let Some(notice) = session.load_report().summary() {
         let _ = app.emit("turn-notice", notice);
@@ -356,8 +414,9 @@ pub(crate) async fn open_session(
     // would begin with a model that had never seen any of it.
     let resume = resume_of(&session);
     state.chats.open(session);
-    adopt_agent_session(&state, resume).await;
-    Ok(events)
+    adopt_agent_session(state, resume).await;
+    crate::startup_log::tab_rust("open_session", began.elapsed(), events.len());
+    Ok((events, stamp))
 }
 
 /// A chat's log read from disk, opening nothing (nightshift backlog 159,

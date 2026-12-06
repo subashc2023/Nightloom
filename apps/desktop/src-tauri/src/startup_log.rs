@@ -103,6 +103,51 @@ pub async fn timed<T, E>(name: &str, fut: impl Future<Output = Result<T, E>>) ->
     timed_to(log.as_deref(), name, fut).await
 }
 
+/// The machine's 1-minute load average, or `None` where it cannot be read.
+pub fn load_1m() -> Option<f64> {
+    let mut avg = [0f64; 3];
+    // SAFETY: `getloadavg` writes at most `nelem` doubles into the buffer.
+    let n = unsafe { libc::getloadavg(avg.as_mut_ptr(), 3) };
+    (n >= 1).then_some(avg[0])
+}
+
+/// `<config dir>/logs/tab-timing.log` (item 1186), or `None` with no config dir.
+pub fn tab_log_path() -> Option<PathBuf> {
+    nightloom_service::project::config_dir().map(|c| c.join("logs").join("tab-timing.log"))
+}
+
+/// The backend's side of a switch (item 1186): a command's own time, so the
+/// window's `read` step can be split into work and the IPC around it.
+pub fn tab_rust(name: &str, took: std::time::Duration, entries: usize) {
+    let Some(path) = tab_log_path() else { return };
+    append(
+        &path,
+        &format!(
+            "{} rust {name} {} ms, {entries} entries",
+            chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            took.as_millis()
+        ),
+    );
+}
+
+/// One line per tab switch from the window (item 1186): the steps from his
+/// click to the first paint, as `tab_timing.ts` measured them; stamped here
+/// with the wall clock and the machine's load, so a slow number can be told
+/// from a busy Mac.
+#[tauri::command]
+pub fn tab_timing(text: String) {
+    let Some(path) = tab_log_path() else { return };
+    let text: String = text.chars().take(600).collect();
+    let load = load_1m().map_or("load ?".to_string(), |l| format!("load {l:.1}"));
+    append(
+        &path,
+        &format!(
+            "{} {text}; {load}",
+            chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        ),
+    );
+}
+
 /// The window's own timing of a launch step (`init` in `state.svelte.ts`):
 /// how long the step took as the window saw it, queueing included.
 #[tauri::command]

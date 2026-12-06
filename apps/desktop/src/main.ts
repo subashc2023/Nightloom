@@ -84,3 +84,10 @@ const app = mount(App, {
 });
 
 export default app;
+
+// Item 1186: the tab-switch bench, only in a bundle built with `VITE_TAB_BENCH=<rounds>` (a release roll never sets it).
+if (import.meta.env.VITE_TAB_BENCH) {
+  void import("./lib/bench1186").then((b) =>
+    b.runTabBench(Number(import.meta.env.VITE_TAB_BENCH) || 5, import.meta.env.VITE_TAB_BENCH_FILE || null),
+  );
+}

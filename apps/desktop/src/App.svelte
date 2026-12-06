@@ -301,7 +301,8 @@
    */
   const liveDraw = $derived.by(() => {
     const opening = tabOpening.chat;
-    if (opening && liveTab) {
+    // Item 1186: only when the view was in front at the click; else the pane waits for the log and builds it once.
+    if (opening && tabOpening.inPlace && liveTab) {
       const p = tabs.paneOf(app.tabs, liveTab.id);
       const front = p ? tabs.activeTab(p) : null;
       if (front && front.id !== liveTab.id && front.content.kind === "chat" && front.content.session === opening) return front;

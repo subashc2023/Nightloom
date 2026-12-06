@@ -4,6 +4,7 @@ import { noteContextLive, noteStepMark } from "./liveContext.svelte";
 import { passingEvent } from "./bashOutput.svelte";
 import { isShellCall as isShellForPassing } from "./agentCommands";
 import { tick, untrack } from "svelte";
+import { tabClick, tabMark, tabMounted } from "./tabTiming";
 import { noteThreadHandoff, takeThreadHandoff } from "./threadHandoff.svelte";
 import { noteHandoffOpened, noteNextTurns, type HandoffOpened } from "./handoffLog";
 import { switchSameToChoose } from "./subagentSwitch";
@@ -397,6 +398,19 @@ const newProjectAtLaunch = loadNewProjectNow();
 const restoredNoteDrafts =
   typeof localStorage === "undefined" ? { drafts: {}, bases: {} } : loadNoteDrafts(localStorage);
 
+/**
+ * The open chat's log, held raw (item 1186, his "still pretty decent lag
+ * when i clik on another tab"): a deep `$state` array wrapped every event,
+ * block and field of a switched-to chat in a proxy, and the ~100 readers of
+ * `app.events` (the transcript's items, `liveFlags`, `chatThread`, the
+ * gauges…) each walked it through those proxies on every switch — a
+ * 301-entry chat measured ~30× slower deep than raw (1186 report). The log
+ * is only ever replaced or edited by whole-array assignment (`pushSent`,
+ * the echo's splice), never written inside an event, so raw loses nothing:
+ * every reader still re-runs when the array changes.
+ */
+let openLog = $state.raw<SessionEvent[]>([]);
+
 export const app = $state({
   providers: [] as ProviderInfo[],
   /** Web-search backends and which one has a key (settings modal edits this). */
@@ -550,8 +564,14 @@ export const app = $state({
    * chat is open it means nothing, and the New chat tab finds it again.
    */
   pendingThread: null as string | null,
-  /** Source of truth for the transcript (re-synced from the backend after each turn). */
-  events: [] as SessionEvent[],
+  /** Source of truth for the transcript (re-synced from the backend after each turn).
+   *  Raw (item 1186): replace it, never mutate it in place — see `openLog`. */
+  get events(): SessionEvent[] {
+    return openLog;
+  },
+  set events(next: SessionEvent[]) {
+    openLog = next;
+  },
   /** In-progress assistant turn built from turn-events; null when idle. */
   live: null as { segments: Segment[] } | null,
   /** Bumped on every turn-event so effects (auto-scroll) can depend on stream progress. */
@@ -1418,10 +1438,10 @@ function pushSent(message: SessionEvent & { event: "user_message" }): void {
   const echo = editEcho;
   editEcho = null;
   if (echo !== null && message.text === echo.text && echoStands(echo)) {
-    app.events[echo.at] = message;
+    app.events = app.events.map((e, i) => (i === echo.at ? message : e)); // raw (1186): a new array
     return;
   }
-  app.events.push(message);
+  app.events = [...app.events, message];
 }
 /** The chats a turn is starting in on screen (535f, 535-1): from the top
  *  of `sendAgent` — which `sendInChat`'s on-screen path reaches with no
@@ -1477,15 +1497,29 @@ export async function activateTab(tabId: string): Promise<void> {
     addToast("This chat is having its first turn — New chat opens when it ends");
     return;
   }
+  // Item 1186: the switch's timing line, click to first paint.
+  const timing = tabClick(c.kind, c.kind === "chat" ? c.session : tabId);
+  // Item 1186: whether the open chat's view is in front now (`tabOpening.inPlace`).
+  const live = tabs.liveTab(app.tabs, app.activeSessionId);
+  const viewUp = !!live && tabs.paneOf(app.tabs, live.id)?.active === live.id;
   tabs.activate(app.tabs, tabId);
   activating += 1;
   const opening = c.kind === "chat" && c.session !== null && c.session !== app.activeSessionId ? c.session : null;
-  if (opening) tabOpening.chat = opening;
+  if (opening) {
+    tabOpening.chat = opening;
+    tabOpening.inPlace = viewUp;
+  }
   try {
     await showContentOf(c);
+    tabMark("switched", c.kind === "chat" ? `${app.events.length} entries` : undefined);
+    await tick();
+    tabMounted(timing);
   } finally {
     activating -= 1;
-    if (opening && tabOpening.chat === opening) tabOpening.chat = null;
+    if (opening && tabOpening.chat === opening) {
+      tabOpening.chat = null;
+      tabOpening.inPlace = false;
+    }
   }
 }
 
@@ -3747,7 +3781,7 @@ export async function sendEdit(
     // so it goes — the words are wherever that path put them.
     if (echo !== null && editEcho === echo) {
       editEcho = null;
-      if (echoStands(echo)) app.events.splice(echo.at, 1);
+      if (echoStands(echo)) app.events = app.events.filter((_, i) => i !== echo.at); // raw (1186)
     }
   }
   return true;
