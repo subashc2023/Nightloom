@@ -327,7 +327,7 @@ fn a_chat_refuses_the_browser_tools_by_hook() {
     assert_eq!(
         asks,
         [format!(
-            "WebFetch|WebSearch|mcp__(?!claude-in-chrome__|playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive|{}).*",
+            "WebFetch|WebSearch|mcp__(?!claude-in-chrome__|playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive|nightloom__use_saved_login|{}).*",
             connector_writes::ASK_EXCLUSION_WITH_CARD
         )],
         "{pre:?}"
@@ -348,7 +348,7 @@ fn a_chat_refuses_the_browser_tools_by_hook() {
         pre.iter()
             .any(|e| e["matcher"]
                 == format!(
-                    "WebFetch|WebSearch|mcp__(?!playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive|{}).*",
+                    "WebFetch|WebSearch|mcp__(?!playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive|nightloom__use_saved_login|{}).*",
                     connector_writes::ASK_EXCLUSION_WITH_CARD
                 )),
         "{pre:?}"
@@ -1177,7 +1177,7 @@ fn under_the_chat_policy_the_ask_hook_names_only_what_the_policy_leaves() {
     assert_eq!(
         narrowed,
         format!(
-            "WebFetch|WebSearch|mcp__(?!playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive|{}).*",
+            "WebFetch|WebSearch|mcp__(?!playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive|nightloom__use_saved_login|{}).*",
             connector_writes::ASK_EXCLUSION_WITH_CARD
         )
     );

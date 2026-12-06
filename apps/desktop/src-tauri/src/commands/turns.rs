@@ -696,6 +696,21 @@ impl TurnEnv for DesktopTurnEnv<'_> {
         let _ = self.app.emit("tool-approval", prompt);
     }
 
+    /// Item 1204: the chat's own browser, filled from Bitwarden.
+    async fn fill_saved_login(
+        &self,
+        chat: &str,
+        host: &str,
+        pick: &nightloom_service::saved_login::LoginPick,
+    ) -> Result<nightloom_service::saved_login::FilledLogin, String> {
+        let Some(h) = self.app.try_state::<claude_browser::Host>() else {
+            return Err(nightloom_service::saved_login::NO_BROWSER.into());
+        };
+        let browsers = Arc::clone(&h.browsers);
+        nightloom_service::saved_login::fill_with(self.bitwarden(), &browsers, chat, host, pick)
+            .await
+    }
+
     fn nudge(&self, nudge: &nightloom_service::agent_turn::ApprovalNudge<'_>) {
         // 783: the window pushes the phone (it knows the chat's name) and,
         // on a set-aside, takes the card down; the phone's stream carries

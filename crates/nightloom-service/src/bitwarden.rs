@@ -1265,3 +1265,6 @@ pub fn answer_by_rule_full(
 #[cfg(all(test, unix))]
 #[path = "bitwarden_766b_tests.rs"]
 mod tests;
+
+#[path = "bitwarden_logins.rs"]
+pub mod logins;

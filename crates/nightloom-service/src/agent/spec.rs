@@ -29,6 +29,13 @@ impl AgentSpec {
         self.own_gate_entry(crate::home::drive::GATE_MATCHER, DRIVE_GATE_FAIL_CLOSED)
     }
 
+    /// `use_saved_login`'s `PreToolUse` entry (item 1204): the same hook
+    /// on the same directory, on [`crate::saved_login::GATE_MATCHER`],
+    /// failing closed.
+    pub fn login_gate_entry(&self) -> Option<serde_json::Value> {
+        self.own_gate_entry(crate::saved_login::GATE_MATCHER, LOGIN_GATE_FAIL_CLOSED)
+    }
+
     fn own_gate_entry(&self, matcher: &str, fail_closed: &str) -> Option<serde_json::Value> {
         let brief = self.brief.as_ref()?;
         let binary = brief.hook.first()?;
@@ -1255,6 +1262,7 @@ impl AgentSpec {
             self.folder_gate_entry(),
             self.secret_gate_entry(),
             self.drive_gate_entry(),
+            self.login_gate_entry(),
         ]
         .into_iter()
         .flatten()

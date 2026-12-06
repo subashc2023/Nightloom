@@ -53,6 +53,8 @@ mod chat_name;
 /// The chats the backend holds, one lock per chat (backlog 159, A1).
 mod chats;
 mod claude_browser;
+// Item 1204: Claude's browser's saved logins and Bitwarden fill.
+mod claude_browser_logins;
 /// The command groups moved out of this file (item 642).
 mod commands;
 /// A connect under a deadline that names its wait (item 220).
@@ -2102,6 +2104,13 @@ fn main() {
             claude_browser::claude_browser_input,
             claude_browser::claude_browser_nav,
             claude_browser::claude_browser_hold,
+            claude_browser_logins::claude_browser_logins,
+            claude_browser_logins::claude_browser_forget_logins,
+            claude_browser_logins::claude_browser_fill_options,
+            claude_browser_logins::claude_browser_fill,
+            claude_browser_logins::saved_logins_panel,
+            claude_browser_logins::saved_login_revoke,
+            claude_browser_logins::saved_logins_for,
         ])))
         .build(tauri::generate_context!())
         .expect("error while building Nightloom")

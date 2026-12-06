@@ -34,6 +34,14 @@
 //! takes the browser ([`AskDir::set_held_by_user`]); until he gives it back
 //! the permission hook refuses every Playwright call in words
 //! (`own_browser::HELD_BY_USER`). The hold ends with the browser.
+//!
+//! **Logins are kept (item 1204)** ~~in memory only, ending with the
+//! browser~~ (2026-12-06): per project, in a 0600 storage-state file the
+//! helper loads at launch and writes back ([`logins`]). An idle end, a quit
+//! or a crash keeps them; *Forget* in the tab drops a site. **Fill** puts a
+//! Bitwarden login into the page through the helper ([`Browsers::fill`]):
+//! the values go down the helper's stdin and nowhere else, and only "filled
+//! the username / the password" comes back.
 
 // The helper is reached over a Unix socket and its process group is
 // signalled, so starting, serving and stopping a browser are `cfg(unix)`;
@@ -53,6 +61,21 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::agent::ask::AskDir;
 use crate::agent::own_browser;
+
+#[path = "claude_browser_logins.rs"]
+pub mod logins;
+
+/// How long a fill may take before it is reported failed.
+const FILL_WAIT: Duration = Duration::from_secs(15);
+
+/// What a fill did, never with a value (item 1204).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Filled {
+    /// The username went into a field.
+    pub user: bool,
+    /// The password went into a field.
+    pub pass: bool,
+}
 
 /// The page's size, fixed: the tab letterboxes, so the user's pane never
 /// changes the page under the model.
@@ -183,6 +206,8 @@ struct Entry {
     /// The helper; the lock also makes two first connections one start.
     proc_: tokio::sync::Mutex<Option<Proc>>,
     accept: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Fills waiting on the helper's answer (item 1204), by id.
+    fills: Mutex<HashMap<u64, tokio::sync::oneshot::Sender<Value>>>,
 }
 
 impl Entry {
@@ -216,6 +241,11 @@ impl Entry {
 
     fn touch(&self) {
         self.shared.lock().unwrap().last_active = Some(Instant::now());
+    }
+
+    /// The project's saved-logins file (item 1204), from the ask directory.
+    fn logins(&self) -> Option<PathBuf> {
+        logins::file_for(&self.ask_dir.lock().unwrap())
     }
 }
 
@@ -344,6 +374,7 @@ impl Browsers {
             shared: Mutex::new(Shared::default()),
             proc_: tokio::sync::Mutex::new(None),
             accept: Mutex::new(None),
+            fills: Mutex::new(HashMap::new()),
         });
         // No browser yet, so no hold (as above).
         let _ = AskDir::new(ask_dir).set_held_by_user(false);
@@ -420,7 +451,12 @@ impl Browsers {
         *slot = None;
         let launcher = self.launcher().ok_or("Playwright is not installed")?;
         let mut cmd = tokio::process::Command::new(&launcher.program);
-        cmd.args(&launcher.args)
+        cmd.args(&launcher.args);
+        // Item 1204: the project's saved logins, loaded and written back.
+        if let Some(file) = entry.logins().filter(|f| logins::prepare(f).is_ok()) {
+            cmd.arg(file);
+        }
+        cmd
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -521,6 +557,13 @@ impl Browsers {
                     s.title = v["title"].as_str().unwrap_or_default().to_string();
                     s.pages = v["pages"].as_u64().unwrap_or(0) as u32;
                 }
+                // A page that held a filled password is gone once the
+                // address changes (item 1204).
+                let url = v["url"].as_str().unwrap_or_default();
+                let ask = entry.ask();
+                if ask.secret_page().is_some_and(|u| u != url) {
+                    let _ = ask.set_secret_page(None);
+                }
                 self.emit_status(entry);
             }
             Some("frame") => {
@@ -546,6 +589,12 @@ impl Browsers {
                     message: v["message"].as_str().unwrap_or_default().to_string(),
                 },
             ),
+            Some("filled") => {
+                let id = v["id"].as_u64().unwrap_or(0);
+                if let Some(tx) = entry.fills.lock().unwrap().remove(&id) {
+                    let _ = tx.send(v.clone());
+                }
+            }
             Some("error") => eprintln!("nightloom: Claude's browser: {}", v["message"]),
             _ => {}
         }
@@ -595,6 +644,70 @@ impl Browsers {
         let auto = entry.held() || entry.shared.lock().unwrap().conns == 0;
         self.send(entry, json!({"op": "dialogs", "auto": auto}))
             .await;
+    }
+
+    /// Put a login into the chat's page (item 1204): the username into
+    /// the page's username field and the password into its password field,
+    /// whichever the page shows. The values go to the helper's stdin only;
+    /// the answer says which went in, never what. The page is then marked
+    /// as holding a password ([`AskDir::set_secret_page`]) until its address
+    /// changes, so the model cannot read the field back by script.
+    pub async fn fill(&self, chat: &str, username: &str, password: &str) -> Result<Filled, String> {
+        let e = self.live_entry(chat)?;
+        let id = self.generation.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        e.fills.lock().unwrap().insert(id, tx);
+        let url = e.shared.lock().unwrap().url.clone();
+        if !password.is_empty() {
+            let _ = e.ask().set_secret_page(Some(&url));
+        }
+        e.touch();
+        self.send(
+            &e,
+            json!({"op": "fill", "id": id, "username": username, "password": password}),
+        )
+        .await;
+        let answer = tokio::time::timeout(FILL_WAIT, rx).await;
+        e.fills.lock().unwrap().remove(&id);
+        let v = match answer {
+            Ok(Ok(v)) => v,
+            _ => return Err("the browser did not answer the fill".into()),
+        };
+        if v["ok"] != true {
+            return Err(v["why"]
+                .as_str()
+                .unwrap_or("the fill failed")
+                .to_string());
+        }
+        Ok(Filled {
+            user: v["user"] == true,
+            pass: v["pass"] == true,
+        })
+    }
+
+    /// The saved-logins file of `chat`'s project, if the chat has been
+    /// pointed at a browser this run (item 1204).
+    pub fn logins_file(&self, chat: &str) -> Option<PathBuf> {
+        self.get(chat)?.logins()
+    }
+
+    /// *Forget* in the tab (item 1204): `site` (or every site) out of the
+    /// project's file, and out of every running browser of the project.
+    /// Returns the sites left.
+    pub async fn forget_logins(
+        &self,
+        file: &Path,
+        site: Option<&str>,
+    ) -> Result<Vec<logins::SavedSite>, String> {
+        let left = logins::forget(file, site).map_err(|e| format!("could not forget: {e}"))?;
+        let entries: Vec<Arc<Entry>> = self.entries.lock().unwrap().values().cloned().collect();
+        for e in entries {
+            if e.logins().as_deref() == Some(file) {
+                self.send(&e, json!({"op": "forget", "site": site.unwrap_or_default()}))
+                    .await;
+            }
+        }
+        Ok(left)
     }
 
     /// The chat's browser, or `None` when the app has run none for it.
@@ -702,9 +815,17 @@ impl Browsers {
         let Some((_, pgid)) = live else { return };
         // First, so the model is never refused for a browser that is gone.
         let _ = entry.ask().set_held_by_user(false);
-        // Closing its stdin is the helper's cue to close the browser
-        // itself; the signals are for one that does not.
+        // Closing its stdin is the helper's cue to save its logins (item
+        // 1204) and close the browser itself; the signals are for one that
+        // does not, after a moment to finish the save.
         *entry.proc_.lock().await = None;
+        #[cfg(unix)]
+        if let Some(g) = pgid {
+            let until = Instant::now() + Duration::from_millis(1500);
+            while crate::preview::group_alive(g) && Instant::now() < until {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
         #[cfg(unix)]
         crate::preview::stop_group(pgid).await;
         #[cfg(not(unix))]
@@ -1346,3 +1467,7 @@ cat >> "$0/received""#;
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "claude_browser_1204_tests.rs"]
+mod tests_1204;

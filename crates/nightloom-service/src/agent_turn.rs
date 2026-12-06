@@ -203,6 +203,18 @@ pub trait TurnEnv: Send + Sync {
     fn bitwarden(&self) -> Arc<crate::bitwarden::Vault> {
         crate::bitwarden::Vault::global()
     }
+    /// Item 1204: fill a saved login into `chat`'s browser — read from
+    /// Bitwarden and typed into the page by the app; only the account comes
+    /// back. Default: there is no browser here (the away server).
+    async fn fill_saved_login(
+        &self,
+        chat: &str,
+        host: &str,
+        pick: &crate::saved_login::LoginPick,
+    ) -> Result<crate::saved_login::FilledLogin, String> {
+        let _ = (chat, host, pick);
+        Err(crate::saved_login::NO_BROWSER.into())
+    }
 }
 
 /// One turn's inputs besides the environment.
@@ -810,6 +822,25 @@ async fn turn_body(
                 (Some(Err(e)), _) => Some(Answer::Deny { reason: e.clone() }),
                 (_, p) => p,
             };
+            // `use_saved_login` (item 1204): a call with no usable host is
+            // refused here; a site this chat allowed always is filled with
+            // no card; any other asks him on its card.
+            let login_ask = (call.name
+                == crate::mcp_server::mcp_name(crate::saved_login::TOOL_NAME))
+            .then(|| crate::saved_login::requested_host(&call.input));
+            let login_always = match &login_ask {
+                Some(Ok(host)) => crate::saved_login::always_for(ask_files.path(), host),
+                _ => None,
+            };
+            let preanswer = match (&login_ask, preanswer) {
+                (Some(Err(e)), _) => Some(Answer::Deny { reason: e.clone() }),
+                (Some(Ok(_)), None) if login_always.is_some() => Some(Answer::Allow {
+                    updated_input: None,
+                    plan_then: None,
+                    grant: None,
+                }),
+                (_, p) => p,
+            };
             let answered_here = preanswer.is_some();
             let mut aside: Option<Aside> = None;
             // A read-only chat's card in a run nobody is there for (item 783's
@@ -1066,6 +1097,92 @@ async fn turn_body(
                         },
                     },
                 ),
+                (_, a) => a,
+            };
+            // His *Allow once* / *Always for this site* on a saved-login card
+            // (item 1204), or a site allowed always: the turn fills the page
+            // now, and the call runs only if it did — the tool reads the
+            // account from the note. The card may name the account
+            // (`updated_input.username`); a phone's bare Allow takes the
+            // model's, or the site's only login. Never a chat approval rule.
+            let answer = match (&login_ask, answer) {
+                (
+                    Some(Ok(host)),
+                    Some(
+                        a @ (Answer::Allow { .. } | Answer::AllowForChat { .. }),
+                    ),
+                ) => {
+                    use crate::saved_login::{self as sl, LoginPick, Outcome};
+                    let (always_now, picked) = match &a {
+                        Answer::AllowForChat { updated_input } => (true, updated_input.clone()),
+                        Answer::Allow { updated_input, .. } => (false, updated_input.clone()),
+                        _ => (false, None),
+                    };
+                    let pick = match (&login_always, answered_here) {
+                        (Some(al), true) => LoginPick::Item(al.item_id.clone()),
+                        _ => LoginPick::Account(
+                            picked
+                                .as_ref()
+                                .and_then(sl::requested_username)
+                                .or_else(|| sl::requested_username(&call.input)),
+                        ),
+                    };
+                    let dir = ask_files.path();
+                    Some(match env.fill_saved_login(chat_id, host, &pick).await {
+                        Ok(done) => {
+                            let outcome = if answered_here {
+                                Outcome::ByAlways
+                            } else if always_now {
+                                Outcome::Always
+                            } else {
+                                Outcome::AllowedOnce
+                            };
+                            if always_now {
+                                let _ = sl::set_always(
+                                    dir,
+                                    host,
+                                    sl::Always {
+                                        item_id: done.item_id.clone(),
+                                        username: done.username.clone(),
+                                    },
+                                );
+                            }
+                            sl::record(dir, host, &done.username, outcome);
+                            if answered_here {
+                                env.notice(format!(
+                                    "Filled your saved login for {host} as {} (you allowed it always in this chat; the Model panel revokes it).",
+                                    done.username
+                                ));
+                            }
+                            match sl::note_filled(dir, host, &done.username, done.partial) {
+                                Ok(()) => Answer::Allow {
+                                    updated_input: None,
+                                    plan_then: None,
+                                    grant: None,
+                                },
+                                Err(e) => Answer::Deny {
+                                    reason: sl::not_filled(&format!("Nightloom could not note it ({e})")),
+                                },
+                            }
+                        }
+                        Err(why) => {
+                            sl::record(dir, host, "", Outcome::Failed);
+                            Answer::Deny {
+                                reason: sl::not_filled(&why),
+                            }
+                        }
+                    })
+                }
+                (Some(Ok(host)), Some(Answer::Deny { reason })) => {
+                    use crate::saved_login::{self as sl, Outcome};
+                    let outcome = if aside.is_some() {
+                        Outcome::TimedOut
+                    } else {
+                        Outcome::Denied
+                    };
+                    sl::record(ask_files.path(), host, "", outcome);
+                    Some(Answer::Deny { reason })
+                }
                 (_, a) => a,
             };
             let Some(answer) = answer else {

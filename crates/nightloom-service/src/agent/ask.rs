@@ -162,10 +162,10 @@ impl nightloom_core::tool::Tool for PromptTool {
 /// lookahead rather than a `|` inside the first — the Chat policy splits
 /// this matcher on `|` ([`super::ask_matcher_under_chat_policy`]): its gate
 /// is its own entry in every position (`AgentSpec::folder_gate`).
-pub const MATCHER: &str = "Bash|Write|Edit|MultiEdit|NotebookEdit|WebFetch|WebSearch|AskUserQuestion|ExitPlanMode|EnterWorktree|ExitWorktree|CronCreate|CronDelete|ScheduleWakeup|mcp__(?!playwright__)(?!nightloom__add_folder)(?!nightloom__request_secret)(?!nightloom__ask_user_to_drive).*";
+pub const MATCHER: &str = "Bash|Write|Edit|MultiEdit|NotebookEdit|WebFetch|WebSearch|AskUserQuestion|ExitPlanMode|EnterWorktree|ExitWorktree|CronCreate|CronDelete|ScheduleWakeup|mcp__(?!playwright__)(?!nightloom__add_folder)(?!nightloom__request_secret)(?!nightloom__ask_user_to_drive)(?!nightloom__use_saved_login).*";
 
 /// [`MATCHER`]'s MCP alternative, as a word (the Chat policy narrows it).
-pub const MCP_ALTERNATIVE: &str = "mcp__(?!playwright__)(?!nightloom__add_folder)(?!nightloom__request_secret)(?!nightloom__ask_user_to_drive).*";
+pub const MCP_ALTERNATIVE: &str = "mcp__(?!playwright__)(?!nightloom__add_folder)(?!nightloom__request_secret)(?!nightloom__ask_user_to_drive)(?!nightloom__use_saved_login).*";
 
 /// The plan tool's name, as the CLI reports it in `deferred_tool_use`.
 pub const EXIT_PLAN_TOOL: &str = "ExitPlanMode";
@@ -675,6 +675,27 @@ impl AskDir {
         held_by_user(&self.dir)
     }
 
+    /// The page of Claude's browser a saved password was filled into
+    /// (item 1204), by its address, or `None` once it is gone. While it is
+    /// set the gate refuses Playwright's script tools
+    /// ([`SECRET_PAGE_REFUSED`]). Written by the app alone.
+    pub fn set_secret_page(&self, url: Option<&str>) -> std::io::Result<()> {
+        let path = self.dir.join(SECRET_PAGE_FILE);
+        let Some(url) = url else {
+            return match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        };
+        std::fs::create_dir_all(&self.dir)?;
+        write_atomic(&path, &serde_json::to_vec(&serde_json::json!({ "url": url }))?)
+    }
+
+    /// The page a password was filled into, if still open (item 1204).
+    pub fn secret_page(&self) -> Option<String> {
+        secret_page(&self.dir)
+    }
+
     /// The reply ended: *Allow once* and *Deny* stop applying (backlog
     /// 367). Called as a turn starts and as it ends, on every way out.
     pub fn end_reply(&self) {
@@ -798,6 +819,26 @@ impl AskDir {
 /// item 508): `{"held_by":"user"}` while he has taken it over; absent, the
 /// model holds it.
 pub const HOLD_FILE: &str = "browser-hold.json";
+
+/// The page a saved password was filled into (item 1204): `{"url": …}`.
+pub const SECRET_PAGE_FILE: &str = "browser-secret-page.json";
+
+/// What the model reads when it runs a script on a page holding a filled
+/// password (item 1204).
+pub const SECRET_PAGE_REFUSED: &str = "This page holds a password the user filled from their saved logins; scripts cannot run on it until the page changes. Click, type and take snapshots as usual.";
+
+/// Playwright's tools that run the model's own script in the page.
+fn runs_script(tool: &str) -> bool {
+    let t = tool.trim_start_matches(super::own_browser::TOOL_PREFIX);
+    t.contains("evaluate") || t.contains("run_code")
+}
+
+fn secret_page(dir: &Path) -> Option<String> {
+    std::fs::read(dir.join(SECRET_PAGE_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v["url"].as_str().map(str::to_string))
+}
 
 fn held_by_user(dir: &Path) -> bool {
     std::fs::read(dir.join(HOLD_FILE))
@@ -1050,6 +1091,11 @@ pub fn decide_under(dir: &Path, home: Option<&Path>, stdin_json: &str, side: boo
     // hand-back on the card answers it, never a rule.
     if input.tool_name == crate::mcp_server::mcp_name(crate::home::drive::TOOL) {
         return decide_ask_user_to_drive(dir, &input, side);
+    }
+    // `use_saved_login`'s own gate (item 1204), the same way: only his
+    // answer on its card fills a login, never a rule.
+    if input.tool_name == crate::mcp_server::mcp_name(crate::saved_login::TOOL_NAME) {
+        return decide_use_saved_login(dir, &input, side);
     }
     // Playwright's own gate (backlog 367), in every position: its own
     // rules, before any of the Ask position's.
@@ -1406,6 +1452,44 @@ fn decide_request_secret(dir: &Path, input: &HookInput, side: bool) -> HookReply
     HookReply::defer()
 }
 
+/// A `use_saved_login` call (item 1204), in order: this call's own answer
+/// (consumed — the turn has filled the page and noted it, or written the
+/// refusal); a subagent's or a side process's call refused in words; a call
+/// with no usable host refused with the reason; anything else deferred for
+/// the card. The chat's rules are never read: an *Always for this site* is
+/// the turn's to apply, with the fill.
+fn decide_use_saved_login(dir: &Path, input: &HookInput, side: bool) -> HookReply {
+    use crate::saved_login::{DECLINED, SIDE_REFUSED, SUBAGENT_REFUSED, requested_host};
+    let path = dir.join(DECISION_FILE);
+    let decision: Option<Decision> = std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    if let Some(d) = decision
+        && d.tool_use_id == input.tool_use_id
+    {
+        let _ = std::fs::remove_file(&path);
+        return if d.decision == "allow" {
+            HookReply::allow(None)
+        } else {
+            HookReply::deny(
+                d.reason
+                    .filter(|r| !r.trim().is_empty())
+                    .unwrap_or_else(|| DECLINED.into()),
+            )
+        };
+    }
+    if input.agent_id.as_deref().is_some_and(|id| !id.is_empty()) {
+        return HookReply::deny(SUBAGENT_REFUSED.into());
+    }
+    if side {
+        return HookReply::deny(SIDE_REFUSED.into());
+    }
+    if let Err(e) = requested_host(&input.tool_input) {
+        return HookReply::deny(e);
+    }
+    HookReply::defer()
+}
+
 /// An `ask_user_to_drive` call (item 872), in order: this call's own
 /// answer (consumed) — an allow runs only when the turn kept his hand-back
 /// ([`crate::home::drive::HANDBACK_FILE`]), and with any `handed_back` in
@@ -1480,6 +1564,10 @@ fn decide_playwright(dir: &Path, input: &HookInput, side: bool) -> HookReply {
             let _ = std::fs::remove_file(&path);
         }
         return HookReply::deny(HELD_BY_USER.into());
+    }
+    // Item 1204: a filled password is not read back by script.
+    if runs_script(&input.tool_name) && secret_page(dir).is_some() {
+        return HookReply::deny(SECRET_PAGE_REFUSED.into());
     }
     let decision: Option<Decision> = std::fs::read(&path)
         .ok()

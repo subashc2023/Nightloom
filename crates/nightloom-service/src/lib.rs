@@ -97,6 +97,7 @@ pub mod remote;
 pub mod retrospective;
 pub mod runaway;
 pub mod saved_prompts;
+pub mod saved_login;
 pub mod secret;
 pub mod serve;
 pub mod serve_reads;
