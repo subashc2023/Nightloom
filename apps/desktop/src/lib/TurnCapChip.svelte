@@ -19,7 +19,8 @@
   import { CAP_STEP, capChipChat, capView, clampCap, correctCap, modeLong, otherMode } from "./turnCap";
   import type { CapMode } from "./types";
 
-  let { plain = false }: { plain?: boolean } = $props();
+  // Item 1192c (blocker 2501): an aside's box shows the chat's cap too, read-only — no popover; the chat's box changes it.
+  let { plain = false, readonly = false }: { plain?: boolean; readonly?: boolean } = $props();
 
   const chat = $derived(capChipChat());
   const view = $derived(chat ? capView(app.turnBudget) : null);
@@ -35,7 +36,7 @@
   const dash = $derived(view ? `${(C * view.fill).toFixed(2)} ${C.toFixed(2)}` : `0 ${C}`);
 
   function toggle(): void {
-    if (!view) return;
+    if (!view || readonly) return;
     if (!open) draft = view.percent;
     open = !open;
   }
@@ -84,10 +85,11 @@
       data-phase={view.phase}
       data-source={view.source}
       data-locked={view.locked ? "" : undefined}
-      aria-haspopup="dialog"
-      aria-expanded={open}
+      data-readonly={readonly ? "" : undefined}
+      aria-haspopup={readonly ? undefined : "dialog"}
+      aria-expanded={readonly ? undefined : open}
       aria-label={`Usage cap ${view.percent}%${view.weekly ? " of the week" : ""}, ${view.modeShort}, ${view.sourceWords}`}
-      use:tip={view.tip}
+      use:tip={readonly ? view.tip.replace(" Click to change it.", " Change it in the chat's box.") : view.tip}
       onclick={toggle}
     >
       {#if !plain}

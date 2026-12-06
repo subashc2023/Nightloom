@@ -71,6 +71,9 @@ export interface TranscriptSource {
   channel: "chat" | "aside";
   /** The Reply pill quotes into this draft; undefined: the chat's box. */
   draftKey?: string;
+  /** Item 1192: an aside's exchange seq for event `index`, so a picture or file in its bubble opens in the
+   *  viewer as the chat's do (read from the aside's turn, not the chat's log). Undefined: the chat's log. */
+  attachmentSeq?: (index: number) => number | null;
   /** Whether selected text offers Reply here. */
   reply: boolean;
   /** Claude Code's session, for a tool result's images. */
@@ -133,6 +136,24 @@ export interface TranscriptSource {
   /** Item 1054: the turn-end question card (TurnAskHost) for a source that is not the open chat — an
    *  aside's. The open chat's card reads the app's own state; absent here: no card. */
   turnAsk?: TurnAskSource;
+  /** Item 1192b: the chat whose keep-warm line is drawn under the latest message — an aside's is its chat's (the
+   *  aside answers off that cache; its box's switch is the same chat's). Absent: the source's own `chat`. */
+  warmChat?: string | null;
+  /** Item 1192b: the chat's asides pill (☾ n) over this column, with what a row's click does here — an aside tab
+   *  opens that thread's tab. Absent: the chat's own pill, drawn by its AsideLayer. */
+  asidesPill?: { onbring: (id: number) => void } | null;
+  /** Item 1192b: the 85% stop card is drawn here too (an aside tab is a screen he may be on while the chat's call
+   *  waits). Absent: the open chat's alone. */
+  budgetStop?: boolean;
+  /** Item 1192c: the ‹ n/N › of a message asked again in place, for a source whose versions live outside the chat's
+   *  log (an aside's exchanges): the place of the message at `index`, and showing version `m`. Absent: the chat's. */
+  versionsAt?: (index: number) => { n: number; total: number; show: (m: number) => void } | null;
+  /** Item 1192c: the ChatGPT plan-limit line, for a source not the open chat (a ChatGPT chat's aside whose last
+   *  exchange that limit stopped). Absent: the chat's own (`codexLimitOf`). */
+  planLimit?: string | null;
+  /** Item 1192c: an aside's message tools greyed with the chat's reasons on a ChatGPT or Gemini chat (the chat's
+   *  `off`): Remove of one exchange (a ChatGPT aside continues its own fork, cut from its end only) and Fork helpers. */
+  offWhy?: { remove: string | null; fork: string | null };
 }
 
 /** Item 1054 (his words: "why … isnt there an x on the question as soon as it's an Aside"): what an aside

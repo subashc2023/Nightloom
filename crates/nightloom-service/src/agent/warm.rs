@@ -274,6 +274,29 @@ impl WarmSlot {
         Ok((w.child, age))
     }
 
+    /// [`Self::take`] for a side process (an aside's, item 1192c): the
+    /// waiting one only when it is exactly `key`'s; another command's is
+    /// left waiting, not killed — a keep-warm ping or a council seat also
+    /// forks the chat's session, and must not cost an aside its head start.
+    pub fn take_if_same(&self, key: &Key) -> Option<(Child, Duration)> {
+        let mut inner = self.lock();
+        if inner.warm.as_ref().is_none_or(|w| w.key != *key) {
+            return None;
+        }
+        let mut w = inner.warm.take()?;
+        let age = w.born.elapsed();
+        if !matches!(w.child.try_wait(), Ok(None)) {
+            inner.gone = Some("exited");
+            return None;
+        }
+        if age >= MAX_AGE {
+            inner.gone = Some("aged out");
+            return None;
+        }
+        inner.gone = Some("none started since the last one was taken");
+        Some((w.child, age))
+    }
+
     /// Whether the waiting process has exited (tests; they are Unix only).
     #[cfg(all(test, unix))]
     fn exited(&self) -> bool {
@@ -499,6 +522,77 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns"
         agent.set_timing(None);
         assert_eq!(out.text, "hi");
         assert_eq!(timing.stages().warm, Some(true));
+    }
+
+    /// Item 1192c: an aside's box asks for the aside's next process while
+    /// he types; the aside asked with the same model and effort takes it,
+    /// and the chat's own waiting process is left alone (two slots). Another
+    /// side command (a keep-warm ping's shape) neither takes nor kills it.
+    #[tokio::test]
+    async fn an_aside_takes_the_process_its_box_started_and_leaves_the_chats() {
+        use crate::agent::ClaudeCodeAgent;
+        use crate::turn_timing::{self, TurnTiming};
+        let dir = scratch();
+        let mut agent = ClaudeCodeAgent::new(spec_with(&dir, READS_THEN_ANSWERS));
+        let cancel = tokio_util::sync::CancellationToken::new();
+        // No session yet: nothing to fork, nothing started.
+        assert!(!agent.prewarm_aside(None, None, None).unwrap());
+        let out = agent.run_turn("hello", &cancel, &mut |_| {}).await.unwrap();
+        agent.follow_on(&out);
+        assert!(agent.prewarm().unwrap());
+        assert!(agent.prewarm_aside(None, None, None).unwrap());
+        assert!(
+            !agent.prewarm_aside(None, None, None).unwrap(),
+            "the same one is already waiting"
+        );
+        // A ping's command (one round) is another one: left waiting.
+        let ping = agent.spec().keep_warm_ping().unwrap();
+        assert!(
+            agent
+                .aside_warm
+                .take_if_same(&Key::of(&ping, &ping.stdin_args()))
+                .is_none()
+        );
+        assert!(agent.aside_warm_waiting());
+        for want_warm in [true, false] {
+            let timing = TurnTiming::begin(turn_timing::ASIDE, None, None);
+            let out = agent
+                .ask_aside(
+                    "aside?".into(),
+                    None,
+                    None,
+                    Some(timing.clone()),
+                    &cancel,
+                    &mut |_| {},
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(out.text, "hi");
+            assert_eq!(timing.stages().warm, Some(want_warm));
+            assert!(!agent.aside_warm_waiting());
+            assert!(agent.warm.waiting(), "the chat's own process still waits");
+        }
+        // Another model than the one warmed: a cold spawn, as before.
+        assert!(agent.prewarm_aside(None, None, None).unwrap());
+        let timing = TurnTiming::begin(turn_timing::ASIDE, None, None);
+        agent
+            .ask_aside(
+                "aside?".into(),
+                Some("haiku"),
+                None,
+                Some(timing.clone()),
+                &cancel,
+                &mut |_| {},
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(timing.stages().warm, Some(false));
+        assert!(
+            agent.aside_warm_waiting(),
+            "the other command's process is not killed"
+        );
     }
 
     #[test]

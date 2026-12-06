@@ -226,6 +226,8 @@ interface StoredTurn {
   council?: string[];
   /** Item 1044, phase 2: the away server's id for an exchange asked there. */
   awayId?: string;
+  /** Item 1192c: the earlier versions of this exchange (`AsideTurn.versions`). */
+  versions?: { tails: StoredTurn[][]; n: number };
 }
 
 // ---- Backlog 283 (2026-10-02): the aside's composer is the chat's ----
@@ -335,6 +337,11 @@ function storeTurn(t: AsideTurn): StoredTurn | null {
   if (t.council && t.council.length > 0) out.council = [...t.council];
   // Item 1044, phase 2: asked on the away server.
   if (cleanUid(t.awayId) !== null) out.awayId = t.awayId;
+  // Item 1192c: the earlier versions of this exchange, each with the exchanges after it.
+  if (t.versions && t.versions.tails.length > 0) {
+    const tails = t.versions.tails.map((tail) => tail.map(storeTurn).filter((x): x is StoredTurn => x !== null)).filter((tail) => tail.length > 0);
+    if (tails.length > 0) out.versions = { tails, n: Math.min(t.versions.n, tails.length + 1) };
+  }
   return out;
 }
 
@@ -446,6 +453,97 @@ function isQuote(v: unknown): v is AsideQuote {
   return typeof q.text === "string" && (q.role === "assistant" || q.role === "user") && typeof q.ordinal === "number";
 }
 
+/** One stored exchange read back; a malformed one is `null`. */
+function loadTurn(t: unknown): AsideTurn | null {
+  if (t === null || typeof t !== "object") return null;
+  const m = t as Record<string, unknown>;
+  const question = typeof m.question === "string" ? m.question : "";
+  const answer = typeof m.answer === "string" ? m.answer : "";
+  if (!question && !answer) return null;
+  const turn: AsideTurn = {
+    seq: --loadedSeq,
+    question,
+    partial: answer,
+    answer,
+    error: typeof m.error === "string" ? m.error : null,
+    cancelled: m.cancelled === true,
+    cacheRead: 0,
+  };
+  // Backlog 283: the chips by name — the bytes were never written, so a
+  // loaded chip is drawn and not sent again (`data` empty).
+  if (Array.isArray(m.files)) {
+    const files: Attachment[] = [];
+    for (const f of m.files) {
+      if (f === null || typeof f !== "object") continue;
+      const x = f as Record<string, unknown>;
+      if ((x.kind !== "image" && x.kind !== "document" && x.kind !== "file") || typeof x.name !== "string") continue;
+      files.push({ id: 0, kind: x.kind, name: x.name, media_type: typeof x.media_type === "string" ? x.media_type : "", data: "" });
+    }
+    if (files.length > 0) turn.attachments = files;
+  }
+  if (typeof m.model === "string" && m.model) turn.model = m.model;
+  // Item 605: the figures the tab's bar and column read.
+  const u = m.usage as Record<string, unknown> | undefined;
+  if (u && typeof u === "object" && typeof u.input_tokens === "number" && typeof u.output_tokens === "number") {
+    turn.usage = { input_tokens: u.input_tokens, output_tokens: u.output_tokens };
+    if (typeof u.cache_read_tokens === "number") {
+      turn.usage.cache_read_tokens = u.cache_read_tokens;
+      turn.cacheRead = u.cache_read_tokens;
+    }
+  }
+  if (typeof m.cost === "number" && Number.isFinite(m.cost)) turn.cost = m.cost;
+  // Item 675: the answer's own cost and the context it left.
+  if (typeof m.added === "number" && Number.isFinite(m.added) && m.added >= 0) turn.added = m.added;
+  if (typeof m.context === "number" && Number.isFinite(m.context) && m.context >= 0) turn.context = m.context;
+  // Item 674: the plan-share estimate.
+  const pe = m.plan as { five_hour?: unknown; seven_day?: unknown; replies?: unknown } | null | undefined;
+  if (pe && typeof pe === "object" && typeof pe.replies === "number") {
+    const pct = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+    turn.planEst = { five_hour: pct(pe.five_hour), seven_day: pct(pe.seven_day), replies: pe.replies };
+  }
+  // Item 639: the answer's time and clock.
+  if (typeof m.at === "string" && Number.isFinite(Date.parse(m.at))) turn.at = m.at;
+  if (typeof m.ms === "number" && Number.isFinite(m.ms) && m.ms >= 0) turn.tookMs = m.ms;
+  // Item 677: the answer's read of the chat's cache.
+  if (typeof m.readAt === "number" && Number.isFinite(m.readAt) && typeof m.roundRead === "number" && m.roundRead >= 0) {
+    turn.readAt = m.readAt;
+    turn.roundRead = m.roundRead;
+    if (m.marksChat === true) turn.marksChat = true;
+  }
+  // Item 1057: the first round's read and write, for the cold label.
+  if (typeof m.firstRead === "number" && m.firstRead >= 0 && typeof m.firstWrite === "number" && m.firstWrite >= 0) {
+    turn.firstRead = m.firstRead;
+    turn.firstWrite = m.firstWrite;
+  }
+  // Item 775: what it changed, for the thread's line.
+  const changes = cleanChanges(m.changes);
+  if (changes.length > 0 && typeof m.noteId === "string") {
+    turn.changes = changes;
+    turn.noteId = m.noteId;
+  }
+  // Item 674 step 6: the thinking and calls; an older entry has none
+  // and reads as its text.
+  const segs = loadSegs(m.segs, turn.partial);
+  if (segs) turn.segments = segs;
+  // Item 1056: a council exchange's seat blocks and record.
+  if (Array.isArray(m.council)) {
+    const blocks = m.council.filter((b): b is string => typeof b === "string" && b.length > 0);
+    if (blocks.length > 0) turn.council = blocks;
+  }
+  // Item 1044, phase 2: the away server's id for it.
+  const awayId = cleanUid(m.awayId);
+  if (awayId !== null) turn.awayId = awayId;
+  // Item 1192c: the earlier versions of this exchange (Ask again / Edit in place), each with the exchanges after it.
+  const v = m.versions as { tails?: unknown; n?: unknown } | null | undefined;
+  if (v && typeof v === "object" && Array.isArray(v.tails) && typeof v.n === "number") {
+    const tails = v.tails
+      .map((tail) => (Array.isArray(tail) ? tail.map(loadTurn).filter((x): x is AsideTurn => x !== null) : []))
+      .filter((tail) => tail.length > 0);
+    if (tails.length > 0) turn.versions = { tails, n: Math.min(Math.max(1, Math.round(v.n)), tails.length + 1) };
+  }
+  return turn;
+}
+
 /** Read the store back into threads. A malformed entry costs that entry. */
 function loadAside(v: unknown): Aside | null {
   if (v === null || typeof v !== "object") return null;
@@ -453,85 +551,8 @@ function loadAside(v: unknown): Aside | null {
   const quote = isQuote(a.quote) ? a.quote : null;
   const turns: AsideTurn[] = [];
   for (const t of Array.isArray(a.turns) ? a.turns : []) {
-    if (t === null || typeof t !== "object") continue;
-    const m = t as Record<string, unknown>;
-    const question = typeof m.question === "string" ? m.question : "";
-    const answer = typeof m.answer === "string" ? m.answer : "";
-    if (!question && !answer) continue;
-    const turn: AsideTurn = {
-      seq: --loadedSeq,
-      question,
-      partial: answer,
-      answer,
-      error: typeof m.error === "string" ? m.error : null,
-      cancelled: m.cancelled === true,
-      cacheRead: 0,
-    };
-    // Backlog 283: the chips by name — the bytes were never written, so a
-    // loaded chip is drawn and not sent again (`data` empty).
-    if (Array.isArray(m.files)) {
-      const files: Attachment[] = [];
-      for (const f of m.files) {
-        if (f === null || typeof f !== "object") continue;
-        const x = f as Record<string, unknown>;
-        if ((x.kind !== "image" && x.kind !== "document" && x.kind !== "file") || typeof x.name !== "string") continue;
-        files.push({ id: 0, kind: x.kind, name: x.name, media_type: typeof x.media_type === "string" ? x.media_type : "", data: "" });
-      }
-      if (files.length > 0) turn.attachments = files;
-    }
-    if (typeof m.model === "string" && m.model) turn.model = m.model;
-    // Item 605: the figures the tab's bar and column read.
-    const u = m.usage as Record<string, unknown> | undefined;
-    if (u && typeof u === "object" && typeof u.input_tokens === "number" && typeof u.output_tokens === "number") {
-      turn.usage = { input_tokens: u.input_tokens, output_tokens: u.output_tokens };
-      if (typeof u.cache_read_tokens === "number") {
-        turn.usage.cache_read_tokens = u.cache_read_tokens;
-        turn.cacheRead = u.cache_read_tokens;
-      }
-    }
-    if (typeof m.cost === "number" && Number.isFinite(m.cost)) turn.cost = m.cost;
-    // Item 675: the answer's own cost and the context it left.
-    if (typeof m.added === "number" && Number.isFinite(m.added) && m.added >= 0) turn.added = m.added;
-    if (typeof m.context === "number" && Number.isFinite(m.context) && m.context >= 0) turn.context = m.context;
-    // Item 674: the plan-share estimate.
-    const pe = m.plan as { five_hour?: unknown; seven_day?: unknown; replies?: unknown } | null | undefined;
-    if (pe && typeof pe === "object" && typeof pe.replies === "number") {
-      const pct = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
-      turn.planEst = { five_hour: pct(pe.five_hour), seven_day: pct(pe.seven_day), replies: pe.replies };
-    }
-    // Item 639: the answer's time and clock.
-    if (typeof m.at === "string" && Number.isFinite(Date.parse(m.at))) turn.at = m.at;
-    if (typeof m.ms === "number" && Number.isFinite(m.ms) && m.ms >= 0) turn.tookMs = m.ms;
-    // Item 677: the answer's read of the chat's cache.
-    if (typeof m.readAt === "number" && Number.isFinite(m.readAt) && typeof m.roundRead === "number" && m.roundRead >= 0) {
-      turn.readAt = m.readAt;
-      turn.roundRead = m.roundRead;
-      if (m.marksChat === true) turn.marksChat = true;
-    }
-    // Item 1057: the first round's read and write, for the cold label.
-    if (typeof m.firstRead === "number" && m.firstRead >= 0 && typeof m.firstWrite === "number" && m.firstWrite >= 0) {
-      turn.firstRead = m.firstRead;
-      turn.firstWrite = m.firstWrite;
-    }
-    // Item 775: what it changed, for the thread's line.
-    const changes = cleanChanges(m.changes);
-    if (changes.length > 0 && typeof m.noteId === "string") {
-      turn.changes = changes;
-      turn.noteId = m.noteId;
-    }
-    // Item 674 step 6: the thinking and calls; an older entry has none
-    // and reads as its text.
-    const segs = loadSegs(m.segs, turn.partial);
-    if (segs) turn.segments = segs;
-    // Item 1056: a council exchange's seat blocks and record.
-    if (Array.isArray(m.council)) {
-      const blocks = m.council.filter((b): b is string => typeof b === "string" && b.length > 0);
-      if (blocks.length > 0) turn.council = blocks;
-    }
-    // Item 1044, phase 2: the away server's id for it.
-    const awayId = cleanUid(m.awayId);
-    if (awayId !== null) turn.awayId = awayId;
-    turns.push(turn);
+    const turn = loadTurn(t);
+    if (turn) turns.push(turn);
   }
   const anchor = isAnchor(a.anchor) ? a.anchor : null;
   const unsent = typeof a.unsent === "string" && a.unsent.trim() ? a.unsent : null;

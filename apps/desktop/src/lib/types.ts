@@ -1701,6 +1701,8 @@ export interface AsideResult {
   /** Item 1056 (blocker 2392): asked with Council — the seats' blocks and the council's record, in order, as a chat's
    *  council turn records them after the chair's text. Absent otherwise and from an older backend. */
   council_blocks?: string[];
+  /** Item 1192c: a ChatGPT chat's aside stopped by the ChatGPT plan's limit (the chat's `CodexTurn.limit`). */
+  codex_limit?: { resets_at: number | null };
 }
 
 /** What an aside's question carries besides its words (backlog 283): the

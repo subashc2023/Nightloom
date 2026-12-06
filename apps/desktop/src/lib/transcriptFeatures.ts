@@ -13,17 +13,28 @@
  * is the same list for the composer.
  */
 
+import { ASIDE_GAPS } from "./asideControls";
+
 export type Where =
   | { in: "shared" }
-  /** Drawn in the chat only, with why an aside has no use for it. */
-  | { in: "mainOnly"; why: string }
+  /** ~~Drawn in the chat only, with why an aside has no use for it.~~ Item 1192: drawn in the chat only — either his
+   *  answered blocker approved it (`blocker`), or it is an open gap (`gap`, a key of `ASIDE_GAPS`). An agent's
+   *  reason alone no longer writes a feature off. */
+  | { in: "mainOnly"; why: string; gap?: string; blocker?: number }
   /** The aside's own, added by `AsideTranscript.svelte` / its frame. */
   | { in: "asideOnly" }
   /** Should be shared and is not yet: what is missing. */
   | { in: "pending"; why: string };
 
 const shared: Where = { in: "shared" };
-const mainOnly = (why: string): Where => ({ in: "mainOnly", why });
+/** Item 1192: a chat-only feature is an open gap of `ASIDE_GAPS` (its words are the why). */
+const gap = (key: string): Where => ({ in: "mainOnly", why: ASIDE_GAPS[key] ?? "", gap: key });
+/** Item 1192c: a difference his answered blocker approved (it can never arise in an aside), with the words it had as a gap. */
+const his = (key: string, blocker: number): Where => ({ in: "mainOnly", why: APPROVED_WHY[key] ?? "", blocker });
+const APPROVED_WHY: Record<string, string> = {
+  logLines: "the chat's own log lines (continued-from, dividers, session cut, 'left it?') — an aside has no log of its own (his blocker 2499)",
+  nextChat: "the next-chat hand-off line — read from the chat's lineage; an aside has none (his blocker 2499)",
+};
 const asideOnly: Where = { in: "asideOnly" };
 
 /** The feature table (the 674 map's §1, as built). */
@@ -56,30 +67,49 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "pending bubbles (a message held mid-answer)": shared,
   "usage-limit pause card": shared,
   "drop files on the transcript": shared,
-  "versions of an edited message": mainOnly("versions are session forks; an aside's edit replaces in place"),
-  "in-place versions of a message stopped before reply text (item 1117)": mainOnly("read from the chat's log rewinds; an aside's Ask again already replaces in place"),
-  "edit a reply's text, remove a block or a turn, restore": mainOnly("an aside keeps no context of its own to edit"),
-  "save an edit in place": mainOnly("an aside's exchanges travel as text; Ask again replaces them"),
-  "fork helpers from here, checkpoint line": mainOnly("an aside has no session of its own"),
-  "ask aside on a selection, aside cards": mainOnly("an aside of an aside has no context to fork from"),
-  "comment on a selection (item 754): chips over the chat's box": mainOnly("comments collect in the chat's message box; an aside's thread has Reply for its own box"),
+  // ~~gap("versions")~~ ×2 — item 1192c: an aside's question asked again in place keeps what it replaced, and the same
+  // ‹ n/N › (source `versionsAt`) steps through them; the chat's two kinds (another chat's version, a stopped one's
+  // words) are one kind in an aside, where nothing is forked.
+  "versions of an edited message": shared,
+  "in-place versions of a message stopped before reply text (item 1117)": shared,
+  "edit a reply's text, remove a block or a turn, restore": gap("editReply"),
+  "save an edit in place": gap("editReply"),
+  // ~~gap("checkpoint")~~ — item 1192b: an aside's fork point draws the same always-on checkpoint line.
+  "fork helpers from here, checkpoint line": shared,
+  "ask aside on a selection, aside cards": gap("askAsideInAside"),
+  "comment on a selection (item 754): chips over the chat's box": gap("comments"),
   "turn-end question card with its X (items 753, 1032, 1054)": shared,
-  "approval prompts, answer hand-back": mainOnly("an aside runs without prompts"),
-  "budget stop card": mainOnly("the 85% hold is on the chat's turn"),
-  "rewound-writes card": mainOnly("an aside writes nothing"),
-  "rewind restore-files card (item 765)": mainOnly("an aside's exchanges have no turn snapshots; its rewind is the window's own"),
-  "message tools greyed on a ChatGPT chat, with the reason (item 1120)": mainOnly("an aside runs on Claude only, so its tools are never greyed by the engine"),
-  "Rewind, Edit and Redo greyed at a message sent into a running reply on a ChatGPT chat (1121 review)": mainOnly(
-    "an aside's messages are its own questions, never sent into a running reply of the chat",
-  ),
-  "ChatGPT plan-limit line (item 1120)": mainOnly("a turn stopped by the ChatGPT plan's limit is a ChatGPT chat's; an aside runs on Claude only"),
-  "subagent groups, council chip, next-chat hand-off": mainOnly("chat-turn features"),
-  "tool-result images, attachments opened as tabs": mainOnly("no session file to read them from"),
-  "keep-warm notice": mainOnly("the chat's cache; the aside rides it"),
-  "connect error card, error banner": mainOnly("the chat's connection; an aside's error is a note under its exchange, in the same look"),
-  "continued-from line": mainOnly("a chat's lineage"),
-  "left-it open at the newest reply (item 771)": mainOnly("the nudge asks about listed chats; an aside is a thread inside one"),
-  "session-cut notice (item 703), resumed": mainOnly("an aside runs no subagents to cut"),
+  // ~~mainOnly("an aside runs without prompts")~~ — item 1192: an aside's tool calls ask through `asideApprovals` /
+  // `resolveAsideApproval` into the same ApprovalPrompt (asideParity919 checks the counterparts).
+  "approval prompts, answer hand-back": shared,
+  // ~~gap("budgetStop")~~ — item 1192b: drawn in an aside's tab too (its card floats over the chat, which draws it).
+  "budget stop card": shared,
+  "rewound-writes card": gap("rewoundWrites"),
+  "rewind restore-files card (item 765)": gap("rewoundWrites"),
+  // ~~gap("chatgptOnly")~~ ×3 — item 1192c: a ChatGPT chat's aside draws the plan-limit line (source `planLimit`) and
+  // greys Remove and Fork helpers with the chat's reasons (source `offWhy`); the mid-turn greying is narrowed.
+  "message tools greyed on a ChatGPT chat, with the reason (item 1120)": shared,
+  "Rewind, Edit and Redo greyed at a message sent into a running reply on a ChatGPT chat (1121 review)": gap("chatgptMidTurn"),
+  "ChatGPT plan-limit line (item 1120)": shared,
+  // ~~"subagent groups, council chip, next-chat hand-off": gap("subagents")~~ — item 1192b: split.
+  "subagent groups, council chip": shared,
+  "next-chat hand-off line": his("nextChat", 2499),
+  // ~~"tool-result images, attachments opened as tabs": mainOnly("no session file to read them from")~~ — split
+  // 2026-12-05 (item 1192): his pictures and files in a question open in the viewer (read from the aside's turn).
+  "his pictures and files open in the viewer (item 1192)": shared,
+  // Item 1192b: the model under a live answer (the aside's pick, else the chat's), and the chat's ☾ n asides pill in an aside's tab.
+  "model name under a live answer": shared,
+  "asides pill (☾ n) over the column": shared,
+  "tool-result images": gap("toolImages"),
+  // ~~mainOnly("the chat's cache; the aside rides it")~~ — item 1192: an open gap (the box's chip is not the line).
+  // ~~gap("keepWarmNotice")~~ — item 1192b: the line under an aside's latest message, for its chat's cache (`warmChat`).
+  "keep-warm notice": shared,
+  // ~~mainOnly("the chat's connection; an aside's error is a note under its exchange, in the same look")~~ — item 1192: the aside draws its own connect line and stalled note
+  // (asideParity919 checks both counterparts).
+  "connect error card, error banner": shared,
+  "continued-from line": his("logLines", 2499),
+  "left-it open at the newest reply (item 771)": his("logLines", 2499),
+  "session-cut notice (item 703), resumed": his("logLines", 2499),
   "queued / stalled notice, one aside at a time": asideOnly,
   "stopped-here mark, error under an exchange": asideOnly,
   "quoted passage at the head, Fold into thread at the end": asideOnly,
@@ -120,6 +150,8 @@ export const TRANSCRIPT_PIECES: Record<string, Where> = {
   // its own fold name (its one `inAside` guard), and lists chapters only once it has a mark past its start.
   ChapterRule: shared,
   ChapterContents: shared,
+  // Item 1192b: the chat's asides pill, over an aside's tab too.
+  AsidesList: TRANSCRIPT_FEATURES["asides pill (☾ n) over the column"]!,
   // Item 1153: the rewound-writes card, its own component now.
   RewoundFilesCard: TRANSCRIPT_FEATURES["rewound-writes card"]!,
 };
@@ -140,6 +172,9 @@ export const KIND_GUARDS = {
   // 9 since item 771: "left it?"'s Open at the newest reply, the chat's only.
   // 10 since item 1056: the aside's ~~disabled~~ Fork helpers (blocker 2392; built 2026-12-01, same guard).
   // 12 since item 1117: the in-place versions' ‹ n/N › and the bubble showing an earlier one (log versions; an aside has none).
+  // 10 since item 1192: the bubble's pictures and files open in the viewer in an aside too (two guards gone).
+  // 11 since item 1192b: an aside's fork point draws the checkpoint line (classified: "fork helpers from here, checkpoint line", shared).
+  // 12 since item 1192c: an aside's Fork helpers greyed with the chat's reason on a ChatGPT / Gemini chat (classified: "message tools greyed on a ChatGPT chat, with the reason", shared).
   inAside: 12,
   // 12 since item 1120: the greyed Fork button and the message tools' reasons on a ChatGPT chat, classified above.
   // 13 since the 1121 review: a ChatGPT chat's messages sent into a running reply (Rewind, Edit, Redo greyed), classified above.
@@ -149,7 +184,7 @@ export const KIND_GUARDS = {
 /** The table as markdown rows, for a report. */
 export function featureTable(): string {
   const say = (w: Where) =>
-    w.in === "shared" ? "main and aside" : w.in === "asideOnly" ? "aside only" : w.in === "mainOnly" ? `main only — ${w.why}` : `not yet in asides — ${w.why}`;
+    w.in === "shared" ? "main and aside" : w.in === "asideOnly" ? "aside only" : w.in === "mainOnly" ? `main only — ${w.blocker ? `his blocker ${w.blocker}` : `open gap: ${w.why}`}` : `not yet in asides — ${w.why}`;
   return Object.entries(TRANSCRIPT_FEATURES)
     .map(([name, w]) => `| ${name} | ${say(w)} |`)
     .join("\n");

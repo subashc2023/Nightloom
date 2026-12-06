@@ -1719,6 +1719,7 @@ fn main() {
             commands::usage::council_turns,
             commands::usage::provider_credits,
             commands::aside::ask_aside,
+            commands::aside::prewarm_aside,
             commands::aside::cancel_aside,
             commands::aside::save_chat_asides,
             commands::aside::load_chat_asides,

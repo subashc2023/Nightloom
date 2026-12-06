@@ -79,6 +79,9 @@ export type TabContent =
       media: "image" | "document";
       name: string;
       draft?: { key: string; chip: number };
+      /** Item 1192: a picture or file in an aside's question, by the exchange's seq; its bytes read from the
+       *  aside's turn. Floating only, like `draft`. */
+      aside?: { seq: number };
     }
   /** A subagent's transcript (nightshift backlog 152): the Running-tasks
    *  panel's *View transcript*, drawn from the chat's row for the `Agent`
@@ -229,6 +232,8 @@ export function parseContentDrag(json: string | null | undefined): TabContent | 
         // A draft chip's card (item 467) never leaves its floating slot:
         // a dragged one is refused rather than landed as a tab.
         if (a.draft !== undefined) return null;
+        // An aside's picture (item 1192) is floating only too.
+        if ((a as { aside?: unknown }).aside !== undefined) return null;
         if (typeof a.session !== "string" || typeof a.turn !== "number" || typeof a.index !== "number") return null;
         if (a.media !== "image" && a.media !== "document") return null;
         return {
@@ -290,6 +295,7 @@ export function sameContent(a: TabContent, b: TabContent): boolean {
   if (a.kind === "aside" && b.kind === "aside") return a.session === b.session && a.thread === b.thread;
   if (a.kind === "attachment" && b.kind === "attachment") {
     if (a.draft || b.draft) return a.draft?.chip === b.draft?.chip && a.draft?.key === b.draft?.key;
+    if (a.aside || b.aside) return a.aside?.seq === b.aside?.seq && a.index === b.index && a.media === b.media;
     return a.session === b.session && a.turn === b.turn && a.index === b.index && a.media === b.media;
   }
   if (a.kind === "subagent" && b.kind === "subagent") {

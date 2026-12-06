@@ -39,8 +39,11 @@
     const until = status?.warm_until_ms ?? null;
     if (timer != null) clearTimeout(timer);
     timer = null;
-    now = Date.now();
-    if (until != null && until > now) timer = setTimeout(() => (now = Date.now()), Math.min(until - now + 50, 2_000_000_000));
+    // Item 1192b: the clock read once, not through `now` — the effect read the state it wrote, and on a slow Mac
+    // (every write a new millisecond) it re-ran itself until Svelte stopped it (effect_update_depth_exceeded).
+    const t = Date.now();
+    now = t;
+    if (until != null && until > t) timer = setTimeout(() => (now = Date.now()), Math.min(until - t + 50, 2_000_000_000));
   });
   onDestroy(() => {
     if (timer != null) clearTimeout(timer);

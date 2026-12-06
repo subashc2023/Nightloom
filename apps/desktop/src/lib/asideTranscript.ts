@@ -70,6 +70,31 @@ export function segsOfTurn(t: AsideTurn): Segment[] {
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
+const firstLine = (t: string): string => (t.split("\n").find((l) => l.trim()) ?? "").trim().slice(0, 160);
+
+/**
+ * Item 1192b: a subagent's rows under the call that spawned it, as the chat's log records them
+ * (`agent/record.rs` `push_subagent` / `subagent_block`): one line per call, its result's first line under it, its
+ * words as they are — so the shared transcript nests the block under the parent's row, as it does a chat's. Before,
+ * a landed aside answer dropped the children its live segments had, and the subagent rows went with them.
+ */
+export function subagentBlocks(parent: string, children: readonly Segment[]): string[] {
+  const lines: string[] = [];
+  const nested: string[] = [];
+  for (const c of children) {
+    if (c.kind === "text") lines.push(c.text);
+    else if (c.kind === "thinking" && c.text.trim()) lines.push(`✦ ${firstLine(c.text)}`);
+    else if (c.kind === "redacted") lines.push("✦ (thinking withheld)");
+    else if (c.kind === "tool") {
+      lines.push(`▸ ${c.call.name} ${firstLine(JSON.stringify(c.call.input ?? {}))}`);
+      if (c.call.result) lines.push(`  ↳ ${c.call.result.is_error ? "error: " : ""}${firstLine(c.call.result.content)}`);
+      if (c.call.children?.length) nested.push(...subagentBlocks(c.call.id, c.call.children));
+    }
+  }
+  if (lines.length === 0) return nested;
+  return [`<subagent parent="${parent}">\n${lines.join("\n").replace(/\n+$/, "")}\n</subagent>`, ...nested];
+}
+
 /** When the question was sent, as far as the exchange knows. */
 function askedAt(t: AsideTurn): string {
   if (t.startedAt !== undefined) return iso(t.startedAt);
@@ -126,6 +151,8 @@ export function asideEvents(aside: Pick<Aside, "turns">, waiting: (noteId: strin
       else if (s.kind === "text") blocks.push({ type: "text", text: s.text });
       else if (s.kind === "tool") {
         blocks.push({ type: "tool_use", id: s.call.id, name: s.call.name, input: s.call.input });
+        // Item 1192b: its subagent's rows, nested under it by the shared transcript.
+        if (s.call.children?.length) for (const text of subagentBlocks(s.call.id, s.call.children)) blocks.push({ type: "text", text });
         if (s.call.result)
           results.push({
             event: "tool_result",

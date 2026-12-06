@@ -46,11 +46,12 @@
   import PendingBubbles from "./PendingBubbles.svelte";
   import KeepWarmNotice from "./KeepWarmNotice.svelte";
   import AsideLayer from "./AsideLayer.svelte";
-  import { openAttachment } from "./attachments.svelte";
+  import { bubbleAttachment, openAttachment } from "./attachments.svelte";
   import ApprovalPrompt from "./ApprovalPrompt.svelte";
   import TurnAskHost from "./TurnAskHost.svelte";
   import AskHandBack from "./AskHandBack.svelte";
   import BudgetStopCard from "./BudgetStopCard.svelte";
+  import AsidesList from "./AsidesList.svelte";
   import Icon from "./Icon.svelte";
   import Navigator from "./Navigator.svelte";
   // Edits as versions (item 299): ‹ n/N › under an edited message.
@@ -162,7 +163,7 @@
           <ScanCard text={item.text} at={item.at} foldKey={T.turnFold(item.index, "scan")} classic />
           {@render notes(item.index)}
         </div>
-        {#if item.index === T.warmNoticeIndex && T.chatId}<KeepWarmNotice chat={T.chatId} />{/if}
+        {#if item.index === T.warmNoticeIndex && (T.chatId ?? T.src.warmChat)}<KeepWarmNotice chat={(T.chatId ?? T.src.warmChat)!} />{/if}
       {:else if item.kind === "user"}
         <div
           class="user-turn"
@@ -316,22 +317,16 @@
               keep={T.turnFold(item.index, "bubble")}
               custom={earlier !== null || diffShown || !!adoptedMsg.carried}
               plain={handoffIsPlain(item.original, T.chatId ? (versionPlace(versionsOf(T.chatId, item.index), T.chatId)?.n ?? null) : null)}
-              onopenimage={T.inAside ? undefined : (j, rect, size) => {
-                if (!app.activeSessionId) return;
-                openAttachment(
-                  { kind: "attachment", session: app.activeSessionId, turn: shownAt, index: j, media: "image", name: "image" },
-                  rect,
-                  size,
-                );
+              onopenimage={(j, rect, size) => {
+                // Item 1192: an aside's pictures open in the viewer too, read from its turn.
+                const c = bubbleAttachment(T.src.attachmentSeq?.(shownAt) ?? null, shownAt, j, "image", "image");
+                if (c) openAttachment(c, rect, size);
               }}
-              onopendoc={T.inAside ? undefined : (j, rect) => {
-                if (!app.activeSessionId) return;
+              onopendoc={(j, rect) => {
                 const doc = shownSet.documents[j];
                 if (!doc) return;
-                openAttachment(
-                  { kind: "attachment", session: app.activeSessionId, turn: shownAt, index: j, media: "document", name: doc.name },
-                  rect,
-                );
+                const c = bubbleAttachment(T.src.attachmentSeq?.(shownAt) ?? null, shownAt, j, "document", doc.name);
+                if (c) openAttachment(c, rect);
               }}
             >
               {#snippet body()}
@@ -406,6 +401,30 @@
                     aria-label="Next version"
                     use:tip={"Open the next version of this message"}
                     onclick={() => openVersion(vlist[vplace.n])}>›</button
+                  >
+                </span>
+              {/if}
+            {/if}
+            {#if T.src.versionsAt && T.editing?.index !== item.index}
+              {@const av = T.src.versionsAt(item.index)}
+              {#if av}
+                <!-- Item 1192c: an aside's question asked again in place (Edit / Ask again) keeps what it replaced:
+                     the same ‹ n/N ›, each version with the exchanges after it, shown here in the aside. -->
+                <span class="versions" role="group" aria-label="Versions of this message">
+                  <button
+                    class="ver-btn"
+                    disabled={av.n <= 1 || T.src.busy}
+                    aria-label="Previous version"
+                    use:tip={"Show the previous version of this question, with its answer"}
+                    onclick={() => av.show(av.n - 1)}>‹</button
+                  >
+                  <span class="ver-count">{av.n}/{av.total}</span>
+                  <button
+                    class="ver-btn"
+                    disabled={av.n >= av.total || T.src.busy}
+                    aria-label="Next version"
+                    use:tip={"Show the next version of this question, with its answer"}
+                    onclick={() => av.show(av.n + 1)}>›</button
                   >
                 </span>
               {/if}
@@ -543,7 +562,10 @@
                   <button
                     class="tool-btn danger"
                     data-aside-remove
-                    use:tip={"Remove this exchange from the aside\nLater questions no longer carry it (Undo on the notice)"}
+                    disabled={!!T.src.offWhy?.remove}
+                    data-off={T.src.offWhy?.remove ? "remove" : undefined}
+                    data-why={T.src.offWhy?.remove ?? undefined}
+                    use:tip={T.src.offWhy?.remove ?? "Remove this exchange from the aside\nLater questions no longer carry it (Undo on the notice)"}
                     aria-label="Remove this exchange from the aside"
                     onclick={() => T.src.actions.removeExchange?.(item.index)}
                   >
@@ -562,6 +584,11 @@
                       aria-label="Fork helpers from here"
                       onclick={() => T.src.actions.forkFrom?.(item.index)}
                     >
+                      <Icon name="branch" size={14} />
+                    </button>
+                  {:else if T.inAside && T.src.offWhy?.fork}
+                    <!-- Item 1192c: greyed with the chat's reason on a ChatGPT or Gemini chat's aside, as the chat's own is. -->
+                    <button class="tool-btn" disabled data-off="fork" data-why={T.src.offWhy.fork} use:tip={T.src.offWhy.fork} aria-label="Fork helpers from here">
                       <Icon name="branch" size={14} />
                     </button>
                   {/if}
@@ -592,6 +619,12 @@
                 <Icon name="branch" size={12} />
                 {checkpointLine(app.checkpoint, false)}
               </span>
+            {:else if T.inAside && T.src.forkOwner === item.index}
+              <!-- Item 1192b: an aside's fork point (item 1056) marked as the chat's checkpoint is — always drawn. -->
+              <span class="checkpoint-mark" data-aside-checkpoint use:tip={"Helpers this aside starts fork from the end of this exchange\nThe chat, then this aside up to here"}>
+                <Icon name="branch" size={12} />
+                helpers fork from here
+              </span>
             {/if}
             {#if T.editing?.index !== item.index && !item.superseded && !item.removed}
               <!-- His message's figure (backlog 245), in the reply footer's
@@ -617,7 +650,7 @@
         <!-- Keep-warm (backlog 582): under his latest message until a reply
              arrives (item 663 moves it under the reply), while
              the chat's cache is being kept warm; one click switches it off. -->
-        {#if item.index === T.warmNoticeIndex && T.chatId}<KeepWarmNotice chat={T.chatId} />{/if}
+        {#if item.index === T.warmNoticeIndex && (T.chatId ?? T.src.warmChat)}<KeepWarmNotice chat={(T.chatId ?? T.src.warmChat)!} />{/if}
       {:else if item.kind === "compaction"}
         <details class="compaction" class:superseded={item.superseded} use:keptOpen={{ key: T.turnFold(item.index, "compaction") }}>
           <summary>conversation compacted — earlier turns replaced by a summary</summary>
@@ -744,7 +777,7 @@
             </span>
           {/if}
         </div>
-        {#if item.index === T.warmNoticeIndex && T.chatId}<KeepWarmNotice chat={T.chatId} side="reply" />{/if}
+        {#if item.index === T.warmNoticeIndex && (T.chatId ?? T.src.warmChat)}<KeepWarmNotice chat={(T.chatId ?? T.src.warmChat)!} side="reply" />{/if}
       {/if}
     {/each}
     <!-- The aside (nightshift backlog 081): a side question answered off the
@@ -822,7 +855,7 @@
          backlog 189): ~~only in the chat the turn runs in~~ — since 192 in
          the chat on screen whichever it is, naming the running chat when
          that is another (review 2026-09-23 finding 3), while it runs. -->
-    {#if T.isChat && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms}
+    {#if (T.isChat || T.src.budgetStop) && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms}
       <BudgetStopCard
         session={app.budgetSession}
         elsewhere={app.parked && app.activeSessionId !== app.budgetSession ? runningChatName() : null}
@@ -908,12 +941,13 @@
     {/if}
     <!-- Item 1120: a turn the ChatGPT plan's limit stopped — one plain line, with the
          reset time when Codex gave one; it stays until the next message in this chat. -->
-    {#if T.isChat && codexLimitOf(app.activeSessionId)}
+    <!-- Item 1192c: and a ChatGPT chat's aside, whose own answer that limit stopped (`T.src.planLimit`). -->
+    {#if T.isChat ? codexLimitOf(app.activeSessionId) : T.src.planLimit}
       <div class="limit-card" role="status" data-codex-limit>
         <div class="limit-head">
           <span class="ns-chip mono">plan limit</span>
         </div>
-        <div class="limit-text">{codexLimitOf(app.activeSessionId)}</div>
+        <div class="limit-text">{T.src.planLimit ?? codexLimitOf(app.activeSessionId)}</div>
       </div>
     {/if}
     <!-- A turn paused by the usage limit (nightshift backlog 164): not
@@ -948,6 +982,8 @@
          column's last children, absolute under their passages, stuck
          above the composer when there is none. -->
     {@render T.foot?.()}
+    <!-- Item 1192b: the chat's ☾ n pill over an aside's tab too (the chat's own is its AsideLayer's, below). -->
+    {#if T.src.asidesPill}<AsidesList viewport={T.viewport} onbring={T.src.asidesPill.onbring} />{/if}
     {#if T.isChat}
       <AsideLayer viewport={T.viewport} inner={T.inner} proseBlocks={T.proseBlocks} version={T.items.length} drawn={T.turnDrawn} reveal={T.revealTurn} />
     {/if}

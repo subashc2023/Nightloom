@@ -4,7 +4,7 @@ import typeSrc from "./typeToCompose.ts?raw";
 import pasteSrc from "./pasteToCompose.ts?raw";
 import cardSrc from "./AsideCard.svelte?raw";
 import { describe, expect, it } from "vitest";
-import { ASIDE_BEHAVIOURS, ASIDE_HIDDEN, COMPOSER_ASIDE_GATES } from "./asideControls";
+import { ASIDE_BEHAVIOURS, ASIDE_HIDDEN, COMPOSER_ASIDE_GATES, parityRowOk } from "./asideControls";
 import { focusKindOf, pickTarget, sendsToComposer, type Candidate, type FocusEl } from "./typeToCompose";
 import { pasteFocusOf } from "./pasteToCompose";
 
@@ -36,10 +36,13 @@ describe("853: the behaviour table", () => {
     for (const id of NAMED) {
       const row = ASIDE_BEHAVIOURS[id];
       expect(row, id).toBeDefined();
-      for (const p of [row.tab, row.card]) expect(p === "same" || p === "fixed-853" || p.startsWith("n/a: "), `${id}: ${p}`).toBe(true);
+      for (const p of [row.tab, row.card]) expect(p === "same" || p === "fixed-853" || parityRowOk(p), `${id}: ${p}`).toBe(true);
     }
   });
   it("an n/a that cites ASIDE_HIDDEN names a real entry", () => {
+    // Item 1192: every row, not only the named ones — the same code, an ASIDE_GAPS key or his answered blocker.
+    for (const [id, row] of Object.entries(ASIDE_BEHAVIOURS))
+      for (const p of [row.tab, row.card]) expect(p === "same" || p === "fixed-853" || parityRowOk(p), `${id}: ${p}`).toBe(true);
     for (const [id, row] of Object.entries(ASIDE_BEHAVIOURS))
       for (const p of [row.tab, row.card]) {
         const m = /ASIDE_HIDDEN\.(\w+)/.exec(p);
