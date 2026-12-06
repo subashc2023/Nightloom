@@ -29,7 +29,11 @@ import { enqueueMessage, readDraft } from "./drafts.svelte";
 import {
   chatOfPane,
   dockAt,
+  HOST_WAIT_MS,
+  hostable,
+  hostRun,
   markRunEnded,
+  releaseHosted,
   openRunShell,
   registerRunEnd,
   reuseRunShell,
@@ -106,12 +110,13 @@ async function hold(from: RunFrom): Promise<Held | null> {
 /** Item 1197: Runs taking a tab right now (the pty is starting), by the tab's id. */
 const claiming = new Set<number>();
 
-/** The tab a block from `chat` would go to, and what it would do there (item 1197). */
-function pickFor(chat: string | null): { pane: string; pick: TabPick } {
+/** The tab a block from `chat` would go to, and what it would do there (item
+ *  1197); with the block's folder, whether his idle shell takes it (1202). */
+function pickFor(chat: string | null, cwd: string | null = null): { pane: string; pick: TabPick } {
   const pane = paneFor(chat);
   const active = dockAt(pane)?.active;
   const row = active == null ? undefined : term.shells.find((s) => s.id === active);
-  return { pane, pick: pickRunTab(row, row ? claiming.has(row.id) : false) };
+  return { pane, pick: pickRunTab(row, row ? claiming.has(row.id) : false, cwd !== null && hostable(row, cwd)) };
 }
 
 /** Whether a block from `chat` gets Queue: the tab it would go to is running a block (item 1197). */
@@ -126,14 +131,20 @@ async function start(command: string, held: Held, pane: string, reuse: number | 
   if (reuse !== null) {
     claiming.add(reuse);
     try {
-      row = (await reuseRunShell(reuse, held.cwd, state)) ?? (await openRunShell(pane, held.cwd, state));
+      const tab = term.shells.find((s) => s.id === reuse);
+      // Item 1202: a live shell of his takes the block at its prompt (a queued
+      // one waits for the prompt to come back); an ended tab gets a new pty.
+      const live = !!tab && !tab.exit && !!tab.mark;
+      row =
+        (live ? await hostRun(reuse, held.cwd, state, tab.run?.hosted ? HOST_WAIT_MS : 0) : await reuseRunShell(reuse, held.cwd, state)) ??
+        (await openRunShell(pane, held.cwd, state));
     } finally {
       claiming.delete(reuse);
     }
   } else row = await openRunShell(pane, held.cwd, state);
   if (row) sources.set(row.id, held.source);
   // A `true` can have ended before the source was recorded.
-  if (row?.run && row.exit && !row.run.finished) void finish(row);
+  if (row?.run && (row.exit || row.run.ended) && !row.run.finished) void finish(row);
   return row;
 }
 
@@ -141,8 +152,8 @@ async function start(command: string, held: Held, pane: string, reuse: number | 
 export async function runBlock(command: string, from: RunFrom): Promise<ShellRow | null> {
   const held = await hold(from);
   if (!held) return null;
-  const { pane, pick } = pickFor(from.chat);
-  return start(command, held, pane, pick.kind === "reuse" ? pick.id : null);
+  const { pane, pick } = pickFor(from.chat, held.cwd);
+  return start(command, held, pane, pick.kind === "reuse" || pick.kind === "host" ? pick.id : null);
 }
 
 /** Queued blocks' sources, by their key; the rows themselves sit on the tab (`ShellRow.queue`). */
@@ -159,9 +170,9 @@ let nextKey = 1;
 export async function queueBlock(command: string, from: RunFrom): Promise<void> {
   const held = await hold(from);
   if (!held) return;
-  const { pane, pick } = pickFor(from.chat);
+  const { pane, pick } = pickFor(from.chat, held.cwd);
   if (pick.kind !== "busy") {
-    await start(command, held, pane, pick.kind === "reuse" ? pick.id : null);
+    await start(command, held, pane, pick.kind === "reuse" || pick.kind === "host" ? pick.id : null);
     return;
   }
   const row = term.shells.find((s) => s.id === pick.id);
@@ -313,7 +324,7 @@ async function finish(row: ShellRow): Promise<void> {
   // `send` reads the capture and the source before its first await; the next
   // queued block (item 1197) may take the tab while the message is on its way.
   const id = row.id;
-  const sent = send(row, { stopped: run.stopped, exit: row.exit });
+  const sent = send(row, { stopped: run.stopped, exit: run.hosted ? (run.ended ?? row.exit) : row.exit });
   sources.delete(id);
   startNext(row);
   await sent;
@@ -338,17 +349,25 @@ export async function sendSoFar(id: number): Promise<void> {
  *  you"; the tab stays. */
 export async function stopRun(id: number): Promise<void> {
   const row = term.shells.find((s) => s.id === id);
-  if (!row?.run || row.run.finished || row.exit) return;
+  if (!row?.run || row.run.finished || row.exit || row.run.ended) return;
   row.run.stopped = true;
   void api.terminalWrite(id, "\u0003").catch(() => {});
   setTimeout(() => {
     const now = term.shells.find((s) => s.id === id);
-    if (!now || now.exit) return;
+    // A block in his shell that has ended: a second ⌃C would hit his prompt.
+    if (!now || now.exit || now.run?.ended || now.run?.finished) return;
     void api.terminalWrite(id, "\u0003").catch(() => {});
   }, STOP_RESEND_MS);
   setTimeout(() => {
     const now = term.shells.find((s) => s.id === id);
     if (!now || now.exit) return;
+    // Item 1202: a block typed into his own shell is never ended by killing
+    // the shell; past the grace it is let go, "stopped by you", and what it
+    // printed goes to the chat.
+    if (now.run?.hosted) {
+      if (!now.run.ended && !now.run.finished) releaseHosted(now);
+      return;
+    }
     void api.terminalClose(id).catch(() => {});
     markRunEnded(now, { code: null, signal: "SIGKILL" });
   }, STOP_GRACE_MS);

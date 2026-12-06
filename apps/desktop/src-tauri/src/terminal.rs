@@ -135,6 +135,10 @@ pub struct ShellInfo {
     pub shell: String,
     /// The folder it started in, as given.
     pub cwd: String,
+    /// Item 1202: the token his own zsh's prompt marks carry (see
+    /// [`zsh_integration`]); `None` for a block's shell and for a shell the
+    /// integration is not written for, which Run then never types into.
+    pub mark: Option<String>,
 }
 
 /// `terminal-data`: a read's bytes, base64.
@@ -310,6 +314,22 @@ impl Terminals {
         rows: u16,
         command: Option<&str>,
     ) -> Result<ShellInfo, String> {
+        self.open_as(sink, cwd, cols, rows, command, &[])
+    }
+
+    /// [`Terminals::open`] with variables set on the shell before it is
+    /// chosen (`SHELL`, `HOME`): the suite's way to start a zsh of known
+    /// files without touching the process's environment, which other tests
+    /// share.
+    fn open_as(
+        &self,
+        sink: Arc<dyn Sink>,
+        cwd: &str,
+        cols: u16,
+        rows: u16,
+        command: Option<&str>,
+        env: &[(&str, &str)],
+    ) -> Result<ShellInfo, String> {
         let dir = PathBuf::from(cwd);
         if !dir.is_dir() {
             return Err(format!("{cwd} is not a folder"));
@@ -324,7 +344,11 @@ impl Terminals {
             })
             .map_err(|e| format!("could not open a pty: {e}"))?;
         let mut cmd = CommandBuilder::new_default_prog();
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
         let mut run_cwd = None;
+        let mut mark = None;
         if let Some(block) = command {
             // Login and interactive, as a tab he opened himself: `-l` for
             // the PATH a Finder-launched app does not have, `-i` for his
@@ -348,6 +372,12 @@ impl Terminals {
                     cmd.arg(block);
                 }
             }
+        }
+        // Item 1202: his own zsh gets the prompt marks, so Run can tell an
+        // idle prompt and type a block into it. A block's shell never does.
+        #[cfg(unix)]
+        if command.is_none() {
+            mark = zsh_integration(&mut cmd);
         }
         cmd.cwd(&dir);
         // xterm.js speaks xterm; without this a login shell inherits
@@ -433,6 +463,7 @@ impl Terminals {
             pid,
             shell: shell_name,
             cwd: cwd.to_string(),
+            mark,
         })
     }
 
@@ -825,6 +856,133 @@ pub async fn terminal_run(
         return Err("the block is empty".to_string());
     }
     terminals.open(Arc::new(WindowSink(app)), &cwd, cols, rows, Some(&command))
+}
+
+/// Item 1202: Nightloom's zsh start-up files, a `ZDOTDIR` of its own as VS
+/// Code, iTerm2 and Ghostty do it. Each runs his own file of the same name
+/// first, unchanged, from his `ZDOTDIR` (or `HOME`), re-reading it after each
+/// in case his `.zshenv` moved it; `.zshrc` then adds one `precmd` and one
+/// `preexec` hook, and the last file to run puts `ZDOTDIR` back as it was.
+/// The hooks print OSC 1202 marks, which xterm.js ignores:
+/// `ESC ] 1202 ; <token> ; C BEL` as a command line starts,
+/// `… ; D ; <status> BEL` when it ended, `… ; A ; <folder> BEL` before each
+/// prompt. The token is a shell variable, unexported and taken out of the
+/// environment, so no program the shell starts can print a mark of its own.
+const ZSH_FILES: [(&str, &str); 4] = [
+    (
+        ".zshenv",
+        r#"# Nightloom (item 1202): his own .zshenv first, unchanged.
+if [[ -f ${NIGHTLOOM_USER_ZDOTDIR:-$HOME}/.zshenv ]]; then
+  ZDOTDIR=${NIGHTLOOM_USER_ZDOTDIR:-$HOME}
+  . "$ZDOTDIR/.zshenv"
+  NIGHTLOOM_USER_ZDOTDIR=$ZDOTDIR
+fi
+ZDOTDIR=$NIGHTLOOM_ZDOTDIR
+"#,
+    ),
+    (
+        ".zprofile",
+        r#"# Nightloom (item 1202): his own .zprofile, unchanged.
+ZDOTDIR=${NIGHTLOOM_USER_ZDOTDIR:-$HOME}
+[[ -f $ZDOTDIR/.zprofile ]] && . "$ZDOTDIR/.zprofile"
+NIGHTLOOM_USER_ZDOTDIR=$ZDOTDIR
+ZDOTDIR=$NIGHTLOOM_ZDOTDIR
+"#,
+    ),
+    (
+        ".zshrc",
+        r#"# Nightloom (item 1202): his own .zshrc, unchanged, then the prompt marks.
+ZDOTDIR=${NIGHTLOOM_USER_ZDOTDIR:-$HOME}
+[[ -f $ZDOTDIR/.zshrc ]] && . "$ZDOTDIR/.zshrc"
+NIGHTLOOM_USER_ZDOTDIR=$ZDOTDIR
+typeset -g __nl_mark=$NIGHTLOOM_MARK __nl_ran=
+unset NIGHTLOOM_MARK
+__nl_precmd() {
+  local s=$?
+  [[ -n $__nl_ran ]] && builtin printf '\e]1202;%s;D;%s\a' "$__nl_mark" "$s"
+  __nl_ran=
+  builtin printf '\e]1202;%s;A;%s\a' "$__nl_mark" "$PWD"
+}
+__nl_preexec() {
+  __nl_ran=1
+  builtin printf '\e]1202;%s;C\a' "$__nl_mark"
+}
+precmd_functions=(__nl_precmd $precmd_functions)
+preexec_functions+=(__nl_preexec)
+__nl_restore() {
+  if [[ -n $NIGHTLOOM_ZDOTDIR_SET || $NIGHTLOOM_USER_ZDOTDIR != $HOME ]]; then
+    ZDOTDIR=$NIGHTLOOM_USER_ZDOTDIR
+  else
+    unset ZDOTDIR
+  fi
+  unset NIGHTLOOM_ZDOTDIR NIGHTLOOM_USER_ZDOTDIR NIGHTLOOM_ZDOTDIR_SET
+  unfunction __nl_restore
+}
+if [[ -o login ]]; then ZDOTDIR=$NIGHTLOOM_ZDOTDIR; else __nl_restore; fi
+"#,
+    ),
+    (
+        ".zlogin",
+        r#"# Nightloom (item 1202): his own .zlogin, unchanged; then ZDOTDIR as it was.
+ZDOTDIR=${NIGHTLOOM_USER_ZDOTDIR:-$HOME}
+[[ -f $ZDOTDIR/.zlogin ]] && . "$ZDOTDIR/.zlogin"
+NIGHTLOOM_USER_ZDOTDIR=$ZDOTDIR
+(( $+functions[__nl_restore] )) && __nl_restore
+"#,
+    ),
+];
+
+/// The folder [`ZSH_FILES`] are written to: per user (the temp dir is), and
+/// per version of the files, so a newer app never runs an older copy.
+fn zsh_dir() -> PathBuf {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for (name, text) in ZSH_FILES {
+        for b in name.bytes().chain(text.bytes()) {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    std::env::temp_dir().join(format!("nightloom-zsh-{h:016x}"))
+}
+
+/// Writes the files if they are not there yet (a rename, so a shell never
+/// reads half a file), and points `cmd` at them. `None`, and the shell
+/// starts exactly as before, for any shell but zsh or if a file cannot be
+/// written; otherwise the token its marks carry.
+#[cfg(unix)]
+fn zsh_integration(cmd: &mut CommandBuilder) -> Option<String> {
+    let shell = cmd.get_shell();
+    if shell.rsplit('/').next() != Some("zsh") {
+        return None;
+    }
+    let dir = zsh_dir();
+    std::fs::create_dir_all(&dir).ok()?;
+    for (name, text) in ZSH_FILES {
+        let path = dir.join(name);
+        if std::fs::read_to_string(&path).ok().as_deref() == Some(text) {
+            continue;
+        }
+        let tmp = dir.join(format!("{name}.{}", uuid::Uuid::new_v4().simple()));
+        std::fs::write(&tmp, text).ok()?;
+        if std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return None;
+        }
+    }
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    match cmd.get_env("ZDOTDIR").and_then(|v| v.to_str()).map(str::to_string) {
+        Some(theirs) if !theirs.is_empty() => {
+            cmd.env("NIGHTLOOM_USER_ZDOTDIR", theirs);
+            cmd.env("NIGHTLOOM_ZDOTDIR_SET", "1");
+        }
+        _ => {
+            cmd.env_remove("NIGHTLOOM_USER_ZDOTDIR");
+            cmd.env_remove("NIGHTLOOM_ZDOTDIR_SET");
+        }
+    }
+    cmd.env("NIGHTLOOM_ZDOTDIR", &dir);
+    cmd.env("ZDOTDIR", &dir);
+    cmd.env("NIGHTLOOM_MARK", &token);
+    Some(token)
 }
 
 /// The variable a block's shell finds its folder record's path in.
@@ -1247,6 +1405,86 @@ mod tests {
         );
         t.close(info.id);
         assert!(t.ids().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 1202: his own zsh, started on the suite's files, prints the
+    /// prompt marks with its token, runs his files, gives a pasted block of
+    /// two lines one start and one end with the block's code, and leaves
+    /// neither the token nor Nightloom's `ZDOTDIR` to what he runs.
+    #[test]
+    fn his_zsh_marks_its_prompt_and_a_pasted_block_s_end_and_code() {
+        if !std::path::Path::new("/bin/zsh").exists() {
+            return;
+        }
+        let home = std::env::temp_dir().join(format!("nightloom-zsh-home-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join(".zshenv"), "export NL_ENV_RAN=yes\n").unwrap();
+        std::fs::write(
+            home.join(".zshrc"),
+            "PS1='%% '\nalias nlhi='echo ALIAS-$NL_ENV_RAN'\nprecmd() { return 7 }\n",
+        )
+        .unwrap();
+        let t = Terminals::default();
+        let (sink, rx) = sink();
+        let home_s = home.to_str().unwrap();
+        let info = t
+            .open_as(
+                sink,
+                home_s,
+                80,
+                24,
+                None,
+                &[("SHELL", "/bin/zsh"), ("HOME", home_s), ("ZDOTDIR", "")],
+            )
+            .expect("open zsh");
+        let tok = info.mark.clone().expect("zsh gets a token");
+        let prompt = format!("\x1b]1202;{tok};A;");
+        read_until(&rx, |o| o.contains(&prompt) && o.contains("\x1b[?2004h"));
+        t.write(info.id, "nlhi; echo \"[${ZDOTDIR-unset}][${NIGHTLOOM_MARK-none}]\"\r")
+            .unwrap();
+        // Read until a command's end and the line editor back after it.
+        let ended = |o: &str| {
+            o.find(&format!("\x1b]1202;{tok};D;"))
+                .is_some_and(|i| o[i..].contains("\x1b[?2004h"))
+        };
+        let out = read_until(&rx, ended);
+        assert!(out.contains(&format!("\x1b]1202;{tok};D;0\x07")), "{out:?}");
+        assert!(out.contains("ALIAS-yes"), "his files ran: {out:?}");
+        assert!(out.contains("[unset][none]"), "nothing of Nightloom's left: {out:?}");
+        assert!(out.contains(&format!("\x1b]1202;{tok};C\x07")), "{out:?}");
+        // A pasted block of two lines: one start, one end, the last line's code.
+        t.write(info.id, "\x1b[200~echo ONE\n(exit 3)\x1b[201~\r").unwrap();
+        let out = read_until(&rx, ended);
+        assert!(out.contains("ONE"), "{out:?}");
+        assert_eq!(out.matches(&format!("\x1b]1202;{tok};C\x07")).count(), 1, "{out:?}");
+        assert!(out.contains(&format!("\x1b]1202;{tok};D;3\x07")), "{out:?}");
+        // An empty line: a prompt, and no end of a command that never ran.
+        t.write(info.id, "\r").unwrap();
+        let out = read_until(&rx, |o| o.find(&prompt).is_some_and(|i| o[i..].contains("\x1b[?2004h")));
+        assert!(!out.contains(&format!("{tok};D;")), "{out:?}");
+        t.close(info.id);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_shell_other_than_zsh_and_a_block_get_no_marks() {
+        let dir = std::env::temp_dir().join(format!("nightloom-nomark-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = Terminals::default();
+        let (sink, _rx) = sink();
+        let d = dir.to_str().unwrap();
+        let sh = t.open_as(sink.clone(), d, 80, 24, None, &[("SHELL", "/bin/sh")]).unwrap();
+        assert_eq!(sh.mark, None);
+        if std::path::Path::new("/bin/zsh").exists() {
+            let run = t
+                .open_as(sink, d, 80, 24, Some("true"), &[("SHELL", "/bin/zsh")])
+                .unwrap();
+            assert_eq!(run.mark, None);
+        }
+        for id in t.ids() {
+            t.close(id);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

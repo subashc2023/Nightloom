@@ -31,7 +31,15 @@ import {
   decodeBase64,
   droppedMarker,
   trimPending,
+  MarkScanner,
+  applyMark,
+  canHost,
+  hostedInput,
+  newPromptState,
+  noteKeysIn,
+  runEnded,
   type LiveShell,
+  type PromptState,
   type RunState,
   type ShellRow,
 } from "./terminal";
@@ -166,8 +174,130 @@ export function registerSink(id: number, sink: Sink): () => void {
   };
 }
 
+/** Item 1202: his marked shells' prompt state, and a block typed into one. */
+interface Prompted {
+  scanner: MarkScanner;
+  st: PromptState;
+  /** A block typed at the prompt: `started` once its command line began,
+   *  from when its output is captured. */
+  hosting: { started: boolean } | null;
+}
+const prompted = new Map<number, Prompted>();
+
+function promptedFor(id: number): Prompted {
+  let p = prompted.get(id);
+  if (!p) {
+    p = { scanner: new MarkScanner(), st: newPromptState(), hosting: null };
+    prompted.set(id, p);
+  }
+  return p;
+}
+
+/** His shell's bytes, read for its marks: a hosted block's output is what
+ *  lies between its start and its end, without the marks themselves. */
+function readMarks(id: number, bytes: Uint8Array): void {
+  const row = term.shells.find((s) => s.id === id);
+  // A block's own pty (a Run tab) has no marks to read.
+  if (row && (!row.mark || (row.run && !row.run.hosted))) return;
+  const p = promptedFor(id);
+  const { buf, safe, marks } = p.scanner.feed(bytes);
+  let from = 0;
+  const take = (to: number) => {
+    if (p.hosting?.started && to > from) captures.get(id)?.add(buf.slice(from, to));
+  };
+  for (const m of marks) {
+    take(m.start);
+    from = m.end;
+    const before = p.st.token;
+    applyMark(p.st, m, row?.mark);
+    // A mark of another token changed nothing, and ends nothing.
+    if (m.kind !== "P" && (row?.mark ? m.token !== row.mark : before !== null && m.token !== before)) continue;
+    if (!p.hosting || !row) continue;
+    if (m.kind === "C") p.hosting.started = true;
+    else if (m.kind === "D" && p.hosting.started) endHosted(row, { code: Number(m.arg), signal: null });
+    // A prompt with no command started: the line never ran (⌃C at it, say).
+    else if (m.kind === "A") endHosted(row, { code: null, signal: null });
+  }
+  take(safe);
+}
+
+/** A hosted block's end: the chat gets its message, the tab is his shell again. */
+function endHosted(row: ShellRow, ended: NonNullable<RunState["ended"]>): void {
+  const p = prompted.get(row.id);
+  if (p) p.hosting = null;
+  if (!row.run?.hosted || row.run.ended || row.run.finished) return;
+  row.run.ended = ended;
+  onRunEnd?.(row);
+  // The message has read the capture (`send` does before its first await);
+  // his shell's later output is his own.
+  if (!prompted.get(row.id)?.hosting) captures.delete(row.id);
+}
+
+/** Keys he typed into a shell (its component calls this): a prompt with them
+ *  is not empty, and Run never types over it. */
+export function noteKeys(id: number, data: string): void {
+  const p = prompted.get(id);
+  if (p) noteKeysIn(p.st, data);
+}
+
+/** Whether a block from `cwd` can be typed into this shell now (item 1202). */
+export function hostable(row: ShellRow | undefined, cwd: string): boolean {
+  return !!row && canHost(row, prompted.get(row.id)?.st, cwd) && !prompted.get(row.id)?.hosting;
+}
+
+/** How long a queued block waits for his shell to come back to its prompt. */
+export const HOST_WAIT_MS = 3000;
+
+/**
+ * Item 1202 (blocker 2503, his answer): a block typed into his own idle shell,
+ * as if he had pasted it and pressed Return. The tab names the block while it
+ * runs and has the Run tab's controls; its prompt mark ends it. `wait`: a
+ * queued block, whose shell is coming back to its prompt. Null if the shell
+ * is not idle and empty at a prompt in `cwd` (then the caller opens a tab).
+ */
+export async function hostRun(id: number, cwd: string, run: RunState, wait = 0): Promise<ShellRow | null> {
+  const t0 = Date.now();
+  for (;;) {
+    const row = term.shells.find((s) => s.id === id);
+    if (!row || row.exit) return null;
+    if (hostable(row, cwd)) break;
+    if (Date.now() - t0 >= wait) return null;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const row = term.shells.find((s) => s.id === id)!;
+  const p = promptedFor(id);
+  p.hosting = { started: false };
+  captures.set(id, new RunCapture());
+  const queue = row.queue;
+  row.run = { ...run, hosted: true, ended: null };
+  if (queue) row.queue = queue;
+  try {
+    await api.terminalWrite(id, hostedInput(run.command));
+  } catch (e) {
+    p.hosting = null;
+    row.run = undefined;
+    captures.delete(id);
+    addToast(`Could not type the block into the shell: ${String(e)}`);
+    return null;
+  }
+  showShell(row);
+  return row;
+}
+
+/** Stop past its grace on a block in his shell: the shell is never killed;
+ *  the block is let go as "stopped", with what it printed. */
+export function releaseHosted(row: ShellRow): void {
+  if (!row.run?.hosted) return;
+  endHosted(row, { code: null, signal: null });
+}
+
 function deliver(id: number, bytes: Uint8Array) {
-  captures.get(id)?.add(bytes);
+  const row = term.shells.find((s) => s.id === id);
+  // His marked shells, and a shell not known yet (its first prompt can beat
+  // `terminal_open`'s answer): read for marks, a hosted block's output taken
+  // there. A block's own pty: all of it is the block's.
+  if (!row || row.mark) readMarks(id, bytes);
+  else captures.get(id)?.add(bytes);
   const sink = sinks.get(id);
   if (sink) sink(bytes);
   else {
@@ -241,6 +371,8 @@ export async function initTerminalEvents(): Promise<void> {
     const exit = { code: e.payload.code, signal: e.payload.signal };
     if (row) {
       row.exit = exit;
+      const p = prompted.get(row.id);
+      if (p) p.hosting = null;
       if (row.run) onRunEnd?.(row);
     } else earlyExits.set(e.payload.id, exit);
   });
@@ -370,7 +502,8 @@ export async function reuseRunShell(id: number, cwd: string, run: RunState): Pro
   for (const c of pending.get(info.id)?.chunks ?? []) capture.add(c);
   captures.set(info.id, capture);
   // In place: the component's handlers hold this row and read its id at each call.
-  Object.assign(row, { id: info.id, pid: info.pid, shell: info.shell, cwd: info.cwd, title: info.shell, exit: null, run });
+  Object.assign(row, { id: info.id, pid: info.pid, shell: info.shell, cwd: info.cwd, title: info.shell, exit: null, run, mark: info.mark ?? null });
+  prompted.delete(id);
   // What printed before now is replayed into the same xterm, after the header.
   if (sink) registerSink(info.id, sink);
   const dock = (term.docks[pane] ??= { open: true, collapsed: false, active: null });
@@ -602,6 +735,7 @@ export function closeShell(id: number): void {
   sinks.delete(id);
   pending.delete(id);
   captures.delete(id);
+  prompted.delete(id);
   continuedTo.delete(id);
   dropLive(id);
   // A view-only tab has no pty to close.
@@ -610,7 +744,7 @@ export function closeShell(id: number): void {
     if (app.tabs.panes.some((p) => p.id === pane)) saveAgentTabs();
   } else void api.terminalClose(id).catch(() => {});
   // Nothing is asked (blocker 041), but nothing goes half-way unsaid either.
-  if (gone.run && !gone.exit) addToast(`Closed "${gone.run.title}" while it ran: it was ended, and nothing was sent to the chat.`);
+  if (gone.run && !runEnded(gone)) addToast(`Closed "${gone.run.title}" while it ran: it was ended, and nothing was sent to the chat.`);
   // Item 1197: what waited on this tab goes with it, said aloud.
   const waiting = gone.queue?.length ?? 0;
   if (waiting > 0) addToast(`Closed "${tabTitle(gone)}": ${waiting === 1 ? "the command queued after it was" : `the ${waiting} commands queued after it were`} not run.`);
@@ -717,6 +851,7 @@ export async function restartShell(id: number): Promise<number | null> {
     void api.terminalClose(old.id).catch(() => {});
     sinks.delete(old.id);
     pending.delete(old.id);
+    prompted.delete(old.id);
     dropLive(old.id);
     const j = term.shells.findIndex((s) => s.id === id);
     term.shells.splice(j < 0 ? term.shells.length : j, j < 0 ? 0 : 1, row);
@@ -782,7 +917,7 @@ export async function continueEnded(id: number, data: string): Promise<void> {
     if (next) {
       to = next.id;
       selectShell(to);
-    } else if (!old.run) to = await restartShell(id);
+    } else if (!old.run || old.run.hosted) to = await restartShell(id);
     else {
       const pane = old.pane ?? "";
       const cwd = (await api.terminalRunCwd(id).catch(() => null)) ?? old.cwd;

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MarkScanner, newPromptState, applyMark, noteKeysIn, canHost, hostedInput, isTerminalReply } from "./terminal";
 import type { Segment, ToolCallView } from "./state.svelte";
 import type { SessionEvent } from "./types";
 import {
@@ -162,5 +163,52 @@ describe("the notice row while a Claude Code turn works here (12c)", () => {
     expect(turnStartedAt([])).toBeNull();
     expect(clockLabel(41_000)).toBe("41 s");
     expect(clockLabel(123_000)).toBe("2 min 3 s");
+  });
+});
+
+describe("1202: his zsh's prompt marks", () => {
+  const enc = (t: string) => new TextEncoder().encode(t);
+  const feedAll = (st: ReturnType<typeof newPromptState>, sc: InstanceType<typeof MarkScanner>, t: string) => {
+    for (const m of sc.feed(enc(t)).marks) applyMark(st, m, "tok");
+  };
+  const row = { id: 1, shell: "zsh", title: "zsh", cwd: "/w", pid: 1, exit: null, mark: "tok" };
+
+  it("reads A, C, D and the paste mode, a mark split anywhere included", () => {
+    const text = "x\x1b]1202;tok;A;/w/a;b\x07% \x1b[?2004h";
+    for (let cut = 0; cut <= text.length; cut++) {
+      const sc = new MarkScanner();
+      const marks = [...sc.feed(enc(text.slice(0, cut))).marks, ...sc.feed(enc(text.slice(cut))).marks];
+      expect(marks.map((m) => [m.kind, m.arg])).toEqual([
+        ["A", "/w/a;b"],
+        ["P", "h"],
+      ]);
+    }
+  });
+  it("an idle empty prompt in the folder can host; typing, a running command, another folder, another token cannot", () => {
+    const sc = new MarkScanner();
+    const st = newPromptState();
+    feedAll(st, sc, "\x1b]1202;tok;A;/w\x07% \x1b[?2004h");
+    expect(canHost(row, st, "/w")).toBe(true);
+    expect(canHost(row, st, "/w/")).toBe(true);
+    expect(canHost(row, st, "/other")).toBe(false);
+    expect(canHost({ ...row, mark: "else" }, st, "/w")).toBe(false);
+    expect(canHost({ ...row, exit: { code: 0, signal: null } }, st, "/w")).toBe(false);
+    noteKeysIn(st, "\x1b[3;1R");
+    expect(canHost(row, st, "/w")).toBe(true);
+    noteKeysIn(st, "l");
+    expect(canHost(row, st, "/w")).toBe(false);
+    feedAll(st, sc, "\x1b]1202;tok;A;/w\x07\x1b[?2004h");
+    expect(canHost(row, st, "/w")).toBe(true);
+    feedAll(st, sc, "\x1b[?2004l\x1b]1202;tok;C\x07");
+    expect(canHost(row, st, "/w")).toBe(false);
+  });
+  it("tells xterm's replies from keys", () => {
+    expect(isTerminalReply("\x1b[12;40R")).toBe(true);
+    expect(isTerminalReply("\x1b[?1;2c")).toBe(true);
+    expect(isTerminalReply("\x1b[A")).toBe(false);
+    expect(isTerminalReply("ls")).toBe(false);
+  });
+  it("types a block as one bracketed paste, then Return", () => {
+    expect(hostedInput("a\r\nb\n\n")).toBe("\x1b[200~a\nb\x1b[201~\r");
   });
 });
