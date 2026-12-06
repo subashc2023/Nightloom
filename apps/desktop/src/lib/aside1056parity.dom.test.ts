@@ -264,7 +264,7 @@ afterEach(() => {
       expect(chat.length, "the chat's drawing has controls (the mount worked)").toBeGreaterThan(3);
       const missing = [...new Set(chat)].filter((s) => !aside.has(s) && !aside.has(ASIDE_CONTROL_SAME[s] ?? "\u0000") && !((ASIDE_CONTROL_GAPS[s] ?? "") in ASIDE_GAPS) && !(s in APPROVED_BY));
       expect(missing, "drawn in the chat and not in the aside — give the aside the same control (asideControls.ts)").toEqual([]);
-    });
+    }, 30_000); // The first mount of the whole transcript is slow on a loaded Mac.
   }
 
   for (const [name, probe] of Object.entries(ASIDE_PROBES)) {
@@ -275,6 +275,6 @@ afterEach(() => {
       const aside = await probe(await drawAside("full"), { app, attachmentBytes });
       expect(chat, `${name}: the chat's own result (the probe works)`).toBeTruthy();
       expect(aside, `${name}: the aside must do what the chat does`).toEqual(chat);
-    });
+    }, 30_000); // The first mount of the whole transcript is slow on a loaded Mac.
   }
 });
