@@ -426,10 +426,13 @@ async fn run(
     // ledger only with all five sections.
     let strict = auto_compact::is_auto(&trigger);
     let target = chat_target(state, chat, project).await?;
-    // A Gemini chat (item 1125): greyed — Antigravity compacts by itself;
-    // Claude's compaction never runs on it.
-    if commands::gemini::is_gemini_target(state, &target) {
-        return Err(nightloom_service::gemini::COMPACT_GREYED.into());
+    // ~~A Gemini chat (item 1125): greyed — Antigravity compacts by itself~~ —
+    // item 1181: a Gemini chat gets this same compaction, its record rendered
+    // from Nightloom's log (Antigravity's transcript is not ours to read);
+    // the next turn seeds a new Antigravity session (`gemini::seed`).
+    let on_gemini = commands::gemini::is_gemini_target(state, &target);
+    if on_gemini && strict {
+        return Err(nightloom_service::gemini::compact::NO_AUTO.into());
     }
     // A ChatGPT chat (item 1121): Codex compacts its own thread, as a turn
     // Stop reaches; the log gets the line and the compaction turn's mark.
@@ -456,14 +459,24 @@ async fn run(
             ledger_chars: 0,
         });
     }
-    let spec = chat_spec(state, chat, &target).await?;
+    let spec = if on_gemini {
+        gemini_ledger_spec(state, chat)?
+    } else {
+        chat_spec(state, chat, &target).await?
+    };
     // Item 1114: the compaction the chat lives on (a rewind or an Undo
     // may have lifted the newest), whose ledger a merge extends.
-    let (session_id, replies_before, context, live) = {
+    let (session_id, replies_before, context, live, gemini_log) = {
         let open = target.try_lock().map_err(|_| BUSY.to_string())?;
         let session = open.as_ref().ok_or("no chat is open")?;
-        let (id, before, context) = read_chat(session, draft)?;
-        (id, before, context, session.active_compact().cloned())
+        let (id, before, context) = if on_gemini {
+            read_gemini_chat(session, draft)?
+        } else {
+            read_chat(session, draft)?
+        };
+        // Item 1181: a Gemini chat's record is its log, read now.
+        let log = on_gemini.then(|| nightloom_service::gemini::compact::log_jsonl(session));
+        (id, before, context, session.active_compact().cloned(), log)
     };
     tell(
         app,
@@ -479,16 +492,32 @@ async fn run(
     let folder_dir = compact_ledger::compact_dir(&workspace, chat);
     let sid = session_id.clone();
     let (plan, source) = blocking(move || -> Result<_, String> {
-        let projects = cli_session::projects_dir().ok_or("no home folder")?;
-        let file = cli_session::find(&projects, &workspace, &sid).map_err(|e| e.to_string())?;
-        let text =
-            std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        // Item 1062: the source the record was rendered from, by hash.
-        let source = source_meta(&sid, &file, &text);
-        // Item 1098: the helpers' logs, whose file calls the working set
-        // counts — found by the ids this session recorded, in any session
-        // folder of the project (a resumed chat's stay under the old one).
-        let helpers = compact_ledger::helper_logs(&file, &text);
+        let (text, source, helpers) = match gemini_log {
+            // Item 1181: Nightloom's log is the source; no helpers' logs.
+            Some(text) => {
+                let source = serde_json::json!({
+                    "session": sid,
+                    "engine": "gemini",
+                    "bytes": text.len(),
+                    "sha256": telemetry::sha256(text.as_bytes()),
+                });
+                (text, source, Vec::new())
+            }
+            None => {
+                let projects = cli_session::projects_dir().ok_or("no home folder")?;
+                let file =
+                    cli_session::find(&projects, &workspace, &sid).map_err(|e| e.to_string())?;
+                let text = std::fs::read_to_string(&file)
+                    .map_err(|e| format!("{}: {e}", file.display()))?;
+                // Item 1062: the source the record was rendered from, by hash.
+                let source = source_meta(&sid, &file, &text);
+                // Item 1098: the helpers' logs, whose file calls the working set
+                // counts — found by the ids this session recorded, in any session
+                // folder of the project (a resumed chat's stay under the old one).
+                let helpers = compact_ledger::helper_logs(&file, &text);
+                (text, source, helpers)
+            }
+        };
         let plan = compact_ledger::plan_with(
             Folder::live(folder_dir, live.as_ref()),
             &text,
@@ -583,9 +612,12 @@ async fn run(
     // The chat as it is now: unchanged since the click, or nothing is written.
     let mut open = target.lock().await;
     let session = open.as_mut().ok_or("the chat closed while compacting")?;
-    if resume_of(session).as_deref() != Some(session_id.as_str())
-        || moved(session) != replies_before
-    {
+    let now_on = if on_gemini {
+        nightloom_service::gemini::compact::from_mark(session).ok()
+    } else {
+        resume_of(session)
+    };
+    if now_on.as_deref() != Some(session_id.as_str()) || moved(session) != replies_before {
         return Err("A message went in while compacting — nothing changed; compact again".into());
     }
     let out = write_compaction(
@@ -602,8 +634,48 @@ async fn run(
     )
     .await?;
     drop(open);
-    fresh_session(state, chat);
+    if !on_gemini {
+        fresh_session(state, chat);
+    }
     Ok(out)
+}
+
+/// Item 1181: the Claude Code CLI the ledger request of a Gemini chat runs
+/// on (his Claude plan, as every Nightloom compaction's ledger is), with
+/// the Gemini chat's folder; `claude` resolved as a connect resolves it.
+fn gemini_ledger_spec(state: &AppState, chat: &str) -> Result<AgentSpec, String> {
+    let engine = commands::gemini::engine_of(state, chat)
+        .ok_or("This Gemini chat has no engine on this Mac yet — send it a message first")?;
+    let binary = commands::cli::cli_binary(None)
+        .to_string_lossy()
+        .into_owned();
+    Ok(PassSpec::new(binary, Vec::new()).spec_in(engine.spec().workspace))
+}
+
+/// [`read_chat`] for a Gemini chat: its mark stands where a Claude Code
+/// session id would.
+fn read_gemini_chat(
+    session: &Session,
+    draft: &mut Draft,
+) -> Result<(String, (usize, usize), u64), String> {
+    match session.mode() {
+        ChatMode::Normal => {}
+        ChatMode::Incognito => {
+            return Err("Compact is off in incognito chats — its record would be a file other chats can read".into());
+        }
+        ChatMode::Ephemeral => {
+            return Err("Compact is off in a chat that keeps no log".into());
+        }
+    }
+    draft.recordable = telemetry::may_record(session.mode());
+    draft.line.engine = "gemini".into();
+    draft.line.model = nightloom_service::agent_turn::last_model(session);
+    let id = nightloom_service::gemini::compact::from_mark(session)?;
+    Ok((
+        id,
+        moved(session),
+        session.last_reply_context().map(|(c, _)| c).unwrap_or(0),
+    ))
 }
 
 /// "Continue from the full chat instead": the chat goes back to the CLI
@@ -615,9 +687,20 @@ pub(crate) async fn uncompact_claude(
     project: Option<String>,
 ) -> Result<(), String> {
     let target = chat_target(&state, &chat, project.as_deref()).await?;
-    // A Gemini chat (item 1125): no compaction of ours to undo.
+    // ~~A Gemini chat (item 1125): no compaction of ours to undo.~~ Item
+    // 1181: the chat goes back to the Gemini mark its compaction left; that
+    // session continues (re-seeded if Antigravity lost it).
     if commands::gemini::is_gemini_target(&state, &target) {
-        return Err(nightloom_service::gemini::COMPACT_GREYED.into());
+        let mut open = target.try_lock().map_err(|_| BUSY.to_string())?;
+        let session = open.as_mut().ok_or("no chat is open")?;
+        let undo = telemetry::may_record(session.mode())
+            .then(|| telemetry::undo_line(session, &chat, chrono::Utc::now()))
+            .flatten();
+        nightloom_service::gemini::compact::undo(session)?;
+        if let Some(line) = undo {
+            telemetry::record(&Line::Undo(line));
+        }
+        return Ok(());
     }
     // A ChatGPT chat (item 1121): the log goes back to the mark before the
     // compaction; its next turn forks the Codex thread there.

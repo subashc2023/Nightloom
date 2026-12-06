@@ -19,7 +19,7 @@
 //! Nothing is sent to the CLI when the log changes, so every way out
 //! between a rewind and the next message is safe.
 
-use nightloom_core::{Session, SessionEvent};
+use nightloom_core::{Message, Role, Session, SessionEvent};
 
 use super::engine::AGENT;
 
@@ -159,8 +159,59 @@ pub fn must_reseed(session: &mut Session) {
 
 /// What a re-seeded session's first prompt says before his message, when
 /// there is history to carry. `session` must not yet hold his message.
+///
+/// Item 1181: a chat living on his Compact carries the compaction's seed
+/// and only what was said after it, never the turns the ledger replaced;
+/// a hand-off still waiting for its first message carries its brief.
 pub fn seeded_text(session: &Session, text: &str) -> String {
+    if let Some((brief, at)) = compact_seed(session) {
+        let after: Vec<Message> = session
+            .live_events()
+            .into_iter()
+            .filter(|(i, _)| *i > at)
+            .filter_map(|(_, e)| match e {
+                SessionEvent::UserMessage { text, .. } => Some(Message::user(text.clone())),
+                SessionEvent::AssistantMessage { blocks, .. } => Some(Message {
+                    role: Role::Assistant,
+                    content: blocks.clone(),
+                }),
+                _ => None,
+            })
+            .collect();
+        return crate::hand_off::wire_with(&brief, &crate::agent::carry_messages(&after, text));
+    }
+    if let Some(brief) = session.pending_hand_off() {
+        return crate::hand_off::wire_with(brief, text);
+    }
     crate::carry_transcript(session, text)
+}
+
+/// Item 1181: the live compaction's seed and the index of its line.
+fn compact_seed(session: &Session) -> Option<(String, usize)> {
+    let live = session.active_compact()?.clone();
+    session
+        .live_events()
+        .into_iter()
+        .rev()
+        .find_map(|(i, e)| match e {
+            SessionEvent::HandOff {
+                brief,
+                compact: Some(m),
+                ..
+            } if *m == live => Some((brief.clone(), i)),
+            _ => None,
+        })
+}
+
+/// Item 1181: the line a continued turn of a compacted chat carries after
+/// his words (where the earlier turns are), as a Claude chat's does;
+/// `None` when the chat is not on a compaction or the seed goes this turn.
+pub fn compact_reminder(session: &Session) -> Option<String> {
+    if session.pending_hand_off().is_some() {
+        return None;
+    }
+    let mark = session.active_compact()?;
+    Some(crate::compact_ledger::reminder(&mark.turn, &mark.record))
 }
 
 #[cfg(test)]

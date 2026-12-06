@@ -16,11 +16,12 @@ const models: GeminiModel[] = [
 const base = { engine: "gemini" as const, geminiModel: "", hasMessages: false, inHome: false, busy: false };
 
 describe("engineCaps on a Gemini chat", () => {
-  it("rewind, edits, remove-one, asides and attachments work; compaction and the rest are greyed with a line", () => {
+  // ~~compaction and the rest are greyed with a line~~ — item 1181: Compact, hand-off and council work too.
+  it("rewind, edits, remove-one, asides, attachments, compaction, hand-off and council work; the rest are greyed with a line", () => {
     const c = engineCaps("gemini");
-    for (const k of ["rewind", "removeOne", "saveEdit", "editResend", "forkChat", "asides", "attachments"] as const) expect(c[k]).toBe(true);
-    expect(c.compact).toBe(GEMINI_COMPACT);
-    for (const k of ["keepWarm", "cacheChip", "handOff", "subagents", "council", "home", "rewindFiles", "fork"] as const) expect(typeof c[k]).toBe("string");
+    for (const k of ["rewind", "removeOne", "saveEdit", "editResend", "forkChat", "asides", "attachments", "compact", "handOff", "council"] as const) expect(c[k]).toBe(true);
+    expect(c.compact).not.toBe(GEMINI_COMPACT);
+    for (const k of ["keepWarm", "cacheChip", "subagents", "home", "rewindFiles", "fork"] as const) expect(typeof c[k]).toBe("string");
     expect(offReason("gemini", "rewind")).toBeNull();
     expect(isOtherCli("gemini")).toBe(true);
     expect(engineLabel("gemini")).toBe("Gemini");

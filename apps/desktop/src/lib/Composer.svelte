@@ -128,7 +128,7 @@
   import { composerRow } from "./composerRow.svelte";
   // Item 644: the box takes the chat's model family (Opus Copper, Fable Lilac glass, others today's).
   import { composerModelId, modelFamily } from "./modelFamily";
-  import { CODEX_ASIDE_COUNCIL, COMPANY_LABEL, handsOffOn, isCodex, isGemini, isOtherCli, offReason } from "./engineCaps";
+  import { CODEX_ASIDE_COUNCIL, COMPANY_LABEL, GEMINI_ASIDE_COUNCIL, handsOffOn, isCodex, isGemini, isOtherCli, offReason } from "./engineCaps";
   import { enginePlan, planResetFor } from "./codexPlan";
   import { ACCOUNTS_HINT, chatgptGroup, claudeRowFrom, codexEffortLabel, codexEffortRows, codexModelLabel, codexStateLine, codexStateOf, geminiEffortLabel, geminiEffortRows, geminiGroup, GEMINI_LIST_LATER, GEMINI_NOT_INSTALLED } from "./pickerGroups";
   import { gemini, geminiModelLabel, refreshGemini } from "./geminiState.svelte";
@@ -2963,9 +2963,10 @@
       addToast(CODEX_ASIDE_COUNCIL);
       return;
     }
-    // Item 1125: no council on a Gemini chat; the words stay in the box.
+    // Item 1125: no council on a Gemini aside; the words stay in the box. Item 1181: the chat's own council runs
+    // there now, so the line says where to send it (`GEMINI_ASIDE_COUNCIL`).
     if (isGemini(app.connection?.engine)) {
-      addToast(offReason("gemini", "council")!);
+      addToast(GEMINI_ASIDE_COUNCIL);
       return;
     }
     const t = text.trim();
@@ -5371,10 +5372,11 @@
             <FilamentMark kind="aside" /><span class="fold-word">Ask aside</span><span class="short-word">Aside</span>
           </button>
         {/if}
-        {#if app.connection?.engine === "claude-code" || isCodex(app.connection?.engine)}
+        {#if app.connection?.engine === "claude-code" || isOtherCli(app.connection?.engine)}
           <!-- The council (nightshift backlog 149): the popover's roster
                and mode for this turn, then Send to the council. Item 1121
-               wave 2 (c): on a ChatGPT chat too — ChatGPT seats, the chat chairs. -->
+               wave 2 (c): on a ChatGPT chat too — ChatGPT seats, the chat chairs.
+               Item 1181: and on a Gemini chat — Gemini seats, the chat chairs. -->
           <span class="council-wrap act" bind:this={councilWrap}>
             <button
               class="ns-btn ghost small fil-btn fil-ghost"
@@ -5559,7 +5561,7 @@
       data-aside-council
       bind:this={councilBtn}
       disabled={asideBlock !== null || asideBusy || isOtherCli(app.connection?.engine)}
-      use:tip={isCodex(app.connection?.engine) ? CODEX_ASIDE_COUNCIL : isGemini(app.connection?.engine) ? offReason("gemini", "council") ?? "" : "Send this question to a council: several models answer it from the chat's context and this aside's exchanges, then the aside chairs their answers"}
+      use:tip={isCodex(app.connection?.engine) ? CODEX_ASIDE_COUNCIL : isGemini(app.connection?.engine) ? GEMINI_ASIDE_COUNCIL : "Send this question to a council: several models answer it from the chat's context and this aside's exchanges, then the aside chairs their answers"}
       aria-haspopup="dialog"
       aria-expanded={councilOpen}
       aria-label="Council"

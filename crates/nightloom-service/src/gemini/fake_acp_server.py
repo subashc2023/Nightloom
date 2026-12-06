@@ -19,7 +19,7 @@ FAKE_GEMINI_DIR holds `scenario` (what the next prompt does), `calls.jsonl`
 answered) and `sessions.txt` (sessions that survive a restart).
 
 Scenarios: text, tool, approve, ask (item 1176), hang, deaf, signed-out, quota, exit, slow,
-steer (a second session/prompt mid-turn steers it; flag `refuse-steer`
+silent-seat (item 1181), steer (a second session/prompt mid-turn steers it; flag `refuse-steer`
 refuses it instead). Flag `no-image` turns image prompts off.
 `--version` prints a version; `models` prints slugs.
 """
@@ -212,6 +212,15 @@ def prompt(msg):
             failed["content"] = [{"type": "content", "content": {"type": "text", "text": why}}]
             update(sid, failed)
             chunk(sid, "Left it alone.")
+    elif sc == "silent-seat":
+        # Item 1181, as the real one did (2026-12-05): a council seat's first
+        # prompt thinks and searches, then ends `end_turn` with no message
+        # text; asked again, it writes the answer. Every other prompt: text.
+        said = " ".join(b.get("text", "") for b in msg["params"]["prompt"] if b.get("type") == "text")
+        if "You are one member of a council" in said:
+            chunk(sid, "Planning the answer.", "agent_thought_chunk")
+        else:
+            chunk(sid, "Written out.")
     elif sc == "hang":
         chunk(sid, "Working")
         wait_cancel(sid)

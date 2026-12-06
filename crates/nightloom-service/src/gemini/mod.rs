@@ -23,6 +23,9 @@
 
 pub mod aside;
 pub mod attach;
+pub mod compact;
+/// Item 1181: the council on a Gemini chat.
+pub mod council;
 pub mod engine;
 pub mod models;
 pub mod seed;
@@ -118,5 +121,7 @@ pub(crate) mod testkit {
 
 #[cfg(all(test, unix))]
 mod live_1125;
+#[cfg(all(test, unix))]
+mod live_1181;
 #[cfg(all(test, unix))]
 mod tests;

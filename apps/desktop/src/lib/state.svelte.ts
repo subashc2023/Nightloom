@@ -13,8 +13,8 @@ import * as api from "./api";
 import { isCodex, isGemini } from "./engineCaps";
 import { limitLine } from "./pickerGroups";
 import { codex, setCodexLimit } from "./codexState.svelte";
-import { setGeminiLimit } from "./geminiState.svelte";
-import { codexSeats } from "./council";
+import { gemini, setGeminiLimit } from "./geminiState.svelte";
+import { codexSeats, geminiSeats } from "./council";
 import type { CodexTurn, GeminiTurn } from "./types";
 import { replacesInPlace } from "./inPlaceEdit";
 import { wakeNotice } from "./capWake";
@@ -2593,7 +2593,8 @@ export async function send(
     provider: true,
     pendingKey,
     // Item 1121 wave 2 (c): a ChatGPT turn's end off screen fills the hand-off against its own window.
-    ...(onCodex ? { codex: true, contextLimit: app.connection.contextLimit ?? null } : {}),
+    // Item 1181: a Gemini turn's the same (against its 1M window).
+    ...(onCodex || onGemini ? { codex: true, contextLimit: app.connection.contextLimit ?? null } : {}),
   };
   fg = turn;
   firstTurnChat.chat = null; // item 615: a new turn, no stand-in yet
@@ -2601,12 +2602,15 @@ export async function send(
   // Item 1120: how a Codex turn ended — its plan limit and its notices.
   let codexEnd: CodexTurn | null = null;
   if (onCodex) setCodexLimit(turn.chat, null);
-  // Item 1125: how a Gemini turn ended (its quota and notices); no council on Gemini (engineCaps greys it).
+  // Item 1125: how a Gemini turn ended (its quota and notices). Item 1181: a council turn seats Gemini models
+  // (`geminiSeats`: a Claude alias from Settings sits on this chat's model); the chat chairs. Rust refuses one before
+  // the chat's first Gemini reply, in a sentence.
   let geminiEnd: GeminiTurn | null = null;
   if (onGemini) setGeminiLimit(turn.chat, null);
   try {
     if (onGemini) {
-      geminiEnd = await api.sendGemini(text, turn.key, images, documents, files);
+      const geminiCouncil = council ? { ...council, seats: geminiSeats(council.seats, gemini.models, app.draft.geminiModel) } : null;
+      geminiEnd = await api.sendGemini(text, turn.key, images, documents, files, null, geminiCouncil);
     } else if (onCodex) {
       // Item 1121 wave 2 (c): a council turn seats ChatGPT models (`codexSeats`: a Claude alias from Settings sits
       // on this chat's model); the chat chairs. Rust refuses one before the chat's first reply, in a sentence.
@@ -2662,7 +2666,8 @@ export async function send(
   if (geminiEnd) noteGeminiEnd(turn, turn.chat ?? (app.parked ? null : app.activeSessionId), geminiEnd);
   // Item 1121 wave 2 (c): the hand-off reads a ChatGPT turn's end as it reads a Claude one's — the fill
   // against the ChatGPT model's window, and the wrap-up's reply for its start prompt.
-  if (codexEnd) {
+  // Item 1181: a Gemini turn's end the same (its next chat stays on Gemini).
+  if (cliEnd) {
     noteAgentTurnEnd(
       codexBrowsed ? codexRanIn : app.activeSessionId,
       codexBrowsed ? codexParkedUsed : contextUsed(),
@@ -2670,9 +2675,9 @@ export async function send(
       codexBrowsed ? null : app.events,
     );
     // A wrap-up that failed (signed out, the plan's limit) wrote no hand-off: back to the notice.
-    if (codexEnd.is_error) abortWrapUp(codexBrowsed ? codexRanIn : app.activeSessionId);
+    if (cliEnd.is_error) abortWrapUp(codexBrowsed ? codexRanIn : app.activeSessionId);
     // Away, a reply with the next chat's prompt continues by itself (544), on screen.
-    if (!codexBrowsed) noteCodexHandOff(app.activeSessionId, codexEnd.is_error || failed !== null, lastReplyText(app.events), homeFor(app.activeSessionId));
+    if (!codexBrowsed) noteCodexHandOff(app.activeSessionId, cliEnd.is_error || failed !== null, lastReplyText(app.events), homeFor(app.activeSessionId));
   }
   // Item 464: a thread chat's `<handoff>` prompt is kept on its thread.
   if (!app.parked) noteThreadHandoff(app.activeSessionId, app.events);

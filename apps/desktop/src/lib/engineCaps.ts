@@ -124,12 +124,15 @@ const CODEX: EngineCaps = {
   autoResume: "A ChatGPT reply cut by a restart is not resumed; the next message continues its thread",
 };
 
-/** Item 1125: Rust's `gemini::COMPACT_GREYED` — Compact on a Gemini chat. */
+/** ~~Item 1125: Rust's `gemini::COMPACT_GREYED` — Compact on a Gemini chat.~~ Unused since item 1181 (Compact runs there). */
 export const GEMINI_COMPACT = "Compaction on a Gemini chat comes later — Antigravity compacts by itself when the context is full.";
 /** Item 1125: what a rewind on a Gemini chat does not do. */
 export const GEMINI_REWIND_FILES = "Rewind on a Gemini chat restores the conversation only, not files";
 /** Item 1125: Rust's `gemini::PHONE_REFUSAL` — Away (the Mac asleep) refuses a Gemini chat's send. */
 export const GEMINI_PHONE = "This chat runs on Gemini, which Away cannot reach — send it when your Mac is awake.";
+/** Item 1181: the chat's council runs on a Gemini chat (Gemini seats, the chat chairs); an aside's council is not
+ *  built there yet — as on ChatGPT (`CODEX_ASIDE_COUNCIL`). */
+export const GEMINI_ASIDE_COUNCIL = "An aside's council is not built for Gemini chats yet. Send to the council from the chat's own box.";
 
 /** Item 1125: a Gemini chat (Google AI Pro through the Antigravity CLI). Its session follows Nightloom's log
  *  by re-seeding (ACP has no fork), so rewind, edit, redo, remove-one, Save and forks all work; what stays
@@ -138,12 +141,9 @@ const GEMINI: EngineCaps = {
   ...ALL,
   rewindFiles: GEMINI_REWIND_FILES,
   fork: "Helpers fork for subagents, which run on Claude",
-  compact: GEMINI_COMPACT,
   keepWarm: "Keep-warm is for Claude's prompt cache",
   cacheChip: "Gemini plan: no cache timer or cost",
-  handOff: "The hand-off runs on Claude and ChatGPT chats",
   subagents: "Subagents run on Claude",
-  council: "The council runs on Claude and ChatGPT chats",
   home: "Home reads your mail and calendar through your Claude account, which a Gemini chat cannot use.",
   // ~~"The plan gauges are the Claude plan's"~~ — item 1182: `agy usage` gives the Google AI Pro plan's own.
   planGauges: true,
@@ -186,7 +186,8 @@ export function isOtherCli(engine: Engine | string | null | undefined): boolean 
 /** Item 1121 wave 2 (c): whether the context-full hand-off reads the fill on this engine — Claude Code and,
  *  since this item, ChatGPT. The API engine's chats keep their own wrap-up path (unchanged). */
 export function handsOffOn(engine: Engine | string | null | undefined): boolean {
-  return engine === "claude-code" || engine === "codex";
+  // Item 1181: and Gemini (its turn's usage against its 1M window; the next chat stays on Gemini).
+  return engine === "claude-code" || engine === "codex" || engine === "gemini";
 }
 
 /** The cap a phone action on a chat needs (`remoteHandlers.runAct`'s ops):

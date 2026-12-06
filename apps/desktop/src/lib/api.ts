@@ -3217,12 +3217,15 @@ export function sendGemini(
   files: FileInput[] = [],
   // Item 1177: a scheduled job's run, in its own chat and project, off screen.
   job: JobTarget | null = null,
+  // Item 1181: a council turn, as `sendCodex` sends one — Gemini seats, the chat chairs.
+  council: import("./council").CouncilRequest | null = null,
 ): Promise<import("./types").GeminiTurn> {
   const extra: Record<string, unknown> = {};
   if (job) Object.assign(extra, job);
   if (images.length) extra.images = images;
   if (documents.length) extra.documents = documents;
   if (files.length) extra.files = files;
+  if (council) extra.council = council;
   return invoke("send_gemini", { text, stopKey, ...extra });
 }
 
