@@ -131,7 +131,7 @@ export async function prewarmAfterTurn(
 
 /** Item 1192c: what an aside's box asks to start — the model, effort and
  *  seat its Send would ask with (`asideWire`), so the process matches. */
-export type AsideWarmAsk = { model?: string; effort?: string; aside?: string };
+export type AsideWarmAsk = { model?: string | null; effort?: string | null; aside?: string };
 
 let asideAsk: AsideWarmAsk = {};
 /** The aside's prewarmer (item 1192c, the aside's half of item 256): the
