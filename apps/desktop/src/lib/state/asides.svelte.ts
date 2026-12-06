@@ -17,6 +17,7 @@ import type { TabContent } from "../tabs";
 import { pdfFileName, pdfRoute } from "../attachKinds";
 import type { Attachment, AsideResult, AsideSendOptions, TurnEvent } from "../types";
 import { type Segment, app, closeThinking, applyToSegments } from "../state.svelte";
+import { findCall } from "./segments.svelte";
 import { limitPauseFrom, type LimitPause } from "../limit";
 import { addToast } from "./toasts.svelte";
 import { lastPrompt, missToastFor } from "../cacheCost";
@@ -918,6 +919,16 @@ export function adoptVersionAsides(): string[] {
 }
 
 /** The exchange with `seq`, on a card or in a stashed thread. */
+/** Item 1195: the chat an exchange's aside belongs to — the open chat's threads, or the
+ *  stashed chat's — so its subagents' rows join that chat's Running tasks. */
+export function findAsideChat(seq: number): string | null {
+  if (app.asides.some((a) => a.turns.some((t) => t.seq === seq))) return app.activeSessionId;
+  for (const [chat, list] of asideStash) {
+    if (list.some((a) => a.turns.some((t) => t.seq === seq))) return chat;
+  }
+  return null;
+}
+
 export function findAsideTurn(seq: number): AsideTurn | null {
   for (const a of app.asides) {
     const t = a.turns.find((t) => t.seq === seq);
@@ -1094,7 +1105,11 @@ export function stopAside(a: Aside): void {
 export function asideTurnEvent(t: AsideTurn, ev: TurnEvent, now = Date.now()): void {
   if (t.answer !== null || t.cancelled) return;
   if (!t.segments) t.segments = [];
-  applyToSegments(t.segments, ev);
+  // Item 1195: a subagent's event goes under the call that spawned it, as in the chat's live reply.
+  if (ev.type === "subagent") {
+    const parent = findCall(t.segments, ev.parent_tool_use_id);
+    if (parent) applyToSegments((parent.children ??= []), ev.event);
+  } else applyToSegments(t.segments, ev);
   if (ev.type === "text_delta") t.partial += ev.text;
   t.heardAt = now;
   t.phase = "running";

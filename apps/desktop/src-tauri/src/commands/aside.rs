@@ -121,6 +121,10 @@ pub(crate) fn aside_drawn(e: &TurnEvent) -> bool {
             | TurnEvent::ToolOutput { .. }
             // Item 1091: a message reaching it mid-answer ends its text.
             | TurnEvent::TextBoundary
+            // Item 1195: its subagents — their rows in the Running-tasks
+            // panel and their calls under the spawning call — as the chat's.
+            | TurnEvent::Subagent { .. }
+            | TurnEvent::SubagentStatus { .. }
     )
 }
 
@@ -902,6 +906,14 @@ fn seat_for(
             spec.playwright
                 .as_ref()
                 .map(|p| p.dir.clone())
+                .filter(|d| !d.as_os_str().is_empty())
+        })
+        // Item 1195: a chat with only the subagent brief still seats its
+        // asides, so their subagents are briefed.
+        .or_else(|| {
+            spec.brief
+                .as_ref()
+                .map(|b| b.dir.clone())
                 .filter(|d| !d.as_os_str().is_empty())
         })?;
     // Only the Unix branch below sets the endpoint.

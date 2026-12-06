@@ -904,6 +904,31 @@ impl AsideSeat {
         }
         let _ = std::fs::remove_file(dir.join(ask::DECISION_FILE));
         let _ = std::fs::remove_file(dir.join(ask::PENDING_FILE));
+        // Item 1195: what the subagent brief's hook reads, as the chat has
+        // it now — the brief, the limits and the chat's model (the rail's
+        // subagent model), the window reading, and the checkpoint fork's
+        // command line and point (item 1056's "Fork helpers from here") —
+        // so an aside's subagent is briefed and capped as the chat's is.
+        // Its spawn count starts afresh with each question, as a turn's
+        // does; the chat's ledger and steering notes are never copied.
+        for name in [
+            brief::BRIEF_FILE,
+            brief::LIMITS_FILE,
+            brief::CHAT_MODEL_FILE,
+            brief::USAGE_FILE,
+            fork::FORK_SPEC_FILE,
+            fork::CHECKPOINT_FILE,
+        ] {
+            match std::fs::read(chat_dir.join(name)) {
+                Ok(b) => {
+                    let _ = std::fs::write(dir.join(name), b);
+                }
+                Err(_) => {
+                    let _ = std::fs::remove_file(dir.join(name));
+                }
+            }
+        }
+        brief::reset_spawns(&dir);
         Ok(Self { dir, endpoint })
     }
 }

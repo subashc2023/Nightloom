@@ -25,7 +25,22 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// Hook matchers the chat has and an aside does not, and why.
-const EXEMPT_HOOKS: &[(&str, &str)] = &[];
+/// Item 1195 put the brief's hook (`.*`) in a seated aside; the three gates
+/// that ride on the brief stay out, as they were (blocker 2514).
+const EXEMPT_HOOKS: &[(&str, &str)] = &[
+    (
+        crate::tools::add_folder::GATE_MATCHER,
+        "as before 1195: an aside's add_folder is refused in words (`folder_side`)",
+    ),
+    (
+        crate::secret::GATE_MATCHER,
+        "as before 1195: a gate's card from a side process has no turn waiting on it (blocker 2514)",
+    ),
+    (
+        crate::home::drive::GATE_MATCHER,
+        "as before 1195: a gate's card from a side process has no turn waiting on it (blocker 2514)",
+    ),
+];
 
 /// Command-line flags the chat has and an aside does not (or the other
 /// way), and why. Both directions are listed: an aside's extra flag is as
@@ -82,7 +97,10 @@ const FIELDS: &[(&str, &str)] = &[
         "ask",
         "Aside mode; seated, its own directory and cards (919)",
     ),
-    ("brief", "none: one question, no subagent brief (081)"),
+    (
+        "brief",
+        "same text; its hook on the aside's own directory when seated, none unseated (1195)",
+    ),
     ("chat_policy", "same"),
     ("born_chat", "same"),
     ("fork_mode", "same"),
@@ -137,6 +155,11 @@ fn full_chat() -> AgentSpec {
         side: false,
         no_card: false,
         wait: false,
+    });
+    s.brief = Some(BriefSpec {
+        hook: vec!["hook".to_string(), "--subagent-hook".to_string()],
+        dir: PathBuf::from(CHAT_DIR),
+        text: "<nightloom-subagent-brief>\nthe brief\n</nightloom-subagent-brief>".into(),
     });
     s.mcp_config = Some(
         serde_json::json!({ "mcpServers": {
@@ -517,6 +540,149 @@ fn an_aside_question_answer_reaches_its_model_as_the_chats_does() {
     assert_eq!(
         (r.decision(), r.reason()),
         ("deny", Some(ask::ASIDE_QUESTION_DENIED))
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// ---- item 1195: an aside's subagents get the chat's brief -------------------
+
+/// The aside as it was before item 1195 (`brief = None`), for the prefix
+/// comparison below.
+fn seated_aside_before_1195(chat: &AgentSpec) -> AgentSpec {
+    let mut c = chat.clone();
+    c.brief = None;
+    seated_aside(&c)
+}
+
+/// The settings JSON without its `hooks` — what reaches the model is
+/// everything else.
+fn without_hooks(args: &[String]) -> Vec<String> {
+    let mut out = args.to_vec();
+    if let Some(i) = out.iter().position(|x| x == "--settings") {
+        let mut v = settings(args);
+        if let Value::Object(o) = &mut v {
+            o.remove("hooks");
+        }
+        out[i + 1] = v.to_string();
+    }
+    out
+}
+
+/// The brief's hook is in a seated aside, on the aside's own directory —
+/// both events, the call's and his message's — and never on the chat's;
+/// an unseated aside and a keep-warm ping register none.
+#[test]
+fn a_seated_aside_carries_the_brief_hook_on_its_own_directory() {
+    let chat = full_chat();
+    let aside = seated_aside(&chat);
+    let s = settings(&aside.args("q"));
+    let seat = AsideSeat::dir_for(std::path::Path::new(CHAT_DIR), "u1");
+    let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
+    let entry = pre
+        .iter()
+        .find(|e| e["matcher"] == brief::BRIEF_MATCHER)
+        .expect("the brief's hook");
+    let cmd = entry["hooks"][0]["command"].as_str().unwrap();
+    assert!(cmd.contains("--subagent-hook"), "{cmd}");
+    assert!(
+        cmd.replace('\\', "/")
+            .contains(&seat.to_string_lossy().replace('\\', "/")),
+        "{cmd}"
+    );
+    assert!(s["hooks"][brief::PROMPT_EVENT].as_array().is_some(), "{s}");
+    for side in [chat.aside().unwrap(), chat.keep_warm_ping().unwrap()] {
+        let s = settings(&side.args("q"));
+        assert!(
+            !s.to_string().contains("--subagent-hook"),
+            "no hook unseated: {s}"
+        );
+    }
+}
+
+/// Cache read unchanged: everything the CLI is told about the request —
+/// every flag, every value, the MCP servers, the settings but their hooks
+/// — is byte-identical to the aside of before 1195. Hooks are run by the
+/// CLI and never sent to the model (the live capture in the 1195 report
+/// compares the request bodies themselves).
+#[test]
+fn an_aside_s_brief_leaves_its_request_prefix_as_it_was() {
+    let chat = full_chat();
+    let before = seated_aside_before_1195(&chat);
+    let after = seated_aside(&chat);
+    for shape in [before.args("q"), before.stdin_args()]
+        .into_iter()
+        .zip([after.args("q"), after.stdin_args()])
+    {
+        assert_eq!(without_hooks(&shape.0), without_hooks(&shape.1));
+    }
+    assert_eq!(before.env_set(), after.env_set());
+    // The keep-warm ping is unchanged whole, hooks included.
+    let mut c = chat.clone();
+    c.brief = None;
+    assert_eq!(
+        c.keep_warm_ping().unwrap().args("q"),
+        chat.keep_warm_ping().unwrap().args("q")
+    );
+    // The live capture's argv pair (1195 report), when asked for.
+    if let Ok(out) = std::env::var("NL_1195_ARGV_OUT") {
+        let pair = serde_json::json!({
+            "before": before.stdin_args(),
+            "after": after.stdin_args(),
+        });
+        std::fs::write(out, pair.to_string()).unwrap();
+    }
+}
+
+/// The child's input: an `Agent` call from a seated aside is briefed by the
+/// hook on the aside's directory exactly as the same call from the main
+/// chat is on the chat's — the same brief, the same task after it.
+#[test]
+fn an_aside_s_subagent_gets_the_same_brief_as_the_chat_s() {
+    let base = std::env::temp_dir().join(format!("nl-1195-brief-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let chat_dir = base.join("chat-7");
+    std::fs::create_dir_all(&chat_dir).unwrap();
+    let text = "<nightloom-subagent-brief>\nYou are a subagent.\n\nThe project's instructions: ZEBRAFISH.\n</nightloom-subagent-brief>";
+    brief::write(&chat_dir, text).unwrap();
+    brief::write_limits(&chat_dir, &brief::SubagentLimits::default()).unwrap();
+    brief::write_chat_model(&chat_dir, Some("claude-opus-5-5"));
+    // The chat's turn has spawned before: the aside's count is its own.
+    std::fs::write(chat_dir.join(brief::SPAWNS_FILE), "5").unwrap();
+    let seat = AsideSeat::prepare(&chat_dir, "u1", None).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(seat.dir.join(brief::BRIEF_FILE)).unwrap(),
+        text
+    );
+    assert!(!seat.dir.join(brief::SPAWNS_FILE).exists());
+    let call = serde_json::json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent", "tool_use_id": "t1", "session_id": "s",
+        "tool_input": { "description": "look", "prompt": "Estimated context: 40k\nFind the file.", "subagent_type": "general-purpose" }
+    })
+    .to_string();
+    let main = brief::decide_with(&chat_dir, &call, None);
+    let side = brief::decide_with(&seat.dir, &call, None);
+    assert_eq!(main.decision(), "allow");
+    assert_eq!(side.decision(), "allow");
+    let prompt = |r: &ask::HookReply| {
+        r.hook_specific_output
+            .as_ref()
+            .and_then(|o| o.updated_input.as_ref())
+            .and_then(|v| v["prompt"].as_str().map(str::to_string))
+            .unwrap()
+    };
+    assert_eq!(prompt(&main), prompt(&side));
+    assert!(
+        prompt(&side).starts_with(brief::BRIEF_OPEN),
+        "{}",
+        prompt(&side)
+    );
+    assert!(prompt(&side).contains("ZEBRAFISH"));
+    assert!(prompt(&side).ends_with("Find the file."));
+    // The chat's own count is untouched by the aside's spawn.
+    assert_eq!(
+        std::fs::read_to_string(chat_dir.join(brief::SPAWNS_FILE)).unwrap(),
+        "6"
     );
     let _ = std::fs::remove_dir_all(&base);
 }
