@@ -147,11 +147,10 @@ pub fn apply<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if let Some((w, h)) = std::env::var("NIGHTLOOM_OFFSCREEN_SIZE")
         .ok()
         .and_then(|v| parse_size(&v))
+        && let Some(win) = app.get_window("main")
     {
-        if let Some(win) = app.get_window("main") {
-            let _ = win.set_size(tauri::LogicalSize::new(w, h));
-            log!("[offscreen] window sized {w}x{h}");
-        }
+        let _ = win.set_size(tauri::LogicalSize::new(w, h));
+        log!("[offscreen] window sized {w}x{h}");
     }
     let _ = view.with_webview(|native| {
         #[cfg(target_os = "macos")]
