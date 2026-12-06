@@ -34,6 +34,10 @@ export const browsers = $state({
   episode: {} as Record<string, number>,
   /** The episode whose chip he dismissed, per chat. */
   chipDismissed: {} as Record<string, number>,
+  /** Item 1203: chats whose browser started again (a relaunch, a reboot,
+   *  an idle end) while a picture of the old one was known: the tab says
+   *  so until the new browser's first picture. */
+  restarted: {} as Record<string, boolean>,
   /** The page's last dialog per chat, for the tab's one-line notice. */
   dialog: {} as Record<string, { kind: BrowserDialogEvent["kind"]; message: string; at: number } | null>,
 });
@@ -58,6 +62,18 @@ export function applyStatus(session: string, s: BrowserStatus | null): void {
   }
   const was = browsers.byChat[session];
   browsers.byChat = { ...browsers.byChat, [session]: s };
+  // Item 1203 (his bug after a reboot: the tab showed the old page and
+  // nothing he did reached the new one): a browser that has just come up —
+  // after none, or after one that ended — is a new browser. The old picture
+  // is never shown as its own, and a tab already watching says so again:
+  // the backend heard that tab's `watch` before this browser existed.
+  if (s.live && !was?.live) {
+    if (session in frames) {
+      delete frames[session];
+      browsers.restarted = { ...browsers.restarted, [session]: true };
+    }
+    if ((watchers.get(session) ?? 0) > 0) api.claudeBrowserWatch(session, true).catch(() => {});
+  }
   if (s.live && !browsers.seenLive[session]) browsers.seenLive = { ...browsers.seenLive, [session]: true };
   // A new browser, or the browser taken up again by a new message after
   // an idle spell (item 557), is a new offer.
@@ -94,8 +110,11 @@ export function dismissChip(session: string): void {
 /** A frame taken in: only newer than the one shown. */
 export function applyFrame(f: BrowserFrameEvent): void {
   const cur = frames[f.session];
+  // Only the running browser's pictures (item 1203): none while it is not live.
+  if (browsers.byChat[f.session] && !browsers.byChat[f.session].live) return;
   if (cur && f.seq <= cur.seq) return;
   frames[f.session] = { seq: f.seq, src: `data:image/jpeg;base64,${f.jpeg}`, w: f.w, h: f.h };
+  if (browsers.restarted[f.session]) browsers.restarted = { ...browsers.restarted, [f.session]: false };
 }
 
 export function applyDialog(d: BrowserDialogEvent): void {
@@ -163,6 +182,7 @@ export function resetBrowsers(): void {
   browsers.chipDismissed = {};
   browsers.episode = {};
   browsers.dialog = {};
+  browsers.restarted = {};
   for (const k of Object.keys(frames)) delete frames[k];
 }
 

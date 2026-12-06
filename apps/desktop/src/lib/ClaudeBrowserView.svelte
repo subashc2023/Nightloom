@@ -85,7 +85,12 @@
   const live = $derived(ph === "live");
   const heldByMe = $derived(live && status?.held_by === "user");
   const dialog = $derived(browsers.dialog[session] ?? null);
-  const empty = $derived(phaseText(ph));
+  // Item 1203: a browser that started again says so until its first picture.
+  const empty = $derived(
+    ph === "live" && !frame && browsers.restarted[session]
+      ? { title: "Browser restarted — reloading…", body: "The page from before is gone; the new browser's picture shows here as soon as it draws." }
+      : phaseText(ph),
+  );
 
   // The chat's status, read once per chat this view is drawn for (events
   // keep it after that) — and again at each edge of a turn, which hands
@@ -153,8 +158,13 @@
   }
 
   let navError = $state<string | null>(null);
+  const NOT_RUNNING = "Claude's browser is not running now — it starts again the next time Claude uses it.";
   async function nav(action: api.BrowserNav, url?: string): Promise<void> {
     navError = null;
+    if (!live) {
+      navError = NOT_RUNNING;
+      return;
+    }
     try {
       await api.claudeBrowserNav(session, action, url);
     } catch (err) {
@@ -206,9 +216,20 @@
   const pw = $derived(status?.width || PAGE_W);
   const phh = $derived(status?.height || PAGE_H);
 
+  // Item 1203: input that cannot reach the page says so on the error line — never nothing.
   function send(input: api.BrowserInput): void {
-    if (!live) return;
-    api.claudeBrowserInput(session, input).catch(() => {});
+    if (!live) {
+      if (input.kind !== "move") navError = NOT_RUNNING;
+      return;
+    }
+    api.claudeBrowserInput(session, input).then(
+      () => {
+        if (navError) navError = null;
+      },
+      (err) => {
+        if (input.kind !== "move") navError = String(err);
+      },
+    );
   }
 
   function pointAt(e: MouseEvent): { x: number; y: number } | null {
