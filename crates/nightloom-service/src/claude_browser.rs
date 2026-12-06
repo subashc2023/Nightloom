@@ -62,6 +62,10 @@ pub const HEIGHT: u32 = 800;
 pub const IDLE: Duration = Duration::from_secs(30 * 60);
 /// How long a start may take before the call that asked for it fails.
 const READY_WAIT: Duration = Duration::from_secs(60);
+/// What his click, key or navigation reads when no browser runs to take it
+/// (item 1203).
+const NOT_RUNNING: &str =
+    "Claude's browser is not running now; it starts again the next time Claude uses it";
 /// How often the idle check runs.
 const IDLE_TICK: Duration = Duration::from_secs(30);
 
@@ -196,7 +200,13 @@ impl Entry {
             live: s.live.is_some(),
             url: s.url.clone(),
             title: s.title.clone(),
-            held_by: if self.held() { "user" } else { "model" },
+            // Item 1203: a hold is of a running browser; a file left by
+            // one that ended without its stop (a reboot) holds nothing.
+            held_by: if s.live.is_some() && self.held() {
+                "user"
+            } else {
+                "model"
+            },
             width: WIDTH,
             height: HEIGHT,
             pages: s.pages,
@@ -454,6 +464,11 @@ impl Browsers {
             }
         };
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
+        // Item 1203: a new browser is nobody's yet. A hold left on disk by
+        // one that ended without its stop (a reboot, a crash of the app)
+        // would refuse the model and show "You have it" over a page he
+        // never took.
+        let _ = entry.ask().set_held_by_user(false);
         let watching = {
             let mut s = entry.shared.lock().unwrap();
             s.live = Some((generation, pgid));
@@ -554,12 +569,21 @@ impl Browsers {
 
     /// Send the helper one command; nothing when no browser runs.
     async fn send(&self, entry: &Entry, msg: Value) {
+        let _ = self.send_checked(entry, msg).await;
+    }
+
+    /// [`send`](Self::send), saying when it did not reach the browser
+    /// (item 1203: his Back, Reload and address went nowhere, silently).
+    async fn send_checked(&self, entry: &Entry, msg: Value) -> Result<(), String> {
         if entry.shared.lock().unwrap().live.is_none() {
-            return;
+            return Err(NOT_RUNNING.into());
         }
         let mut slot = entry.proc_.lock().await;
-        if let Some(p) = slot.as_mut() {
-            let _ = write_line(&mut p.stdin, &msg).await;
+        match slot.as_mut() {
+            Some(p) => write_line(&mut p.stdin, &msg)
+                .await
+                .map_err(|e| format!("Claude's browser is not answering ({e}); it starts again the next time Claude uses it")),
+            None => Err(NOT_RUNNING.into()),
         }
     }
 
@@ -602,7 +626,7 @@ impl Browsers {
     fn live_entry(&self, chat: &str) -> Result<Arc<Entry>, String> {
         let e = self.get(chat).ok_or("this chat has no browser")?;
         if e.shared.lock().unwrap().live.is_none() {
-            return Err("this chat's browser is not running".into());
+            return Err(NOT_RUNNING.into());
         }
         Ok(e)
     }
@@ -637,8 +661,8 @@ impl Browsers {
             self.set_hold(&e, true).await?;
         }
         e.touch();
-        self.send(&e, json!({"op": "input", "input": input})).await;
-        Ok(())
+        self.send_checked(&e, json!({"op": "input", "input": input}))
+            .await
     }
 
     /// Back, forward, reload, or go to `url`; takes the browser too.
@@ -652,9 +676,8 @@ impl Browsers {
         }
         self.set_hold(&e, true).await?;
         e.touch();
-        self.send(&e, json!({"op": "nav", "action": action, "url": url}))
-            .await;
-        Ok(())
+        self.send_checked(&e, json!({"op": "nav", "action": action, "url": url}))
+            .await
     }
 
     /// Take over (`true`) or give back (`false`).
@@ -1076,6 +1099,39 @@ cat >> "$0/received""#;
     /// Item 550: the helper draws the page at 2 device pixels per CSS
     /// pixel and casts frames at that size (sharp on a Retina display),
     /// with the viewport still 1280×800 CSS px.
+    /// Item 1203 (his bug after a reboot): a hold left on disk by a browser
+    /// that never stopped (the Mac went down) holds nothing — the status
+    /// says the model's, and the new browser clears it, so the model is not
+    /// refused and the tab does not say "You have it" over a page he never
+    /// took. His click or navigation with no browser running is an error,
+    /// not silence.
+    #[tokio::test]
+    async fn a_hold_from_before_a_reboot_is_cleared_and_dead_input_says_so() {
+        let r = rig("reboot", IDLE);
+        let b = &r.browsers;
+        let socket = b.endpoint("chat-1", &r.ask).unwrap();
+        let ask = AskDir::new(&r.ask);
+        ask.set_held_by_user(true).unwrap();
+        // No browser yet: input and navigation are refused in words.
+        let err = b
+            .nav("chat-1", "goto", Some("https://example.test/"))
+            .await
+            .unwrap_err();
+        assert_eq!(err, NOT_RUNNING);
+        let click = json!({"kind": "click", "x": 1, "y": 1, "button": "left", "clicks": 1, "modifiers": []});
+        assert_eq!(b.input("chat-1", click).await.unwrap_err(), NOT_RUNNING);
+        // A new browser starts: the old hold is gone.
+        assert_eq!(one_turn(&socket, "go").await, "go");
+        assert!(until(|| b.status("chat-1").is_some_and(|s| s.live)).await);
+        assert!(!ask.held_by_user());
+        assert_eq!(b.status("chat-1").unwrap().held_by, "model");
+        // A tab that watched before the browser existed is heard now.
+        b.watch("chat-1", true).await;
+        assert!(received(&r.dir, r#"{"on":true,"op":"watch"}"#).await);
+        b.close("chat-1").await;
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
     #[test]
     fn the_helper_casts_retina_frames_of_the_same_page() {
         let js = own_browser::HELPER_JS;
