@@ -175,7 +175,9 @@ export const KIND_GUARDS = {
   // 10 since item 1192: the bubble's pictures and files open in the viewer in an aside too (two guards gone).
   // 11 since item 1192b: an aside's fork point draws the checkpoint line (classified: "fork helpers from here, checkpoint line", shared).
   // 12 since item 1192c: an aside's Fork helpers greyed with the chat's reason on a ChatGPT / Gemini chat (classified: "message tools greyed on a ChatGPT chat, with the reason", shared).
-  inAside: 12,
+  // 14 since merge 2 (2026-12-06): item 1191's two (canComment, commentBoxKey — Comment in an aside goes to the aside's
+  // box; row "comment on a selection" stays gap("comments") until the aside's selection layer is checked) on top of 1192c's 12.
+  inAside: 14,
   // 12 since item 1120: the greyed Fork button and the message tools' reasons on a ChatGPT chat, classified above.
   // 13 since the 1121 review: a ChatGPT chat's messages sent into a running reply (Rewind, Edit, Redo greyed), classified above.
   "src.chatActions": 13,
