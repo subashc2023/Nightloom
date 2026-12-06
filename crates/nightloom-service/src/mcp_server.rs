@@ -134,6 +134,17 @@ const INCOGNITO_INSTRUCTIONS: &str = "Nightloom's tools. For the whole text of a
      JavaScript shell or returns only its title, use WebFetch on that URL instead of retrying. \
      context_status says how full your context window was when this turn began.";
 
+/// Claude's browser as the user sees it (nightshift item 1203, a bug he
+/// reported 2026-12-06): a chat told him the sign-in page was "a separate
+/// window … find it in the Dock or with Cmd+Tab" — the browser is headless
+/// WebKit, shown only as a tab inside Nightloom — then ended on a plain
+/// question. Every chat this server serves (the CLI's, all of which carry
+/// the Playwright server beside this one) reads it; ~70 tokens (~330 characters).
+pub(crate) const BROWSER_INSTRUCTION: &str = " Your browser (playwright) is headless: the user \
+     sees it only as a tab inside Nightloom, from the Claude's browser chip above their message \
+     box — never a separate window, the Dock or Cmd+Tab. For a sign-in or anything needing their \
+     hands, use ask_user_to_drive if you have it; else ask them to open the chip, do it, and tell you.";
+
 /// The sentence for `send_file` (nightshift backlog 343), present only when
 /// the server serves it — a server started with `--root`. On this engine
 /// the tool is deferred and the model sees its name before its
@@ -286,6 +297,7 @@ fn instructions_for(tools: &[Box<dyn Tool>]) -> String {
     } else {
         INCOGNITO_INSTRUCTIONS.to_string()
     };
+    out.push_str(BROWSER_INSTRUCTION);
     if remembers {
         out.push_str(REMEMBER_INSTRUCTION);
     }
@@ -2652,6 +2664,21 @@ mod tests {
         assert!(with.contains("use remember"), "{with}");
         assert!(!without.contains("remember"), "{without}");
         assert!(without.contains("search_chats"));
+        // Item 1203: every chat is told where its browser is.
+        assert!(with.contains(BROWSER_INSTRUCTION) && without.contains(BROWSER_INSTRUCTION));
+    }
+
+    /// Item 1203 (his bug, 2026-12-06): a chat told him its sign-in page
+    /// was "a separate window … in the Dock or with Cmd+Tab". The sentence
+    /// names the tab inside Nightloom, the chip, and the hand-over.
+    #[test]
+    fn the_browser_sentence_names_the_tab_and_the_hand_over() {
+        let s = BROWSER_INSTRUCTION;
+        for must in ["headless", "tab inside Nightloom", "Claude's browser chip", "never a separate window", "ask_user_to_drive"] {
+            assert!(s.contains(must), "{must}: {s}");
+        }
+        // Short: it is in every chat's cached prefix (~4 characters a token).
+        assert!(s.len() < 400, "{} chars", s.len());
     }
 
     /// Backlog 405: `--incognito` parses (and implies `--no-remember`), and

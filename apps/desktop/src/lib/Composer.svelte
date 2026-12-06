@@ -229,6 +229,7 @@
   import PreviewChip from "./PreviewChip.svelte";
   import ClaudeBrowserChip from "./ClaudeBrowserChip.svelte";
   import { asideBrowserSession } from "./claudeBrowser";
+  import { asideWaitsOnHim, chatWaitsOnHim } from "./browserWaits.svelte";
   import TurnCapChip from "./TurnCapChip.svelte";
   // Item 542: under the Classic layout, 1d4ca17's browser strip.
   import ClaudeBrowserChipClassic from "./ClaudeBrowserChipClassic.svelte";
@@ -4600,7 +4601,7 @@
     <!-- The chat's preview (item 430): its dev server, up between messages. -->
     <PreviewChip chat={app.activeSessionId} />
     <!-- Claude's browser (item 508): offered once it is live; opens only on his click. -->
-    <BrowserChip chat={app.activeSessionId} />
+    <BrowserChip chat={app.activeSessionId} waiting={chatWaitsOnHim(app.activeSessionId)} />
     <!-- The message's usage cap (item 538): only while it runs under one. -->
     <TurnCapChip plain={classic()} />
   {:else if aside && app.activeSessionId}
@@ -4609,7 +4610,11 @@
     <!-- Item 1192c (blocker 2501, default): the chat's running message's usage cap, read-only — an aside spends from the same plan. -->
     <TurnCapChip plain={classic()} readonly />
     <!-- Item 919: the aside's own browser, a tab of its own in the pane. -->
-    <BrowserChip chat={asideBrowserSession(app.activeSessionId, aside.uid ?? String(aside.id))} name={asideLabel(aside)} />
+    <BrowserChip
+      chat={asideBrowserSession(app.activeSessionId, aside.uid ?? String(aside.id))}
+      name={asideLabel(aside)}
+      waiting={asideWaitsOnHim(app.activeSessionId, aside)}
+    />
   {/if}
   <!-- Item 548: under Filament IV the scheduled message is drawn in the
        transcript as his message (ScheduledBubble); Classic keeps the row. -->

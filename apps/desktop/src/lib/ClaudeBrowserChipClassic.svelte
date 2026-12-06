@@ -12,14 +12,16 @@
   import { browserTabOpen, browsers, chipShown, dismissChip, openBrowserTab, phase, readStatus, startBrowsers } from "./claudeBrowser.svelte";
 
   // Item 919: an aside's composer passes its own browser's key and name.
-  let { chat, name }: { chat: string; name?: string } = $props();
+  // Item 1203: `waiting` — the chat (or the aside) waits on him (a question or a card open), so the
+  // chip shows with its browser live even when no message is using it.
+  let { chat, name, waiting = false }: { chat: string; name?: string; waiting?: boolean } = $props();
 
   $effect(() => {
     void startBrowsers();
     void readStatus(chat);
   });
 
-  const shown = $derived(chipShown(chat));
+  const shown = $derived(chipShown(chat, waiting));
   const ph = $derived(phase(chat));
   const status = $derived(browsers.byChat[chat] ?? null);
   // Read the workspace so Open / Show follows the tab being opened or closed.

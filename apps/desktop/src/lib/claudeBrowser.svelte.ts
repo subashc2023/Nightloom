@@ -75,11 +75,14 @@ export function inUse(s: BrowserStatus | null | undefined): boolean {
  *  it (or he holds it), until he dismisses this offer. Item 557 (a bug he
  *  reported): a chat whose work is done shows no chip — the browser kept
  *  between messages for its logins, or closed after its idle time, is no
- *  news; its tab, if open, still says which. */
-export function chipShown(session: string): boolean {
+ *  news; its tab, if open, still says which. Item 1203 (a bug he reported):
+ *  except while the chat `waiting`s on him — a question or a card open in
+ *  it — with its browser live: the reply may have left a sign-in page for
+ *  him, and the chip is his way to it. */
+export function chipShown(session: string, waiting = false): boolean {
   if (!browsers.seenLive[session]) return false;
   const s = browsers.byChat[session];
-  if (!inUse(s) && s?.held_by !== "user") return false;
+  if (!inUse(s) && s?.held_by !== "user" && !waiting) return false;
   if (!s?.live) return false;
   return browsers.chipDismissed[session] !== (browsers.episode[session] ?? 0);
 }
