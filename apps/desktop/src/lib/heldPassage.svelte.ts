@@ -85,6 +85,18 @@ export function focusIsMainBox(active: Element | null): boolean {
 }
 
 /**
+ * Item 1192d (his blocker 2500): the same, for an aside's own box — the focused element is in an aside's box
+ * (`data-drop-box="aside"`) inside the nearest frame around `near` (the aside's transcript) that holds one: the
+ * aside's tab or card, never another aside's box.
+ */
+export function focusIsAsideBox(active: Element | null, near: Element | null): boolean {
+  if (!active || !near || !active.closest('[data-drop-box="aside"] .ta-wrap')) return false;
+  let frame: Element | null = near.parentElement;
+  while (frame && !frame.querySelector('[data-drop-box="aside"]')) frame = frame.parentElement;
+  return !!frame && frame.contains(active) && frame.querySelector('[data-drop-box="aside"]') === active.closest('[data-drop-box="aside"]');
+}
+
+/**
  * Item 814 (his report, 2026-11-17: "i didnt open an aside from it i copied the text and put it into
  * my textbox. and suddenly there's this aside thing"): the held passage's chip shows only once he
  * has written in the box — the question 694's Ask aside is for. A click into the box to paste what

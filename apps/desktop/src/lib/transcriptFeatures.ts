@@ -34,6 +34,7 @@ const his = (key: string, blocker: number): Where => ({ in: "mainOnly", why: APP
 const APPROVED_WHY: Record<string, string> = {
   logLines: "the chat's own log lines (continued-from, dividers, session cut, 'left it?') — an aside has no log of its own (his blocker 2499)",
   nextChat: "the next-chat hand-off line — read from the chat's lineage; an aside has none (his blocker 2499)",
+  chatgptMidTurn: "ChatGPT chat: Rewind, Edit and Redo greyed at a message sent into a running reply — an aside's box queues behind its running answer, so none is ever sent into one (his blocker 2502)",
 };
 const asideOnly: Where = { in: "asideOnly" };
 
@@ -76,7 +77,9 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "save an edit in place": gap("editReply"),
   // ~~gap("checkpoint")~~ — item 1192b: an aside's fork point draws the same always-on checkpoint line.
   "fork helpers from here, checkpoint line": shared,
-  "ask aside on a selection, aside cards": gap("askAsideInAside"),
+  // ~~gap("askAsideInAside")~~ — item 1192d (his blocker 2500): an aside's selection offers Ask aside; the new aside is
+  // a sibling off the chat (a card beside it, or a tab from a tab), quoting the passage with the aside carried.
+  "ask aside on a selection, aside cards": shared,
   "comment on a selection (item 754): chips over the chat's box": gap("comments"),
   "turn-end question card with its X (items 753, 1032, 1054)": shared,
   // ~~mainOnly("an aside runs without prompts")~~ — item 1192: an aside's tool calls ask through `asideApprovals` /
@@ -84,12 +87,14 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "approval prompts, answer hand-back": shared,
   // ~~gap("budgetStop")~~ — item 1192b: drawn in an aside's tab too (its card floats over the chat, which draws it).
   "budget stop card": shared,
-  "rewound-writes card": gap("rewoundWrites"),
-  "rewind restore-files card (item 765)": gap("rewoundWrites"),
+  // ~~gap("rewoundWrites")~~ ×2 — item 1192d: an aside's Rewind puts back the files its exchanges changed (from its own
+  // calls; its fork keeps no snapshot) and draws the same Files card for what nothing could put back.
+  "rewound-writes card": shared,
+  "rewind restore-files card (item 765)": shared,
   // ~~gap("chatgptOnly")~~ ×3 — item 1192c: a ChatGPT chat's aside draws the plan-limit line (source `planLimit`) and
   // greys Remove and Fork helpers with the chat's reasons (source `offWhy`); the mid-turn greying is narrowed.
   "message tools greyed on a ChatGPT chat, with the reason (item 1120)": shared,
-  "Rewind, Edit and Redo greyed at a message sent into a running reply on a ChatGPT chat (1121 review)": gap("chatgptMidTurn"),
+  "Rewind, Edit and Redo greyed at a message sent into a running reply on a ChatGPT chat (1121 review)": his("chatgptMidTurn", 2502),
   "ChatGPT plan-limit line (item 1120)": shared,
   // ~~"subagent groups, council chip, next-chat hand-off": gap("subagents")~~ — item 1192b: split.
   "subagent groups, council chip": shared,
@@ -100,7 +105,9 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   // Item 1192b: the model under a live answer (the aside's pick, else the chat's), and the chat's ☾ n asides pill in an aside's tab.
   "model name under a live answer": shared,
   "asides pill (☾ n) over the column": shared,
-  "tool-result images": gap("toolImages"),
+  // ~~gap("toolImages")~~ — item 1192d: kept from the aside's stream (its fork has no session file) and drawn by the
+  // same ToolImagesView under the tool row.
+  "tool-result images": shared,
   // ~~mainOnly("the chat's cache; the aside rides it")~~ — item 1192: an open gap (the box's chip is not the line).
   // ~~gap("keepWarmNotice")~~ — item 1192b: the line under an aside's latest message, for its chat's cache (`warmChat`).
   "keep-warm notice": shared,
@@ -177,7 +184,9 @@ export const KIND_GUARDS = {
   // 12 since item 1192c: an aside's Fork helpers greyed with the chat's reason on a ChatGPT / Gemini chat (classified: "message tools greyed on a ChatGPT chat, with the reason", shared).
   // 14 since merge 2 (2026-12-06): item 1191's two (canComment, commentBoxKey — Comment in an aside goes to the aside's
   // box; row "comment on a selection" stays gap("comments") until the aside's selection layer is checked) on top of 1192c's 12.
-  inAside: 14,
+  // 19 since item 1192d: Ask aside on an aside's passage (canAsk, askAboutSelection, the ⌘⇧A chord) and its held
+  // passage (holdBoxKey, holdIfIntoBox) — classified: "ask aside on a selection, aside cards", shared.
+  inAside: 19,
   // 12 since item 1120: the greyed Fork button and the message tools' reasons on a ChatGPT chat, classified above.
   // 13 since the 1121 review: a ChatGPT chat's messages sent into a running reply (Rewind, Edit, Redo greyed), classified above.
   "src.chatActions": 13,

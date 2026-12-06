@@ -1346,38 +1346,47 @@ pub fn tool_result_images(
             let Some(parts) = b["content"].as_array() else {
                 continue;
             };
-            let mut found = ToolResultImages::default();
-            for p in parts {
-                if p["type"] != "image" {
-                    continue;
-                }
-                let src = &p["source"];
-                let (Some("base64"), Some(media), Some(data)) = (
-                    src["type"].as_str(),
-                    src["media_type"].as_str(),
-                    src["data"].as_str(),
-                ) else {
-                    found.skipped += 1;
-                    continue;
-                };
-                if !media.starts_with("image/")
-                    || data.len() > TOOL_IMAGE_MAX_CHARS
-                    || found.images.len() >= TOOL_IMAGES_PER_RESULT
-                {
-                    found.skipped += 1;
-                    continue;
-                }
-                found.images.push(ToolImage {
-                    media_type: media.to_string(),
-                    data: data.to_string(),
-                });
-            }
+            let found = images_of(parts);
             if !found.images.is_empty() || found.skipped > 0 {
                 out.insert(id.to_string(), found);
             }
         }
     }
     out
+}
+
+/// The images of one `tool_result`'s block array, under the caps above —
+/// what [`tool_result_images`] reads from a session file's line, and what
+/// an aside's translator keeps from its stream (item 1192d: an aside runs
+/// `--no-session-persistence`, so its stream is the only copy).
+pub fn images_of(parts: &[Value]) -> ToolResultImages {
+    let mut found = ToolResultImages::default();
+    for p in parts {
+        if p["type"] != "image" {
+            continue;
+        }
+        let src = &p["source"];
+        let (Some("base64"), Some(media), Some(data)) = (
+            src["type"].as_str(),
+            src["media_type"].as_str(),
+            src["data"].as_str(),
+        ) else {
+            found.skipped += 1;
+            continue;
+        };
+        if !media.starts_with("image/")
+            || data.len() > TOOL_IMAGE_MAX_CHARS
+            || found.images.len() >= TOOL_IMAGES_PER_RESULT
+        {
+            found.skipped += 1;
+            continue;
+        }
+        found.images.push(ToolImage {
+            media_type: media.to_string(),
+            data: data.to_string(),
+        });
+    }
+    found
 }
 
 /// The images for `ids` from the session file at `path` and, for ids it

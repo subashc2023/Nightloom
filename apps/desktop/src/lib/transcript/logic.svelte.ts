@@ -39,7 +39,7 @@ import { requestCommentFocus } from "../commentRequest.svelte";
 import { type CommentSource } from "../passageComments";
 import { diffPassage } from "../diffPassage";
 // Item 694: a passage that gives way to the message box is held there.
-import { dropHeld, focusIsMainBox, holdPassage } from "../heldPassage.svelte";
+import { dropHeld, focusIsAsideBox, focusIsMainBox, holdPassage } from "../heldPassage.svelte";
 import { PREFERRED_CARD_HEIGHT, chooseSide, offsetsOf, type AsideAnchor } from "../asideCard";
 import { isMac } from "../platform";
 import { turnSizes } from "../tokens";
@@ -2563,7 +2563,9 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   // as the composer's own aside box already allowed. A pane still offers
   // no pill (piece 5).
   // Item 1121: the selection pill's Ask aside on a ChatGPT chat too (`engineCaps`' `asides`).
-  const canAsk = $derived(offReason(app.connection?.engine, "asides") === null && isChat);
+  // Item 1192d (his blocker 2500): in an aside too — a new aside beside it, off the chat, quoting the passage with the
+  // aside it came from (`src.nested`, the aside's own; absent while it cannot ask).
+  const canAsk = $derived(offReason(app.connection?.engine, "asides") === null && (isChat || (inAside && !!src.nested)));
   // Item 1191: an aside's reply takes comments too (asides mirror the main chat); the chips land in the aside's
   // own box (its `draftKey`), sent with its next question. A pane still offers none.
   const canComment = $derived(isChat ? !src.draftKey : inAside && !!src.draftKey);
@@ -2699,7 +2701,7 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     // Item 694: a new passage replaces the one the box holds, and is the
     // one held if it gives way to the box in turn (a copy of its range:
     // the selection's own moves with the selection).
-    if (canAsk) dropHeld(chatBoxKey());
+    if (canAsk) dropHeld(holdBoxKey());
     shownPassage = { ...p, range: p.range.cloneRange() };
     // Above the selection, or below it when the top is off the viewport
     // (then no lower than the viewport's foot); centred on it, kept
@@ -2730,10 +2732,21 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   function chatBoxKey(): string {
     return draftKey(app.activeSessionId, app.project?.id, app.pendingMode, app.pendingThread);
   }
+  /** Item 1192d: the box a passage is held for — the aside's own in an aside, else the chat's. */
+  function holdBoxKey(): string {
+    return inAside && src.draftKey ? src.draftKey : chatBoxKey();
+  }
   function holdIfIntoBox(): void {
     const last = shownPassage;
     shownPassage = null;
     if (!last || !asidePill || !canAsk) return;
+    // Item 1192d: an aside's passage is held in its own box, carrying the aside it came from; its card opens beside
+    // the others (no anchor: the passage is not in the chat's column).
+    if (inAside && src.nested) {
+      if (!focusIsAsideBox(document.activeElement, viewport)) return;
+      holdPassage(holdBoxKey(), src.nested.quote(last.quote), null);
+      return;
+    }
     if (!focusIsMainBox(document.activeElement)) return;
     holdPassage(chatBoxKey(), last.quote, anchorOf(last));
   }
@@ -2753,6 +2766,14 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   function askAboutSelection(): void {
     const pill = asidePill;
     if (!pill || !canAsk || pill.source === "diff") return;
+    // Item 1192d (his blocker 2500): from an aside, a new aside beside it quoting the passage (the aside's own path).
+    if (inAside && src.nested) {
+      const nested = src.nested;
+      document.getSelection()?.removeAllRanges();
+      asidePill = null;
+      nested.ask(nested.quote(pill.quote));
+      return;
+    }
     const anchor = anchorOfSelection();
     document.getSelection()?.removeAllRanges();
     asidePill = null;
@@ -2789,7 +2810,8 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
 
   function asideChord(e: KeyboardEvent): void {
     const primary = isMac ? e.metaKey : e.ctrlKey;
-    if (!isChat || !primary || !e.shiftKey || e.altKey || e.code !== "KeyA") return;
+    // Item 1192d: an aside's pill takes the chord too (its own Ask aside).
+    if (!(isChat || inAside) || !primary || !e.shiftKey || e.altKey || e.code !== "KeyA") return;
     if (!asidePill || !canAsk) return;
     e.preventDefault();
     askAboutSelection();

@@ -145,6 +145,9 @@ export interface AsideTurn {
   versions?: { tails: AsideTurn[][]; n: number };
   /** Item 1192c: the ChatGPT plan-limit line when that limit stopped this exchange (a ChatGPT chat's aside). */
   planLimit?: string;
+  /** Item 1192d: the images its tool calls returned, by call id — kept from the stream (the fork writes no session
+   *  file); the aside's tool rows draw them (`seedToolImages`). In memory, as `planLimit`: the store's size cap. */
+  toolImages?: Record<string, { images: { media_type: string; data: string }[]; skipped: number }>;
 }
 
 /** A moved card's place (item 734), in the chat column's px — `asideMove.ts`. */
@@ -581,6 +584,8 @@ async function runAsideInner(
     // Item 1192c: the ChatGPT plan's limit stopped it — the chat's plan-limit line, under this exchange (in memory,
     // as the chat keeps its own until its next message).
     if (res.codex_limit) t.planLimit = limitLine(res.codex_limit) ?? undefined;
+    // Item 1192d: the screenshots its tools returned, for its tool rows.
+    if (res.tool_images && Object.keys(res.tool_images).length > 0) t.toolImages = res.tool_images;
     // Item 677: the answer's read of the chat's cache, for the cache bar.
     if (!res.is_error && typeof res.sent_ms === "number" && typeof res.round_read === "number") {
       t.readAt = res.sent_ms;

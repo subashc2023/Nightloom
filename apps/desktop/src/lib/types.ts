@@ -1703,6 +1703,8 @@ export interface AsideResult {
   council_blocks?: string[];
   /** Item 1192c: a ChatGPT chat's aside stopped by the ChatGPT plan's limit (the chat's `CodexTurn.limit`). */
   codex_limit?: { resets_at: number | null };
+  /** Item 1192d: the images its tool calls returned, by call id (the fork writes no session file). */
+  tool_images?: Record<string, { images: { media_type: string; data: string }[]; skipped: number }>;
 }
 
 /** What an aside's question carries besides its words (backlog 283): the

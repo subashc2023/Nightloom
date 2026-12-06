@@ -109,6 +109,11 @@ pub struct AgentOutcome {
     /// line reported the field at all (so "none dropped" is told from "not
     /// reported").
     pub thinking_dropped: Option<u32>,
+    /// Item 1192d: the images each tool result carried, by call id — kept
+    /// only when the translator was asked to ([`Translator::keep_images`]):
+    /// an aside's fork writes no session file, so its screenshots exist
+    /// nowhere else once the stream is read.
+    pub tool_images: HashMap<String, super::cli_session::ToolResultImages>,
 }
 
 /// The usage limit that stopped a turn (nightshift backlog 164).
@@ -192,6 +197,11 @@ pub struct Translator {
     /// Where each `rate_limit_event`'s five-hour figure is written for the
     /// Agent hook (backlog 165, `brief::USAGE_FILE`); `None` writes nothing.
     pub usage_sink: Option<std::path::PathBuf>,
+    /// Item 1192d: keep each tool result's images in the outcome
+    /// (`AgentOutcome::tool_images`) — an aside's, whose fork keeps no
+    /// session file to read them from later. Off for the chat's own turns,
+    /// whose images are read from the CLI's session file.
+    pub keep_images: bool,
     outcome: AgentOutcome,
     /// The last character of the main thread's prose since its last call,
     /// result or thought — `None` when the next text starts a block of its
@@ -935,6 +945,17 @@ impl Translator {
                         .pending
                         .remove(&tool_use_id)
                         .unwrap_or_else(|| "unknown".to_string());
+                    if self.keep_images
+                        && let Some(parts) = content.as_array()
+                    {
+                        let found = super::cli_session::images_of(parts);
+                        if !found.images.is_empty() || found.skipped > 0 {
+                            self.outcome
+                                .tool_images
+                                .entry(tool_use_id.clone())
+                                .or_insert(found);
+                        }
+                    }
                     let content = flatten(&content);
                     // Backlog 590: a main-thread result is in the next prompt.
                     if nested.is_none() {
@@ -2302,6 +2323,33 @@ mod tests {
             }
             other => panic!("expected ToolDenied, got {other:?}"),
         }
+    }
+
+    /// Item 1192d: an aside's translator keeps the images its tool results
+    /// carried, by call id (its fork writes no session file); a chat turn's
+    /// does not — its images are read from the CLI's session file.
+    #[test]
+    fn an_asides_translator_keeps_its_tool_results_images() {
+        let shot = serde_json::json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_SHOT","content":[{"type":"text","text":"Took a screenshot"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}]},"parent_tool_use_id":null}).to_string();
+        let plain = serde_json::json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_TXT","content":"ok"}]},"parent_tool_use_id":null}).to_string();
+        let mut t = Translator::new();
+        t.keep_images = true;
+        let events: Vec<_> = [shot.as_str(), plain.as_str()]
+            .iter()
+            .flat_map(|l| t.push(l))
+            .collect();
+        // The stream still carries the text with the image named, as before.
+        assert!(events.iter().any(
+            |e| matches!(e, TurnEvent::ToolResult { content, .. } if content == "Took a screenshot\n[image]")
+        ));
+        let out = t.finish();
+        let got = out.tool_images.get("toolu_SHOT").expect("the screenshot is kept");
+        assert_eq!(got.images.len(), 1);
+        assert_eq!(got.images[0].media_type, "image/png");
+        assert_eq!(got.images[0].data, "iVBORw0KGgo=");
+        assert!(!out.tool_images.contains_key("toolu_TXT"));
+        let (_, chat) = drive(&[shot.as_str()]);
+        assert!(chat.tool_images.is_empty(), "a chat turn keeps none");
     }
 
     /// A structured tool result flattens to text, naming what it cannot

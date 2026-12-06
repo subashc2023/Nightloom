@@ -17,7 +17,7 @@
   import type { Attachment } from "./types";
   import { scheduleAsideSave } from "./asides.svelte";
   // Item 1056 (blocker 2392): Fork helpers from here, on an aside.
-  import { asideVersions, forkAsideAt, keepAsideVersion, showAsideVersion } from "./state/asides.svelte";
+  import { ATTACHMENTS_ONLY, asideVersions, draftAside, forkAsideAt, keepAsideVersion, showAsideVersion } from "./state/asides.svelte";
   import { asideDraftKey } from "./asides";
   import { asideWait, quietLabel } from "./asideWait";
   import { commandLine, commandTip, commandWait } from "./commandWait";
@@ -42,6 +42,8 @@
   import { modelSeen } from "./modelSeen.svelte";
   // Item 1192b: the chat's asides pill in an aside's tab — a row opens that thread's tab.
   import { openAsideTab } from "./asideSidebar.svelte";
+  import { seedToolImages } from "./toolImages.svelte";
+  import type { AsideQuote } from "./asideQuote";
 
   /**
    * An aside's thread, drawn by the chat's own transcript (item 674,
@@ -355,6 +357,11 @@
     warmChat: open ? owner : null,
     // Item 1192b: the chat's ☾ n pill over an aside's tab, as over the chat; a row opens that thread's tab.
     asidesPill: frame === "full" && open && owner ? { onbring: (id: number) => void openAsideTab(owner, id) } : null,
+    // Item 1192d (his blocker 2500): Ask aside on a passage of this aside — a new aside beside it, off the chat,
+    // quoting the passage with this aside carried; in a tab it opens in a tab of its own.
+    nested: open && onClaudeCode && !aside.draft ? { quote: nestedQuote, ask: askNested } : null,
+    // Item 1192d: its Rewind's Files card (what nothing could put back), drawn here as the chat draws its own.
+    rewoundAside: aside.uid ?? null,
     // Item 1192b: the 85% stop card in an aside's tab (the card frame floats over the chat, which draws it).
     budgetStop: frame === "full",
     // Item 1192c: the chat's greyed tools and reasons on a ChatGPT or Gemini chat (`off` in transcript/logic).
@@ -376,6 +383,24 @@
           }
         : null;
     },
+  });
+  /** Item 1192d: a passage of this aside, carrying the aside so far (its passage, its answered exchanges) — what the
+   *  new aside beside it reads, since this aside is not in the chat's context. */
+  function nestedQuote(q: AsideQuote): AsideQuote {
+    const prior = aside.turns
+      .filter((t) => t.partial.trim())
+      .map((t) => ({ question: t.question || ATTACHMENTS_ONLY, answer: t.partial }));
+    return { ...q, aside: { quote: aside.quote ? $state.snapshot(aside.quote) as AsideQuote : null, prior } };
+  }
+  function askNested(q: AsideQuote): void {
+    const a = draftAside(q, null);
+    if (a && frame === "full" && owner) void openAsideTab(owner, a.id);
+  }
+
+  // Item 1192d: the screenshots its tools returned, kept from the stream (no session file to read them from), go
+  // where the shared tool rows look — drawn under each row as the chat draws its own.
+  $effect(() => {
+    for (const t of aside.turns) for (const [id, got] of Object.entries(t.toolImages ?? {})) seedToolImages(id, got);
   });
   const View = $derived(classic() ? TranscriptClassic : Transcript);
   $effect(() => {

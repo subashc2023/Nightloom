@@ -580,11 +580,15 @@ impl ClaudeCodeAgent {
                 on_event(shown);
             }
         };
+        // Item 1192d: the fork keeps no session file, so the screenshots its
+        // tools return are kept from the stream for the aside's tool rows.
+        let mut translator = Translator::new();
+        translator.keep_images = true;
         let out = self
             .drive_as(
                 &spec,
                 Some(input),
-                Translator::new(),
+                translator,
                 false,
                 timing,
                 cancel,

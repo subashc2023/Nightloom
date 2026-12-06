@@ -24,6 +24,10 @@ export interface AsideQuote {
    *  backlog 121). Rewound and removed messages are not counted: the
    *  CLI's history no longer has them. */
   ordinal: number;
+  /** Item 1192d (his blocker 2500): selected inside an aside — the side conversation it came from (its own passage
+   *  and its exchanges so far), carried so the new aside, a sibling off the chat, can read it. `ordinal` and `role`
+   *  then count within that aside (its 2nd answer, his 1st question there). Absent: a passage of the chat. */
+  aside?: { quote: AsideQuote | null; prior: AsidePrior[] };
 }
 
 /**
@@ -36,6 +40,11 @@ export function quoteLabel(q: AsideQuote, reader: "model" | "card" = "model"): s
   const suffix =
     n % 100 >= 11 && n % 100 <= 13 ? "th" : n % 10 === 1 ? "st" : n % 10 === 2 ? "nd" : n % 10 === 3 ? "rd" : "th";
   const nth = `${n}${suffix}`;
+  // Item 1192d: a passage from an aside's exchange, counted within that aside.
+  if (q.aside) {
+    if (reader === "card") return q.role === "assistant" ? `the aside's ${nth} answer` : `your ${nth} question in the aside`;
+    return q.role === "assistant" ? `your ${nth} answer in the side conversation above` : `the user's ${nth} question in the side conversation above`;
+  }
   if (reader === "card") return q.role === "assistant" ? `its ${nth} reply` : `your ${nth} message`;
   return q.role === "assistant" ? `your ${nth} reply` : `the user's ${nth} message`;
 }
@@ -49,6 +58,7 @@ export function asideQuestion(q: AsideQuote, typed: string): string {
   const question = typed.trim() || "Explain this.";
   const passage = q.text.replace(/\s+$/, "").replace(/^\n+/, "");
   return [
+    ...asideOrigin(q),
     `The user selected this passage in the transcript, from ${quoteLabel(q)}, quoted exactly:`,
     "",
     '"""',
@@ -82,6 +92,7 @@ export function asideFollowUp(q: AsideQuote | null, prior: AsidePrior[], typed: 
   const question = typed.trim() || "Go on.";
   const fence = (text: string) => [FENCE, text.replace(/\s+$/, "").replace(/^\n+/, ""), FENCE];
   const out: string[] = ["This is a side conversation beside the chat, not part of it."];
+  if (q) out.push(...asideOrigin(q));
   if (q) {
     out.push(`It is about this passage the user selected in the transcript, from ${quoteLabel(q)}, quoted exactly:`, "", ...fence(q.text), "");
   }
@@ -90,6 +101,23 @@ export function asideFollowUp(q: AsideQuote | null, prior: AsidePrior[], typed: 
   });
   out.push("Now the user asks:", "", question);
   return out.join("\n");
+}
+
+/**
+ * Item 1192d (his blocker 2500): a passage selected inside an aside starts a new aside beside it, off the chat; the
+ * aside it came from — not part of the chat, so not in the fork's context — travels first, fenced as a follow-up's
+ * exchanges are. Nothing for a passage of the chat.
+ */
+export function asideOrigin(q: AsideQuote): string[] {
+  if (!q.aside) return [];
+  const fence = (text: string) => [FENCE, text.replace(/\s+$/, "").replace(/^\n+/, ""), FENCE];
+  const out: string[] = ["The passage below comes from an earlier side conversation (an aside) the user held beside the chat — not part of the chat. That side conversation:", ""];
+  const from = q.aside.quote;
+  if (from) out.push(`It was about this passage the user selected, from ${quoteLabel(from)}, quoted exactly:`, "", ...fence(from.text), "");
+  q.aside.prior.forEach((p, i) => {
+    out.push(`Question ${i + 1}:`, "", ...fence(p.question), "", `Your answer ${i + 1}:`, "", ...fence(p.answer), "");
+  });
+  return out;
 }
 
 /**

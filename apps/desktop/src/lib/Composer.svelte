@@ -380,10 +380,13 @@
    */
   // The line under the box when there is no connection (items 230, 873): the failure only; "connecting…" is the top bar's.
   const connectHint = $derived(app.connection ? null : composerConnectHint({ connected: false, connecting: app.connecting, launchConnectSettled: launchState.connectSettled }));
-  const held = $derived(!aside && app.connection?.engine === "claude-code" && app.events.length > 0 ? heldFor(key) : null);
-  // Never carried to another chat: switching chat (or the box going) drops it.
+  // Item 1192d (his blocker 2500): an aside's box holds a passage of its own aside too; its Ask aside asks a new aside
+  // beside it about that passage (the quote carries the aside it came from).
+  const held = $derived(
+    (aside ? asideOnEngine && !aside.draft : app.connection?.engine === "claude-code" && app.events.length > 0) ? heldFor(key) : null,
+  );
+  // Never carried to another chat: switching chat (or the box going) drops it — an aside's box too (item 1192d).
   $effect(() => {
-    if (aside) return;
     const k = key;
     return () => dropHeld(k);
   });
@@ -1229,7 +1232,8 @@
   // Backlog 383: after *Stay here* the card can come back before the re-ask mark.
   // Under handoffHere's own conditions too (review 2026-10-18): on an
   // engine that shows no card, the button would reopen nothing.
-  const handoffStayed = $derived(handoffHere && !aside && handoff.stage === "idle" && handoff.dismissedAt > 0);
+  // Item 1192d: ~~`&& !aside`~~ — an aside's box offers it too, as it draws the card itself (asides mirror the chat).
+  const handoffStayed = $derived(handoffHere && handoff.stage === "idle" && handoff.dismissedAt > 0);
   // Backlog 436: the mark the notice is compared to — the chat's own
   // percent, else the Settings percent or the 300k cap, whichever is first.
   const handoffThresholdPct = $derived(Math.round(mark(app.activeSessionId, handoff.limit) * 100));

@@ -100,6 +100,15 @@ async function flush(): Promise<void> {
   }
 }
 
+/**
+ * Item 1192d: the images an aside's tool calls returned, kept from its stream (the aside's fork writes no session
+ * file to read them from) — put where `toolImages` looks, so the shared tool row draws them as the chat draws its own.
+ */
+export function seedToolImages(id: string, got: api.ToolResultImages): void {
+  if (cache[id]?.status === "done") return;
+  cache[id] = got.images.length > 0 ? { status: "done", images: got.images, skipped: got.skipped } : { status: "none" };
+}
+
 /** A data URL for one image. */
 export function imageSrc(img: { media_type: string; data: string }): string {
   return `data:${img.media_type};base64,${img.data}`;

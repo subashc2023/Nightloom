@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolResultImages } from "./api";
-import { RETRIES, RETRY_MS, _reset, imageSrc, namesImage, toolImages } from "./toolImages.svelte";
+import { RETRIES, RETRY_MS, _reset, imageSrc, namesImage, seedToolImages, toolImages } from "./toolImages.svelte";
 
 // Backlog 434: a tool result's images, read once per call from the CLI's
 // session file, batched per render, a miss retried while the CLI writes.
@@ -60,5 +60,16 @@ describe("toolImages", () => {
 
   it("builds a data URL", () => {
     expect(imageSrc({ media_type: "image/png", data: "AAAA" })).toBe("data:image/png;base64,AAAA");
+  });
+
+  // Item 1192d: an aside's screenshots come with its answer (its fork writes no session file); seeded, the tool row
+  // draws them with no session to read — as the chat's row draws its own.
+  it("an aside's seeded images are drawn with no session file", () => {
+    seedToolImages("toolu_ASIDE", { images: [{ media_type: "image/png", data: "iVBORw0KGgo=" }], skipped: 0 });
+    const s = toolImages(null, "toolu_ASIDE");
+    expect(s.status).toBe("done");
+    expect(s.status === "done" && s.images[0]!.data).toBe("iVBORw0KGgo=");
+    seedToolImages("toolu_NONE", { images: [], skipped: 1 });
+    expect(toolImages(null, "toolu_NONE").status).toBe("none");
   });
 });
