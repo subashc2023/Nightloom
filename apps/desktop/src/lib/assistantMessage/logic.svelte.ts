@@ -10,6 +10,7 @@ import { codexWho, geminiWho } from "../pickerGroups";
 import { gemini, prettyGeminiId } from "../geminiState.svelte";
 import { type Segment, addToast, app, endContentDrag, openContent, startContentDrag, type SubagentRow } from "../state.svelte";
 import { gapLead, gapPhase, liveFor } from "../liveContext";
+import { commandLine, commandTip, commandWait, growth, tailIsGap } from "../commandWait";
 import { shortTokens } from "../contextDial";
 import { liveContextOf, stepMarksOf } from "../liveContext.svelte";
 import { type ApprovalRequest, type Usage } from "../types";
@@ -500,9 +501,24 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
   const phase = $derived.by(() => {
     if (!streaming) return null;
     const sent = since ?? startedAt;
-    return gapPhase(liveFor(liveContextOf(app.activeSessionId), sent), { sentAt: sent, ...stepMarksOf(app.activeSessionId) });
+    return gapPhase(liveFor(liveContextOf(app.activeSessionId), sent), { sentAt: sent, ...stepMarksOf(app.activeSessionId), gap: tailIsGap(segs) });
   });
-  const working = $derived(waitingLabel(waitAgents, now - (since ?? startedAt), gapLead(phase, shortTokens)));
+  // Item 1218: a command the turn waits on is named, with how long it has
+  // run — a call still running, or a background Bash once the reply has
+  // been quiet 3 s (the model's own words after the launch are not a wait).
+  let grewAt = $state(Date.now());
+  const grown = $derived(growth(segs));
+  $effect(() => {
+    void grown;
+    grewAt = Date.now();
+  });
+  const cmdWait = $derived.by(() => {
+    if (!streaming || waitAgents) return null;
+    const w = commandWait(segs, now);
+    return w && (!w.background || now - grewAt >= 3000) ? w : null;
+  });
+  const working = $derived(cmdWait ? commandLine(cmdWait, now) : waitingLabel(waitAgents, now - (since ?? startedAt), gapLead(phase, shortTokens)));
+  const workingTip = $derived(cmdWait ? commandTip(cmdWait, now) : null);
 
   // ---- The turn trace (item 564, Filament IV stage 5) ----------------------
   // Each step (a thinking block, a call) is a numbered row with a status mark
@@ -1078,6 +1094,10 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
     },
     get working() {
       return working;
+    },
+    /** Item 1218: the working row's tip while it names a command, else null. */
+    get workingTip() {
+      return workingTip;
     },
   };
 }

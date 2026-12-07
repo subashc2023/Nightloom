@@ -20,6 +20,7 @@
   import { asideVersions, forkAsideAt, keepAsideVersion, showAsideVersion } from "./state/asides.svelte";
   import { asideDraftKey } from "./asides";
   import { asideWait, quietLabel } from "./asideWait";
+  import { commandLine, commandTip, commandWait } from "./commandWait";
   import { rewindAsideWithUndo } from "./asideRewind.svelte";
   import { RESUME_MARGIN_MS, pauseLabel, resetLabel, resumeDelayMs } from "./limit";
   import { asideEvents, asideLive } from "./asideTranscript";
@@ -106,6 +107,9 @@
     return () => clearInterval(id);
   });
   const wait = $derived(asking ? asideWait(asking, now) : null);
+  // Item 1218: a quiet exchange that is waiting on a command (a call still
+  // running, or a background Bash) is not stuck — the line names the command.
+  const cmd = $derived(asking && wait?.kind === "stalled" ? commandWait(asking.segments ?? [], now) : null);
   const waitNote = $derived(
     waiting
       ? "waiting — one aside answers at a time"
@@ -381,7 +385,15 @@
 
 <View {source} {lead}>
   {#snippet afterLive()}
-    {#if asking && wait?.kind === "stalled" && !waiting}
+    {#if asking && cmd && !waiting}
+      <!-- Item 1218: not stuck — waiting on a command; it says which, and for how long. -->
+      <div class="aside-stalled aside-cmd" role="status">
+        <span use:tip={commandTip(cmd, now)}>{commandLine(cmd, now).replace(/^waiting/, "Waiting")} — the reply goes on when it ends.</span>
+        <span class="aside-stalled-row">
+          <button class="ns-btn ghost small" use:tip={"Stop this exchange\nWhat arrived stays"} onclick={() => stopAside(aside)}>Stop</button>
+        </span>
+      </div>
+    {:else if asking && wait?.kind === "stalled" && !waiting}
       <!-- Item 404: silence past ASIDE_STALL_MS is said, with a way on. -->
       <div class="aside-stalled" role="status">
         <span>Nothing has come back for {quietLabel(wait.quietMs)} — Claude Code may be stuck.</span>
