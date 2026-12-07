@@ -6203,6 +6203,11 @@
   }
   .md :global(pre) {
     overflow-x: auto;
+    /* Item 1209: a long line wraps, indent kept, continuation hung 2ch in
+       (the Mac's app.css `.markdown pre`); Copy reads the unchanged text. */
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    text-indent: 2ch each-line hanging;
     max-width: 100%;
     background: var(--sheet);
     border: 1px solid var(--line);
@@ -6252,7 +6257,7 @@
     margin: 0;
     border: 0;
     border-radius: 0;
-    overflow-wrap: normal;
+    overflow-wrap: anywhere; /* item 1209: was normal — a long line now wraps */
     -webkit-overflow-scrolling: touch;
   }
   .md :global(.code-body.more)::after {
