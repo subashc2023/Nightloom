@@ -8,6 +8,14 @@ import { app, openSession, activateTab } from "../src/lib/state.svelte";
 import { setLayout } from "../src/lib/layout.svelte";
 import { openContent } from "../src/lib/state/tabs.svelte";
 import { TYPE_BLOCKERS } from "../src/lib/typeToCompose";
+// main=1 (1211): the window-wide installs main.ts makes before the App mounts, as in the real app.
+import { installMathCopy, installMathSelection } from "../src/lib/mathCopy";
+import { installTableSelection } from "../src/lib/tableSelection";
+import { installFieldUndo } from "../src/lib/fieldUndo";
+import { installSumGhost } from "../src/lib/sumGhostField";
+import { installSelectScope } from "../src/lib/selectScope";
+import { installDiagrams } from "../src/lib/diagrams";
+import { installEvidence } from "../src/lib/evidenceTables";
 
 const q = new URLSearchParams((window as unknown as { __h9q?: string }).__h9q ?? (location.search || location.hash.slice(1)));
 const sc = q.get("sc") ?? "main";
@@ -30,11 +38,16 @@ W.__stub = async (cmd: string) => {
     case "list_projects": return [project];
     case "list_sessions": return sessions;
     case "open_session": return events;
+    // Item 1186: a tab switch opens by stamp (1211 harness repair).
+    case "door_started": return {};
+    case "codex_models": case "gemini_models": return [];
+    case "home_routes": return { cards: [], held: [], started: [] };
+    case "open_session_since": return { events, stamp: "s1" };
     case "providers": return [{ kind: "anthropic", available: true, default_model: "claude-opus-5-5", key_source: "stored" }];
     case "schedule_probe": return { due_ms: [], limit_ms: null };
     case "list_proposals": case "named_files": case "for_you_files": case "search_backends": case "centre_proposals": case "centre_dream_commits": case "turn_usage": case "list_threads": case "nightshift_projects": case "list_notes":
       return [];
-    default: return null;
+    default: ((W.__unknown ??= []) as string[]).push(cmd); return null;
   }
 };
 
@@ -89,9 +102,20 @@ function where(el: Element | null): string {
 async function run() {
   document.head.insertAdjacentHTML("beforeend", "<style>*,*::before,*::after{animation:none!important;transition:none!important}</style>");
   if (q.get("classic") === "1") setLayout("classic");
+  if (q.get("main") !== "0") {
+    installMathCopy();
+    installMathSelection();
+    installTableSelection();
+    installFieldUndo();
+    installSumGhost();
+    installDiagrams({ copy: () => {} });
+    installEvidence();
+    installSelectScope();
+  }
   mount(App, { target: document.getElementById("app")! });
   flushSync();
-  await wait(350);
+  // boot=<ms>: the App's own start-up reads land first (slow under load; 1211 harness repair).
+  await wait(Number(q.get("boot") ?? 350));
   app.projects = [project] as unknown as typeof app.projects;
   app.project = project as unknown as typeof app.project;
   app.sessions = sessions as unknown as typeof app.sessions;

@@ -415,7 +415,7 @@
 <svelte:window onkeydown={windowKeys} />
 
 {#if open}
-  <div class="find-bar" bind:this={bar} role="search" aria-label="Find in page">
+  <div class="find-bar" data-find-in-page bind:this={bar} role="search" aria-label="Find in page">
     <input data-no-swap autocorrect="off" autocapitalize="off"
       class="find-field"
       bind:this={field}

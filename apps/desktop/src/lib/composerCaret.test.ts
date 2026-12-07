@@ -344,7 +344,7 @@ describe("focus lands in the box", () => {
   });
 
   it("never takes the focus from a modal, the find bar, a menu or another field", () => {
-    const blockers = ['[aria-modal="true"]', ".settings-overlay", ".find-bar", '[role="menu"]', '[role="dialog"]', ".scrim"];
+    const blockers = ['[aria-modal="true"]', ".settings-overlay", "[data-find-in-page]", '[role="menu"]', '[role="dialog"]', ".scrim"];
     for (const b of blockers) {
       const s = setup();
       setDraftText("a", "x");
@@ -409,7 +409,7 @@ describe("⌘L", () => {
   it("works from the find bar or another field, not under a modal or from the terminal", () => {
     const d = new FakeDoc();
     d.activeElement = new FakeEl("INPUT", [], "text").in(new FakeEl("DIV", ["find-bar"]));
-    d.open.add(".find-bar");
+    d.open.add("[data-find-in-page]");
     expect(mayCmdL(d)).toBe(true);
     d.open.add(".settings-overlay");
     expect(mayCmdL(d)).toBe(false);

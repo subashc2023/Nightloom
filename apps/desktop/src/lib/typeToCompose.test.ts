@@ -140,7 +140,7 @@ describe("focusKindOf", () => {
 
 describe("TYPE_BLOCKERS", () => {
   it("covers modals, dialogs, menus, the find bar and the palette", () => {
-    for (const s of ['[aria-modal="true"]', '[role="dialog"]', '[role="menu"]', ".find-bar", ".pal", ".settings-overlay"])
+    for (const s of ['[aria-modal="true"]', '[role="dialog"]', '[role="menu"]', "[data-find-in-page]", ".pal", ".settings-overlay"])
       expect(TYPE_BLOCKERS).toContain(s);
   });
 });
