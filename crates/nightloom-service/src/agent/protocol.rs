@@ -305,6 +305,11 @@ pub(super) struct ApiMessage {
     /// carried no such field (an older CLI); an empty list when it did.
     #[serde(default)]
     pub input_transformations: Option<Vec<serde_json::Value>>,
+    /// Item 1198: `"refusal"` on the frame Claude Code writes when the
+    /// API's safety classifier stopped the reply (2.1.337 sets it on its
+    /// synthetic error message); otherwise unread.
+    #[serde(default)]
+    pub stop_reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -379,9 +384,20 @@ pub(super) enum StreamEv {
     MessageDelta {
         #[serde(default)]
         usage: Option<RawUsage>,
+        /// Item 1198: the round's `stop_reason`, read for `"refusal"` —
+        /// the API's safety classifier ending the stream.
+        #[serde(default)]
+        delta: Option<DeltaHead>,
     },
     #[serde(other)]
     Other,
+}
+
+/// The `delta` of a `message_delta`: its stop reason alone (item 1198).
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct DeltaHead {
+    #[serde(default)]
+    pub stop_reason: Option<String>,
 }
 
 /// The head of a `message_start`: its usage alone (backlog 590).

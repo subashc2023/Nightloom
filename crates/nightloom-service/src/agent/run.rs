@@ -1331,6 +1331,7 @@ impl ClaudeCodeAgent {
             // the log's stop reason stays what a kill always left it.
             outcome.is_error = false;
             outcome.api_error = None;
+            outcome.refused = false;
             outcome
                 .notices
                 .retain(|n| n != "ended: error_during_execution");
