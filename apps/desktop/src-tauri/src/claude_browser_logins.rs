@@ -94,7 +94,11 @@ pub async fn claude_browser_fill_options(
             return (ready, Vec::new(), None);
         }
         if !url.starts_with("http") {
-            return (ready, Vec::new(), Some("This page is not a website.".to_string()));
+            return (
+                ready,
+                Vec::new(),
+                Some("This page is not a website.".to_string()),
+            );
         }
         match vault.logins_for(&url) {
             Ok(l) if l.is_empty() => (ready, l, Some("No saved login matches this site.".into())),

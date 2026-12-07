@@ -66,7 +66,9 @@ pub fn requested_host(input: &Value) -> Result<String, String> {
         .unwrap_or_default();
     let h = normal_host(raw);
     if h.is_empty() || h.starts_with('-') || !h.contains('.') {
-        return Err("use_saved_login needs `host`: the sign-in page's site, like github.com.".into());
+        return Err(
+            "use_saved_login needs `host`: the sign-in page's site, like github.com.".into(),
+        );
     }
     Ok(h)
 }
@@ -91,8 +93,14 @@ pub fn normal_host(raw: &str) -> String {
         .rsplit('@')
         .next()
         .unwrap_or_default();
-    let host = host.split(':').next().unwrap_or_default().to_ascii_lowercase();
-    host.strip_prefix("www.").map(str::to_string).unwrap_or(host)
+    let host = host
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    host.strip_prefix("www.")
+        .map(str::to_string)
+        .unwrap_or(host)
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
         .collect()
@@ -147,7 +155,12 @@ pub fn revoke_always(chat_dir: &Path, host: &str) -> std::io::Result<()> {
 
 /// The turn filled `host` as `username` (`partial`: the page had no
 /// password field, a two-step sign-in): the tool reads it once.
-pub fn note_filled(chat_dir: &Path, host: &str, username: &str, partial: bool) -> std::io::Result<()> {
+pub fn note_filled(
+    chat_dir: &Path,
+    host: &str,
+    username: &str,
+    partial: bool,
+) -> std::io::Result<()> {
     let mut m: std::collections::BTreeMap<String, Value> = read_map(&chat_dir.join(FILLED_FILE));
     m.insert(
         host.to_string(),
@@ -210,7 +223,10 @@ pub async fn fill_with(
                 .map_err(|_| "Bitwarden could not be read".to_string())??;
             let found: Vec<_> = all
                 .into_iter()
-                .filter(|l| want.as_deref().is_none_or(|u| l.username.eq_ignore_ascii_case(u)))
+                .filter(|l| {
+                    want.as_deref()
+                        .is_none_or(|u| l.username.eq_ignore_ascii_case(u))
+                })
                 .collect();
             match found.as_slice() {
                 [] => {

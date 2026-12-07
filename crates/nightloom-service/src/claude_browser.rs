@@ -456,8 +456,7 @@ impl Browsers {
         if let Some(file) = entry.logins().filter(|f| logins::prepare(f).is_ok()) {
             cmd.arg(file);
         }
-        cmd
-            .stdin(std::process::Stdio::piped())
+        cmd.stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true)
@@ -674,10 +673,7 @@ impl Browsers {
             _ => return Err("the browser did not answer the fill".into()),
         };
         if v["ok"] != true {
-            return Err(v["why"]
-                .as_str()
-                .unwrap_or("the fill failed")
-                .to_string());
+            return Err(v["why"].as_str().unwrap_or("the fill failed").to_string());
         }
         Ok(Filled {
             user: v["user"] == true,
@@ -703,8 +699,11 @@ impl Browsers {
         let entries: Vec<Arc<Entry>> = self.entries.lock().unwrap().values().cloned().collect();
         for e in entries {
             if e.logins().as_deref() == Some(file) {
-                self.send(&e, json!({"op": "forget", "site": site.unwrap_or_default()}))
-                    .await;
+                self.send(
+                    &e,
+                    json!({"op": "forget", "site": site.unwrap_or_default()}),
+                )
+                .await;
             }
         }
         Ok(left)

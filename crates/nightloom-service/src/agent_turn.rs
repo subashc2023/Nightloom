@@ -1108,9 +1108,7 @@ async fn turn_body(
             let answer = match (&login_ask, answer) {
                 (
                     Some(Ok(host)),
-                    Some(
-                        a @ (Answer::Allow { .. } | Answer::AllowForChat { .. }),
-                    ),
+                    Some(a @ (Answer::Allow { .. } | Answer::AllowForChat { .. })),
                 ) => {
                     use crate::saved_login::{self as sl, LoginPick, Outcome};
                     let (always_now, picked) = match &a {
@@ -1161,7 +1159,9 @@ async fn turn_body(
                                     grant: None,
                                 },
                                 Err(e) => Answer::Deny {
-                                    reason: sl::not_filled(&format!("Nightloom could not note it ({e})")),
+                                    reason: sl::not_filled(&format!(
+                                        "Nightloom could not note it ({e})"
+                                    )),
                                 },
                             }
                         }

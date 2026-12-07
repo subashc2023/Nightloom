@@ -1306,7 +1306,9 @@ pub async fn serve(
         tools.push(Box::new(crate::secret::RequestSecret::new(dir.clone())));
         // `use_saved_login` (item 1204): beside it, the same way — wherever
         // the chat's directory is named, so the list never changes per chat.
-        tools.push(Box::new(crate::saved_login::UseSavedLogin::new(dir.clone())));
+        tools.push(Box::new(crate::saved_login::UseSavedLogin::new(
+            dir.clone(),
+        )));
     }
     // Home's Reminders writer (item 872): where Home's stage is served (a
     // chat of Home's that writes), with the app's socket when it named

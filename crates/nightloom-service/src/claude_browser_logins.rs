@@ -169,11 +169,19 @@ pub fn forget(file: &Path, site: Option<&str>) -> std::io::Result<Vec<SavedSite>
                 a.retain(|c| !same_site(&site_of(c["domain"].as_str().unwrap_or_default()), &want));
             }
             if let Some(a) = v["origins"].as_array_mut() {
-                a.retain(|o| !same_site(&host_of_origin(o["origin"].as_str().unwrap_or_default()), &want));
+                a.retain(|o| {
+                    !same_site(
+                        &host_of_origin(o["origin"].as_str().unwrap_or_default()),
+                        &want,
+                    )
+                });
             }
         }
     }
-    write_private(file, &serde_json::to_vec(&v).map_err(std::io::Error::other)?)?;
+    write_private(
+        file,
+        &serde_json::to_vec(&v).map_err(std::io::Error::other)?,
+    )?;
     Ok(sites(file))
 }
 
@@ -231,13 +239,26 @@ mod tests {
             ["api.github.com", "example.org", "github.com"]
         );
         let left = forget(&f, Some("github.com")).unwrap();
-        assert_eq!(left.iter().map(|x| x.site.as_str()).collect::<Vec<_>>(), ["example.org"]);
+        assert_eq!(
+            left.iter().map(|x| x.site.as_str()).collect::<Vec<_>>(),
+            ["example.org"]
+        );
         assert_eq!(left[0].storage, 1);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
-            assert_eq!(std::fs::metadata(f.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(
+                std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            assert_eq!(
+                std::fs::metadata(f.parent().unwrap())
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
         }
         assert!(forget(&f, None).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&d);

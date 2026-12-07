@@ -65,7 +65,10 @@ struct LoginEnv {
 #[async_trait::async_trait]
 impl TurnEnv for LoginEnv {
     fn event(&self, _chat: &str, event: &TurnEvent) {
-        self.sent.lock().unwrap().push(serde_json::to_string(event).unwrap());
+        self.sent
+            .lock()
+            .unwrap()
+            .push(serde_json::to_string(event).unwrap());
     }
     fn notice(&self, text: String) {
         self.sent.lock().unwrap().push(text);
@@ -90,7 +93,10 @@ impl TurnEnv for LoginEnv {
         host: &str,
         pick: &LoginPick,
     ) -> Result<FilledLogin, String> {
-        self.fills.lock().unwrap().push((host.to_string(), pick.clone()));
+        self.fills
+            .lock()
+            .unwrap()
+            .push((host.to_string(), pick.clone()));
         self.typed.lock().unwrap().push(FAKE_PW.to_string());
         Ok(FilledLogin {
             item_id: "item-1".into(),
@@ -159,7 +165,11 @@ async fn turn(r: &mut Rig, answer: Answer) {
         &r.env,
     )
     .await;
-    assert!(matches!(end, Ok(AgentTurnEnd::Done { .. })), "{:?}", end.err());
+    assert!(
+        matches!(end, Ok(AgentTurnEnd::Done { .. })),
+        "{:?}",
+        end.err()
+    );
 }
 
 fn decision(r: &Rig) -> String {
@@ -186,8 +196,15 @@ async fn allow_fills_and_the_tool_says_the_username_only() {
     assert_eq!(cards.len(), 1, "{cards:?}");
     assert!(cards[0].contains(GATE_MATCHER) && cards[0].contains("github.com"));
     let fills = r.env.fills.lock().unwrap().clone();
-    assert_eq!(fills, [("github.com".to_string(), LoginPick::Account(None))]);
-    assert!(decision(&r).contains(r#""decision":"allow""#), "{}", decision(&r));
+    assert_eq!(
+        fills,
+        [("github.com".to_string(), LoginPick::Account(None))]
+    );
+    assert!(
+        decision(&r).contains(r#""decision":"allow""#),
+        "{}",
+        decision(&r)
+    );
     let said = tool_says(&r).await.unwrap();
     assert!(said.starts_with("Filled as octo on github.com"), "{said}");
     assert!(!said.contains(FAKE_PW));
@@ -198,7 +215,10 @@ async fn allow_fills_and_the_tool_says_the_username_only() {
     let h = history(&r.ask_dir);
     assert_eq!(h.len(), 1);
     assert_eq!(h[0].outcome, Outcome::AllowedOnce);
-    assert!(always(&r.ask_dir).is_empty(), "once keeps no standing allow");
+    assert!(
+        always(&r.ask_dir).is_empty(),
+        "once keeps no standing allow"
+    );
     let _ = std::fs::remove_dir_all(&r.root);
 }
 
@@ -214,7 +234,11 @@ async fn deny_fills_nothing_and_the_tool_says_declined() {
     .await;
     assert_eq!(r.env.cards.lock().unwrap().len(), 1);
     assert!(r.env.fills.lock().unwrap().is_empty(), "nothing filled");
-    assert!(decision(&r).contains(r#""decision":"deny""#), "{}", decision(&r));
+    assert!(
+        decision(&r).contains(r#""decision":"deny""#),
+        "{}",
+        decision(&r)
+    );
     assert_eq!(tool_says(&r).await.unwrap_err(), DECLINED);
     assert_eq!(history(&r.ask_dir)[0].outcome, Outcome::Denied);
     let _ = std::fs::remove_dir_all(&r.root);
@@ -237,9 +261,18 @@ async fn always_for_this_site_fills_the_next_call_with_no_card() {
     assert!(always_for(&r.ask_dir, "github.com").is_some());
     let _ = tool_says(&r).await.unwrap();
     // The next call: no card, the kept item filled.
-    turn(&mut r, Answer::Deny { reason: "unused".into() }).await;
+    turn(
+        &mut r,
+        Answer::Deny {
+            reason: "unused".into(),
+        },
+    )
+    .await;
     assert_eq!(r.env.cards.lock().unwrap().len(), 1, "no second card");
-    assert_eq!(r.env.fills.lock().unwrap()[1].1, LoginPick::Item("item-1".into()));
+    assert_eq!(
+        r.env.fills.lock().unwrap()[1].1,
+        LoginPick::Item("item-1".into())
+    );
     assert!(tool_says(&r).await.unwrap().starts_with("Filled as octo"));
     let h = history(&r.ask_dir);
     assert_eq!(h[0].outcome, Outcome::ByAlways);

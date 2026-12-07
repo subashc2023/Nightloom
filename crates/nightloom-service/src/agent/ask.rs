@@ -688,7 +688,10 @@ impl AskDir {
             };
         };
         std::fs::create_dir_all(&self.dir)?;
-        write_atomic(&path, &serde_json::to_vec(&serde_json::json!({ "url": url }))?)
+        write_atomic(
+            &path,
+            &serde_json::to_vec(&serde_json::json!({ "url": url }))?,
+        )
     }
 
     /// The page a password was filled into, if still open (item 1204).

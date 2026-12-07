@@ -117,8 +117,8 @@ impl Vault {
         let item: Value = serde_json::from_str(out.trim())
             .map_err(|_| "Bitwarden's answer could not be read.".to_string())?;
         let login = item.get("login");
-        let password = nonempty(login.and_then(|l| l.get("password")))
-            .ok_or("That item has no password.")?;
+        let password =
+            nonempty(login.and_then(|l| l.get("password"))).ok_or("That item has no password.")?;
         Ok(LoginValues {
             username: nonempty(login.and_then(|l| l.get("username"))).unwrap_or_default(),
             password,

@@ -48,13 +48,19 @@ fn page_server() -> (u16, Seen) {
                 if r.read_line(&mut h).is_err() || h.trim().is_empty() {
                     break;
                 }
-                if let Some(v) = h.strip_prefix("Cookie:").or_else(|| h.strip_prefix("cookie:")) {
+                if let Some(v) = h
+                    .strip_prefix("Cookie:")
+                    .or_else(|| h.strip_prefix("cookie:"))
+                {
                     cookie = v.trim().to_string();
                 }
             }
             s.lock().unwrap().push((path.clone(), cookie));
             let (extra, body) = if path.starts_with("/set") {
-                (format!("Set-Cookie: {COOKIE}; Path=/; Max-Age=3600\r\n"), "<p>set</p>".to_string())
+                (
+                    format!("Set-Cookie: {COOKIE}; Path=/; Max-Age=3600\r\n"),
+                    "<p>set</p>".to_string(),
+                )
             } else if path.starts_with("/login") {
                 (
                     String::new(),
@@ -141,16 +147,26 @@ async fn a_login_saved_by_one_launch_is_in_the_next_for_the_project_only() {
     let a = ask_dir(&root, "p1", "chat-a");
     started(&b, "chat-a", &a).await;
     goto(&b, "chat-a", &format!("{base}/set")).await;
-    assert!(until(20, || saw(&seen, "/set").is_some()).await, "the page loaded");
+    assert!(
+        until(20, || saw(&seen, "/set").is_some()).await,
+        "the page loaded"
+    );
     tokio::time::sleep(Duration::from_millis(500)).await;
     b.close("chat-a").await;
     let file = root.join("projects/p1/browser-logins/state.json");
     assert!(until(10, || file.exists()).await, "saved at close");
     {
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(
-            std::fs::metadata(file.parent().unwrap()).unwrap().permissions().mode() & 0o777,
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::metadata(file.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
             0o700
         );
     }
@@ -164,7 +180,10 @@ async fn a_login_saved_by_one_launch_is_in_the_next_for_the_project_only() {
     goto(&b, "chat-a2", &format!("{base}/check-same")).await;
     assert!(until(20, || saw(&seen, "/check-same").is_some()).await);
     let c = saw(&seen, "/check-same").unwrap();
-    assert!(c.contains(COOKIE), "the same project's next launch sent {c:?}");
+    assert!(
+        c.contains(COOKIE),
+        "the same project's next launch sent {c:?}"
+    );
 
     // Another project: signed in to nothing.
     let other = ask_dir(&root, "p2", "chat-b");
@@ -224,7 +243,9 @@ fn hits_under(dir: &Path, needle: &str) -> Vec<String> {
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
-            } else if String::from_utf8_lossy(&std::fs::read(&p).unwrap_or_default()).contains(needle) {
+            } else if String::from_utf8_lossy(&std::fs::read(&p).unwrap_or_default())
+                .contains(needle)
+            {
                 hits.push(p.display().to_string());
             }
         }
@@ -243,7 +264,9 @@ async fn a_fill_from_a_stand_in_bw_reaches_the_field_and_nothing_else() {
     let vault = Arc::new(fake_bw(&bwdir));
     let events: Arc<Mutex<Vec<String>>> = Arc::default();
     let ev = events.clone();
-    b.set_on_event(Arc::new(move |_, e| ev.lock().unwrap().push(format!("{e:?}"))));
+    b.set_on_event(Arc::new(move |_, e| {
+        ev.lock().unwrap().push(format!("{e:?}"))
+    }));
     let (port, seen) = page_server();
     let a = ask_dir(&root, "p1", "chat-f");
     started(&b, "chat-f", &a).await;
@@ -264,12 +287,19 @@ async fn a_fill_from_a_stand_in_bw_reaches_the_field_and_nothing_else() {
     assert_eq!(done.username, "octo@example.com");
     assert!(!done.partial);
     // The page's own script saw the password in its field.
-    assert!(until(10, || saw(&seen, &format!("/got?p={FAKE_PW}")).is_some()).await, "{:?}", seen.lock().unwrap());
+    assert!(
+        until(10, || saw(&seen, &format!("/got?p={FAKE_PW}")).is_some()).await,
+        "{:?}",
+        seen.lock().unwrap()
+    );
     // The model's answer, through the tool, names the account only.
     crate::saved_login::note_filled(&a, "127.0.0.1", &done.username, done.partial).unwrap();
     use nightloom_core::tool::Tool as _;
     let said = crate::saved_login::UseSavedLogin::new(&a)
-        .call(serde_json::json!({"host": "127.0.0.1"}), &nightloom_core::tool::CancellationToken::new())
+        .call(
+            serde_json::json!({"host": "127.0.0.1"}),
+            &nightloom_core::tool::CancellationToken::new(),
+        )
         .await
         .unwrap();
     assert!(said.starts_with("Filled as octo@example.com"), "{said}");

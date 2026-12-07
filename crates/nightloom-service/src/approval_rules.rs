@@ -322,9 +322,7 @@ pub fn check(tool: &str, text: &str) -> Result<(), String> {
         return Err("Asking for a secret always shows its card; a rule cannot answer it.".into());
     }
     if tool == crate::mcp_server::mcp_name(crate::saved_login::TOOL_NAME) {
-        return Err(
-            "Filling a saved login always shows its card; a rule cannot answer it.".into(),
-        );
+        return Err("Filling a saved login always shows its card; a rule cannot answer it.".into());
     }
     if tool == crate::mcp_server::mcp_name(crate::home::drive::TOOL) {
         return Err(
