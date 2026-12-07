@@ -58,9 +58,9 @@ export const ASIDE_GAPS: Record<string, string> = {
   // ~~versions: "‹ n/N › on an edited message (and the in-place versions of item 1117) — an aside's edit or Ask again replaces the old exchange in place, so there is nothing to step back to"~~ — closed 2026-12-05 (item 1192c): Edit / Ask again keep what they replaced (AsideTurn.versions, stored), the shared ‹ n/N › steps through them; aside1056parity.dom.test.ts asserts it.
   editReply: "edit a reply's text, remove one block, save an edit in place, restore — the chat edits its own log; an aside has only Edit/Rewind/Retry of his message and Remove exchange",
   // ~~checkpoint: "the checkpoint line under his message and its fork marker — an aside's fork helpers are its own (item 1056), the chat's checkpoint line is not drawn"~~ — closed 2026-12-05 (item 1192b), shared code; aside1056parity.dom.test.ts asserts it.
-  askAsideInAside: "Ask aside on a selection inside an aside (an aside of an aside) — the selection layer mounts in the chat only; items 1190/1191 are reworking it",
+  // ~~askAsideInAside: "Ask aside on a selection inside an aside (an aside of an aside) — the selection layer mounts in the chat only; items 1190/1191 are reworking it"~~ — closed 2026-12-06 (item 1220): the pill's Ask aside in an aside's reply opens a new aside that starts from that aside's context (`TranscriptSource.askFrom`, `asideParentOf`), and so does the box's Ask aside (`AsideAsk.parent`); aside1220branch.test.ts asserts both.
   comments: "Comment on a selection, the comment chips and the yellow highlight — item 1191 (in progress, w-1190)",
-  heldPassage: "the held passage (text Ask aside took from the transcript waits in the box) — tied to Ask aside inside an aside",
+  // ~~heldPassage: "the held passage (text Ask aside took from the transcript waits in the box) — tied to Ask aside inside an aside"~~ — closed 2026-12-06 (item 1220): a passage of an aside's reply is held for that aside's box (`focusIsAsideBox`), its chip shows there, and the box's Ask aside asks about it.
   toolImages: "screenshots and images a tool returned, under its row — read from the chat's session file; an aside has none of its own yet (needs the aside fork's session file, a backend change)",
   // ~~liveModel: "the model name under an answer while it runs — an aside shows it once the answer lands"~~ — closed 2026-12-05 (item 1192b), shared code; aside1056parity.dom.test.ts asserts it.
   // ~~subagents: "subagent groups, the council chip on a reply, the next-chat hand-off line — not wired for an aside's answer"~~ — item 1192b:
@@ -171,7 +171,8 @@ export const ASIDE_BEHAVIOURS: Record<string, { tab: Parity; card: Parity; where
   palette: { tab: "same", card: "same", where: "App.svelte ⌘K/⌘P: the window's, not a box's" },
   ghost: { tab: "fixed-853", card: "fixed-853", where: "item 1056: Composer ghost — the chat's prediction (blocker 2392)" },
   // ~~n/a~~ rows below became ASIDE_GAPS keys (item 1192): an agent's reason no longer writes one off.
-  heldPassage: { tab: "gap: heldPassage", card: "gap: heldPassage", where: "Composer held (item 694)" },
+  // ~~heldPassage: { tab: "gap: heldPassage", card: "gap: heldPassage", … }~~ — item 1220.
+  heldPassage: { tab: "same", card: "same", where: "Composer held (item 694); an aside's box holds a passage of its reply since item 1220" },
   // ~~passageComments: gap: comments~~ — merge 2026-12-06: item 1191 landed (an aside's box takes Comment chips).
   passageComments: { tab: "same", card: "same", where: "Composer comments (item 754); an aside's box since item 1191 — the chip goes with its next question" },
   // ~~prewarm: { tab: "gap: prewarm", card: "gap: prewarm", where: "prewarm.ts wantsWarm" }~~ — item 1192c.
@@ -187,8 +188,8 @@ export const ASIDE_BEHAVIOURS: Record<string, { tab: Parity; card: Parity; where
 export const COMPOSER_ASIDE_GATES: { match: string; behaviour: string; why: string }[] = [
   { match: "if (aside) await submitAsideCouncil(", behaviour: "council", why: "both: /council sends to this box's council — the aside's own (item 1056, blocker 2392), the chat's" },
   { match: "aside.suggestion = null;", behaviour: "ghost", why: "both: each box drops its own prediction — the aside's own (item 1056, blocker 2392), the chat's" },
-  { match: "return () => dropHeld(k);", behaviour: "heldPassage", why: "chat-only: ASIDE_BEHAVIOURS.heldPassage" },
-  { match: "untrack(() => dropHeld(key));", behaviour: "heldPassage", why: "chat-only: ASIDE_BEHAVIOURS.heldPassage" },
+  // ~~{ match: "return () => dropHeld(k);" / "untrack(() => dropHeld(key));", why: "chat-only" }~~ — item 1220: both boxes
+  // hold a passage, so neither effect is gated on `aside` any more.
   { match: "noteThread(chat, slug)", behaviour: "handoff", why: "chat-only: the hand-off tracking runs once, in the chat's box; an aside's box shows its card (item 1056)" },
   { match: "refreshThreadFlags(boundThread)", behaviour: "handoff", why: "chat-only: the hand-off tracking runs once, in the chat's box; an aside's box shows its card (item 1056)" },
   { match: "probeCodeProject(chat, root)", behaviour: "handoff", why: "chat-only: the hand-off tracking runs once, in the chat's box; an aside's box shows its card (item 1056)" },

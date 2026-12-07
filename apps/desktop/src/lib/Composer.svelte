@@ -263,6 +263,8 @@
   import { insertQuote, replyRequest, takeReply } from "./replyQuote.svelte";
   // Item 694: the passage highlighted before he came to the box.
   import { boxAsideArgs, dropHeld, dropHeldOnPaste, heldChip, heldFor, heldLabel } from "./heldPassage.svelte";
+  // Item 1220: an aside asked from an aside's box shows beside it (a tab when its parent is in one).
+  import { showBranch } from "./asideSidebar.svelte";
   import { quoteLabel } from "./asideQuote";
   import { composerFocus, dismissRewoundOffer, rewoundOffer, takeOffered } from "./rewindDraft.svelte";
   import { CaretKeeper, clampSel, mayAutoFocus } from "./composerCaret";
@@ -380,16 +382,19 @@
    */
   // The line under the box when there is no connection (items 230, 873): the failure only; "connecting…" is the top bar's.
   const connectHint = $derived(app.connection ? null : composerConnectHint({ connected: false, connecting: app.connecting, launchConnectSettled: launchState.connectSettled }));
-  const held = $derived(!aside && app.connection?.engine === "claude-code" && app.events.length > 0 ? heldFor(key) : null);
-  // Never carried to another chat: switching chat (or the box going) drops it.
+  // Item 1220: an aside's box holds a passage of the aside's reply too (keyed by its own draft key), and its Ask aside
+  // asks a new aside about it, from the aside's context.
+  const held = $derived(
+    aside ? (offReason(app.connection?.engine, "asides") === null ? heldFor(key) : null) : app.connection?.engine === "claude-code" && app.events.length > 0 ? heldFor(key) : null,
+  );
+  // Never carried to another chat: switching chat (or the box going) drops it. Item 1220: an aside's box the same.
   $effect(() => {
-    if (aside) return;
     const k = key;
     return () => dropHeld(k);
   });
-  // The chat's turn starting drops it: the turn did not take it.
+  // The chat's turn starting drops it: the turn did not take it. Item 1220: an aside's answer starting, in its box.
   $effect(() => {
-    if (aside || !app.busy) return;
+    if (!(aside ? asideBusy : app.busy)) return;
     untrack(() => dropHeld(key));
   });
   const draft = $derived(readDraft(key));
@@ -2924,7 +2929,13 @@
     launch("aside", boxElement(ta));
     clearDraft(key, sendableComments(cs).length > 0);
     afterSend(key);
-    await askAside(words, quote, null, { attachments: chips, anchor });
+    // Item 1220: from an aside's box, a new aside that starts from this aside's context (the chat, then this aside).
+    const from = aside;
+    await askAside(words, quote, null, {
+      attachments: chips,
+      anchor,
+      ...(from ? { parent: from, onOpen: (child: Aside) => showBranch(app.activeSessionId, from, child) } : {}),
+    });
   }
 
   /*

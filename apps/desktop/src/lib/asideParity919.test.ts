@@ -77,7 +77,8 @@ const DECISIONS: Record<string, string> = {
   // ~~"n/a: as its branch"~~ — item 1192
   "T.isChat && app.checkpoint && checkpointOwner(T.userIndexes, app.checkpoint) === item.index > Icon": "within: T.isChat && app.checkpoint && checkpointOwner(T.userIndexes, app.checkpoint) === item.index",
   // ~~"n/a: the layer that draws asides over the chat; an aside does not hold asides of its own"~~ — item 1192
-  "T.isChat > AsideLayer": "gap: askAsideInAside",
+  // ~~"gap: askAsideInAside"~~ — item 1220: an aside's pill opens a new aside (a card over the chat's layer, or a tab).
+  "T.isChat > AsideLayer": "counterpart: lib/AsideTranscript.svelte :: const child = draftAside(quote, null, aside);",
   // --- the shared transcript (Transcript.svelte / TranscriptClassic.svelte) ---
   // ~~"n/a: a checkpoint fork starts from the chat's own messages; an aside's exchanges are not the chat's log (104)"~~ — item 1192
   // ~~"gap: checkpoint"~~ — item 1192b: the aside's fork point draws the same line in the else-if beside it.

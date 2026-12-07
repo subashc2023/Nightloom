@@ -190,6 +190,12 @@
           <span class="aside-view-of" use:tip={`An aside of “${chatName}”: answered from that chat's context, never part of it`}
             >of <em>{chatName}</em></span
           >
+          {#if aside?.parent}
+            <!-- Item 1220: an aside asked from inside an aside names the aside it came from. -->
+            <span class="aside-view-of" use:tip={`Asked from the aside “${aside.parent.label}”\nStarts from its context: the chat, then that aside`}
+              >from <em>{aside.parent.label}</em></span
+            >
+          {/if}
           {#if aside?.quote}
             <span class="aside-about"><Icon name="reply" size={11} />about {quoteLabel(aside.quote, "card")}</span>
           {/if}
@@ -261,6 +267,12 @@
           <span class="aside-view-of" use:tip={`An aside of “${chatName}”: answered from that chat's context, never part of it`}
             >of <em>{chatName}</em></span
           >
+          {#if aside?.parent}
+            <!-- Item 1220: an aside asked from inside an aside names the aside it came from. -->
+            <span class="aside-view-of" use:tip={`Asked from the aside “${aside.parent.label}”\nStarts from its context: the chat, then that aside`}
+              >from <em>{aside.parent.label}</em></span
+            >
+          {/if}
           <span class="aside-rule" aria-hidden="true"></span>
           {#if last && last.answer !== null && last.cacheRead > 0}
             <span class="aside-cache" use:tip={`${last.cacheRead.toLocaleString()} tokens read from cache`}

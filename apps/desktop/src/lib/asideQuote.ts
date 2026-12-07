@@ -24,6 +24,9 @@ export interface AsideQuote {
    *  backlog 121). Rewound and removed messages are not counted: the
    *  CLI's history no longer has them. */
   ordinal: number;
+  /** Item 1220: selected in an aside's own exchanges (an aside of an aside), not the chat's transcript — `ordinal`
+   *  then counts that aside's answers (or his questions there). Absent: the chat's transcript. */
+  in?: "aside";
 }
 
 /**
@@ -36,6 +39,11 @@ export function quoteLabel(q: AsideQuote, reader: "model" | "card" = "model"): s
   const suffix =
     n % 100 >= 11 && n % 100 <= 13 ? "th" : n % 10 === 1 ? "st" : n % 10 === 2 ? "nd" : n % 10 === 3 ? "rd" : "th";
   const nth = `${n}${suffix}`;
+  // Item 1220: a passage of an aside's own exchange (an aside asked from inside an aside).
+  if (q.in === "aside") {
+    if (reader === "card") return q.role === "assistant" ? `the aside's ${nth} answer` : `your ${nth} question in the aside`;
+    return q.role === "assistant" ? `your ${nth} answer in the earlier side conversation` : `the user's ${nth} question in the earlier side conversation`;
+  }
   if (reader === "card") return q.role === "assistant" ? `its ${nth} reply` : `your ${nth} message`;
   return q.role === "assistant" ? `your ${nth} reply` : `the user's ${nth} message`;
 }
@@ -90,6 +98,69 @@ export function asideFollowUp(q: AsideQuote | null, prior: AsidePrior[], typed: 
   });
   out.push("Now the user asks:", "", question);
   return out.join("\n");
+}
+
+/*
+ * Item 1220 (his "Asking asides in an aside doesnt work", 2026-12-06): an aside asked from inside an aside — the box's
+ * Ask aside there, or Ask aside on a passage of its reply. The CLI's aside is a fresh fork of the chat each time
+ * (`asideFollowUp` above), so the aside it branches from travels inside the question the same way a follow-up
+ * carries its own thread: the parent's passage and exchanges first (and the parent's own parents', oldest first, at
+ * any depth), then this aside's passage and exchanges, then what he asks now. The chat's context is the fork's.
+ */
+
+/** One aside of the line a branched aside comes from, as it stood when the branch was asked. */
+export interface AsideCarry {
+  /** What the aside is called (`asideLabel`), for the branch's title line. */
+  label: string;
+  quote: AsideQuote | null;
+  turns: AsidePrior[];
+}
+
+/** Where a branched aside came from (item 1220): the asides it branches from, oldest first — the last is its
+ *  parent — and the parent's drafts-store name (`uid`), so its title can name the parent while it is open. */
+export interface AsideParent {
+  uid?: string;
+  label: string;
+  chain: AsideCarry[];
+}
+
+/** The string a branched aside's question sends (item 1220). `q` is its own passage, `prior` its own exchanges. */
+export function asideBranch(chain: readonly AsideCarry[], q: AsideQuote | null, prior: AsidePrior[], typed: string): string {
+  const question = typed.trim() || (q && prior.length === 0 ? "Explain this." : "Go on.");
+  const fence = (text: string) => [FENCE, text.replace(/\s+$/, "").replace(/^\n+/, ""), FENCE];
+  const many = chain.length > 1;
+  const where = (quote: AsideQuote, before: string) =>
+    quote.in === "aside" ? `in ${before}, from ${quoteLabel(quote).replace(/ in the earlier side conversation$/, " there")}` : `in the transcript, from ${quoteLabel(quote)}`;
+  const out: string[] = [
+    "This is a side conversation beside the chat, not part of it.",
+    many
+      ? `It branches from a line of ${chain.length} earlier side conversations the user held beside the chat, each branched from the one before; what was said in them comes first.`
+      : "It branches from an earlier side conversation the user held beside the chat; what was said there comes first.",
+    "",
+  ];
+  chain.forEach((c, k) => {
+    const name = many ? `side conversation ${k + 1}` : "the earlier side conversation";
+    const cap = name[0]!.toUpperCase() + name.slice(1);
+    if (c.quote) out.push(`${cap} is about this passage the user selected ${where(c.quote, `side conversation ${k}`)}, quoted exactly:`, "", ...fence(c.quote.text), "");
+    c.turns.forEach((p, i) => {
+      out.push(i === 0 ? `In ${name}, the user asked:` : "Then the user asked:", "", ...fence(p.question), "", "and you answered:", "", ...fence(p.answer), "");
+    });
+  });
+  if (q) {
+    const last = many ? `side conversation ${chain.length}` : "the earlier side conversation";
+    out.push(`This side conversation is about this passage the user selected ${where(q, last)}, quoted exactly:`, "", ...fence(q.text), "");
+  }
+  prior.forEach((p, i) => {
+    out.push(i === 0 ? "Earlier in this side conversation, the user asked:" : "Then the user asked:", "", ...fence(p.question), "", "and you answered:", "", ...fence(p.answer), "");
+  });
+  out.push("Now the user asks:", "", question);
+  return out.join("\n");
+}
+
+/** What a question of thread `a` sends with `prior` (its own answered exchanges): a branched aside's framing when it
+ *  came from an aside (item 1220), else the follow-up's — the one choice every sender makes. */
+export function asideCarryText(a: { quote: AsideQuote | null; parent?: AsideParent | null }, prior: AsidePrior[], typed: string): string {
+  return a.parent && a.parent.chain.length > 0 ? asideBranch(a.parent.chain, a.quote, prior, typed) : asideFollowUp(a.quote, prior, typed);
 }
 
 /**

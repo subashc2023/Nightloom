@@ -8,6 +8,7 @@
     asideAsking,
     asideWaiting,
     askAside,
+    draftAside,
     followUpAside,
     restoreAsideTurns,
     rewindAside,
@@ -15,6 +16,7 @@
     type Aside,
   } from "./state.svelte";
   import type { Attachment } from "./types";
+  import type { AsideQuote } from "./asideQuote";
   import { scheduleAsideSave } from "./asides.svelte";
   // Item 1056 (blocker 2392): Fork helpers from here, on an aside.
   import { asideVersions, forkAsideAt, keepAsideVersion, showAsideVersion } from "./state/asides.svelte";
@@ -41,7 +43,7 @@
   import { modelIdFor } from "./changeCost";
   import { modelSeen } from "./modelSeen.svelte";
   // Item 1192b: the chat's asides pill in an aside's tab — a row opens that thread's tab.
-  import { openAsideTab } from "./asideSidebar.svelte";
+  import { openAsideTab, showBranch } from "./asideSidebar.svelte";
 
   /**
    * An aside's thread, drawn by the chat's own transcript (item 674,
@@ -308,6 +310,16 @@
     // Item 1192: a picture or file in a question opens in the viewer, read from its exchange.
     attachmentSeq: (i) => ev.seqOf[i] ?? null,
     reply: open && !aside.draft,
+    // Item 1220: Ask aside on a passage of this aside's reply — a new aside about it that starts from this aside's
+    // context (the chat, then this aside), shown beside it (a tab when this one is in a tab, else a card).
+    ...(open && onClaudeCode && !aside.draft
+      ? {
+          askFrom: (quote: AsideQuote) => {
+            const child = draftAside(quote, null, aside);
+            if (child) showBranch(owner, aside, child);
+          },
+        }
+      : {}),
     cliSession: null,
     // Item 1192b: the model under the live answer, as the chat shows its own while a reply runs — the one this aside
     // asks (its pick, else the chat's); the footer names the model that answered once it lands.

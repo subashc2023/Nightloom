@@ -12,6 +12,7 @@
  * it is guarded by `kind` — and `transcriptFeatures.ts` lists every such
  * guard with its reason, checked by a test.
  */
+import type { AsideQuote } from "./asideQuote";
 import { app, chatAgentSession, openChatKey, paneChat, resumeAfterLimit, type Segment } from "./state.svelte";
 import { pauseLabel, resetLabel, resumeDelayMs, type LimitPause } from "./limit";
 import type { AsideNote } from "./asideTranscript";
@@ -133,6 +134,9 @@ export interface TranscriptSource {
   dropKey?: string;
   /** A note beside the waiting moon (an aside queued behind a turn). */
   waitNote?: string | null;
+  /** Item 1220: an aside's selection pill's Ask aside — a new aside about `quote` (a passage of this aside's own
+   *  exchanges) that starts from this aside's context. Absent: the chat's (it opens its own card) or none (a pane). */
+  askFrom?: (quote: AsideQuote) => void;
   /** Item 1054: the turn-end question card (TurnAskHost) for a source that is not the open chat — an
    *  aside's. The open chat's card reads the app's own state; absent here: no card. */
   turnAsk?: TurnAskSource;

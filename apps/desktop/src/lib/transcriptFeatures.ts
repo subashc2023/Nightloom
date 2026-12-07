@@ -76,7 +76,8 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "save an edit in place": gap("editReply"),
   // ~~gap("checkpoint")~~ — item 1192b: an aside's fork point draws the same always-on checkpoint line.
   "fork helpers from here, checkpoint line": shared,
-  "ask aside on a selection, aside cards": gap("askAsideInAside"),
+  // ~~gap("askAsideInAside")~~ — item 1220: an aside's pill asks a new aside from that aside's context (`askFrom`).
+  "ask aside on a selection, aside cards": shared,
   "comment on a selection (item 754): chips over the chat's box": gap("comments"),
   "turn-end question card with its X (items 753, 1032, 1054)": shared,
   // ~~mainOnly("an aside runs without prompts")~~ — item 1192: an aside's tool calls ask through `asideApprovals` /
@@ -177,7 +178,10 @@ export const KIND_GUARDS = {
   // 12 since item 1192c: an aside's Fork helpers greyed with the chat's reason on a ChatGPT / Gemini chat (classified: "message tools greyed on a ChatGPT chat, with the reason", shared).
   // 14 since merge 2 (2026-12-06): item 1191's two (canComment, commentBoxKey — Comment in an aside goes to the aside's
   // box; row "comment on a selection" stays gap("comments") until the aside's selection layer is checked) on top of 1192c's 12.
-  inAside: 14,
+  // 20 since item 1220: Ask aside on a passage of an aside's reply (canAsk, the passage's `in`, askBoxKey, the held
+  // passage into the aside's box, askAboutSelection's askFrom, the ⌘⇧A chord) — classified: "ask aside on a selection,
+  // aside cards", shared.
+  inAside: 20,
   // 12 since item 1120: the greyed Fork button and the message tools' reasons on a ChatGPT chat, classified above.
   // 13 since the 1121 review: a ChatGPT chat's messages sent into a running reply (Rewind, Edit, Redo greyed), classified above.
   "src.chatActions": 13,

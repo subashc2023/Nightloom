@@ -7,7 +7,7 @@
  */
 import * as api from "./api";
 import { addToast, app, chatThread, onAsideClosed, type Aside } from "./state.svelte";
-import { asideFollowUp } from "./asideQuote";
+import { asideCarryText } from "./asideQuote";
 import { asideLabel } from "./asides";
 import { scheduleAsideSave } from "./asides.svelte";
 import { beginFold, cancelVerdict, editFold, foldEntry, foldPrompt, foldStamp } from "./asideFold";
@@ -80,7 +80,7 @@ export async function summarizeAside(
           timer = setTimeout(() => resolve("timeout"), opts.timeoutMs);
         });
   try {
-    const ask = api.askAside(asideFollowUp(a.quote, prior, question), seq);
+    const ask = api.askAside(asideCarryText(a, prior, question), seq);
     const res = timeout ? await Promise.race([ask, timeout]) : await ask;
     if (res === "timeout") {
       void api.cancelAside(seq).catch(() => {});

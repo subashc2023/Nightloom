@@ -7,10 +7,10 @@ import { noteChatProject } from "../handoff.svelte";
 import type { AsideFold, FoldRecord } from "../asideFold";
 import { bumpDraft, nextAttachmentId, readDraft, setDraftAttachments, setDraftText, hasDraft, discardDraft } from "../drafts.svelte";
 import { keepsBox, offerRewound } from "../rewindDraft.svelte";
-import { asideFollowUp, asideQuestion, type AsideQuote } from "../asideQuote";
+import { asideCarryText, asideQuestion, type AsideParent, type AsideQuote } from "../asideQuote";
 import { type AsideAnchor, MAX_OPEN_ASIDES, foldTheOldest } from "../asideCard";
 import { chatAsideReads, type AsideRead } from "../cache";
-import { asideDraftKey, ensureAsideUid, loadAsides, nextAsideId } from "../asides";
+import { asideDraftKey, asideLabel, ensureAsideUid, loadAsides, nextAsideId } from "../asides";
 import { loadCouncilPrefs, type CouncilPrefs } from "../council";
 import * as tabs from "../tabs";
 import type { TabContent } from "../tabs";
@@ -236,6 +236,9 @@ export interface Aside {
    *  answer (`ask_aside`'s `suggestion`), as the chat's box shows the chat's. In memory only, as the chat's is;
    *  cleared by a send in the aside, Tab (taken) or Esc. */
   suggestion?: string | null;
+  /** Item 1220: asked from inside another aside (an aside of an aside) — the asides it branches from, as they stood
+   *  when it was asked; every question it sends carries them first (`asideCarryText`). Written with the thread. */
+  parent?: AsideParent | null;
 }
 
 /** The aside's live exchange — the last turn while it is still asking. */
@@ -331,7 +334,23 @@ export interface AsideAsk {
   /** Where a new card about `quote` opens (item 694): the message box's
    *  held passage brings the anchor the pill's Ask aside would have. */
   anchor?: AsideAnchor | null;
+  /** Item 1220: asked from inside this aside (its box's Ask aside) — a new aside that starts from its context: the
+   *  chat, then this aside's passage and exchanges (`asideParentOf`). */
+  parent?: Aside | null;
+  /** Item 1220: told the new thread as soon as it opens (before its answer), so the asker can show it. */
+  onOpen?: (a: Aside) => void;
 }
+
+/** Item 1220: what a branch of `p` carries — `p`'s own line (any depth), then `p` as it stands now: its passage and
+ *  its answered exchanges. A snapshot: the branch's context stays what he branched from. Pure; exported for the suite. */
+export function asideParentOf(p: Pick<Aside, "uid" | "name" | "quote" | "turns" | "parent">): AsideParent {
+  const turns = p.turns.filter((t) => t.partial.trim()).map((t) => ({ question: t.question || ATTACHMENTS_ONLY, answer: t.partial }));
+  const label = asideLabel(p, 60);
+  const out: AsideParent = { label, chain: [...(p.parent?.chain ?? []).map((c) => ({ ...c, turns: [...c.turns] })), { label, quote: p.quote ? { ...p.quote } : null, turns }] };
+  if (p.uid) out.uid = p.uid;
+  return out;
+}
+
 export async function askAside(
   question: string,
   quote: AsideQuote | null = null,
@@ -342,6 +361,8 @@ export async function askAside(
   const chips = ask.attachments ?? [];
   if ((!q && !quote && chips.length === 0) || !asidesOn()) return;
   const own = draft && draft.draft && app.asides.includes(draft) ? draft : null;
+  // Item 1220: from inside an aside — its context (the chat, then the aside) is the new one's.
+  const parent = !own && ask.parent ? asideParentOf(ask.parent) : null;
   // From the composer, with an answered thread on the card (backlog 137,
   // blocker 201): the question continues that thread rather than
   // replacing it — the thread is written nowhere else. With several open
@@ -349,7 +370,7 @@ export async function askAside(
   // no passage; a passage's thread is about its passage, not this. Not
   // when a thread's own composer asks (283): its draft is the thread.
   const on = [...app.asides].reverse().find((a) => a.quote === null && !a.draft) ?? null;
-  if (!own && !quote && q && on && !asideAsking(on) && on.turns.some((t) => t.partial.trim())) {
+  if (!own && !parent && !quote && q && on && !asideAsking(on) && on.turns.some((t) => t.partial.trim())) {
     await followUpAside(q, on, ask);
     return;
   }
@@ -358,7 +379,8 @@ export async function askAside(
   // exactly (`asideQuestion`); the card keeps his words and the quote
   // apart. The backend is 081's, untouched.
   const words = q || ATTACHMENTS_ONLY;
-  const sent = quote ? asideQuestion(quote, words) : words;
+  const from = own?.parent ?? parent;
+  const sent = from ? asideCarryText({ quote, parent: from }, [], words) : quote ? asideQuestion(quote, words) : words;
   const seq = ++asideSeq;
   const turn: AsideTurn = { seq, question: q, partial: "", answer: null, error: null, cancelled: false, cacheRead: 0, startedAt: Date.now() };
   if (chips.length > 0) turn.attachments = chips.map((c) => ({ ...c }));
@@ -374,6 +396,8 @@ export async function askAside(
     thread = own;
   } else {
     thread = openAsideThread({ id: nextAsideId(), quote, draft: false, turns: [turn], anchor: quote ? (ask.anchor ?? null) : null });
+    if (parent) thread.parent = parent;
+    ask.onOpen?.(thread);
   }
   await runAside(turn, sent, thread, chips, ask.council ?? null);
 }
@@ -712,7 +736,8 @@ export async function followUpAside(question: string, thread: Aside | null = nul
   // Item 1054: the thread's question he dismissed (its card's X) — the follow-up ends with the chat's note
   // (blocker 2379's block), after his words, so the model does not ask it again; the question shown stays his.
   const dismissed = takeDismissNote(asideAskKey(app.activeSessionId, a));
-  const sent = asideFollowUp(a.quote, prior, q || ATTACHMENTS_ONLY) + (dismissed ? `\n\n${dismissed.text}` : "");
+  // Item 1220: a branched aside carries the asides it came from first.
+  const sent = asideCarryText(a, prior, q || ATTACHMENTS_ONLY) + (dismissed ? `\n\n${dismissed.text}` : "");
   const earlier = a.turns.flatMap((t) => t.attachments ?? []).filter((c) => c.data);
   const turn: AsideTurn = { seq: ++asideSeq, question: q, partial: "", answer: null, error: null, cancelled: false, cacheRead: 0, startedAt: Date.now() };
   if (chips.length > 0) turn.attachments = chips.map((c) => ({ ...c }));
@@ -915,11 +940,12 @@ export function findAsideTurn(seq: number): AsideTurn | null {
  * others and replaces nothing; the new card's box takes the caret.
  * Returns the new thread (null off the Claude Code engine).
  */
-export function draftAside(quote: AsideQuote, anchor: AsideAnchor | null = null): Aside | null {
+export function draftAside(quote: AsideQuote, anchor: AsideAnchor | null = null, parent: Aside | null = null): Aside | null {
   if (!asidesOn()) return null;
   // ~~One floating card at a time (backlog 141): a second passage
   // replaces the first's card~~ — each passage its own card (176).
-  const a = openAsideThread({ id: nextAsideId(), quote, draft: true, turns: [], anchor });
+  // Item 1220: a passage of an aside's reply — the draft branches from that aside (its context comes first).
+  const a = openAsideThread({ id: nextAsideId(), quote, draft: true, turns: [], anchor, ...(parent ? { parent: asideParentOf(parent) } : {}) });
   app.asideFocus = a.id;
   return a;
 }
