@@ -148,6 +148,12 @@ describe("1220: Ask aside from inside an aside", () => {
     expect(quoteLabel({ text: "t", role: "assistant", ordinal: 2 }, "card")).toBe("its 2nd reply");
   });
 
+  it("the framing, word for word (the away server's `branch_text` pins the same literal)", () => {
+    const want = "This is a side conversation beside the chat, not part of it.\nIt branches from an earlier side conversation the user held beside the chat; what was said there comes first.\n\nIn the earlier side conversation, the user asked:\n\n\"\"\"\nwhy?\n\"\"\"\n\nand you answered:\n\n\"\"\"\nTTL ran out.\n\"\"\"\n\nThis side conversation is about this passage the user selected in the earlier side conversation, from your 1st answer there, quoted exactly:\n\n\"\"\"\nTTL\n\"\"\"\n\nNow the user asks:\n\nwhat?";
+    const chain = [{ label: "P", quote: null, turns: [{ question: "why?", answer: "TTL ran out." }] }];
+    expect(asideBranch(chain, { text: "TTL", role: "assistant", ordinal: 1, in: "aside" }, [], "what?")).toBe(want);
+  });
+
   it("focusIsAsideBox: only that aside's box", () => {
     document.body.innerHTML = '<div data-drop-box="aside" data-drop-for="aside:k1"><div class="ta-wrap"><textarea id="t"></textarea></div></div>';
     const ta = document.getElementById("t");
