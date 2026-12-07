@@ -1028,7 +1028,8 @@ export function asideRows(chat: string): AsideRow[] {
         cancelled: t.cancelled,
         asking: false,
         at: new Date(p.closedAt).toISOString(),
-        ...rowSegs(t.segments, t.answer),
+        // A closed thread's turns are stored ones: their kept segments are already `segs`.
+        ...(t.segs && t.segs.length > 0 ? { segs: t.segs } : {}),
       })),
     );
   const open: AsideRow[] = asidesOf(chat)

@@ -182,7 +182,7 @@
       <div class="as-q"><PhoneUserText text={aside.question} /></div>
       {#if aside.answer || (aside.tools?.length ?? 0) > 0}
         {@const parts = segsOf(aside.answer, aside.tools)}
-        {@const lastText = parts.findLastIndex((x) => x.kind === "text")}
+        {@const lastText = parts.map((x) => x.kind).lastIndexOf("text")}
         {#each parts as s, k (k)}
           {#if s.kind === "tools"}
             {#if toolBox}{@render toolBox(s.tools, `aside${aside.seq}.${k}`, asking)}{/if}
