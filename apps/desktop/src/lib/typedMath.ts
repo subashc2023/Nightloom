@@ -30,7 +30,7 @@ export interface TypedMathSpan {
   /** The TeX, without delimiters: `s^{2}`. */
   tex: string;
   /** Item 479: already LaTeX, typed without its dollars (`\sigma{1, 2, 4}`);
-   *  `tex` is `src`, and the offer is "Wrap as maths". */
+   *  `tex` is `src` (item 1208: `log_{10}` gets its backslash), and the offer is "Wrap as maths". */
   bare?: boolean;
   /** Item 479: a bare run that is its whole line — wrapped as `$$…$$`. */
   display?: boolean;
@@ -257,8 +257,24 @@ function strongToken(s: string, t?: Tok): string | null {
       if ((compactOperand(inner) || compactExpr(inner)) && (!rest || compactExpr("0" + rest) || strongPow(rest))) return s;
     }
   }
+  // Item 1208 (his bug, 2026-12-06): a named function with an index or a
+  // power before its argument — log_2(10), log_b(x), log_{10}(100),
+  // log_(10)(x), sin^2(x), sin^(-1)(x) — read as one word and stayed plain.
+  // The index is short (a number, a letter, a letter and digit, or a
+  // bracketed expression), so code names (log_level(x), cos_sim(a, b),
+  // exp_backoff(3)) stay out. Braces become AsciiMath's parentheses.
+  let m =
+    /^([a-z]+)(?:_(\{[^{}]+\}|\([^()]+\)|\d{1,3}|[A-Za-z]\d?))?(?:\^(\{[^{}]+\}|\([^()]+\)|\d{1,2}|[A-Za-z]))?(\(.+\))(\^.+)?$/.exec(s);
+  if (m && FUNCS.has(m[1]) && m[1] !== "det" && (m[2] || m[3]) && balanced(m[4]) && (!m[5] || strongPow(m[5]))) {
+    const part = (p: string) => {
+      if (!/^[{(]/.test(p)) return true;
+      const inner = p.slice(1, -1);
+      return /^[A-Za-z0-9]+$/.test(inner) || /^-\d{1,2}$/.test(inner) || compactExpr(inner.replace(/\s+/g, "")) !== null;
+    };
+    if ((!m[2] || part(m[2])) && (!m[3] || part(m[3]))) return s.replace(/[{}]/g, (c) => (c === "{" ? "(" : ")"));
+  }
   // f(x), sin(x), sqrt(x), P(A|B), O(n log n), E[X], and powers of them: sin(x)^2
-  let m = /^([A-Za-z]+)'*(\(.*\)|\[.*\])(\^.+)?$/.exec(s);
+  m =/^([A-Za-z]+)'*(\(.*\)|\[.*\])(\^.+)?$/.exec(s);
   if (m && balanced(m[2].replace(/\[/g, "(").replace(/\]/g, ")"))) {
     const name = m[1];
     const inner = m[2].slice(1, -1);
@@ -746,7 +762,10 @@ export function findTypedMath(text: string): TypedMathSpan[] {
     from: b.from,
     to: b.to,
     src: b.src,
-    tex: b.src,
+    // Item 1208: a function name typed without its backslash before an
+    // index or power (`log_{10}(100)`, `sin^{2}(x)`) is the function, set
+    // upright — as typed it would wrap to italic l·o·g.
+    tex: b.src.replace(/(?<![\\A-Za-z])(log|ln|sin|cos|tan|sec|csc|cot|exp)(?=[_^])/g, "\\$1"),
     bare: true,
     display: b.display,
   }));
