@@ -62,7 +62,10 @@ export const AUTO_FOCUS_BLOCKERS = [
   '[role="dialog"]',
   '[role="menu"]',
   ".settings-overlay",
-  ".find-bar",
+  // The find-in-page bar (FindBar.svelte) by its own mark (item 1211): ~~".find-bar"~~ also matched the Notes
+  // sidebar's search row (NotesPanel, item 415, the same class), drawn whenever the sidebar is on Notes — opening
+  // any note puts it there — and while it was, no key typed in a chat or an aside reached its box.
+  "[data-find-in-page]",
   ".scrim",
   ".tab-scrim",
   ".tab-chooser-scrim",
