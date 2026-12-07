@@ -762,6 +762,10 @@ pub struct Record {
     pub was: Vec<String>,
     pub now: Vec<String>,
     pub cli_session: Option<String>,
+    /// Item 1215: the cache had expired, and a cache-shaping part also
+    /// changed ([`EXPIRED_PARTS`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub expired: bool,
 }
 
 fn gap_words(ms: Option<i64>) -> String {
@@ -942,18 +946,89 @@ pub fn cli_update_words(was: &str, now: &str) -> Option<String> {
     })
 }
 
+/// Parts whose change after an expiry is still worth a line: a change to
+/// the tools, MCP servers, agents or model is a setting or build flip he
+/// may not know of (1215: an aside went out with `--chrome` against a
+/// chat's `--no-chrome`, 29 h after its reply). `append`/`system` are left
+/// out: the notes list there moves every day, so a line per expired
+/// request would drown the real ones (1076).
+const EXPIRED_PARTS: [&str; 4] = ["tools", "mcp_servers", "agents", "model"];
+
+/// Item 1215: an expired miss is explained, but if the request's own
+/// prefix also differs from the chat's last turn in a part in
+/// [`EXPIRED_PARTS`], the cache could not have been read even when fresh.
+/// `None` when nothing of the kind changed (or he chose it).
+fn expired_with_changed_part(req: &Request, gap: Option<i64>) -> Option<Record> {
+    if req.chosen.is_some() {
+        return None;
+    }
+    let dir = req.ask_dir.as_deref()?;
+    let (was, now) = prints_around(dir, req)?;
+    let names: Vec<String> = changed(&was.print, &now.print, Some(&CACHE_PARTS))
+        .into_iter()
+        .filter(|n| EXPIRED_PARTS.contains(&n.as_str()))
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    let mut d = Diff::default();
+    let (a, b) = (
+        part_text(dir, &was.print.get(&names[0]).cloned().unwrap_or_default()).unwrap_or_default(),
+        part_text(dir, &now.print.get(&names[0]).cloned().unwrap_or_default()).unwrap_or_default(),
+    );
+    let label = |n: &String| -> String {
+        if n == "mcp_servers" || n == "tools" {
+            "tools".to_string()
+        } else {
+            n.clone()
+        }
+    };
+    let (w, n) = line_diff(&a, &b);
+    d.part = label(&names[0]);
+    d.changed = names.iter().map(label).collect();
+    d.was = w;
+    d.now = n;
+    d.how = "Nightloom's prefix print; the cache had also expired".into();
+    Some(Record {
+        time: local_time(req.at_ms),
+        at_ms: req.at_ms,
+        chat: req.chat.clone(),
+        project: req.project.clone(),
+        kind: req.kind,
+        read: req.read,
+        context: req.context,
+        gap_ms: gap,
+        gap: gap_words(gap),
+        cost_usd: req.cost_usd,
+        part: d.part,
+        changed: d.changed,
+        how: d.how,
+        was: d.was,
+        now: d.now,
+        cli_session: req
+            .cli_file
+            .as_deref()
+            .and_then(|f| f.file_stem())
+            .map(|s| s.to_string_lossy().into_owned()),
+        expired: true,
+    })
+}
+
 /// Judge `req` and, for an unexplained miss, the record to log. Reads the
 /// CLI session file and the chat's prints; writes nothing.
 pub fn examine(req: &Request) -> Option<Record> {
     let gap = req.last_ms.map(|l| req.at_ms - l);
-    if judge(
+    let verdict = judge(
         req.read,
         req.context,
         gap,
         req.one_hour,
         req.chosen.as_deref(),
-    ) != Verdict::Unexplained
-    {
+    );
+    if verdict == Verdict::Expired {
+        return expired_with_changed_part(req, gap);
+    }
+    if verdict != Verdict::Unexplained {
         return None;
     }
     let shapes = req.cli_file.as_deref().map(read_shapes).unwrap_or_default();
@@ -1072,6 +1147,7 @@ pub fn examine(req: &Request) -> Option<Record> {
             .as_deref()
             .and_then(|f| f.file_stem())
             .map(|s| s.to_string_lossy().into_owned()),
+        expired: false,
     })
 }
 
