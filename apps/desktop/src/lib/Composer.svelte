@@ -797,10 +797,42 @@
     return col?.clientHeight ?? window.innerHeight;
   }
 
+  /**
+   * Item 1210 (his "why the fuck is this not filling the space", a pasted table in a draft aside card held to a
+   * 120px strip with the card empty under it): the room the card has for its box. A draft card (nothing asked yet:
+   * no thread above) gives the box all of its height — and a card he sized is filled, as the chat's column is by
+   * its box's floor; a card with a thread gives the box the chat's share of its height (`CAP_FRACTION`).
+   */
+  // Item 1210: the card's size is its box's room — a resize (or the kept size landing after the box drew) re-fits it.
+  $effect(() => {
+    if (!compact || !root || typeof ResizeObserver === "undefined") return;
+    const card = root.closest(".aside-card");
+    if (!card) return;
+    const ro = new ResizeObserver(() => autogrow());
+    ro.observe(card);
+    return () => ro.disconnect();
+  });
+  function cardRoom(): { max: number; fill: boolean } | null {
+    if (!compact || !ta || typeof window === "undefined") return null;
+    const el = boxElement(ta);
+    const card = el?.closest(".aside-card") as HTMLElement | null;
+    if (!el || !card || !root) return null;
+    const sized = card.classList.contains("sized");
+    const capCss = parseFloat(getComputedStyle(card).maxHeight);
+    const cardH = sized ? card.clientHeight : Number.isFinite(capCss) ? capCss : Math.round(window.innerHeight * 0.5);
+    if (!aside?.draft) return { max: Math.round(cardH * CAP_FRACTION), fill: false };
+    const c = card.getBoundingClientRect();
+    const b = el.getBoundingClientRect();
+    const r = root.getBoundingClientRect();
+    // Everything in the card but the box: the head and padding above it, the rows and the card's foot under it.
+    const other = b.top - c.top + (r.bottom - b.bottom) + 10;
+    return { max: Math.max(CAP_MIN, Math.round(cardH - other)), fill: sized };
+  }
+
   function maxHeight(): number {
     if (floating) return FLOATING_MAX;
     // The aside card (283): a few lines, so the thread above keeps the card.
-    if (compact) return Math.min(300, Math.max(CAP_MIN, floorPx ?? ASIDE_CARD_MAX));
+    if (compact) return Math.max(Math.min(300, Math.max(CAP_MIN, floorPx ?? ASIDE_CARD_MAX)), cardRoom()?.max ?? 0);
     const auto = Math.round(columnHeight() * CAP_FRACTION);
     // The cap never sits under the floor: a box dragged to 300px is 300px.
     return Math.max(CAP_MIN, capPx ?? auto, floorPx ?? 0);
@@ -944,7 +976,9 @@
     const max = maxHeight();
     // The floor (backlog 111) is the docked box's; the floating one keeps
     // sizing to its text.
-    const min = floating ? 0 : Math.min(max, sentSinceDrag.floor(key, floorPx) ?? 0);
+    const room = cardRoom();
+    // Item 1210: a draft card he sized is the box — it fills the card, as the chat's column is filled.
+    const min = floating ? 0 : room?.fill ? max : Math.min(max, sentSinceDrag.floor(key, floorPx) ?? 0);
     ta.style.maxHeight = max + "px";
     // Item 827: the formatted box's scroller measured with no bar (`settleScroller`).
     const scroller = ta instanceof LiveBoxHandle ? ta.scroller : null;
@@ -4057,6 +4091,13 @@
   const ROW_FOLD_MAX = 6;
   /** Item 1055: how many control rows this box takes (an aside's only; the chat's box is always full). */
   const fit = $derived<0 | 1 | 2>(aside ? fitRows : 2);
+  /**
+   * Item 1210 (his "why the fuck is this not filling the space"): a small aside's ⋯ / tools / Send sit in the box's
+   * own line, and the text kept clear of them by a right padding the row's width — down the box's whole height, so a
+   * pasted table got a narrow left column (words broken mid-word) beside an empty one. A draft of more than one line
+   * (or a table) takes the box's full width and keeps clear of the row by a foot under its last line instead.
+   */
+  const lineAbove = $derived(fit < 2 && (gridBox || hasTable(text) || text.includes("\n")));
   let moreOpen = $state(false);
   let moreBtn = $state<HTMLElement | null>(null);
   let moreEl = $state<HTMLElement | null>(null);
@@ -5136,7 +5177,8 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="ta-wrap"
-      style:padding-right={fit < 2 ? `${linePad}px` : undefined}
+      class:line-above={lineAbove}
+      style:padding-right={fit < 2 && !lineAbove ? `${linePad}px` : undefined}
       onkeyup={recordCaret}
       onmouseup={() => {
         recordCaret();
@@ -6466,6 +6508,11 @@
   }
   .composer.aside.fit-inline .ta-wrap {
     padding-right: 128px;
+  }
+  /* Item 1210: a draft of several lines or a table: the full width, the row under its last line. */
+  .composer.aside.fit-inline .ta-wrap.line-above {
+    padding-right: 0;
+    padding-bottom: 40px;
   }
   /* Item 1124: the tools the small aside's line holds, beside ⋯ — one line, never wrapping. */
   .inline-tools {

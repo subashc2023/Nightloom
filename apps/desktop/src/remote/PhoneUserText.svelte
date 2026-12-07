@@ -1,5 +1,5 @@
 <script lang="ts">
-  import MathText from "../lib/MathText.svelte";
+  import UserWords from "../lib/UserWords.svelte";
   import { quoteNeedsRender, splitQuotes } from "../lib/replyQuote.svelte";
   import { renderReply } from "../lib/markdown";
 
@@ -12,7 +12,7 @@
   let { text }: { text: string } = $props();
 </script>
 
-{#each splitQuotes(text) as seg, k (k)}{#if seg.kind === "quote" && quoteNeedsRender(seg.text)}<blockquote class="pq markdown rendered">{@html renderReply(seg.text)}</blockquote>{:else if seg.kind === "quote"}<blockquote class="pq">{seg.text}</blockquote>{:else}<MathText text={seg.text} links />{/if}{/each}
+{#each splitQuotes(text) as seg, k (k)}{#if seg.kind === "quote" && quoteNeedsRender(seg.text)}<blockquote class="pq markdown rendered">{@html renderReply(seg.text)}</blockquote>{:else if seg.kind === "quote"}<blockquote class="pq">{seg.text}</blockquote>{:else}<UserWords text={seg.text} links />{/if}{/each}
 
 <style>
   .pq {
