@@ -73,10 +73,8 @@ pub(crate) struct AsideResult {
     /// — the fork writes no session file, so the window keeps these with the
     /// exchange and draws them under the tool rows as the chat draws its own.
     #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
-    tool_images: std::collections::HashMap<
-        String,
-        nightloom_service::agent::cli_session::ToolResultImages,
-    >,
+    tool_images:
+        std::collections::HashMap<String, nightloom_service::agent::cli_session::ToolResultImages>,
 }
 
 /// A piece of an aside's answer as it streams (nightshift backlog 128):

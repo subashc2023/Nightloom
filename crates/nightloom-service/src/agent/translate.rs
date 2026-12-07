@@ -2343,7 +2343,10 @@ mod tests {
             |e| matches!(e, TurnEvent::ToolResult { content, .. } if content == "Took a screenshot\n[image]")
         ));
         let out = t.finish();
-        let got = out.tool_images.get("toolu_SHOT").expect("the screenshot is kept");
+        let got = out
+            .tool_images
+            .get("toolu_SHOT")
+            .expect("the screenshot is kept");
         assert_eq!(got.images.len(), 1);
         assert_eq!(got.images[0].media_type, "image/png");
         assert_eq!(got.images[0].data, "iVBORw0KGgo=");
