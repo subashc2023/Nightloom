@@ -1820,13 +1820,6 @@
    */
   let gridKey = $state<string | null>(null);
   const gridBox = $derived(!composerFormat.on && (gridKey === key || hasTable(text)));
-  /**
-   * Item 1210 (his "why the fuck is this not filling the space"): a small aside's ⋯ / tools / Send sit in the box's
-   * own line, and the text kept clear of them by a right padding the row's width — down the box's whole height, so a
-   * pasted table got a narrow left column (words broken mid-word) beside an empty one. A draft of more than one line
-   * (or a table) takes the box's full width and keeps clear of the row by a foot under its last line instead.
-   */
-  const lineAbove = $derived(fit < 2 && (gridBox || hasTable(text) || text.includes("\n")));
   $effect(() => {
     const k = key;
     untrack(() => {
@@ -4097,6 +4090,13 @@
   const ROW_FOLD_MAX = 6;
   /** Item 1055: how many control rows this box takes (an aside's only; the chat's box is always full). */
   const fit = $derived<0 | 1 | 2>(aside ? fitRows : 2);
+  /**
+   * Item 1210 (his "why the fuck is this not filling the space"): a small aside's ⋯ / tools / Send sit in the box's
+   * own line, and the text kept clear of them by a right padding the row's width — down the box's whole height, so a
+   * pasted table got a narrow left column (words broken mid-word) beside an empty one. A draft of more than one line
+   * (or a table) takes the box's full width and keeps clear of the row by a foot under its last line instead.
+   */
+  const lineAbove = $derived(fit < 2 && (gridBox || hasTable(text) || text.includes("\n")));
   let moreOpen = $state(false);
   let moreBtn = $state<HTMLElement | null>(null);
   let moreEl = $state<HTMLElement | null>(null);
