@@ -203,7 +203,17 @@ export function narrowChange(old: string, ch: TextChange): TextChange | null {
  *  columns above their floor give back what the floors took. */
 export function columnPx(values: string[][], width: number, charPx = 8, pad = 20): number[] {
   const share = columnWeights(values).map((w) => w * width);
-  const floor = (values[0] ?? []).map((h) => Math.max(4, h.length) * charPx + pad);
+  // Item 1210 (his still: "Submitt/ed", "Markdow/n" in an aside's box): never narrower than the column's longest
+  // word either (up to 18 letters; a longer one may break), at a letter's full width, so no word splits mid-word.
+  const word = (c: number) => Math.min(18, Math.max(0, ...values.map((r) => Math.max(0, ...(r[c] ?? "").split(/\s+/).map((x) => x.length)))));
+  const head = (values[0] ?? []).map((h) => Math.max(4, h.length) * charPx + pad);
+  const words = head.map((h, c) => Math.max(h, word(c) * (charPx + 1.5) + pad));
+  // A box too narrow for every whole word: each column gets the same part of what its words ask above its header,
+  // so the floors just fit (nothing scrolls); only a box under the header floors falls back to them.
+  const sumHead = head.reduce((a, b) => a + b, 0);
+  const sumWords = words.reduce((a, b) => a + b, 0);
+  const k = sumWords <= width ? 1 : sumWords > sumHead ? Math.max(0, Math.min(1, (width - sumHead) / (sumWords - sumHead))) : 0;
+  const floor = head.map((h, i) => h + (words[i] - h) * k);
   let px = share.map((w, i) => Math.max(w, floor[i] ?? 0));
   const over = px.reduce((a, b) => a + b, 0) - width;
   if (over > 0) {

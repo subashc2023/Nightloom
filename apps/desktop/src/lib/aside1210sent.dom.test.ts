@@ -105,14 +105,16 @@ async function drawAside(frame: "full" | "compact"): Promise<HTMLElement> {
 }
 
 /** The structure of his sent bubble: each block's kind, in order, and the table's cells. */
-function shape(root: HTMLElement): { blocks: string[]; cells: string[][] } {
+function shape(root: HTMLElement): { blocks: string[]; cells: string } {
   const text = root.querySelector(".user-bubble .user-text");
   expect(text, "his sent bubble is drawn").toBeTruthy();
   const blocks: string[] = [];
   for (const el of text!.querySelectorAll("[data-user-table], blockquote.user-quote, .user-code, .user-math")) {
     blocks.push(el.matches("[data-user-table]") ? "table" : el.matches("blockquote") ? "quote" : el.matches(".user-code") ? "code" : "math");
   }
-  const cells = [...text!.querySelectorAll("[data-user-table] tr")].map((tr) => [...tr.querySelectorAll("th,td")].map((c) => c.textContent?.trim() ?? ""));
+  // happy-dom's DOMPurify drops the <table> wrapper (WebKit keeps it: the 1210 harness stills), so the cells are read
+  // as the drawn table's words, in order, rather than by row.
+  const cells = [...text!.querySelectorAll("[data-user-table]")].map((t) => (t.textContent ?? "").replace(/\s+/g, " ").trim()).join(" / ");
   return { blocks, cells };
 }
 
@@ -144,11 +146,7 @@ describe("1210: his sent message, the same in the chat and in an aside", () => {
   it("the chat draws the table as a table, the quote, the code and the maths", async () => {
     const s = shape(await drawChat());
     expect(s.blocks).toEqual(["table", "quote", "code", "math"]);
-    expect(s.cells).toEqual([
-      ["Name", "Status", "Due"],
-      ["Lab3", "Submitted", "Dec 07"],
-      ["Homework 7", "10.0 / 10.0", "Nov 24"],
-    ]);
+    expect(s.cells).toBe("Name Status Due Lab3 Submitted Dec 07 Homework 7 10.0 / 10.0 Nov 24");
   }, 30_000);
 
   for (const frame of ["full", "compact"] as const) {
@@ -159,4 +157,48 @@ describe("1210: his sent message, the same in the chat and in an aside", () => {
       expect(side.querySelector(".user-bubble .user-text")!.textContent).not.toContain("|---|");
     }, 30_000);
   }
+});
+
+/*
+ * The guard on the renderer itself: every place that draws his sent words goes through `UserWords` (Mac) or
+ * `PhoneUserText` (phone, which itself uses UserWords). Swapping one back to bare `MathText` or plain text fails here.
+ */
+import { readFileSync } from "node:fs";
+// The dom environment's import.meta.url is not a file URL; vitest runs from apps/desktop.
+const SRC = `${(globalThis as unknown as { process: { cwd(): string } }).process.cwd()}/src/`;
+const SENT_RENDERERS: [file: string, must: RegExp][] = [
+  ["lib/UserBubble.svelte", /<UserWords text=\{seg\.text\}/],
+  ["lib/UserBubbleClassic.svelte", /<UserWords text=\{seg\.text\}/],
+  ["remote/PhoneUserText.svelte", /<UserWords text=\{seg\.text\}/],
+  ["remote/AsideSheet.svelte", /class="as-q"><PhoneUserText text=\{aside\.question\}/],
+  ["lib/UserWords.svelte", /renderReply\(part\.text\)/],
+];
+describe("1210 guard: his sent words have one renderer", () => {
+  for (const [file, must] of SENT_RENDERERS) {
+    it(`${file} draws his words through the shared renderer`, () => {
+      expect(readFileSync(SRC + file, "utf8")).toMatch(must);
+    });
+  }
+});
+
+describe("1210: a pasted table in a box keeps whole words", () => {
+  it("each grid column is at least its longest word wide when the box has the room", async () => {
+    const { columnPx, gridValues, parseTable } = await import("./mdTable");
+    const values = gridValues(parseTable("| Name | Status | Due |\n|---|---|---|\n| Homework 8 | Submitted | Nov 24 at 12:00PM Dec 08 at 11:59PM |")!);
+    const px = columnPx(values, 640);
+    expect(px[0]).toBeGreaterThanOrEqual("Homework".length * 9.5 + 20);
+    expect(px[1]).toBeGreaterThanOrEqual("Submitted".length * 9.5 + 20);
+    expect(px.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(640);
+  });
+});
+
+describe("1210 guard: the aside box's layout rule", () => {
+  it("a small aside's box gives a multi-line draft or a table the full width (no right padding down its height)", () => {
+    const src = readFileSync(SRC + "lib/Composer.svelte", "utf8");
+    expect(src).toMatch(/const lineAbove = \$derived\(fit < 2 && \(gridBox \|\| hasTable\(text\) \|\| text\.includes\("\\n"\)\)\)/);
+    expect(src).toMatch(/style:padding-right=\{fit < 2 && !lineAbove \?/);
+    expect(src).toMatch(/\.composer\.aside\.fit-inline \.ta-wrap\.line-above \{\s*padding-right: 0;/);
+    // The card's box grows into the card (cardRoom), never held at the old 120px strip alone.
+    expect(src).toMatch(/if \(compact\) return Math\.max\(Math\.min\(300, Math\.max\(CAP_MIN, floorPx \?\? ASIDE_CARD_MAX\)\), cardRoom\(\)\?\.max \?\? 0\);/);
+  });
 });
