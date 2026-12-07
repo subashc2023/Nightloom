@@ -555,6 +555,12 @@
        first words, and a dot when an answer landed since. A click opens it
        where it is; its line still moves by pointer (a move is not a click,
        `startMove` swallows it). -->
+  <!-- Item 1212 (his ask, 2026-12-06: "even in this smal lversion there hs be
+       an x to kill it"): the line's × beside it — exactly the card's ×
+       (`requestDismissAside`): a half-typed draft asks Discard / Keep first
+       (App.svelte's dialog, shown while minimized too); an answer still
+       coming stops, what arrived stays. -->
+  <div class="aside-mini-row">
   <div
     class="aside-mini"
     class:movable
@@ -579,6 +585,13 @@
     {#if aside.newReply}
       <span class="aside-mini-dot" aria-hidden="true"></span>
     {/if}
+  </div>
+  <button
+    class="ns-btn ghost small aside-mini-x"
+    aria-label={asking ? "Stop the aside's answer" : "Close the aside"}
+    use:tip={asking ? "Stop the answer\nWhat arrived stays" : "Close the aside\nUnsent text asks first"}
+    onclick={() => requestDismissAside(aside)}>×</button
+  >
   </div>
   {:else}
   <!-- The strip's click is a pointer convenience; the keyboard has the
@@ -812,6 +825,22 @@
   }
   .aside-card.foot.minimized {
     width: max-content;
+  }
+  /* Item 1212: the line and its × side by side; the × is the card's ghost
+     button (hover and press highlight), sized to the line. */
+  .aside-mini-row {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .aside-mini-row > .aside-mini {
+    flex: 1 1 auto;
+  }
+  .aside-mini-x {
+    flex: 0 0 auto;
+    margin-right: 4px;
+    padding: 0 6px;
+    line-height: 18px;
   }
   .aside-mini {
     display: flex;
