@@ -37,11 +37,15 @@ export interface LiveContext {
 export type GapPhase = { kind: "reading"; tokens: number | null } | { kind: "writing"; chars: number } | null;
 export function gapPhase(
   r: LiveContext | null,
-  marks: { sentAt: number | null; resultAt: number | null; callAt: number | null },
+  marks: { sentAt: number | null; resultAt: number | null; callAt: number | null; gap?: boolean },
 ): GapPhase {
   const waitFrom = Math.max(marks.sentAt ?? 0, marks.resultAt ?? 0);
   const roundAt = r?.roundAt ?? r?.at ?? null;
-  if (waitFrom > 0 && (roundAt == null || roundAt < waitFrom)) {
+  // Item 1218: only in a gap — nothing streamed yet, or every call back. The
+  // round mark comes from Claude Code's `context_live` alone, keyed by the
+  // chat: ChatGPT and Gemini send none, and an aside read its chat's, so
+  // "reading the chat" held through a whole thinking block or an aside's turn.
+  if (marks.gap !== false && waitFrom > 0 && (roundAt == null || roundAt < waitFrom)) {
     return { kind: "reading", tokens: r ? liveTokens(r) : null };
   }
   if (r && (r.writing ?? 0) > 0 && r.at > (marks.callAt ?? 0)) return { kind: "writing", chars: r.writing ?? 0 };

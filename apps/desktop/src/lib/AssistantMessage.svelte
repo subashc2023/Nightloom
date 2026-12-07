@@ -526,7 +526,7 @@
           <div class="working" class:waiting={T.waitAgents !== null} role="status" aria-label={T.working}>
             <span class="roll" aria-hidden="true"><Icon name="moon" size={20} /></span>
             <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span class="working-text">{T.working}</span>
+            <span class="working-text" use:tip={T.workingTip ?? undefined}>{T.working}</span>
             <!-- Item 589: three points scanning after the clock, the trace's
                  running light carried down to the working line. -->
             <span class="scan" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -639,7 +639,7 @@
     <div class="working" class:waiting={T.waitAgents !== null} role="status" aria-label={T.working}>
       <span class="roll" aria-hidden="true"><Icon name="moon" size={28} /></span>
       <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span class="working-text">{T.working}</span>
+      <span class="working-text" use:tip={T.workingTip ?? undefined}>{T.working}</span>
     </div>
   {/if}
   {#if T.sent.length > 0}

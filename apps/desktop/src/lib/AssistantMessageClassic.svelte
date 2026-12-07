@@ -450,7 +450,7 @@
           <div class="working" role="status" aria-label={T.working}>
             <span class="roll" aria-hidden="true"><Icon name="moon" size={20} /></span>
             <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span class="working-text">{T.working}</span>
+            <span class="working-text" use:tip={T.workingTip ?? undefined}>{T.working}</span>
           </div>
         {/if}
       </div>
@@ -547,7 +547,7 @@
     <div class="working" role="status" aria-label={T.working}>
       <span class="roll" aria-hidden="true"><Icon name="moon" size={28} /></span>
       <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span class="working-text">{T.working}</span>
+      <span class="working-text" use:tip={T.workingTip ?? undefined}>{T.working}</span>
     </div>
   {/if}
   {#if T.sent.length > 0}
