@@ -7,11 +7,11 @@ import { followFileTurns } from "../fileFollow.svelte";
 import { withProject, withoutProject } from "../projectRows";
 import { canDetach } from "../browse";
 import * as tabs from "../tabs";
-import { loadSavedWorkspaces, rebuild } from "../tabsStore";
+import { loadSavedWorkspaces, rebuild, type SavedWorkspace } from "../tabsStore";
 import type { ProjectInfo, NewProjectPath } from "../types";
 import { isHome } from "../home";
 import { offerRestoredKeepWarm, restoredChats } from "../keepWarmRestored";
-import { switchAside } from "./asides.svelte";
+import { asidesOf, switchAside } from "./asides.svelte";
 import { syncNightshiftProject } from "./nightshift.svelte";
 import { leaveNote } from "./notes.svelte";
 import { reflectTabs, closeTab, dropNoteTabs, dropProjectTabs, tabsKeyNow, terminalHooks, flushTabs, resolveTabContent } from "./tabs.svelte";
@@ -539,6 +539,28 @@ export async function revealFolder(path?: string): Promise<void> {
 export let tabsOwner: string | null = null;
 
 /**
+ * Item 1219 (his report, 2026-12-06: after a relaunch the asides he had open as tabs came back as cards on the chat):
+ * an aside tab is resolved against its chat's threads in the window (`resolveTabContent`), and those come from the
+ * localStorage store, which drops whole chats past its cap (`ASIDES_MAX_CHARS`, oldest first). A chat it dropped had
+ * no threads at restore, so its tab was dropped, and opening the chat read the threads from disk — as cards. Every
+ * chat a stored aside tab names, with no threads in the window, reads its threads from disk first (`asides.json`
+ * beside the chat, the full copy). A read that fails leaves the tab to the old rule.
+ */
+async function loadAsideTabThreads(saved: SavedWorkspace): Promise<void> {
+  const chats = new Set<string>();
+  for (const p of saved.panes)
+    for (const c of p.tabs)
+      if (c.kind === "aside" && app.sessions.some((s) => s.id === c.session) && asidesOf(c.session).length === 0) chats.add(c.session);
+  if (chats.size === 0) return;
+  try {
+    const { loadAsidesFromDisk } = await import("../asideServer.svelte");
+    await Promise.all([...chats].map((c) => loadAsidesFromDisk(c).catch(() => {})));
+  } catch {
+    // The tabs fall back to the stash alone.
+  }
+}
+
+/**
  * Put back the open project's stored workspace (backlog 201): at launch
  * and after a project switch, once the chat, note and project lists are
  * read (they decide which tabs survive). With nothing stored, or nothing
@@ -555,6 +577,7 @@ export async function restoreTabs(opts: { show?: boolean; newProjectFront?: bool
   let reopenShells: { pane: string; count: number }[] = [];
   try {
     const saved = typeof localStorage === "undefined" ? undefined : loadSavedWorkspaces(localStorage)[key];
+    if (saved) await loadAsideTabThreads(saved);
     const rebuilt = saved ? rebuild(saved, resolveTabContent) : null;
     if (rebuilt) {
       app.tabs = rebuilt.ws;
