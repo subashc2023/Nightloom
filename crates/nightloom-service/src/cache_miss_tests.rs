@@ -887,3 +887,55 @@ fn a_read_that_stops_at_the_first_message_names_the_deferred_tool_list() {
     assert!(rec.how.ends_with("(item 1090)"), "{}", rec.how);
     assert!(rec.how.contains("deferred tools"), "{}", rec.how);
 }
+
+/// Item 1215: the 6:24 PM aside of 2026-12-06 — 29 h after the chat's reply
+/// (expired) and sent with `--chrome` where the chat's turn had
+/// `--no-chrome`. The expiry alone logs nothing; the tools change is a line.
+#[test]
+fn an_expired_aside_with_a_changed_tools_part_is_logged() {
+    let (ws, notes) = project("1215");
+    let dir = scratch("1215-ask");
+    let turn = spec_for(&ws, &notes, None);
+    let mut chrome = turn.aside().unwrap();
+    chrome.browser = true;
+    let t0 = 1_796_505_580_625_i64;
+    record_print(&dir, Kind::Turn, t0, &parts_of(&turn)).unwrap();
+    let at = t0 + 29 * 3_600_000;
+    let req = |print_spec: &AgentSpec| {
+        record_print(&dir, Kind::Aside, at, &parts_of(print_spec)).unwrap();
+        Request {
+            kind: Kind::Aside,
+            chat: "d2b1b57f".into(),
+            project: None,
+            at_ms: at,
+            read: 14_651,
+            context: 116_556,
+            last_ms: Some(t0),
+            one_hour: true,
+            cost_usd: Some(1.4),
+            chosen: None,
+            cli_file: None,
+            ask_dir: Some(dir.clone()),
+        }
+    };
+    let rec = examine(&req(&chrome)).expect("an expired miss with a changed tools part");
+    assert!(rec.expired);
+    assert_eq!(rec.part, "tools");
+    assert_eq!(rec.gap, "1740 min");
+    assert!(
+        rec.was.iter().any(|l| l.contains("--no-chrome"))
+            && rec.now.iter().any(|l| l.contains("--chrome")),
+        "{rec:?}"
+    );
+    // The same 29 h gap with the turn's own prefix: only an expiry, no line.
+    std::fs::remove_file(dir.join(PRINTS_FILE)).unwrap();
+    record_print(&dir, Kind::Turn, t0, &parts_of(&turn)).unwrap();
+    assert!(examine(&req(&turn.aside().unwrap())).is_none());
+    // And a changed notes list (`append`) after an expiry stays quiet.
+    let mut notes_moved = turn.aside().unwrap();
+    notes_moved.append_system_prompt = Some("another notes list".into());
+    std::fs::remove_file(dir.join(PRINTS_FILE)).unwrap();
+    record_print(&dir, Kind::Turn, t0, &parts_of(&turn)).unwrap();
+    assert!(examine(&req(&notes_moved)).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
