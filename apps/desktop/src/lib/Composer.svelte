@@ -2934,13 +2934,29 @@
    * queue, which goes when the answer ends (`asideDrain`). Off the open
    * chat or the Claude Code engine nothing goes and the box keeps all.
    */
+  /** Items 1213 + 1214: Send in an aside that cannot ask says why in words — never a silent no-op — and, when its
+   *  chat is not the open one, offers to open it. The words stay in the box. */
+  function sayAsideBlocked(): void {
+    const owner = asideOwner;
+    if (asideBlock === "not-open" && owner) {
+      addToast(`Not sent — ${asideChatName} is not the open chat, and an aside answers from its context. Open it, then Send; your words stay in the box.`, {
+        label: "Open chat",
+        run: () => void openContent({ kind: "chat", session: owner }, "new"),
+      });
+      return;
+    }
+    addToast(`Not sent — ${asideSendTip}. Your words stay in the box.`);
+  }
   async function asideSubmit(): Promise<void> {
     const a = aside;
     if (!a) return;
     const t = text.trim();
     // Item 1191: his comments on the aside's replies go with it, as the chat's Send sends them.
     if (!t && attachments.length === 0 && stagedCount === 0 && sentCount === 0) return;
-    if (asideBlock) return;
+    if (asideBlock) {
+      sayAsideBlocked();
+      return;
+    }
     recordText("sent", text);
     if (asideBusy) {
       // Item 1134: before the answer has shown any text it takes this message too — it restarts with both
@@ -5397,7 +5413,8 @@
             class="ns-btn accent send act fil-btn fil-send"
             use:tip={asideSendTip}
             onclick={() => void submit()}
-            disabled={!app.connection || asideBlock !== null || boxEmpty}
+            disabled={!app.connection || boxEmpty}
+            data-aside-block={asideBlock ?? undefined}
           >
             <span class="fil-scan" aria-hidden="true"></span><FilamentMark kind="send" />Send
           </button><ScheduleMenu {key} {text} {attachments} blocked={scheduleBlocked} onscheduled={scheduled} bind:this={scheduleMenu} />
