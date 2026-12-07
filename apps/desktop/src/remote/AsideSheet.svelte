@@ -14,6 +14,7 @@
   import { promptBox } from "./promptBox"; // Item 800: saved prompts after a `/`.
   import { renderMarkdown } from "../lib/markdown";
   import MathText from "../lib/MathText.svelte";
+  import PhoneUserText from "./PhoneUserText.svelte"; // Item 1210: his question drawn as his sent message is.
   // Item 820: pictures an aside's answer names, as under a chat's reply.
   import ReplyMedia from "../lib/ReplyMedia.svelte";
   import { replyMediaInline, stripMedia } from "../lib/replyMediaInline";
@@ -125,7 +126,7 @@
 {:else}
   {#if aside}
     <div class="as-card">
-      <div class="as-q"><MathText text={aside.question} /></div>
+      <div class="as-q"><PhoneUserText text={aside.question} /></div>
       {#if aside.answer}
         <div
           class="as-md"
