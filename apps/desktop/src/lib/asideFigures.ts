@@ -32,7 +32,7 @@
  * from the store (`tookMs`) after a relaunch.
  */
 import type { Aside, AsideTurn } from "./state.svelte";
-import { asideFollowUp } from "./asideQuote";
+import { asideCarryText } from "./asideQuote";
 import { estimateTokens, type TurnSize } from "./tokens";
 
 export interface AsideFigures {
@@ -85,7 +85,7 @@ export function threadTokens(a: Aside): number {
   const prior = a.turns.filter(answered).map((t) => ({ question: t.question, answer: t.answer ?? t.partial }));
   const last = a.turns[a.turns.length - 1];
   const asking = last && !answered(last) ? last : null;
-  return estimateTokens(asideFollowUp(a.quote, prior, asking?.question ?? "")) + (asking ? estimateTokens(asking.partial) : 0);
+  return estimateTokens(asideCarryText(a, prior, asking?.question ?? "")) + (asking ? estimateTokens(asking.partial) : 0);
 }
 
 /** Item 1057: below this share of its prompt read from cache, an aside's

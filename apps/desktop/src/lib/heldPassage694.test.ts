@@ -135,7 +135,9 @@ describe("the wiring (item 694)", () => {
     const body = c.slice(c.indexOf("async function submitAside()"), c.indexOf("async function asideSubmit()"));
     expect(body).toContain("boxAsideArgs(sendKey)");
     // Item 1185: the box's passage comments go with it, so it asks `words` (the comments + `t`), not `t`.
-    expect(body).toMatch(/askAside\(words, quote, null, \{ attachments: chips, anchor \}\)/);
+    // ~~`{ attachments: chips, anchor }`~~ — item 1220: from an aside's box it names that aside as the new one's parent.
+    expect(body).toMatch(/askAside\(words, quote, null, \{\s*attachments: chips,\s*anchor,/);
+    expect(body).toContain("parent: from");
     expect(body).not.toContain("askAside(words, null, null");
   });
 

@@ -633,6 +633,12 @@
     <span class="aside-card-of" use:tip={"An aside: answered from this chat's context, never part of it"}
       >Aside of <em>{chatName}</em></span
     >
+    {#if aside.parent}
+      <!-- Item 1220: an aside asked from inside an aside names the aside it came from. -->
+      <span class="aside-card-of aside-card-from" use:tip={`Asked from the aside “${aside.parent.label}”\nStarts from its context: the chat, then that aside`}
+        >from <em>{aside.parent.label}</em></span
+      >
+    {/if}
     <!-- Item 886: while it asks, the head says so as a chat's bar does —
          the same sign (Running · clock), folded or open; a question queued
          behind the chat's turn keeps its "waiting" chip. -->
@@ -729,6 +735,11 @@
        the chat (238's rule for the tab). -->
   <!-- Item 763 H5 (asides mirror the main chat): Home's Start cards over an aside's box too. -->
   {#if isHome(app.project)}<div class="aside-start-cards"><StartCards /></div>{/if}
+  {#if aside.draft && !panel && aside.parent && aside.quote}
+    <!-- Item 1220: a passage of an aside's reply is not marked in the chat, so its new aside's question box
+         quotes it, as the side panel does. -->
+    <blockquote class="aside-card-quote">{@html renderReply(aside.quote.text)}</blockquote>
+  {/if}
   <div class="aside-card-foot" class:draft={aside.draft && !panel}>
     <Composer {aside} asideChat={owner} compact={!panel} {fitRows} />
   </div>

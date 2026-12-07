@@ -1296,7 +1296,14 @@ impl ServeHost {
             }
             let prior = target.map(|t| t.prior()).unwrap_or_default();
             let quote = target.and_then(|t| t.quote.clone());
-            let text = aside_store::question_text(quote.as_ref(), &prior, &question);
+            // Item 1220: a thread branched from an aside on the Mac carries that aside first.
+            let parent = target.and_then(|t| t.parent.clone());
+            let text = aside_store::thread_question_text(
+                parent.as_ref(),
+                quote.as_ref(),
+                &prior,
+                &question,
+            );
             let key = match target.and_then(|t| t.away_key.clone()) {
                 Some(key) => key,
                 None => {

@@ -114,6 +114,14 @@ export async function openAsideTab(session: string, id: number): Promise<void> {
   await openContent({ kind: "aside", session, thread: id }, "new");
 }
 
+/** Item 1220: where an aside asked from inside `parent` shows — in a tab of its own beside `parent`'s when a tab
+ *  shows `parent` (the chat's cards are not on screen there), else as a card over the chat, where every new aside
+ *  opens (a card's or the side panel's parent is drawn over or beside the chat). */
+export function showBranch(session: string | null, parent: Aside, child: Aside): void {
+  if (!session || !asideTabOf(session, parent.id)) return;
+  void openAsideTab(session, child.id);
+}
+
 /**
  * Back to the chat an aside came from (item 266), from the aside's tab:
  * the chat's own tab when one is open anywhere — the aside's tab closes —

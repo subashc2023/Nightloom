@@ -49,7 +49,7 @@
  */
 import type { Aside, AsideTurn, Segment } from "./state.svelte";
 import type { ChatMode } from "./types";
-import type { AsideQuote } from "./asideQuote";
+import type { AsideCarry, AsideParent, AsideQuote } from "./asideQuote";
 import type { AsideAnchor } from "./asideCard";
 import { loadFold, loadFoldRecords, storedFold, type AsideFold, type FoldRecord } from "./asideFold";
 import type { Attachment } from "./types";
@@ -299,6 +299,8 @@ interface StoredAside {
   newReply?: true;
   /** Item 1044, phase 2: the away server's key for the thread (`Aside.away`). */
   away?: string;
+  /** Item 1220: the asides it branches from (`Aside.parent`). */
+  parent?: AsideParent;
 }
 
 function storeTurn(t: AsideTurn): StoredTurn | null {
@@ -401,6 +403,40 @@ function storeAside(a: Aside): StoredAside | null {
   }
   // Item 1044, phase 2: the away server's key, kept with a closed thread too.
   if (cleanUid(a.away) !== null) out.away = a.away;
+  // Item 1220: an aside of an aside keeps what it branched from, so a relaunch asks with the same context.
+  const parent = cleanParent(a.parent);
+  if (parent) out.parent = parent;
+  return out;
+}
+
+/** Item 1220: a stored `parent` read back (or written): a label and a non-empty chain of carries, each with a label,
+ *  a passage or none, and its exchanges; a malformed one is none. Pure; exported for the suite. */
+export function cleanParent(v: unknown): AsideParent | null {
+  if (v === null || typeof v !== "object") return null;
+  const p = v as Record<string, unknown>;
+  if (!Array.isArray(p.chain)) return null;
+  const chain: AsideCarry[] = [];
+  for (const c of p.chain) {
+    if (c === null || typeof c !== "object") return null;
+    const r = c as Record<string, unknown>;
+    if (typeof r.label !== "string" || !Array.isArray(r.turns)) return null;
+    const turns = r.turns.filter(
+      (t): t is { question: string; answer: string } =>
+        t !== null && typeof t === "object" && typeof (t as Record<string, unknown>).question === "string" && typeof (t as Record<string, unknown>).answer === "string",
+    );
+    chain.push({ label: r.label, quote: isQuote(r.quote) ? cleanQuote(r.quote) : null, turns: turns.map((t) => ({ question: t.question, answer: t.answer })) });
+  }
+  if (chain.length === 0) return null;
+  const out: AsideParent = { label: typeof p.label === "string" ? p.label : chain[chain.length - 1]!.label, chain };
+  const uid = cleanUid(p.uid);
+  if (uid !== null) out.uid = uid;
+  return out;
+}
+
+/** A passage as kept: its text, role and place, and (item 1220) whether it was an aside's. */
+function cleanQuote(q: AsideQuote): AsideQuote {
+  const out: AsideQuote = { text: q.text, role: q.role, ordinal: q.ordinal };
+  if (q.in === "aside") out.in = "aside";
   return out;
 }
 
@@ -548,7 +584,7 @@ function loadTurn(t: unknown): AsideTurn | null {
 function loadAside(v: unknown): Aside | null {
   if (v === null || typeof v !== "object") return null;
   const a = v as Record<string, unknown>;
-  const quote = isQuote(a.quote) ? a.quote : null;
+  const quote = isQuote(a.quote) ? cleanQuote(a.quote) : null;
   const turns: AsideTurn[] = [];
   for (const t of Array.isArray(a.turns) ? a.turns : []) {
     const turn = loadTurn(t);
@@ -579,6 +615,9 @@ function loadAside(v: unknown): Aside | null {
     // Item 1044, phase 2: the away server's key for the thread.
     const away = cleanUid(a.away);
     if (away !== null) x.away = away;
+    // Item 1220: what an aside of an aside branched from.
+    const parent = cleanParent(a.parent);
+    if (parent) x.parent = parent;
     return x;
   };
   if (a.draft === true) {

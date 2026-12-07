@@ -523,6 +523,10 @@ pub struct ViewThread {
     pub quote: Option<serde_json::Value>,
     pub name: Option<String>,
     pub turns: Vec<ViewTurn>,
+    /// Item 1220: an aside asked from inside another aside on the Mac —
+    /// the asides it branches from (`asides.ts` `parent`), carried first
+    /// by every question asked in it ([`thread_question_text`]).
+    pub parent: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -675,6 +679,7 @@ pub fn open_view(mac: Option<&serde_json::Value>, away: &AwayDoc) -> Vec<ViewThr
             quote: thread.get("quote").filter(|q| !q.is_null()).cloned(),
             name: str_of(thread.get("name")),
             turns,
+            parent: thread.get("parent").filter(|p| !p.is_null()).cloned(),
         });
     }
     let mut number = open.len() as u64;
@@ -699,6 +704,7 @@ pub fn open_view(mac: Option<&serde_json::Value>, away: &AwayDoc) -> Vec<ViewThr
             quote: t.quote.clone(),
             name: t.name.clone(),
             turns,
+            parent: None,
         });
     }
     out
@@ -728,7 +734,16 @@ fn quote_label(quote: &serde_json::Value) -> String {
         (_, 3) => "rd",
         _ => "th",
     };
-    if quote.get("role").and_then(serde_json::Value::as_str) == Some("user") {
+    let user = quote.get("role").and_then(serde_json::Value::as_str) == Some("user");
+    // Item 1220: a passage of an aside's own exchange.
+    if in_aside(quote) {
+        return if user {
+            format!("the user's {n}{suffix} question in the earlier side conversation")
+        } else {
+            format!("your {n}{suffix} answer in the earlier side conversation")
+        };
+    }
+    if user {
         format!("the user's {n}{suffix} message")
     } else {
         format!("your {n}{suffix} reply")
@@ -809,6 +824,182 @@ pub fn question_text(
     } else {
         typed.to_string()
     });
+    out.join("\n")
+}
+
+/// Item 1220: whether a passage was selected in an aside's own exchanges.
+fn in_aside(quote: &serde_json::Value) -> bool {
+    quote.get("in").and_then(serde_json::Value::as_str) == Some("aside")
+}
+
+/// One aside of a branched aside's line (`asideQuote.ts` `AsideCarry`).
+struct Carry {
+    quote: Option<serde_json::Value>,
+    turns: Vec<(String, String)>,
+}
+
+/// A stored `parent`'s chain, oldest first; empty when it has none or is
+/// malformed (`asides.ts` `cleanParent`).
+fn carries(parent: Option<&serde_json::Value>) -> Vec<Carry> {
+    let Some(chain) = parent
+        .and_then(|p| p.get("chain"))
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for c in chain {
+        if c.get("label").and_then(serde_json::Value::as_str).is_none() {
+            return Vec::new();
+        }
+        let Some(turns) = c.get("turns").and_then(serde_json::Value::as_array) else {
+            return Vec::new();
+        };
+        let turns = turns
+            .iter()
+            .filter_map(|t| {
+                let q = t.get("question")?.as_str()?;
+                let a = t.get("answer")?.as_str()?;
+                Some((q.to_string(), a.to_string()))
+            })
+            .collect();
+        let quote = c
+            .get("quote")
+            .filter(|q| q.get("text").and_then(serde_json::Value::as_str).is_some())
+            .cloned();
+        out.push(Carry { quote, turns });
+    }
+    out
+}
+
+/// The string a question in a thread goes as (item 1220): a branched
+/// aside's framing when the thread came from an aside on the Mac
+/// (`asideQuote.ts` `asideCarryText`), else [`question_text`]'s. A first
+/// question about no passage in a plain thread is his words alone, as before.
+pub fn thread_question_text(
+    parent: Option<&serde_json::Value>,
+    quote: Option<&serde_json::Value>,
+    prior: &[(String, String)],
+    typed: &str,
+) -> String {
+    let chain = carries(parent);
+    if chain.is_empty() {
+        return question_text(quote, prior, typed);
+    }
+    branch_text(&chain, quote, prior, typed)
+}
+
+/// `asideQuote.ts` `asideBranch`, line for line: the asides it branches
+/// from (passage and exchanges, oldest first), then its own passage and
+/// exchanges, then what he asks now.
+fn branch_text(
+    chain: &[Carry],
+    quote: Option<&serde_json::Value>,
+    prior: &[(String, String)],
+    typed: &str,
+) -> String {
+    const FENCE: &str = "\"\"\"";
+    let typed = typed.trim();
+    let question = if !typed.is_empty() {
+        typed.to_string()
+    } else if quote.is_some() && prior.is_empty() {
+        "Explain this.".into()
+    } else {
+        "Go on.".into()
+    };
+    let fenced = |text: &str| [FENCE, text.trim_end().trim_start_matches('\n'), FENCE].join("\n");
+    let text_of = |q: &serde_json::Value| {
+        q.get("text")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let place = |q: &serde_json::Value, before: &str| {
+        if in_aside(q) {
+            let label = quote_label(q);
+            let label = label
+                .strip_suffix(" in the earlier side conversation")
+                .map(|l| format!("{l} there"))
+                .unwrap_or(label);
+            format!("in {before}, from {label}")
+        } else {
+            format!("in the transcript, from {}", quote_label(q))
+        }
+    };
+    let many = chain.len() > 1;
+    let mut out: Vec<String> = vec![
+        "This is a side conversation beside the chat, not part of it.".into(),
+        if many {
+            format!(
+                "It branches from a line of {} earlier side conversations the user held beside the chat, each branched from the one before; what was said in them comes first.",
+                chain.len()
+            )
+        } else {
+            "It branches from an earlier side conversation the user held beside the chat; what was said there comes first.".into()
+        },
+        String::new(),
+    ];
+    let exchange = |out: &mut Vec<String>, first: String, q: &str, a: &str| {
+        out.push(first);
+        out.push(String::new());
+        out.push(fenced(q));
+        out.push(String::new());
+        out.push("and you answered:".into());
+        out.push(String::new());
+        out.push(fenced(a));
+        out.push(String::new());
+    };
+    for (k, c) in chain.iter().enumerate() {
+        let name = if many {
+            format!("side conversation {}", k + 1)
+        } else {
+            "the earlier side conversation".into()
+        };
+        let mut cap = name.clone();
+        cap[..1].make_ascii_uppercase();
+        if let Some(q) = &c.quote {
+            out.push(format!(
+                "{cap} is about this passage the user selected {}, quoted exactly:",
+                place(q, &format!("side conversation {k}"))
+            ));
+            out.push(String::new());
+            out.push(fenced(&text_of(q)));
+            out.push(String::new());
+        }
+        for (i, (q, a)) in c.turns.iter().enumerate() {
+            let first = if i == 0 {
+                format!("In {name}, the user asked:")
+            } else {
+                "Then the user asked:".into()
+            };
+            exchange(&mut out, first, q, a);
+        }
+    }
+    if let Some(q) = quote {
+        let last = if many {
+            format!("side conversation {}", chain.len())
+        } else {
+            "the earlier side conversation".into()
+        };
+        out.push(format!(
+            "This side conversation is about this passage the user selected {}, quoted exactly:",
+            place(q, &last)
+        ));
+        out.push(String::new());
+        out.push(fenced(&text_of(q)));
+        out.push(String::new());
+    }
+    for (i, (q, a)) in prior.iter().enumerate() {
+        let first = if i == 0 {
+            "Earlier in this side conversation, the user asked:".into()
+        } else {
+            "Then the user asked:".into()
+        };
+        exchange(&mut out, first, q, a);
+    }
+    out.push("Now the user asks:".into());
+    out.push(String::new());
+    out.push(question);
     out.join("\n")
 }
 
@@ -1137,5 +1328,32 @@ mod tests {
         assert_eq!(r[2]["quote"], "the passage");
         assert_eq!(r[2]["name"], "Why");
         assert_eq!(r[3]["cancelled"], true);
+    }
+
+    /// Item 1220: a thread branched from an aside on the Mac carries that
+    /// aside first, word for word as the Mac's `asideBranch` (the same
+    /// literal is pinned in `aside1220branch.dom.test.ts`); a plain thread
+    /// is unchanged.
+    #[test]
+    fn a_branched_thread_carries_its_parent_aside_as_the_mac_does() {
+        let parent = json!({"label": "P", "chain": [{"label": "P", "quote": null,
+            "turns": [{"question": "why?", "answer": "TTL ran out."}]}]});
+        let quote = json!({"text": "TTL", "role": "assistant", "ordinal": 1, "in": "aside"});
+        let want = "This is a side conversation beside the chat, not part of it.\nIt branches from an earlier side conversation the user held beside the chat; what was said there comes first.\n\nIn the earlier side conversation, the user asked:\n\n\"\"\"\nwhy?\n\"\"\"\n\nand you answered:\n\n\"\"\"\nTTL ran out.\n\"\"\"\n\nThis side conversation is about this passage the user selected in the earlier side conversation, from your 1st answer there, quoted exactly:\n\n\"\"\"\nTTL\n\"\"\"\n\nNow the user asks:\n\nwhat?";
+        assert_eq!(
+            thread_question_text(Some(&parent), Some(&quote), &[], "what?"),
+            want
+        );
+        // No parent (or a malformed one): the plain framing.
+        assert_eq!(thread_question_text(None, None, &[], "why?"), "why?");
+        assert_eq!(
+            thread_question_text(Some(&json!({"chain": []})), None, &[], "why?"),
+            "why?"
+        );
+        // The Mac's stored parent reaches the phone's view of the thread.
+        let mac = json!({"open": [{"uid": "u-child", "quote": null, "parent": parent,
+            "turns": [{"question": "q", "answer": "a"}]}], "past": []});
+        let view = open_view(Some(&mac), &AwayDoc::default());
+        assert_eq!(view[0].parent.as_ref(), Some(&parent));
     }
 }

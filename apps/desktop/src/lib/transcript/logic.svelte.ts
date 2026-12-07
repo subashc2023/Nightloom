@@ -39,7 +39,7 @@ import { requestCommentFocus } from "../commentRequest.svelte";
 import { type CommentSource } from "../passageComments";
 import { diffPassage } from "../diffPassage";
 // Item 694: a passage that gives way to the message box is held there.
-import { dropHeld, focusIsMainBox, holdPassage } from "../heldPassage.svelte";
+import { dropHeld, focusIsAsideBox, focusIsMainBox, holdPassage } from "../heldPassage.svelte";
 import { PREFERRED_CARD_HEIGHT, chooseSide, offsetsOf, type AsideAnchor } from "../asideCard";
 import { isMac } from "../platform";
 import { turnSizes } from "../tokens";
@@ -2563,7 +2563,9 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   // as the composer's own aside box already allowed. A pane still offers
   // no pill (piece 5).
   // Item 1121: the selection pill's Ask aside on a ChatGPT chat too (`engineCaps`' `asides`).
-  const canAsk = $derived(offReason(app.connection?.engine, "asides") === null && isChat);
+  // Item 1220 (his "Asking asides in an aside doesnt work"): an aside's reply offers it too — a new aside that starts
+  // from that aside's context (`src.askFrom`, the aside's transcript sets it).
+  const canAsk = $derived(offReason(app.connection?.engine, "asides") === null && (isChat || (inAside && !!src.askFrom && !!src.draftKey)));
   // Item 1191: an aside's reply takes comments too (asides mirror the main chat); the chips land in the aside's
   // own box (its `draftKey`), sent with its next question. A pane still offers none.
   const canComment = $derived(isChat ? !src.draftKey : inAside && !!src.draftKey);
@@ -2628,7 +2630,9 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     // The streaming reply is the next one drawn (item 906): it follows his
     // message, so it starts a reply of its own.
     const ordinal = a.turn === LIVE_TURN ? liveOrdinal() : (ordinals[a.turn] ?? 1);
-    return { quote: { text, role: a.role, ordinal }, range: sel.getRangeAt(0), turn: a.turn, prose: a.prose };
+    // Item 1220: a passage of an aside's own exchange says so (`quoteLabel` then names the aside's answer).
+    const quote: AsideQuote = inAside ? { text, role: a.role, ordinal, in: "aside" } : { text, role: a.role, ordinal };
+    return { quote, range: sel.getRangeAt(0), turn: a.turn, prose: a.prose };
   }
 
   /** Item 906: the streaming reply's place among the replies — one past
@@ -2699,7 +2703,7 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     // Item 694: a new passage replaces the one the box holds, and is the
     // one held if it gives way to the box in turn (a copy of its range:
     // the selection's own moves with the selection).
-    if (canAsk) dropHeld(chatBoxKey());
+    if (canAsk) dropHeld(askBoxKey());
     shownPassage = { ...p, range: p.range.cloneRange() };
     // Above the selection, or below it when the top is off the viewport
     // (then no lower than the viewport's foot); centred on it, kept
@@ -2730,10 +2734,20 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   function chatBoxKey(): string {
     return draftKey(app.activeSessionId, app.project?.id, app.pendingMode, app.pendingThread);
   }
+  /** Item 1220: the box this transcript's Ask aside belongs to — the aside's own, else the chat's. */
+  function askBoxKey(): string {
+    return inAside && src.draftKey ? src.draftKey : chatBoxKey();
+  }
   function holdIfIntoBox(): void {
     const last = shownPassage;
     shownPassage = null;
     if (!last || !asidePill || !canAsk) return;
+    // Item 1220: in an aside, into that aside's own box; the anchor is the chat's alone (the new card opens above
+    // the chat's box, as a box's aside does).
+    if (inAside) {
+      if (src.draftKey && focusIsAsideBox(document.activeElement, src.draftKey)) holdPassage(src.draftKey, last.quote, null);
+      return;
+    }
     if (!focusIsMainBox(document.activeElement)) return;
     holdPassage(chatBoxKey(), last.quote, anchorOf(last));
   }
@@ -2753,6 +2767,14 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   function askAboutSelection(): void {
     const pill = asidePill;
     if (!pill || !canAsk || pill.source === "diff") return;
+    // Item 1220: in an aside, the aside's transcript opens the new one (it branches from that aside); no anchor —
+    // the passage is the aside's, not the chat's.
+    if (inAside && src.askFrom) {
+      document.getSelection()?.removeAllRanges();
+      asidePill = null;
+      src.askFrom(pill.quote);
+      return;
+    }
     const anchor = anchorOfSelection();
     document.getSelection()?.removeAllRanges();
     asidePill = null;
@@ -2789,7 +2811,8 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
 
   function asideChord(e: KeyboardEvent): void {
     const primary = isMac ? e.metaKey : e.ctrlKey;
-    if (!isChat || !primary || !e.shiftKey || e.altKey || e.code !== "KeyA") return;
+    // Item 1220: an aside's transcript too (its pill offers Ask aside).
+    if (!(isChat || inAside) || !primary || !e.shiftKey || e.altKey || e.code !== "KeyA") return;
     if (!asidePill || !canAsk) return;
     e.preventDefault();
     askAboutSelection();

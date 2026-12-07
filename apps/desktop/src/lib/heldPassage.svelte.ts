@@ -84,6 +84,16 @@ export function focusIsMainBox(active: Element | null): boolean {
   return active.closest('[data-drop-box="main"] .ta-wrap') !== null;
 }
 
+/** Item 1220: the same for an aside's box — the focused element is inside the box whose draft key is `key`
+ *  (`data-drop-for`), in its `.ta-wrap`. */
+export function focusIsAsideBox(active: Element | null, key: string): boolean {
+  if (!active) return false;
+  const box = active.closest('[data-drop-box="aside"]');
+  if (!box || box.getAttribute("data-drop-for") !== key) return false;
+  const wrap = active.closest(".ta-wrap");
+  return wrap !== null && box.contains(wrap);
+}
+
 /**
  * Item 814 (his report, 2026-11-17: "i didnt open an aside from it i copied the text and put it into
  * my textbox. and suddenly there's this aside thing"): the held passage's chip shows only once he
