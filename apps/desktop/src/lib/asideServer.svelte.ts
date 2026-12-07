@@ -57,6 +57,14 @@ async function writeChanged(): Promise<void> {
   const chats = new Set<string>([...open.keys(), ...Object.keys(past), ...written.keys()]);
   for (const chat of chats) {
     if (skip(chat)) continue;
+    // Item 1219: a chat this window has neither read nor written, with no open threads here, is read first — its
+    // open threads may be on disk only (the window's store dropped them) and must not be written over. A failed
+    // read writes nothing.
+    if (!written.has(chat) && (open.get(chat)?.length ?? 0) === 0) {
+      const got = await loadAsidesFromDisk(chat);
+      // Read back (now `written`), threads arrived meanwhile, or a failed read: the next change writes it.
+      if (got !== "none") continue;
+    }
     const doc = docOf(chat, open.get(chat) ?? [], past[chat] ?? []);
     const c = canonical(doc);
     if (written.get(chat) === c) continue;
@@ -119,20 +127,28 @@ export function migrateAsidesToDisk(): Promise<void> {
  * any, put in — only while the window still holds none for it (anything he
  * opened meanwhile wins; nothing is merged over it).
  */
-export async function loadAsidesFromDisk(chat: string): Promise<void> {
-  if (skip(chat)) return;
+export async function loadAsidesFromDisk(chat: string): Promise<"kept" | "failed" | "none" | "read"> {
+  if (skip(chat)) return "kept";
   const hasOpen = () => (app.activeSessionId === chat ? app.asides.length > 0 : (asideStash.get(chat)?.length ?? 0) > 0);
-  if (hasOpen() || (pastSource()[chat]?.length ?? 0) > 0) return;
+  // Item 1219: ~~a chat with past threads in this window was skipped~~ — the window's store drops whole chats past
+  // its cap, so its open threads could be gone here while its past ones stayed; they were never read back, and the
+  // next disk save wrote the doc with no open threads, losing them. The open threads come from disk whenever the
+  // window holds none; the past ones only when it holds none of those either.
+  if (hasOpen()) return "kept";
   let raw: unknown;
   try {
     raw = await api.loadChatAsides(chat);
   } catch {
-    return;
+    return "failed";
   }
   const doc = parseDoc(raw);
-  if (!doc || !docHolds(doc)) return;
-  if (hasOpen() || (pastSource()[chat]?.length ?? 0) > 0) return;
-  const { open, past } = threadsOf(doc);
+  if (!doc) return "failed";
+  if (!docHolds(doc)) return "none";
+  if (hasOpen()) return "kept";
+  const { open: read, past } = threadsOf(doc);
+  // A thread closed here since the doc was written (its uid among the window's past) stays closed.
+  const closed = new Set((pastSource()[chat] ?? []).map((p) => (p.thread as { uid?: string }).uid).filter((u): u is string => !!u));
+  const open = read.filter((a) => !a.uid || !closed.has(a.uid));
   // Item 1044, phase 2: a fresh window learns which away exchanges were taken before it.
   if (doc.awaySeen && doc.awaySeen.length > 0) {
     const seen = awaySeen.get(chat) ?? new Set<string>();
@@ -147,7 +163,8 @@ export async function loadAsidesFromDisk(chat: string): Promise<void> {
       app.aside = open[open.length - 1] ?? null;
     } else asideStash.set(chat, open);
   }
-  if (past.length > 0) pastSink(chat, past);
+  if (past.length > 0 && (pastSource()[chat]?.length ?? 0) === 0) pastSink(chat, past);
+  return "read";
 }
 
 // ---- Item 1044, phase 2: asides asked on the away server, folded in ----

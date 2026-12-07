@@ -451,6 +451,38 @@ export function flushTabs(): void {
     tabsOwner,
     snapshot(app.tabs, counter ? (p) => counter.count(p) : undefined, storeTabContent),
   );
+  flushAsidePanel();
+}
+
+/** Item 1219: the aside open in the side panel, kept across a relaunch — as an aside tab is (its thread by place,
+ *  `storeTabContent`), under its own key: the panel is the window's, not a project's. */
+export const ASIDE_PANEL_KEY = "nightloom.asidePanel";
+function flushAsidePanel(): void {
+  try {
+    const chat = app.asidePanel;
+    const c = chat === null ? null : storeTabContent(app.asidePanelThread === null ? { kind: "aside", session: chat } : { kind: "aside", session: chat, thread: app.asidePanelThread });
+    if (c) localStorage.setItem(ASIDE_PANEL_KEY, JSON.stringify(c));
+    else localStorage.removeItem(ASIDE_PANEL_KEY);
+  } catch {
+    // best-effort, as the tabs are
+  }
+}
+/** The stored side panel's aside, as stored (thread by place); null when none. */
+export function storedAsidePanel(): TabContent | null {
+  try {
+    const c = tabs.parseContentDrag(typeof localStorage === "undefined" ? null : localStorage.getItem(ASIDE_PANEL_KEY));
+    return c && c.kind === "aside" ? c : null;
+  } catch {
+    return null;
+  }
+}
+/** Item 1219: the side panel back on its aside, when it is still there and the panel is not already open. */
+export function restoreAsidePanel(stored: TabContent | null): void {
+  if (!stored || app.asidePanel !== null) return;
+  const c = resolveTabContent(stored);
+  if (!c || c.kind !== "aside") return;
+  app.asidePanel = c.session;
+  app.asidePanelThread = c.thread ?? null;
 }
 
 /**

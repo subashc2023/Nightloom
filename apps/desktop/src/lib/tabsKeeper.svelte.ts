@@ -37,6 +37,9 @@ if (typeof window !== "undefined") {
         for (const t of p.tabs) void JSON.stringify(t.content);
       }
       for (const s of term.shells) void s.pane;
+      // Item 1219: the side panel's aside is kept with the tabs.
+      void app.asidePanel;
+      void app.asidePanelThread;
       untrack(schedule);
     });
     // The New project form (backlog 394): open, in front, and its draft,
