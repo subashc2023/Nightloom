@@ -193,7 +193,12 @@
     font-family: var(--mono);
     font-size: 0.82em;
     line-height: 1.5;
-    white-space: pre;
+    /* Item 1209: a long line wraps onto the next lines, indent kept, its
+       continuation hung 2ch in (app.css `.markdown pre`); the text is
+       unchanged, so a copy gives the lines as typed. */
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    text-indent: 2ch each-line hanging;
   }
   .user-code-lang {
     position: absolute;

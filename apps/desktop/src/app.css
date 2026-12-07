@@ -405,7 +405,8 @@ button {
 }
 
 /* Backlog 384: a block with no language is prose (a prompt, a message to
-   paste) — it wraps like a paragraph; code with a language keeps its lines. */
+   paste) — it wraps like a paragraph; ~~code with a language keeps its lines~~
+   (struck 2026-12-06, item 1209: code wraps too — the rule below). */
 .markdown pre code:not([class*="language-"]) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -415,6 +416,22 @@ button {
 .markdown pre.prose-block code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Item 1209 (his ask, 2026-12-06: "longer comments … should jus like be in the
+   next lines"): every code block wraps a long line onto the next lines — no
+   sideways scroll. The indent is kept (pre-wrap keeps leading spaces) and a
+   wrapped line's continuation hangs 2ch in, so it reads as one line (WebKit's
+   `each-line hanging`; where unsupported it is dropped and the wrap is plain).
+   Only the drawing wraps: the text has no new line breaks, so Copy and Run
+   take the lines as written. Replies, asides, notes and pages (all `.markdown`). */
+.markdown pre,
+.markdown pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.markdown pre {
+  text-indent: 2ch each-line hanging;
 }
 
 /* Backlog 384: Copy on every reply code block (codeCopy.ts). The scroll is
@@ -481,7 +498,9 @@ button {
   flex: 1 1 auto;
   min-width: 0;
   align-self: stretch;
-  padding: 10px 14px;
+  /* Item 1209: lines wrap now, so the right padding clears the fade below —
+     a wrapped line's last letters are never dimmed. */
+  padding: 10px 28px 10px 14px;
   background: var(--term);
   /* The last 28px fade (the well's ground with it, so the well melts into
      the strip), so a long line ends softly at the strip rather than

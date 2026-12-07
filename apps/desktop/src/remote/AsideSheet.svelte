@@ -247,6 +247,10 @@
   }
   .as-md :global(pre) {
     overflow-x: auto;
+    /* Item 1209: wraps as the main chat's code does (Remote.svelte `.md pre`). */
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    text-indent: 2ch each-line hanging;
     background: var(--well);
     border-radius: 10px;
     padding: 8px 10px;
