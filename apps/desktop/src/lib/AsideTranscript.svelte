@@ -118,7 +118,11 @@
    *  into the aside's box. Undo on the notice. */
   function rewind(index: number): boolean {
     const i = ev.turnOf[index];
-    if (i === undefined) return false;
+    if (i === undefined) {
+      // Items 1213 + 1214: never a silent no-op.
+      addToast("Not rewound — that exchange is no longer in this aside.");
+      return false;
+    }
     // Item 966: the one path, shared with `/rewind` in the aside's box.
     return rewindAsideWithUndo(aside, i);
   }

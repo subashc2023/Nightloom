@@ -3,7 +3,7 @@
  * from `AsideTranscript.svelte` by item 966 so the message menu's Rewind and
  * a `/rewind` typed in the aside's box run the one path.
  */
-import { addToast, restoreAsideTurns, rewindAside, setAsideUnsent, type Aside } from "./state.svelte";
+import { addToast, asideAsking, restoreAsideTurns, rewindAside, setAsideUnsent, type Aside } from "./state.svelte";
 import { scheduleAsideSave } from "./asides.svelte";
 import { asideDraftKey } from "./asides";
 import { dismissRewoundOffer, rewoundOffer } from "./rewindDraft.svelte";
@@ -13,8 +13,16 @@ import { dismissRewoundOffer, rewoundOffer } from "./rewindDraft.svelte";
 export function rewindAsideWithUndo(aside: Aside, i: number): boolean {
   const before = aside.unsent ?? "";
   const offered = rewoundOffer.seq;
+  // Items 1213 + 1214: a refusal says why in words, never a silent no-op.
+  if (asideAsking(aside)) {
+    addToast("Not rewound — an answer is still coming in this aside. Stop it first, then Rewind.");
+    return false;
+  }
   const gone = rewindAside(aside, i);
-  if (gone.length === 0) return false;
+  if (gone.length === 0) {
+    addToast("Not rewound — that exchange is no longer in this aside.");
+    return false;
+  }
   scheduleAsideSave();
   const after = aside.unsent ?? "";
   const n = gone.length;
