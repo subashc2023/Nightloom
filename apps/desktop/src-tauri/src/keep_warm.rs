@@ -278,6 +278,8 @@ pub fn aside_read(app: &AppHandle, chat: &str, sent_ms: i64, cache_read: u64) {
     };
     if holder.0.aside_read(chat, sent_ms, cache_read) {
         emit(app, &holder.0.status(chat, None, &policy(), now_ms()));
+        // Item 1196: the away server follows the aside's read too.
+        crate::fly_warm::aside_read(app, chat, sent_ms);
     }
 }
 

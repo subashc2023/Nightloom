@@ -1566,6 +1566,11 @@ impl Registry {
     /// ([`aside_refreshes`]), the cache's hour and the next ping count
     /// from it. `true` when the schedule moved. A chat with nothing held
     /// (switched off, or no reply yet) has no schedule to move.
+    ///
+    /// Item 1196: a run a ping stopped ([`Why::Missed`]) starts again here
+    /// — the aside read the chat's own prefix from cache, so it is warm and
+    /// the Mac's requests match it (12-05: a ping rebuilt the cache and
+    /// keep-warm stayed stopped while his asides kept reading it).
     pub fn aside_read(&self, chat: &str, sent_ms: i64, cache_read: u64) -> bool {
         let mut inner = self.inner();
         let Some(e) = inner.get_mut(chat) else {
@@ -1579,6 +1584,7 @@ impl Registry {
             return false;
         }
         e.aside_ms = Some(sent_ms);
+        e.missed = false;
         true
     }
 
@@ -2803,6 +2809,55 @@ mod tests {
         assert_eq!(read_pings(&other).len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&other);
+    }
+
+    /// Item 1196: a chat whose ping had to rebuild the cache (a Mac ping
+    /// or the away server's) resumes keep-warm at its next reply — and at
+    /// an aside that read the chat's cache, which proves it warm again.
+    #[test]
+    fn a_chat_whose_ping_rebuilt_resumes_at_its_next_reply_or_an_aside_that_read() {
+        let dir = scratch("1196");
+        let reg = Registry::default();
+        let p = Policy::default();
+        reg.set_mode("c", &dir, Mode::On, Some((spec(), reply(94_612))), 0);
+        // The away server's ping read nothing and wrote the whole context.
+        assert_eq!(reg.fly_pinged("c", &dir, 0, &[fly_line(55 * MIN, 0)]), 1);
+        assert_eq!(reg.status("c", None, &p, 56 * MIN).why, Some(Why::Missed));
+        assert!(reg.due(&p, 110 * MIN, |_| false).is_empty());
+        // An aside that read the chat's prefix: on again, from the aside.
+        assert!(reg.aside_read("c", 70 * MIN, 94_610));
+        let st = reg.status("c", None, &p, 71 * MIN);
+        assert_eq!((st.why, st.next_ping_ms), (None, Some(125 * MIN)));
+        assert!(
+            reg.kit_facts("c").is_some(),
+            "the away server can hold it again"
+        );
+        let jobs = reg.due(&p, 125 * MIN, |_| false);
+        assert_eq!(jobs.len(), 1);
+        // A Mac ping that rebuilt: stopped again, and an aside that read
+        // only the system and tools does not start it.
+        reg.done(
+            &jobs[0],
+            125 * MIN,
+            Ok(PingResult {
+                cache_read: 0,
+                cache_write: 90_028,
+                ..PingResult::default()
+            }),
+        );
+        assert_eq!(reg.status("c", None, &p, 126 * MIN).why, Some(Why::Missed));
+        assert!(!reg.aside_read("c", 130 * MIN, 13_244));
+        assert_eq!(reg.status("c", None, &p, 131 * MIN).why, Some(Why::Missed));
+        // His next reply: on again, from the reply.
+        let next = Reply {
+            sent_ms: 200 * MIN,
+            ..reply(98_000)
+        };
+        reg.replied("c", &dir, &spec(), Some(next));
+        let st = reg.status("c", None, &p, 201 * MIN);
+        assert_eq!((st.why, st.next_ping_ms), (None, Some(255 * MIN)));
+        assert_eq!(reg.due(&p, 255 * MIN, |_| false).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// After a restart a shown chat counts from the away server's last

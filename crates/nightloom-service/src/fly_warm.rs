@@ -53,7 +53,9 @@ pub const HEARTBEAT_MS: i64 = 45_000;
 /// The server takes the Mac for away after this much silence (three
 /// missed heartbeats and a margin). A ping is due 55 minutes after the
 /// last read and the cache lives 60, so a Mac that closed just before its
-/// own ping still leaves the server over two minutes.
+/// own ping still leaves the server over two minutes. One that went quiet
+/// later without pinging left it none (item 1196), so the server also
+/// pings at `fly_warm_server::LAST_CALL_MS` whatever the Mac's presence.
 pub const AWAY_AFTER_MS: i64 = 150_000;
 /// The Mac pings a chat the server holds only while its last answered
 /// heartbeat is this fresh — under [`AWAY_AFTER_MS`] by a minute, so the

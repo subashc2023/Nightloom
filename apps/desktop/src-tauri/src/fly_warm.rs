@@ -551,6 +551,27 @@ async fn claim(app: &AppHandle, chat: &str) {
     }
 }
 
+/// Item 1196: an aside in `chat`, sent at `sent_ms`, moved keep-warm's
+/// schedule (it read the chat's cache). The server holding the chat is
+/// told, as after a Mac ping — else it kept counting from the reply and
+/// pinged early (12-05: at 2:16 PM for a cache an aside had read at 1:55).
+/// A chat it does not hold (its run had stopped at a ping that rebuilt,
+/// and the aside started it again) gets its kit pushed.
+pub fn aside_read(app: &AppHandle, chat: &str, sent_ms: i64) {
+    let held = {
+        let s = shell();
+        if !s.on || s.no_server || s.old(now_ms()) {
+            return;
+        }
+        s.held.contains_key(chat)
+    };
+    if held {
+        mac_pinged(app, chat, sent_ms);
+    } else {
+        start_push(app, chat, None);
+    }
+}
+
 /// The Mac's own ping of `chat`, sent at `sent_ms`, ended: when it read
 /// the cache and the server holds the chat, tell the server.
 pub fn mac_pinged(app: &AppHandle, chat: &str, sent_ms: i64) {

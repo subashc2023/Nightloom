@@ -833,7 +833,7 @@ async fn a_repaired_last_turn_is_skipped_and_is_not_a_stop() {
 /// schedule here to that moment, so the server sends nothing in the cache
 /// window it opens however silent the Mac goes after.
 #[tokio::test]
-async fn a_claimed_mac_ping_is_never_followed_by_a_server_ping_in_its_window() {
+async fn a_claimed_mac_ping_holds_the_server_back_until_its_touch_or_the_hours_last_call() {
     let r = Rig::new("claim");
     let w = r.server();
     let kit = held(&r, &w, "a");
@@ -841,14 +841,15 @@ async fn a_claimed_mac_ping_is_never_followed_by_a_server_ping_in_its_window() {
     let claim_at = DUE + 13_000;
     seen_at(&r.nl, claim_at);
     assert!(w.claim("a", claim_at), "due here too: the Mac may ping");
-    assert_eq!(w.state("a").touched_ms, Some(claim_at));
-    // Its touch never comes; it sleeps. Long past the silence, still no
-    // ping until 55 minutes after the claim.
-    for t in [
-        claim_at + AWAY_AFTER_MS,
-        claim_at + 30 * MIN,
-        claim_at + 55 * MIN - 1,
-    ] {
+    let st = w.state("a");
+    assert_eq!((st.touched_ms, st.claimed_ms), (None, Some(claim_at)));
+    // A second claim in the hold is refused: one yes, one ping.
+    assert!(!w.claim("a", claim_at + 20_000));
+    // Its touch never comes (item 1196: it slept, or its ping failed).
+    // Past the silence the server still waits for it — but only until
+    // the hour's last call, never into a cold cache.
+    let last_call = SENT + LAST_CALL_MS;
+    for t in [claim_at + AWAY_AFTER_MS, last_call - 1] {
         assert!(
             w.tick(t).await.is_empty(),
             "no server ping at +{} ms",
@@ -856,19 +857,109 @@ async fn a_claimed_mac_ping_is_never_followed_by_a_server_ping_in_its_window() {
         );
     }
     assert_eq!(r.fake.calls(), 0);
-    let st = w.state("a");
     assert_eq!(
-        w.step_of(&kit, &st, claim_at + MIN),
-        Step::Wait(claim_at + 55 * MIN)
+        w.step_of(&kit, &w.state("a"), claim_at + MIN),
+        Step::Wait(last_call)
     );
-    // The next round, the Mac still silent: the server's.
-    assert_eq!(w.tick(claim_at + 55 * MIN).await, vec!["a".to_string()]);
-    // The Mac, back 3 minutes later before pulling the line, claims
-    // again: refused — the server has this round.
-    assert!(!w.claim("a", claim_at + 58 * MIN));
-    assert_eq!(w.state("a").touched_ms, Some(claim_at + 55 * MIN));
+    assert_eq!(w.tick(last_call).await, vec!["a".to_string()]);
+    assert!(last_call < SENT + keep_warm::TTL_MS, "inside the hour");
+    // The Mac, back before pulling the line, claims again: refused — the
+    // server has this round.
+    assert!(!w.claim("a", last_call + 3 * MIN));
+    assert_eq!(w.state("a").touched_ms, Some(last_call));
     // A chat this server does not hold is the Mac's.
     assert!(w.claim("other", claim_at));
+}
+
+/// The 12-02 double ping stays fixed: a claimed Mac ping whose touch
+/// comes moves the schedule to it, and the server sends nothing in that
+/// cache window.
+#[tokio::test]
+async fn a_claimed_mac_ping_that_touched_is_never_followed_by_a_server_ping_in_its_window() {
+    let r = Rig::new("claimtouch");
+    let w = r.server();
+    let kit = held(&r, &w, "a");
+    let claim_at = DUE + 13_000;
+    seen_at(&r.nl, claim_at);
+    assert!(w.claim("a", claim_at));
+    let read_at = claim_at + 10_000;
+    w.touch("a", kit.reply.sent_ms, read_at);
+    for t in [
+        read_at + AWAY_AFTER_MS,
+        read_at + 30 * MIN,
+        read_at + 55 * MIN - 1,
+    ] {
+        assert!(w.tick(t).await.is_empty(), "no server ping at {t}");
+    }
+    assert_eq!(r.fake.calls(), 0);
+    assert_eq!(w.tick(read_at + 55 * MIN).await, vec!["a".to_string()]);
+}
+
+/// Item 1196, the 12-05 hand-over's timing as the item gives it: the last
+/// ping at T, the Mac heard until T+58.7 min and never pinging (nor
+/// claiming), then gone. The server's ping must land before T+60 — it
+/// used to wait for 150 s of silence and land at ~T+61.
+#[tokio::test]
+async fn the_12_05_hand_over_gets_a_ping_before_the_hour() {
+    let r = Rig::new("1196");
+    let w = r.server();
+    let kit = held(&r, &w, "a");
+    let t = SENT + 5 * MIN;
+    w.touch("a", kit.reply.sent_ms, t);
+    let away_at = t + 58 * MIN + 42_000;
+    // Tick every 10 s, the Mac heard every 45 s until it goes.
+    let mut now = t;
+    let mut seen = t;
+    let mut pinged_at = None;
+    while now < t + 61 * MIN {
+        if now - seen >= crate::fly_warm::HEARTBEAT_MS && now <= away_at {
+            seen = now;
+            seen_at(&r.nl, seen);
+            // Its heartbeat: the Mac is here.
+            w.here();
+        }
+        if !w.tick(now).await.is_empty() {
+            pinged_at = Some(now);
+            break;
+        }
+        now += 10_000;
+    }
+    let at = pinged_at.expect("a ping");
+    assert!(
+        at < t + keep_warm::TTL_MS,
+        "pinged at T+{:.1} min, after the hour",
+        (at - t) as f64 / MIN as f64
+    );
+    assert!(at >= t + LAST_CALL_MS, "not before the Mac's own chance");
+    let l = &w.pings("a")[0];
+    assert!(l.hit && l.by_fly());
+    assert_eq!(w.state("a").touched_ms, Some(at));
+}
+
+/// A ping sent at the hour's last call is not cancelled by the Mac's
+/// heartbeat (an ordinary one is: see the next test).
+#[tokio::test]
+async fn the_macs_heartbeat_does_not_cancel_a_last_call_ping() {
+    let r = Rig::new("lastcall");
+    let w = Arc::new(r.server());
+    held(&r, &w, "a");
+    let at = SENT + LAST_CALL_MS;
+    seen_at(&r.nl, at - 10_000);
+    r.fake.answer(Answer::Hang);
+    let ticking = {
+        let w = w.clone();
+        tokio::spawn(async move { w.tick(at).await })
+    };
+    r.fake.started.notified().await;
+    w.here();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!ticking.is_finished(), "the heartbeat left it running");
+    // A claim while it runs is refused: one writer.
+    assert!(!w.claim("a", at + 5_000));
+    // The release (he sent, the chat closed) still stops it.
+    w.release(&["a".to_string()]);
+    assert!(ticking.await.unwrap().is_empty());
+    assert!(w.pings("a").is_empty());
 }
 
 /// A claim that comes while this server is pinging the chat is refused
