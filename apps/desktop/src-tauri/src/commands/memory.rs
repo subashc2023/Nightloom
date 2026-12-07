@@ -53,9 +53,56 @@ pub(crate) struct FiledReport {
 /// `not_in_agent_mode`. Progress streams out as `dream-event`s, the same
 /// `TurnEvent` shape `turn-event` carries but on its own channel, so a
 /// running chat and a running dream cannot interleave in the transcript.
+///
+/// Item 1207: a pass that fails on a dead network (ENOTFOUND, connection
+/// refused, timed out) waits for the network and runs again — looking every
+/// two minutes, for six hours — instead of failing once; each step is a line
+/// in `schedule.log`. Stop ends the wait.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn dream(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    power: State<'_, power::Holder>,
+    provider: String,
+    model: Option<String>,
+    base_url: Option<String>,
+    thinking: Option<String>,
+    binary: Option<String>,
+    safe_mode: Option<bool>,
+) -> Result<DreamReport, String> {
+    let Some(config) = project::config_dir() else {
+        return dream_once(app, state, power, provider, model, base_url, thinking, binary, safe_mode)
+            .await;
+    };
+    // Awake across the wait too (the attempt takes its own hold as well).
+    let _awake = power.acquire();
+    nightloom_service::net_retry::retry(
+        &config,
+        "dream",
+        || {
+            dream_once(
+                app.clone(),
+                state.clone(),
+                power.clone(),
+                provider.clone(),
+                model.clone(),
+                base_url.clone(),
+                thinking.clone(),
+                binary.clone(),
+                safe_mode,
+            )
+        },
+        nightloom_service::net_retry::network_up,
+        || state.dream_cancel.lock().unwrap().is_cancelled(),
+        nightloom_service::net_retry::POLL,
+        nightloom_service::net_retry::GIVE_UP,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn dream_once(
     app: AppHandle,
     state: State<'_, AppState>,
     power: State<'_, power::Holder>,
@@ -387,9 +434,64 @@ pub(crate) struct CapturedReport {
 /// appending would read half of what the capture wrote. The refusal is
 /// the same sentence a second dream gets. Progress streams as
 /// `capture-event`s on their own channel.
+///
+/// Item 1207: like the dream, a pass that fails on a dead network waits for
+/// it and runs again (every two minutes, up to six hours, logged).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn capture(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    power: State<'_, power::Holder>,
+    provider: String,
+    model: Option<String>,
+    base_url: Option<String>,
+    thinking: Option<String>,
+    binary: Option<String>,
+    safe_mode: Option<bool>,
+    // "Save memory from this chat" (backlog 371): that one log, by id,
+    // whatever the cutoff; absent, the whole pass.
+    chat: Option<String>,
+    // The backfill (item 779): the older outside sessions instead, at most
+    // this many model calls today and `BACKFILL_CHUNK` this run.
+    backfill_cap: Option<usize>,
+) -> Result<CaptureReport, String> {
+    let Some(config) = project::config_dir() else {
+        return capture_once(
+            app, state, power, provider, model, base_url, thinking, binary, safe_mode, chat,
+            backfill_cap,
+        )
+        .await;
+    };
+    let _awake = power.acquire();
+    nightloom_service::net_retry::retry(
+        &config,
+        "capture",
+        || {
+            capture_once(
+                app.clone(),
+                state.clone(),
+                power.clone(),
+                provider.clone(),
+                model.clone(),
+                base_url.clone(),
+                thinking.clone(),
+                binary.clone(),
+                safe_mode,
+                chat.clone(),
+                backfill_cap,
+            )
+        },
+        nightloom_service::net_retry::network_up,
+        || state.dream_cancel.lock().unwrap().is_cancelled(),
+        nightloom_service::net_retry::POLL,
+        nightloom_service::net_retry::GIVE_UP,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn capture_once(
     app: AppHandle,
     state: State<'_, AppState>,
     power: State<'_, power::Holder>,

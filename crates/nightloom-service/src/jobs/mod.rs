@@ -582,6 +582,11 @@ pub struct Job {
     /// A run that could not start is not tried again before this.
     #[serde(default)]
     pub retry_at: Option<DateTime<Utc>>,
+    /// Item 1207: when the run in hand first failed on a dead network. While
+    /// set (and under six hours old) the job runs again as soon as the
+    /// network answers, looked at every two minutes; any other end clears it.
+    #[serde(default)]
+    pub net_retry: Option<DateTime<Utc>>,
     /// "Run now": one run at the next tick, paused or not.
     #[serde(default)]
     pub run_now: bool,
@@ -1354,6 +1359,7 @@ impl Jobs {
             wanted: None,
             created: now,
             retry_at: None,
+            net_retry: None,
             run_now: false,
             running: None,
             last: None,
@@ -1666,6 +1672,11 @@ impl Jobs {
                 continue;
             } else if job.run_now && !job.stand_in {
                 self.start(host, &job, now).await;
+            } else if let Some(since) = job.net_retry
+                && !job.paused
+                && job.retry_at.is_none_or(|at| at <= now)
+            {
+                self.retry_on_network(host, &job, since, now).await;
             } else if !job.paused && job.next_run <= now && job.retry_at.is_none_or(|at| at <= now)
             {
                 // Item 781: one holder per run, the Mac or the away server.
@@ -1681,6 +1692,45 @@ impl Jobs {
         // Item 1050: a scan past its time with no page says so, once.
         if start {
             crate::home::quiet::look(self, host, now).await;
+        }
+    }
+
+    /// Item 1207: a run that failed on a dead network goes again once the
+    /// network answers. Looked at every two minutes; after six hours from
+    /// the first failure it is left failed, as it ended.
+    async fn retry_on_network(
+        &self,
+        host: &dyn Host,
+        job: &Job,
+        since: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) {
+        let give_up = since + Duration::from_std(crate::net_retry::GIVE_UP).unwrap_or_default();
+        if now >= give_up {
+            let _ = self.change(&job.id, |j| {
+                j.net_retry = None;
+                j.retry_at = None;
+                j.note = None;
+            });
+            if let Some(config) = self.config_dir() {
+                crate::net_retry::log(
+                    &config,
+                    &format!("job {}: gave up waiting for the network after 6 h", job.title),
+                );
+            }
+            return;
+        }
+        if host.network_up().await {
+            if let Some(config) = self.config_dir() {
+                crate::net_retry::log(
+                    &config,
+                    &format!("job {}: the network is back — running it again", job.title),
+                );
+            }
+            self.start(host, job, now).await;
+        } else {
+            let every = Duration::from_std(crate::net_retry::POLL).unwrap_or_default();
+            let _ = self.change(&job.id, |j| j.retry_at = Some(now + every));
         }
     }
 
@@ -1740,6 +1790,7 @@ impl Jobs {
                         stand_in: true,
                         running: None,
                         retry_at: None,
+                        net_retry: None,
                         run_now: false,
                         note: None,
                         confirm: None,
@@ -2133,9 +2184,34 @@ impl Jobs {
         let points = after.as_ref().and_then(|a| week_points(mark, a));
         let five = after.as_ref().and_then(|a| five_points(mark, a));
         let wants = !refused.is_empty();
+        // Item 1207: a run that failed on a dead network goes again when the
+        // network returns, for six hours from the first failure; the
+        // summary and the schedule log say so.
+        let net_down = outcome == Outcome::Failed && crate::net_retry::is_network_error(&summary);
+        let net_since = job.net_retry.unwrap_or(now);
+        let net_waits = net_down
+            && now - net_since < Duration::from_std(crate::net_retry::GIVE_UP).unwrap_or_default();
+        if net_waits {
+            summary = cut(&format!(
+                "{summary} — the network was down; it will run again when it returns"
+            ));
+            if let Some(config) = self.config_dir() {
+                crate::net_retry::log(
+                    &config,
+                    &format!(
+                        "job {}: failed on the network — waiting for it, looking every 2 min, up to 6 h",
+                        job.title
+                    ),
+                );
+            }
+        }
         let summary_line = summary.clone();
         let _ = self.change(&job.id, |j| {
             j.running = None;
+            j.net_retry = net_waits.then_some(net_since);
+            j.retry_at = net_waits.then(|| {
+                now + Duration::from_std(crate::net_retry::POLL).unwrap_or_default()
+            });
             // Item 947: the start's "usage could not be read" note is about
             // that run; once it ends the row shows its next time again (the
             // last line carries the warning).

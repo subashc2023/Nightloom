@@ -507,6 +507,11 @@ pub trait Host: Send + Sync + 'static {
     /// Item 781: before each tick of the jobs' clock (the away server takes
     /// the Mac's latest list of away jobs here).
     async fn before_tick(&self, _jobs: &crate::jobs::Jobs) {}
+    /// Item 1207: whether the network answers now — what a job run that
+    /// failed on a dead network waits for before it runs again.
+    async fn network_up(&self) -> bool {
+        crate::net_retry::network_up().await
+    }
     /// Before a job's run (item 746): its chat exists — made in the job's
     /// project and named for it when the job has none yet — and is
     /// read-only (the Chat policy over a Claude Code chat) or not, as the

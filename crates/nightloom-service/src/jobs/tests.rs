@@ -224,6 +224,8 @@ struct FakeHost {
     /// Item 1177: every `Prep` whole, and the engine each send named.
     full_preps: Mutex<Vec<Prep>>,
     send_engines: Mutex<Vec<Option<String>>>,
+    /// Item 1207: what `network_up` answers.
+    net: Mutex<bool>,
 }
 
 fn host() -> Arc<FakeHost> {
@@ -244,11 +246,15 @@ fn host() -> Arc<FakeHost> {
         cancels: Mutex::default(),
         full_preps: Mutex::default(),
         send_engines: Mutex::default(),
+        net: Mutex::new(true),
     })
 }
 
 #[async_trait::async_trait]
 impl Host for FakeHost {
+    async fn network_up(&self) -> bool {
+        *self.net.lock().unwrap()
+    }
     async fn state(&self) -> RemoteState {
         RemoteState::default()
     }
@@ -2094,4 +2100,69 @@ async fn a_job_takes_its_chats_engine_and_a_host_without_it_says_why() {
         Some("it runs on Gemini, which runs while Nightloom is open on the Mac")
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A run's chat ending with Nightloom's stand-in "No reply: <why>".
+fn failed_with(text: &str, why: &str) -> Vec<SessionEvent> {
+    serde_json::from_value(serde_json::json!([
+        {"event": "user_message", "text": text, "at": "2026-11-16T16:00:00Z"},
+        {"event": "assistant_message", "model": "m",
+         "blocks": [{"type": "text", "text": format!("{}{why}", nightloom_core::NO_REPLY_PREFIX)}],
+         "stop_reason": "error: network", "usage": {"input_tokens": 0, "output_tokens": 0},
+         "at": "2026-11-16T16:01:00Z"},
+    ]))
+    .unwrap()
+}
+
+/// Item 1207: a run that failed on ENOTFOUND is not final — it waits for the
+/// network (looked at every two minutes) and runs once more when it returns.
+#[tokio::test]
+async fn a_run_that_failed_on_the_network_runs_again_once_when_it_returns() {
+    let h = host();
+    let id = h
+        .jobs
+        .create(new_job("every day at 4am"), at(2026, 11, 16, 3, 0))
+        .unwrap()
+        .job
+        .id;
+    let text = "check CI and tell me what failed";
+    let due = h.jobs.list()[0].job.next_run;
+    h.jobs.tick(h.as_ref(), due).await;
+    assert_eq!(h.sends.lock().unwrap().len(), 1);
+
+    // The run ends: no reply, "Can't reach the API server (ENOTFOUND)".
+    *h.net.lock().unwrap() = false;
+    *h.log.lock().unwrap() = failed_with(text, "Can't reach the API server (ENOTFOUND)");
+    *h.running.lock().unwrap() = None;
+    let end = due + Duration::minutes(3);
+    h.jobs.tick(h.as_ref(), end).await;
+    let j = h.jobs.list().remove(0).job;
+    assert_eq!(j.last.as_ref().unwrap().outcome, Outcome::Failed);
+    assert!(
+        j.last.as_ref().unwrap().summary.contains("will run again when it returns"),
+        "{}",
+        j.last.as_ref().unwrap().summary
+    );
+    assert_eq!(j.net_retry, Some(end));
+
+    // Network still down: looked at, not run — every two minutes.
+    h.jobs.tick(h.as_ref(), end + Duration::minutes(1)).await;
+    h.jobs.tick(h.as_ref(), end + Duration::minutes(2) + Duration::seconds(1)).await;
+    assert_eq!(h.sends.lock().unwrap().len(), 1, "no run while it is down");
+
+    // It returns: one run, and only one.
+    *h.net.lock().unwrap() = true;
+    h.jobs.tick(h.as_ref(), end + Duration::minutes(4) + Duration::seconds(2)).await;
+    assert_eq!(h.sends.lock().unwrap().len(), 2, "the run happens once more");
+    h.jobs.tick(h.as_ref(), end + Duration::minutes(5)).await;
+    assert_eq!(h.sends.lock().unwrap().len(), 2, "and not again");
+
+    // It finishes cleanly: the wait is over.
+    *h.log.lock().unwrap() = said(text, "all green");
+    *h.running.lock().unwrap() = None;
+    h.jobs.tick(h.as_ref(), end + Duration::minutes(8)).await;
+    let j = h.jobs.list().remove(0).job;
+    assert_eq!(j.last.unwrap().outcome, Outcome::Done);
+    assert_eq!(j.net_retry, None);
+    let _ = id;
 }
