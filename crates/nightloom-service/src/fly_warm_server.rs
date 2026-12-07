@@ -24,7 +24,9 @@
 //! **A ping.** [`FlyWarm::tick`] asks [`crate::keep_warm::step`] with the
 //! kit's own policy, hold and switch — the Mac's rule, not a copy of it.
 //! When a ping is due and the Mac has been silent for
-//! [`crate::fly_warm::AWAY_AFTER_MS`], the kit's files are staged at the
+//! [`crate::fly_warm::AWAY_AFTER_MS`] — or, whatever the Mac's presence,
+//! once the hour's last call ([`LAST_CALL_MS`], item 1196) comes with no
+//! claim from the Mac — the kit's files are staged at the
 //! Mac's own paths (`HOME` and the chat's folder: T1 measured that the
 //! request's prefix holds them), and the kit's command line runs. Its line
 //! goes to `pings.jsonl`, for the Mac to pull.
@@ -138,7 +140,22 @@ pub struct KitState {
     /// Why this kit is not pinged, when it is not.
     #[serde(default)]
     pub refused: Option<String>,
+    /// Item 1196: when the Mac's claim was answered yes ([`FlyWarm::claim`]).
+    /// It holds this server's ping back only until the hour's last call
+    /// ([`LAST_CALL_MS`] after the last read): a claim whose ping never
+    /// read (the Mac slept or its ping failed) no longer strands the chat.
+    #[serde(default)]
+    pub claimed_ms: Option<i64>,
 }
+
+/// Item 1196: this long after the cache's last read a ping still owed is
+/// sent from here **whether or not the Mac looks present** — two minutes
+/// before the hour the entry lives. Waiting for [`AWAY_AFTER_MS`] of
+/// silence let a Mac that went quiet at 58.7 minutes without pinging leave
+/// the first ping here at ~61 (the 12-05 hand-over's timing in the item).
+/// A Mac that pings itself claims first, which moves this; a claim while
+/// this ping runs is refused, so there is still one writer.
+pub const LAST_CALL_MS: i64 = keep_warm::TTL_MS - 2 * 60_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Stopped {
@@ -179,6 +196,9 @@ pub struct FlyWarm {
     /// This server's offset from UTC at a moment, seconds east.
     offset: Arc<dyn Fn(i64) -> i32 + Send + Sync>,
     flying: Mutex<HashMap<String, CancellationToken>>,
+    /// Item 1196: the chats in `flying` sent at the hour's last call — the
+    /// Mac's heartbeat does not cancel them (the cache would lapse).
+    last_calls: Mutex<std::collections::HashSet<String>>,
     /// Review fix 7: each compaction's token, cancelled by the Mac's
     /// heartbeat (the chat is the Mac's again) or the ledger's wall.
     compacting: Mutex<HashMap<String, CancellationToken>>,
@@ -360,6 +380,7 @@ impl FlyWarm {
             version_cache: Mutex::new(None),
             offset: Arc::new(local_offset),
             flying: Mutex::default(),
+            last_calls: Mutex::default(),
             compacting: Mutex::default(),
             files: Mutex::default(),
         }
@@ -679,6 +700,7 @@ impl FlyWarm {
                 touched_ms: was.touched_ms.max(kit.touched_ms),
                 missed: was.missed && !rearm,
                 refused: None,
+                claimed_ms: was.claimed_ms,
             }
         } else {
             KitState {
@@ -771,9 +793,11 @@ impl FlyWarm {
     /// The Mac asks before its own ping of `chat` (the double ping of
     /// 2026-12-02: a Mac ping told only afterwards, by a touch that was
     /// lost when the Mac slept, was pinged again by this server 3 min
-    /// later). `true` = the Mac may ping: the schedule here counts from
-    /// `now` at once, so this server sends nothing for the cache window
-    /// that ping opens. `false` = this server is pinging the chat now, or
+    /// later). `true` = the Mac may ping: this server holds its own ping
+    /// back from `now` until the Mac's touch moves the schedule — but only
+    /// until the hour's last call (item 1196: a claim whose ping never read
+    /// used to hold it back for good, and the cache lapsed). `false` = this
+    /// server is pinging the chat now, or
     /// its own schedule is not due yet (it pinged and the Mac has not
     /// pulled the line): the Mac sends nothing. A chat held here no more
     /// is the Mac's (`true`). The `heard` layer has already stamped the
@@ -796,8 +820,8 @@ impl FlyWarm {
         if matches!(self.step_of(&kit, &st, now), Step::Wait(_)) {
             return false;
         }
-        if st.touched_ms.is_none_or(|t| now > t) {
-            st.touched_ms = Some(now);
+        if st.claimed_ms.is_none_or(|c| now > c) {
+            st.claimed_ms = Some(now);
             self.write_state_of(&kit, &st);
         }
         true
@@ -821,8 +845,17 @@ impl FlyWarm {
     /// — the chats are the Mac's from this answer on — and it is told
     /// everything this server did.
     pub fn here(&self) -> Here {
-        for (_, c) in lock(&self.flying).drain() {
-            c.cancel();
+        {
+            // Item 1196: not a ping sent at the hour's last call — the Mac
+            // had not pinged by then, and cancelling it lets the cache go.
+            let last = lock(&self.last_calls);
+            lock(&self.flying).retain(|chat, c| {
+                let keep = last.contains(chat);
+                if !keep {
+                    c.cancel();
+                }
+                keep
+            });
         }
         // Review fix 7: and every compaction's ledger — the Mac compacts by
         // its own rule now.
@@ -865,7 +898,7 @@ impl FlyWarm {
             .hold
             .filter(|h| now < h.until_ms)
             .map_or(policy, |h| h.apply(&policy));
-        keep_warm::step(
+        let step = keep_warm::step(
             kit.mode,
             Some(&kit.reply.reply()),
             st.touched_ms,
@@ -873,7 +906,22 @@ impl FlyWarm {
             false,
             &policy,
             now,
-        )
+        );
+        // Item 1196: the Mac's yes'd claim holds this ping back until its
+        // touch comes — at most until the hour's last call.
+        let read = st.touched_ms.unwrap_or(kit.reply.sent_ms);
+        let last_call = read + LAST_CALL_MS;
+        match st.claimed_ms {
+            Some(c) if step == Step::Ping && c > read && now < last_call => Step::Wait(last_call),
+            _ => step,
+        }
+    }
+
+    /// Item 1196: `kit`'s ping is owed and the hour's last call has come —
+    /// it goes out from here whether or not the Mac looks present.
+    pub fn last_call(&self, kit: &Kit, st: &KitState, now: i64) -> bool {
+        self.step_of(kit, st, now) == Step::Ping
+            && now >= st.touched_ms.unwrap_or(kit.reply.sent_ms) + LAST_CALL_MS
     }
 
     /// Item 781's idle rule, this module's part: a kit still has a ping to
@@ -1037,11 +1085,16 @@ impl FlyWarm {
             return pinged;
         }
         for kit in self.kits() {
-            // Asked before every kit: a Mac that came back mid-pass stops it.
-            if self.stopped().is_some() || !self.mac_away(now) {
+            if self.stopped().is_some() {
                 break;
             }
             let mut st = self.state(&kit.chat);
+            // Asked before every kit: a Mac that came back mid-pass stops
+            // it — except for a ping at the hour's last call (item 1196).
+            let last = self.last_call(&kit, &st, now);
+            if !last && !self.mac_away(now) {
+                continue;
+            }
             let refused = self.refusal(&kit, now);
             if st.refused != refused {
                 st.refused = refused;
@@ -1063,12 +1116,22 @@ impl FlyWarm {
                 }
             };
             let cancel = CancellationToken::new();
+            if last {
+                lock(&self.last_calls).insert(kit.chat.clone());
+            }
             lock(&self.flying).insert(kit.chat.clone(), cancel.clone());
             // A heartbeat (or a newer kit) that came while the files were
             // staged found no ping to cancel: ask again now the token is
-            // where the next one will find it.
-            if !self.mac_away(now) || !self.holds(&kit) {
+            // where the next one will find it. Item 1196: and a claim the
+            // Mac got a yes for meanwhile (a claim after this sees the
+            // token and is refused), so one of the two pings, never both.
+            let claimed = {
+                let _g = lock(&self.files);
+                self.step_of(&kit, &self.state(&kit.chat), now) != Step::Ping
+            };
+            if (!last && !self.mac_away(now)) || !self.holds(&kit) || claimed {
                 lock(&self.flying).remove(&kit.chat);
+                lock(&self.last_calls).remove(&kit.chat);
                 break;
             }
             let file = staged.session_file.clone();
@@ -1085,6 +1148,7 @@ impl FlyWarm {
                 (self.pinger)(staged, cancel.clone()).await
             };
             let ours = lock(&self.flying).remove(&kit.chat).is_some();
+            lock(&self.last_calls).remove(&kit.chat);
             // The Mac came back (or sent a newer kit, or released the chat)
             // while it ran: the chat is the Mac's, and this ping leaves no
             // line here — a cancelled ping is never a miss.
