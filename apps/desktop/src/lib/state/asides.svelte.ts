@@ -803,8 +803,23 @@ export function restoreAsideTurns(a: Aside, at: number, turns: AsideTurn[]): boo
  * chat is left keeps streaming into the stashed thread (`findAsideTurn`
  * looks here too), so the answer is whole when he returns.
  */
-export const asideStash: Map<string, Aside[]> =
-  typeof localStorage === "undefined" ? new Map() : loadAsides(localStorage);
+/** Items 1213 + 1214: a stashed chat's list as live state, so a tab showing it redraws. An already-live list (the
+ *  open chat's `app.asides`) comes back as itself. */
+function liveList(list: Aside[]): Aside[] {
+  const live = $state(list);
+  return live;
+}
+/** Items 1213 + 1214: every list put in the stash is live state. A plain list (read from localStorage at launch,
+ *  from disk, or folded from Away) left a tab on a chat that is not open drawing a stale thread: Rewind went
+ *  through — toast, save — and the exchanges stayed on screen. */
+class LiveStash extends Map<string, Aside[]> {
+  override set(key: string, list: Aside[]): this {
+    return super.set(key, liveList(list));
+  }
+}
+export const asideStash: Map<string, Aside[]> = new LiveStash(
+  typeof localStorage === "undefined" ? [] : loadAsides(localStorage),
+);
 
 /**
  * The council roster and mode each chat last used (nightshift backlog
