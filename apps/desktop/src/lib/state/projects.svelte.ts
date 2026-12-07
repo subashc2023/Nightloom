@@ -8,13 +8,14 @@ import { withProject, withoutProject } from "../projectRows";
 import { canDetach } from "../browse";
 import * as tabs from "../tabs";
 import { loadSavedWorkspaces, rebuild, type SavedWorkspace } from "../tabsStore";
+import type { TabContent } from "../tabs";
 import type { ProjectInfo, NewProjectPath } from "../types";
 import { isHome } from "../home";
 import { offerRestoredKeepWarm, restoredChats } from "../keepWarmRestored";
 import { asidesOf, switchAside } from "./asides.svelte";
 import { syncNightshiftProject } from "./nightshift.svelte";
 import { leaveNote } from "./notes.svelte";
-import { reflectTabs, closeTab, dropNoteTabs, dropProjectTabs, tabsKeyNow, terminalHooks, flushTabs, resolveTabContent } from "./tabs.svelte";
+import { reflectTabs, closeTab, dropNoteTabs, dropProjectTabs, tabsKeyNow, terminalHooks, flushTabs, resolveTabContent, storedAsidePanel, restoreAsidePanel } from "./tabs.svelte";
 import { saveLastProject, app, applyDraft, activateTab, refreshSessions, clearPendingThread, defaultKind, fg, detach, promoteParked, addToast } from "../state.svelte";
 
 // ---- projects ----
@@ -546,11 +547,11 @@ export let tabsOwner: string | null = null;
  * chat a stored aside tab names, with no threads in the window, reads its threads from disk first (`asides.json`
  * beside the chat, the full copy). A read that fails leaves the tab to the old rule.
  */
-async function loadAsideTabThreads(saved: SavedWorkspace): Promise<void> {
+async function loadAsideTabThreads(saved: SavedWorkspace | undefined, panel: TabContent | null = null): Promise<void> {
   const chats = new Set<string>();
-  for (const p of saved.panes)
-    for (const c of p.tabs)
-      if (c.kind === "aside" && app.sessions.some((s) => s.id === c.session) && asidesOf(c.session).length === 0) chats.add(c.session);
+  const named = [...(saved?.panes.flatMap((p) => p.tabs) ?? []), ...(panel ? [panel] : [])];
+  for (const c of named)
+    if (c.kind === "aside" && app.sessions.some((s) => s.id === c.session) && asidesOf(c.session).length === 0) chats.add(c.session);
   if (chats.size === 0) return;
   try {
     const { loadAsidesFromDisk } = await import("../asideServer.svelte");
@@ -577,7 +578,10 @@ export async function restoreTabs(opts: { show?: boolean; newProjectFront?: bool
   let reopenShells: { pane: string; count: number }[] = [];
   try {
     const saved = typeof localStorage === "undefined" ? undefined : loadSavedWorkspaces(localStorage)[key];
-    if (saved) await loadAsideTabThreads(saved);
+    // Item 1219: and the side panel's aside, if one was open.
+    const panel = app.asidePanel === null ? storedAsidePanel() : null;
+    await loadAsideTabThreads(saved, panel);
+    restoreAsidePanel(panel);
     const rebuilt = saved ? rebuild(saved, resolveTabContent) : null;
     if (rebuilt) {
       app.tabs = rebuilt.ws;
