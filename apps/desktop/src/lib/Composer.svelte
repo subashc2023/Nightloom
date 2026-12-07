@@ -380,6 +380,8 @@
    */
   // The line under the box when there is no connection (items 230, 873): the failure only; "connecting…" is the top bar's.
   const connectHint = $derived(app.connection ? null : composerConnectHint({ connected: false, connecting: app.connecting, launchConnectSettled: launchState.connectSettled }));
+  // Item 1121: asides run on a ChatGPT chat too (`engineCaps`); the API engine still has none.
+  const asideOnEngine = $derived(offReason(app.connection?.engine, "asides") === null);
   // Item 1192d (his blocker 2500): an aside's box holds a passage of its own aside too; its Ask aside asks a new aside
   // beside it about that passage (the quote carries the aside it came from).
   const held = $derived(
@@ -531,8 +533,6 @@
   /** The thread is the open chat's — an aside answers from the open
    *  chat's context, so only then does Send ask. */
   const asideOpen = $derived(!!aside && asideOwner === app.activeSessionId && app.asides.includes(aside));
-  // Item 1121: asides run on a ChatGPT chat too (`engineCaps`); the API engine still has none.
-  const asideOnEngine = $derived(offReason(app.connection?.engine, "asides") === null);
   /** An answer is coming in this thread: Send queues, Stop stops it. */
   const asideBusy = $derived(!!aside && asideAsking(aside) !== null);
   /** What blocks an aside's Send, if anything; the text stays. */
