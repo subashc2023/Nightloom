@@ -282,6 +282,12 @@ impl ClaudeCodeAgent {
         self.scrub = scrub;
     }
 
+    /// The scrub list itself (a clone is the same list): an aside's secret
+    /// card adds the value he stores to it (item 1217).
+    pub fn scrub_list(&self) -> crate::secret::Scrub {
+        self.scrub.clone()
+    }
+
     pub fn grant_dir(&mut self, dir: PathBuf) {
         // Never a folder an incognito chat may not read (backlog 405).
         if self.spec.denied_reads.iter().any(|d| dir.starts_with(d)) {

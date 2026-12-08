@@ -12,6 +12,7 @@ import {
   defaultQuery,
   firstField,
   isSecretRequest,
+  keepLine,
   secretCommand,
   secretView,
   wrapperRefusal,
@@ -25,9 +26,9 @@ describe("the secret-request card (item 766)", () => {
   });
 
   it("reads the name raised and the reason, never anything else", () => {
-    expect(secretView({ name: " github_token ", why: " to push " })).toEqual({ name: "GITHUB_TOKEN", why: "to push" });
-    expect(secretView({})).toEqual({ name: "a secret", why: null });
-    expect(secretView(null)).toEqual({ name: "a secret", why: null });
+    expect(secretView({ name: " github_token ", why: " to push " })).toEqual({ name: "GITHUB_TOKEN", why: "to push", keepAt: null });
+    expect(secretView({})).toEqual({ name: "a secret", why: null, keepAt: null });
+    expect(secretView(null)).toEqual({ name: "a secret", why: null, keepAt: null });
   });
 
   it("keeps its tips to two short lines", () => {
@@ -112,5 +113,36 @@ describe("From Bitwarden on the secret card (item 766 part 2)", () => {
     expect(wrapperRefusal("npm publish")).toBeNull();
     expect(wrapperRefusal("./deploy.sh prod")).toBeNull();
     expect(wrapperRefusal(null)).toBeNull();
+  });
+});
+
+describe("a secret kept for good (item 1217)", () => {
+  it("reads the file the model named, and says where the copy goes", () => {
+    expect(secretView({ name: "openrouter_key", keep_at: " ~/.config/openrouter/key " })).toEqual({
+      name: "OPENROUTER_KEY",
+      why: null,
+      keepAt: "~/.config/openrouter/key",
+    });
+    expect(secretView({ name: "K", keep_at: "  " }).keepAt).toBeNull();
+    expect(keepLine("~/.config/openrouter/key")).toContain("~/.config/openrouter/key");
+    expect(keepLine("~/.config/openrouter/key")).toContain("until you delete it");
+  });
+});
+
+describe("an aside's secret card on the phone (item 1217)", () => {
+  it("the Mac tells the phone the card, and the phone reads it as the aside's", async () => {
+    const { phoneAsideAsk } = await import("./asideAsk.svelte");
+    const { parseAsideAsk } = await import("../remote/client");
+    const call = { id: "s1", name: SECRET_TOOL, input: { name: "OPENROUTER_KEY", keep_at: "~/.config/openrouter/key" } };
+    const told = JSON.stringify(phoneAsideAsk({ seq: 7, call }));
+    const got = parseAsideAsk(told)!;
+    expect(got.seq).toBe(7);
+    expect(got.card).toMatchObject({ id: "s1", name: SECRET_TOOL, aside: 7 });
+    expect(cardKind(got.card!)).toBe("secret");
+    expect(secretView(got.card!.input).keepAt).toBe("~/.config/openrouter/key");
+    // Answered or gone: the card goes.
+    expect(parseAsideAsk(JSON.stringify(phoneAsideAsk({ seq: 7, call: null })))).toEqual({ seq: 7, card: null });
+    // Any other aside event is not a card.
+    expect(parseAsideAsk(JSON.stringify({ kind: "delta", seq: 7, text: "hi" }))).toBeNull();
   });
 });

@@ -53,6 +53,7 @@
     dismissVerdict,
     foldAside,
     parseAsideEvent,
+    parseAsideAsk,
     parseCacheEvent,
     pastAsides,
     searchGroupLabel,
@@ -516,6 +517,8 @@
   let sheetTall = $state(false);
   /** The aside asked from this page, per chat; folded from `aside-event`s. */
   let asides = $state<Record<string, Aside>>({});
+  /** Item 1217: the card each aside waits on, by its exchange's number (the Mac's `aside-ask`, relayed). */
+  let asideCards = $state<Record<number, ApprovalRequest>>({});
   let asidePast = $state<PastAside[] | null>(null);
   /** Deltas whose exchange this page has not been told the number of yet
    *  (one can arrive a moment before the 202 does; 2A's note): kept a few
@@ -1302,6 +1305,15 @@
         break;
       case "aside-event":
       case "aside-delta": {
+        // Item 1217: an aside's card (a secret it asks for), shown in the phone's aside too.
+        const asked = parseAsideAsk(data);
+        if (asked) {
+          const nextCards = { ...asideCards };
+          if (asked.card) nextCards[asked.seq] = asked.card;
+          else delete nextCards[asked.seq];
+          asideCards = nextCards;
+          break;
+        }
         // Item 786: the desktop's cache expiry for a chat (pings and asides too).
         const told = parseCacheEvent(data);
         if (told) {
@@ -3853,13 +3865,27 @@
   let notes = $state<Record<string, string>>({});
   // Item 766: the secret card's value is the card's own (`SecretAsk`); kept
   // on the chat's host, then a bare Allow.
-  async function useSecret(req: ApprovalRequest, name: string, value: string): Promise<string | null> {
+  async function useSecret(req: ApprovalRequest, name: string, value: string, keepAt: string | null = null): Promise<string | null> {
     const via = sameHost ? client : chatClient;
     if (!value || !via) return "Not connected to the computer running this chat.";
     try {
-      await via.storeSecret(req.chat ?? chatId ?? "", name, value);
+      await via.storeSecret(req.chat ?? chatId ?? "", name, value, keepAt);
     } catch (e) {
       return `Not kept: ${String(e).replace(/^Error:\s*/, "")}`;
+    }
+    await answer(req, "allow");
+    return null;
+  }
+  // Item 766 part 2 + 1217: Bitwarden stored it on the host; the kept copy, when ticked, then a bare Allow.
+  async function storedSecret(req: ApprovalRequest, keepAt: string | null): Promise<string | null> {
+    if (keepAt) {
+      const via = sameHost ? client : chatClient;
+      if (!via) return "Not connected to the computer running this chat.";
+      try {
+        await via.keepSecret(req.chat ?? chatId ?? "", secretView(req.input).name, keepAt);
+      } catch (e) {
+        return `Stored, but not kept at ${keepAt}: ${String(e).replace(/^Error:\s*/, "")} — untick it to go on without.`;
+      }
     }
     await answer(req, "allow");
     return null;
@@ -4059,6 +4085,26 @@
         </button>
       {/each}
     </div>
+  {/if}
+{/snippet}
+
+{#snippet asideCard()}
+  <!-- Item 1217: the card the phone's aside waits on (asides mirror the chat) — a secret is typed here, as in the chat. -->
+  {@const a = chatId ? asides[chatId] : null}
+  {@const req = a ? asideCards[a.seq] : undefined}
+  {#if a && req}
+    {@const sreq = { ...req, chat: req.chat ?? chatId ?? undefined }}
+    {#if cardKind(sreq) === "secret"}
+      <SecretAsk
+        input={sreq.input}
+        onuse={(name, value, keepAt) => useSecret(sreq, name, value, keepAt)}
+        ondecline={() => void answer(sreq, "deny", undefined, undefined, SECRET_DECLINED)}
+        bw={bitwardenFor(sreq)}
+        onstored={(keepAt) => storedSecret(sreq, keepAt)}
+      />
+    {:else}
+      <p class="aside-wait" data-aside-card={sreq.name}>This aside waits for your answer on the Mac ({sreq.name}).</p>
+    {/if}
   {/if}
 {/snippet}
 
@@ -4690,13 +4736,10 @@
             <!-- 766: the chat asks for a secret; typed here, never in the chat. -->
             <SecretAsk
               input={req.input}
-              onuse={(name, value) => useSecret(req, name, value)}
+              onuse={(name, value, keepAt) => useSecret(req, name, value, keepAt)}
               ondecline={() => void answer(req, "deny", undefined, undefined, SECRET_DECLINED)}
               bw={bitwardenFor(req)}
-              onstored={async () => {
-                await answer(req, "allow");
-                return null;
-              }}
+              onstored={(keepAt) => storedSecret(req, keepAt)}
             />
           {:else if kind === "drive"}
             <!-- 872 step 5: Home asks him to take the page — only the Mac's card can; here he is told, and may set it aside. -->
@@ -5278,6 +5321,7 @@
             onstop={stopAside}
             oncopy={copy}
             {toolBox}
+            waitCard={asideCard}
           />
         {:else if sheet === "rules"}
           {@const key = chatId ?? ""}
@@ -6416,6 +6460,12 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+  .aside-wait {
+    margin: 8px 0 0;
+    font-size: 13px;
+    line-height: 1.45;
+    opacity: 0.75;
   }
   .card-head {
     font-weight: 600;

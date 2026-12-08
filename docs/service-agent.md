@@ -1286,6 +1286,21 @@ turn, on every store). On the Allow the turn reads it back, notes the
 with that path and how to read it inside a command (`"$(cat '<path>')"`).
 An Allow with nothing stored is his refusal.
 
+**In an aside, and kept for good (2026-12-08, item 1217).** ~~A side
+process's call is refused in words~~ for a seated aside: its settings carry
+the secret gate with `--side-wait` (`own_gate_entry`), so the call waits on
+the aside's own card (item 919's `aside-pending.json`); the window stores
+the value as the chat's card does, and `answer_aside_ask` runs
+`secret::answer_aside` — the path noted in the *chat's* ask directory
+(where the shared MCP server's tool reads it), the value added to the
+aside's scrub. A subagent's call is still refused. `keep_at` (optional, a
+file under `~/.config/` only — `secret::requested_keep`, refused at the gate
+otherwise) adds "Also keep it at …" to the card (ticked by default, blocker
+2592); ticked, `keep_secret` (the phone: `keep_at` on `POST /api/secret`)
+copies the stored file there, 0600, never following a link
+(`secret::keep_copy`), and the tool tells the model whether the copy is
+there (`kept_matches`), never the value.
+
 **Everything that could echo it is scrubbed** (`secret::Scrub`, shared by
 the turn's agent, recorder and end, loaded from the store at the turn's
 start): each raw line the CLI prints (JSON-escaped and raw forms), the bash

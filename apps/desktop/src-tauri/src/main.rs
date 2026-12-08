@@ -1839,6 +1839,7 @@ fn main() {
             quit_guard::quit_now,
             commands::turns::approve_call,
             commands::turns::store_secret,
+            commands::turns::keep_secret,
             commands::turns::bitwarden_ready,
             commands::turns::bitwarden_use_session,
             commands::turns::bitwarden_forget_session,

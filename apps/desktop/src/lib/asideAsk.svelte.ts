@@ -7,7 +7,7 @@
  * its answer goes to the aside alone (`answer_aside_ask`), so approving in
  * the aside approves nothing in the chat.
  */
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import * as api from "./api";
 import type { ApprovalDecision, ApprovalRequest } from "./types";
 
@@ -29,8 +29,24 @@ export function asideApprovals(seq: number | undefined): ApprovalRequest[] {
   return r ? [r] : NONE;
 }
 
+/**
+ * Item 1217: what the phone is told of an aside's card, on the relayed
+ * `aside-event` stream — `{kind: "ask", seq, call}`, the call `null` once
+ * answered or gone — so an aside asked from the phone shows its card there
+ * too (asides mirror the chat). The phone answers through `/approve`, which
+ * lands in `resolveApproval` here and falls through to the aside's answer.
+ */
+export function phoneAsideAsk(e: AsideAskEvent): { kind: "ask"; seq: number; call: AsideAskEvent["call"] } {
+  return { kind: "ask", seq: e.seq, call: e.call ? { id: e.call.id, name: e.call.name, input: e.call.input ?? {} } : null };
+}
+
 /** An `aside-ask` taken in. */
 export function applyAsideAsk(e: AsideAskEvent): void {
+  void Promise.resolve()
+    .then(() => emit("aside-event", phoneAsideAsk(e)))
+    .catch(() => {
+      // Outside the app (the suite): no relay.
+    });
   const next = { ...asideAsks.bySeq };
   if (e.call) {
     next[e.seq] = {

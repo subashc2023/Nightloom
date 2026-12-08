@@ -4,7 +4,7 @@
   // types is this component's state alone — never a draft, never
   // localStorage — handed to `onuse`, which keeps it on the chat's host
   // and then answers a bare Allow; emptied once sent and when the card goes.
-  import { SECRET_WHERE_PHONE, secretCommand, secretView, type BwApi } from "../lib/secret";
+  import { SECRET_WHERE_PHONE, keepLine, secretCommand, secretView, type BwApi } from "../lib/secret";
   import BitwardenPick from "../lib/BitwardenPick.svelte";
 
   let {
@@ -12,16 +12,18 @@
     onuse,
     ondecline,
     bw = null,
-    onstored = async () => null,
+    onstored = async (_keepAt: string | null) => null,
   }: {
     input: unknown;
-    /** Keep it on the host, then Allow; the error to show, or null. */
-    onuse: (name: string, value: string) => Promise<string | null>;
+    /** Keep it on the host, then Allow; the error to show, or null. `keepAt`
+     *  (item 1217): also copy it there for good, when he left that ticked. */
+    onuse: (name: string, value: string, keepAt: string | null) => Promise<string | null>;
     ondecline: () => void;
     /** Item 766 part 2: "From Bitwarden" on the chat's host, when connected. */
     bw?: BwApi | null;
-    /** The host stored it from Bitwarden: Allow; the error to show, or null. */
-    onstored?: () => Promise<string | null>;
+    /** The host stored it from Bitwarden: Allow; the error to show, or null. `keepAt`
+     *  (item 1217): also copy it there, when he left that ticked. */
+    onstored?: (keepAt: string | null) => Promise<string | null>;
   } = $props();
   const command = $derived(secretCommand(input));
 
@@ -29,6 +31,8 @@
   let value = $state("");
   let shown = $state(false);
   let busy = $state(false);
+  // Item 1217: on by default when the model named a file (blocker 2592).
+  let keep = $state(true);
   let error = $state<string | null>(null);
 
   $effect(() => () => {
@@ -38,7 +42,7 @@
   async function use() {
     if (busy || !value) return;
     busy = true;
-    error = await onuse(view.name, value);
+    error = await onuse(view.name, value, keep ? view.keepAt : null);
     if (error === null) value = "";
     busy = false;
   }
@@ -61,17 +65,31 @@
     <button class="sa-btn quiet" type="button" onclick={() => (shown = !shown)}>{shown ? "Hide" : "Show"}</button>
   </div>
   <p class="sa-hint">{SECRET_WHERE_PHONE}</p>
+  {#if view.keepAt}
+    <label class="sa-keep"><input type="checkbox" bind:checked={keep} disabled={busy} /> <span>{keepLine(view.keepAt)}</span></label>
+  {/if}
   {#if error}<p class="sa-hint err">{error}</p>{/if}
   <div class="sa-row">
     <button class="sa-btn primary" data-act="secret-use" disabled={busy || !value} onclick={() => void use()}>Use it</button>
     <button class="sa-btn" data-act="secret-decline" disabled={busy} onclick={decline}>Decline</button>
   </div>
   {#if bw}
-    <div class="sa-bw"><BitwardenPick api={bw} name={view.name} {command} where="phone" disabled={busy} {onstored} /></div>
+    <div class="sa-bw"><BitwardenPick api={bw} name={view.name} {command} where="phone" disabled={busy} onstored={() => onstored(keep ? view.keepAt : null)} /></div>
   {/if}
 </div>
 
 <style>
+  .sa-keep {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 13px;
+    line-height: 1.45;
+    margin: 0;
+  }
+  .sa-keep input {
+    margin-top: 3px;
+  }
   .sa {
     border: 1px solid var(--accent);
     border-radius: 12px;

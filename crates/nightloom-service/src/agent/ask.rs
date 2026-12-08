@@ -1452,6 +1452,12 @@ fn decide_request_secret(dir: &Path, input: &HookInput, side: bool) -> HookReply
     if let Err(e) = requested_name(&input.tool_input) {
         return HookReply::deny(e);
     }
+    // Item 1217: a kept copy only under ~/.config/, refused before the card.
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from)
+        && let Some(Err(e)) = crate::secret::requested_keep(&input.tool_input, &home)
+    {
+        return HookReply::deny(e);
+    }
     HookReply::defer()
 }
 
@@ -1642,9 +1648,12 @@ pub const ASIDE_QUESTION_DENIED: &str = "An aside cannot present a plan: put the
 /// answer for every call, except that where the chat's hook would defer,
 /// this writes [`PENDING_FILE`] and waits — polling every `poll` — until
 /// his answer for this call lands in `dir` (the aside's directory), then
-/// decides again, which reads and removes it. The three gates whose cards
-/// carry more than Allow/Deny (a folder, a secret he types, taking the
-/// page) keep their side refusal. `alive` false (the CLI that ran the
+/// decides again, which reads and removes it. The two gates whose cards
+/// carry more than Allow/Deny (a folder, taking the page) keep their side
+/// refusal. ~~A secret he types too~~ — since item 1217 (2026-12-08) an
+/// aside's `request_secret` waits on the aside's secret card like any call:
+/// the window stores his value first, and the Allow notes its path
+/// ([`crate::secret::answer_aside`]). `alive` false (the CLI that ran the
 /// hook is gone) or `give_up` passed ends the wait with a refusal.
 pub fn decide_waiting(
     dir: &Path,
@@ -1672,13 +1681,9 @@ pub fn decide_waiting_with(
     let Ok(input) = serde_json::from_str::<HookInput>(stdin_json) else {
         return HookReply::new("ask");
     };
-    let own_card = [
-        crate::tools::add_folder::NAME,
-        crate::secret::TOOL_NAME,
-        crate::home::drive::TOOL,
-    ]
-    .iter()
-    .any(|t| input.tool_name == crate::mcp_server::mcp_name(t));
+    let own_card = [crate::tools::add_folder::NAME, crate::home::drive::TOOL]
+        .iter()
+        .any(|t| input.tool_name == crate::mcp_server::mcp_name(t));
     if own_card {
         return decide_under(dir, home, stdin_json, true);
     }

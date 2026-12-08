@@ -869,6 +869,25 @@ pub(crate) fn store_secret(chat: String, name: String, value: String) -> Result<
         .map(|_| ())
 }
 
+/// Item 1217: "Also keep it at <path>" on a `request_secret` card — the
+/// value he just stored (typed or from Bitwarden) is copied, from its
+/// private file, to the file under `~/.config/` the model named, 0600. The
+/// value never comes back to the window, and the error names none of it.
+#[tauri::command]
+pub(crate) fn keep_secret(chat: String, name: String, path: String) -> Result<String, String> {
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| "Not kept: no home folder.".to_string())?;
+    nightloom_service::secret::keep_copy(
+        &nightloom_service::secret::Store::default(),
+        &chat,
+        &name,
+        std::path::Path::new(&path),
+        &home,
+    )
+    .map(|p| p.display().to_string())
+}
+
 /// Item 766 part 2: whether the card can read from Bitwarden —
 /// `missing`, `unauthenticated`, `locked` or `unlocked`. Runs `bw status`
 /// only (never unlock, never login), when a card asks; nothing at launch.

@@ -17,14 +17,25 @@ export interface SecretView {
   name: string;
   /** The model's one line: what it is for, where he finds it. */
   why: string | null;
+  /** Item 1217: the file under ~/.config/ a script reads it from for good, when the model named one. */
+  keepAt: string | null;
 }
 
 /** The card's reading of the call's input. */
 export function secretView(input: unknown): SecretView {
-  const o = (input ?? {}) as { name?: unknown; why?: unknown };
+  const o = (input ?? {}) as { name?: unknown; why?: unknown; keep_at?: unknown };
   const name = typeof o.name === "string" ? o.name.trim().toUpperCase() : "";
   const why = typeof o.why === "string" && o.why.trim() ? o.why.trim() : null;
-  return { name: name || "a secret", why };
+  const keepAt = typeof o.keep_at === "string" && o.keep_at.trim() ? o.keep_at.trim() : null;
+  return { name: name || "a secret", why, keepAt };
+}
+
+/** Item 1217: the keep line's tip (two short lines). */
+export const KEEP_TIP = "A copy only you can read, for scripts.\nStays until you delete it.";
+
+/** Item 1217: the keep line's words. */
+export function keepLine(path: string): string {
+  return `Also keep it at ${path} for scripts (replaces the file there; stays until you delete it)`;
 }
 
 /** The reason the model reads when he declines. */
