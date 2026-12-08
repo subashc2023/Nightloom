@@ -485,6 +485,8 @@ export interface Aside {
   /** Item 1201: the answer's calls, in order, each with where in `answer`
    *  it came (`textAt`) — drawn by the main chat's tool box. */
   tools?: ToolRow[];
+  /** Item 1228: asked on the Mac, not from this page (no "it answered" note here). */
+  mac?: boolean;
 }
 
 /** `POST /api/chats/{id}/aside`'s 202. */
@@ -527,7 +529,80 @@ export function parseAsideAsk(data: string): { seq: number; card: ApprovalReques
   const c = v.call as { id?: unknown; name?: unknown; input?: unknown } | null | undefined;
   if (!c) return { seq: v.seq, card: null };
   if (typeof c.id !== "string" || typeof c.name !== "string") return null;
-  return { seq: v.seq, card: { id: c.id, name: c.name, input: c.input ?? {}, effect: "mutating", aside: v.seq } as ApprovalRequest };
+  // Item 1228: the model's reason rides along (a Playwright card shows it).
+  const reason = typeof v.reason === "string" && v.reason ? { reason: v.reason } : {};
+  return { seq: v.seq, card: { id: c.id, name: c.name, input: c.input ?? {}, effect: "mutating", aside: v.seq, ...reason } as ApprovalRequest };
+}
+
+/**
+ * Item 1228: what a phone card offers besides its answer, by where it sits.
+ * In the main chat, everything. In an aside it mirrors the Mac's aside card
+ * (`ApprovalPrompt.svelte`, `resolveAsideApproval`): no note (it would become
+ * the main chat's next message), no Always (an aside allows once), no Later
+ * (it would reach the aside as a Deny), no Rules, and no plan "After
+ * approval" pick (the aside's answer carries no `then`).
+ */
+export function phoneCardExtras(req: Pick<ApprovalRequest, "aside">): { note: boolean; always: boolean; later: boolean; rules: boolean; planThen: boolean } {
+  const chat = req.aside === undefined;
+  return { note: chat, always: chat, later: chat, rules: chat, planThen: chat };
+}
+
+/**
+ * Item 1228: an aside exchange the Mac started (`asidePhone.ts`) —
+ * `{kind: "start", chat, thread, seq, question}` on the `aside-event`
+ * stream — as the phone's live aside, asked on the Mac. Null for anything else.
+ */
+export function parseAsideStart(data: string): Aside | null {
+  let v: Record<string, unknown>;
+  try {
+    const o: unknown = JSON.parse(data);
+    if (!o || typeof o !== "object") return null;
+    v = o as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (v.kind !== "start" || typeof v.seq !== "number" || typeof v.chat !== "string" || !v.chat) return null;
+  return {
+    chat: v.chat,
+    seq: v.seq,
+    thread: typeof v.thread === "number" ? v.thread : null,
+    question: typeof v.question === "string" ? v.question : "",
+    answer: "",
+    state: "asking",
+    mac: true,
+  };
+}
+
+/**
+ * Item 1228: what a start does to the chat's live aside: it takes the slot
+ * unless the slot's own aside still answers (a second at once is left to
+ * Earlier asides when it ends) or is this very exchange (the phone asked it;
+ * its 202 got there first). Returns the slot's aside after.
+ */
+export function takeAsideStart(cur: Aside | undefined, start: Aside): Aside {
+  if (!cur) return start;
+  if (cur.seq === start.seq || cur.state === "asking") return cur;
+  return start;
+}
+
+/**
+ * Item 1228: an exchange still answering in the chat's list (one asked on
+ * the Mac before this page was told) as the live aside, when the page has
+ * none answering. Null when nothing answers.
+ */
+export function askingFromList(chat: string, list: (AsideThread | AsideRow)[]): Aside | null {
+  if (!Array.isArray(list)) return null;
+  let found: Aside | null = null;
+  for (const x of list) {
+    const turns: { seq?: number | null; question: string; answer: string; asking?: boolean }[] =
+      "turns" in x && Array.isArray(x.turns) ? x.turns : [x as AsideRow];
+    const thread = "turns" in x ? (x as AsideThread).id : ((x as AsideRow).thread ?? null);
+    for (const t of turns) {
+      if (!t.asking || typeof t.seq !== "number") continue;
+      if (!found || t.seq > found.seq) found = { chat, seq: t.seq, thread, question: t.question, answer: t.answer ?? "", state: "asking", mac: true };
+    }
+  }
+  return found;
 }
 
 export function parseCacheEvent(data: string): { chat: string; warmUntil: number | null } | null {

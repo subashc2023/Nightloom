@@ -36,8 +36,14 @@ export function asideApprovals(seq: number | undefined): ApprovalRequest[] {
  * too (asides mirror the chat). The phone answers through `/approve`, which
  * lands in `resolveApproval` here and falls through to the aside's answer.
  */
-export function phoneAsideAsk(e: AsideAskEvent): { kind: "ask"; seq: number; call: AsideAskEvent["call"] } {
-  return { kind: "ask", seq: e.seq, call: e.call ? { id: e.call.id, name: e.call.name, input: e.call.input ?? {} } : null };
+export function phoneAsideAsk(e: AsideAskEvent): { kind: "ask"; seq: number; call: AsideAskEvent["call"]; reason?: string } {
+  // Item 1228: the model's reason too (a Playwright card shows it), as the Mac's card has it.
+  return {
+    kind: "ask",
+    seq: e.seq,
+    call: e.call ? { id: e.call.id, name: e.call.name, input: e.call.input ?? {} } : null,
+    ...(e.call && e.reason ? { reason: e.reason } : {}),
+  };
 }
 
 /** An `aside-ask` taken in. */

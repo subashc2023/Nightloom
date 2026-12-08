@@ -31,6 +31,7 @@ import { versionAsideHolders } from "../versions";
 import { takeDismissNote } from "../askDismiss.svelte";
 import { extractAsk } from "../askTag";
 import { asideAskKey } from "../askDismiss";
+import { phoneAsideEnd, phoneAsideStart, tellPhoneAside } from "../asidePhone";
 
 /** Item 1121: asides run on a Claude chat and a ChatGPT chat (`engineCaps`' `asides`), on the same
  *  `ask_aside` command; the API engine still has none. */
@@ -543,12 +544,17 @@ async function runAside(
   council: CouncilPrefs | null = null,
 ): Promise<void> {
   const live = () => findAsideTurn(turn.seq);
+  // Item 1228: the phone sees every aside of the chat, the Mac's own too — its start here, its end below.
+  const chat = app.activeSessionId;
+  const told = chat && thread ? { chat, thread: thread.id } : null;
+  if (told) tellPhoneAside(phoneAsideStart(told.chat, told.thread, turn));
   // Item 1134: a restart (`joinAsideAsking`) asks again as this was asked.
   if (council) askedCouncil.set(turn.seq, council);
   try {
     await runAsideInner(turn, sent, thread, chips, council, live);
   } finally {
     askedCouncil.delete(turn.seq);
+    if (told) tellPhoneAside(phoneAsideEnd(told.chat, told.thread, turn.seq, live()));
   }
 }
 
