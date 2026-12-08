@@ -3,7 +3,7 @@
 // chat's model. The suite runs in node (no DOM): pure parts are run, the
 // card's wiring is read from source, and what needs a page is shot in WebKit
 // (nightshift-code notes/runner-design/705-build-report-2026-11-19.md).
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CARD_STEP_PX, cardSize, dragCard, fold, isFolded, noteStay, setCardSize, steppedMark, typedMark, unfold } from "./handoffFold.svelte";
 import { nextModel, nextModelLabel, nextModelMenu, nextModelRows, setNextModel } from "./nextChatModel.svelte";
 import { resetViewState, viewGet } from "./viewState";
@@ -148,6 +148,14 @@ describe("705: every control of today's card is on option A", () => {
 });
 
 describe("705: the next chat's model", () => {
+  // Item 1229: the app's state module is loaded here, not in the test body —
+  // its first load transforms most of the app (16 s measured under
+  // `taskpolicy -b` on 2026-12-08), which ran into the 5 s test timeout and
+  // made this suite red under load. A hook gets its own, longer limit.
+  let stateMod: typeof import("./state.svelte");
+  beforeAll(async () => {
+    stateMod = await import("./state.svelte");
+  }, 120_000);
   it("the reply card's menu closes when its button leaves the page (review: no menu left over another chat)", () => {
     expect(buttonSrc).toMatch(/const gone = window\.setInterval\(\(\) => \{\s*if \(!btn\.isConnected\) close\(\);/);
     expect(buttonSrc).toMatch(/function close\(\): void \{\s*window\.clearInterval\(gone\);/);
@@ -182,7 +190,7 @@ describe("705: the next chat's model", () => {
   });
   it("Continue opens the new chat on the pick (both routes share openContinuation)", async () => {
     expect(stateSrc).toMatch(/const pick = nextModel\(from\);[\s\S]{0,200}await switchModel\(pick\)/);
-    const { app, continueChat } = await import("./state.svelte");
+    const { app, continueChat } = stateMod;
     const { handoff, resetHandoff } = await import("./handoff.svelte");
     resetHandoff();
     app.activeSessionId = "w705";

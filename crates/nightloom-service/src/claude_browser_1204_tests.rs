@@ -27,8 +27,13 @@ fn scratch(tag: &str) -> PathBuf {
 /// Requests the page server saw: path with query, and the Cookie header.
 type Seen = Arc<Mutex<Vec<(String, String)>>>;
 
-/// A one-thread HTTP server on 127.0.0.1: `/set` sets the cookie, `/login`
-/// is a sign-in form whose password field reports its value to `/got`.
+/// An HTTP server on 127.0.0.1: `/set` sets the cookie, `/login` is a
+/// sign-in form whose password field reports its value to `/got`.
+///
+/// Item 1229: a thread per connection. WebKit opens a connection it sends
+/// nothing on (seen 2026-12-08: accepted, no request line for seconds) and
+/// sends the request on another; a server that read connections one at a
+/// time waited on the silent one and never saw the page load.
 fn page_server() -> (u16, Seen) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
@@ -36,51 +41,57 @@ fn page_server() -> (u16, Seen) {
     let s = seen.clone();
     std::thread::spawn(move || {
         for stream in l.incoming().flatten() {
-            let mut r = BufReader::new(stream.try_clone().unwrap());
-            let mut first = String::new();
-            if r.read_line(&mut first).is_err() {
-                continue;
-            }
-            let path = first.split(' ').nth(1).unwrap_or("/").to_string();
-            let mut cookie = String::new();
-            loop {
-                let mut h = String::new();
-                if r.read_line(&mut h).is_err() || h.trim().is_empty() {
-                    break;
-                }
-                if let Some(v) = h
-                    .strip_prefix("Cookie:")
-                    .or_else(|| h.strip_prefix("cookie:"))
-                {
-                    cookie = v.trim().to_string();
-                }
-            }
-            s.lock().unwrap().push((path.clone(), cookie));
-            let (extra, body) = if path.starts_with("/set") {
-                (
-                    format!("Set-Cookie: {COOKIE}; Path=/; Max-Age=3600\r\n"),
-                    "<p>set</p>".to_string(),
-                )
-            } else if path.starts_with("/login") {
-                (
-                    String::new(),
-                    r#"<form action="/done"><label>Email <input type="email" name="email"></label>
-<label>Password <input type="password" name="pw" id="pw"></label><button>Sign in</button></form>
-<script>const p=document.getElementById('pw');p.addEventListener('input',()=>fetch('/got?p='+encodeURIComponent(p.value)));</script>"#
-                        .to_string(),
-                )
-            } else {
-                (String::new(), "<p>ok</p>".to_string())
-            };
-            let mut out = stream;
-            let _ = write!(
-                out,
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
+            let s = s.clone();
+            std::thread::spawn(move || serve(stream, &s));
         }
     });
     (port, seen)
+}
+
+/// One connection of [`page_server`].
+fn serve(stream: std::net::TcpStream, s: &Seen) {
+    let mut r = BufReader::new(stream.try_clone().unwrap());
+    let mut first = String::new();
+    if r.read_line(&mut first).is_err() || first.is_empty() {
+        return;
+    }
+    let path = first.split(' ').nth(1).unwrap_or("/").to_string();
+    let mut cookie = String::new();
+    loop {
+        let mut h = String::new();
+        if r.read_line(&mut h).is_err() || h.trim().is_empty() {
+            break;
+        }
+        if let Some(v) = h
+            .strip_prefix("Cookie:")
+            .or_else(|| h.strip_prefix("cookie:"))
+        {
+            cookie = v.trim().to_string();
+        }
+    }
+    s.lock().unwrap().push((path.clone(), cookie));
+    let (extra, body) = if path.starts_with("/set") {
+        (
+            format!("Set-Cookie: {COOKIE}; Path=/; Max-Age=3600\r\n"),
+            "<p>set</p>".to_string(),
+        )
+    } else if path.starts_with("/login") {
+        (
+            String::new(),
+            r#"<form action="/done"><label>Email <input type="email" name="email"></label>
+<label>Password <input type="password" name="pw" id="pw"></label><button>Sign in</button></form>
+<script>const p=document.getElementById('pw');p.addEventListener('input',()=>fetch('/got?p='+encodeURIComponent(p.value)));</script>"#
+                .to_string(),
+        )
+    } else {
+        (String::new(), "<p>ok</p>".to_string())
+    };
+    let mut out = stream;
+    let _ = write!(
+        out,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
 }
 
 async fn until(secs: u64, mut f: impl FnMut() -> bool) -> bool {
@@ -125,13 +136,55 @@ async fn goto(b: &Browsers, chat: &str, url: &str) {
     b.nav(chat, "goto", Some(url)).await.unwrap();
 }
 
+/// The real helper and Playwright, run from a scratch folder: the helper
+/// is written there and the install's `node_modules` linked in, so a test
+/// never writes into the live install folder (item 1229: a worktree whose
+/// helper differs would have replaced the running app's copy).
+fn scratch_launcher(dir: &Path) -> Option<Launcher> {
+    let install = crate::agent::own_browser::locate()?;
+    let live = crate::agent::own_browser::default_dir()?;
+    std::os::unix::fs::symlink(live.join("node_modules"), dir.join("node_modules")).ok()?;
+    let helper = crate::agent::own_browser::ensure_helper(dir).ok()?;
+    Some(Launcher {
+        program: install.node,
+        args: vec![
+            helper.to_string_lossy().into_owned(),
+            dir.to_string_lossy().into_owned(),
+        ],
+    })
+}
+
 fn browsers(tag: &str) -> Option<(Arc<Browsers>, PathBuf)> {
-    if Launcher::pinned().is_none() {
+    let socks = scratch(&format!("{tag}-s"));
+    let Some(launcher) = scratch_launcher(&scratch(&format!("{tag}-pw"))) else {
         eprintln!("skipped: Playwright is not installed here");
         return None;
+    };
+    Some((
+        Arc::new(Browsers::new(socks.clone()).with_launcher(launcher)),
+        socks,
+    ))
+}
+
+/// Item 1229: the browser these tests start runs its helper from a scratch
+/// folder and hands the helper no path inside the live install folder.
+#[test]
+fn the_tests_browser_never_writes_into_the_live_install() {
+    let Some((b, socks)) = browsers("live") else {
+        return;
+    };
+    let live = crate::agent::own_browser::default_dir().unwrap();
+    let l = b.launcher().expect("a launcher");
+    for a in &l.args {
+        assert!(
+            !Path::new(a).starts_with(&live),
+            "{a} is in the live install {}",
+            live.display()
+        );
     }
-    let socks = scratch(&format!("{tag}-s"));
-    Some((Arc::new(Browsers::new(socks.clone())), socks))
+    let helper = std::fs::read_to_string(&l.args[0]).unwrap();
+    assert_eq!(helper, crate::agent::own_browser::HELPER_JS);
+    let _ = std::fs::remove_dir_all(&socks);
 }
 
 #[tokio::test]

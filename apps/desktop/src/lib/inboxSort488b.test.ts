@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Item 488 follow-up (practices §7): an unapplied plan, with his edits and
 // his instruction, survives a quit and relaunch. The bridge is stubbed.
@@ -60,6 +60,16 @@ describe("item 488b: the stored plan", () => {
 });
 
 describe("item 488b: a relaunch offers the plan back", () => {
+  // Item 1229: the first load of the app's state module transforms most of
+  // the app (13 s of this suite's first test under `taskpolicy -b`,
+  // 2026-12-08). Done once here, under a hook's own limit; each test still
+  // imports fresh instances after `vi.resetModules()` (the relaunch), which
+  // reuses the transform but re-runs the modules — so each test keeps the
+  // first one's 20 s limit (the third timed out at 5 s in a full run).
+  beforeAll(async () => {
+    await import("./inboxSort.svelte");
+    await import("./state.svelte");
+  }, 120_000);
   beforeEach(() => {
     vi.resetModules();
     localStorage.clear();
@@ -96,7 +106,7 @@ describe("item 488b: a relaunch offers the plan back", () => {
     expect(localStorage.getItem(SAVED_KEY)).not.toBeNull();
     s.resetSort();
     expect(localStorage.getItem(SAVED_KEY)).toBeNull();
-  });
+   }, 20_000);
 
   it("stores an instruction typed before any plan", async () => {
     const s = await import("./inboxSort.svelte");
@@ -106,5 +116,5 @@ describe("item 488b: a relaunch offers the plan back", () => {
     const again = await import("./inboxSort.svelte");
     expect(again.inboxSort.instruction).toBe("labs go under courses");
     expect(again.inboxSort.phase).toBe("idle");
-  });
+   }, 20_000);
 });
