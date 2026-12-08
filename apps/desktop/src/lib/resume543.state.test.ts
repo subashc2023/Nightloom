@@ -34,10 +34,10 @@ vi.mock("./api", async (importOriginal) => ({
 }));
 
 const api = await import("./api");
-const { app, clearResumes, historyFrom, historyFromMeta, limitWakeDue, resumeAfterLimit, resumes, sendInChat } = await import("./state.svelte");
+const { app, clearResumes, historyFromMeta, limitWakeDue, resumeAfterLimit, resumes, sendInChat } = await import("./state.svelte");
 const { RESUME_MARGIN_MS } = await import("./limit");
 const { RESUMES_KEY, readResumes } = await import("./chatResume");
-const { noteActivity, isUnattended, setMarkAt, NEVER, withHistory } = await import("./handoff.svelte");
+const { noteActivity, setMarkAt, NEVER } = await import("./handoff.svelte");
 const { readDraft } = await import("./drafts.svelte");
 
 const COLLEGE = { id: "p-college", name: "College" };
@@ -466,73 +466,36 @@ describe("543b — a chat that stops short of the limit and asks is continued af
   });
 });
 
-describe("544 — an unattended chat hands off by itself; with him present the card waits", () => {
+// ~~544 — an unattended chat hands off by itself~~: removed 2026-12-07, item
+// 1224 (his "why are chats still auto handoffing"). A reply holding the next
+// chat's prompt starts nothing, away or present, on screen or off; its card
+// waits for his click. `handoff1224.state.test.ts` holds the shot's own case.
+describe("1224 (was 544) — a reply holding the next chat's prompt never continues by itself", () => {
   const HANDOFF = "HANDOFF.md is written.\n\n<handoff>\nRead HANDOFF.md, then run wave B.\n</handoff>\n";
   function says(chat: string, text: string) {
     app.background[chat]!.live = { segments: [{ kind: "text", text }] } as never;
   }
-
-  it("away, off screen: the next linked chat is started where the chat lives and its prompt sent — no click, the view untouched", async () => {
-    noteActivity(Date.now() - 600_000); // nothing typed for ten minutes
+  async function wrapUpEnds() {
     look(OTHER, VALUE);
     sendInChat(A, COLLEGE, "wrap up", [], () => {});
     await settle();
     says(A, HANDOFF);
+  }
+
+  it("away, off screen: no next chat is started and nothing more is sent", async () => {
+    noteActivity(Date.now() - 600_000);
+    await wrapUpEnds();
     turns.get(A)!(ok);
     await settle();
-    expect(api.continueChat).toHaveBeenCalledWith(A, "p-college");
-    expect(send).toHaveBeenCalledTimes(2);
-    // Item 1025: the history pointer goes under the prompt — for a chat of another project, not in the sidebar
-    // list, named from its own session.
-    expect(historyFrom(A)).toBeNull();
-    expect(api.chatHistoryMeta).toHaveBeenCalledWith(A, "p-college");
-    const sent = send.mock.calls[1]![0] as string;
-    expect(sent.startsWith("Read HANDOFF.md, then run wave B.\n\nEarlier history (added by Nightloom):")).toBe(true);
-    expect(sent).toContain(`“College wave”, chat ${A}`);
-    expect(sent).toContain(`/p/p-college/sessions/${A}.jsonl`);
-    expect(sent).toContain('search_chats with scope "chain"');
-    expect(send.mock.calls[1]![7]).toEqual({ chat: "chat-next", project: "p-college" });
-    expect(app.background["chat-next"]?.project).toBe("p-college");
-    // The new chat inherits the unattended state: its own pause, ask and hand-off go by themselves.
-    expect(isUnattended("chat-next")).toBe(true);
+    expect(api.continueChat).not.toHaveBeenCalled();
+    expect(api.continueSession).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
     expect([app.activeSessionId, app.project?.id]).toEqual([OTHER, "p-value"]);
-    expect(api.openSession).not.toHaveBeenCalled();
-    // And it does so once: the same reply read again continues nothing.
-    turns.get("chat-next")!(ok);
-    await settle();
-    expect(api.continueChat).toHaveBeenCalledTimes(1);
-  });
-
-  it("the new chat's own limit pause resumes by itself (the chain holds across the hand-off)", async () => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-    try {
-      noteActivity(Date.now() - 600_000);
-      const reset = Date.now() + 3600_000;
-      look(OTHER, VALUE);
-      sendInChat(A, COLLEGE, "wrap up", [], () => {});
-      await settle();
-      says(A, HANDOFF);
-      turns.get(A)!(ok);
-      await settle();
-      turns.get("chat-next")!(limited(reset));
-      await settle();
-      expect(resumes["chat-next"]?.at).toBe(reset + RESUME_MARGIN_MS);
-      vi.setSystemTime(reset + RESUME_MARGIN_MS + 5);
-      limitWakeDue();
-      await settle();
-      expect(send).toHaveBeenCalledTimes(3);
-      expect(send.mock.calls[2]![7]).toEqual({ chat: "chat-next", project: "p-college" });
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it("present (he typed a moment ago): nothing is continued — the card waits for his click", async () => {
     noteActivity(Date.now());
-    look(OTHER, VALUE);
-    sendInChat(A, COLLEGE, "wrap up", [], () => {});
-    await settle();
-    says(A, HANDOFF);
+    await wrapUpEnds();
     turns.get(A)!(ok);
     await settle();
     expect(api.continueChat).not.toHaveBeenCalled();
@@ -540,32 +503,24 @@ describe("544 — an unattended chat hands off by itself; with him present the c
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it("the window in front on that chat, but the Mac untouched for ten minutes: it continues on screen through the card's own path", async () => {
+  it("the window in front on that chat, the Mac untouched for ten minutes: still nothing — the view stays on it", async () => {
     noteActivity(Date.now() - 600_000);
     vi.mocked(api.idleSeconds).mockImplementation(async () => 900);
-    look(OTHER, VALUE);
-    sendInChat(A, COLLEGE, "wrap up", [], () => {});
-    await settle();
-    says(A, HANDOFF);
-    look(A, COLLEGE); // he left this chat open, in front
+    await wrapUpEnds();
+    look(A, COLLEGE);
     turns.get(A)!(ok);
     await settle();
-    expect(api.continueSession).toHaveBeenCalledTimes(1);
+    expect(api.continueSession).not.toHaveBeenCalled();
     expect(api.continueChat).not.toHaveBeenCalled();
-    expect(app.activeSessionId).toBe("chat-next");
-    expect(send).toHaveBeenCalledTimes(2);
-    // Item 1025: the history pointer goes under the prompt.
-    expect(send.mock.calls[1]![0]).toBe(withHistory("Read HANDOFF.md, then run wave B.", historyFrom(A)));
+    expect(app.activeSessionId).toBe(A);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it("545: a chat whose mark is never is not continued by Nightloom, away or not", async () => {
+  it("545: a chat whose mark is never queues nothing either", async () => {
     noteActivity(Date.now() - 600_000);
     setMarkAt("chat", A, NEVER);
     try {
-      look(OTHER, VALUE);
-      sendInChat(A, COLLEGE, "wrap up", [], () => {});
-      await settle();
-      says(A, HANDOFF);
+      await wrapUpEnds();
       turns.get(A)!(ok);
       await settle();
       expect(api.continueChat).not.toHaveBeenCalled();
@@ -573,20 +528,6 @@ describe("544 — an unattended chat hands off by itself; with him present the c
     } finally {
       setMarkAt("chat", A, null);
     }
-  });
-
-  it("a hand-off that cannot start off screen is not lost: nothing is sent and the next end tries again", async () => {
-    noteActivity(Date.now() - 600_000);
-    vi.mocked(api.continueChat).mockImplementationOnce(async () => {
-      throw new Error("its project is not open");
-    });
-    look(OTHER, VALUE);
-    sendInChat(A, COLLEGE, "wrap up", [], () => {});
-    await settle();
-    says(A, HANDOFF);
-    turns.get(A)!(ok);
-    await settle();
-    expect(send).toHaveBeenCalledTimes(1);
   });
 });
 

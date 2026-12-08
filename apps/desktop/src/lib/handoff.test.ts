@@ -234,7 +234,6 @@ import {
   handoff,
   hasOwnMessage,
   message,
-  wrapUpToSend,
   noteActivity,
   noteAgentTurnEnd,
   noteFill,
@@ -265,21 +264,17 @@ describe("noteFill and the queue", () => {
     expect(readDraft("chat-p").queue).toHaveLength(0);
   });
 
-  it("queues the wrap-up at the crossing when he is away, and Stay here takes it back", () => {
+  // ~~queues the wrap-up at the crossing when he is away~~ — item 1224: never without his click.
+  it("1224: the crossing while away shows the notice and queues nothing; Stay here puts it away", () => {
     resetHandoff();
     noteFill("chat-a", 60, 100, true);
     expect(handoff.stage).toBe("idle");
     noteFill("chat-a", 72, 100, true);
     expect(handoff.stage).toBe("due");
-    const q = readDraft("chat-a").queue;
-    expect(q).toHaveLength(1);
-    expect(q[0].id).toBe(handoff.queuedId);
-    // Item 747: the queued wrap-up is the message with the fixed sections under it.
-    expect(q[0].text).toBe(wrapUpToSend("chat-a"));
-    expect(q[0].text.startsWith(message("chat-a"))).toBe(true);
-    // A later reading, still away, queues nothing more.
+    expect(readDraft("chat-a").queue).toHaveLength(0);
+    expect(handoff.queuedId).toBe(0);
     noteFill("chat-a", 80, 100, true);
-    expect(readDraft("chat-a").queue).toHaveLength(1);
+    expect(readDraft("chat-a").queue).toHaveLength(0);
     stayHere();
     expect(handoff.stage).toBe("idle");
     expect(handoff.dismissedAt).toBe(0.8);
@@ -345,16 +340,16 @@ describe("noteFill and the queue", () => {
     resetHandoff();
     noteFill("chat-r", 72, 100, true);
     expect(handoff.stage).toBe("due");
-    expect(readDraft("chat-r").queue).toHaveLength(1);
+    expect(readDraft("chat-r").queue).toHaveLength(0);
     setThreshold("chat-r", 0.8);
     reconsider("chat-r");
     expect(handoff.stage).toBe("idle");
     expect(handoff.dismissedAt).toBe(0);
     expect(readDraft("chat-r").queue).toHaveLength(0);
-    // Past the new mark it asks again, and queues again since nothing was dismissed.
+    // Past the new mark it asks again; nothing is queued (1224).
     noteFill("chat-r", 81, 100, true);
     expect(handoff.stage).toBe("due");
-    expect(readDraft("chat-r").queue).toHaveLength(1);
+    expect(readDraft("chat-r").queue).toHaveLength(0);
     setThreshold("chat-r", 0);
     expect(threshold("chat-r")).toBe(threshold(null));
   });
@@ -497,17 +492,15 @@ describe("the read order", () => {
 
 // Item 390 (his bug, 2026-10-18): a rewind back under the mark.
 describe("noteRewound", () => {
-  it("puts the notice away, takes back its queued wrap-up, and asks afresh at the next crossing", () => {
+  it("puts the notice away and asks afresh at the next crossing (1224: nothing was queued)", () => {
     resetHandoff();
     noteFill("rw390-a", 60, 100, true);
     noteFill("rw390-a", 75, 100, true);
     expect(handoff.stage).toBe("due");
-    const queued = readDraft("rw390-a").queue.length;
-    expect(queued).toBeGreaterThan(0);
+    expect(readDraft("rw390-a").queue).toHaveLength(0);
     noteRewound("rw390-a", 40, 100);
     expect(handoff.stage).toBe("idle");
     expect(handoff.queuedId).toBe(0);
-    expect(readDraft("rw390-a").queue).toHaveLength(queued - 1);
     noteFill("rw390-a", 72, 100, false);
     expect(handoff.stage).toBe("due");
   });

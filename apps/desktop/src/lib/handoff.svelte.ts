@@ -89,7 +89,7 @@
  * app could not be driven the day it was built.
  */
 import type { SessionEvent } from "./types";
-import { dropQueued, enqueueMessage } from "./drafts.svelte";
+import { dropQueued } from "./drafts.svelte";
 import { windowFocused } from "./notify";
 import { extractHandoff, HANDOFF_ASK } from "./handoffTag";
 import { lastReplyAnswersWrapUp, wrapUpWithSections } from "./handoffCarry";
@@ -815,22 +815,12 @@ export function noteFill(
   // Item 914: a wrap-up answered in the log is done, even one `beginWrapUp`
   // never saw (sent while the notice was about another chat, or queued).
   if (events && wrappedByLog(events)) after = "wrapped";
-  // 545: a chat whose mark is "never" is not wrapped up by Nightloom; 1113:
-  // nor one a next chat already continues.
-  if (!chat || neverHandsOff(chat) || handedOff(chat)) return;
-  const crossing = autoQueues(before, after, away, handoff.dismissedAt);
-  if (
-    crossing ||
-    (atEnd && before === "due" && queuesAtTurnEnd(after, away, handoff.dismissedAt, handoff.queuedId, isUnattended(chat)))
-  ) {
-    // ~~`message(chat)`~~ — item 747: with the fixed sections and his goal.
-    const text = wrapUpToSend(chat);
-    if (text.trim()) {
-      handoff.queuedId = enqueueMessage(chat, text, []).id;
-      // What follows — the wrap-up, the next chat — runs without him (544).
-      markUnattended(chat);
-    }
-  }
+  // ~~545/1113: at a crossing with him away, or a turn's end in an
+  // unattended chat past its mark, the wrap-up went into the chat's queue
+  // (`autoQueues`, `queuesAtTurnEnd`) and 544's chain started the next chat.~~
+  // Item 1224 (2026-12-07): nothing is queued without his click — compaction
+  // is the default (2417); a chat he left past its mark is compacted before
+  // its cache goes cold (1063, 1110), or waits for him.
 }
 
 /** Item 390: after a rewind (or its undo or redo) the fill is read again —

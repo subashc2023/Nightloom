@@ -67,26 +67,20 @@ describe("544 — a chat already past its mark is wrapped up at a turn's end onl
     noteActivity(0);
   });
 
-  it("present at the crossing, gone later: an unattended chat's next turn end queues the wrap-up; a chat he drives is left", () => {
-    // Present at the crossing (mid-turn): the notice, nothing queued.
+  // ~~An unattended chat's turn end, or a crossing while away, queued the
+  // wrap-up~~ — item 1224 (2026-12-07): nothing is queued without his click.
+  it("1224: a crossing while away, and an unattended chat's later turn ends, queue nothing", () => {
     noteFill("u1", 150_000, 200_000, false);
     expect(handoff.stage).toBe("due");
-    expect(readDraft("u1").queue).toEqual([]);
-    // Away at a later turn's end, but he is driving it: still nothing.
     noteFill("u1", 155_000, 200_000, true, null, true);
-    expect(readDraft("u1").queue).toEqual([]);
-    // Nightloom resumed it (a limit resume, an asked continuation): now it queues, once.
     markUnattended("u1");
     noteFill("u1", 156_000, 200_000, true, null, true);
-    expect(readDraft("u1").queue).toHaveLength(1);
-    noteFill("u1", 157_000, 200_000, true, null, true);
-    expect(readDraft("u1").queue).toHaveLength(1);
-  });
-
-  it("the crossing while away marks the chat unattended; a mid-turn reading never queues a seen notice", () => {
+    expect(readDraft("u1").queue).toEqual([]);
     noteFill("u2", 150_000, 200_000, true);
-    expect(readDraft("u2").queue).toHaveLength(1);
-    expect(isUnattended("u2")).toBe(true);
+    expect(handoff.stage).toBe("due");
+    expect(readDraft("u2").queue).toEqual([]);
+    expect(isUnattended("u2")).toBe(false);
+    markUnattended("u2");
     markAttended("u2");
     expect(isUnattended("u2")).toBe(false);
   });
