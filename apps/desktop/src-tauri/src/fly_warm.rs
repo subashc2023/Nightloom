@@ -93,6 +93,55 @@ struct Held {
     /// Blocker 2437: why the server will not ping it (an unarmed kit, or
     /// the server's own refusal); `None` = the server pings it.
     refused: Option<String>,
+    /// Item 1063 (2026-12-08): what this run pushed — `Some(true)` a kit
+    /// with pings, `Some(false)` one only to be compacted there (its
+    /// keep-warm run missed or was stopped); `None` not pushed by this run.
+    pings: Option<bool>,
+}
+
+/// Item 1063 (2026-12-08): why a compaction-only kit is not pinged.
+const COMPACT_ONLY: &str =
+    "keep-warm stopped or missed here, so the server only compacts it before its cache goes cold";
+
+/// Item 1063 (2026-12-08): what a sweep does with a held chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sweep {
+    Keep,
+    Release,
+    /// Its run ended but the server may still compact it: push it again as
+    /// a compaction-only kit (mode Off), so the server stops pinging it.
+    Repush,
+}
+
+/// [`sweep`]'s rule for one held chat: `on` his switch, `ended_here` this
+/// run pushed it or the orphan grace is over, `pings` / `compact` whether
+/// keep-warm has facts for a kit with pings / for a compaction-only kit,
+/// `pushed` what this run pushed ([`Held::pings`]).
+fn sweep_rule(
+    on: bool,
+    ended_here: bool,
+    pings: bool,
+    compact: bool,
+    pushed: Option<bool>,
+) -> Sweep {
+    if !on {
+        return Sweep::Release;
+    }
+    if !ended_here || pings {
+        return Sweep::Keep;
+    }
+    match (compact, pushed) {
+        (true, Some(false)) => Sweep::Keep,
+        (true, _) => Sweep::Repush,
+        (false, _) => Sweep::Release,
+    }
+}
+
+/// Item 1063 (2026-12-08): a compaction-only kit goes up only when the
+/// server's rule could compact it — his switches allow it and the reply is
+/// over the floor for its model (Sonnet: never).
+fn worth_compacting(on: bool, context: u64, model: Option<&str>) -> bool {
+    on && !auto_compact::too_small(context, auto_compact::floor_for(model))
 }
 
 #[derive(Default)]
@@ -336,18 +385,26 @@ fn status_of(s: &Shell, now: i64) -> FlyStatus {
     } else {
         "checking"
     };
+    // Item 1063 (2026-12-08): a kit sent only to be compacted is held,
+    // never pinged.
+    let why_of = |h: &Held| -> Option<String> {
+        h.refused
+            .clone()
+            .or_else(|| (h.pings == Some(false)).then(|| COMPACT_ONLY.to_string()))
+    };
     let mut held: Vec<String> = s
         .held
         .iter()
-        .filter(|(_, h)| h.refused.is_none())
+        .filter(|(_, h)| why_of(h).is_none())
         .map(|(c, _)| c.clone())
         .collect();
     held.sort();
-    let mut refused: Vec<(&String, &String)> = s
+    let whys: Vec<(String, String)> = s
         .held
         .iter()
-        .filter_map(|(c, h)| h.refused.as_ref().map(|r| (c, r)))
+        .filter_map(|(c, h)| why_of(h).map(|r| (c.clone(), r)))
         .collect();
+    let mut refused: Vec<(&String, &String)> = whys.iter().map(|(c, r)| (c, r)).collect();
     refused.sort();
     let not_pinged_why = refused.first().map(|(_, r)| (*r).clone());
     let not_pinged: Vec<String> = refused.into_iter().map(|(c, _)| c.clone()).collect();
@@ -716,10 +773,13 @@ async fn push_kit(app: &AppHandle, chat: &str, counts: Option<(usize, usize)>) {
     let Some(holder) = app.try_state::<crate::keep_warm::Holder>() else {
         return;
     };
-    // No run here (keep-warm off, missed, stopped): nothing is sent.
-    let Some(facts) = holder.0.kit_facts(chat) else {
+    // No run here (keep-warm off, or no reply): nothing is sent. Item 1063
+    // (2026-12-08): a run that missed or was stopped goes up to be
+    // compacted only (mode Off; the server never pings it).
+    let Some(facts) = holder.0.compact_facts(chat) else {
         return;
     };
+    let pings = facts.mode != keep_warm::Mode::Off;
     let client = match config().and_then(|c| fw::away_client(&c)) {
         Some(Ok(c)) => c,
         Some(Err(e)) => {
@@ -747,6 +807,16 @@ async fn push_kit(app: &AppHandle, chat: &str, counts: Option<(usize, usize)>) {
             return;
         }
     };
+    if !pings && !worth_compacting(kit.compact.on, kit.reply.context, kit.model.as_deref()) {
+        // Nothing for the server to do with it: a kit it held with pings
+        // is released (its run ended).
+        let mut s = shell();
+        if s.held.contains_key(chat) {
+            s.owed.insert(chat.to_string());
+            save_owed(&s.owed);
+        }
+        return;
+    }
     if let Some(why) = &unarmed {
         log_once(
             chat,
@@ -761,6 +831,7 @@ async fn push_kit(app: &AppHandle, chat: &str, counts: Option<(usize, usize)>) {
                 Held {
                     ours: true,
                     refused: unarmed,
+                    pings: Some(pings),
                 },
             );
             s.owed.remove(chat);
@@ -775,14 +846,24 @@ async fn push_kit(app: &AppHandle, chat: &str, counts: Option<(usize, usize)>) {
             s.mac_cli = Some(kit.cli_version.clone());
             drop(s);
             log(&format!(
-                "chat {chat}: kit pushed ({} files, {sent} sent{})",
+                "chat {chat}: kit pushed ({} files, {sent} sent{}{})",
                 kit.files.len(),
-                if kit.env_ready { "" } else { ", unarmed" }
+                if kit.env_ready { "" } else { ", unarmed" },
+                if pings { "" } else { ", to compact only" }
             ));
         }
         Err(e) => {
             note_failure(&e, now_ms());
             log_once(chat, &format!("kit not pushed: {e}"));
+            // A compaction-only kit that did not replace the server's kit
+            // with pings: release that one rather than leave it pinging.
+            if !pings {
+                let mut s = shell();
+                if s.held.get(chat).is_some_and(|h| h.pings != Some(false)) {
+                    s.owed.insert(chat.to_string());
+                    save_owed(&s.owed);
+                }
+            }
         }
     }
 }
@@ -886,6 +967,7 @@ fn apply(app: &AppHandle, here: &fw::Here, now: i64) -> Vec<HereKit> {
             k.chat.clone(),
             Held {
                 ours: before.get(&k.chat).is_some_and(|h| h.ours),
+                pings: before.get(&k.chat).and_then(|h| h.pings),
                 // The Mac's own reason for an unarmed kit says more than
                 // the server's ("sent no config files").
                 refused: k.refused.as_ref().map(|r| {
@@ -922,23 +1004,38 @@ fn sweep(app: &AppHandle, now: i64) {
         let grace_over = s
             .first_contact_ms
             .is_some_and(|f| now - f >= ORPHAN_GRACE_MS);
-        let chats: Vec<(String, bool)> = s.held.iter().map(|(c, h)| (c.clone(), h.ours)).collect();
+        let chats: Vec<(String, bool, Option<bool>)> = s
+            .held
+            .iter()
+            .map(|(c, h)| (c.clone(), h.ours, h.pings))
+            .collect();
         (s.on, chats, grace_over)
     };
     if chats.is_empty() {
         return;
     }
     let holder = app.try_state::<crate::keep_warm::Holder>();
-    let ended: Vec<String> = chats
-        .into_iter()
-        .filter(|(chat, ours)| {
-            !on || ((*ours || grace_over)
-                && holder
-                    .as_ref()
-                    .is_none_or(|h| h.0.kit_facts(chat).is_none()))
-        })
-        .map(|(c, _)| c)
-        .collect();
+    let mut ended = Vec::new();
+    for (chat, ours, pushed) in chats {
+        let (pings, compact) = holder.as_ref().map_or((false, false), |h| {
+            (
+                h.0.kit_facts(&chat).is_some(),
+                h.0.compact_facts(&chat).is_some(),
+            )
+        });
+        match sweep_rule(on, ours || grace_over, pings, compact, pushed) {
+            Sweep::Keep => {}
+            Sweep::Release => ended.push(chat),
+            Sweep::Repush => {
+                // Tried once: marked as compaction-only now; a push that
+                // fails or is not worth it owes the release itself.
+                if let Some(h) = shell().held.get_mut(&chat) {
+                    h.pings = Some(false);
+                }
+                start_push(app, &chat, None);
+            }
+        }
+    }
     if ended.is_empty() {
         return;
     }
@@ -1179,6 +1276,7 @@ mod tests {
             Held {
                 ours: true,
                 refused: None,
+                pings: None,
             },
         );
         assert!(switch_off(&mut s));
@@ -1309,6 +1407,66 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// Item 1063 (2026-12-08): a held chat whose keep-warm run missed or
+    /// was stopped is no longer released (the server could compact it
+    /// before its cache goes cold): it goes up again once, as a kit only to
+    /// be compacted, and stays held; his message (no facts at all) or his
+    /// switch still releases it.
+    #[test]
+    fn a_chat_whose_run_ended_stays_for_its_compaction_and_is_pushed_again_once() {
+        use Sweep::*;
+        // Running: kept.
+        assert_eq!(sweep_rule(true, true, true, true, Some(true)), Keep);
+        // Missed or stopped, pushed with pings: pushed again to compact only.
+        assert_eq!(sweep_rule(true, true, false, true, Some(true)), Repush);
+        assert_eq!(sweep_rule(true, true, false, true, None), Repush);
+        // Already pushed to compact only: kept.
+        assert_eq!(sweep_rule(true, true, false, true, Some(false)), Keep);
+        // He sent (no reply now) or switched keep-warm off: released.
+        assert_eq!(sweep_rule(true, true, false, false, Some(false)), Release);
+        assert_eq!(sweep_rule(true, true, false, false, Some(true)), Release);
+        // His switch off: always released.
+        assert_eq!(sweep_rule(false, true, true, true, Some(true)), Release);
+        // Not this run's and the grace not over: left alone.
+        assert_eq!(sweep_rule(true, false, false, false, None), Keep);
+    }
+
+    /// Item 1063 (2026-12-08): a compaction-only kit goes up only over the
+    /// model's floor with his switches on; it shows as not pinged.
+    #[test]
+    fn a_compaction_only_kit_goes_up_over_the_floor_and_shows_as_not_pinged() {
+        const OPUS: Option<&str> = Some("claude-opus-4-5");
+        let over = auto_compact::FLOOR + 1;
+        assert!(worth_compacting(true, over, OPUS));
+        assert!(
+            !worth_compacting(true, auto_compact::FLOOR, OPUS),
+            "at the floor: not"
+        );
+        assert!(!worth_compacting(false, over, OPUS), "his switch");
+        assert!(
+            !worth_compacting(true, over, Some("claude-sonnet-4-5")),
+            "Sonnet never auto-compacts"
+        );
+
+        let mut s = Shell {
+            on: true,
+            contact_ms: Some(1),
+            ..Shell::default()
+        };
+        s.held.insert(
+            "c".into(),
+            Held {
+                ours: true,
+                refused: None,
+                pings: Some(false),
+            },
+        );
+        let st = status_of(&s, 0);
+        assert!(st.held.is_empty());
+        assert_eq!(st.not_pinged, vec!["c".to_string()]);
+        assert_eq!(st.not_pinged_why.as_deref(), Some(COMPACT_ONLY));
+    }
+
     /// Blocker 2437: a kit the server will not ping is never counted as
     /// held; it shows apart, with its reason.
     #[test]
@@ -1323,6 +1481,7 @@ mod tests {
             Held {
                 ours: true,
                 refused: None,
+                pings: None,
             },
         );
         s.held.insert(
@@ -1330,6 +1489,7 @@ mod tests {
             Held {
                 ours: true,
                 refused: Some("a link leads outside".into()),
+                pings: None,
             },
         );
         let st = status_of(&s, 0);
