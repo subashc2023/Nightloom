@@ -680,3 +680,75 @@ async fn shutdown_kills_the_server_while_another_holder_keeps_the_engine() {
     assert!(gone, "the app-server outlived shutdown");
     drop(held);
 }
+
+/// Item 1199: a follow-up in an aside opened before a Rewind (Edit and
+/// Remove cut the log the same way) forks the chat again where it stands
+/// now: the dropped exchange never reaches Codex. A turn in the chat since
+/// the fork forks it again too, as a Claude Code aside reads the chat as
+/// it stands; while the chat stays put, the follow-up continues its fork.
+#[tokio::test]
+async fn an_asides_follow_up_after_a_rewind_forks_the_chat_where_it_stands_now() {
+    let fake = Fake::new("plain");
+    let engine = engine(&fake);
+    let mut s = Session::new();
+    send(&engine, &mut s, "one").await;
+    send(&engine, &mut s, "two").await;
+    let main = at(&s).thread;
+    let cancel = CancellationToken::new();
+    let ask = |s: &Session, text: &str| AsideAsk {
+        key: Some("aside-1".into()),
+        at: at(s),
+        input: CodexInput::text(text),
+        model: None,
+        effort: None,
+    };
+    let aside = |a: AsideAsk| {
+        let engine = &engine;
+        let cancel = &cancel;
+        async move {
+            engine
+                .run_aside(a, cancel, &Allow, &mut |_e: TurnEvent| {})
+                .await
+                .expect("the aside ran")
+        }
+    };
+    aside(ask(&s, "what was that?")).await;
+    assert_eq!(forks(&fake), [(main.clone(), "turn_2".to_string())]);
+    let first = turn_threads(&fake).last().unwrap().clone();
+
+    // The chat stands still: the follow-up continues the same fork.
+    aside(ask(&s, "and then?")).await;
+    assert_eq!(forks(&fake).len(), 1);
+    assert_eq!(turn_threads(&fake).last().unwrap(), &first);
+
+    // Rewind "two": the follow-up forks at turn_1, a new fork — the one
+    // holding "two" is not continued.
+    s.rewind(message(&s, "two")).unwrap();
+    aside(ask(&s, "and now?")).await;
+    assert_eq!(
+        forks(&fake),
+        [
+            (main.clone(), "turn_2".to_string()),
+            (main.clone(), "turn_1".to_string())
+        ]
+    );
+    assert_eq!(fake.requests("thread/fork")[1]["params"]["ephemeral"], true);
+    let second = turn_threads(&fake).last().unwrap().clone();
+    assert_ne!(second, first, "the old fork still holds \"two\"");
+    assert_ne!(second, main);
+    // Its next follow-up, the chat still where it was, stays on it.
+    aside(ask(&s, "go on")).await;
+    assert_eq!(forks(&fake).len(), 2);
+    assert_eq!(turn_threads(&fake).last().unwrap(), &second);
+
+    // A turn in the chat since: the next follow-up forks where it stands.
+    send(&engine, &mut s, "two again").await;
+    let now = at(&s);
+    aside(ask(&s, "and after that?")).await;
+    let all = forks(&fake);
+    assert_eq!(
+        all.last().unwrap(),
+        &(now.thread.clone(), now.turn.clone().unwrap())
+    );
+    assert_ne!(turn_threads(&fake).last().unwrap(), &second);
+}

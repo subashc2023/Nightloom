@@ -203,9 +203,9 @@ pub struct CodexEngine {
     used: Mutex<Instant>,
     /// Messages sent into the running turn (item 1121, `steer.rs`).
     pub(super) steers: super::steer::Inbox,
-    /// Each aside's fork, by the aside's key, while this server lives
-    /// (item 1121, `aside.rs`).
-    pub(super) asides: Mutex<HashMap<String, String>>,
+    /// Each aside's fork and the chat's mark it was cut at, by the aside's
+    /// key, while this server lives (item 1121, `aside.rs`; item 1199).
+    pub(super) asides: Mutex<HashMap<String, (String, String)>>,
 }
 
 impl CodexEngine {

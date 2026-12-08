@@ -179,8 +179,9 @@ pub struct GeminiEngine {
     pub(super) live: tokio::sync::Mutex<Live>,
     /// Send-now into the chat's running turn ([`super::steer`]).
     pub(super) steers: super::steer::Inbox,
-    /// Each aside's session, by the aside's key, while this server lives.
-    pub(super) asides: Mutex<HashMap<String, String>>,
+    /// Each aside's session and the print of the chat it was seeded with,
+    /// by the aside's key, while this server lives (item 1199).
+    pub(super) asides: Mutex<HashMap<String, (String, u64)>>,
     used: Mutex<Instant>,
 }
 
