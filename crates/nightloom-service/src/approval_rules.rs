@@ -321,6 +321,9 @@ pub fn check(tool: &str, text: &str) -> Result<(), String> {
     if tool == crate::mcp_server::mcp_name(crate::secret::TOOL_NAME) {
         return Err("Asking for a secret always shows its card; a rule cannot answer it.".into());
     }
+    if tool == crate::mcp_server::mcp_name(crate::saved_login::TOOL_NAME) {
+        return Err("Filling a saved login always shows its card; a rule cannot answer it.".into());
+    }
     if tool == crate::mcp_server::mcp_name(crate::home::drive::TOOL) {
         return Err(
             "Asking you to take the page always shows its card; a rule cannot answer it.".into(),
@@ -772,6 +775,7 @@ mod tests {
             ("mcp__nightloom__add_folder", "always shows its card"),
             ("mcp__nightloom__request_secret", "always shows its card"),
             ("mcp__nightloom__ask_user_to_drive", "always shows its card"),
+            ("mcp__nightloom__use_saved_login", "always shows its card"),
             ("Ba*", "Only a connector's tools"),
             ("", "Name the tool"),
         ] {

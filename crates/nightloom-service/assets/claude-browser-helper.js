@@ -1,21 +1,30 @@
 // Claude's browser, the helper (nightshift item 508): one headless WebKit
 // for one chat, owned by the Nightloom app and kept between messages.
 //
-//   node claude-browser-helper.js <install dir>
+//   node claude-browser-helper.js <install dir> [<saved logins file>]
 //
 // <install dir> holds the pinned `node_modules/playwright-core` the MCP
 // server runs from. Public Playwright calls only. WebKit only: one engine,
-// one launch, logins kept in memory (they end with this process), and none
-// of Playwright's own viewer apps.
+// one launch, and none of Playwright's own viewer apps.
+//
+// Saved logins (nightshift item 1204): with a second argument, the context
+// starts from that file (Playwright's storage state: cookies and local
+// storage, no profile folder) and writes it back — merged with what other
+// chats of the project saved — after a page loads, every few seconds while
+// it changes, and at close. The file is 0600; the app made its folder.
 //
 // One JSON object per line each way.
 //   in : {op:"watch",on} {op:"input",input} {op:"nav",action,url}
-//        {op:"dialogs",auto} {op:"status"} {op:"close"}; end of stdin closes.
+//        {op:"dialogs",auto} {op:"status"} {op:"close"}
+//        {op:"forget",site} (site "" = every site)
+//        {op:"fill",id,username,password}; end of stdin closes.
 //   out: {ev:"ready",endpoint} {ev:"status",url,title,pages}
 //        {ev:"frame",seq,jpeg,w,h} {ev:"dialog",kind,message,answered}
-//        {ev:"error",message}
+//        {ev:"filled",id,ok,user,pass,why} {ev:"saved"} {ev:"error",message}
 // Frames go to the app's window and nowhere else; the model never sees one.
+// A fill's values are never written out: not in an event, not in an error.
 'use strict';
+const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 
@@ -52,6 +61,207 @@ let last = '';
 let closing = false;
 const seenContexts = new Set();
 const seenPages = new Set();
+
+// ---- saved logins (item 1204) ----------------------------------------------
+const STATE = process.argv[3] || '';
+let context = null;
+let lastSaved = '';
+let saveTimer = null;
+// Sites this browser went to: their cookies on disk are replaced by this
+// browser's own, so a site that logged out stays logged out.
+const touched = new Set();
+// Sites he told the app to forget: never written again by this browser
+// until a page of the site is opened again. `null` site = all of them.
+const forgotten = new Set();
+let forgotAll = false;
+
+const site = (d) => String(d || '').toLowerCase().replace(/^\./, '').replace(/^www\./, '');
+const hostOf = (u) => {
+  try {
+    return site(new URL(u).hostname);
+  } catch {
+    return '';
+  }
+};
+// `host` is `s` or one of its subdomains, or the other way round.
+const sameSite = (a, b) => a === b || a.endsWith('.' + b) || b.endsWith('.' + a);
+const inSet = (set, d) => [...set].some((x) => sameSite(x, d));
+
+function readState() {
+  if (!STATE) return null;
+  try {
+    const v = JSON.parse(fs.readFileSync(STATE, 'utf8'));
+    return { cookies: Array.isArray(v.cookies) ? v.cookies : [], origins: Array.isArray(v.origins) ? v.origins : [] };
+  } catch {
+    return null;
+  }
+}
+
+function merged(mine) {
+  const disk = readState() || { cookies: [], origins: [] };
+  const keep = (d) => !forgotAll && !inSet(forgotten, d);
+  const ck = (c) => c.name + '|' + site(c.domain) + '|' + c.path;
+  const cookies = new Map();
+  for (const c of disk.cookies) if (keep(site(c.domain)) && !inSet(touched, site(c.domain))) cookies.set(ck(c), c);
+  for (const c of mine.cookies) if (keep(site(c.domain))) cookies.set(ck(c), c);
+  const origins = new Map();
+  for (const o of disk.origins) if (keep(hostOf(o.origin)) && !inSet(touched, hostOf(o.origin))) origins.set(o.origin, o);
+  for (const o of mine.origins) if (keep(hostOf(o.origin))) origins.set(o.origin, o);
+  return { cookies: [...cookies.values()], origins: [...origins.values()] };
+}
+
+async function save() {
+  if (!STATE || !context) return;
+  let mine;
+  try {
+    mine = await context.storageState();
+  } catch {
+    return;
+  }
+  const text = JSON.stringify(merged(mine));
+  if (text === lastSaved) return;
+  const tmp = STATE + '.' + process.pid + '.tmp';
+  try {
+    fs.writeFileSync(tmp, text, { mode: 0o600 });
+    fs.chmodSync(tmp, 0o600);
+    fs.renameSync(tmp, STATE);
+    lastSaved = text;
+    out({ ev: 'saved' });
+  } catch {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
+  }
+}
+
+function saveSoon() {
+  if (!STATE) return;
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    save().catch(() => {});
+  }, 1500);
+}
+
+function visited(url) {
+  const h = hostOf(url);
+  if (!h) return;
+  touched.add(h);
+  // Opening the site again is using it again.
+  for (const f of [...forgotten]) if (sameSite(f, h)) forgotten.delete(f);
+}
+
+async function forget(s) {
+  const want = site(s);
+  if (!context) return;
+  if (!want) {
+    forgotAll = true;
+    forgotten.clear();
+    await context.clearCookies().catch(() => {});
+  } else {
+    forgotten.add(want);
+    const esc = want.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    await context.clearCookies({ domain: new RegExp('(^|\\.)' + esc + '$') }).catch(() => {});
+  }
+  lastSaved = '';
+  await save();
+  forgotAll = false;
+}
+
+// ---- fill a login (item 1204) -----------------------------------------------
+const USER_SEL = [
+  'input[autocomplete~="username" i]',
+  'input[type="email"]',
+  'input[name*="user" i]',
+  'input[name*="email" i]',
+  'input[name*="login" i]',
+  'input[id*="user" i]',
+  'input[id*="email" i]',
+  'input[id*="login" i]',
+]
+  .map((s) => s + ':not([type="hidden"]):not([type="password"]):visible')
+  .join(', ');
+const PASS_SEL = 'input[type="password"]:not([data-nightloom-filled]):visible';
+
+// Mark, in one frame, the text field just before the first password field:
+// the username of a form that names it nothing we know.
+function markBeforePassword() {
+  const all = [...document.querySelectorAll('input')];
+  const shown = (e) => {
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
+  };
+  const i = all.findIndex((e) => e.type === 'password' && shown(e));
+  if (i < 0) return false;
+  for (let j = i - 1; j >= 0; j--) {
+    const e = all[j];
+    if (['text', 'email', 'tel', ''].includes(e.type) && shown(e)) {
+      e.setAttribute('data-nightloom-user', '1');
+      return true;
+    }
+  }
+  return false;
+}
+
+// After a fill, in the page: the real password field is hidden and a
+// read-only look-alike shows dots in its place. Measured 2026-12-06 (item
+// 1204): Playwright's snapshot for the model prints a password field's
+// value, from an isolated world a page-side mask cannot reach — but it
+// leaves out a field that is not displayed. The hidden field is still the
+// form's: a submit, or the page's own script, reads the real value.
+function maskPassword(el) {
+  if (el.getAttribute('data-nightloom-filled') === '1') return;
+  const look = document.createElement('input');
+  look.type = 'text';
+  look.readOnly = true;
+  look.tabIndex = -1;
+  look.className = el.className;
+  look.setAttribute('style', el.getAttribute('style') || '');
+  look.setAttribute('aria-label', 'Password (filled from your saved login)');
+  look.setAttribute('data-nightloom-mask', '1');
+  look.value = '\u2022'.repeat(10);
+  el.parentNode.insertBefore(look, el);
+  el.setAttribute('data-nightloom-filled', '1');
+  el.style.setProperty('display', 'none', 'important');
+}
+
+async function fill(m) {
+  const reply = (o) => out(Object.assign({ ev: 'filled', id: m.id }, o));
+  const p = active;
+  if (!p || p.isClosed()) return reply({ ok: false, why: 'no page is open' });
+  const username = String(m.username || '');
+  const password = String(m.password || '');
+  for (const f of p.frames()) {
+    try {
+      const pass = f.locator(PASS_SEL).first();
+      const hasPass = (await pass.count()) > 0;
+      let user = f.locator(USER_SEL).first();
+      let hasUser = (await user.count()) > 0;
+      if (!hasUser && hasPass && (await f.evaluate(markBeforePassword).catch(() => false))) {
+        user = f.locator('input[data-nightloom-user="1"]').first();
+        hasUser = (await user.count()) > 0;
+      }
+      if (!hasUser && !hasPass) continue;
+      let didUser = false;
+      let didPass = false;
+      if (hasUser && username) {
+        await user.fill(username, { timeout: 5000 });
+        didUser = true;
+      }
+      if (hasPass && password) {
+        await pass.fill(password, { timeout: 5000 });
+        await pass.evaluate(maskPassword);
+        didPass = true;
+      }
+      if (!didUser && !didPass) continue;
+      return reply({ ok: true, user: didUser, pass: didPass });
+    } catch {
+      // Never the error's words: Playwright's may quote what it typed.
+      return reply({ ok: false, why: 'the page would not take the login' });
+    }
+  }
+  reply({ ok: false, why: 'no sign-in field on this page' });
+}
 
 function pages() {
   return browser ? browser.contexts().flatMap((c) => c.pages()) : [];
@@ -133,9 +343,15 @@ function trackPage(p) {
     status().catch(() => {});
   });
   p.on('framenavigated', (f) => {
-    if (f === p.mainFrame()) status().catch(() => {});
+    if (f === p.mainFrame()) {
+      visited(f.url());
+      status().catch(() => {});
+    }
   });
-  p.on('load', () => status().catch(() => {}));
+  p.on('load', () => {
+    status().catch(() => {});
+    saveSoon();
+  });
   p.on('dialog', async (d) => {
     const kind = d.type() === 'beforeunload' ? 'confirm' : d.type();
     out({ ev: 'dialog', kind, message: d.message(), answered: autoDialogs });
@@ -230,6 +446,9 @@ async function close() {
   if (closing) return;
   closing = true;
   try {
+    await save();
+  } catch {}
+  try {
     if (browser) await browser.close();
   } catch {}
   process.exit(0);
@@ -266,16 +485,25 @@ function handle(line) {
         case 'close':
           await close();
           break;
+        case 'forget':
+          await forget(m.site);
+          break;
+        case 'fill':
+          await fill(m);
+          break;
       }
     })
-    .catch((e) => fail(m.op || 'command', e));
+    .catch((e) => (m.op === 'fill' ? out({ ev: 'filled', id: m.id, ok: false, why: 'the fill failed' }) : fail(m.op || 'command', e)));
 }
 
 (async () => {
   const pw = require(path.join(process.argv[2], 'node_modules', 'playwright-core'));
   browser = await pw.webkit.launch({ headless: true });
   browser.on('disconnected', () => process.exit(0));
-  const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: SCALE });
+  const saved = readState();
+  const keep = saved ? { storageState: saved } : {};
+  context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: SCALE, ...keep });
+  if (saved) lastSaved = JSON.stringify(saved);
   await context.newPage();
   sweep();
   const { endpoint } = await browser.bind('nightloom-claude-browser-' + process.pid, {
@@ -285,9 +513,12 @@ function handle(line) {
   await status(true);
   // Contexts the MCP server makes are not announced; look once a second,
   // and catch a title that changed without a navigation.
+  let ticks = 0;
   setInterval(() => {
     sweep();
     status().catch(() => {});
+    // A login that sets its cookie without a page load is still kept.
+    if (++ticks % 10 === 0) save().catch(() => {});
   }, 1000);
   const rl = readline.createInterface({ input: process.stdin });
   rl.on('line', handle);

@@ -96,6 +96,7 @@ pub mod ref_gate;
 pub mod remote;
 pub mod retrospective;
 pub mod runaway;
+pub mod saved_login;
 pub mod saved_prompts;
 pub mod secret;
 pub mod serve;

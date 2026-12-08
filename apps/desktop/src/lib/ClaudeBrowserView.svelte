@@ -44,6 +44,7 @@
   import { liveHost } from "./browse";
   import { browserSteps, sameChat, stopHolds } from "./browserSteps";
   import { HAND_BACK_TIP, driveWhy } from "./drive";
+  import BrowserLogins from "./BrowserLogins.svelte";
   import { handBack, pendingDrive } from "./driveAsk.svelte";
   import {
     browsers,
@@ -407,6 +408,8 @@
         >Open in Chrome</button
       >
     {/if}
+    <!-- Item 1204: fill from Bitwarden, and the project's saved logins. The Mac only. -->
+    {#if !away}<BrowserLogins {session} {live} />{/if}
   </div>
   {#if strip}
     <div class="cb-hold" role="status" data-tone={strip.tone}>
@@ -535,6 +538,7 @@
      boxed controls, the address in mono on the field colour with its
      scheme dim, the hold strip under it in the signal colour. */
   .cb-bar {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 8px;

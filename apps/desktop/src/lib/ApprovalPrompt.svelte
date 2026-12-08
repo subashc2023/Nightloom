@@ -27,6 +27,8 @@
   // Item 872 step 5: Home asks him to take the page.
   import DriveCard from "./DriveCard.svelte";
   import { isDriveRequest } from "./drive";
+  import LoginCard from "./LoginCard.svelte";
+  import { isLoginRequest } from "./savedLogins";
   import { trackCard } from "./waitingNotice.svelte";
   // Item 974: a digit focuses button n on the permission and plan cards; Enter presses it.
   import { keyPicks } from "./cardKeys";
@@ -513,6 +515,9 @@
 {:else if deferred && isDriveRequest(req.name)}
   <!-- 872: Home asks him to take the page in Claude's browser, then hand it back. -->
   <DriveCard {req} />
+{:else if deferred && isLoginRequest(req.name)}
+  <!-- 1204: the model asks to sign in with one of his saved logins; Nightloom fills it, the model sees the username only. -->
+  <LoginCard {req} />
 {:else if deferred && isPlaywright(req.name)}
   <!-- Playwright, Claude's own browser (backlog 367): its own card. -->
   <PlaywrightCard {req} />

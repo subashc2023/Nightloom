@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SavedLoginsPanel from "./SavedLoginsPanel.svelte";
   import { isHome } from "./home";
   import { engineCard, codexModelLabel, geminiEngineCard } from "./pickerGroups";
   import { gemini, geminiModelLabel, refreshGemini } from "./geminiState.svelte";
@@ -1734,6 +1735,10 @@
             >{browserPhase(cbChat) === "live" ? "Show live" : "Show"}</button
           >
         </div>
+      {/if}
+      {#if app.activeSessionId}
+        <!-- Item 1204: the saved logins this chat could ask for, its always-allowed sites, its history. -->
+        <SavedLoginsPanel session={app.activeSessionId} />
       {/if}
     {/if}
 

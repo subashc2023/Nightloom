@@ -327,7 +327,7 @@ fn a_chat_refuses_the_browser_tools_by_hook() {
     assert_eq!(
         asks,
         [format!(
-            "WebFetch|WebSearch|mcp__(?!claude-in-chrome__|playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive|{}).*",
+            "WebFetch|WebSearch|mcp__(?!claude-in-chrome__|playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive|nightloom__use_saved_login|{}).*",
             connector_writes::ASK_EXCLUSION_WITH_CARD
         )],
         "{pre:?}"
@@ -348,7 +348,7 @@ fn a_chat_refuses_the_browser_tools_by_hook() {
         pre.iter()
             .any(|e| e["matcher"]
                 == format!(
-                    "WebFetch|WebSearch|mcp__(?!playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive|{}).*",
+                    "WebFetch|WebSearch|mcp__(?!playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive|nightloom__use_saved_login|{}).*",
                     connector_writes::ASK_EXCLUSION_WITH_CARD
                 )),
         "{pre:?}"
@@ -1177,7 +1177,7 @@ fn under_the_chat_policy_the_ask_hook_names_only_what_the_policy_leaves() {
     assert_eq!(
         narrowed,
         format!(
-            "WebFetch|WebSearch|mcp__(?!playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive|{}).*",
+            "WebFetch|WebSearch|mcp__(?!playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive|nightloom__use_saved_login|{}).*",
             connector_writes::ASK_EXCLUSION_WITH_CARD
         )
     );
@@ -1757,9 +1757,11 @@ fn the_brief_hook_rides_every_position_but_the_chat_policy_and_asides() {
     );
     let a = agent.spec().args("hi");
     assert_eq!(brief_entries(&a), 1);
-    // Beside it only `add_folder`'s, `request_secret`'s and
-    // `ask_user_to_drive`'s own gates (items 613, 766, 872): no Ask hook.
-    assert_eq!(entries(&a).len(), 4, "no Ask hook in Auto");
+    // Beside it only `add_folder`'s, `request_secret`'s,
+    // `ask_user_to_drive`'s and `use_saved_login`'s own gates (items 613,
+    // 766, 872, 1204): no Ask hook.
+    assert_eq!(entries(&a).len(), 5, "no Ask hook in Auto");
+    assert_eq!(entries(&a)[4]["matcher"], crate::saved_login::GATE_MATCHER);
     assert_eq!(
         entries(&a)[1]["matcher"],
         crate::tools::add_folder::GATE_MATCHER
@@ -1813,12 +1815,13 @@ fn the_brief_hook_rides_every_position_but_the_chat_policy_and_asides() {
     agent.set_ask_dir(dir.clone());
     let a = agent.spec().args("hi");
     let e = entries(&a);
-    assert_eq!(e.len(), 5, "{e:?}");
+    assert_eq!(e.len(), 6, "{e:?}");
     assert_eq!(e[0]["matcher"], ask::MATCHER);
     assert_eq!(e[1]["matcher"], brief::BRIEF_MATCHER);
     assert_eq!(e[2]["matcher"], crate::tools::add_folder::GATE_MATCHER);
     assert_eq!(e[3]["matcher"], crate::secret::GATE_MATCHER);
     assert_eq!(e[4]["matcher"], crate::home::drive::GATE_MATCHER);
+    assert_eq!(e[5]["matcher"], crate::saved_login::GATE_MATCHER);
     // The aside of that chat carries no hook at all.
     let mut s = asking(AskMode::Ask);
     s.brief = Some(brief.clone());
@@ -1839,8 +1842,8 @@ fn the_brief_hook_rides_every_position_but_the_chat_policy_and_asides() {
     assert_eq!(brief_entries(&a), 1);
     assert_eq!(
         entries(&a).len(),
-        7,
-        "the policy's own entry, the preview's deny (item 430), the connector writes' (759), the budget's, add_folder's gate (613), request_secret's (766) and ask_user_to_drive's (872)"
+        8,
+        "the policy's own entry, the preview's deny (item 430), the connector writes' (759), the budget's, add_folder's gate (613), request_secret's (766), ask_user_to_drive's (872) and use_saved_login's (1204)"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

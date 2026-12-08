@@ -725,11 +725,11 @@ fn ask_mcp_less(browser: bool) -> String {
 /// Playwright's tools stay out too, as in [`ask::MATCHER`] (backlog 367).
 /// The preview's tool stays out too (item 430): the policy's own deny
 /// entry refuses it, and an Ask card for it would be backlog 147's bug.
-const ASK_MCP_LESS_BROWSER: &str = "mcp__(?!claude-in-chrome__|playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive).*";
+const ASK_MCP_LESS_BROWSER: &str = "mcp__(?!claude-in-chrome__|playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive|nightloom__use_saved_login).*";
 
 /// The same without the Browser: every MCP tool but Playwright's and the
 /// preview's.
-const ASK_MCP_LESS_PREVIEW: &str = "mcp__(?!playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive).*";
+const ASK_MCP_LESS_PREVIEW: &str = "mcp__(?!playwright__|nightloom__preview|nightloom__add_folder|nightloom__request_secret|nightloom__ask_user_to_drive|nightloom__use_saved_login).*";
 
 /// The deny hook's command line. Single-quoted for the POSIX shell the CLI
 /// runs hooks through on macOS and Linux. On Windows, `cmd.exe`'s `echo`
@@ -785,6 +785,11 @@ pub const SECRET_GATE_FAIL_CLOSED: &str =
 /// What follows `ask_user_to_drive`'s gate (item 872): fails closed, so a
 /// hook that could not run never lets the call through unasked.
 pub const DRIVE_GATE_FAIL_CLOSED: &str = "|| { echo 'Nothing was asked: the card that hands you the page could not be shown.' >&2; exit 2; }";
+
+/// What follows `use_saved_login`'s gate (item 1204): fails closed, so a
+/// hook that could not run never fills a login unasked.
+pub const LOGIN_GATE_FAIL_CLOSED: &str =
+    "|| { echo 'Nothing was filled: the saved-login card could not be shown.' >&2; exit 2; }";
 
 /// What the Ask position adds to the command line.
 ///
