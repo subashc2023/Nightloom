@@ -32,6 +32,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { layout } from "./layout.svelte";
 import * as api from "./api";
 import { pastOf } from "./asideHistory.svelte";
+import { storeSegs } from "./asides"; // Item 1201: an aside's calls, for the phone
 import {
   app,
   applyDraft,
@@ -868,8 +869,8 @@ export interface AsideStarted {
  *  exchange the phone asked ends. */
 export type AsideEvent =
   | { kind: "delta"; seq: number; text: string }
-  | { kind: "done"; chat: string; thread: number; seq: number; answer: string; is_error: false; cost_usd: null }
-  | { kind: "error"; chat: string; thread: number; seq: number; error: string; answer: string; cancelled: boolean };
+  | { kind: "done"; chat: string; thread: number; seq: number; answer: string; is_error: false; cost_usd: null; segs?: unknown[] }
+  | { kind: "error"; chat: string; thread: number; seq: number; error: string; answer: string; cancelled: boolean; segs?: unknown[] };
 
 /** One exchange as `GET /api/chats/{id}/asides` lists it, newest last:
  *  the closed threads' (Past) first, then the open cards'. */
@@ -887,6 +888,8 @@ export interface AsideRow {
   asking: boolean;
   /** When a Past thread was closed (ISO); null for an open card. */
   at: string | null;
+  /** Item 1201: the answer's thinking and calls, in the store's shape (`storeSegs`), for the phone's rows. */
+  segs?: unknown[];
 }
 
 const stillAsking = (t: AsideTurn): boolean => t.answer === null && t.error === null && !t.cancelled;
@@ -930,11 +933,14 @@ function endOf(chat: string, thread: number, seq: number): AsideEvent {
     .find((a) => a.id === thread)
     ?.turns.find((u) => u.seq === seq);
   const answer = t ? (t.answer ?? t.partial) : "";
+  // Item 1201: the answer's calls go with its end, so the phone's sheet draws them as the chat's.
+  const kept = t ? storeSegs(t.segments, answer) : null;
+  const segs = kept && kept.length > 0 ? { segs: kept } : {};
   if (t && !t.cancelled && t.error === null) {
-    return { kind: "done", chat, thread, seq, answer, is_error: false, cost_usd: null };
+    return { kind: "done", chat, thread, seq, answer, is_error: false, cost_usd: null, ...segs };
   }
   const cancelled = !t || t.cancelled;
-  return { kind: "error", chat, thread, seq, error: t?.error ?? "the aside was cancelled", answer, cancelled };
+  return { kind: "error", chat, thread, seq, error: t?.error ?? "the aside was cancelled", answer, cancelled, ...segs };
 }
 
 /**
@@ -995,6 +1001,12 @@ export async function runAsideOp(
   return { chat: here, thread, seq };
 }
 
+/** Item 1201: a row's kept segments (none for a text-only answer). */
+function rowSegs(segments: Parameters<typeof storeSegs>[0], answer: string | null): { segs?: unknown[] } {
+  const kept = answer === null ? null : storeSegs(segments, answer);
+  return kept && kept.length > 0 ? { segs: kept } : {};
+}
+
 /** `chat`'s aside exchanges for the phone, newest last: the closed
  *  threads' under Past, then the open cards' (or a stashed chat's) —
  *  read-only, no chat opened. Drafts are the Mac's question boxes and
@@ -1016,6 +1028,8 @@ export function asideRows(chat: string): AsideRow[] {
         cancelled: t.cancelled,
         asking: false,
         at: new Date(p.closedAt).toISOString(),
+        // A closed thread's turns are stored ones: their kept segments are already `segs`.
+        ...(t.segs && t.segs.length > 0 ? { segs: t.segs } : {}),
       })),
     );
   const open: AsideRow[] = asidesOf(chat)
@@ -1034,6 +1048,7 @@ export function asideRows(chat: string): AsideRow[] {
         cancelled: t.cancelled,
         asking: i === a.turns.length - 1 && stillAsking(t),
         at: null,
+        ...(t.answer === null ? {} : rowSegs(t.segments, t.answer)),
       })),
     );
   return [...past, ...open];

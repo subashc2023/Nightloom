@@ -78,11 +78,12 @@ export const ASIDE_GAPS: Record<string, string> = {
   // ~~prewarm: "prewarming the next answer's process — an aside answers off the chat's warm cache"~~ — closed 2026-12-05 (item 1192c): an aside's box starts the aside's next process (prewarm_aside, its own warm slot); warm.rs and aside1056parity.dom.test.ts assert it.
   // --- phone: the Ask aside sheet (remote/AsideSheet.svelte) draws an exchange's question and markdown answer only ---
   phoneSelection: "phone: Reply / Add to reply / Ask aside / Comment on a selected passage",
-  phoneTrace: "phone: thinking blocks, tool rows and subagent rows in an aside's answer (the sheet gets the answer's text only)",
+  // ~~phoneTrace: "phone: thinking blocks, tool rows and subagent rows in an aside's answer (the sheet gets the answer's text only)"~~ — closed 2026-12-06 (item 1201): Away sends an aside's calls as they run and keeps them with the exchange (the Mac's stored shape); the sheet draws them with the main chat's own tool box (subagent steps included) and the chat's dots; thinking text is drawn nowhere on the phone (blocker 2521). remote/aside1201.dom.test.ts asserts it.
   phoneApprovals: "phone: permission cards for an aside's tool calls",
-  phoneMessageTools: "phone: Edit / Rewind / Retry / Fork helpers / Remove exchange on an aside's messages",
+  // ~~phoneMessageTools: "phone: Edit / Rewind / Retry / Fork helpers / Remove exchange on an aside's messages"~~ — item 1201: the chat's Copy + More row under an aside's answer (and each earlier one): Copy your question, Edit your question, Ask again. Left (blocker 2522):
+  phoneMessageTools: "phone: Rewind / Fork helpers / Remove exchange on an aside's messages (Copy, Edit and Ask again are built)",
   phoneComposer: "phone: attach, model and effort, mic and queue in the aside's box",
-  phoneRun: "phone: Run on a shell code block in an aside's answer (Copy works)",
+  // ~~phoneRun: "phone: Run on a shell code block in an aside's answer (Copy works)"~~ — closed 2026-12-06 (item 1201): the phone's main chat has no Run on any code block; the aside's blocks are now dressed by the chat's own codeBlocks (language header + Copy). remote/aside1201.dom.test.ts asserts it.
   phoneRail: "phone: the Contents / scroll rail and chapters in an aside",
 };
 

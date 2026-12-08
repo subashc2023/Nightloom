@@ -114,7 +114,7 @@ export const ASIDE_SEG_MAX = { thinking: 8000, input: 2000, result: 2000 } as co
 const cutTo = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 /** A turn's segments for the store, or null when its text says it all. */
-function storeSegs(segs: Segment[] | undefined, answer: string): StoredSeg[] | null {
+export function storeSegs(segs: Segment[] | undefined, answer: string): StoredSeg[] | null {
   if (!segs || !segs.some((x) => x.kind === "thinking" || x.kind === "tool" || x.kind === "redacted")) return null;
   const out: StoredSeg[] = [];
   let said = "";
