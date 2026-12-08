@@ -12,7 +12,7 @@
     onuse,
     ondecline,
     bw = null,
-    onstored = async () => null,
+    onstored = async (_keepAt: string | null) => null,
   }: {
     input: unknown;
     /** Keep it on the host, then Allow; the error to show, or null. `keepAt`
@@ -21,8 +21,9 @@
     ondecline: () => void;
     /** Item 766 part 2: "From Bitwarden" on the chat's host, when connected. */
     bw?: BwApi | null;
-    /** The host stored it from Bitwarden: Allow; the error to show, or null. */
-    onstored?: () => Promise<string | null>;
+    /** The host stored it from Bitwarden: Allow; the error to show, or null. `keepAt`
+     *  (item 1217): also copy it there, when he left that ticked. */
+    onstored?: (keepAt: string | null) => Promise<string | null>;
   } = $props();
   const command = $derived(secretCommand(input));
 
@@ -73,7 +74,7 @@
     <button class="sa-btn" data-act="secret-decline" disabled={busy} onclick={decline}>Decline</button>
   </div>
   {#if bw}
-    <div class="sa-bw"><BitwardenPick api={bw} name={view.name} {command} where="phone" disabled={busy} {onstored} /></div>
+    <div class="sa-bw"><BitwardenPick api={bw} name={view.name} {command} where="phone" disabled={busy} onstored={() => onstored(keep ? view.keepAt : null)} /></div>
   {/if}
 </div>
 

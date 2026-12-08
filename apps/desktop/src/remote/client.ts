@@ -511,6 +511,25 @@ export type AsideEvent =
  * in `remoteHandlers.ts`), on the `aside-event` stream: `{kind: "cache",
  * chat, warm_until}`, `warm_until` ms epoch or null. Null for anything else.
  */
+/** Item 1217: an aside's card as the Mac tells it on the `aside-event`
+ *  stream (`{kind: "ask", seq, call}`): the card to show in the phone's aside,
+ *  or `call: null` once it is answered or gone. `null` for any other event. */
+export function parseAsideAsk(data: string): { seq: number; card: ApprovalRequest | null } | null {
+  let v: Record<string, unknown>;
+  try {
+    const o: unknown = JSON.parse(data);
+    if (!o || typeof o !== "object") return null;
+    v = o as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (v.kind !== "ask" || typeof v.seq !== "number") return null;
+  const c = v.call as { id?: unknown; name?: unknown; input?: unknown } | null | undefined;
+  if (!c) return { seq: v.seq, card: null };
+  if (typeof c.id !== "string" || typeof c.name !== "string") return null;
+  return { seq: v.seq, card: { id: c.id, name: c.name, input: c.input ?? {}, effect: "mutating", aside: v.seq } as ApprovalRequest };
+}
+
 export function parseCacheEvent(data: string): { chat: string; warmUntil: number | null } | null {
   try {
     const v: unknown = JSON.parse(data);
@@ -1503,6 +1522,11 @@ export class Client {
 
   /** Keep a secret typed on the phone's `request_secret` card (item 766) on
    *  this host, before the card's Allow. The body goes nowhere else. */
+  /** Item 1217: copy a value already stored (from Bitwarden) to the file under ~/.config/ the model named. */
+  async keepSecret(chat: string, name: string, path: string): Promise<void> {
+    await this.call("/secret/keep", { method: "POST", body: JSON.stringify({ chat, name, path }) });
+  }
+
   async storeSecret(chat: string, name: string, value: string, keepAt: string | null = null): Promise<void> {
     // Item 1217: `keep_at` — the host also copies it there for good.
     const body = keepAt ? { chat, name, value, keep_at: keepAt } : { chat, name, value };

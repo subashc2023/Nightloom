@@ -128,3 +128,21 @@ describe("a secret kept for good (item 1217)", () => {
     expect(keepLine("~/.config/openrouter/key")).toContain("until you delete it");
   });
 });
+
+describe("an aside's secret card on the phone (item 1217)", () => {
+  it("the Mac tells the phone the card, and the phone reads it as the aside's", async () => {
+    const { phoneAsideAsk } = await import("./asideAsk.svelte");
+    const { parseAsideAsk } = await import("../remote/client");
+    const call = { id: "s1", name: SECRET_TOOL, input: { name: "OPENROUTER_KEY", keep_at: "~/.config/openrouter/key" } };
+    const told = JSON.stringify(phoneAsideAsk({ seq: 7, call }));
+    const got = parseAsideAsk(told)!;
+    expect(got.seq).toBe(7);
+    expect(got.card).toMatchObject({ id: "s1", name: SECRET_TOOL, aside: 7 });
+    expect(cardKind(got.card!)).toBe("secret");
+    expect(secretView(got.card!.input).keepAt).toBe("~/.config/openrouter/key");
+    // Answered or gone: the card goes.
+    expect(parseAsideAsk(JSON.stringify(phoneAsideAsk({ seq: 7, call: null })))).toEqual({ seq: 7, card: null });
+    // Any other aside event is not a card.
+    expect(parseAsideAsk(JSON.stringify({ kind: "delta", seq: 7, text: "hi" }))).toBeNull();
+  });
+});

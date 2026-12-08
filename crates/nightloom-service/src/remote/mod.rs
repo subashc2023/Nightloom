@@ -1012,6 +1012,8 @@ fn router(shared: Arc<Shared>) -> Router {
         )
         .route("/approve", post(approve))
         .route("/secret", post(store_secret))
+        // Item 1217: the phone's "Also keep it at" after a Bitwarden pick.
+        .route("/secret/keep", post(keep_secret))
         // Item 766 part 2: the phone's "From Bitwarden", read on this host.
         .route("/bitwarden/ready", get(bitwarden_ready))
         .route("/bitwarden/search", post(bitwarden_search))
@@ -1553,6 +1555,32 @@ async fn store_secret(Json(req): Json<SecretRequest>) -> Response {
         }
     }
     StatusCode::OK.into_response()
+}
+
+#[derive(Deserialize)]
+struct KeepRequest {
+    chat: String,
+    name: String,
+    path: String,
+}
+
+/// Item 1217: copy a value already stored on this host (the phone's
+/// Bitwarden pick) to the file under `~/.config/` the model named. The value
+/// never comes back.
+async fn keep_secret(Json(req): Json<KeepRequest>) -> Response {
+    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+        return bad("not kept: no home folder".into());
+    };
+    match crate::secret::keep_copy(
+        &crate::secret::Store::default(),
+        &req.chat,
+        &req.name,
+        std::path::Path::new(req.path.trim()),
+        &home,
+    ) {
+        Ok(_) => StatusCode::OK.into_response(),
+        Err(e) => bad(format!("not kept: {}", e.trim_start_matches("Not kept: "))),
+    }
 }
 
 /// Item 766 part 2: whether this host can read from Bitwarden (`bw

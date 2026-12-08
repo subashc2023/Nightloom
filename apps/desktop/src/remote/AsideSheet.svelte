@@ -55,8 +55,10 @@
     /** Item 1201: the main chat's own tool box (Remote.svelte's `toolBox` snippet): a run of calls, folded past
      *  three, the chat menu's tool-call view, a subagent's steps under its Agent row. */
     toolBox?: Snippet<[ToolRow[], string, boolean]>;
+    /** Item 1217: the card this aside waits on (a secret it asks for), drawn while it answers. */
+    waitCard?: Snippet;
   }
-  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, onask, onstop, oncopy, toolBox = undefined }: Props = $props();
+  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, onask, onstop, oncopy, toolBox = undefined, waitCard = undefined }: Props = $props();
 
   /** Item 1201: an answer's words and calls in the order they happened (the chat's `liveSegments`). */
   const segsOf = (answer: string, tools: ToolRow[] | undefined) => liveSegments({ text: answer, tools: tools ?? [], compacted: false });
@@ -200,6 +202,7 @@
       {:else if asking}
         <span class="as-thinking"><i></i><i></i><i></i></span>
       {/if}
+      {#if asking && waitCard}{@render waitCard()}{/if}
       {#if aside.state === "failed"}<p class="as-problem">{aside.error ?? "The aside failed."}</p>{/if}
       <div class="as-actions">
         {#if asking}
