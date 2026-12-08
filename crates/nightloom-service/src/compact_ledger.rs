@@ -2401,6 +2401,27 @@ mod tests {
         );
     }
 
+    /// Item 1145 (night 2026-12-08): rule 4 names the parts the one-question-
+    /// per-turn eval caught answers dropping (his words, an earlier version, a
+    /// whole list, the stated reason); held-out +0.37 of 15, pooled +0.21
+    /// (CI +0.04 to +0.39), `notes/research/1064-eval/2026-12-08-1145n/`.
+    #[test]
+    fn rule_four_names_each_kind_of_part_an_answer_must_carry() {
+        let s = seed("L", "H", Path::new("/r/record.txt"), "c", &[]);
+        let four = &s[s.find("\n4. ").expect("rule 4")..s.find(WORK_RULE).expect("rule 5")];
+        for part in [
+            "quote his own words from his HIM lines",
+            "read the earliest hits on that topic, not only the newest",
+            "give every item the record holds, not only the ledger's short form",
+            "give the reason stated at the time, in the record",
+            "re-read the question and check that each part has its answer",
+        ] {
+            assert!(four.contains(part), "rule 4 lacks: {part}");
+        }
+        assert!(!RULE_HEADER.contains("A question with several parts gets every part answered"));
+        assert!(RULE_HEADER.find("\n3. ").unwrap() < RULE_HEADER.find("\n4. ").unwrap());
+    }
+
     #[test]
     fn the_first_message_is_rule_header_ledger_and_his_messages() {
         let dir = scratch();
