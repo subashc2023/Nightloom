@@ -147,6 +147,10 @@ describe("1171 suspect: trackViewport re-applying --vvtop on every visualViewpor
       if (hadH) Object.defineProperty(window, "innerHeight", hadH);
     });
     await open();
+    // Item 1230: the page pins a chat it just read to its end (pinToEnd, up to 900 ms after the read). Under load a
+    // pin landed after the line below placed the list, and set scrollTop to the end (4000, not 1000) — the page's
+    // own open, not the viewport pan this case is about (the same race as phone1170's 1171 case). Let it finish.
+    await new Promise((r) => setTimeout(r, 1000));
     const root = document.documentElement;
     expect(root.style.getPropertyValue("--vvh")).toBe("450px");
     expect(root.dataset.kb).toBe("");

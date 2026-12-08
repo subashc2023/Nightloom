@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import promptSrc from "../../../../crates/nightloom-service/src/prompt.rs?raw";
 import packageSrc from "../../package.json?raw";
 import { HTML_CSP, HTML_CSP_KIT, pageDocument } from "./htmlPage";
@@ -76,7 +76,7 @@ describe("item 770: the kit loads with the network blocked", () => {
   const g = globalThis as unknown as Record<string, unknown>;
   const kept: Record<string, unknown> = {};
   let calls: string[] = [];
-  beforeEach(() => {
+  function block(): void {
     calls = [];
     for (const k of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts"]) {
       kept[k] = g[k];
@@ -85,12 +85,28 @@ describe("item 770: the kit loads with the network blocked", () => {
         throw new Error(`network blocked: ${k}`);
       };
     }
-  });
-  afterEach(() => {
+  }
+  function unblock(): void {
     for (const k of Object.keys(kept)) g[k] = kept[k];
-  });
+  }
+  // Item 1230: the first load of each library transforms megabytes of bundle (5-7 s a case in a full run under
+  // background QoS, past the 5 s limit). Every library is loaded once here, with the network blocked as in the
+  // tests, under a hook's own limit; `loadKit` keeps each, so the cases below read the same loads.
+  let warmCalls: string[] = [];
+  beforeAll(async () => {
+    block();
+    try {
+      for (const name of KIT_NAMES) await loadKit(name);
+    } finally {
+      warmCalls = calls;
+      unblock();
+    }
+  }, 120_000);
+  beforeEach(block);
+  afterEach(unblock);
 
   it("every library is in the bundle, whole, and names no script to fetch", async () => {
+    expect(warmCalls).toEqual([]);
     for (const name of KIT_NAMES) {
       const src = await loadKit(name);
       expect(src.js.length, name).toBeGreaterThan(50_000);

@@ -231,6 +231,30 @@ export function phaseText(phase: BrowserPhase): { title: string; body: string } 
   }
 }
 
+/**
+ * What the tab says when it has no picture (item 1203): a browser that
+ * started again says so until its first picture; otherwise the phase's words.
+ */
+export function emptyText(phase: BrowserPhase, hasFrame: boolean, restarted: boolean): { title: string; body: string } {
+  if (phase === "live" && !hasFrame && restarted)
+    return { title: "Browser restarted — reloading…", body: "The page from before is gone; the new browser's picture shows here as soon as it draws." };
+  return phaseText(phase);
+}
+
+/** The error line when his input or a nav button cannot reach a page (item 1203). */
+export const NOT_RUNNING = "Claude's browser is not running now — it starts again the next time Claude uses it.";
+
+/**
+ * Item 1203 (his "clicking these thre butons do fuckin nothing"): what the
+ * error line says when he acts on the tab — `null` when the browser is live
+ * (the action goes through), else NOT_RUNNING; never nothing. A bare pointer
+ * move is dropped quietly (hovering a dead picture is not an action).
+ */
+export function refusal(live: boolean, action: "nav" | InputKind): string | null {
+  if (live || action === "move") return null;
+  return NOT_RUNNING;
+}
+
 /** What a dialog the page raised becomes as the tab's one-line notice. */
 export function dialogLine(d: { kind: "alert" | "confirm" | "prompt" | "file"; message: string }): string {
   const what =

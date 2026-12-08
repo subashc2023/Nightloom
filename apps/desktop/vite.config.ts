@@ -62,6 +62,10 @@ export default defineConfig({
           environment: "happy-dom",
           include: ["src/**/*.dom.test.ts"],
           setupFiles: ["src/test/domSetup.ts"],
+          // Item 1230: a case here mounts a whole page (the phone's Remote, the transcript) and waits on its own
+          // timers; under background QoS beside a full run each took 2–6 s (phone1170's first 5.7 s, answer1160
+          // 5.3 s, phone1172 past 5 s; 2026-12-08), against vitest's 5 s default. The node project keeps 5 s.
+          testTimeout: 20_000,
         },
       },
     ],

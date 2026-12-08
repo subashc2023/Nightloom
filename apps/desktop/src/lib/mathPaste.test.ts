@@ -85,9 +85,12 @@ describe("mathPasteText", () => {
   // Review 2026-10-12: the output was rebuilt with end-anchored regexes after
   // every piece — 1.4 MB of display math took 28 s, a `<pre>` of 200k spaces
   // 82 s, freezing the paste. Each case here took seconds before the fix.
+  // Item 1230: the display case is that 1.4 MB (500 copies of the 2.8 kB fixture); it was written as 5000 copies,
+  // 13.8 MB, which takes 0.8 s at normal priority but 5.2 s in a full run under background QoS (the 2 s bar is
+  // wall clock). At 1.4 MB the linear code takes ~0.1 s (0.5 s under load); the old code took 28 s.
   it("a huge or malformed paste returns quickly and never throws", () => {
     const cases = [
-      katexDisplay.repeat(5000),
+      katexDisplay.repeat(500),
       '<span class="katex">x</span><pre>' + " ".repeat(200000) + "a</pre><p>b</p>",
       '<span class="katex">x</span>' + "<a b".repeat(50000),
       '<span class="katex">x</span>' + `<ol>${"<li>i</li>".repeat(20000)}</ol>`,

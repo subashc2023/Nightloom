@@ -55,11 +55,11 @@ describe("open + switch views + read back = identical bytes", () => {
     expect(files.length).toBeGreaterThanOrEqual(25);
   });
 
-  it("every .md in the repository round-trips, from either view", () => {
-    for (const [f, text] of files) {
-      expect(openSwitchRead(text), f).toBe(text);
-      expect(openSwitchRead(text, true), f).toBe(text);
-    }
+  // Item 1230: one case per file. As one case over every file it took 14 s under background QoS (36 files, 0.8 MB
+  // at 2026-12-08; 27 at f7438bb), past the 5 s limit, and grew with every note the repository gained.
+  it.each(files)("every .md in the repository round-trips, from either view: %s", (f, text) => {
+    expect(openSwitchRead(text), f).toBe(text);
+    expect(openSwitchRead(text, true), f).toBe(text);
   });
 
   it("the made cases (tables, maths, CRLF, CR, fences) round-trip", () => {

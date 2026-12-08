@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { skippedScanToday, type FeedRow } from "./home";
 import { lastText, nextText, type Job } from "../remote/jobs";
 
@@ -49,6 +49,14 @@ const api = vi.hoisted(() => ({
 vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), ...api }));
 
 describe("Watching checks (item 947)", () => {
+  // Item 1230 (as 1229 did for inboxSort488b): the first load of home.svelte and the app's state module transforms
+  // most of the app — in a full run under background QoS the first test timed out at 30 s and the second at 5 s.
+  // Loaded once here under a hook's own limit; each test still imports fresh modules after `vi.resetModules()`,
+  // which reuses the transform.
+  beforeAll(async () => {
+    await import("./home.svelte");
+    await import("./state.svelte");
+  }, 120_000);
   beforeEach(() => {
     vi.resetModules();
     Object.values(api).forEach((f) => f.mockReset());
@@ -68,5 +76,5 @@ describe("Watching checks (item 947)", () => {
     await h.checkSource("m:messages");
     expect(st.app.toasts.some((t) => t.text.includes("Could not check it — Error: service down"))).toBe(true);
     expect(api.homeSources).toHaveBeenCalledTimes(1);
-  });
+  }, 30000);
 });

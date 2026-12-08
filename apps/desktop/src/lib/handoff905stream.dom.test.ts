@@ -28,12 +28,15 @@ const fresh = (text: string) => {
 const promptHead = (text: string) => text.slice(text.indexOf("<handoff>") + 10, text.indexOf("<handoff>") + 70);
 
 describe("905: his hand-off reply, streamed then finished, draws the prompt once", () => {
+  // Item 1230: streaming his 2 339-char reply one char at a time renders every prefix — 2 339 renders, quadratic in
+  // the reply. That is the case's point (every cut point), so it keeps its work and gets a limit sized to it:
+  // 15.9 s under background QoS with a full run beside it (load ~13), against the 5 s default. Coarser steps are fast.
   for (const step of [1, 7, 23, 97]) {
     it(`deltas of ${step} char(s)`, () => {
       const node = stream(his.first, step);
       const head = promptHead(his.first);
       expect(node.textContent!.split(head).length - 1).toBe(1);
       expect(node.innerHTML).toBe(fresh(his.first).innerHTML);
-    });
+    }, step === 1 ? 60_000 : undefined);
   }
 });

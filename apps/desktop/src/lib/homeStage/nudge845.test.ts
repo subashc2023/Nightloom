@@ -87,7 +87,8 @@ describe("Home's gated writes (846 §5 #3)", () => {
   });
   it("the phone's card offers Allow once and Deny only", () => {
     const src = fs.readFileSync(new URL("../../remote/Remote.svelte", import.meta.url), "utf8");
-    const i = src.indexOf('{:else if req.kind === "home_write"}\n                <button');
+    // Item 1230: 1228 moved the card into a snippet (less indentation); the branch is found by its words, not its spaces.
+    const i = src.search(/\{:else if req\.kind === "home_write"\}\n\s*<button/);
     expect(i).toBeGreaterThan(0);
     const branch = src.slice(i, src.indexOf("{:else", i + 10));
     expect(branch).toContain("Allow once");

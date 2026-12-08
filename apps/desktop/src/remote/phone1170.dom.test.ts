@@ -184,6 +184,12 @@ describe("1171: the page never scrolls under his finger", () => {
     const to = vi.fn();
     el.scrollTo = to as unknown as typeof el.scrollTo;
     await type("a message");
+    // Item 1230: the page pins a chat it just read to its end (pinToEnd: now, a frame, 120/400/900 ms, until his
+    // touch). This case placed the list near the end and touched it within ~100 ms of the read, so the touch
+    // stopped the pins; under load it took longer, a pin set scrollTop to the very end first, and the last
+    // streamed word rightly had nothing to scroll (atEnd). Let the page's own pins finish, then place the list.
+    await new Promise((r) => setTimeout(r, 1000));
+    el.scrollTop = 1350; // near the end, not at it
     to.mockClear();
     el.dispatchEvent(new Event("touchstart"));
     for (let i = 0; i < 5; i++) emit("turn-event", JSON.stringify({ type: "text_delta", text: "word " }));

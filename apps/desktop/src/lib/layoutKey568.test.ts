@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Item 568: the layout choice and the window's sizes kept one key. */
 // Each test pays a fresh import of `layout.svelte` and its graph (4.8 s
@@ -7,6 +7,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const IMPORT_TIMEOUT = 30_000;
 
 describe("the layout choice has its own key (item 568)", () => {
+  // Item 1230: the 30 s limit still ran out in a full run under background QoS (2026-12-08): the first test paid the
+  // transform of layout.svelte's graph. Loaded once here under a hook's own limit; each test still imports a fresh
+  // module after `vi.resetModules()` (the migration runs at load), which reuses the transform.
+  beforeAll(async () => {
+    await import("./layout.svelte");
+  }, 120_000);
   beforeEach(() => {
     localStorage.clear();
     vi.resetModules();

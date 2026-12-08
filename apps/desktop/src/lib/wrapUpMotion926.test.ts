@@ -18,7 +18,20 @@ const controlsCss = readFileSync(fileURLToPath(new URL("../filGo.css", import.me
  */
 describe("926: Wrap up now moves as Send does", () => {
   it("every Wrap up now button in the composer is a .fil-go with Send's scan and edge, lit while sending, launched from itself", () => {
-    const buttons = composerRaw.split("\n").filter((l) => /<button[^\n]*sendWrapUpNow\(/.test(l));
+    const all = composerRaw.split("\n").filter((l) => /<button[^\n]*sendWrapUpNow\(/.test(l));
+    // Item 1227 (blocker 2596): when the cache-cold bar offers Compact, Compact is the lead button (a .fil-go)
+    // and Hand off sits beside it as a ghost secondary — the one hand-off control without Send's look (blocker
+    // 2602). It still launches the flight from itself and is lit while sending; every other one is a .fil-go.
+    const ghost = all.filter((l) => l.includes("ns-btn ghost"));
+    expect(ghost.length).toBe(1);
+    expect(ghost[0]).toContain("data-cold-handoff");
+    expect(ghost[0]).toContain("class:sending={wrapSending}");
+    expect(ghost[0]).toContain("sendWrapUpNow(e.currentTarget)");
+    const compactAt = composerRaw.indexOf("data-cold-compact");
+    expect(compactAt).toBeGreaterThan(-1);
+    expect(composerRaw.lastIndexOf("<button", compactAt)).toBe(composerRaw.lastIndexOf('<button class="ns-btn accent small fil-go"', compactAt));
+    expect(composerRaw.indexOf(ghost[0]!)).toBeGreaterThan(compactAt);
+    const buttons = all.filter((l) => !ghost.includes(l));
     expect(buttons.length).toBe(4);
     for (const b of buttons) {
       expect(b).toContain("fil-go");

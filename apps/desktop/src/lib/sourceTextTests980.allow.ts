@@ -220,4 +220,23 @@ export const MARKUP_TESTS: Readonly<Record<string, string>> = {
   "lib/replyFooter1010.test.ts": "the reply footer's flex-wrap / nowrap rules are the subject; no layout engine in happy-dom (item 1010)",
   // Item 993g: a security call-site rule, not markup: which files may name the command that allows a phone to send.
   "lib/phoneKeyAllowCallers993g.test.ts": "who names phone_key_allow is the subject: one binding, one caller (the Allow button), none in phone- or listener-driven code (item 993g)",
+  // Item 1230: eight tests from items 1209-1228 (2026-12-05..08) read component source with no entry here, so this
+  // check was red. Each case below that reads source is a wiring or markup guard; the logic in each file is tested
+  // by behaviour beside it. (browserRestart1203's source case was logic and moved to claudeBrowser.ts instead.)
+  // Item 1209: the code-block wrap is CSS (`pre` rules in four components); happy-dom has no layout to measure it.
+  "lib/codeWrap1209.test.ts": "the code-block wrap rules are CSS in four components; no layout engine in happy-dom (item 1209)",
+  // Item 1210: which component draws his sent words (UserWords everywhere) and the aside box's padding rule and CSS.
+  "lib/aside1210sent.dom.test.ts": "every sent-words renderer goes through UserWords, and the aside box's padding is CSS (item 1210)",
+  // Item 1212: the minimized aside line's × — its class, its place outside the line's role=button, its two-line tooltip.
+  "lib/asideMiniClose1212.test.ts": "the minimized line's × button, its place and tooltip, are AsideCard markup (item 1212)",
+  // Item 1214: Send in an aside is not greyed by the block (the disabled attribute) and the click handler speaks.
+  "lib/aside1213stash.dom.test.ts": "Send's disabled attribute and its click wiring in Composer are markup (item 1214)",
+  // Item 1203: both chips pass `waiting` to chipShown and the composer hands it in for the chat and the aside.
+  "lib/browserWaits1203.dom.test.ts": "the chips' and the composer's `waiting` prop wiring is markup (item 1203)",
+  // Item 1218: the aside notice's branch order (a command wait before the stuck words) in AsideTranscript's markup.
+  "lib/commandWait1218.test.ts": "the order of AsideTranscript's notice branches is markup (item 1218)",
+  // Item 1228: Remote.svelte calls parseAsideStart / askingFromList; the functions themselves are tested beside it.
+  "remote/asideAll1228.test.ts": "where the phone page calls the aside start/end readers is wiring (item 1228)",
+  // Item 1228: the phone aside draws the chat's own cardBody snippet for every card kind, not a waits-on-the-Mac line.
+  "remote/asideCards1228.test.ts": "the phone aside and chat share one cardBody snippet in Remote.svelte, markup (item 1228)",
 };

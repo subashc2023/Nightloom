@@ -4,8 +4,8 @@
 // restarted, and a tab already watching says so again to the backend.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "./api";
-import viewSrc from "./ClaudeBrowserView.svelte?raw";
 import { applyFrame, applyStatus, browsers, frames, resetBrowsers, watch } from "./claudeBrowser.svelte";
+import { INPUT_KINDS, NOT_RUNNING, emptyText, phaseText, refusal } from "./claudeBrowser";
 import type { BrowserStatus } from "./api";
 
 vi.mock("./api", async (importOriginal) => ({
@@ -53,8 +53,15 @@ describe("item 1203: a restarted browser", () => {
   });
 
   it("the tab says it restarted, and input or navigation with no browser running shows an error", () => {
-    expect(viewSrc).toContain("Browser restarted — reloading…");
-    expect(viewSrc).toMatch(/if \(!live\) \{\s*if \(input\.kind !== "move"\) navError = NOT_RUNNING;/);
-    expect(viewSrc).toMatch(/if \(!live\) \{\s*navError = NOT_RUNNING;\s*return;/);
+    // Item 980: the view draws emptyText and sets its error line from refusal (ClaudeBrowserView.svelte).
+    expect(emptyText("live", false, true).title).toBe("Browser restarted — reloading…");
+    expect(emptyText("live", true, true)).toEqual(phaseText("live"));
+    expect(emptyText("live", false, false)).toEqual(phaseText("live"));
+    expect(emptyText("ended", false, true)).toEqual(phaseText("ended"));
+    // No browser: the nav buttons and every input but a bare move say so; a live browser takes them.
+    expect(refusal(false, "nav")).toBe(NOT_RUNNING);
+    for (const k of INPUT_KINDS) expect(refusal(false, k)).toBe(k === "move" ? null : NOT_RUNNING);
+    expect(refusal(true, "nav")).toBeNull();
+    for (const k of INPUT_KINDS) expect(refusal(true, k)).toBeNull();
   });
 });
