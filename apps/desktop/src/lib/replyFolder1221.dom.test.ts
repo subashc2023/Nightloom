@@ -54,6 +54,29 @@ describe("item 1221: a placed folder that exists", () => {
     act.destroy();
   });
 
+  it("written with a trailing slash, it is still the folder's card", async () => {
+    const node = document.createElement("div");
+    nodes.push(node);
+    document.body.appendChild(node);
+    node.innerHTML = renderReply(`The finished files: ![lab 7 completed](${FOLDER}/)`);
+    const asked: string[] = [];
+    const act = replyFileInline(node, {
+      roots: ["/Users/demo/work"],
+      lookup: async (paths) => {
+        asked.push(...paths);
+        return paths.map((p) => (p === FOLDER ? { path: FOLDER, size: 0, dir: true } : null));
+      },
+      label: (p) => p,
+      onopen: () => {},
+      onreveal: () => {},
+    });
+    await settle();
+    expect(asked).toEqual([FOLDER]);
+    expect(node.querySelector(".md-file-missing")).toBeNull();
+    expect(node.querySelector(`[data-reply-file="${FOLDER}"] .rf-ext`)?.textContent).toBe("folder");
+    act.destroy();
+  });
+
   it("a folder a sentence names stays out of the cards under the reply (078)", () => {
     const found: (FoundFile | null)[] = [
       { path: FOLDER, size: 0, dir: true },

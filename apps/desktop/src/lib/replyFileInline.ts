@@ -66,8 +66,9 @@ export function placedFile(el: Element, roots: string[]): { written: string; pat
   } catch {
     return null;
   }
-  const written = localMediaTarget(href);
-  if (!written || written.endsWith("/")) return null;
+  // Item 1221: a folder written with its trailing slash (`/a/b/`) is the folder — before, it was no chip at all.
+  const written = localMediaTarget(href).replace(/(.)\/+$/, "$1");
+  if (!written || written === "/") return null;
   const caption = el.querySelector(".md-local-img")?.textContent?.trim() ?? "";
   return { written, path: resolveMedia(written, roots), caption };
 }
