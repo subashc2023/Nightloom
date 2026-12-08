@@ -14,6 +14,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { boxDrawing, composerState, composerTheme } from "./composerEditor";
+import { noteExtensions, noteState } from "./noteEditor";
 
 vi.hoisted(() => {
   if (!("ResizeObserver" in globalThis)) {
@@ -102,5 +103,25 @@ describe("item 1232: a click lands on the line it is drawn on, below every block
     }
     const grid = themeRules().find(([sel]) => /\.cm-cgrid$/.test(sel.split(",")[0].trim()));
     expect(grid?.[1]).toMatch(/padding\s*:\s*4px 10px 4px 0/);
+  });
+});
+
+/*
+ * The Notes editor (same class): a drawn ```mermaid diagram's `.md-diagram` carries `margin: 0.8em 0`, which
+ * collapsed out of `.cm-ndiagram` (no padding or border) — ~10px CodeMirror never measured. Measured in WebKit
+ * on the real NoteEditor: every line under a diagram mapped 10.3px low and ↑ skipped the `---` line under it;
+ * after, 0px and no skip. Each note block widget's root must hold its children's margins.
+ */
+describe("item 1232: the Notes editor's drawn blocks hold their children's margins", () => {
+  it("diagram, table and display-maths roots are flow-root (no margin collapses out unmeasured)", () => {
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    view = new EditorView({ state: noteState("# n\n\nx", 0, noteExtensions({ onChange: () => {} })), parent });
+    const rules = themeRules();
+    for (const cls of ["cm-ndiagram", "cm-ntable", "cm-nmath-block"]) {
+      const own = rules.filter(([sel]) => new RegExp(`\\.${cls}$`).test(sel.split(",")[0].trim()));
+      expect({ cls, flowRoot: own.some(([, d]) => /display\s*:\s*flow-root/.test(d)) }).toEqual({ cls, flowRoot: true });
+      for (const [sel, decl] of own) expect({ sel, margins: verticalMargins(decl) }).toEqual({ sel, margins: [] });
+    }
   });
 });
