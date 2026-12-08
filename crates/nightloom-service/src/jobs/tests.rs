@@ -1102,6 +1102,7 @@ fn home_host() -> (Arc<FakeHost>, PathBuf) {
         cancels: Mutex::default(),
         full_preps: Mutex::default(),
         send_engines: Mutex::default(),
+        net: Mutex::new(true),
     });
     (h, cfg)
 }
@@ -1565,6 +1566,7 @@ fn host_with_home() -> (Arc<FakeHost>, std::path::PathBuf) {
         cancels: Mutex::default(),
         full_preps: Mutex::default(),
         send_engines: Mutex::default(),
+        net: Mutex::new(true),
     });
     (h, home)
 }

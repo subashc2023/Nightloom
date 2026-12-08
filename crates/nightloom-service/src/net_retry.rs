@@ -45,14 +45,15 @@ pub fn is_network_error(why: &str) -> bool {
 /// Whether the network answers now: the API host resolves. (A lookup is the
 /// step that failed on 2026-12-06; no request is sent.)
 pub async fn network_up() -> bool {
-    matches!(
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            tokio::net::lookup_host("api.anthropic.com:443")
-        )
-        .await,
-        Ok(Ok(mut addrs)) if addrs.next().is_some()
+    match tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::net::lookup_host("api.anthropic.com:443"),
     )
+    .await
+    {
+        Ok(Ok(mut addrs)) => addrs.next().is_some(),
+        _ => false,
+    }
 }
 
 /// One line in the schedule log (`<config>/logs/schedule.log`), stamped like
