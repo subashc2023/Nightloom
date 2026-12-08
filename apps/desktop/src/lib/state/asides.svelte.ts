@@ -204,6 +204,11 @@ export interface Aside {
   /** Item 1055: the size he gave the floating card by an edge or a corner, in CSS px (`asideFit.ts`); written with
    *  the thread, so a chat switch and a relaunch keep it. Absent or null: sized by its content up to its room. */
   size?: AsideSize | null;
+  /** Item 1205: the thread's length right after a rewind (or the newest exchange's Remove) took exchanges out:
+   *  while it still has that many, the question its last answer ended on is not the live card nor waiting on him
+   *  (`asidePendingAsk`) — his rewound question is back in its box. A new exchange, an Undo or a sync changes the
+   *  length and lifts it. Written with the thread (`asides.ts`). */
+  rewoundAt?: number;
   /** Text typed in the thread's box and not yet sent (backlog 228): the
    *  question in a draft's box, or the follow-up under an answered
    *  thread — the two never show at once. Kept here, not in the card, so
@@ -764,6 +769,8 @@ export function rewindAside(a: Aside, index: number, intoBox = true): AsideTurn[
   const gone = a.turns.splice(index);
   const first = gone[0]!;
   if (a.turns.length === 0) a.draft = true;
+  // Item 1205: the question the exchange before ended on stays settled (no live card) until the thread moves.
+  a.rewoundAt = a.turns.length;
   if (intoBox) {
     const key = asideDraftKey(a);
     const now = readDraft(key).text;

@@ -25,7 +25,7 @@
   import { commandLine, commandTip, commandWait } from "./commandWait";
   import { rewindAsideWithUndo } from "./asideRewind.svelte";
   import { RESUME_MARGIN_MS, pauseLabel, resetLabel, resumeDelayMs } from "./limit";
-  import { asideEvents, asideLive } from "./asideTranscript";
+  import { asideAskRewound, asideEvents, asideLive } from "./asideTranscript";
   import type { LimitCard, TranscriptSource, TurnAskSource } from "./transcriptSource.svelte";
   // Item 1054: the thread's turn-end question, as the chat's card with its X.
   import { pendingAsk } from "./askTag";
@@ -140,8 +140,11 @@
     const i = ev.turnOf[index];
     if (i === undefined || asking) return false;
     if (aside.turns.length === 1) return rewindAsideWithUndo(aside, 0);
+    const newest = i === aside.turns.length - 1;
     const [gone] = aside.turns.splice(i, 1);
     if (!gone) return false;
+    // Item 1205: the newest exchange removed — the question the one before ended on is not asked again as live.
+    if (newest) aside.rewoundAt = aside.turns.length;
     // Item 1056: the fork point follows its exchange; removed itself, it falls to the one before (none: the newest).
     if (aside.forkAt != null && i <= aside.forkAt) aside.forkAt = aside.forkAt - 1 >= 0 ? aside.forkAt - 1 : null;
     scheduleAsideSave();
@@ -208,7 +211,9 @@
   const askKey = $derived(asideAskKey(owner, aside));
   const turnAsk = $derived<TurnAskSource>({
     key: askKey,
-    pending: asking || aside.draft ? null : pendingAsk(ev.events),
+    pending: asking || aside.draft || asideAskRewound(aside) ? null : pendingAsk(ev.events),
+    // Item 1205: rewound since its question — the reply's box keeps it as the closed card.
+    rewound: !asking && !aside.draft && asideAskRewound(aside),
     send: (answer, files) => answerPick(answer, files),
     note: "Your answer is sent as this aside's next question.",
     box: asideDraftKey(aside),

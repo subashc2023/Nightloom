@@ -26,6 +26,7 @@
  * and start: a streamed delta never rebuilds them.
  */
 import { changesLine } from "./asideNotes";
+import { pendingAsk, type Ask } from "./askTag";
 import type { Aside, AsideTurn, Segment } from "./state.svelte";
 import type { ContentBlock, DocumentInput, ImageInput, SessionEvent } from "./types";
 import type { TurnSize } from "./tokens";
@@ -104,6 +105,16 @@ function askedAt(t: AsideTurn): string {
     if (!Number.isNaN(end)) return iso(end - t.tookMs);
   }
   return t.at ?? "";
+}
+
+/** Item 1205: the question the thread's last answer ended on, unless a rewind (or Remove) of a later exchange
+ *  is the thread's newest change (`Aside.rewoundAt`) — then none: his question is back in the box, and the
+ *  reply's box keeps the question as the closed card. Every place that asks "does this aside wait on him" reads it. */
+export function asideAskRewound(aside: Pick<Aside, "turns" | "rewoundAt">): boolean {
+  return aside.rewoundAt !== undefined && aside.rewoundAt === aside.turns.length && aside.turns.length > 0;
+}
+export function asidePendingAsk(aside: Pick<Aside, "turns" | "rewoundAt">): { ask: Ask; index: number } | null {
+  return asideAskRewound(aside) ? null : pendingAsk(asideEvents(aside).events);
 }
 
 export function asideEvents(aside: Pick<Aside, "turns">, waiting: (noteId: string) => boolean = () => false): AsideEvents {

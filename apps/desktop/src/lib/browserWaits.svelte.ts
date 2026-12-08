@@ -11,8 +11,7 @@ import { app } from "./state.svelte";
 import { hereAsk } from "./needsBoard.svelte";
 import { isDismissed } from "./askDismiss.svelte";
 import { asideAskKey } from "./askDismiss";
-import { pendingAsk } from "./askTag";
-import { asideEvents } from "./asideTranscript";
+import { asidePendingAsk } from "./asideTranscript";
 import { asideApprovals } from "./asideAsk.svelte";
 import { asideAsking } from "./state/asides.svelte";
 import type { Aside } from "./state.svelte";
@@ -30,6 +29,6 @@ export function asideWaitsOnHim(chat: string | null, a: Aside | null): boolean {
   if (!chat || !a) return false;
   const asking = asideAsking(a);
   if (asking) return asideApprovals(asking.seq).length > 0;
-  const p = pendingAsk(asideEvents(a).events);
+  const p = asidePendingAsk(a);
   return !!p && !isDismissed(asideAskKey(chat, a), p.ask);
 }
