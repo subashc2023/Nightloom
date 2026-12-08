@@ -333,7 +333,15 @@ export class TableGridWidget extends WidgetType {
       button("source", "Markdown", "Show the table as its Markdown text"),
       button("delete", "Delete table", "Delete the whole table (⌘Z brings it back)"),
     );
-    wrap.append(scroll, bar);
+    // Item 1232: the frame (border, ground, clip) sits inside the widget's
+    // own box, whose padding is the room above and below the grid. A margin
+    // on the widget itself is outside what CodeMirror measures of a block
+    // widget, so each grid moved every line under it 8px below where a
+    // click is mapped: a click on the last line went past the end.
+    const frame = document.createElement("div");
+    frame.className = "cm-cgrid-frame";
+    frame.append(scroll, bar);
+    wrap.append(frame);
     setWidths(wrap, values);
   }
 }
@@ -349,7 +357,8 @@ function valuesOf(wrap: HTMLElement): string[][] {
 
 function setWidths(wrap: HTMLElement, values: string[][]): void {
   const cols = wrap.querySelectorAll<HTMLTableColElement>("col");
-  const width = wrap.clientWidth;
+  // Item 1232: the frame's inner width (the widget's own box has the side room).
+  const width = (wrap.querySelector<HTMLElement>(".cm-cgrid-frame") ?? wrap).clientWidth;
   if (width <= 0) return;
   columnPx(values, width).forEach((w, i) => {
     if (cols[i]) cols[i].style.width = `${w}px`;

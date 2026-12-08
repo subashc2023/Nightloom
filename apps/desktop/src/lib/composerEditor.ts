@@ -848,13 +848,21 @@ export const composerTheme = EditorView.theme({
     color: "var(--dim)",
     whiteSpace: "normal",
     cursor: "text",
+    // Item 1232: a rendered quote's own margins (a list, a heading inside)
+    // stay inside its box; one collapsing out of it is space CodeMirror does
+    // not measure, and clicks under it land a line off.
+    display: "flow-root",
   },
   ".cm-cqrender p": { margin: "0" },
   ".cm-cqrender .katex-display": { margin: "0", padding: "0" },
   // Item 689: a table drawn as a grid of cells (`tableGrid.ts`), the
   // reply's table look (`.markdown th/td` in app.css) on the box's tokens.
-  ".cm-cgrid": {
-    margin: "4px 10px 4px 0",
+  // Item 1232: no margin on the widget — CodeMirror measures a block
+  // widget's border box, so a margin shifted every click below the grid.
+  // The room round the grid is the widget's padding; the frame inside it
+  // draws the grid's edge.
+  ".cm-cgrid": { padding: "4px 10px 4px 0", whiteSpace: "normal" },
+  ".cm-cgrid-frame": {
     border: "1px solid var(--line2)",
     borderRadius: "8px",
     // Item 689 check: `clip`, not `hidden` — `hidden` made the grid a scroll
@@ -863,7 +871,7 @@ export const composerTheme = EditorView.theme({
     background: "color-mix(in srgb, var(--sheet) 55%, transparent)",
     whiteSpace: "normal",
   },
-  ".cm-cgrid.cm-cgrid-picked": { outline: "2px solid var(--accent)", outlineOffset: "1px" },
+  ".cm-cgrid.cm-cgrid-picked > .cm-cgrid-frame": { outline: "2px solid var(--accent)", outlineOffset: "1px" },
   ".cm-cgrid-scroll": { overflowX: "auto" },
   // Separate borders at no spacing look the same (each cell draws only its
   // right and bottom edge); collapsed ones made the table 1px wider than its
