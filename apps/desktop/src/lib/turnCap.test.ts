@@ -181,7 +181,8 @@ describe("the wake notice and the composer's slot", () => {
   });
 
   it("the chip sits beside the browser chip, plain under Classic, and Classic draws no ring or motion", () => {
-    expect(composerSrc).toMatch(/<BrowserChip chat=\{app\.activeSessionId\} \/>\s*<!--[^>]*-->\s*<TurnCapChip plain=\{classic\(\)\} \/>/);
+    // Item 1223: 1203 gave the browser chip a `waiting=` prop — any further props, still the chat's own chip.
+    expect(composerSrc).toMatch(/<BrowserChip chat=\{app\.activeSessionId\}[^>]*\/>\s*<!--[^>]*-->\s*<TurnCapChip plain=\{classic\(\)\} \/>/);
     expect(chipSrc).toMatch(/\{#if !plain\}\s*<svg class="ring"/);
     expect(chipSrc).toContain("@media (prefers-reduced-motion: no-preference)");
     expect(chipSrc).toMatch(/\.plain \.cap-chip \{[^}]*transition: none;/);

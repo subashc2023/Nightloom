@@ -257,6 +257,7 @@ describe("919: every chat-only thing in the window has its aside behaviour decid
   });
 
   it("every counterpart it names is there", () => {
+    const flat = (t: string) => t.replace(/\s+/g, " ");
     const keys = new Set(chatOnlyKeys());
     const broken: string[] = [];
     for (const [k, v] of Object.entries(DECISIONS)) {
@@ -278,7 +279,8 @@ describe("919: every chat-only thing in the window has its aside behaviour decid
           if (!f || !/status:\s*answered/.test(readFileSync(dir + f, "utf8"))) broken.push(`${k}: blocker ${id} is not one of his answered ones`);
         }
       } else if (!m) broken.push(`${k}: not a decision (an agent's n/a no longer counts, item 1192): ${v}`);
-      else if (m && !readOr(m[1]).includes(m[2])) broken.push(`${k}: no counterpart — ${m[1]} lacks ${m[2]}`);
+      // Item 1223: whitespace-blind, so a formatter's line break (1203 split `<BrowserChip chat=…`) is not a lost counterpart.
+      else if (m && !flat(readOr(m[1])).includes(flat(m[2]))) broken.push(`${k}: no counterpart — ${m[1]} lacks ${m[2]}`);
     }
     expect(broken).toEqual([]);
   });

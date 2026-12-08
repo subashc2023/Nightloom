@@ -264,7 +264,8 @@ describe("the phone", () => {
     // Still refused, each with its own reason.
     await expect(runAct(CHAT, null, { op: "remove", index: 1 } as never)).rejects.toThrow("Codex's history can only be cut from its end");
     await expect(runAct(CHAT, null, { op: "edit", index: 0, text: "x", mode: "save" } as never)).rejects.toThrow("cannot be reworded");
-    await expect(runAct(CHAT, null, { op: "checkpoint", index: 0 } as never)).rejects.toThrow("Helpers fork for subagents");
+    // ~~"Helpers fork for subagents"~~ — item 1183 reworded the Mac's line (engineCaps CODEX_FORK); item 1223.
+    await expect(runAct(CHAT, null, { op: "checkpoint", index: 0 } as never)).rejects.toThrow("a fork point is Claude's");
     expect(toastTexts().some((t) => t.includes("runs on the Mac only"))).toBe(false);
   });
 });

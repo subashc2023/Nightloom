@@ -7764,6 +7764,18 @@
     }
   }
 
+  /* Item 1173: the view switch centred on the live compaction's line; the Summary as wide as the chat's column.
+     Item 1223: drawn under both looks, so it stands before the Filament IV block (every rule there is gated). */
+  .fh-switch {
+    align-self: stretch;
+    display: flex;
+    justify-content: center;
+    margin: 2px 0 8px;
+  }
+  .fh-sum {
+    align-self: stretch;
+  }
+
   /* ==== Filament IV on the phone (item 572, stage 11; 521 report §2,
      mockups f4-phone-390, f4x-phone-390, f4-phonenew-390) ==============
      Every rule below is behind `:where(:root:not([data-layout="classic"]))`
@@ -8480,15 +8492,5 @@
     background: var(--sheet);
     border-radius: var(--r2);
     box-shadow: inset 0 0 0 1px var(--line);
-  }
-  /* Item 1173: the view switch centred on the live compaction's line; the Summary as wide as the chat's column. */
-  .fh-switch {
-    align-self: stretch;
-    display: flex;
-    justify-content: center;
-    margin: 2px 0 8px;
-  }
-  .fh-sum {
-    align-self: stretch;
   }
 </style>
