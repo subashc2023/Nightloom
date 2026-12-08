@@ -554,6 +554,12 @@ impl Vault {
                     value,
                 });
             }
+            // Item 1229: fetching can outlast a near end time (a slow `bw`,
+            // a loaded Mac); a pre-arm that ended meanwhile is refused, not
+            // reported as armed with nothing held.
+            if until <= std::time::SystemTime::now() {
+                return Err("That end time passed while the values were fetched.".into());
+            }
             let view = ArmView {
                 names: values.iter().map(|v| v.name.clone()).collect(),
                 until: chrono::DateTime::<chrono::Utc>::from(until).to_rfc3339(),
@@ -597,6 +603,17 @@ impl Vault {
             .iter()
             .find(|v| v.name == rule.name && v.item_id == rule.item_id && v.field == rule.field)
             .map(|v| v.value.clone())
+    }
+
+    /// Tests: move the pre-arm's end time, so its ending is checked without
+    /// racing the clock (item 1229).
+    #[cfg(test)]
+    pub(crate) fn set_armed_until(&self, until: std::time::SystemTime) {
+        if let Ok(mut a) = self.armed.lock()
+            && let Some(x) = a.as_mut()
+        {
+            x.until = until;
+        }
     }
 
     /// *End now* on a pre-arm (or its run ended).

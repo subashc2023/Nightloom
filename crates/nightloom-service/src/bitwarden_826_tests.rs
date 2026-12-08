@@ -325,16 +325,64 @@ fn a_pre_arm_ends_at_its_time_and_refuses_a_bad_one() {
     );
     assert!(!vault.holds_session(), "a refused pre-arm still locks");
     assert!(arm(&vault, &touch, &keys, &home, &[], far).is_err());
-    let soon = SystemTime::now() + Duration::from_millis(300);
-    arm(&vault, &touch, &keys, &home, &ids, soon).unwrap();
+    // Item 1229: the end is checked by moving it, not by racing a 300 ms
+    // window against three `bw` runs (red under `taskpolicy -b`).
+    let soon = SystemTime::now() + Duration::from_secs(600);
+    let view = arm(&vault, &touch, &keys, &home, &ids, soon).unwrap();
+    assert_eq!(
+        view.until,
+        chrono::DateTime::<chrono::Utc>::from(soon).to_rfc3339()
+    );
     assert!(vault.armed_view().is_some());
-    std::thread::sleep(Duration::from_millis(400));
-    assert!(vault.armed_view().is_none());
+    vault.set_armed_until(SystemTime::now() + Duration::from_millis(50));
+    assert!(vault.armed_view().is_some(), "not yet at its time");
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(vault.armed_view().is_none(), "ended at its time");
     // A cancelled Touch ID arms nothing.
     let no = FakeTouch::new(Err(PresenceError::Cancelled));
     let later = SystemTime::now() + Duration::from_secs(60);
     assert!(arm(&vault, &no, &keys, &home, &ids, later).is_err());
     assert!(vault.armed_view().is_none());
+}
+
+/// Item 1229: a fetch that outlasts the end time arms nothing and says so —
+/// never "armed" with a pre-arm that has already ended.
+#[test]
+fn a_pre_arm_that_ends_while_fetching_is_refused() {
+    let d = temp("arm-slow");
+    let home = d.join("home");
+    fake_bw(&d);
+    // A slow `bw`: each `get` waits 2 s, then runs the stand-in.
+    let slow = d.join("slow");
+    std::fs::create_dir_all(&slow).unwrap();
+    let body = format!(
+        "#!/bin/sh\n[ \"$1\" = get ] && sleep 2\nexec \"{}/bw\" \"$@\"\n",
+        d.display()
+    );
+    std::fs::write(slow.join("bw"), body).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(slow.join("bw"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let vault = Vault::on_path(format!("{}:/bin:/usr/bin", slow.display()), vec![]);
+    let rule = add_rule(
+        &home,
+        "GITHUB_TOKEN",
+        ITEM,
+        "GitHub",
+        "password",
+        "make release",
+    )
+    .unwrap();
+    // The vault already open, so nothing but the slow fetch stands
+    // between the call and its end time (no race with unlocking).
+    vault.use_session(KEY).unwrap();
+    let touch = FakeTouch::new(Ok(()));
+    let keys = keychain_with(MASTER);
+    let end = SystemTime::now() + Duration::from_secs(1);
+    let err = arm(&vault, &touch, &keys, &home, &[rule.id], end).unwrap_err();
+    assert!(err.contains("passed while"), "{err}");
+    assert_eq!(touch.count(), 0);
+    assert!(vault.armed_view().is_none());
+    assert!(!vault.holds_session(), "a refused pre-arm still locks");
 }
 
 /// Review 2026-11-18: a `bw unlock` still running when the Mac sleeps or
