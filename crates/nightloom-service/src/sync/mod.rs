@@ -408,13 +408,26 @@ impl Client {
                 "the away server refused the token in ~/.nightloom/remote/{AWAY_TOKEN_FILE} — \
                  it does not match the server's"
             ),
-            404 => format!(
-                "the server at {} has no sync routes — is it a Nightloom away server \
-                 from this build or later?",
-                self.base
-            ),
+            404 => not_found(&self.base, &body),
             code => format!("the away server answered {code}: {body}"),
         })
+    }
+}
+
+/// A 404's sentence, by what it is (item 1063, 2026-12-08). A route the
+/// server does not have answers with an empty body (axum's own 404, the
+/// router's fallback): an older server. A route that exists and did not
+/// find the thing asked for (a chat, a compaction, a file) says what in its
+/// body; that is passed on, never worded as a missing route.
+fn not_found(base: &str, body: &str) -> String {
+    let body = body.trim();
+    if body.is_empty() {
+        format!(
+            "the server at {base} has no sync routes — is it a Nightloom away server \
+             from this build or later?"
+        )
+    } else {
+        format!("the away server found no such thing: {body}")
     }
 }
 

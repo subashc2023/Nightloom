@@ -1311,3 +1311,21 @@ async fn home_feed_rows_flow_both_ways_once() {
     server.stop().await;
     fs::remove_dir_all(&root).ok();
 }
+
+/// Item 1063 (2026-12-08): a 404 is worded by what it is — an empty body
+/// (no such route: an older server) keeps the "no sync routes" sentence the
+/// Mac reads as an old server; a body (the route found no such thing) is
+/// passed on and never read as an old server.
+#[test]
+fn a_404_says_a_missing_route_only_when_the_route_is_missing() {
+    let old = super::not_found("http://x", "");
+    assert!(old.contains("has no sync routes"), "{old}");
+    assert!(crate::fly_warm::server_is_old(&old));
+    assert_eq!(super::not_found("http://x", " \n"), old);
+    let gone = super::not_found("http://x", "no compaction waiting for this chat");
+    assert_eq!(
+        gone,
+        "the away server found no such thing: no compaction waiting for this chat"
+    );
+    assert!(!crate::fly_warm::server_is_old(&gone));
+}

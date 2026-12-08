@@ -898,9 +898,11 @@ async fn the_mac_fetches_the_compaction_over_the_sync_routes_applies_it_and_it_i
         ..wrong
     };
     client.warm_compaction_taken(CHAT, &t).await.unwrap();
-    // A 404 (the client words every 404 as "no sync routes").
+    // Worded by what it is: the route is there, the compaction is not.
     let e = client.warm_compaction(CHAT).await.unwrap_err();
-    assert!(e.contains("has no sync routes"), "{e}");
+    assert!(e.contains("no compaction waiting for this chat"), "{e}");
+    assert!(!e.contains("no sync routes"), "{e}");
+    assert!(!crate::fly_warm::server_is_old(&e), "{e}");
     let here = client.warm_here().await.unwrap();
     assert!(here.kits[0].compaction.is_null(), "nothing named any more");
     http.stop().await;
