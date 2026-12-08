@@ -129,6 +129,7 @@
   class:of-aside={T.inAside}
   bind:this={T.viewport}
   data-drop-chat={T.src.dropKey}
+  data-ask-rewound={T.src.turnAsk?.rewound ? "" : undefined}
   onscroll={T.onscroll}
   use:T.scrollIntent
   tabindex="-1"

@@ -197,6 +197,7 @@
   import SecretAsk from "./SecretAsk.svelte";
   // Item 1032: the X on a reply's open question (the phone's form of the Mac's question card's X).
   import { loadPhoneDismissed, phoneAskX, savePhoneDismissed, toggled } from "./askDismissPhone";
+  import { droppedSinceLastWord } from "../lib/askTag";
   import { phoneStaged, type PhoneCardActs } from "./phoneAskCard";
   // Item 1056 (blocker 2407): the running turn's question form gets the X too — folded, then answered "dismissed".
   import { FORM_DISMISSED_REASON, makeFormDismisser } from "../lib/askFormDismiss";
@@ -617,6 +618,9 @@
    *  project is open (300 review 1): read-only, no "new chat there". */
   const unaddressable = $derived(chatProject === NO_PROJECT && !listsUnfiled);
   const rows = $derived(transcriptRows(events));
+  // Item 1205: a rewind (or Remove) since the newest reply's question: its box is not the open card — his
+  // rewound answer is back in the box, as on the Mac (`pendingAsk`).
+  const askDropped = $derived(droppedSinceLastWord(events));
   // Item 1173: the live compaction's chapter key, the chat's parts (the last reply's usage is the live part), and in
   // Model's view the first row drawn — the first one logged after the live compaction.
   const fhLive = $derived(liveCompaction(events));
@@ -4541,7 +4545,7 @@
               {:else if s.part.removed}
                 <div class="part-gone" use:press={() => openMenu(r, s.part)}>[text removed]</div>
               {:else if s.part.text}
-                <div class="md" use:press={() => openMenu(r, s.part)} use:codeBlocks={copy} use:replyPages={{ copy }} use:replyMediaInline={{ chat: chatId, off: !canMedia }} use:phoneAskX={{ chat: chatId, at: r.at, last: i === rows.length - 1, keys: phoneDismissed, set: setPhoneDismiss, card: phoneCard }}>{@html renderMarkdown(shown[k] ?? s.part.text, { breaks: true, localImagesAsText: true })}</div>
+                <div class="md" use:press={() => openMenu(r, s.part)} use:codeBlocks={copy} use:replyPages={{ copy }} use:replyMediaInline={{ chat: chatId, off: !canMedia }} use:phoneAskX={{ chat: chatId, at: r.at, last: i === rows.length - 1 && !askDropped, keys: phoneDismissed, set: setPhoneDismiss, card: phoneCard }}>{@html renderMarkdown(shown[k] ?? s.part.text, { breaks: true, localImagesAsText: true })}</div>
                 {#if canMedia}<ReplyMedia items={stripMedia(s.part.text, [])} chat={chatId} />{/if}
               {/if}
             {/each}

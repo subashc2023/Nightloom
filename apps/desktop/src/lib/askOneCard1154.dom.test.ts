@@ -30,8 +30,12 @@ describe("item 1154: pendingAsk reads the live log", () => {
     { event: "rewind", to: 2, at },
     { event: "agent_session", agent: "claude-code", id: "x", at },
   ];
-  it("a rewind back to the question: the question is pending (the card is drawn)", () => {
-    expect(pendingAsk(ev as never)).toEqual({ ask: { question: Q, options: ["Around 9 AM", "Earlier, around 8 AM"] }, index: 1 });
+  // ~~"a rewind back to the question: the question is pending (the card is drawn)"~~ — reversed 2026-12-07 by item
+  // 1205 (his words: "Rewind doesn't remove an askuserquesiton that's happened since"): his rewound answer is back
+  // in his box, so the question is not the live card again; the reply's box holds the same Jarvis card, closed
+  // (rewindAsk1205.dom.test.ts). 1154's point — never the old-looking box — stands (the tests below).
+  it("a rewind back to the question: not pending (item 1205) — the reply's box keeps it as the card, closed", () => {
+    expect(pendingAsk(ev as never)).toBeNull();
   });
   it("without the rewind his message answered it", () => {
     expect(pendingAsk(ev.slice(0, 5) as never)).toBeNull();

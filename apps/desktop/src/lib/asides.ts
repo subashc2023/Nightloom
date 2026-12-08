@@ -294,6 +294,8 @@ interface StoredAside {
   size?: AsideSize;
   /** Item 1056: the exchange its helpers fork from (`Aside.forkAt`). */
   forkAt?: number;
+  /** Item 1205: its length right after a rewind (`Aside.rewoundAt`). */
+  rewoundAt?: number;
   /** Item 735: minimized to one line, and an answer landed since. */
   minimized?: true;
   newReply?: true;
@@ -393,6 +395,8 @@ function storeAside(a: Aside): StoredAside | null {
   if (typeof a.effort === "string") out.effort = a.effort.trim().slice(0, 80);
   // Item 1056: "Fork helpers from here" on the aside.
   if (typeof a.forkAt === "number" && Number.isInteger(a.forkAt) && a.forkAt >= 0) out.forkAt = a.forkAt;
+  // Item 1205: a rewound thread's question stays settled across a relaunch.
+  if (typeof a.rewoundAt === "number" && Number.isInteger(a.rewoundAt) && a.rewoundAt > 0) out.rewoundAt = a.rewoundAt;
   const moved = a.moved ? cleanMoved(a.moved) : null;
   if (moved) out.moved = moved;
   const size = a.size ? cleanSize(a.size) : null;
@@ -601,6 +605,8 @@ function loadAside(v: unknown): Aside | null {
     if (typeof a.effort === "string") x.effort = a.effort.trim().slice(0, 80);
     // Item 1056: the exchange its helpers fork from.
     if (typeof a.forkAt === "number" && Number.isInteger(a.forkAt) && a.forkAt >= 0) x.forkAt = a.forkAt;
+    // Item 1205: the rewound thread's settled question.
+    if (typeof a.rewoundAt === "number" && Number.isInteger(a.rewoundAt) && a.rewoundAt > 0) x.rewoundAt = a.rewoundAt;
     // Item 734: where he moved the card; one kept from a passage needs it.
     const moved = cleanMoved(a.moved);
     if (moved && (moved.from === "column" || anchor)) x.moved = moved;

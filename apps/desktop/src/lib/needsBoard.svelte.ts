@@ -12,7 +12,7 @@
 import { untrack } from "svelte";
 import { app, sendInChat, chatRuns, injectIntoTurn, openNotice, asideAsking, asideStash, followUpAside } from "./state.svelte";
 import type { Aside } from "./state.svelte";
-import { asideEvents } from "./asideTranscript";
+import { asidePendingAsk } from "./asideTranscript";
 import { asideAskKey } from "./askDismiss";
 import { asideLabel } from "./asides";
 import { openRun } from "./state/running.svelte";
@@ -186,7 +186,7 @@ export function asideAsksNow(): AsideAskSource[] {
   for (const [chat, list] of lists) {
     for (const a of list) {
       if (a.draft || asideAsking(a) || !a.uid) continue;
-      const pending = pendingAsk(asideEvents(a).events);
+      const pending = asidePendingAsk(a);
       if (!pending || isDismissed(asideAskKey(chat, a), pending.ask)) continue;
       const row = app.sessions.find((x) => x.id === chat);
       const here = chat === app.activeSessionId || !!row;

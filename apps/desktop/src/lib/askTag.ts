@@ -152,22 +152,60 @@ export function replyText(e: Extract<SessionEvent, { event: "assistant_message" 
 export function pendingAsk(events: readonly SessionEvent[]): { ask: Ask; index: number } | null {
   // Item 1154 (his words: "why does the question keep reverting to the odl version"): read the *live* log, as
   // the transcript draws it. A rewind (an edit of his answer, a stop and resend) leaves the reply with the
-  // question last on screen while the raw log's last reply is a rewound one — the card was not drawn, and the
-  // reply's own box fell back to its open state (the old-looking box). And a reply with no words (a tool call
-  // alone) is not the question's answer: the box's own rule (`laterWords`) reads words only, so this does too.
-  const live = liveFlags(events as SessionEvent[]);
-  for (let i = events.length - 1; i >= 0; i--) {
-    const e = events[i];
-    if (!live[i]) continue;
-    if (e.event === "user_message") return null;
-    if (e.event === "assistant_message") {
-      const text = replyText(e);
-      if (!text.trim()) continue;
-      const ask = extractAsk(text);
-      return ask ? { ask, index: i } : null;
+  // question last on screen while the raw log's last reply is a rewound one — ~~the card was not drawn, and the
+  // reply's own box fell back to its open state (the old-looking box)~~ (item 1205, 2026-12-07: after a rewind
+  // the question no longer comes back as the live card; its box holds the same Jarvis card, closed — see
+  // `lastWord`). And a reply with no words (a tool call alone) is not the question's answer: the box's own rule
+  // (`laterWords`) reads words only, so this does too.
+  const last = lastWord(events);
+  if (!last || last.dropped) return null;
+  const e = events[last.index];
+  if (e.event !== "assistant_message") return null;
+  const ask = extractAsk(replyText(e));
+  return ask ? { ask, index: last.index } : null;
+}
+
+/**
+ * Item 1205 (his words: "Rewind doesn't remove an askuserquesiton that's happened since"; of a second rewind:
+ * "now ask user question is showing up twice"): the chat's last message with words — his, or a reply with words
+ * — read on the live log, and whether a message after it was dropped (rewound, or removed whole). A question
+ * whose answer (or a later turn) a rewind or a Remove took away does not come back as the live "needs you" card
+ * nor count as waiting on him: its reply's box keeps it, as the same card, closed, saying so (askSettled's
+ * `rewoundAfter`). The message he rewound is back in his box; the card would be a second way to answer it.
+ */
+function lastWord(events: readonly SessionEvent[]): { index: number; dropped: boolean } | null {
+  const evs = events as SessionEvent[];
+  const live = liveFlags(evs);
+  const removed = removedWhole(evs, live);
+  let dropped = false;
+  for (let i = evs.length - 1; i >= 0; i--) {
+    const e = evs[i];
+    const message = e.event === "user_message" || e.event === "assistant_message";
+    if (!live[i] || removed[i]) {
+      if (message) dropped = true;
+      continue;
     }
+    if (e.event === "user_message") return { index: i, dropped };
+    if (e.event === "assistant_message" && replyText(e).trim()) return { index: i, dropped };
   }
   return null;
+}
+
+/** Item 1205: a message after the chat's last words was rewound or removed — the question those words may hold
+ *  is not drawn as waiting (the phone's box reads this as the Mac's card reads `pendingAsk`). */
+export function droppedSinceLastWord(events: readonly SessionEvent[]): boolean {
+  return lastWord(events)?.dropped ?? false;
+}
+
+/** Events a live whole-event `elide` (Remove) took out, a later `unelide` winning — `edit.ts`'s `elideFlags`,
+ *  repeated here because that module pulls in the app state. */
+function removedWhole(events: SessionEvent[], live: boolean[]): boolean[] {
+  const flags = events.map(() => false);
+  events.forEach((e, i) => {
+    if (!live[i] || (e.event !== "elide" && e.event !== "unelide") || e.block != null) return;
+    for (const t of e.targets) if (t < flags.length) flags[t] = e.event === "elide";
+  });
+  return flags;
 }
 
 /** When he answered, as the blocker file says it: "2026-11-16 9:05 AM". */

@@ -176,6 +176,9 @@ export interface TurnAskSource {
   note: string;
   /** Item 1151: the drafts-store key of the aside's box, where *Add to reply* stages the answer. */
   box?: string;
+  /** Item 1205: the thread's last exchange was rewound (or removed) since its question — `pending` is null, and
+   *  the reply's box draws its card closed, saying so (the transcript's `data-ask-rewound`). */
+  rewound?: boolean;
 }
 
 export interface LimitCard {

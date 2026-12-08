@@ -52,6 +52,8 @@ export interface AskBoxFacts {
   cardDrawn: boolean;
   /** Words of Claude's follow the box (in its reply or a later one). */
   laterWords: boolean;
+  /** Item 1205: a turn after the box was rewound (or removed) — his answer is back in his box. */
+  rewoundAfter?: boolean;
 }
 
 /** The note a box in each state carries (the line under its options); empty for none. */
@@ -61,6 +63,8 @@ export interface AskBoxFacts {
 export const ASK_OPEN_NOTE = "Your answer is sent as your next message.";
 export const ASK_CLOSED_LATER_QUESTION = "Closed without your answer — a later question replaced it. Pick one, then Send ↵ to send it now.";
 export const ASK_CLOSED_LATER_WORDS = "Closed without your answer — Claude carried on past it. Pick one, then Send ↵ to send it now.";
+/** Item 1205: the box whose answer a rewind took away — no longer the live "needs you" card (`pendingAsk`). */
+export const ASK_CLOSED_REWOUND = "Your answer to this was rewound — it is back in your message box. Pick one, then Send ↵ to send it now.";
 
 /** Item 1081: the box's own Send button (added to an open or closed box; gone once it is live or answered). */
 export const ASK_SEND_CLASS = "nl-ask-send";
@@ -157,6 +161,7 @@ export function askBoxState(f: AskBoxFacts): { state: AskBoxState; note: string 
   if (f.last && f.cardDrawn) return { state: "live", note: "" };
   if (!f.last) return { state: "closed", note: ASK_CLOSED_LATER_QUESTION };
   if (f.laterWords) return { state: "closed", note: ASK_CLOSED_LATER_WORDS };
+  if (f.rewoundAfter) return { state: "closed", note: ASK_CLOSED_REWOUND };
   return { state: "open", note: ASK_OPEN_NOTE };
 }
 
@@ -310,6 +315,20 @@ function wordsAfter(box: HTMLElement, node: HTMLElement, scope: Element): boolea
   return false;
 }
 
+/**
+ * Item 1205: a turn after `box` was rewound away — the transcript's "N messages rewound" line (`.rewound`) follows
+ * it, or the transcript says so itself (`data-ask-rewound`: an aside, whose rewind takes its exchanges out rather
+ * than drawing that line).
+ */
+function rewoundAfter(box: HTMLElement, scope: Element): boolean {
+  if (scope instanceof HTMLElement && scope.dataset.askRewound !== undefined) return true;
+  for (const r of Array.from(scope.querySelectorAll<HTMLElement>(".rewound"))) {
+    if ((r.closest(".transcript") ?? r.ownerDocument.body) !== scope) continue;
+    if (box.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING) return true;
+  }
+  return false;
+}
+
 /** Mark one box as answered with his words (null: answered, words unknown). Idempotent. */
 export function settleBox(box: HTMLElement, said: string | null): void {
   if (box.dataset.answered !== "1") box.dataset.answered = "1";
@@ -394,7 +413,7 @@ export function askSettled(node: HTMLElement) {
       // Item 1154: a card mounted in a box (`ensureCard`) is not the transcript's card.
       const cardDrawn = Array.from(scope.querySelectorAll("[data-turn-ask]")).some((el) => mine(el) && !el.closest(".nl-ask"));
       for (const b of boxes) {
-        const { state, note } = askBoxState({ said, last: all[all.length - 1] === b, cardDrawn, laterWords: wordsAfter(b, node, scope) });
+        const { state, note } = askBoxState({ said, last: all[all.length - 1] === b, cardDrawn, laterWords: wordsAfter(b, node, scope), rewoundAfter: rewoundAfter(b, scope) });
         markUnanswered(b, state as Exclude<AskBoxState, "answered">, note);
       }
       return;
