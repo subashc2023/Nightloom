@@ -185,7 +185,7 @@ import { refreshDreamStatus, refreshCaptureStatus, maybeAutoDream, maybeHandoffP
 import { refreshPlanUsage, refreshPlanPace, readPlanAtReplyEnd, planUsageFromTurn, readTurnBudget, readCheckpoint, startBudgetPoll, ensureBudgetPoll, startPlanUsageClock, PLAN_USAGE_LIVE_EVERY_MS, TURN_BUDGET_EVERY_MS, setCheckpoint, refreshCodexPlan, refreshGeminiPlan } from "./state/usage.svelte";
 import { refreshProjects, refreshNotes, refreshKnowledge, refreshProjectsFolder, useProject, openProjectFolder, showNewProject, importFromClaude, restoreTabs, refreshProposals, useProjectsFolder, useKnowledgeDir, offerPracticesClaudeMd, closeNewProject, discardNewProject, pickNewProjectFolder, resolveNewProjectPath, createNewProject, renameProject, forgetProject, revealFolder, tabsOwner } from "./state/projects.svelte";
 import { layersBeforeTurn, refreshLayerVersions, updateLayerNow, chooseLayerVersion, setAutoLayers, promptLayersOff, sameLayers, setPromptLayer, promptLayerEdits, sameEdits, setPromptLayerText, promoteLayerText, syncPromptLayers, retryConnect } from "./state/layers.svelte";
-import { subagentRow, upsertSubagentRow, subagentRunning, findCall, applyToSegments, openChatSubagents, latestSubagents, subagentsOfTurn, denialReason, currentTodos } from "./state/segments.svelte";
+import { subagentRow, upsertSubagentRow, subagentRunning, findCall, applyToSegments, openChatSubagents, latestSubagents, subagentsOfTurn, denialReason, currentTodos, asideSubagentEvent } from "./state/segments.svelte";
 import { resumes, showResume, armResumes, liveText, homeFor, noteTurnLimit, readIdle, approvalWaits, bannerChat, notifyTurnEnded, notifyEnd, clearResumes, limitWakeDue, resumeAfterLimit, noteCodexHandOff } from "./state/resumes.svelte";
 import { pendingChatKey, clearPendingThread, bindPendingThread, showBoundChat, defaultKind, firstTurnChat, chatMode, chatKind, bornKind, declaredKind, kindSwitchCost, switchChatKind, kindWorkspace, adoptCreatedChat, chatFolders, setChatFolders, chatThread, setChatThread, startPendingChat, moveChatToThread, backToNewChat, pendingThreadDeleted, writePendingThread, newChatInThread, createThread, refreshThreadFlags, promoteThreadText, setProjectFolders, kindLabel, KIND_LINES, newChatSelected, threadPlusSelected, chatSelected, threadSelected, newChatLabel, MODE_LINES, MODE_GLYPH } from "./state/threads.svelte";
 import { usable, autoConnect, chatChoice, saveChatChoices, adoptChatRules, windowFromInit, applyDraft, useEngine, subagentRules, RULES_DEBOUNCE_MS, setOpenChatRules, useDefaultRules, setDefaultRules, sendHeld, APPLY_DEBOUNCE_MS, applyTimer, scheduleApply, lastSent, sentKey, restoreChatChoice, applyAgentDraft, filesChangedGen, filesSeenGen, projectFilesChanged, closePrompts, usePrompt, storePrompt, deletePrompt, refreshProviders, refreshSearchBackends, fetchModels, setPrefs } from "./state/connection.svelte";
@@ -1128,6 +1128,8 @@ export async function init(): Promise<void> {
     if (passingEvent(e.payload.event, isShellForPassing)) return;
     const t = findAsideTurn(e.payload.seq);
     if (t) asideTurnEvent(t, e.payload.event);
+    // Item 1195: an aside's subagents are rows in its chat's Running tasks, as the chat's own are.
+    asideSubagentEvent(e.payload.seq, e.payload.event);
     // Item 483: an aside's moves are followed too, card or no card.
     followToolMoves(e.payload.event);
   });

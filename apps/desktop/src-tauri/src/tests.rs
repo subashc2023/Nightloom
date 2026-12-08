@@ -33,6 +33,11 @@ fn an_aside_forwards_what_the_reply_draws() {
     }));
     // Item 1091: a mid-answer message's boundary reaches the aside's segments.
     assert!(aside_drawn(&TurnEvent::TextBoundary));
+    // Item 1195: its subagents' rows and calls.
+    assert!(aside_drawn(&TurnEvent::Subagent {
+        parent_tool_use_id: "a".into(),
+        event: Box::new(TurnEvent::TextBoundary),
+    }));
     assert!(!aside_drawn(&TurnEvent::TextDelta { text: "x".into() }));
     assert!(!aside_drawn(&TurnEvent::RoundLimit { rounds: 2 }));
 }

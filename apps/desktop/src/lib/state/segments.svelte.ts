@@ -2,6 +2,7 @@
 import { closeRun, latestAgents, rowsOf } from "../subagentRows";
 import type { TodoItem, TurnEvent } from "../types";
 import { type ToolCallView, type SubagentRow, type Segment, app, closeThinking, liveFlags } from "../state.svelte";
+import { findAsideChat } from "./asides.svelte";
 
 /** The Running-tasks row for the `Agent` call `id`, if the CLI has
  *  announced it (backlog 152). */
@@ -44,6 +45,24 @@ export function upsertSubagentRow(ev: Extract<TurnEvent, { type: "subagent_statu
       heardAt: now,
       segments: [],
     });
+  }
+}
+
+/**
+ * Item 1195: an aside's subagent event (its `aside-turn-event`) into the Running-tasks rows, as the
+ * chat's own `turn-event` does: a status upserts its row under the aside's chat, a child's event
+ * lands on its row's transcript. Anything else is not a row's.
+ */
+export function asideSubagentEvent(seq: number, ev: TurnEvent): void {
+  if (ev.type === "subagent_status") {
+    upsertSubagentRow(ev, findAsideChat(seq) ?? app.activeSessionId);
+    app.liveVersion++;
+  } else if (ev.type === "subagent") {
+    const row = subagentRow(ev.parent_tool_use_id);
+    if (row) {
+      applyToSegments(row.segments, ev.event);
+      row.heardAt = Date.now();
+    }
   }
 }
 

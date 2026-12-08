@@ -1822,12 +1822,15 @@ fn the_brief_hook_rides_every_position_but_the_chat_policy_and_asides() {
     assert_eq!(e[3]["matcher"], crate::secret::GATE_MATCHER);
     assert_eq!(e[4]["matcher"], crate::home::drive::GATE_MATCHER);
     assert_eq!(e[5]["matcher"], crate::saved_login::GATE_MATCHER);
-    // The aside of that chat carries no hook at all.
+    // ~~The aside of that chat carries no hook at all.~~ Item 1195: the
+    // aside keeps the brief with its directory emptied, so no hook is
+    // registered until `seat_aside` points it at the aside's own directory.
     let mut s = asking(AskMode::Ask);
     s.brief = Some(brief.clone());
     s.resume = Some("sid".into());
     let aside = s.aside().unwrap();
-    assert!(aside.brief.is_none());
+    assert!(aside.brief.as_ref().unwrap().dir.as_os_str().is_empty());
+    assert_eq!(brief_entries(&aside.args("hi")), 0);
     // ~~Under the Chat policy the entry is withheld~~ — since pass 2
     // of backlog 165 it rides there too, beside the policy's own: the
     // hook is the budget's on every tool, and the policy's deny on

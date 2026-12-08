@@ -37,6 +37,12 @@ impl AgentSpec {
     }
 
     fn own_gate_entry(&self, matcher: &str, fail_closed: &str) -> Option<serde_json::Value> {
+        // An aside's gates are as they were before item 1195 gave it the
+        // brief: none (a gate's card in a side process has no turn
+        // waiting on it).
+        if self.side_cache_mark {
+            return None;
+        }
         let brief = self.brief.as_ref()?;
         let binary = brief.hook.first()?;
         if brief.dir.as_os_str().is_empty() {
@@ -367,9 +373,17 @@ impl AgentSpec {
                 );
             }
         }
-        // No brief either: the aside is one question on the warm cache,
-        // and its settings carry no hook (the test below pins that).
-        spec.brief = None;
+        // ~~No brief either: the aside is one question on the warm cache,
+        // and its settings carry no hook~~ — item 1195 (2026-12-06): an
+        // aside keeps the Agent tool, so its subagents get the chat's
+        // brief too. The brief stays, its directory emptied: no hook is
+        // registered until [`Self::seat_aside`] points it at the aside's
+        // own directory (a keep-warm ping, never seated, stays hookless).
+        // Hooks are not sent to the model, so the cached prefix is the
+        // same (pinned by `an_aside_s_brief_leaves_its_request_prefix_as_it_was`).
+        if let Some(brief) = &mut spec.brief {
+            brief.dir = PathBuf::new();
+        }
         // Playwright's gate stays (the tools are listed), never deferring
         // (backlog 367).
         if let Some(pw) = &mut spec.playwright {
@@ -441,6 +455,13 @@ impl AgentSpec {
         // writes the file before it asks, `ask_aside`'s `fork`).
         let carry = seat.dir.join(fork::ASIDE_FORK_FILE);
         self.aside_fork = carry.is_file().then_some(carry);
+        // Item 1195: the subagent brief's hook on the aside's own
+        // directory, where [`AsideSeat::prepare`] copied the chat's brief,
+        // limits and model — its spawns, ledger and steering notes are the
+        // aside's, never the chat's turn's.
+        if let Some(brief) = &mut self.brief {
+            brief.dir = seat.dir.clone();
+        }
         if let Some(endpoint) = &seat.endpoint
             && self.playwright.is_some()
             && let Some(cfg) = &self.mcp_config
