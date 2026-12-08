@@ -277,6 +277,20 @@ fn kind_by_ext(path: &Path) -> Option<(&'static str, &'static str)> {
 }
 
 /// Read a permitted file as the tab draws it.
+/// A folder as Open sees it (item 1221): `other`, which goes to its own
+/// application — the Finder. Nothing is read.
+pub fn folder(target: &Path) -> FileTab {
+    FileTab {
+        path: target.to_string_lossy().into_owned(),
+        kind: "other",
+        media_type: "inode/directory".into(),
+        size: 0,
+        text: None,
+        data: None,
+        via: Via::Chosen,
+    }
+}
+
 pub fn read(target: &Path, via: Via) -> Result<FileTab, String> {
     let meta = std::fs::metadata(target)
         .map_err(|_| format!("{} is no longer there", target.display()))?;

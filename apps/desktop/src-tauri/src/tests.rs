@@ -972,6 +972,25 @@ fn open_file_refuses_what_the_os_would_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Item 1221: a folder a reply placed opens in the Finder (its executable
+/// bit only means it can be entered); a bundle folder the OS would run
+/// stays refused, and a folder Reveals.
+#[test]
+fn open_file_takes_a_folder_to_the_finder_but_not_an_app_bundle() {
+    let dir = empty_log_dir("open-folder-1221");
+    let folder = dir.join("lab7/completed");
+    std::fs::create_dir_all(&folder).unwrap();
+    assert_eq!(launchable(&folder), None);
+    let app = dir.join("Tool.app");
+    std::fs::create_dir_all(&app).unwrap();
+    assert_eq!(launchable(&app), Some("an application"));
+    let err = open_file(app.to_string_lossy().into_owned()).unwrap_err();
+    assert!(err.contains("Reveal"), "{err}");
+    let tab = crate::filetab::folder(&folder);
+    assert_eq!(tab.kind, "other");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Batch review 2026-09-23, finding 1: with a web tab's page added to
 /// the window (backlog 172), tauri's `get_webview_window` lookup
 /// returns `None` — it requires the window's only webview to share its

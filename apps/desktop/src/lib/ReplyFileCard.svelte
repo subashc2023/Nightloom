@@ -3,7 +3,8 @@
    * Item 1070: a file the reply placed with `![caption](path)`, drawn where it
    * stands — the cards' shape under a reply (backlog 078): extension badge,
    * the caption (or the path), size, Open, Reveal; the path is its hover.
-   * Mounted by `replyFileInline.ts`.
+   * Mounted by `replyFileInline.ts`. Item 1221: a folder — badge "folder",
+   * no size, Open shows it in the Finder.
    */
   import { tip } from "./tip";
   import { extOf, fmtSize } from "./cards";
@@ -13,6 +14,7 @@
     label,
     caption = "",
     size,
+    dir = false,
     onopen,
     onreveal,
   }: {
@@ -20,13 +22,14 @@
     label: string;
     caption?: string;
     size: number;
+    dir?: boolean;
     onopen: (path: string, e: MouseEvent) => void;
     onreveal: (path: string) => void;
   } = $props();
 </script>
 
 <span class="rf-card" use:tip={path} data-reply-file={path}>
-  <span class="rf-ext">{extOf(path)}</span>
+  <span class="rf-ext">{dir ? "folder" : extOf(path)}</span>
   <span class="rf-text">
     {#if caption && caption !== label}
       <span class="rf-title">{caption}</span>
@@ -35,8 +38,8 @@
       <span class="rf-title mono">{label}</span>
     {/if}
   </span>
-  <span class="rf-size">{fmtSize(size)}</span>
-  <button class="ns-btn ghost small" use:tip={"Open as a tab here — ⌘-click opens it with its application"} onclick={(e) => onopen(path, e)}>Open</button>
+  {#if !dir}<span class="rf-size">{fmtSize(size)}</span>{/if}
+  <button class="ns-btn ghost small" use:tip={dir ? "Open in the Finder" : "Open as a tab here — ⌘-click opens it with its application"} onclick={(e) => onopen(path, e)}>Open</button>
   <button class="ns-btn ghost small" use:tip={"Show in the file manager"} onclick={() => onreveal(path)}>Reveal</button>
 </span>
 

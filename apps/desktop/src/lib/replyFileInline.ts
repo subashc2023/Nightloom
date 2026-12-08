@@ -40,6 +40,8 @@ export interface AnchoredFile {
 export interface FoundFile {
   path: string;
   size: number;
+  /** Item 1221: a folder — before, `named_files` answered null for one and its chip said "not found". */
+  dir?: boolean;
 }
 
 export interface ReplyFileInlineOptions {
@@ -64,8 +66,9 @@ export function placedFile(el: Element, roots: string[]): { written: string; pat
   } catch {
     return null;
   }
-  const written = localMediaTarget(href);
-  if (!written || written.endsWith("/")) return null;
+  // Item 1221: a folder written with its trailing slash (`/a/b/`) is the folder — before, it was no chip at all.
+  const written = localMediaTarget(href).replace(/(.)\/+$/, "$1");
+  if (!written || written === "/") return null;
   const caption = el.querySelector(".md-local-img")?.textContent?.trim() ?? "";
   return { written, path: resolveMedia(written, roots), caption };
 }
@@ -73,7 +76,8 @@ export function placedFile(el: Element, roots: string[]): { written: string; pat
 /**
  * Item 1070b: the files found on disk, split — one a prose paragraph names (`paragraphFileTargets`) stands
  * under that paragraph; the rest keep their card under the reply. `found[i]` answers `candidates[i]`; a file
- * not found (null), a placed one and a memory file the hits already link are neither.
+ * not found (null), a placed one and a memory file the hits already link are neither; nor a folder (item 1221 —
+ * backlog 078's rule: a folder a sentence names stays text).
  */
 export function splitNamed(
   found: (FoundFile | null)[],
@@ -86,7 +90,7 @@ export function splitNamed(
   const down: { path: string; label: string; size: number }[] = [];
   const under: AnchoredFile[] = [];
   found.forEach((f, i) => {
-    if (!f || skip(f.path)) return;
+    if (!f || f.dir || skip(f.path)) return;
     const card = { path: f.path, label: label(f.path), size: f.size };
     const written = inPara.get(candidates[i]?.path ?? "");
     if (written !== undefined) under.push({ ...card, written });
@@ -226,7 +230,7 @@ export function replyFileInline(node: HTMLElement, options: ReplyFileInlineOptio
         continue;
       }
       const found = known.get(f.path) ?? null;
-      const key = `${f.path}\0${f.caption}\0${found ? found.size : "none"}`;
+      const key = `${f.path}\0${f.caption}\0${found ? `${found.size}${found.dir ? "/" : ""}` : "none"}`;
       const had = made.get(el);
       if (had && had.key === key && el.querySelector(`:scope > .${FILE_MOUNT_CLASS}`)) continue;
       if (had) drop(el);
@@ -255,6 +259,7 @@ export function replyFileInline(node: HTMLElement, options: ReplyFileInlineOptio
           label: opts.label(found.path),
           caption: f.caption,
           size: found.size,
+          dir: found.dir ?? false,
           onopen: (p: string, e: MouseEvent) => opts.onopen(p, e),
           onreveal: (p: string) => opts.onreveal(p),
         },
