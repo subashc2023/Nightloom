@@ -12,7 +12,13 @@ import { flushSync, mount, tick, unmount } from "svelte";
 vi.hoisted(() => {
   (globalThis as { __NIGHTLOOM_PLATFORM__?: string }).__NIGHTLOOM_PLATFORM__ = "macos";
 });
-vi.mock("@tauri-apps/api/core", () => ({ invoke: async () => Promise.reject(new Error("no backend")) }));
+const calls = vi.hoisted(() => [] as { cmd: string; args: unknown }[]);
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: async (cmd: string, args: unknown) => {
+    calls.push({ cmd, args });
+    return Promise.reject(new Error("no backend"));
+  },
+}));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {}, emit: async () => {} }));
 
 await import("./asides.svelte");
@@ -36,7 +42,10 @@ beforeEach(() => {
   app.activeSessionId = CHAT;
   app.connection = { engine: "claude-code", contextLimit: 1_000_000 } as never;
   // His still: a 213k chat whose 1-hour cache lapsed (the reply went 2 h ago).
+  calls.length = 0;
   app.events = [
+    // A Claude Code session has run, so the chat can compact (compactBlock's "nothing to compact yet" is off).
+    { event: "agent_session", id: "sess-1222", at: ago(122) },
     { event: "user_message", text: "what is a 2-3 tree", at: ago(121) },
     {
       event: "assistant_message",
@@ -94,4 +103,28 @@ describe("1222: comment chips and the cold bar", () => {
     expect(host.querySelectorAll(".comment-list > .comment-chip").length).toBe(3);
   });
 
+});
+
+/*
+ * Item 1227: compaction is the default (blocker 2417; item 1224 removed the auto hand-off), so the cold bar's main
+ * button is Compact (the context panel's Compact call, `compact_claude` on his click); Hand off and Keep stay.
+ */
+describe("1227: the cold bar leads with Compact", () => {
+  it("draws Compact first and accented, then Hand off and Keep", async () => {
+    const host = await box();
+    const btns = [...host.querySelectorAll<HTMLButtonElement>(".cold-return button")];
+    expect(btns.map((b) => b.textContent?.trim().replace(/\s+/g, " ").split(" (")[0])).toEqual(["Compact", "Hand off", "Keep"]);
+    expect(btns[0].hasAttribute("data-cold-compact")).toBe(true);
+    expect(btns[0].classList.contains("accent")).toBe(true);
+    expect(btns[1].classList.contains("accent")).toBe(false);
+  });
+
+  it("Compact runs the panel's compaction for this chat, from the Mac, on a click", async () => {
+    const host = await box();
+    host.querySelector<HTMLButtonElement>("[data-cold-compact]")!.click();
+    await tick();
+    const call = calls.find((c) => c.cmd === "compact_claude");
+    expect(call, "compact_claude invoked").toBeTruthy();
+    expect(call!.args).toMatchObject({ chat: CHAT, trigger: "click", surface: "mac" });
+  });
 });

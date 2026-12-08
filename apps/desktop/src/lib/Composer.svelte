@@ -28,7 +28,10 @@
     switchModel,
     switchModelAt,
     turnWasStopped,
+    chatMode,
   } from "./state.svelte";
+  import { compactBlock, compactLabel, compactNow, compactShown, compacting, compactTip, hasAgentSession } from "./compactCc.svelte";
+  import { transcript as reloadTranscript } from "./api";
   import { MODEL_KEYS, modelChipLabel, providerLabel, thinkingSupport } from "./catalog";
   import { modelList } from "./modelList.svelte";
   import { modelSeen } from "./modelSeen.svelte";
@@ -4486,6 +4489,27 @@
       }),
   );
   const coldWords = $derived(coldButtons(wwCosts));
+  // Item 1227: compaction is the default now (blocker 2417; item 1224 took the auto hand-off away), so the cold bar's
+  // main button is Compact, the same call as the context panel's Compact (rightRail/logic `compact()`); Hand off and
+  // Keep stay beside it. Where Compact cannot run (incognito, ephemeral) Hand off is the main button, as before.
+  const coldCcFacts = $derived({
+    chat: wwChat,
+    engine: app.connection?.engine,
+    mode: chatMode(app.events),
+    busy: app.busy,
+    hasSession: hasAgentSession(app.events),
+  });
+  const coldCcShown = $derived(compactShown(coldCcFacts));
+  const coldCcState = $derived(wwChat ? compacting[wwChat] : undefined);
+  const coldCcBlock = $derived(compactBlock(coldCcFacts, coldCcState));
+  function compactCold(): void {
+    const chat = wwChat;
+    if (!chat || coldCcBlock) return;
+    const reload = async () => {
+      if (app.activeSessionId === chat) app.events = await reloadTranscript();
+    };
+    void compactNow(chat, app.project?.id ?? null, (t) => addToast(t), reload, "mac", "click", app.connection?.engine === "codex");
+  }
   $effect(() => {
     if (floating) return;
     const chatUntil = cacheState(app.events, Date.now(), touchedUntil(kw), asideReads(kwChat, lastReply(app.events)?.model))?.warmUntil ?? null;
@@ -5156,12 +5180,17 @@
       <button class="ns-btn ghost small" use:tip={"Not this hour; the cold chip offers it again"} onclick={() => markActed(wwChat, cache?.warmUntil ?? null)}>Not now</button>
     </div>
   {:else if coldChip && cache}
-    <!-- Item 768: back on a cold big chat — one chip, both prices, before he types. Never compacts. -->
-    <div class="handoff handoff-min cold-return" role="status" aria-label="Cache cold — hand off or keep">
+    <!-- Item 768: back on a cold big chat — one chip, both prices, before he types. ~~Never compacts.~~ Item 1227: Compact leads (his click only). -->
+    <div class="handoff handoff-min cold-return" role="status" aria-label="Cache cold — compact, hand off or keep">
       <span class="handoff-mark" aria-hidden="true"><Icon name="branch" size={13} /></span>
       <strong class="handoff-min-title" use:tip={coldTip(wwCosts, targetRates)}>{coldTitle(wwContext, switchName)}</strong>
       <span class="spacer"></span>
-      <button class="ns-btn accent small fil-go" class:sending={wrapSending} disabled={app.busy || !wrapUpText.trim()} use:tip={"Send the wrap-up; the next chat starts small"} onclick={(e) => void sendWrapUpNow(e.currentTarget)}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{coldWords.handoff}</button>
+      {#if coldCcShown}
+        <button class="ns-btn accent small fil-go" data-cold-compact class:sending={coldCcState?.stage === "running"} disabled={!!coldCcBlock} aria-busy={coldCcState?.stage === "running"} use:tip={coldCcBlock ?? compactTip(app.connection?.engine)} onclick={compactCold}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{compactLabel(coldCcState)}</button>
+        <button class="ns-btn ghost small" data-cold-handoff class:sending={wrapSending} disabled={app.busy || !wrapUpText.trim()} use:tip={"Send the wrap-up; the next chat starts small"} onclick={(e) => void sendWrapUpNow(e.currentTarget)}>{coldWords.handoff}</button>
+      {:else}
+        <button class="ns-btn accent small fil-go" data-cold-handoff class:sending={wrapSending} disabled={app.busy || !wrapUpText.trim()} use:tip={"Send the wrap-up; the next chat starts small"} onclick={(e) => void sendWrapUpNow(e.currentTarget)}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{coldWords.handoff}</button>
+      {/if}
       <button class="ns-btn ghost small" use:tip={"Go on here; hidden until the next reply"} onclick={() => keepCold(wwChat, cache?.warmUntil ?? null)}>{coldWords.keep}</button>
     </div>
   {/if}
