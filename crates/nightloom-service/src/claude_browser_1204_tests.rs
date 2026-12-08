@@ -136,13 +136,55 @@ async fn goto(b: &Browsers, chat: &str, url: &str) {
     b.nav(chat, "goto", Some(url)).await.unwrap();
 }
 
+/// The real helper and Playwright, run from a scratch folder: the helper
+/// is written there and the install's `node_modules` linked in, so a test
+/// never writes into the live install folder (item 1229: a worktree whose
+/// helper differs would have replaced the running app's copy).
+fn scratch_launcher(dir: &Path) -> Option<Launcher> {
+    let install = crate::agent::own_browser::locate()?;
+    let live = crate::agent::own_browser::default_dir()?;
+    std::os::unix::fs::symlink(live.join("node_modules"), dir.join("node_modules")).ok()?;
+    let helper = crate::agent::own_browser::ensure_helper(dir).ok()?;
+    Some(Launcher {
+        program: install.node,
+        args: vec![
+            helper.to_string_lossy().into_owned(),
+            dir.to_string_lossy().into_owned(),
+        ],
+    })
+}
+
 fn browsers(tag: &str) -> Option<(Arc<Browsers>, PathBuf)> {
-    if Launcher::pinned().is_none() {
+    let socks = scratch(&format!("{tag}-s"));
+    let Some(launcher) = scratch_launcher(&scratch(&format!("{tag}-pw"))) else {
         eprintln!("skipped: Playwright is not installed here");
         return None;
+    };
+    Some((
+        Arc::new(Browsers::new(socks.clone()).with_launcher(launcher)),
+        socks,
+    ))
+}
+
+/// Item 1229: the browser these tests start runs its helper from a scratch
+/// folder and hands the helper no path inside the live install folder.
+#[test]
+fn the_tests_browser_never_writes_into_the_live_install() {
+    let Some((b, socks)) = browsers("live") else {
+        return;
+    };
+    let live = crate::agent::own_browser::default_dir().unwrap();
+    let l = b.launcher().expect("a launcher");
+    for a in &l.args {
+        assert!(
+            !Path::new(a).starts_with(&live),
+            "{a} is in the live install {}",
+            live.display()
+        );
     }
-    let socks = scratch(&format!("{tag}-s"));
-    Some((Arc::new(Browsers::new(socks.clone())), socks))
+    let helper = std::fs::read_to_string(&l.args[0]).unwrap();
+    assert_eq!(helper, crate::agent::own_browser::HELPER_JS);
+    let _ = std::fs::remove_dir_all(&socks);
 }
 
 #[tokio::test]
