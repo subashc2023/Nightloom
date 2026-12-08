@@ -295,6 +295,15 @@ pub struct CacheKey {
     /// same terms as `tools_switch`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
+    /// Claude in Chrome as the turn ran (`--chrome` / `--no-chrome`;
+    /// nightshift item 1226). ~~Measured to keep the cache (408, CLI
+    /// 2.1.310)~~ 2026-12-08: no longer — the CLI now adds a "Claude in
+    /// Chrome browser automation" block to system block 1 under `--chrome`,
+    /// so a flip re-writes everything after the tools (chat 57e4679d,
+    /// 2:33 PM 2026-12-06: read 0 of 126,682). Absent on keys logged before
+    /// the field and on the API engine's — an absent field warns of nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser: Option<bool>,
 }
 
 /// One entry in a session's append-only event log.

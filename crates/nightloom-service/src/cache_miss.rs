@@ -359,7 +359,9 @@ const CHOSEN: [&str; 6] = [
     "kind",
 ];
 /// The cache-key fields two replies are compared on (699's `KEY_FIELDS`).
-const KEY_FIELDS: [&str; 7] = [
+/// `browser` since item 1226 (Claude in Chrome now changes the CLI's
+/// system block 1).
+const KEY_FIELDS: [&str; 8] = [
     "engine",
     "model",
     "tools",
@@ -367,6 +369,7 @@ const KEY_FIELDS: [&str; 7] = [
     "plan",
     "tools_switch",
     "thinking",
+    "browser",
 ];
 
 /// See [`TurnRead`]. `None` on the chat's first turn, a turn that wrote no
@@ -802,6 +805,37 @@ fn prints_around(dir: &Path, req: &Request) -> Option<(PrintLine, PrintLine)> {
     Some((prior.clone(), lines[this_i].clone()))
 }
 
+/// What a miss is put down to when the Browser switch flipped (item 1226).
+pub const BROWSER_CHOSEN: &str = "the Browser switch (Claude in Chrome) changed";
+
+/// Item 1226: whether this request went out with the other Claude in
+/// Chrome flag (`--chrome` / `--no-chrome`) than the chat's last turn. The
+/// switch belongs to the rail, so turning it on in one chat carries it to
+/// every chat's next request, and the CLI then adds its browser guidance
+/// to system block 1 — a re-write of everything after the tools (chat
+/// 57e4679d, 2:33 PM 2026-12-06: read 0 of 126,682; chat d2b1b57f's turn of
+/// 11:00 PM 2026-12-07 logged as "tools changed"). His setting, so a
+/// chosen change, not an unexplained miss; the window warns before the
+/// send (`cacheLoss`'s `browser`).
+fn browser_flipped(dir: &Path, req: &Request) -> bool {
+    let Some((was, now)) = prints_around(dir, req) else {
+        return false;
+    };
+    let (Some(a), Some(b)) = (was.print.get("tools"), now.print.get("tools")) else {
+        return false;
+    };
+    if a == b {
+        return false;
+    }
+    let flag = |hash: &String| -> Option<String> {
+        part_text(dir, hash)?
+            .lines()
+            .find(|l| *l == "--chrome" || *l == "--no-chrome")
+            .map(str::to_string)
+    };
+    matches!((flag(a), flag(b)), (Some(x), Some(y)) if x != y)
+}
+
 /// Nightloom's own parts that changed, as a diff, with the appended
 /// prompt named by the CLI block that holds it when a shape is known.
 fn print_diff(dir: &Path, req: &Request, shape: Option<&Shape>) -> Option<Diff> {
@@ -1017,6 +1051,24 @@ fn expired_with_changed_part(req: &Request, gap: Option<i64>) -> Option<Record> 
 /// Judge `req` and, for an unexplained miss, the record to log. Reads the
 /// CLI session file and the chat's prints; writes nothing.
 pub fn examine(req: &Request) -> Option<Record> {
+    // Item 1226: a flipped Browser switch is his setting, on every kind of
+    // request (a turn's key says so too; an aside's and a ping's only the
+    // prints do).
+    let flipped;
+    let req = if req.chosen.is_none()
+        && req
+            .ask_dir
+            .as_deref()
+            .is_some_and(|d| browser_flipped(d, req))
+    {
+        flipped = Request {
+            chosen: Some(BROWSER_CHOSEN.into()),
+            ..req.clone()
+        };
+        &flipped
+    } else {
+        req
+    };
     let gap = req.last_ms.map(|l| req.at_ms - l);
     let verdict = judge(
         req.read,

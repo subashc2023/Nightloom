@@ -407,6 +407,8 @@ export interface PendingSettings {
    *  thinking setting is not compared. */
   thinkingMode?: string;
   budget?: number;
+  /** Claude in Chrome (the Browser switch; item 1226). Absent, not compared. */
+  agentChrome?: boolean;
 }
 
 /**
@@ -426,7 +428,7 @@ export interface PendingContext {
  *  where the measured change re-sent only the conversation after the
  *  system head, so the tooltip says "up to". */
 export interface CacheChange {
-  what: "model" | "tools" | "safe mode" | "plan" | "engine" | "kind" | "thinking";
+  what: "model" | "tools" | "safe mode" | "plan" | "engine" | "kind" | "thinking" | "browser";
   text: string;
   whole: boolean;
   /** False where a click cannot put it back (item 601: a Chat switched to
@@ -503,7 +505,13 @@ function thinkingWords(t: string): string {
  *   Anthropic's prompt-caching docs claim so). Not measured here.
  * - on the API engine, the Tools switch and the thinking setting (item
  *   635), where the reply's key recorded them (`tools_switch`, `thinking`).
- * Still not warned, each checked: effort, Chrome (the browser), claude.ai
+ * - the Browser switch (Claude in Chrome; item 1226), where the reply's
+ *   key recorded it (`browser`): ~~measured to keep the cache (408)~~
+ *   2026-12-08: the CLI now adds its browser guidance to system block 1,
+ *   so a flip re-writes all after the tools (chat 57e4679d, 2026-12-06:
+ *   read 0 of 126,682). The switch belongs to the rail, so this is also
+ *   what warns when he opens a chat after turning it on in another.
+ * Still not warned, each checked: effort, claude.ai
  * connectors and fork mode were measured to keep it (408's table); a
  * changed prompt layer is held for the cold moment (backlog 174), so it
  * never reaches a warm cache unless he picks "update now".
@@ -547,6 +555,9 @@ export function cacheLoss(key: CacheKey, p: PendingSettings, ctx: PendingContext
   const planNow = p.approval && p.agentPlan;
   if (key.plan !== planNow && (isHaiku(was) || isHaiku(now))) {
     out.push({ what: "plan", text: planNow ? "plan mode on" : "plan mode off", whole: true });
+  }
+  if (key.browser != null && p.agentChrome != null && key.browser !== p.agentChrome) {
+    out.push({ what: "browser", text: p.agentChrome ? "browser on" : "browser off", whole: true });
   }
   if (ctx.builtKind === "chat" && ctx.kind === "build") {
     out.push({ what: "kind", text: "Chat → Claude Code", whole: true, restorable: false });
@@ -610,6 +621,7 @@ export function restoreCacheSettings(key: CacheKey, changes: CacheChange[], d: P
     } else if (c.what === "tools") d.tools = key.engine === "claude-code" ? key.tools : (key.tools_switch ?? key.tools);
     else if (c.what === "thinking") restoreThinking(key.thinking ?? "default", d);
     else if (c.what === "safe mode") d.agentSafeMode = key.safe_mode;
+    else if (c.what === "browser") d.agentChrome = key.browser ?? false;
     else if (key.plan) {
       d.approval = true;
       d.agentAsk = true;

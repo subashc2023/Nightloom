@@ -889,15 +889,18 @@ fn a_read_that_stops_at_the_first_message_names_the_deferred_tool_list() {
 }
 
 /// Item 1215: the 6:24 PM aside of 2026-12-06 — 29 h after the chat's reply
-/// (expired) and sent with `--chrome` where the chat's turn had
-/// `--no-chrome`. The expiry alone logs nothing; the tools change is a line.
+/// (expired) and sent with a changed tools part. The expiry alone logs
+/// nothing; the tools change is a line. ~~The change was `--chrome` against
+/// the turn's `--no-chrome`~~ 2026-12-08 (item 1226): a Browser flip is his
+/// setting and stays quiet (next test), so the tools change here is an
+/// allowed-tools rule.
 #[test]
 fn an_expired_aside_with_a_changed_tools_part_is_logged() {
     let (ws, notes) = project("1215");
     let dir = scratch("1215-ask");
     let turn = spec_for(&ws, &notes, None);
     let mut chrome = turn.aside().unwrap();
-    chrome.browser = true;
+    chrome.allowed_tools.push("Bash(git:*)".into());
     let t0 = 1_796_505_580_625_i64;
     record_print(&dir, Kind::Turn, t0, &parts_of(&turn)).unwrap();
     let at = t0 + 29 * 3_600_000;
@@ -922,11 +925,7 @@ fn an_expired_aside_with_a_changed_tools_part_is_logged() {
     assert!(rec.expired);
     assert_eq!(rec.part, "tools");
     assert_eq!(rec.gap, "1740 min");
-    assert!(
-        rec.was.iter().any(|l| l.contains("--no-chrome"))
-            && rec.now.iter().any(|l| l.contains("--chrome")),
-        "{rec:?}"
-    );
+    assert!(rec.now.iter().any(|l| l.contains("Bash(git:*)")), "{rec:?}");
     // The same 29 h gap with the turn's own prefix: only an expiry, no line.
     std::fs::remove_file(dir.join(PRINTS_FILE)).unwrap();
     record_print(&dir, Kind::Turn, t0, &parts_of(&turn)).unwrap();
@@ -938,4 +937,69 @@ fn an_expired_aside_with_a_changed_tools_part_is_logged() {
     record_print(&dir, Kind::Turn, t0, &parts_of(&turn)).unwrap();
     assert!(examine(&req(&notes_moved)).is_none());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Item 1226: the Browser switch belongs to the rail, so turning it on in
+/// one chat sends every other chat's next request with `--chrome` — and
+/// the CLI then re-writes system block 1. Chat d2b1b57f's turn of 11:00 PM
+/// 2026-12-07 (57 h after its reply) was logged as "tools changed"
+/// `--no-chrome` → `--chrome`, and the digest filed it as an unexplained
+/// tools miss. His setting: quiet expired or warm, with the reason named;
+/// any other tools change in the same spot is still a line.
+#[test]
+fn a_flipped_browser_switch_is_his_choice_not_an_unexplained_miss() {
+    let (ws, notes) = project("1226");
+    let dir = scratch("1226-ask");
+    let turn = spec_for(&ws, &notes, None);
+    let mut chrome = turn.aside().unwrap();
+    chrome.browser = true;
+    let t0 = 1_796_505_580_625_i64;
+    let req = |print_spec: &AgentSpec, at: i64| {
+        std::fs::remove_file(dir.join(PRINTS_FILE)).ok();
+        record_print(&dir, Kind::Turn, t0, &parts_of(&turn)).unwrap();
+        record_print(&dir, Kind::Aside, at, &parts_of(print_spec)).unwrap();
+        Request {
+            kind: Kind::Aside,
+            chat: "d2b1b57f".into(),
+            project: None,
+            at_ms: at,
+            read: 14_651,
+            context: 91_253,
+            last_ms: Some(t0),
+            one_hour: true,
+            cost_usd: Some(1.82),
+            chosen: None,
+            cli_file: None,
+            ask_dir: Some(dir.clone()),
+        }
+    };
+    let expired = t0 + 57 * 3_600_000;
+    let warm = t0 + 10 * 60_000;
+    // Expired: the 11:00 PM shape — no line.
+    assert!(examine(&req(&chrome, expired)).is_none());
+    // Warm: his choice, no line either.
+    let r = req(&chrome, warm);
+    assert!(browser_flipped(&dir, &r));
+    assert_eq!(
+        judge(
+            r.read,
+            r.context,
+            Some(warm - t0),
+            true,
+            Some(BROWSER_CHOSEN)
+        ),
+        Verdict::Chosen(BROWSER_CHOSEN.into())
+    );
+    assert!(examine(&r).is_none());
+    // The same flag as the turn is no flip.
+    assert!(!browser_flipped(&dir, &req(&turn.aside().unwrap(), warm)));
+    // Another tools change, warm, is still an unexplained line.
+    let mut rule = turn.aside().unwrap();
+    rule.allowed_tools.push("Bash(git:*)".into());
+    let r = req(&rule, warm);
+    assert!(!browser_flipped(&dir, &r));
+    let rec = examine(&r).expect("an unexplained tools change");
+    assert_eq!(rec.part, "tools");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&ws);
 }

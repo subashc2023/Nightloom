@@ -212,6 +212,8 @@ pub fn cache_key(spec: &super::AgentSpec) -> CacheKey {
         plan: mode == Some(super::AskMode::Plan),
         tools_switch: None,
         thinking: None,
+        // Item 1226: Claude in Chrome now changes the CLI's system block.
+        browser: Some(spec.browser),
     }
 }
 
@@ -1436,6 +1438,7 @@ mod tests {
                 plan: false,
                 tools_switch: None,
                 thinking: None,
+                browser: Some(false),
             })
         );
         let line = serde_json::to_string(s.events().last().unwrap()).unwrap();
