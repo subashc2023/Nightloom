@@ -1715,7 +1715,10 @@ impl Jobs {
             if let Some(config) = self.config_dir() {
                 crate::net_retry::log(
                     &config,
-                    &format!("job {}: gave up waiting for the network after 6 h", job.title),
+                    &format!(
+                        "job {}: gave up waiting for the network after 6 h",
+                        job.title
+                    ),
                 );
             }
             return;
@@ -2209,9 +2212,8 @@ impl Jobs {
         let _ = self.change(&job.id, |j| {
             j.running = None;
             j.net_retry = net_waits.then_some(net_since);
-            j.retry_at = net_waits.then(|| {
-                now + Duration::from_std(crate::net_retry::POLL).unwrap_or_default()
-            });
+            j.retry_at = net_waits
+                .then(|| now + Duration::from_std(crate::net_retry::POLL).unwrap_or_default());
             // Item 947: the start's "usage could not be read" note is about
             // that run; once it ends the row shows its next time again (the
             // last line carries the warning).

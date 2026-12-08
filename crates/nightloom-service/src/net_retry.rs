@@ -100,7 +100,10 @@ where
             other => return other,
         };
         if cancelled() || first.elapsed() >= give_up {
-            log(config, &format!("{label}: network error, not retrying: {err}"));
+            log(
+                config,
+                &format!("{label}: network error, not retrying: {err}"),
+            );
             return Err(err);
         }
         log(
@@ -114,13 +117,19 @@ where
         loop {
             tokio::time::sleep(poll).await;
             if cancelled() {
-                log(config, &format!("{label}: stopped while waiting for the network"));
+                log(
+                    config,
+                    &format!("{label}: stopped while waiting for the network"),
+                );
                 return Err(err);
             }
             if first.elapsed() >= give_up {
                 log(
                     config,
-                    &format!("{label}: gave up waiting for the network after {} h", give_up.as_secs() / 3600),
+                    &format!(
+                        "{label}: gave up waiting for the network after {} h",
+                        give_up.as_secs() / 3600
+                    ),
                 );
                 return Err(err);
             }
@@ -155,7 +164,9 @@ mod tests {
         assert!(is_network_error("connect ECONNREFUSED 1.2.3.4:443"));
         assert!(is_network_error("request timed out"));
         assert!(!is_network_error("a dream is already running"));
-        assert!(!is_network_error("the dream's Claude Code turn failed: bad key"));
+        assert!(!is_network_error(
+            "the dream's Claude Code turn failed: bad key"
+        ));
     }
 
     #[tokio::test]

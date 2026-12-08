@@ -2141,7 +2141,11 @@ async fn a_run_that_failed_on_the_network_runs_again_once_when_it_returns() {
     let j = h.jobs.list().remove(0).job;
     assert_eq!(j.last.as_ref().unwrap().outcome, Outcome::Failed);
     assert!(
-        j.last.as_ref().unwrap().summary.contains("will run again when it returns"),
+        j.last
+            .as_ref()
+            .unwrap()
+            .summary
+            .contains("will run again when it returns"),
         "{}",
         j.last.as_ref().unwrap().summary
     );
@@ -2149,13 +2153,27 @@ async fn a_run_that_failed_on_the_network_runs_again_once_when_it_returns() {
 
     // Network still down: looked at, not run — every two minutes.
     h.jobs.tick(h.as_ref(), end + Duration::minutes(1)).await;
-    h.jobs.tick(h.as_ref(), end + Duration::minutes(2) + Duration::seconds(1)).await;
+    h.jobs
+        .tick(
+            h.as_ref(),
+            end + Duration::minutes(2) + Duration::seconds(1),
+        )
+        .await;
     assert_eq!(h.sends.lock().unwrap().len(), 1, "no run while it is down");
 
     // It returns: one run, and only one.
     *h.net.lock().unwrap() = true;
-    h.jobs.tick(h.as_ref(), end + Duration::minutes(4) + Duration::seconds(2)).await;
-    assert_eq!(h.sends.lock().unwrap().len(), 2, "the run happens once more");
+    h.jobs
+        .tick(
+            h.as_ref(),
+            end + Duration::minutes(4) + Duration::seconds(2),
+        )
+        .await;
+    assert_eq!(
+        h.sends.lock().unwrap().len(),
+        2,
+        "the run happens once more"
+    );
     h.jobs.tick(h.as_ref(), end + Duration::minutes(5)).await;
     assert_eq!(h.sends.lock().unwrap().len(), 2, "and not again");
 

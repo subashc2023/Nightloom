@@ -72,8 +72,10 @@ pub(crate) async fn dream(
     safe_mode: Option<bool>,
 ) -> Result<DreamReport, String> {
     let Some(config) = project::config_dir() else {
-        return dream_once(app, state, power, provider, model, base_url, thinking, binary, safe_mode)
-            .await;
+        return dream_once(
+            app, state, power, provider, model, base_url, thinking, binary, safe_mode,
+        )
+        .await;
     };
     // Awake across the wait too (the attempt takes its own hold as well).
     let _awake = power.acquire();
@@ -458,7 +460,16 @@ pub(crate) async fn capture(
 ) -> Result<CaptureReport, String> {
     let Some(config) = project::config_dir() else {
         return capture_once(
-            app, state, power, provider, model, base_url, thinking, binary, safe_mode, chat,
+            app,
+            state,
+            power,
+            provider,
+            model,
+            base_url,
+            thinking,
+            binary,
+            safe_mode,
+            chat,
             backfill_cap,
         )
         .await;
