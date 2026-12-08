@@ -10,12 +10,16 @@
   import { leftSentence, shortName } from "./rewoundFiles";
   import { tip } from "./tip";
 
+  /** Item 1192d: the aside whose rewind this card is for (its uid) — null: the chat's own. */
+  let { aside = null }: { aside?: string | null } = $props();
   let ticks = $state<Record<string, boolean>>({});
   $effect(() => {
     void app.rewoundWrites;
     ticks = {};
   });
-  const rw = $derived(app.rewoundWrites && app.rewoundWrites.session === app.activeSessionId ? app.rewoundWrites : null);
+  const rw = $derived(
+    app.rewoundWrites && app.rewoundWrites.session === app.activeSessionId && (app.rewoundWrites.aside ?? null) === aside ? app.rewoundWrites : null,
+  );
   const chosen = $derived((rw?.files ?? []).filter((f) => ticks[f.path]).map((f) => f.path));
   const label = (n: number) => (n === 1 ? "1 file" : `${n} files`);
 </script>

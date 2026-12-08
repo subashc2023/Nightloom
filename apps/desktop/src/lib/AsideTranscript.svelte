@@ -44,6 +44,7 @@
   import { modelSeen } from "./modelSeen.svelte";
   // Item 1192b: the chat's asides pill in an aside's tab — a row opens that thread's tab.
   import { openAsideTab, showBranch } from "./asideSidebar.svelte";
+  import { seedToolImages } from "./toolImages.svelte";
 
   /**
    * An aside's thread, drawn by the chat's own transcript (item 674,
@@ -367,6 +368,10 @@
     warmChat: open ? owner : null,
     // Item 1192b: the chat's ☾ n pill over an aside's tab, as over the chat; a row opens that thread's tab.
     asidesPill: frame === "full" && open && owner ? { onbring: (id: number) => void openAsideTab(owner, id) } : null,
+    // ~~Item 1192d (his blocker 2500): `nested` — Ask aside on a passage of this aside as a sibling off the chat~~ —
+    // merge 2026-12-07: item 1220's nested aside (`askFrom`, it branches from this aside) stands; blocker 2565.
+    // Item 1192d: its Rewind's Files card (what nothing could put back), drawn here as the chat draws its own.
+    rewoundAside: aside.uid ?? null,
     // Item 1192b: the 85% stop card in an aside's tab (the card frame floats over the chat, which draws it).
     budgetStop: frame === "full",
     // Item 1192c: the chat's greyed tools and reasons on a ChatGPT or Gemini chat (`off` in transcript/logic).
@@ -388,6 +393,11 @@
           }
         : null;
     },
+  });
+  // Item 1192d: the screenshots its tools returned, kept from the stream (no session file to read them from), go
+  // where the shared tool rows look — drawn under each row as the chat draws its own.
+  $effect(() => {
+    for (const t of aside.turns) for (const [id, got] of Object.entries(t.toolImages ?? {})) seedToolImages(id, got);
   });
   const View = $derived(classic() ? TranscriptClassic : Transcript);
   $effect(() => {

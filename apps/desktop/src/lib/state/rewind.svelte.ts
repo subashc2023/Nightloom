@@ -363,13 +363,13 @@ export interface FilesDone {
 
 /** Item 1153: his files a rewind left as they were, for the card — never
  *  Nightloom's own bookkeeping. */
-function leaveFor(chat: string | null, written: RewoundWrite[], paths: string[]): void {
+function leaveFor(chat: string | null, written: RewoundWrite[], paths: string[], aside?: string): void {
   const files: RewoundWrite[] = [];
   for (const p of paths) {
     if (isBookkeeping(p) || files.some((f) => f.path === p)) continue;
     files.push(written.find((w) => w.path === p) ?? { path: p, how: "edited", tool: "" });
   }
-  app.rewoundWrites = files.length > 0 ? { session: chat, workspace: app.connection?.workspace ?? null, files, done: null } : null;
+  app.rewoundWrites = files.length > 0 ? { session: chat, workspace: app.connection?.workspace ?? null, files, done: null, ...(aside ? { aside } : {}) } : null;
 }
 
 /** Item 1153: put the snapshot's files back at once (every one not
@@ -411,7 +411,7 @@ async function restoreNow(card: RewindRestore, ticked: (f: RestoreFile) => boole
 /** Item 1153: no snapshot holds the turn's files — files it made go to the
  *  trash (`~/.nightloom/rewound`, emptied after 30 days); files its Edit
  *  calls changed are undone from them; the rest of his is asked about. */
-async function withoutSnapshot(written: RewoundWrite[], edits: { edits: ToolEdit[]; whole: string[] }): Promise<FilesDone | null> {
+async function withoutSnapshot(written: RewoundWrite[], edits: { edits: ToolEdit[]; whole: string[] }, aside?: string): Promise<FilesDone | null> {
   const chat = app.activeSessionId;
   const workspace = app.connection?.workspace ?? null;
   if (written.length === 0) return null;
@@ -435,7 +435,7 @@ async function withoutSnapshot(written: RewoundWrite[], edits: { edits: ToolEdit
   } catch (e) {
     addToast(`Could not rewind the files: ${String(e)}`);
   }
-  leaveFor(chat, written, left);
+  leaveFor(chat, written, left, aside);
   if (put + trashed === 0) return null;
   return {
     line: filesLine(put, trashed),
@@ -595,4 +595,20 @@ function lastMarker(kind: SessionEvent["event"]): number {
     if (app.events[i].event === kind) return i;
   }
   return -1;
+}
+
+/**
+ * Item 1192d: an aside's Rewind puts back the files its rewound exchanges changed, as the chat's does — an aside's
+ * fork keeps no snapshot, so from its own calls (`withoutSnapshot`: files it made to the trash, its Edit calls
+ * undone); what nothing can put back goes to the aside's own Files card (`RewoundWrites.aside`). `events` are the
+ * aside's (`asideEvents`), `from` the first rewound one. Null when it changed nothing or nothing went back.
+ */
+export async function rewindAsideFiles(aside: string, events: SessionEvent[], from: number): Promise<FilesDone | null> {
+  if (from < 0 || from >= events.length) return null;
+  const live = events.map(() => true);
+  const written = rewoundWrites(events, live, from);
+  if (written.length === 0) return null;
+  // A later rewind's card replaces this one, as the chat's do.
+  app.rewoundWrites = null;
+  return withoutSnapshot(written, rewoundEdits(events, live, from), aside);
 }

@@ -914,7 +914,7 @@
       </div>
     {/if}
     <!-- Item 1153: only his files nothing could put back; plain words, short names. -->
-    {#if T.isChat}<RewoundFilesCard />{/if}
+    {#if T.isChat || T.src.rewoundAside}<RewoundFilesCard aside={T.src.rewoundAside ?? null} />{/if}
     <!-- Not connected, and why (item 261): a failed connect used to leave
          every chat saying "not connected" with nothing to press but a
          relaunch. One Retry connects again with the rail as it is. -->

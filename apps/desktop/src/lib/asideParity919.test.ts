@@ -96,10 +96,14 @@ const DECISIONS: Record<string, string> = {
   "T.isChat && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms > BudgetStopCard": "within: T.isChat && app.busy && app.budgetSession && app.turnBudget?.pending_since_ms",
   "T.isChat && app.error": "counterpart: lib/AsideTranscript.svelte :: aside-stalled",
   // ~~"counterpart: lib/AsideTranscript.svelte :: rewind"~~ — item 1192
-  "T.isChat && app.rewindRestore && !app.rewindRestore.auto && app.rewindRestore.session === app.activeSessionId": "gap: rewoundWrites",
+  // ~~"gap: rewoundWrites"~~ — item 1192d: since item 1153 this card is never drawn (every restore runs at once, `auto`);
+  // an aside's Rewind puts its files back at once the same way, from its own calls (its fork keeps no snapshot).
+  "T.isChat && app.rewindRestore && !app.rewindRestore.auto && app.rewindRestore.session === app.activeSessionId": "counterpart: lib/asideRewind.svelte.ts :: rewindAsideFiles(uid, ev.events, from)",
   // Item 1153: the card is its own component now (same decision as before).
   // ~~"n/a: the rewound files are the chat's checkpoints; an aside's changes go to the chat as a note (775)"~~ — item 1192
-  "T.isChat > RewoundFilesCard": "gap: rewoundWrites",
+  // ~~"T.isChat > RewoundFilesCard": "gap: rewoundWrites"~~ — item 1192d: the condition reads `T.isChat || T.src.rewoundAside`.
+  "T.isChat || T.src.rewoundAside": "counterpart: lib/AsideTranscript.svelte :: rewoundAside: aside.uid ?? null",
+  "T.isChat || T.src.rewoundAside > RewoundFilesCard": "within: T.isChat || T.src.rewoundAside",
   "T.isChat && !app.connection && app.connectError && !app.connecting":
     "counterpart: lib/AsideTranscript.svelte :: An aside is answered by Claude Code — connect it to ask",
   // Item 1120: a ChatGPT (Codex) chat's plan-limit line. Asides run on Claude only (`engineCaps` asides).
@@ -121,7 +125,10 @@ const DECISIONS: Record<string, string> = {
   // ~~"n/a: an aside is not a chat; `runFrom` names the chat it belongs to"~~ — item 1192
   "source.chat": "counterpart: lib/AsideTranscript.svelte :: runFrom: { chat: owner",
   // ~~"n/a: an aside forks the chat's session and keeps no session of its own (081)"~~ — item 1192
-  "source.cliSession": "gap: toolImages",
+  // ~~"gap: toolImages"~~ — item 1192d: the aside's fork writes no session file, so its translator keeps the images
+  // from the stream (Rust `Translator::keep_images`, `AsideResult.tool_images`); the aside seeds them where the shared
+  // tool rows look.
+  "source.cliSession": "counterpart: lib/AsideTranscript.svelte :: seedToolImages(id, got)",
   // ~~"n/a: an aside's answer is drawn under the model it ran on once it lands (283); its composer's picker shows the pick meanwhile"~~ — item 1192
   // ~~"gap: liveModel"~~ — item 1192b: the aside hands its live model (AsideTranscript `liveModel:`).
   "source.liveModel": "counterpart: lib/AsideTranscript.svelte :: liveModel: asking ?",

@@ -69,6 +69,12 @@ pub(crate) struct AsideResult {
     /// limit — the window draws the chat's plan-limit line under it.
     #[serde(skip_serializing_if = "Option::is_none")]
     codex_limit: Option<nightloom_service::codex::CodexLimit>,
+    /// Item 1192d: the screenshots and images its tools returned, by call id
+    /// — the fork writes no session file, so the window keeps these with the
+    /// exchange and draws them under the tool rows as the chat draws its own.
+    #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
+    tool_images:
+        std::collections::HashMap<String, nightloom_service::agent::cli_session::ToolResultImages>,
 }
 
 /// A piece of an aside's answer as it streams (nightshift backlog 128):
@@ -723,6 +729,7 @@ pub(crate) async fn ask_aside(
         suggestion,
         council_blocks,
         codex_limit: None,
+        tool_images: outcome.tool_images,
     })
 }
 
@@ -1299,6 +1306,7 @@ async fn ask_codex(
         suggestion: None,
         council_blocks: Vec::new(),
         codex_limit: out.limit,
+        tool_images: Default::default(),
     })
 }
 
@@ -1439,5 +1447,6 @@ async fn ask_gemini(
         suggestion: None,
         council_blocks: Vec::new(),
         codex_limit: None,
+        tool_images: Default::default(),
     })
 }

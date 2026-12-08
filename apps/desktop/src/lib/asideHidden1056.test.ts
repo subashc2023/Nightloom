@@ -43,8 +43,9 @@ describe("1056: nothing is hidden from asides without his answered blocker", () 
   // 17 since item 1192c: prewarm closed.
   // 16 since item 1192c: versions closed.
   // 14 since item 1192c: logLines and nextChat approved (his blocker 2499); chatgptOnly built, narrowed to chatgptMidTurn.
-  // 12 since item 1220 (2026-12-06): askAsideInAside and heldPassage closed.
-  const ASIDE_GAPS_MAX = 12;
+  // 12 since item 1220 (2026-12-06): askAsideInAside and heldPassage closed. 9 since item 1192d (merge 2026-12-07):
+  // chatgptMidTurn approved (his blocker 2502); toolImages and rewoundWrites closed.
+  const ASIDE_GAPS_MAX = 9;
   it("1192: ASIDE_GAPS may only shrink, and every gap is still used by a parity row", () => {
     expect(Object.keys(ASIDE_GAPS).length, "ASIDE_GAPS grew — give the aside the feature, or ask him (a blocker)").toBeLessThanOrEqual(ASIDE_GAPS_MAX);
     for (const [k, words] of Object.entries(ASIDE_GAPS)) expect(words.length, k).toBeGreaterThan(20);

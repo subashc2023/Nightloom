@@ -34,6 +34,7 @@ const his = (key: string, blocker: number): Where => ({ in: "mainOnly", why: APP
 const APPROVED_WHY: Record<string, string> = {
   logLines: "the chat's own log lines (continued-from, dividers, session cut, 'left it?') — an aside has no log of its own (his blocker 2499)",
   nextChat: "the next-chat hand-off line — read from the chat's lineage; an aside has none (his blocker 2499)",
+  chatgptMidTurn: "ChatGPT chat: Rewind, Edit and Redo greyed at a message sent into a running reply — an aside's box queues behind its running answer, so none is ever sent into one (his blocker 2502)",
 };
 const asideOnly: Where = { in: "asideOnly" };
 
@@ -85,12 +86,14 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "approval prompts, answer hand-back": shared,
   // ~~gap("budgetStop")~~ — item 1192b: drawn in an aside's tab too (its card floats over the chat, which draws it).
   "budget stop card": shared,
-  "rewound-writes card": gap("rewoundWrites"),
-  "rewind restore-files card (item 765)": gap("rewoundWrites"),
+  // ~~gap("rewoundWrites")~~ ×2 — item 1192d: an aside's Rewind puts back the files its exchanges changed (from its own
+  // calls; its fork keeps no snapshot) and draws the same Files card for what nothing could put back.
+  "rewound-writes card": shared,
+  "rewind restore-files card (item 765)": shared,
   // ~~gap("chatgptOnly")~~ ×3 — item 1192c: a ChatGPT chat's aside draws the plan-limit line (source `planLimit`) and
   // greys Remove and Fork helpers with the chat's reasons (source `offWhy`); the mid-turn greying is narrowed.
   "message tools greyed on a ChatGPT chat, with the reason (item 1120)": shared,
-  "Rewind, Edit and Redo greyed at a message sent into a running reply on a ChatGPT chat (1121 review)": gap("chatgptMidTurn"),
+  "Rewind, Edit and Redo greyed at a message sent into a running reply on a ChatGPT chat (1121 review)": his("chatgptMidTurn", 2502),
   "ChatGPT plan-limit line (item 1120)": shared,
   // ~~"subagent groups, council chip, next-chat hand-off": gap("subagents")~~ — item 1192b: split.
   "subagent groups, council chip": shared,
@@ -101,7 +104,9 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   // Item 1192b: the model under a live answer (the aside's pick, else the chat's), and the chat's ☾ n asides pill in an aside's tab.
   "model name under a live answer": shared,
   "asides pill (☾ n) over the column": shared,
-  "tool-result images": gap("toolImages"),
+  // ~~gap("toolImages")~~ — item 1192d: kept from the aside's stream (its fork has no session file) and drawn by the
+  // same ToolImagesView under the tool row.
+  "tool-result images": shared,
   // ~~mainOnly("the chat's cache; the aside rides it")~~ — item 1192: an open gap (the box's chip is not the line).
   // ~~gap("keepWarmNotice")~~ — item 1192b: the line under an aside's latest message, for its chat's cache (`warmChat`).
   "keep-warm notice": shared,

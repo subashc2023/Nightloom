@@ -1234,7 +1234,8 @@
   // Backlog 383: after *Stay here* the card can come back before the re-ask mark.
   // Under handoffHere's own conditions too (review 2026-10-18): on an
   // engine that shows no card, the button would reopen nothing.
-  const handoffStayed = $derived(handoffHere && !aside && handoff.stage === "idle" && handoff.dismissedAt > 0);
+  // Item 1192d: ~~`&& !aside`~~ — an aside's box offers it too, as it draws the card itself (asides mirror the chat).
+  const handoffStayed = $derived(handoffHere && handoff.stage === "idle" && handoff.dismissedAt > 0);
   // Backlog 436: the mark the notice is compared to — the chat's own
   // percent, else the Settings percent or the 300k cap, whichever is first.
   const handoffThresholdPct = $derived(Math.round(mark(app.activeSessionId, handoff.limit) * 100));

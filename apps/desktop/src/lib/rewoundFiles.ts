@@ -41,6 +41,8 @@ export interface RewoundWrites {
   /** Item 1153: where the card's trash went, and how its Undo puts them back. */
   folder?: string | null;
   back?: PutBack[];
+  /** Item 1192d: the aside whose rewind left them (its `uid`) — the card shows in that aside, not the chat. */
+  aside?: string;
 }
 
 const FILE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);

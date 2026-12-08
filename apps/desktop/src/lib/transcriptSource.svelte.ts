@@ -146,6 +146,9 @@ export interface TranscriptSource {
   /** Item 1192b: the chat's asides pill (☾ n) over this column, with what a row's click does here — an aside tab
    *  opens that thread's tab. Absent: the chat's own pill, drawn by its AsideLayer. */
   asidesPill?: { onbring: (id: number) => void } | null;
+  /** Item 1192d: this aside's uid — its Rewind's Files card (what nothing could put back) is drawn here. Absent: the
+   *  chat's own card, drawn in the chat. */
+  rewoundAside?: string | null;
   /** Item 1192b: the 85% stop card is drawn here too (an aside tab is a screen he may be on while the chat's call
    *  waits). Absent: the open chat's alone. */
   budgetStop?: boolean;
