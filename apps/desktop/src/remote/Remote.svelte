@@ -54,6 +54,9 @@
     foldAside,
     parseAsideEvent,
     parseAsideAsk,
+    parseAsideStart,
+    takeAsideStart,
+    askingFromList,
     phoneCardExtras,
     parseCacheEvent,
     pastAsides,
@@ -1321,6 +1324,20 @@
           hostWarm = { ...hostWarm, [told.chat]: told.warmUntil };
           break;
         }
+        // Item 1228: an aside the Mac started (his own at the Mac too) — the phone sees every aside of the chat.
+        const begun = parseAsideStart(data);
+        if (begun) {
+          const cur = asides[begun.chat];
+          let a = takeAsideStart(cur, begun);
+          if (a !== cur) {
+            for (const e of asideEarly) a = foldAside(a, e.ev);
+            asideEarly = asideEarly.filter((e) => e.ev.seq !== begun.seq);
+            asides = { ...asides, [begun.chat]: a };
+            // The one it replaces goes to Earlier asides.
+            if (sheet === "aside" && chatId === begun.chat) void readAsidePast(begun.chat);
+          }
+          break;
+        }
         // Wave 2C: an aside's answer streaming in (patch note 2C→2A).
         const ev = parseAsideEvent(data);
         if (!ev) break;
@@ -1338,7 +1355,8 @@
           next[chat] = b;
         }
         asides = next;
-        if (ended && sheet !== "aside") note(ended.state === "done" ? "The aside answered — open it from the chat's ⋯" : "The aside stopped");
+        // Item 1228: only for one asked here — his asides at the Mac say nothing on the phone.
+        if (ended && !ended.mac && sheet !== "aside") note(ended.state === "done" ? "The aside answered — open it from the chat's ⋯" : "The aside stopped");
         break;
       }
       default:
@@ -3355,9 +3373,21 @@
     asideProblem = null;
     asidePast = null;
     sheet = "aside";
+    await readAsidePast(chatId);
+  }
+
+  /** The sheet's Earlier asides for `chat`; item 1228: and an aside still answering there (asked on the Mac before
+   *  this page was told) becomes the sheet's live one. */
+  async function readAsidePast(chat: string) {
     if (!chatClient || !hasFeature(remote, "aside")) return;
     try {
-      asidePast = pastAsides(await chatClient.asides(chatId), asides[chatId]?.seq ?? null);
+      const list = await chatClient.asides(chat);
+      const cur = asides[chat];
+      if (!cur || cur.state !== "asking") {
+        const live = askingFromList(chat, list);
+        if (live && live.seq !== cur?.seq) asides = { ...asides, [chat]: live };
+      }
+      if (chatId === chat) asidePast = pastAsides(list, asides[chat]?.seq ?? null);
     } catch {
       // A host without the list: the sheet leaves "Earlier asides" out.
     }
@@ -3378,7 +3408,12 @@
         asideProblem = `${HostWord} took the question but did not say which answer is its — look on ${hostWord}.`;
         return true;
       }
-      let a: Aside = { chat, seq: started.seq, thread: started.thread, question: text, answer: "", state: "asking" };
+      // Item 1228: the Mac's start can come before the 202 — then it is this one, asked here.
+      const told = asides[chat];
+      let a: Aside =
+        told && told.seq === started.seq
+          ? { ...told, question: text, mac: false }
+          : { chat, seq: started.seq, thread: started.thread, question: text, answer: "", state: "asking" };
       // What streamed before the 202 arrived.
       for (const e of asideEarly) a = foldAside(a, e.ev);
       asideEarly = asideEarly.filter((e) => e.ev.seq !== started.seq);

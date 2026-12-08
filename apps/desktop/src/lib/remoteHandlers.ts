@@ -32,7 +32,8 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { layout } from "./layout.svelte";
 import * as api from "./api";
 import { pastOf } from "./asideHistory.svelte";
-import { storeSegs } from "./asides"; // Item 1201: an aside's calls, for the phone
+import { phoneAsideEnd } from "./asidePhone"; // Items 1201 + 1228: an aside's end (and its calls), for the phone
+import { storeSegs } from "./asides"; // Item 1201: an aside's calls, for the phone's rows
 import {
   app,
   applyDraft,
@@ -932,15 +933,8 @@ function endOf(chat: string, thread: number, seq: number): AsideEvent {
   const t = asidesOf(chat)
     .find((a) => a.id === thread)
     ?.turns.find((u) => u.seq === seq);
-  const answer = t ? (t.answer ?? t.partial) : "";
-  // Item 1201: the answer's calls go with its end, so the phone's sheet draws them as the chat's.
-  const kept = t ? storeSegs(t.segments, answer) : null;
-  const segs = kept && kept.length > 0 ? { segs: kept } : {};
-  if (t && !t.cancelled && t.error === null) {
-    return { kind: "done", chat, thread, seq, answer, is_error: false, cost_usd: null, ...segs };
-  }
-  const cancelled = !t || t.cancelled;
-  return { kind: "error", chat, thread, seq, error: t?.error ?? "the aside was cancelled", answer, cancelled, ...segs };
+  // Item 1228: one reading for the phone's asides and the Mac's own (`asidePhone.ts`).
+  return phoneAsideEnd(chat, thread, seq, t ?? null);
 }
 
 /**
