@@ -40,6 +40,12 @@ const EXEMPT_HOOKS: &[(&str, &str)] = &[
         crate::home::drive::GATE_MATCHER,
         "as before 1195: a gate's card from a side process has no turn waiting on it (blocker 2514)",
     ),
+    // Merge 2026-12-07 (w-merge6): item 1204's gate rides on the brief as
+    // request_secret's does; kept out of an aside on the same ground.
+    (
+        crate::saved_login::GATE_MATCHER,
+        "item 1204's gate, as request_secret's: a gate's card from a side process has no turn waiting on it (blocker 2514)",
+    ),
 ];
 
 /// Command-line flags the chat has and an aside does not (or the other
