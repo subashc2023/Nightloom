@@ -54,6 +54,7 @@
     foldAside,
     parseAsideEvent,
     parseAsideAsk,
+    phoneCardExtras,
     parseCacheEvent,
     pastAsides,
     searchGroupLabel,
@@ -3922,6 +3923,12 @@
     // The note rides as the deny reason; with an accepting button it is
     // the next message, as the desktop's card does it (`routeNote`).
     const reason = decision === "deny" ? text || fallback : undefined;
+    // Item 1228: an aside's card goes at once (the Mac's `call: null` follows); a second tap sends nothing.
+    if (req.aside !== undefined) {
+      const nextCards = { ...asideCards };
+      delete nextCards[req.aside];
+      asideCards = nextCards;
+    }
     if (sameHost) remote = { ...remote, pending: remote.pending.filter((p) => p.id !== req.id) };
     else if (otherState) otherState = { ...otherState, pending: otherState.pending.filter((p) => p.id !== req.id) };
     try {
@@ -4089,24 +4096,199 @@
 {/snippet}
 
 {#snippet asideCard()}
-  <!-- Item 1217: the card the phone's aside waits on (asides mirror the chat) — a secret is typed here, as in the chat. -->
+  <!-- Item 1217 + 1228: the card the phone's aside waits on, in full — the chat's own card (asides mirror the chat); its
+       answer goes to the aside alone (the Mac's `resolveAsideApproval`). -->
   {@const a = chatId ? asides[chatId] : null}
   {@const req = a ? asideCards[a.seq] : undefined}
   {#if a && req}
     {@const sreq = { ...req, chat: req.chat ?? chatId ?? undefined }}
-    {#if cardKind(sreq) === "secret"}
-      <SecretAsk
-        input={sreq.input}
-        onuse={(name, value, keepAt) => useSecret(sreq, name, value, keepAt)}
-        ondecline={() => void answer(sreq, "deny", undefined, undefined, SECRET_DECLINED)}
-        bw={bitwardenFor(sreq)}
-        onstored={(keepAt) => storedSecret(sreq, keepAt)}
-      />
+    {@const kind = cardKind(sreq)}
+    <section class="card aside-card" class:gate={kind === "call" || kind === "playwright"} data-approval={sreq.id} data-aside-card={kind} tabindex="-1" use:keyPicks={{ pick: ".actions .btn:not(.quiet)" }} in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}>
+      {@render cardBody(sreq)}
+    </section>
+  {/if}
+{/snippet}
+
+{#snippet cardBody(req: ApprovalRequest)}
+  <!-- Item 1228: one card, in the chat and in an aside (asides mirror the chat); `ex` drops what an aside's answer cannot carry. -->
+  {@const kind = cardKind(req)}
+  {@const ex = phoneCardExtras(req)}
+  {#if kind === "question" && formGone[req.id]}
+    <!-- Item 1056 (blocker 2407): the dismissed form's line (1032's phone look). -->
+    <div class="form-folded" data-form-dismissed={req.id}>
+      1 question dismissed · <button type="button" class="nl-ask-show" onclick={() => showForm(req.id)}>show</button>
+    </div>
+  {:else if kind === "question"}
+    <button type="button" class="form-x" data-form-x aria-label="Dismiss this question without answering" onclick={() => dismissForm(req)}>×</button>
+    <!-- 354: the desktop's question form — tabs on top, the questions inline, Next, the tab following
+         the scroll, previews (AskQuestions). The note, Answer and Skip stay this card's own. -->
+    <AskQuestions
+      questions={questions(req)}
+      idBase="r-{req.id}"
+      picks={picks[req.id] ?? {}}
+      others={others[req.id] ?? {}}
+      ontoggle={(i, label, multi) => toggle(req.id, i, label, multi)}
+      onother={(i, v) => (others = { ...others, [req.id]: { ...(others[req.id] ?? {}), [i]: v } })}
+      notes={optNotes[req.id] ?? {}}
+      onnote={(i, label, v) =>
+        (optNotes = { ...optNotes, [req.id]: { ...(optNotes[req.id] ?? {}), [i]: { ...(optNotes[req.id]?.[i] ?? {}), [label]: v } } })}
+      onenter={() => {
+        // Item 974 (a hardware keyboard): Enter on the card answers once every question is.
+        if (answered(req)) answer(req, "allow", questionAnswer(req.input, picks[req.id] ?? {}, others[req.id] ?? {}, optNotes[req.id] ?? {}));
+      }}
+    />
+    {#if ex.note}<input type="text" placeholder="A note (goes as your next message)" bind:value={notes[req.id]} />{/if}
+    <div class="actions">
+      <button class="btn accent" disabled={!answered(req)} onclick={() => answer(req, "allow", questionAnswer(req.input, picks[req.id] ?? {}, others[req.id] ?? {}, optNotes[req.id] ?? {}))}>Answer</button>
+      <button class="btn" onclick={() => answer(req, "deny", undefined, undefined, "the user skipped the question")}>Skip</button>
+    </div>
+  {:else if kind === "plan"}
+    <div class="card-head">The plan</div>
+    {#if planOf(req)}<div class="md plan">{@html renderMarkdown(planOf(req)!)}</div>{/if}
+    {#if ex.note}<input type="text" placeholder="A note (why, or what to change)" bind:value={notes[req.id]} />{/if}
+    {#if ex.planThen}
+      <div class="seg" role="radiogroup" aria-label="After approval">
+        <span>After approval</span>
+        <button class:on={(planThen[req.id] ?? "ask") === "ask"} onclick={() => (planThen = { ...planThen, [req.id]: "ask" })}>Ask</button>
+        <button class:on={planThen[req.id] === "auto"} onclick={() => (planThen = { ...planThen, [req.id]: "auto" })}>Auto</button>
+      </div>
+    {/if}
+    <div class="actions">
+      <button class="btn accent" onclick={() => answer(req, "allow", req.input, ex.planThen ? (planThen[req.id] ?? "ask") : undefined)}>Approve</button>
+      <button class="btn" onclick={() => answer(req, "deny", undefined, undefined, KEEP_PLANNING)}>Keep planning</button>
+    </div>
+  {:else if kind === "secret"}
+    <!-- 766: the chat asks for a secret; typed here, never in the chat. -->
+    <SecretAsk
+      input={req.input}
+      onuse={(name, value, keepAt) => useSecret(req, name, value, keepAt)}
+      ondecline={() => void answer(req, "deny", undefined, undefined, SECRET_DECLINED)}
+      bw={bitwardenFor(req)}
+      onstored={(keepAt) => storedSecret(req, keepAt)}
+    />
+  {:else if kind === "drive"}
+    <!-- 872 step 5: Home asks him to take the page — only the Mac's card can; here he is told, and may set it aside. -->
+    <div class="card-head" data-card-kind="drive">{DRIVE_HEAD}</div>
+    <div class="args">
+      <div class="arg"><span class="key">what to do there</span><pre>{driveWhy(req.input) ?? DRIVE_NO_WHY}</pre></div>
+    </div>
+    <p class="card-note" data-drive-phone>{DRIVE_PHONE}</p>
+    {#if req.back || (setAside[chatId ?? ""] ?? []).includes(asideKey(req.name, req.input))}
+      <p class="card-note" data-aside-back>Back again — this was set aside earlier. It waits for you now.</p>
+    {/if}
+    <div class="actions">
+      {#if ex.later && hasFeature(chatState ?? remote, "later")}
+        <button class="btn accent" data-act="later" onclick={() => answer(req, "later")}>Later</button>
+      {/if}
+      <button class="btn" data-act="drive-decline" onclick={() => answer(req, "deny", undefined, undefined, DRIVE_DECLINED)}>Decline</button>
+    </div>
+  {:else if kind === "stuck"}
+    <!-- 784: a run nobody watched repeated itself and was paused; the Mac's card. -->
+    {@const sv = stuckView(req.input, req.reason)}
+    <div class="card-head">{sv.sentence}</div>
+    <p class="card-note">
+      {#if sv.job}The job <b>{sv.job}</b> ran with nobody watching, so it stopped here. Nothing is being spent.{:else}This chat ran with nobody
+        watching, so it stopped here. Nothing is being spent.{/if}
+    </p>
+    <div class="args">
+      {#if sv.ran}<div class="arg"><span class="key">it ran</span><pre>{sv.ran}</pre></div>{/if}
+      {#if sv.result}<div class="arg"><span class="key">{sv.error ? "and got this error" : "and got this"} each time</span><pre>{sv.result}</pre></div>{/if}
+    </div>
+    <div class="actions">
+      <button class="btn accent" data-act="continue" onclick={() => answer(req, "allow")}>Continue</button>
+      <button class="btn danger" data-act="stop" onclick={() => answer(req, "deny", undefined, undefined, "stopped: it looked stuck")}>Stop</button>
+    </div>
+    <p class="card-note">{sv.then} Stop: the run ends; what it did stays in the chat.</p>
+  {:else if kind === "playwright"}
+    <!-- 367: Playwright, Claude's own browser — the desktop's card. -->
+    {@const act = playwrightAction(req.name, req.input)}
+    <div class="card-head">Claude wants to use its own browser (Playwright)</div>
+    <div class="args">
+      <div class="arg"><span class="key">the model's reason</span><pre>{req.reason ?? "The model wrote nothing before the call."}</pre></div>
+      <div class="arg"><span class="key">the action</span><pre>{act.tool}{act.target ? `  ${act.target}` : ""}</pre></div>
+    </div>
+    {#if ex.note}<input type="text" placeholder="A note (the reason, if denied)" bind:value={notes[req.id]} />{/if}
+    <div class="actions">
+      {#each PLAYWRIGHT_BUTTONS.filter((b) => ex.always || b.decision !== "always") as b (b.decision)}
+        <button
+          class="btn"
+          class:accent={b.decision === "allow"}
+          class:danger={b.decision === "deny"}
+          onclick={() => answer(req, b.decision, undefined, undefined, PLAYWRIGHT_DECLINED)}>{b.label}</button
+        >
+      {/each}
+      {#if ex.later && hasFeature(chatState ?? remote, "later")}
+        <button class="btn" data-act="later" onclick={() => answer(req, "later")}>Later</button>
+      {/if}
+    </div>
+  {:else}
+    <!-- 783: a read-only chat's own cards — a connector action that is not a plain read, and remember as a proposal. -->
+    {#if req.kind === "remember"}
+      <div class="card-head" data-card-kind="remember">Remember this?</div>
+      <p class="card-note">This chat is read-only, so Claude asks before it adds to your memory.</p>
+    {:else if req.kind === "home_write"}
+      <div class="card-head" data-card-kind="home_write">Let Home <b>{connectorWords(req.name)}</b>?</div>
+      <p class="card-note">Home changes your mail, calendar or reminders only on your tap — this one change, once. The next one asks again.</p>
+    {:else if req.kind === "connector"}
+      <div class="card-head" data-card-kind="connector">Let <b>{connectorWords(req.name)}</b> run?</div>
+      <p class="card-note">This chat is read-only, and this connector action's name does not say whether it only reads or also changes something.</p>
     {:else}
-      <p class="aside-wait" data-aside-card={sreq.name}>This aside waits for your answer on the Mac ({sreq.name}).</p>
+      <div class="card-head">Allow <b>{req.name}</b>?</div>
+    {/if}
+    {#if req.back || (setAside[chatId ?? ""] ?? []).includes(asideKey(req.name, req.input))}
+      <p class="card-note" data-aside-back>Back again — this was set aside earlier. It waits for you now.</p>
+    {/if}
+    <div class="args">
+      {#each fields(req.input) as f (f.key)}
+        <div class="arg"><span class="key">{f.key}</span><pre>{f.value}</pre></div>
+      {/each}
+    </div>
+    {#if ex.note}<input type="text" placeholder="A note (the reason, if denied)" bind:value={notes[req.id]} />{/if}
+    <div class="actions">
+      {#if req.kind === "remember"}
+        <button class="btn accent" data-act="allow" onclick={() => answer(req, "allow")}>Remember it</button>
+        <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Don’t</button>
+      {:else if req.kind === "home_write"}
+        <button class="btn accent" data-act="allow" onclick={() => answer(req, "allow")}>Allow once</button>
+        <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Deny</button>
+      {:else if isSend(req.name)}
+        <!-- 993d: a send asks every time; no standing allow is offered (the service reads none for one). -->
+        <button class="btn accent" data-act="allow" onclick={() => answer(req, "allow")}>Allow once</button>
+        <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Deny</button>
+      {:else if isIncognitoRead(req.name, req.once)}
+        <!-- 1059: an incognito chat's read is this one item, once; no standing allow. -->
+        <button class="btn accent" data-act="allow" onclick={() => answer(req, "allow")}>Allow once</button>
+        <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Deny</button>
+      {:else if req.kind === "connector"}
+        <button class="btn accent" data-act="allow" onclick={() => answer(req, "allow")}>Allow once</button>
+        {#if ex.always}<button class="btn" data-act="always" onclick={() => answer(req, "always")}>Always</button>{/if}
+        <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Deny</button>
+      {:else}
+        <button class="btn accent" onclick={() => answer(req, "allow")}>Allow</button>
+        {#if ex.always}<button class="btn" data-act="always" onclick={() => answer(req, "always")}>Always</button>{/if}
+        <button class="btn danger" onclick={() => answer(req, "deny")}>Deny</button>
+      {/if}
+    </div>
+    {#if ex.always && req.kind === "connector"}
+      <p class="card-note">Always: it runs without asking in every read-only chat, on the Mac and Away. Take it back under Rules.</p>
+    {/if}
+    {#if ex.later}
+      <!-- 743: set it aside — the turn does the rest and asks again at the end; and the rules in force. -->
+      <div class="actions later-row">
+        {#if hasFeature(chatState ?? remote, "later")}
+          <button class="btn" data-act="later" onclick={() => answer(req, "later")}>Later</button>
+        {/if}
+        {#if hasFeature(chatState ?? remote, "rules")}
+          <button class="btn quiet" data-act="rules" onclick={openRules}>Rules</button>
+        {/if}
+      </div>
+      {#if hasFeature(chatState ?? remote, "later")}
+        <p class="card-note">Later: Claude does the rest of the task without this, then asks you again at the end.</p>
+      {/if}
     {/if}
   {/if}
 {/snippet}
+
 
 {#snippet toolBox(all: ToolRow[], key: string, running: boolean, row: Row | null = null)}
   <!-- Item 977: the tool-call view (the chat menu sets it, kept across reloads) leaves calls out; a box with
@@ -4690,176 +4872,7 @@
       {#each pendingHere as req (req.id)}
         {@const kind = cardKind(req)}
         <section class="card" class:gate={kind === "call" || kind === "playwright"} data-approval={req.id} tabindex="-1" use:keyPicks={{ pick: ".actions .btn:not(.quiet)" }} in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}>
-          {#if kind === "question" && formGone[req.id]}
-            <!-- Item 1056 (blocker 2407): the dismissed form's line (1032's phone look). -->
-            <div class="form-folded" data-form-dismissed={req.id}>
-              1 question dismissed · <button type="button" class="nl-ask-show" onclick={() => showForm(req.id)}>show</button>
-            </div>
-          {:else if kind === "question"}
-            <button type="button" class="form-x" data-form-x aria-label="Dismiss this question without answering" onclick={() => dismissForm(req)}>×</button>
-            <!-- 354: the desktop's question form — tabs on top, the questions inline, Next, the tab following
-                 the scroll, previews (AskQuestions). The note, Answer and Skip stay this card's own. -->
-            <AskQuestions
-              questions={questions(req)}
-              idBase="r-{req.id}"
-              picks={picks[req.id] ?? {}}
-              others={others[req.id] ?? {}}
-              ontoggle={(i, label, multi) => toggle(req.id, i, label, multi)}
-              onother={(i, v) => (others = { ...others, [req.id]: { ...(others[req.id] ?? {}), [i]: v } })}
-              notes={optNotes[req.id] ?? {}}
-              onnote={(i, label, v) =>
-                (optNotes = { ...optNotes, [req.id]: { ...(optNotes[req.id] ?? {}), [i]: { ...(optNotes[req.id]?.[i] ?? {}), [label]: v } } })}
-              onenter={() => {
-                // Item 974 (a hardware keyboard): Enter on the card answers once every question is.
-                if (answered(req)) answer(req, "allow", questionAnswer(req.input, picks[req.id] ?? {}, others[req.id] ?? {}, optNotes[req.id] ?? {}));
-              }}
-            />
-            <input type="text" placeholder="A note (goes as your next message)" bind:value={notes[req.id]} />
-            <div class="actions">
-              <button class="btn accent" disabled={!answered(req)} onclick={() => answer(req, "allow", questionAnswer(req.input, picks[req.id] ?? {}, others[req.id] ?? {}, optNotes[req.id] ?? {}))}>Answer</button>
-              <button class="btn" onclick={() => answer(req, "deny", undefined, undefined, "the user skipped the question")}>Skip</button>
-            </div>
-          {:else if kind === "plan"}
-            <div class="card-head">The plan</div>
-            {#if planOf(req)}<div class="md plan">{@html renderMarkdown(planOf(req)!)}</div>{/if}
-            <input type="text" placeholder="A note (why, or what to change)" bind:value={notes[req.id]} />
-            <div class="seg" role="radiogroup" aria-label="After approval">
-              <span>After approval</span>
-              <button class:on={(planThen[req.id] ?? "ask") === "ask"} onclick={() => (planThen = { ...planThen, [req.id]: "ask" })}>Ask</button>
-              <button class:on={planThen[req.id] === "auto"} onclick={() => (planThen = { ...planThen, [req.id]: "auto" })}>Auto</button>
-            </div>
-            <div class="actions">
-              <button class="btn accent" onclick={() => answer(req, "allow", req.input, planThen[req.id] ?? "ask")}>Approve</button>
-              <button class="btn" onclick={() => answer(req, "deny", undefined, undefined, KEEP_PLANNING)}>Keep planning</button>
-            </div>
-          {:else if kind === "secret"}
-            <!-- 766: the chat asks for a secret; typed here, never in the chat. -->
-            <SecretAsk
-              input={req.input}
-              onuse={(name, value, keepAt) => useSecret(req, name, value, keepAt)}
-              ondecline={() => void answer(req, "deny", undefined, undefined, SECRET_DECLINED)}
-              bw={bitwardenFor(req)}
-              onstored={(keepAt) => storedSecret(req, keepAt)}
-            />
-          {:else if kind === "drive"}
-            <!-- 872 step 5: Home asks him to take the page — only the Mac's card can; here he is told, and may set it aside. -->
-            <div class="card-head" data-card-kind="drive">{DRIVE_HEAD}</div>
-            <div class="args">
-              <div class="arg"><span class="key">what to do there</span><pre>{driveWhy(req.input) ?? DRIVE_NO_WHY}</pre></div>
-            </div>
-            <p class="card-note" data-drive-phone>{DRIVE_PHONE}</p>
-            {#if req.back || (setAside[chatId ?? ""] ?? []).includes(asideKey(req.name, req.input))}
-              <p class="card-note" data-aside-back>Back again — this was set aside earlier. It waits for you now.</p>
-            {/if}
-            <div class="actions">
-              {#if hasFeature(chatState ?? remote, "later")}
-                <button class="btn accent" data-act="later" onclick={() => answer(req, "later")}>Later</button>
-              {/if}
-              <button class="btn" data-act="drive-decline" onclick={() => answer(req, "deny", undefined, undefined, DRIVE_DECLINED)}>Decline</button>
-            </div>
-          {:else if kind === "stuck"}
-            <!-- 784: a run nobody watched repeated itself and was paused; the Mac's card. -->
-            {@const sv = stuckView(req.input, req.reason)}
-            <div class="card-head">{sv.sentence}</div>
-            <p class="card-note">
-              {#if sv.job}The job <b>{sv.job}</b> ran with nobody watching, so it stopped here. Nothing is being spent.{:else}This chat ran with nobody
-                watching, so it stopped here. Nothing is being spent.{/if}
-            </p>
-            <div class="args">
-              {#if sv.ran}<div class="arg"><span class="key">it ran</span><pre>{sv.ran}</pre></div>{/if}
-              {#if sv.result}<div class="arg"><span class="key">{sv.error ? "and got this error" : "and got this"} each time</span><pre>{sv.result}</pre></div>{/if}
-            </div>
-            <div class="actions">
-              <button class="btn accent" data-act="continue" onclick={() => answer(req, "allow")}>Continue</button>
-              <button class="btn danger" data-act="stop" onclick={() => answer(req, "deny", undefined, undefined, "stopped: it looked stuck")}>Stop</button>
-            </div>
-            <p class="card-note">{sv.then} Stop: the run ends; what it did stays in the chat.</p>
-          {:else if kind === "playwright"}
-            <!-- 367: Playwright, Claude's own browser — the desktop's card. -->
-            {@const act = playwrightAction(req.name, req.input)}
-            <div class="card-head">Claude wants to use its own browser (Playwright)</div>
-            <div class="args">
-              <div class="arg"><span class="key">the model's reason</span><pre>{req.reason ?? "The model wrote nothing before the call."}</pre></div>
-              <div class="arg"><span class="key">the action</span><pre>{act.tool}{act.target ? `  ${act.target}` : ""}</pre></div>
-            </div>
-            <input type="text" placeholder="A note (the reason, if denied)" bind:value={notes[req.id]} />
-            <div class="actions">
-              {#each PLAYWRIGHT_BUTTONS as b (b.decision)}
-                <button
-                  class="btn"
-                  class:accent={b.decision === "allow"}
-                  class:danger={b.decision === "deny"}
-                  onclick={() => answer(req, b.decision, undefined, undefined, PLAYWRIGHT_DECLINED)}>{b.label}</button
-                >
-              {/each}
-              {#if hasFeature(chatState ?? remote, "later")}
-                <button class="btn" data-act="later" onclick={() => answer(req, "later")}>Later</button>
-              {/if}
-            </div>
-          {:else}
-            <!-- 783: a read-only chat's own cards — a connector action that is not a plain read, and remember as a proposal. -->
-            {#if req.kind === "remember"}
-              <div class="card-head" data-card-kind="remember">Remember this?</div>
-              <p class="card-note">This chat is read-only, so Claude asks before it adds to your memory.</p>
-            {:else if req.kind === "home_write"}
-              <div class="card-head" data-card-kind="home_write">Let Home <b>{connectorWords(req.name)}</b>?</div>
-              <p class="card-note">Home changes your mail, calendar or reminders only on your tap — this one change, once. The next one asks again.</p>
-            {:else if req.kind === "connector"}
-              <div class="card-head" data-card-kind="connector">Let <b>{connectorWords(req.name)}</b> run?</div>
-              <p class="card-note">This chat is read-only, and this connector action's name does not say whether it only reads or also changes something.</p>
-            {:else}
-              <div class="card-head">Allow <b>{req.name}</b>?</div>
-            {/if}
-            {#if req.back || (setAside[chatId ?? ""] ?? []).includes(asideKey(req.name, req.input))}
-              <p class="card-note" data-aside-back>Back again — this was set aside earlier. It waits for you now.</p>
-            {/if}
-            <div class="args">
-              {#each fields(req.input) as f (f.key)}
-                <div class="arg"><span class="key">{f.key}</span><pre>{f.value}</pre></div>
-              {/each}
-            </div>
-            <input type="text" placeholder="A note (the reason, if denied)" bind:value={notes[req.id]} />
-            <div class="actions">
-              {#if req.kind === "remember"}
-                <button class="btn accent" data-act="allow" onclick={() => answer(req, "allow")}>Remember it</button>
-                <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Don’t</button>
-              {:else if req.kind === "home_write"}
-                <button class="btn accent" data-act="allow" onclick={() => answer(req, "allow")}>Allow once</button>
-                <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Deny</button>
-              {:else if isSend(req.name)}
-                <!-- 993d: a send asks every time; no standing allow is offered (the service reads none for one). -->
-                <button class="btn accent" data-act="allow" onclick={() => answer(req, "allow")}>Allow once</button>
-                <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Deny</button>
-              {:else if isIncognitoRead(req.name, req.once)}
-                <!-- 1059: an incognito chat's read is this one item, once; no standing allow. -->
-                <button class="btn accent" data-act="allow" onclick={() => answer(req, "allow")}>Allow once</button>
-                <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Deny</button>
-              {:else if req.kind === "connector"}
-                <button class="btn accent" data-act="allow" onclick={() => answer(req, "allow")}>Allow once</button>
-                <button class="btn" data-act="always" onclick={() => answer(req, "always")}>Always</button>
-                <button class="btn danger" data-act="deny" onclick={() => answer(req, "deny")}>Deny</button>
-              {:else}
-                <button class="btn accent" onclick={() => answer(req, "allow")}>Allow</button>
-                <button class="btn" onclick={() => answer(req, "always")}>Always</button>
-                <button class="btn danger" onclick={() => answer(req, "deny")}>Deny</button>
-              {/if}
-            </div>
-            {#if req.kind === "connector"}
-              <p class="card-note">Always: it runs without asking in every read-only chat, on the Mac and Away. Take it back under Rules.</p>
-            {/if}
-            <!-- 743: set it aside — the turn does the rest and asks again at the end; and the rules in force. -->
-            <div class="actions later-row">
-              {#if hasFeature(chatState ?? remote, "later")}
-                <button class="btn" data-act="later" onclick={() => answer(req, "later")}>Later</button>
-              {/if}
-              {#if hasFeature(chatState ?? remote, "rules")}
-                <button class="btn quiet" data-act="rules" onclick={openRules}>Rules</button>
-              {/if}
-            </div>
-            {#if hasFeature(chatState ?? remote, "later")}
-              <p class="card-note">Later: Claude does the rest of the task without this, then asks you again at the end.</p>
-            {/if}
-          {/if}
+          {@render cardBody(req)}
         </section>
       {/each}
     </main>
@@ -6461,11 +6474,9 @@
     flex-direction: column;
     gap: 10px;
   }
-  .aside-wait {
+  /* Item 1228: an aside's card, in full, under the aside's answer in the Ask sheet. */
+  .aside-card {
     margin: 8px 0 0;
-    font-size: 13px;
-    line-height: 1.45;
-    opacity: 0.75;
   }
   .card-head {
     font-weight: 600;

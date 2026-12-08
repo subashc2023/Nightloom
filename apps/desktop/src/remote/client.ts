@@ -527,7 +527,22 @@ export function parseAsideAsk(data: string): { seq: number; card: ApprovalReques
   const c = v.call as { id?: unknown; name?: unknown; input?: unknown } | null | undefined;
   if (!c) return { seq: v.seq, card: null };
   if (typeof c.id !== "string" || typeof c.name !== "string") return null;
-  return { seq: v.seq, card: { id: c.id, name: c.name, input: c.input ?? {}, effect: "mutating", aside: v.seq } as ApprovalRequest };
+  // Item 1228: the model's reason rides along (a Playwright card shows it).
+  const reason = typeof v.reason === "string" && v.reason ? { reason: v.reason } : {};
+  return { seq: v.seq, card: { id: c.id, name: c.name, input: c.input ?? {}, effect: "mutating", aside: v.seq, ...reason } as ApprovalRequest };
+}
+
+/**
+ * Item 1228: what a phone card offers besides its answer, by where it sits.
+ * In the main chat, everything. In an aside it mirrors the Mac's aside card
+ * (`ApprovalPrompt.svelte`, `resolveAsideApproval`): no note (it would become
+ * the main chat's next message), no Always (an aside allows once), no Later
+ * (it would reach the aside as a Deny), no Rules, and no plan "After
+ * approval" pick (the aside's answer carries no `then`).
+ */
+export function phoneCardExtras(req: Pick<ApprovalRequest, "aside">): { note: boolean; always: boolean; later: boolean; rules: boolean; planThen: boolean } {
+  const chat = req.aside === undefined;
+  return { note: chat, always: chat, later: chat, rules: chat, planThen: chat };
 }
 
 export function parseCacheEvent(data: string): { chat: string; warmUntil: number | null } | null {
