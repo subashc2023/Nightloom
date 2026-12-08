@@ -403,6 +403,24 @@ const OPENAI: &[(&str, Price)] = &[
     ("o1", pc(15.0, 60.0, 7.5)),
     ("o3", pc(2.0, 8.0, 0.5)),
     ("o4-mini", pc(1.1, 4.4, 0.275)),
+    // Item 1180, 2026-12-07 (`external`, OpenRouter /api/v1/models via bin/price_watch.py --fix); native list price unchecked.
+    ("gpt-5.6-cyber", pc(12.5, 75.0, 1.25)),
+    ("gpt-5.6-luna-pro", pc(0.2, 1.2, 0.02)),
+    ("gpt-5.6-terra-pro", pc(2.0, 12.0, 0.2)),
+    ("gpt-5.6-sol-pro", pc(5.0, 30.0, 0.5)),
+    ("gpt-5.4-image-2", pc(8.0, 15.0, 2.0)),
+    ("gpt-5.2-codex", pc(1.75, 14.0, 0.175)),
+    ("gpt-5.2-chat", pc(1.75, 14.0, 0.175)),
+    ("gpt-5.2-pro", p(21.0, 168.0)),
+    ("gpt-5.1-codex-max", pc(1.25, 10.0, 0.125)),
+    ("gpt-5.1-codex", pc(1.25, 10.0, 0.13)),
+    ("gpt-5.1-codex-mini", pc(0.25, 2.0, 0.03)),
+    ("gpt-5-image", pc(10.0, 10.0, 1.25)),
+    ("o3-pro", p(20.0, 80.0)),
+    ("gpt-4.1-mini", pc(0.4, 1.6, 0.1)),
+    ("gpt-4.1-nano", pc(0.1, 0.4, 0.03)),
+    ("gpt-4o-mini", pc(0.15, 0.6, 0.075)),
+    ("gpt-4o-mini-2024-07-18", pc(0.15, 0.6, 0.075)),
 ];
 
 /// Gemini. No cache-write column, deliberately. Google bills *implicit*
@@ -430,6 +448,12 @@ const GEMINI: &[(&str, Price)] = &[
     ("gemini-3.1-flash-image", p(0.5, 60.0)),
     ("gemini-3.1-flash-lite-image", p(0.25, 30.0)),
     ("gemini-3.1-flash-tts-preview", p(1.0, 20.0)),
+    // Item 1180, 2026-12-07 (`external`, OpenRouter /api/v1/models via bin/price_watch.py --fix); native list price unchecked.
+    ("gemini-3.1-flash-lite-preview", pc(0.25, 1.5, 0.025)),
+    // Same model as gemini-3.1-flash-image: image output bills at 60, not OpenRouter's 3 text-token rate.
+    ("gemini-3.1-flash-image-preview", p(0.5, 60.0)),
+    ("gemini-3.1-pro-preview-customtools", pc(2.0, 12.0, 0.2)),
+    ("gemini-2.5-pro-preview", pc(1.25, 10.0, 0.125)),
 ];
 
 /// Groq. Its `/openai/v1/models` reports `context_window` but no pricing, so
@@ -510,7 +534,7 @@ const OPENROUTER: &[(&str, Price)] = &[
     ("openai/gpt-5.6-luna", pcw(0.2, 1.2, 0.02, 0.25)),
     // Item 1129 review finding 3: re-read from openrouter.ai/api/v1/models
     // 2026-12-03 6:58 PM (was 2.5 / 15 / 0.25 / 3.125, half today's rate).
-    ("openai/gpt-5.6-sol", pcw(5.0, 30.0, 0.5, 6.25)),
+    ("openai/gpt-5.6-sol", pcw(5.5, 33.0, 0.55, 6.875)),
     ("openai/gpt-5.6-terra", pcw(2.0, 12.0, 0.2, 2.5)),
     // Finding 3: OpenRouter no longer lists the next two ids (2026-12-03);
     // kept, flagged, for sessions that recorded them.
@@ -540,10 +564,10 @@ const OPENROUTER: &[(&str, Price)] = &[
         "deepseek/deepseek-v4-flash-vision-exp",
         pc(0.2156, 0.6468, 0.00686),
     ),
-    ("deepseek/deepseek-v4-flash-0731", pc(0.0458, 0.27, 0.035)),
-    ("deepseek/deepseek-v4-pro-0813", pc(0.1307, 4.4, 0.13)),
+    ("deepseek/deepseek-v4-flash-0731", pc(0.06, 0.18, 0.015)),
+    ("deepseek/deepseek-v4-pro-0813", pc(0.3, 4.4, 0.3)),
     // Finding 3, 2026-12-03 6:58 PM (was 0.66 / 1.98 / 0.022).
-    ("deepseek/deepseek-v4-pro", pc(0.75726, 1.5005, 0.21)),
+    ("deepseek/deepseek-v4-pro", pc(0.89, 1.5069, 0.2)),
     ("x-ai/grok-4.3", pc(1.25, 2.5, 0.2)),
     ("x-ai/grok-4.5", pc(2.0, 6.0, 0.3)),
     ("x-ai/grok-4.6", pc(2.0, 6.0, 0.5)),
@@ -551,13 +575,13 @@ const OPENROUTER: &[(&str, Price)] = &[
     // Item 1161, 2026-12-04 (`external`, OpenRouter): grok-4.20-multi-agent is
     // new; kimi-k2.6 was 0.5605 / 2.36 / 0.0944 and kimi-k2.7-code input 0.71.
     ("x-ai/grok-4.20-multi-agent", pc(1.25, 2.5, 0.2)),
-    ("moonshotai/kimi-k2.6", pc(0.65, 3.41, 0.15)),
+    ("moonshotai/kimi-k2.6", pc(0.95, 4.0, 0.16)),
     ("moonshotai/kimi-k2.7-code", pc(0.63, 3.5, 0.15)),
     // Finding 3, 2026-12-03 6:58 PM (was 3 / 15 / 0.3).
-    ("moonshotai/kimi-k3", pc(0.192, 16.0, 0.182)),
-    ("moonshotai/kimi-k3.1-pro", pc(0.253, 8.8, 0.18)),
+    ("moonshotai/kimi-k3", pc(0.192, 15.9, 0.182)),
+    ("moonshotai/kimi-k3.1-pro", pc(0.253, 8.1, 0.18)),
     // Item 1161: was 0.289 / 2.4, no cache read.
-    ("qwen/qwen3.6-27b", pc(0.25, 2.0, 0.025)),
+    ("qwen/qwen3.6-27b", pc(0.25, 2.43, 0.025)),
     (
         "qwen/qwen3.6-plus",
         Price {
@@ -571,6 +595,11 @@ const OPENROUTER: &[(&str, Price)] = &[
     // Finding 3, 2026-12-03 6:58 PM (was 0.2 / 0.8, no cache read).
     ("meta-llama/llama-4-maverick", pc(0.35, 1.0, 0.17)),
     ("meta-llama/llama-4-scout", p(0.1, 0.3)),
+    // Item 1180, 2026-12-07 (`external`, OpenRouter /api/v1/models via bin/price_watch.py --fix).
+    ("anthropic/claude-mythos-5.2", pcw(8.0, 40.0, 0.2, 10.0)),
+    ("openai/gpt-5.6-cyber", pcw(12.5, 75.0, 1.25, 15.625)),
+    ("anthropic/claude-mythos-5", pcw(10.0, 50.0, 1.0, 12.5)),
+    ("anthropic/claude-mythos-5.1", pcw(10.0, 50.0, 0.25, 12.5)),
 ];
 
 #[cfg(test)]
@@ -793,8 +822,9 @@ mod tests {
             (Anthropic, "claude-sonnet-5-1", "claude-sonnet-5"),
             (Openai, "gpt-5.7", "gpt-5"),
             (Openai, "gpt-5-codex", "gpt-5"),
-            (Openai, "gpt-4o-mini", "gpt-4o"),
-            (Openai, "o3-pro", "o3"),
+            // 1180 gave gpt-4o-mini and o3-pro their own rows; these two still borrow.
+            (Openai, "gpt-4o-audio-preview", "gpt-4o"),
+            (Openai, "o3-mini", "o3"),
             (
                 Gemini,
                 "gemini-2.5-flash-preview-09-2025",
@@ -906,15 +936,10 @@ mod tests {
             ("openai/gpt-5.6-sol-pro", 5.0, 30.0, Some(0.5), Some(6.25)),
             ("google/gemini-3.5-flash-lite", 0.3, 2.5, Some(0.03), None),
             ("deepseek/deepseek-v4-flash", 0.09, 0.18, Some(0.018), None),
-            (
-                "deepseek/deepseek-v4-pro-0813",
-                0.1307,
-                4.4,
-                Some(0.13),
-                None,
-            ),
-            ("qwen/qwen3.6-27b", 0.25, 2.0, Some(0.025), None),
-            ("moonshotai/kimi-k3.1-pro", 0.253, 8.8, Some(0.18), None),
+            // Moved again by item 1180, 2026-12-07.
+            ("deepseek/deepseek-v4-pro-0813", 0.3, 4.4, Some(0.3), None),
+            ("qwen/qwen3.6-27b", 0.25, 2.43, Some(0.025), None),
+            ("moonshotai/kimi-k3.1-pro", 0.253, 8.1, Some(0.18), None),
         ];
         for (id, i, o, r, w) in rows {
             let pr = price(Openrouter, id).unwrap_or_else(|| panic!("{id}: no row"));
@@ -937,5 +962,28 @@ mod tests {
                 .cache_read,
             Some(0.13)
         );
+    }
+
+    #[test]
+    fn a_1180_new_models_have_their_own_row_not_a_siblings() {
+        use ProviderKind::{Gemini, Openai, Openrouter};
+        // (kind, id, input, output), read from openrouter.ai/api/v1/models on 2026-12-07.
+        let rows = [
+            (Openrouter, "anthropic/claude-mythos-5.2", 8.0, 40.0),
+            (Openrouter, "anthropic/claude-mythos-5.1", 10.0, 50.0),
+            (Openrouter, "anthropic/claude-mythos-5", 10.0, 50.0),
+            (Openrouter, "openai/gpt-5.6-cyber", 12.5, 75.0),
+            (Openai, "gpt-5.6-cyber", 12.5, 75.0),
+            (Openai, "gpt-4.1-mini", 0.4, 1.6),
+            (Openai, "gpt-4o-mini", 0.15, 0.6),
+            (Openai, "o3-pro", 20.0, 80.0),
+            (Gemini, "gemini-3.1-flash-image-preview", 0.5, 60.0),
+            (Openrouter, "openai/gpt-5.6-sol", 5.5, 33.0),
+        ];
+        for (kind, id, i, o) in rows {
+            let pr = price(kind, id).unwrap_or_else(|| panic!("{id}: no row"));
+            assert_eq!((pr.input, pr.output), (i, o), "{id}");
+            assert!(!lookup(kind, id).unwrap().estimated(), "{id}");
+        }
     }
 }
