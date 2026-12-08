@@ -31,6 +31,7 @@ import { renderMathHtml, renderReply } from "./markdown";
 import { quoteLine, quoteNeedsRender, quoteRuns } from "./replyQuote.svelte";
 import { crossesLine } from "./emphasisLines";
 import { findBoxLinks, openHint } from "./boxLinks";
+import { KEY_GLYPHS, hasKeyGlyphs, stripKeyGlyphs } from "./keyGlyphs";
 import { GridBackWidget, TableGridWidget, focusGridAt, gridEdit, showGridSource, sourceShown, tableBlocks, tableGridSupport, tablePicked } from "./tableGrid";
 
 /**
@@ -616,6 +617,8 @@ export function composerState(
   cursor = text.length,
   hasFocus: boolean | null = null,
 ): EditorState {
+  // Item 1233: a function key's glyph saved in a draft before the fix is dropped when the box loads it.
+  text = stripKeyGlyphs(text);
   const state0 = EditorState.create({ doc: text });
   const at = Math.max(0, Math.min(cursor, state0.doc.length));
   return EditorState.create({
@@ -625,9 +628,26 @@ export function composerState(
   });
 }
 
+/**
+ * Item 1233: no function-key glyph (U+F700–U+F747, `keyGlyphs.ts`) ever lands in the box's text, from any
+ * edit — typed, pasted, or a table cell's text written back. The edit goes through and the glyphs it
+ * inserted are taken out in the same step.
+ */
+const noKeyGlyphs = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged) return tr;
+  const dels: { from: number; to: number }[] = [];
+  tr.changes.iterChanges((_fa, _ta, fromB, _tb, ins) => {
+    const s = ins.toString();
+    if (!hasKeyGlyphs(s)) return;
+    for (const m of s.matchAll(KEY_GLYPHS)) dels.push({ from: fromB + m.index, to: fromB + m.index + m[0].length });
+  });
+  return dels.length ? [tr, { changes: dels, sequential: true }] : tr;
+});
+
 /** `composerState`'s extensions: the box's own round the caller's. */
 function composerStateExtensions(extensions: Extension[], hasFocus: boolean | null): Extension[] {
   return [
+    noKeyGlyphs,
     new LanguageSupport(markdownLanguage),
     ...(hasFocus === null ? [] : [focusField.init(() => hasFocus), focusChange]),
     tableGridSupport(),
@@ -652,6 +672,7 @@ export function composerStateFor(
   cursor: number | null = null,
   hasFocus: boolean | null = null,
 ): EditorState {
+  text = stripKeyGlyphs(text);
   const doc = text.replace(/\r\n?/g, "\n");
   const back = key === null ? null : keptEditorState(key, doc, composerStateExtensions(extensions, hasFocus));
   if (!back) return composerState(text, extensions, cursor ?? text.length, hasFocus);

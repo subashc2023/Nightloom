@@ -19,6 +19,7 @@ import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { redo as cmRedo, undo as cmUndo, isolateHistory } from "@codemirror/commands";
 import { findMath, renderMath } from "./math";
+import { hasKeyGlyphs, stripKeyGlyphs } from "./keyGlyphs";
 import { fitToText } from "./boxGrow";
 import { addRowChange, cellChange, narrowChange, columnPx, gridCols, gridValues, parseTable, type MdTable } from "./mdTable";
 
@@ -413,9 +414,19 @@ function writeCell(view: EditorView, wrap: HTMLElement, ta: HTMLTextAreaElement)
 }
 
 function wire(view: EditorView, wrap: HTMLElement): void {
+  // Item 1233: a function key's glyph (U+F700–U+F747) never goes in as text.
+  wrap.addEventListener("beforeinput", (e) => {
+    if (e.target instanceof HTMLTextAreaElement && e.data && hasKeyGlyphs(e.data)) e.preventDefault();
+  });
   wrap.addEventListener("input", (e) => {
     const ta = e.target;
-    if (ta instanceof HTMLTextAreaElement) writeCell(view, wrap, ta);
+    if (!(ta instanceof HTMLTextAreaElement)) return;
+    if (hasKeyGlyphs(ta.value)) {
+      const caret = stripKeyGlyphs(ta.value.slice(0, ta.selectionStart)).length;
+      ta.value = stripKeyGlyphs(ta.value);
+      ta.setSelectionRange(caret, caret);
+    }
+    writeCell(view, wrap, ta);
   });
   // A cell is one line of the table: a pasted line break is a space.
   wrap.addEventListener("paste", (e) => {
@@ -495,8 +506,43 @@ function wire(view: EditorView, wrap: HTMLElement): void {
     if (e.key === "Escape") {
       done();
       leave(view, wrap, true);
+      return;
+    }
+    // Item 1233: every arrow in a cell is the cell's own caret move, done here, never the browser's default
+    // (inferred, not reproduced: inside the box's editable host WebKit typed the arrow's glyph U+F700–U+F703
+    // into the cell). ↑ at a cell's start and ↓ at its end still go to the cell above / below (just above).
+    const arrow = e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown";
+    if (arrow && !e.ctrlKey) {
+      done();
+      moveInCell(ta, e.key, e.shiftKey, e.metaKey, e.altKey);
     }
   });
+}
+
+/** A caret move inside one cell, as a one-line text field makes it: ←/→ a character, ⌥ a word, ⌘ the
+ *  whole way; ↑ to the start, ↓ to the end; ⇧ extends the selection from its anchor. */
+export function moveInCell(ta: HTMLTextAreaElement, key: string, shift: boolean, meta: boolean, alt: boolean): void {
+  const v = ta.value;
+  const back = ta.selectionDirection === "backward";
+  const anchor = back ? ta.selectionEnd : ta.selectionStart;
+  const head = back ? ta.selectionStart : ta.selectionEnd;
+  const left = key === "ArrowLeft" || key === "ArrowUp";
+  let to: number;
+  if (key === "ArrowUp" || key === "ArrowDown" || meta) to = left ? 0 : v.length;
+  else if (alt) {
+    if (left) {
+      const m = /\S*\s*$/.exec(v.slice(0, head));
+      to = head - (m ? m[0].length : 0);
+      if (to === head) to = Math.max(0, head - 1);
+    } else {
+      const m = /^\s*\S*/.exec(v.slice(head));
+      to = head + (m ? m[0].length : 0);
+      if (to === head) to = Math.min(v.length, head + 1);
+    }
+  } else if (!shift && ta.selectionStart !== ta.selectionEnd) to = left ? ta.selectionStart : ta.selectionEnd;
+  else to = Math.max(0, Math.min(v.length, head + (left ? -1 : 1)));
+  if (shift) ta.setSelectionRange(Math.min(anchor, to), Math.max(anchor, to), to < anchor ? "backward" : "forward");
+  else ta.setSelectionRange(to, to);
 }
 
 /** Whether the selection covers the whole of `t` (the grid drawn picked). */
