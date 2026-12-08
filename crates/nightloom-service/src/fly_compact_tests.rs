@@ -297,7 +297,8 @@ async fn a_kit_the_server_will_not_ping_is_still_compacted_before_cold() {
     let calls = Arc::new(AtomicUsize::new(0));
     let ask = asker(vec![WHOLE], calls.clone());
 
-    let refusals: [(&str, fn(&mut Kit)); 2] = [
+    type Refusal = (&'static str, fn(&mut Kit));
+    let refusals: [Refusal; 2] = [
         ("another CLI version", |k| k.cli_version = "2.0.9".into()),
         ("no config files", |k| {
             k.env_ready = false;
