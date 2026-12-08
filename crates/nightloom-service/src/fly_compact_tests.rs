@@ -236,13 +236,8 @@ async fn the_server_compacts_once_per_reply_only_when_the_rule_says_so() {
     assert!(tick_with(&s.server, &off, &st, AT, &ask).await.is_none());
     assert!(!to_come(&s.server, &off, &st, AT - 1));
 
-    // Refused as a ping would be: another CLI version here.
-    let mut other = s.kit.clone();
-    other.cli_version = "2.0.9".into();
-    hold(&s.server, &other, &s.text);
-    assert!(s.server.refusal(&other, AT).is_some());
-    assert!(tick_with(&s.server, &other, &st, AT, &ask).await.is_none());
-    assert!(!to_come(&s.server, &other, &st, AT - 1));
+    // (A kit refused for pings is still compacted: item 1063, 2026-12-08,
+    // `a_kit_the_server_will_not_ping_is_still_compacted_before_cold`.)
     assert_eq!(calls.load(Ordering::SeqCst), 0, "no ledger asked yet");
 
     // The kit as it is: waits for its moment, keeping the machine up and
@@ -289,6 +284,82 @@ async fn the_server_compacts_once_per_reply_only_when_the_rule_says_so() {
     assert!(!to_come(&s.server, &s.kit, &st, AT + 1));
     assert!(!needs_session_at(&s.server, &s.kit, AT + 1));
     let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// Item 1063 (2026-12-08): the pings' guards are not the compaction's. A
+/// kit the server will not ping — another CLI version here, no config
+/// files from the Mac (an MCP server that did not answer), or every ping
+/// stopped after a miss — is not kept warm by this server, so it is
+/// compacted 5 minutes before its reply's hour ends, the machine staying up
+/// for it. Before, each of these left the chat to go cold uncompacted.
+#[tokio::test]
+async fn a_kit_the_server_will_not_ping_is_still_compacted_before_cold() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let ask = asker(vec![WHOLE], calls.clone());
+
+    type Refusal = (&'static str, fn(&mut Kit));
+    let refusals: [Refusal; 2] = [
+        ("another CLI version", |k| k.cli_version = "2.0.9".into()),
+        ("no config files", |k| {
+            k.env_ready = false;
+            k.fly_argv = None;
+        }),
+    ];
+    for (what, change) in refusals {
+        // Keep-warm is on: its schedule has pings to come, none will go.
+        let s = setup(Mode::On);
+        let mut k = s.kit.clone();
+        change(&mut k);
+        hold(&s.server, &k, &s.text);
+        let st = s.server.state(CHAT);
+        assert!(s.server.refusal(&k, AT).is_some(), "{what}: refused");
+        assert!(!s.server.would_ping(&k, AT), "{what}");
+        assert_eq!(
+            decide(&s.server, &k, &st, AT - 1),
+            Decision::Wait(AT),
+            "{what}"
+        );
+        assert!(to_come(&s.server, &k, &st, AT - 1), "{what}");
+        assert!(s.server.keeps_up(AT - 1), "{what}: up for the compaction");
+        let r = tick_with(&s.server, &k, &st, AT, &ask).await;
+        let r = r.unwrap_or_else(|| panic!("{what}: compacted"));
+        assert!(r.ok && r.finished, "{what}: {:?}", r.reason);
+        assert!(offer(&s.server, CHAT, AT + 1).is_some(), "{what}: offered");
+        let _ = std::fs::remove_dir_all(&s.root);
+    }
+
+    // Every ping stopped after a miss (the server's `stopped.json`).
+    let s = setup(Mode::On);
+    let stop = s.server.kit_dir(CHAT).join("../../stopped.json");
+    std::fs::write(&stop, r#"{"why":"a ping missed the cache","at_ms":0}"#).unwrap();
+    assert!(s.server.stopped().is_some());
+    let st = s.server.state(CHAT);
+    assert!(!s.server.would_ping(&s.kit, AT));
+    assert_eq!(decide(&s.server, &s.kit, &st, AT - 1), Decision::Wait(AT));
+    assert!(s.server.keeps_up(AT - 1), "up for the compaction");
+    // The server's own look reaches it (a look before its moment does
+    // nothing; the look at its moment starts it).
+    let r = tick_with(&s.server, &s.kit, &st, AT, &ask).await.unwrap();
+    assert!(r.ok, "{:?}", r.reason);
+    assert_eq!(calls.load(Ordering::SeqCst), 3, "one ledger per kit");
+
+    // Still never once the cache is cold, and never with his switch off.
+    let s2 = setup(Mode::On);
+    let mut off = s2.kit.clone();
+    off.cli_version = "2.0.9".into();
+    off.compact.on = false;
+    hold(&s2.server, &off, &s2.text);
+    let st2 = s2.server.state(CHAT);
+    assert!(!to_come(&s2.server, &off, &st2, AT - 1));
+    let mut late = s2.kit.clone();
+    late.cli_version = "2.0.9".into();
+    hold(&s2.server, &late, &s2.text);
+    assert_eq!(
+        decide(&s2.server, &late, &st2, COLD),
+        Decision::No(Why::Cold)
+    );
+    let _ = std::fs::remove_dir_all(&s.root);
+    let _ = std::fs::remove_dir_all(&s2.root);
 }
 
 /// Spec change 2 (d), (e): once the cache is cold the server neither
@@ -759,5 +830,236 @@ async fn a_chat_with_helpers_is_counted_the_same_on_the_mac_the_server_and_the_r
     let offered = offer(&server, CHAT, AT + 1).unwrap();
     let again = replan(&offered, Folder::new(&folder), &text, &helpers).unwrap();
     assert_eq!(paths(&again.working), own);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Item 1063 (2026-12-08): the sync, over a real listener on 127.0.0.1 —
+/// the heartbeat names the compaction, the Mac fetches it whole, re-plans
+/// and finishes it into its own folder byte for byte as the server's, a
+/// `taken` for another compaction is refused, the right one is taken once
+/// and nothing is offered after; with the server's switch off the route
+/// says so.
+#[tokio::test]
+async fn the_mac_fetches_the_compaction_over_the_sync_routes_applies_it_and_it_is_taken_once() {
+    use crate::fly_warm_server::tests::routes::listen_with;
+
+    let s = setup(Mode::On);
+    let nl = s.root.join("home");
+    let w = Arc::new(server(&s.root));
+    hold(&w, &s.kit, &s.text);
+    // The Mac's lid closed: keep-warm's run is over (a missed run, sent up
+    // to be compacted only — `Registry::compact_facts`).
+    let mut k = s.kit.clone();
+    k.mode = Mode::Off;
+    hold(&w, &k, &s.text);
+    let st = w.state(CHAT);
+    let ask = asker(vec![WHOLE], Arc::new(AtomicUsize::new(0)));
+    let made = tick_with(&w, &k, &st, AT, &ask).await.unwrap();
+    assert!(made.ok, "{:?}", made.reason);
+    let (http, client) = listen_with(w.clone(), &nl, &s.root).await;
+
+    // The heartbeat names it.
+    let here = client.warm_here().await.unwrap();
+    assert_eq!(here.kits.len(), 1);
+    assert_eq!(here.kits[0].compaction["made_ms"], made.made_ms);
+    // Fetched whole.
+    let r = client.warm_compaction(CHAT).await.unwrap();
+    assert_eq!(r, made);
+
+    // The Mac's half: unmoved, the same request, finished into its folder.
+    let sid = s.mac.agent_session().map(|(_, id)| id.to_string());
+    unmoved(&r, sid.as_deref(), counts(&s.mac)).unwrap();
+    let folder = compact_ledger::compact_dir(&s.mac_ws, CHAT);
+    let plan = replan(&r, Folder::new(&folder), &s.text, &[]).unwrap();
+    let reply = asked(&r).unwrap().reply.unwrap();
+    let done = plan.finish_with(&reply, SID, CHAT, true).unwrap();
+    assert_eq!(Some(done.turn.clone()), r.turn);
+    let server_folder = w.kit_dir(CHAT).join(DIR).join(FOLDER);
+    for f in ["record.txt", "ledger.md", "his-messages.txt"] {
+        assert_eq!(
+            std::fs::read(folder.join(f)).unwrap(),
+            std::fs::read(server_folder.join(f)).unwrap(),
+            "{f}"
+        );
+    }
+
+    // Another compaction's answer: refused, still offered.
+    let wrong = Taken {
+        made_ms: r.made_ms + 1,
+        at_ms: AT + 2,
+        applied: true,
+        why: None,
+    };
+    assert!(client.warm_compaction_taken(CHAT, &wrong).await.is_err());
+    assert!(client.warm_compaction(CHAT).await.is_ok());
+    // This one's: taken, then offered no more.
+    let t = Taken {
+        made_ms: r.made_ms,
+        ..wrong
+    };
+    client.warm_compaction_taken(CHAT, &t).await.unwrap();
+    // Worded by what it is: the route is there, the compaction is not.
+    let e = client.warm_compaction(CHAT).await.unwrap_err();
+    assert!(e.contains("no compaction waiting for this chat"), "{e}");
+    assert!(!e.contains("no sync routes"), "{e}");
+    assert!(!crate::fly_warm::server_is_old(&e), "{e}");
+    let here = client.warm_here().await.unwrap();
+    assert!(here.kits[0].compaction.is_null(), "nothing named any more");
+    http.stop().await;
+    let _ = std::fs::remove_dir_all(&s.root);
+
+    // The server's switch off: the route says so.
+    let root = tmp();
+    let nl = root.join("home");
+    let pinger: crate::fly_warm_server::Pinger =
+        Arc::new(|_, _| Box::pin(async { Err("no ping in a test".to_string()) }));
+    let off = FlyWarm::new(
+        &nl,
+        Config {
+            enabled: false,
+            mac_home: Some(PathBuf::from("/Users/him")),
+            binary: "claude".into(),
+            max_bytes: 1 << 30,
+        },
+    )
+    .with_fakes(pinger, Some("2.1.0".into()), 0);
+    let (http, client) = listen_with(Arc::new(off), &nl, &root).await;
+    let e = client.warm_compaction(CHAT).await.unwrap_err();
+    assert!(e.contains(crate::fly_warm_server::ENABLE_ENV), "{e}");
+    http.stop().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A longer made-up chat (no real data): his asks, reads, edits, replies
+/// over a few turns, so the real ledger has something to keep.
+fn long_cli_session() -> String {
+    let at = |n: usize| format!("2026-12-01T20:{:02}:00Z", n);
+    let line = |kind: &str, n: usize, content: serde_json::Value| {
+        serde_json::json!({"type": kind, "uuid": format!("{kind}-{n}"), "timestamp": at(n),
+            "message": {"role": kind, "content": content}})
+        .to_string()
+    };
+    let mut out = Vec::new();
+    let turns = [
+        (
+            "The CSV importer drops rows with a quoted comma. Fix it, and from now on always add a test for every bug you fix.",
+            "src/csv.rs",
+            "Fixed: quoted fields are read with the quote state kept across commas; added a test `quoted_comma_stays_in_one_field`.",
+        ),
+        (
+            "Also the dates: my bank exports 07/12/2026 meaning 7 December. Day first, always.",
+            "src/dates.rs",
+            "Dates now parse day-first (DD/MM/YYYY); a test covers 07/12/2026 = 7 December 2026.",
+        ),
+        (
+            "What's left before I can import last year's statements?",
+            "TODO.md",
+            "Two things are open: the currency column (EUR rows are read as USD) and duplicate rows when two exports overlap. Which first?",
+        ),
+        (
+            "Currency first. Keep the totals in cents, never floats.",
+            "src/money.rs",
+            "Currency is read per row now and totals are i64 cents; the EUR rows sum to 123456 cents in the sample. Duplicates are still open.",
+        ),
+    ];
+    for (i, (ask, file, reply)) in turns.iter().enumerate() {
+        let n = i * 4;
+        out.push(line("user", n, serde_json::json!(ask)));
+        out.push(line("assistant", n + 1, serde_json::json!([{"type": "tool_use", "id": format!("t{n}"), "name": "Read", "input": {"file_path": format!("/Users/him/p/{file}")}}])));
+        out.push(line("user", n + 2, serde_json::json!([{"type": "tool_result", "tool_use_id": format!("t{n}"), "content": format!("// {file}\nfn parse() {{ /* … */ }}\n")}])));
+        out.push(line(
+            "assistant",
+            n + 3,
+            serde_json::json!([{"type": "text", "text": reply}]),
+        ));
+    }
+    out.join("\n") + "\n"
+}
+
+/// Item 1063 (2026-12-08), **by hand only** (one real Sonnet ledger
+/// request through `claude` on this machine's login, ~$0.05):
+/// `cargo test -p nightloom-service --lib real_ledger_end_to_end -- --ignored --nocapture`.
+/// The server's look compacts a chat it holds with the very request the
+/// server sends; the Mac fetches it over the sync routes on 127.0.0.1,
+/// re-plans from its own copy, finishes it and tells the server.
+#[tokio::test]
+#[ignore = "sends one real model request"]
+async fn real_ledger_end_to_end() {
+    use crate::fly_warm_server::tests::routes::listen_with;
+
+    let root = tmp();
+    let text = long_cli_session();
+    let mut mac = mac_chat(&root);
+    for _ in 0..3 {
+        mac.record_user_message("next", vec![], vec![], false);
+        mac.record_assistant("claude-opus", vec![], None, Usage::default());
+    }
+    let mac_ws = root.join("mac-ws");
+    let extra = kit_extra(&mac_ws, CHAT, false, true);
+    let k = kit(&text, Mode::Off, extra, counts(&mac));
+    let w = Arc::new(server(&root));
+    hold(&w, &k, &text);
+    let st = w.state(CHAT);
+    let real: Asker = Arc::new(|job: LedgerJob| Box::pin(ask_cli("claude".into(), job)));
+    let started = std::time::Instant::now();
+    let made = tick_with(&w, &k, &st, AT, &real).await.unwrap();
+    println!(
+        "server: ok {} sections_ok {} retries {} cost ${:?} in {:.1}s; reason {:?}",
+        made.ok,
+        made.sections_ok,
+        made.retries,
+        made.cost_usd,
+        started.elapsed().as_secs_f64(),
+        made.reason
+    );
+    assert!(made.ok && made.sections_ok, "{:?}", made.reason);
+    let ledger = made.reply.clone().unwrap();
+    println!("--- ledger ---\n{ledger}\n--------------");
+
+    let (http, client) = listen_with(w.clone(), &root.join("home"), &root).await;
+    let here = client.warm_here().await.unwrap();
+    assert_eq!(here.kits[0].compaction["made_ms"], made.made_ms);
+    let r = client.warm_compaction(CHAT).await.unwrap();
+    let sid = mac.agent_session().map(|(_, id)| id.to_string());
+    unmoved(&r, sid.as_deref(), counts(&mac)).unwrap();
+    let folder = compact_ledger::compact_dir(&mac_ws, CHAT);
+    let plan = replan(&r, Folder::new(&folder), &text, &[]).unwrap();
+    let done = plan
+        .finish_with(&asked(&r).unwrap().reply.unwrap(), SID, CHAT, true)
+        .unwrap();
+    mac.record_compact(
+        done.seed.clone(),
+        r.context,
+        CompactMark {
+            from_session: SID.into(),
+            record: done.record.to_string_lossy().into_owned(),
+            turn: done.turn.clone(),
+            trigger: Some(TRIGGER_FLY.into()),
+        },
+    );
+    assert_eq!(
+        mac.agent_session(),
+        None,
+        "the next message starts from the ledger"
+    );
+    client
+        .warm_compaction_taken(
+            CHAT,
+            &Taken {
+                made_ms: r.made_ms,
+                at_ms: AT + 1,
+                applied: true,
+                why: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(client.warm_compaction(CHAT).await.is_err(), "taken once");
+    println!(
+        "mac: applied; seed {} chars; record {}",
+        done.seed.len(),
+        done.record.display()
+    );
+    http.stop().await;
     let _ = std::fs::remove_dir_all(&root);
 }

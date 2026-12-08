@@ -333,31 +333,36 @@ pub fn cli_asker(binary: String) -> Asker {
             if cfg!(test) {
                 return Err("no ledger request from a test".to_string());
             }
-            if job.cancel.is_cancelled() {
-                return Err(
-                    "cancelled: the Mac is back, or the ledger ran over its time".to_string(),
-                );
-            }
-            let scratch = std::env::temp_dir().join("nightloom-fly-compact-ledger");
-            std::fs::create_dir_all(&scratch).map_err(|e| format!("no scratch folder: {e}"))?;
-            let pass = crate::PassSpec::new(binary, Vec::new());
-            let spec = compact_ledger::ledger_spec(&pass, &scratch);
-            let sent = std::time::Instant::now();
-            let outcome = crate::ClaudeCodeAgent::new(spec)
-                .run_turn(job.request.as_str(), &job.cancel, &mut |_| {})
-                .await
-                .map_err(|e| e.to_string())?;
-            Ok(LedgerAnswer {
-                figures: Request::from_usage(
-                    outcome.model.clone(),
-                    &outcome.usage,
-                    outcome.cost_usd,
-                    sent.elapsed().as_millis() as u64,
-                ),
-                is_error: outcome.is_error,
-                text: outcome.text,
-            })
+            ask_cli(binary, job).await
         })
+    })
+}
+
+/// [`cli_asker`]'s request itself. Item 1063 (2026-12-08): apart so the
+/// by-hand end-to-end proof (an ignored test) sends the very request the
+/// server sends.
+async fn ask_cli(binary: String, job: LedgerJob) -> Result<LedgerAnswer, String> {
+    if job.cancel.is_cancelled() {
+        return Err("cancelled: the Mac is back, or the ledger ran over its time".to_string());
+    }
+    let scratch = std::env::temp_dir().join("nightloom-fly-compact-ledger");
+    std::fs::create_dir_all(&scratch).map_err(|e| format!("no scratch folder: {e}"))?;
+    let pass = crate::PassSpec::new(binary, Vec::new());
+    let spec = compact_ledger::ledger_spec(&pass, &scratch);
+    let sent = std::time::Instant::now();
+    let outcome = crate::ClaudeCodeAgent::new(spec)
+        .run_turn(job.request.as_str(), &job.cancel, &mut |_| {})
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(LedgerAnswer {
+        figures: Request::from_usage(
+            outcome.model.clone(),
+            &outcome.usage,
+            outcome.cost_usd,
+            sent.elapsed().as_millis() as u64,
+        ),
+        is_error: outcome.is_error,
+        text: outcome.text,
     })
 }
 
@@ -460,18 +465,24 @@ pub fn take(server: &FlyWarm, chat: &str, t: Taken) -> Result<(), String> {
     save_in(&dir, &r)
 }
 
-/// Why the server will not compact `kit` at `now`, before the rule is
-/// asked: the same guards as a ping, worked out now
-/// ([`FlyWarm::refusal`]), and his switch.
-fn guard(server: &FlyWarm, kit: &Kit, extra: &Extra, now: i64) -> Result<(), String> {
+/// Why the server will not compact `kit`, before the rule is asked: the
+/// server's switch, the session copy, his switch and the Mac's folder.
+///
+/// Item 1063 (2026-12-08): **not** the pings' guards ([`FlyWarm::refusal`],
+/// [`FlyWarm::stopped`]). Those are about running his Claude Code setup
+/// here (config files, MCP stubs, the same CLI version and time zone);
+/// the ledger runs in safe mode from an empty folder and needs none of
+/// it. With them, an unarmed kit (an MCP server that did not answer, a
+/// CLI update on the Mac) or one missed ping anywhere left every chat to
+/// go cold uncompacted while the Mac was closed.
+fn guard(server: &FlyWarm, kit: &Kit, extra: &Extra) -> Result<(), String> {
     if !server.enabled() {
         return Err("off".into());
     }
-    if let Some(why) = server.stopped() {
-        return Err(why);
-    }
-    if let Some(why) = server.refusal(kit, now) {
-        return Err(why);
+    match kit.files.iter().find(|f| f.kind == FileKind::Session) {
+        Some(f) if server.present(&kit.chat, f) => {}
+        Some(f) => return Err(format!("the kit's file {} has not arrived", f.rel)),
+        None => return Err("the kit carries no session file".into()),
     }
     if !kit.compact.on {
         return Err("auto-compact is off for this chat".into());
@@ -519,7 +530,11 @@ pub fn decide(server: &FlyWarm, kit: &Kit, st: &KitState, now: i64) -> Decision 
             ordinary: true,
             reply: Some(reply),
             touched_ms: st.touched_ms,
-            kept_warm: matches!(server.step_of(kit, st, now), Step::Wait(_) | Step::Ping),
+            // Kept warm only by pings that will go: a kit this server
+            // will not ping (item 1063, 2026-12-08) is compacted by the
+            // reply's own hour.
+            kept_warm: server.would_ping(kit, now)
+                && matches!(server.step_of(kit, st, now), Step::Wait(_) | Step::Ping),
             busy: false,
             queued: false,
             tried,
@@ -550,7 +565,7 @@ struct Job {
 /// whatever happens.
 fn start(server: &FlyWarm, kit: &Kit, st: &KitState, now: i64) -> Option<Job> {
     let extra = extra_of(kit);
-    guard(server, kit, &extra, now).ok()?;
+    guard(server, kit, &extra).ok()?;
     if !server.mac_away(now) || decide(server, kit, st, now) != Decision::Compact {
         return None;
     }
@@ -776,7 +791,7 @@ pub fn to_come(server: &FlyWarm, kit: &Kit, st: &KitState, now: i64) -> bool {
     if result(server, &kit.chat).is_some_and(|r| for_kit(&r, kit) && running(&r, now)) {
         return true;
     }
-    guard(server, kit, &extra_of(kit), now).is_ok()
+    guard(server, kit, &extra_of(kit)).is_ok()
         && matches!(
             decide(server, kit, st, now),
             Decision::Compact | Decision::Wait(_)

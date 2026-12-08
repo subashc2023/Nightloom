@@ -461,7 +461,7 @@ impl FlyWarm {
             && std::fs::read(&path).is_ok_and(|b| sha256_hex(&b) == f.sha256)
     }
 
-    fn present(&self, chat: &str, f: &KitFile) -> bool {
+    pub(crate) fn present(&self, chat: &str, f: &KitFile) -> bool {
         std::fs::metadata(self.stored(chat, f)).is_ok_and(|m| m.len() == f.len)
     }
 
@@ -927,13 +927,14 @@ impl FlyWarm {
     /// Item 781's idle rule, this module's part: a kit still has a ping to
     /// come, so the machine stays up.
     pub fn keeps_up(&self, now: i64) -> bool {
+        // Item 1063 (2026-12-08): a compaction still to come keeps it up
+        // even for a kit this server will not ping (stopped or refused).
         self.cfg.enabled
-            && self.stopped().is_none()
             && self.kits().iter().any(|kit| {
                 let st = self.state(&kit.chat);
-                self.refusal(kit, now).is_none()
-                    && (matches!(self.step_of(kit, &st, now), Step::Wait(_) | Step::Ping)
-                        || crate::fly_compact::to_come(self, kit, &st, now))
+                (self.would_ping(kit, now)
+                    && matches!(self.step_of(kit, &st, now), Step::Wait(_) | Step::Ping))
+                    || crate::fly_compact::to_come(self, kit, &st, now)
             })
     }
 
@@ -941,6 +942,14 @@ impl FlyWarm {
     /// out at each look, never remembered.
     pub fn refusal(&self, kit: &Kit, now: i64) -> Option<String> {
         self.guard(kit, now).err()
+    }
+
+    /// Item 1063 (2026-12-08): this server would send `kit`'s pings — none
+    /// stopped, none refused. A kit it will not ping is not kept warm by
+    /// it, whatever its schedule says, so its compaction is not held back
+    /// for pings that never come.
+    pub fn would_ping(&self, kit: &Kit, now: i64) -> bool {
+        self.stopped().is_none() && self.refusal(kit, now).is_none()
     }
 
     /// Why this server will not ping `kit`, when it will not.
@@ -1085,9 +1094,6 @@ impl FlyWarm {
             return pinged;
         }
         for kit in self.kits() {
-            if self.stopped().is_some() {
-                break;
-            }
             let mut st = self.state(&kit.chat);
             // Asked before every kit: a Mac that came back mid-pass stops
             // it — except for a ping at the hour's last call (item 1196).
@@ -1100,11 +1106,11 @@ impl FlyWarm {
                 st.refused = refused;
                 self.save_state_of(&kit, &st);
             }
-            if self.step_of(&kit, &st, now) != Step::Ping {
+            // Item 1063 (2026-12-08): a kit this server will not ping (all
+            // pings stopped by a miss, or this one refused) may still be
+            // compacted before its cache goes cold.
+            if self.step_of(&kit, &st, now) != Step::Ping || !self.would_ping(&kit, now) {
                 crate::fly_compact::tick(self, &kit, &st, now).await;
-                continue;
-            }
-            if st.refused.is_some() {
                 continue;
             }
             let staged = match self.stage(&kit) {
@@ -1358,4 +1364,4 @@ pub fn watch(server: Arc<FlyWarm>) {
 // Fly runs on a Linux server for a Mac's chats: Unix paths throughout (item 1163: Windows CI).
 #[cfg(all(test, unix))]
 #[path = "fly_warm_server_tests.rs"]
-mod tests;
+pub(crate) mod tests;

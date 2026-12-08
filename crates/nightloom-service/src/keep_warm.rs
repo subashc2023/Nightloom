@@ -1703,6 +1703,33 @@ impl Registry {
         })
     }
 
+    /// Item 1063 (2026-12-08): the facts for the away server to **compact**
+    /// `chat` while the Mac is closed, when it will not keep it warm: the
+    /// run's own facts while it has one ([`Self::kit_facts`]); for a chat
+    /// whose run missed or he stopped, the same facts with mode
+    /// [`Mode::Off`] (the server never pings it, and compacts it 5 minutes
+    /// before the reply's hour ends, as the Mac's rule would). `None` for a
+    /// chat switched off (keep-warm never tracked it) or with no reply.
+    pub fn compact_facts(&self, chat: &str) -> Option<KitFacts> {
+        if let Some(f) = self.kit_facts(chat) {
+            return Some(f);
+        }
+        let default = self.default_mode();
+        let inner = self.inner();
+        let e = inner.get(chat)?;
+        if e.mode(default) == Mode::Off {
+            return None;
+        }
+        Some(KitFacts {
+            dir: e.dir.clone(),
+            spec: e.spec.clone()?,
+            reply: e.reply?,
+            mode: Mode::Off,
+            hold: None,
+            touched_ms: e.last_read(),
+        })
+    }
+
     /// Item 1063b: the away server's pings of `chat`, pulled when the Mac
     /// came back. Each line not already in the chat's file is written
     /// there marked as Fly's and counted in what keeping it warm spent;
@@ -2809,6 +2836,36 @@ mod tests {
         assert_eq!(read_pings(&other).len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&other);
+    }
+
+    /// Item 1063 (2026-12-08): a missed run has no kit for pings but still
+    /// one for the away server to compact (mode Off: never pinged there);
+    /// a chat switched off or with no reply has neither.
+    #[test]
+    fn a_missed_run_still_goes_up_to_be_compacted_but_never_pinged() {
+        let dir = scratch("1063-compact-facts");
+        let reg = Registry::default();
+        let next = Reply {
+            sent_ms: 200 * MIN,
+            ..reply(250_000)
+        };
+        reg.set_mode("c", &dir, Mode::On, Some((spec(), next)), 0);
+        let on = reg.compact_facts("c").unwrap();
+        assert_eq!(on.mode, Mode::On, "a running chat goes up as it is");
+        assert_eq!(
+            reg.fly_pinged("c", &dir, 200 * MIN, &[fly_line(255 * MIN, 10_000)]),
+            1
+        );
+        assert!(reg.kit_facts("c").is_none(), "no pings for a missed run");
+        let f = reg.compact_facts("c").expect("compacted on the server");
+        assert_eq!(f.mode, Mode::Off, "the server never pings it");
+        assert_eq!(f.reply.sent_ms, 200 * MIN);
+        assert_eq!(f.hold, None);
+        // Switched off: keep-warm forgets it, so nothing goes up.
+        reg.set_mode("c", &dir, Mode::Off, None, 0);
+        assert!(reg.compact_facts("c").is_none());
+        assert!(reg.compact_facts("never-seen").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Item 1196: a chat whose ping had to rebuild the cache (a Mac ping

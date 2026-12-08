@@ -1466,7 +1466,7 @@ async fn run_cli_kills_the_process_when_cancelled() {
 
 // ---- The routes, over a real listener on 127.0.0.1 ----
 
-mod routes {
+pub(crate) mod routes {
     use super::*;
     use crate::fly_warm::Touch;
     use crate::remote::{
@@ -1525,7 +1525,19 @@ mod routes {
     }
 
     async fn listen(r: &Rig) -> (Server, Client) {
-        let sync = Arc::new(SyncServer::new(&r.nl, r.root.join("server-claude")));
+        listen_home(&r.nl, &r.root).await
+    }
+
+    /// Item 1063 (2026-12-08): the routes over Nightloom home `nl` (scratch
+    /// under `root`), with `w` the server they use — for the compaction's
+    /// sync tests in `fly_compact_tests`.
+    pub(crate) async fn listen_with(w: Arc<FlyWarm>, nl: &Path, root: &Path) -> (Server, Client) {
+        lock(&SERVERS).push(w);
+        listen_home(nl, root).await
+    }
+
+    async fn listen_home(nl: &Path, root: &Path) -> (Server, Client) {
+        let sync = Arc::new(SyncServer::new(nl, root.join("server-claude")));
         let (tx, _) = broadcast::channel(4);
         let server = Server::start_for_test(
             "127.0.0.1:0".parse().unwrap(),
