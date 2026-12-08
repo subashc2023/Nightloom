@@ -186,7 +186,7 @@ import { refreshPlanUsage, refreshPlanPace, readPlanAtReplyEnd, planUsageFromTur
 import { refreshProjects, refreshNotes, refreshKnowledge, refreshProjectsFolder, useProject, openProjectFolder, showNewProject, importFromClaude, restoreTabs, refreshProposals, useProjectsFolder, useKnowledgeDir, offerPracticesClaudeMd, closeNewProject, discardNewProject, pickNewProjectFolder, resolveNewProjectPath, createNewProject, renameProject, forgetProject, revealFolder, tabsOwner } from "./state/projects.svelte";
 import { layersBeforeTurn, refreshLayerVersions, updateLayerNow, chooseLayerVersion, setAutoLayers, promptLayersOff, sameLayers, setPromptLayer, promptLayerEdits, sameEdits, setPromptLayerText, promoteLayerText, syncPromptLayers, retryConnect } from "./state/layers.svelte";
 import { subagentRow, upsertSubagentRow, subagentRunning, findCall, applyToSegments, openChatSubagents, latestSubagents, subagentsOfTurn, denialReason, currentTodos, asideSubagentEvent } from "./state/segments.svelte";
-import { resumes, showResume, armResumes, liveText, homeFor, noteTurnLimit, readIdle, approvalWaits, bannerChat, notifyTurnEnded, notifyEnd, clearResumes, limitWakeDue, resumeAfterLimit, noteCodexHandOff } from "./state/resumes.svelte";
+import { resumes, showResume, armResumes, liveText, homeFor, noteTurnLimit, readIdle, approvalWaits, bannerChat, notifyTurnEnded, notifyEnd, clearResumes, limitWakeDue, resumeAfterLimit } from "./state/resumes.svelte";
 import { pendingChatKey, clearPendingThread, bindPendingThread, showBoundChat, defaultKind, firstTurnChat, chatMode, chatKind, bornKind, declaredKind, kindSwitchCost, switchChatKind, kindWorkspace, adoptCreatedChat, chatFolders, setChatFolders, chatThread, setChatThread, startPendingChat, moveChatToThread, backToNewChat, pendingThreadDeleted, writePendingThread, newChatInThread, createThread, refreshThreadFlags, promoteThreadText, setProjectFolders, kindLabel, KIND_LINES, newChatSelected, threadPlusSelected, chatSelected, threadSelected, newChatLabel, MODE_LINES, MODE_GLYPH } from "./state/threads.svelte";
 import { usable, autoConnect, chatChoice, saveChatChoices, adoptChatRules, windowFromInit, applyDraft, useEngine, subagentRules, RULES_DEBOUNCE_MS, setOpenChatRules, useDefaultRules, setDefaultRules, sendHeld, APPLY_DEBOUNCE_MS, applyTimer, scheduleApply, lastSent, sentKey, restoreChatChoice, applyAgentDraft, filesChangedGen, filesSeenGen, projectFilesChanged, closePrompts, usePrompt, storePrompt, deletePrompt, refreshProviders, refreshSearchBackends, fetchModels, setPrefs } from "./state/connection.svelte";
 import { bgTurns, backgroundTurnOf, backgroundName, whereItRuns, openRunningChat, turnsRunning, canDeleteChat, keepPaneLog, refreshPaneLog, providerElsewhere, providerElsewhereName, providerDrains, canLeaveProject, openWaiting, waitingChatName, liveChats, connectionWindowFor, chatRuns, runningWork, openRun, paneChat, loadPaneLog, browseFree, registerProviderDrain, registerRunDrain, runDrainNow, turnChatRef, canLeaveRunning, type LiveChat } from "./state/running.svelte";
@@ -2678,8 +2678,8 @@ export async function send(
     );
     // A wrap-up that failed (signed out, the plan's limit) wrote no hand-off: back to the notice.
     if (cliEnd.is_error) abortWrapUp(codexBrowsed ? codexRanIn : app.activeSessionId);
-    // Away, a reply with the next chat's prompt continues by itself (544), on screen.
-    if (!codexBrowsed) noteCodexHandOff(app.activeSessionId, cliEnd.is_error || failed !== null, lastReplyText(app.events), homeFor(app.activeSessionId));
+    // ~~Away, a reply with the next chat's prompt continues by itself (544), on screen.~~
+    // Item 1224: never — the card waits for his click on every engine.
   }
   // Item 464: a thread chat's `<handoff>` prompt is kept on its thread.
   if (!app.parked) noteThreadHandoff(app.activeSessionId, app.events);

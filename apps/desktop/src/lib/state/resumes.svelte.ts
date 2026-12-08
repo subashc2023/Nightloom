@@ -1,14 +1,7 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
-import { takeThreadHandoff } from "../threadHandoff.svelte";
-import { noteHandoffOpened } from "../handoffLog";
-import { hasHiddenChars } from "../shellRun";
 import * as api from "../api";
-import { carryReadOrder, clearAwaySent, firstMessage, awayNow, extractStartPrompt, handoff, idleAway, isUnattended, markUnattended, neverHandsOff, noteAwayWrapUp, noteChatProject, noteCompacted, noteSystemIdle, noteThread, leaveHandoff, projectFor, setHandedOffReader, threadFor, undoAwayWrapUp, waitingCards, warmForAwayWrapUp, withHistory, wrapUpToSend } from "../handoff.svelte";
+import { clearAwaySent, extractStartPrompt, handoff, markUnattended, noteSystemIdle, setHandedOffReader } from "../handoff.svelte";
 import { handoffChildren } from "../chatList";
-import { handsOffOn, isOtherCli } from "../engineCaps";
-import { freshlyCompacted } from "../autoCompact";
-import { setDraftText } from "../drafts.svelte";
-import { isFolded } from "../handoffFold.svelte";
 import { chatName, notifyTurnEnd } from "../notify";
 import { limitPauseFrom, resumeDelayMs, resumeMessage } from "../limit";
 import { askedResume, dueResumes, extractContinue, limitResumeTime, nextResumeAt, readResumes, RESUMES_KEY, writeResumes, type ChatResume } from "../chatResume";
@@ -16,7 +9,7 @@ import { liveHost } from "../browse";
 import type { AgentTurnResult, SessionEvent, Usage } from "../types";
 import { chatHome } from "./asides.svelte";
 import { chatHomeOf } from "../chatHomeOf";
-import { type Segment, app, sendUntyped, refreshSessions, continueWithPrompt, historyFrom, historyFromMeta, backgroundName, chatRuns, sendInChat, addToast, turnWasStopped } from "../state.svelte";
+import { type Segment, app, sendUntyped, backgroundName, chatRuns, sendInChat, addToast, turnWasStopped } from "../state.svelte";
 
 /**
  * Resume a turn the usage limit paused (nightshift backlog 164): sends the
@@ -60,15 +53,9 @@ export function clearResumes(): void {
   for (const k of Object.keys(resumes)) delete resumes[k];
   resumeWent.clear();
   resuming.clear();
-  handedOff.clear();
   if (limitTimer !== null) clearTimeout(limitTimer);
   limitTimer = null;
   // 912's state too.
-  if (awayTimer !== null) clearTimeout(awayTimer);
-  awayTimer = null;
-  awayArmed = false;
-  for (const c of chains.values()) clearTimeout(c.cap);
-  chains.clear();
   clearAwaySent();
 }
 let limitTimer: ReturnType<typeof setTimeout> | null = null;
@@ -148,38 +135,18 @@ export function noteTurnLimit(
   reply: string | null = null,
 ): void {
   const key = chat ?? NO_CHAT;
-  // 912: after this turn's readings (on screen the gauge's comes next), a
-  // card now waiting is checked from here on.
-  queueMicrotask(armAwayCheck);
   const p = limitPauseFrom(res, chat);
-  // 912: a turn ended in a chain Nightloom started while he was away.
-  const link = chat ? chainOf(chat) : null;
   if (!p) {
     // 543b: the reply asked to be continued later (`<continue-later>`) —
     // the chat stopped short of the limit with work left, or wants a time.
     // Its entry goes by the same clock; a newer ask replaces an older one.
-    // 544: a reply that holds the next chat's prompt is a hand-off — the
-    // work goes on in the linked chat, by itself when he is away.
+    // ~~544: a reply that holds the next chat's prompt is a hand-off — the
+    // work goes on in the linked chat, by itself when he is away.~~ Item 1224
+    // (2026-12-07, his words: "why are chats still auto handoffing … in order
+    // to actually test compaction"): a next chat's prompt in a reply shows the
+    // card only; the next chat starts on his click alone.
     const prompt = chat && !res.is_error && reply ? extractStartPrompt(reply) : null;
-    if (chat && prompt) {
-      const handing = handOffUnattended(chat, prompt, home);
-      // 912: the wrap-up's reply named the next chat — the hold runs on to
-      // that chat's first reply; not handed off (he came back), it ends.
-      if (link?.role === "from") void handing.then((next) => (next ? chainNext(link.from, next) : endChain(link.from, "not handed off")));
-      // 544's own hand-off (its wrap-up queued at a turn's end) holds from
-      // here: the wrap-up's turn held the Mac itself.
-      else if (!link)
-        void handing.then((next) => {
-          if (next) {
-            holdChain(chat);
-            chainNext(chat, next);
-          }
-        });
-    }
     const ask = chat && !res.is_error && reply && !prompt ? extractContinue(reply) : null;
-    // 912: the next chat's first reply ended, or the wrap-up ended with no
-    // prompt and no ask — the chain is over, the Mac may sleep.
-    if (link && !(link.role === "from" && (prompt || ask))) endChain(link.from, link.role === "next" ? "first reply ended" : "no prompt");
     if (chat && ask) {
       resumes[key] = askedResume(chat, home, ask, app.planUsage, Date.now());
       resumeLog(`asked ${key.slice(0, 8)} at=${new Date(resumes[key].at as number).toISOString()} (${ask.at})`);
@@ -198,9 +165,6 @@ export function noteTurnLimit(
     }
     return;
   }
-  // 912: a limit inside the chain keeps the hold; the entry below resumes
-  // the chat at the reset and the chain carries on from there.
-  if (link) resumeLog(`away chain ${link.from.slice(0, 8)} waits for the reset (${link.role})`);
   const at = chat ? limitResumeTime(p, Date.now(), resumeWent.get(key) ?? null) : null;
   resumes[key] = { chat: key, project: home, at, why: "limit", text: resumeMessage(p), pause: p };
   resumeLog(`paused ${key.slice(0, 8)} project=${home.id ?? "unfiled"} at=${at === null ? "his click" : new Date(at).toISOString()}`);
@@ -219,257 +183,43 @@ export async function readIdle(): Promise<void> {
   }
 }
 
-/** The replies already continued by Nightloom this launch (`chat|prompt`). */
-const handedOff = new Set<string>();
-
 /**
- * An unattended chat hands off by itself (backlog 544; his words: "is it
- * automatically gonna do that handoff message and then click continue in
- * the next chat"). A turn in `chat` ended with the next chat's `prompt` in
- * its reply — the wrap-up's, or one the model wrote unasked. If he is away
- * (`awayNow`: nothing typed for a minute and the window not in front or
- * the chat not open, or no input on the Mac for ten minutes) the linked
- * chat is started and the prompt sent with no click: on screen through the
- * card's own `continueWithPrompt`; off screen where the chat lives, the
- * view untouched (`continue_chat`, then the keyed send). The new chat runs
- * unattended too, so its limit pause, its ask to be continued and its own
- * hand-off all go the same way. With him present the card waits for his
- * click, as before. A chat whose mark is "never" (545) is left alone.
+ * ~~An unattended chat hands off by itself (backlog 544): a reply holding the
+ * next chat's prompt started the linked chat and sent the prompt with no click
+ * while he was away (`handOffUnattended`), on every engine (1121, 1181:
+ * `noteCodexHandOff`); 912's chain held the Mac awake through it.~~ Removed
+ * 2026-12-07, item 1224: on 12-07 at 9:31 PM an ordinary reply in his "Exam 4"
+ * chat (192k, 108k under its line) held a next-chat prompt, he had not typed
+ * for a minute with the window not in front, and Nightloom started "Exam 5" by
+ * itself. Compaction is the default (blocker 2417), so no chat hands off
+ * without his click — Hand off now, the card's Continue, or the phone's.
  */
-async function handOffUnattended(chat: string, prompt: string, home: { id: string | null; name: string | null }): Promise<string | null> {
-  if (!handsOffOn(app.connection?.engine) || hasHiddenChars(prompt) || neverHandsOff(chat)) return null;
-  const once = `${chat}|${prompt}`;
-  if (handedOff.has(once)) return null;
-  await readIdle();
-  const onScreen = chat === app.activeSessionId && (app.project?.id ?? null) === home.id;
-  // Item 1121 wave 2 (c): a ChatGPT chat hands off by itself on screen only — the off-screen route sends
-  // the next chat's prompt by id on the Claude Code engine (`sendInChat`); off screen its card waits for him.
-  // Item 1181: a Gemini chat the same.
-  if (!onScreen && isOtherCli(app.connection?.engine)) return null;
-  if (!awayNow(onScreen)) return null;
-  if (handedOff.has(once) || chatRuns(chat)) return null;
-  handedOff.add(once);
-  const bare = firstMessage("", prompt);
-  resumeLog(`handoff ${chat.slice(0, 8)} ${onScreen ? "on screen" : "off screen"} project=${home.id ?? "unfiled"}`);
-  if (onScreen) {
-    if (app.busy) {
-      handedOff.delete(once);
-      return null;
-    }
-    let index = app.events.length - 1;
-    while (index > 0 && app.events[index].event !== "assistant_message") index--;
-    await continueWithPrompt(chat, index, prompt, { route: "unattended" });
-    if (app.activeSessionId !== chat) {
-      markUnattended(app.activeSessionId);
-      return app.activeSessionId;
-    }
-    return null;
-  }
-  let next: string;
-  try {
-    next = await api.continueChat(chat, home.id);
-  } catch (e) {
-    handedOff.delete(once);
-    resumeLog(`handoff ${chat.slice(0, 8)} not continued: ${String(e)}`);
-    return null;
-  }
-  // Item 1025: off screen too, the pointer to the full history goes under it
-  // (on screen, `continueWithPrompt` adds it). A chat in another project is
-  // not in the sidebar's list, so its own session names it.
-  let past = historyFrom(chat);
-  if (!past) past = historyFromMeta(await api.chatHistoryMeta(chat, home.id).catch(() => null));
-  const text = withHistory(bare, past);
-  // Item 757: logged for scoring.
-  noteHandoffOpened({ route: "unattended", from: chat, index: null, to: next, sent: text });
-  const thread = threadFor(chat);
-  leaveHandoff(chat);
-  carryReadOrder(chat, next);
-  noteThread(next, thread);
-  noteChatProject(next, home.id);
-  chatHome.set(next, { project: home.id, name: home.name });
-  if (thread && (app.project?.id ?? null) === home.id) void takeThreadHandoff(thread, next);
-  markUnattended(next);
-  const from = app.sessions.find((x) => x.id === chat);
-  addToast(`${from ? `“${chatName(from.title, from.first_user)}”` : "A chat"} handed off to a new chat while you were away — it is running there`);
-  sendInChat(next, home, text, [], (why) => {
-    setDraftText(next, text);
-    addToast(`The hand-off's new chat could not start (${why}) — its prompt is in that chat's box`);
-    // 912: nothing runs in it, so nothing holds the Mac for it.
-    endChain(chat, `next chat refused: ${why}`);
-  });
-  void refreshSessions();
-  return next;
-}
-
-/** Item 1121 wave 2 (c): a ChatGPT turn's end in `chat` — no limit pause (a ChatGPT reply cut by the plan's
- *  limit is not resumed at the reset), but a reply holding the next chat's prompt hands off by itself while
- *  he is away, as `noteTurnLimit`'s does on a Claude chat. */
-export function noteCodexHandOff(chat: string | null, failed: boolean, reply: string | null, home: { id: string | null; name: string | null }): void {
-  const prompt = chat && !failed && reply ? extractStartPrompt(reply) : null;
-  if (chat && prompt) void handOffUnattended(chat, prompt, home);
-}
-
-// ---- 912: the card that waits while he is away ----
-
-/** How often a waiting card checks whether he has left (912). */
-export const AWAY_CHECK_MS = 60_000;
-/** The longest one chain holds the Mac awake, whatever happens (912). */
-export const CHAIN_CAP_MS = 6 * 60 * 60_000;
-let awayTimer: ReturnType<typeof setTimeout> | null = null;
-/** Whether the backend's `handoff-away` wake is armed. */
-let awayArmed = false;
-
-/** The chains Nightloom started while he was away (912), by the chat that
- *  wrapped up: `next` once the next chat is started. While any runs, the
- *  Mac is held awake (`power.rs`'s child, by his switches). */
-const chains = new Map<string, { next: string | null; cap: ReturnType<typeof setTimeout> }>();
-
-function chainOf(chat: string): { from: string; role: "from" | "next" } | null {
-  if (chains.has(chat)) return { from: chat, role: "from" };
-  for (const [from, c] of chains) if (c.next === chat) return { from, role: "next" };
-  return null;
-}
-
-function holdChain(from: string): void {
-  if (chains.has(from)) return;
-  const cap = setTimeout(() => endChain(from, "cap"), CHAIN_CAP_MS);
-  chains.set(from, { next: null, cap });
-  if (chains.size === 1) void api.powerHold("handoff", true).catch(() => {});
-  resumeLog(`away chain ${from.slice(0, 8)} holds the Mac awake`);
-}
-
-function chainNext(from: string, next: string): void {
-  const c = chains.get(from);
-  if (c) c.next = next;
-}
-
-function endChain(from: string, why: string): void {
-  const c = chains.get(from);
-  if (!c) return;
-  clearTimeout(c.cap);
-  chains.delete(from);
-  if (chains.size === 0) void api.powerHold("handoff", false).catch(() => {});
-  resumeLog(`away chain ${from.slice(0, 8)} ends: ${why}`);
-}
-
-/** The suite's look at the chains: `from → next`. */
-export function awayChains(): Record<string, string | null> {
-  return Object.fromEntries([...chains].map(([k, v]) => [k, v.next]));
-}
 
 // Item 1113 (c): the hand-off state reads "handed off" from the chat list —
 // a chat a next chat continues (`forked_from` with reason "handoff").
 setHandedOffReader((chat) => handoffChildren(app.sessions ?? []).has(chat));
 
-/** Item 1113 (b), his answer in item 1110 ("when he has left a chat past the
- *  mark, compact instead of hand off"): whether the auto-compact clock will
- *  compact `chat` before its cache goes cold — then the away wrap-up yields
- *  and the compaction puts the card away (`noteCompacted`). An older
- *  backend, or a failed ask, says nothing: the wrap-up goes as before. */
-async function compactionTakes(chat: string, project: string | null): Promise<boolean> {
-  try {
-    return (await api.autoCompactChat(chat, project)).takes === true;
-  } catch {
-    return false;
-  }
-}
-
-/** The cards this check may wrap up (912): the open chat's, and an
- *  unattended chat's (544: Nightloom sent its last message). A chat he
- *  was driving and left in the background is not wrapped up for him.
- *  Item 1106 (his words, 2026-12-02: "if i do that it shouldn't do the 10
- *  mminute mac timer thing anymore since i've already like acknowledged
- *  it"): a card he minimized to its one line — the – button, or the grip
- *  dragged all the way down, in the chat's box or an aside's — is his
- *  acknowledgement, kept on disk with the fold, so it survives a relaunch.
- *  Restoring the card (▴, or a click on the line) makes it a candidate again. */
-function awayCandidates(): string[] {
-  return waitingCards().filter((c) => (c === app.activeSessionId || isUnattended(c)) && !isFolded(c, "due"));
-}
-
 /**
- * Item 912 (his bug, 3:25 PM: the card waited 1.5 h while he was away and
- * nothing happened): the away rule was read only when a turn ended, so a
- * card up in an idle chat waited forever. While a card waits, this checks
- * every `AWAY_CHECK_MS` — the backend's `handoff-away` wake, which a hidden
- * window cannot slow (535), and the page's own timer — with the Mac's idle
- * time read fresh. Once he has left the Mac (`idleAway`), the wrap-up goes
- * into that chat as the card's *Wrap up now* would send it, and the rest is
- * 544's chain: the reply's start prompt starts the next chat with no click.
- * From the wrap-up until the next chat's first reply ends, the Mac is held
- * awake. Never twice for one card; nothing for a *Stay here*, a "never"
- * mark (545), a chat that runs a turn, or another chat he was driving.
+ * ~~Item 912: while a hand-off card waited, a check every minute sent the
+ * wrap-up into the chat once he had left the Mac, and 544's chain started the
+ * next chat~~ (1105, 1106 and 1113 narrowed it; item 1224 removed it,
+ * 2026-12-07). A chat he left past its mark is compacted before its cache
+ * goes cold by the auto-compact clock (1063, his answer in 1110: "compact
+ * instead of hand off"), or, with compaction off for it, waits for him. This
+ * stays the backend's `handoff-away` wake listener: a wake an older launch
+ * armed is cleared, and nothing is sent.
  */
 export async function checkAwayHandoffs(): Promise<void> {
-  if (app.connection?.engine !== "claude-code" || awayCandidates().length === 0) return armAwayCheck();
-  await readIdle();
-  if (!idleAway()) return armAwayCheck();
-  for (const chat of awayCandidates()) {
-    const onScreen = chat === app.activeSessionId;
-    if (chatRuns(chat) || (onScreen && app.busy)) continue;
-    // Item 1105: never on a chat whose cache is (or may be) cold — the
-    // wrap-up would pay the whole cold rewrite; that is his call (1099).
-    if (!warmForAwayWrapUp(chat)) {
-      resumeLog(`away wrap-up ${chat.slice(0, 8)} skipped: cache cold, waits for him`);
-      continue;
-    }
-    // Item 1113 (a): the open chat lives on a compaction with no reply since
-    // — its card is stale (a compaction event this window missed).
-    if (onScreen && freshlyCompacted(app.events)) {
-      noteCompacted(chat);
-      resumeLog(`away wrap-up ${chat.slice(0, 8)} skipped: compacted, card put away`);
-      continue;
-    }
-    const text = wrapUpToSend(chat);
-    if (!text.trim()) continue;
-    // Off screen, only where this launch knows it lives — `homeFor` would
-    // guess the open project for a chat it has never seen.
-    const home = onScreen ? homeFor(chat) : knownHome(chat);
-    if (!home) {
-      resumeLog(`away wrap-up ${chat.slice(0, 8)} skipped: its project is not known`);
-      continue;
-    }
-    // Item 1113 (b): the compaction wins over the hand-off.
-    if (await compactionTakes(chat, home.id)) {
-      resumeLog(`away wrap-up ${chat.slice(0, 8)} skipped: auto-compact takes it before its cache goes cold`);
-      continue;
-    }
-    // The ask was awaited: the chat may have started a turn, been compacted
-    // or been wrapped up meanwhile.
-    if (!waitingCards().includes(chat) || chatRuns(chat) || (onScreen && app.busy)) continue;
-    noteAwayWrapUp(chat);
-    markUnattended(chat);
-    holdChain(chat);
-    resumeLog(`away wrap-up ${chat.slice(0, 8)} ${onScreen ? "on screen" : "off screen"} project=${home.id ?? "unfiled"}`);
-    sendInChat(chat, home, text, [], (why) => {
-      undoAwayWrapUp(chat);
-      endChain(chat, `wrap-up refused: ${why}`);
-      resumeLog(`away wrap-up ${chat.slice(0, 8)} refused: ${why}`);
-    });
-  }
   armAwayCheck();
 }
 
-/** Where an off-screen chat lives, if this launch knows (912). */
-function knownHome(chat: string): { id: string | null; name: string | null } | null {
-  const rec = app.background[chat];
-  if (rec) return { id: rec.project ?? null, name: rec.projectName ?? null };
-  const known = chatHome.get(chat);
-  if (known) return { id: known.project, name: known.name };
-  const project = projectFor(chat);
-  return project === undefined ? null : { id: project, name: null };
-}
-
-/** Arm the next away check while a card waits, or clear it (912). */
+let awayCleared = false;
+/** Clear the backend's `handoff-away` wake once (an older launch may have
+ *  armed it); nothing arms it any more (1224). */
 export function armAwayCheck(): void {
-  if (awayTimer !== null) clearTimeout(awayTimer);
-  awayTimer = null;
-  const waiting = app.connection?.engine === "claude-code" && awayCandidates().length > 0;
-  const at = waiting ? Date.now() + AWAY_CHECK_MS : null;
-  // Cleared once, not at every turn's end with no card waiting.
-  if (at !== null || awayArmed) void api.armWake("handoff-away", at).catch(() => {});
-  awayArmed = at !== null;
-  if (at !== null) awayTimer = setTimeout(() => void checkAwayHandoffs(), AWAY_CHECK_MS);
+  if (awayCleared) return;
+  awayCleared = true;
+  void api.armWake("handoff-away", null).catch(() => {});
 }
 
 /** The backend's `limit` wake fired (`scheduleRuntime.ts` listens), or the

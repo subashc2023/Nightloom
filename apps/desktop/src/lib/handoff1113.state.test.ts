@@ -110,12 +110,11 @@ describe("1113 (a) — a compaction puts the hand-off card away", () => {
     expect(handoff.stage).toBe("due");
   });
 
-  it("a wrap-up Nightloom queued while he was away is taken back out of the queue", () => {
+  it("a crossing while he is away queues nothing (1224; was 544's queued wrap-up), and the compaction puts the card away", () => {
     app.activeSessionId = A;
-    // A crossing while he is away queues the wrap-up (the 544 path).
     noteFill(A, 10_000, LIMIT, true, [], true);
     noteFill(A, PAST, LIMIT, true, [], true);
-    expect(handoff.queuedId).toBeGreaterThan(0);
+    expect(handoff.queuedId).toBe(0);
     noteCompacted(A);
     expect(handoff.queuedId).toBe(0);
     expect(handoff.stage).toBe("idle");
@@ -137,39 +136,32 @@ describe("1113 (a) — a compaction puts the hand-off card away", () => {
   });
 });
 
-describe("1113 (b) — the away wrap-up never writes a hand-off from a compacted chat; the compaction wins", () => {
-  it("his 1110 answer: when the clock will compact the chat before its cache goes cold, the wrap-up yields", async () => {
-    cardUp();
-    takes.mockImplementation(async () => ({ never: false, takes: true }));
-    leave();
-    await checkAwayHandoffs();
-    await settle();
-    expect(takes).toHaveBeenCalledWith(A, PROJECT.id);
-    expect(send).not.toHaveBeenCalled();
-    // The card still waits — for the compaction to put it away, or for him.
-    expect(handoff.stage).toBe("due");
-  });
-
-  it("a clock that will not compact (off, never, tried, cold): the wrap-up goes as before", async () => {
-    cardUp();
-    leave();
-    await checkAwayHandoffs();
-    await settle();
-    expect(send).toHaveBeenCalledTimes(1);
-  });
-
-  it("an older backend that says nothing about it: the wrap-up goes as before", async () => {
-    cardUp();
-    takes.mockImplementation(async () => {
-      throw new Error("unknown command");
+// ~~1113 (b): the away wrap-up yields when the clock will compact, else goes~~
+// — item 1224 (2026-12-07): the away wrap-up is gone; the clock (1063) is the
+// only thing that acts on a chat he left past its mark.
+describe("1224 (was 1113 b) — the away check never sends; the compaction is the only automatic step", () => {
+  for (const [name, answer] of [
+    ["the clock will compact it", async () => ({ never: false, takes: true })],
+    ["the clock will not (off, never, tried, cold)", async () => ({ never: false, takes: false })],
+    [
+      "an older backend that says nothing",
+      async () => {
+        throw new Error("unknown command");
+      },
+    ],
+  ] as const) {
+    it(`${name}: nothing is sent, the card waits`, async () => {
+      cardUp();
+      takes.mockImplementation(answer as never);
+      leave();
+      await checkAwayHandoffs();
+      await settle();
+      expect(send).not.toHaveBeenCalled();
+      expect(handoff.stage).toBe("due");
     });
-    leave();
-    await checkAwayHandoffs();
-    await settle();
-    expect(send).toHaveBeenCalledTimes(1);
-  });
+  }
 
-  it("a card the open chat's compaction made stale (an event the window missed) is put away, never wrapped up", async () => {
+  it("a card the open chat's compaction made stale (an event the window missed) is never wrapped up", async () => {
     cardUp();
     const compaction = {
       event: "hand_off",
@@ -185,7 +177,6 @@ describe("1113 (b) — the away wrap-up never writes a hand-off from a compacted
     await checkAwayHandoffs();
     await settle();
     expect(send).not.toHaveBeenCalled();
-    expect(handoff.stage).toBe("idle");
     // Undone (the session it left recorded again): not compacted any more.
     expect(freshlyCompacted([...app.events, { event: "agent_session", id: "cli-full" }] as never)).toBe(false);
     // A reply after it: the chat runs on the ledger, its own readings count.
