@@ -148,7 +148,24 @@ describe("cacheLoss, every setting (item 601)", () => {
     expect(cacheLoss(key(), pending(), { builtKind: "chat", kind: "chat" })).toEqual([]);
   });
 
+  it("warns of a Browser flip where the key recorded it, and puts it back (item 1226)", () => {
+    // 57e4679d, 2026-12-06: --chrome added the CLI's browser block to system block 1, read 0 of 126,682.
+    expect(cacheLoss(key({ browser: false }), pending({ agentChrome: true }))).toEqual([
+      { what: "browser", text: "browser on", whole: true },
+    ]);
+    expect(cacheLoss(key({ browser: true }), pending({ agentChrome: false }))).toEqual([
+      { what: "browser", text: "browser off", whole: true },
+    ]);
+    expect(cacheLoss(key({ browser: true }), pending({ agentChrome: true }))).toEqual([]);
+    const d = pending({ agentChrome: true });
+    const c = cacheLoss(key({ browser: false }), d);
+    expect(canRestore(c)).toBe(true);
+    restoreCacheSettings(key({ browser: false }), c, d);
+    expect(d.agentChrome).toBe(false);
+  });
+
   it("checks the browser, connectors, fork mode and effort and finds them kept (measured, 408)", () => {
+    // Item 1226: true of the browser only on a key logged before it recorded `browser`.
     // None of these is a PendingSettings field the compare reads: adding
     // them to the draft leaves the answer empty.
     const d = { ...pending(), agentChrome: true, agentClaudeAi: true, agentForkMode: true, agentEffort: "max" };

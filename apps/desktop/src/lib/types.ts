@@ -1012,7 +1012,9 @@ export interface CacheKey {
   tools_switch?: boolean;
   /** The API engine's thinking as sent — `default`, `budget=N`,
    *  `effort=LEVEL` (item 635); absent on the same terms. */
-  thinking?: string;
+  thinking?: string;  /** Claude in Chrome as the turn ran (item 1226); absent on keys logged
+   *  before it and on the API engine's. */
+  browser?: boolean;
 }
 
 /** One MCP server, as reported by `connect`. */

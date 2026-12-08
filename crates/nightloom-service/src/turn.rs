@@ -438,6 +438,7 @@ pub fn api_cache_key(
         plan: false,
         tools_switch: Some(tools_switch.unwrap_or(has_tools)),
         thinking: Some(thinking.to_string()),
+        browser: None,
     }
 }
 
