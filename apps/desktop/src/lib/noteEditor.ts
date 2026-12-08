@@ -696,7 +696,11 @@ const theme = EditorView.theme({
   // `white-space: normal`: CodeMirror's content is pre-wrap, which made the
   // newlines marked leaves between <thead> and <tbody> count as text — the
   // header drew as a table of its own, with blank lines around it.
-  ".cm-ntable": { cursor: "pointer", padding: "0.2em 0", fontSize: "1em", whiteSpace: "normal" },
+  ".cm-ntable": { cursor: "pointer", padding: "0.2em 0", fontSize: "1em", whiteSpace: "normal", display: "flow-root" },
+  // Item 1232: a block widget's own box holds its children's margins (the drawn diagram's `.md-diagram`
+  // 0.8em). One collapsing out of it is space CodeMirror does not measure, so every click under a drawn
+  // diagram landed ~10px low (a line off after two). `flow-root` keeps them inside, where they are measured.
+  ".cm-ndiagram": { display: "flow-root" },
   ".cm-ntable table": { margin: "0.3em 0" },
   ".cm-ntable:hover table": {
     outline: "1px dashed color-mix(in srgb, var(--accent) 50%, transparent)",
@@ -720,7 +724,7 @@ const theme = EditorView.theme({
   ".cm-ntask-done": { background: "var(--accent)", borderColor: "var(--accent)", color: "var(--bg)" },
   ".cm-nimage": { maxWidth: "100%", verticalAlign: "middle", borderRadius: "4px" },
   ".cm-nmath": { cursor: "pointer" },
-  ".cm-nmath-block": { textAlign: "center", padding: "0.3em 0" },
+  ".cm-nmath-block": { textAlign: "center", padding: "0.3em 0", display: "flow-root" },
   ".cm-nmath:hover": {
     outline: "1px dashed color-mix(in srgb, var(--accent) 50%, transparent)",
     borderRadius: "4px",
