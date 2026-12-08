@@ -1951,6 +1951,8 @@ export function reveal(path?: string): Promise<null> {
 export interface NamedFile {
   path: string;
   size: number;
+  /** Item 1221: a folder (size 0) — a placed one is its card, the cards under a reply skip it. */
+  dir?: boolean;
 }
 
 /** Which of these paths are real files: one answer per path, in order,

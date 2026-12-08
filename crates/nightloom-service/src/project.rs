@@ -2292,17 +2292,23 @@ mod url_may_open_tests {
 
 /// A file a reply named that turned out to exist (nightshift backlog 078):
 /// the path as the card should open it, and its size for the label.
+/// `dir` (item 1221): it is a folder — size 0. A placed folder
+/// (`![lab 7](/x/completed)`) said "not found on this Mac" before, because
+/// this answered `None` for every folder.
 #[derive(Debug, Clone, Serialize)]
 pub struct NamedFile {
     pub path: String,
     pub size: u64,
+    pub dir: bool,
 }
 
-/// Which of a reply's path candidates are real files. One answer per
-/// candidate, in order, `None` for anything that is not an existing regular
-/// file — a folder, a broken link, a path the model made up. `~/` is
-/// expanded here because the frontend has no home directory to expand it
-/// with. Nothing is read but the metadata.
+/// Which of a reply's path candidates exist. One answer per candidate, in
+/// order, `None` for a broken link, a path the model made up, or anything
+/// that is neither a regular file nor a folder; a folder answers with
+/// `dir: true` (item 1221 — the cards under a reply still skip it, backlog
+/// 078's rule, in the frontend's `splitNamed`). `~/` is expanded here
+/// because the frontend has no home directory to expand it with. Nothing
+/// is read but the metadata.
 pub fn named_files(paths: &[String]) -> Vec<Option<NamedFile>> {
     let home = home_dir();
     paths
@@ -2317,12 +2323,13 @@ pub fn named_files(paths: &[String]) -> Vec<Option<NamedFile>> {
                 return None;
             }
             let meta = fs::metadata(&expanded).ok()?;
-            if !meta.is_file() {
+            if !meta.is_file() && !meta.is_dir() {
                 return None;
             }
             Some(NamedFile {
                 path: expanded.to_string_lossy().into_owned(),
-                size: meta.len(),
+                size: if meta.is_dir() { 0 } else { meta.len() },
+                dir: meta.is_dir(),
             })
         })
         .collect()
@@ -2541,10 +2548,11 @@ mod tests {
     }
 
     #[test]
-    fn named_files_answers_only_for_a_real_regular_file() {
-        // The card's rule (nightshift backlog 078): a folder, a missing path
-        // and a relative path all stay text; only a file that exists gets a
-        // card, with its size.
+    fn named_files_answers_for_a_real_file_or_folder() {
+        // The card's rule (nightshift backlog 078): a missing path and a
+        // relative path stay text; a file that exists answers with its size.
+        // Item 1221: a folder answers too, marked `dir` (the frontend keeps
+        // it out of the cards under a reply, and draws a placed one).
         let dir = temp_dir("named");
         let file = dir.join("report.md");
         fs::write(&file, "hello").unwrap();
@@ -2557,13 +2565,30 @@ mod tests {
         assert_eq!(answers.len(), 4);
         let found = answers[0].as_ref().expect("the file exists");
         assert_eq!(found.size, 5);
+        assert!(!found.dir);
         assert_eq!(Path::new(&found.path), file);
-        assert!(answers[1].is_none(), "a folder is not a file card");
+        let folder = answers[1].as_ref().expect("a folder that exists is found");
+        assert!(folder.dir);
+        assert_eq!(folder.size, 0);
         assert!(answers[2].is_none(), "a made-up path stays text");
         assert!(
             answers[3].is_none(),
             "a relative path is the frontend's to resolve"
         );
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn named_files_finds_a_folder_under_a_hidden_folder_with_spaces() {
+        // Item 1221, his shot: `![lab 7 completed](…/ICS-46/.agents/files/labs/lab7/completed)`
+        // said "not found on this Mac" while the folder was there.
+        let dir = temp_dir("named-1221");
+        let folder = dir.join("ICS 46/.agents/files/labs/lab7/completed");
+        fs::create_dir_all(&folder).unwrap();
+        let answers = named_files(&[folder.to_string_lossy().into_owned()]);
+        let found = answers[0].as_ref().expect("the folder exists");
+        assert!(found.dir);
+        assert_eq!(Path::new(&found.path), folder);
         fs::remove_dir_all(&dir).ok();
     }
 

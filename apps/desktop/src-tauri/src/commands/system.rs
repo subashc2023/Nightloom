@@ -54,7 +54,8 @@ pub(crate) fn named_files(paths: Vec<String>) -> Vec<Option<project::NamedFile>>
 #[tauri::command]
 pub(crate) fn reveal_file(path: String) -> Result<(), String> {
     let target = PathBuf::from(path);
-    if !target.is_file() {
+    // Item 1221: a folder a reply placed shows in the Finder too.
+    if !target.is_file() && !target.is_dir() {
         return Err(format!("{} is no longer there", target.display()));
     }
     project::reveal_file(&target).map_err(|e| e.to_string())
@@ -71,7 +72,9 @@ pub(crate) fn reveal_file(path: String) -> Result<(), String> {
 #[tauri::command]
 pub(crate) fn open_file(path: String) -> Result<(), String> {
     let target = PathBuf::from(path);
-    if !target.is_file() {
+    // Item 1221: a folder opens in the Finder — unless it is a bundle the
+    // OS would run (`Tool.app`), which `launchable` refuses by extension.
+    if !target.is_file() && !target.is_dir() {
         return Err(format!("{} is no longer there", target.display()));
     }
     if let Some(kind) = launchable(&target) {
@@ -97,6 +100,13 @@ pub(crate) async fn read_file_tab(
     chat: Option<String>,
 ) -> Result<filetab::FileTab, String> {
     let target = PathBuf::from(&path);
+    // Item 1221: a folder (a reply's `![lab 7](/x/completed)`, a link to
+    // one) is no tab: `other`, so Open takes it to the Finder as ⌘-click
+    // always did. Nothing is read, so the chat's folders do not gate it —
+    // the same as Reveal.
+    if target.is_dir() {
+        return Ok(filetab::folder(&target));
+    }
     let (trees, written) = chat_file_facts(&state, chat.as_deref()).await;
     // A file he opened from the Finder (backlog 378) or one the model
     // marked for him (backlog 377) needs no chat to vouch for it.
@@ -225,6 +235,11 @@ pub(crate) fn launchable(path: &Path) -> Option<&'static str> {
     };
     if by_ext.is_some() {
         return by_ext;
+    }
+    // Item 1221: a folder's executable bit only means it can be entered;
+    // `open` on a plain folder shows it in the Finder.
+    if path.is_dir() {
+        return None;
     }
     #[cfg(unix)]
     {
