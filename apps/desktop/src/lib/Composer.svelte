@@ -28,7 +28,10 @@
     switchModel,
     switchModelAt,
     turnWasStopped,
+    chatMode,
   } from "./state.svelte";
+  import { compactBlock, compactLabel, compactNow, compactShown, compacting, compactTip, hasAgentSession } from "./compactCc.svelte";
+  import { transcript as reloadTranscript } from "./api";
   import { MODEL_KEYS, modelChipLabel, providerLabel, thinkingSupport } from "./catalog";
   import { modelList } from "./modelList.svelte";
   import { modelSeen } from "./modelSeen.svelte";
@@ -4486,6 +4489,27 @@
       }),
   );
   const coldWords = $derived(coldButtons(wwCosts));
+  // Item 1227: compaction is the default now (blocker 2417; item 1224 took the auto hand-off away), so the cold bar's
+  // main button is Compact, the same call as the context panel's Compact (rightRail/logic `compact()`); Hand off and
+  // Keep stay beside it. Where Compact cannot run (incognito, ephemeral) Hand off is the main button, as before.
+  const coldCcFacts = $derived({
+    chat: wwChat,
+    engine: app.connection?.engine,
+    mode: chatMode(app.events),
+    busy: app.busy,
+    hasSession: hasAgentSession(app.events),
+  });
+  const coldCcShown = $derived(compactShown(coldCcFacts));
+  const coldCcState = $derived(wwChat ? compacting[wwChat] : undefined);
+  const coldCcBlock = $derived(compactBlock(coldCcFacts, coldCcState));
+  function compactCold(): void {
+    const chat = wwChat;
+    if (!chat || coldCcBlock) return;
+    const reload = async () => {
+      if (app.activeSessionId === chat) app.events = await reloadTranscript();
+    };
+    void compactNow(chat, app.project?.id ?? null, (t) => addToast(t), reload, "mac", "click", app.connection?.engine === "codex");
+  }
   $effect(() => {
     if (floating) return;
     const chatUntil = cacheState(app.events, Date.now(), touchedUntil(kw), asideReads(kwChat, lastReply(app.events)?.model))?.warmUntil ?? null;
@@ -4868,27 +4892,6 @@
       <button type="button" class="lost-paste-x" aria-label="Close this note" onclick={() => (lostPaste = null)}>×</button>
     </div>
   {/if}
-  <!-- Item 702: the notice waits for the turn to be idle, never mid-turn or mid-send. -->
-  {#if warmAct === "offer" && cache}
-    <!-- Item 768: the cache is about to lapse on a big idle chat; the wrap-up is cheapest now. -->
-    <div class="handoff handoff-min warm-wrap" role="status" aria-label="Wrap up while the cache is warm">
-      <span class="handoff-mark" aria-hidden="true"><Icon name="branch" size={13} /></span>
-      <strong class="handoff-min-title">{warmTitle(cache.remainingMs, wwContext, switchName)}</strong>
-      <span class="mono handoff-fill" use:tip={coldTip(wwCosts, targetRates)}>{warmDetail(wwCosts)}</span>
-      <span class="spacer"></span>
-      <button class="ns-btn accent small fil-go" class:sending={wrapSending} disabled={app.busy || !wrapUpText.trim()} use:tip={"Send the wrap-up now, while the cache is warm"} onclick={(e) => { markActed(wwChat, cache?.warmUntil ?? null); void sendWrapUpNow(e.currentTarget); }}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>Wrap up now</button>
-      <button class="ns-btn ghost small" use:tip={"Not this hour; the cold chip offers it again"} onclick={() => markActed(wwChat, cache?.warmUntil ?? null)}>Not now</button>
-    </div>
-  {:else if coldChip && cache}
-    <!-- Item 768: back on a cold big chat — one chip, both prices, before he types. Never compacts. -->
-    <div class="handoff handoff-min cold-return" role="status" aria-label="Cache cold — hand off or keep">
-      <span class="handoff-mark" aria-hidden="true"><Icon name="branch" size={13} /></span>
-      <strong class="handoff-min-title" use:tip={coldTip(wwCosts, targetRates)}>{coldTitle(wwContext, switchName)}</strong>
-      <span class="spacer"></span>
-      <button class="ns-btn accent small fil-go" class:sending={wrapSending} disabled={app.busy || !wrapUpText.trim()} use:tip={"Send the wrap-up; the next chat starts small"} onclick={(e) => void sendWrapUpNow(e.currentTarget)}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{coldWords.handoff}</button>
-      <button class="ns-btn ghost small" use:tip={"Go on here; hidden until the next reply"} onclick={() => keepCold(wwChat, cache?.warmUntil ?? null)}>{coldWords.keep}</button>
-    </div>
-  {/if}
   {#if handedNext}
     <div class="handoff handoff-min" role="status" aria-label="This chat was handed off">
       <span class="handoff-mark" aria-hidden="true"><Icon name="branch" size={13} /></span>
@@ -5071,7 +5074,8 @@
          line, × asks first, Send sends them all with the box's words. -->
     <div class="comments-wrap" class:plain={classic()} data-passage-comments>
       <div class="comment-chips">
-        <span class="comment-k">{comments.length === 1 ? "1 comment" : `${comments.length} comments`}</span>
+        <!-- Item 1222: the count over a small word, a narrow column at the row's left edge. -->
+        <span class="comment-k"><span class="comment-k-n">{comments.length}</span> {comments.length === 1 ? "comment" : "comments"}</span>
         <!-- Item 881: the chips wrap in a column of their own, so a second row lines up under the first chip, not under the label. -->
         <span class="comment-list">
         {#each comments as c, ci (c.id)}
@@ -5160,6 +5164,34 @@
           onclick={() => dropHeld(key)}><Icon name="x" size={11} /></button
         >
       </span>
+    </div>
+  {/if}
+  <!-- Item 1222 (his "the cache cold line thing should be like belwo the comments but above the textbox"): the warm
+       and cold lines sit last, under the comment chips and the held passage, right over the grip and the box. -->
+  <!-- Item 702: the notice waits for the turn to be idle, never mid-turn or mid-send. -->
+  {#if warmAct === "offer" && cache}
+    <!-- Item 768: the cache is about to lapse on a big idle chat; the wrap-up is cheapest now. -->
+    <div class="handoff handoff-min warm-wrap" role="status" aria-label="Wrap up while the cache is warm">
+      <span class="handoff-mark" aria-hidden="true"><Icon name="branch" size={13} /></span>
+      <strong class="handoff-min-title">{warmTitle(cache.remainingMs, wwContext, switchName)}</strong>
+      <span class="mono handoff-fill" use:tip={coldTip(wwCosts, targetRates)}>{warmDetail(wwCosts)}</span>
+      <span class="spacer"></span>
+      <button class="ns-btn accent small fil-go" class:sending={wrapSending} disabled={app.busy || !wrapUpText.trim()} use:tip={"Send the wrap-up now, while the cache is warm"} onclick={(e) => { markActed(wwChat, cache?.warmUntil ?? null); void sendWrapUpNow(e.currentTarget); }}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>Wrap up now</button>
+      <button class="ns-btn ghost small" use:tip={"Not this hour; the cold chip offers it again"} onclick={() => markActed(wwChat, cache?.warmUntil ?? null)}>Not now</button>
+    </div>
+  {:else if coldChip && cache}
+    <!-- Item 768: back on a cold big chat — one chip, both prices, before he types. ~~Never compacts.~~ Item 1227: Compact leads (his click only). -->
+    <div class="handoff handoff-min cold-return" role="status" aria-label="Cache cold — compact, hand off or keep">
+      <span class="handoff-mark" aria-hidden="true"><Icon name="branch" size={13} /></span>
+      <strong class="handoff-min-title" use:tip={coldTip(wwCosts, targetRates)}>{coldTitle(wwContext, switchName)}</strong>
+      <span class="spacer"></span>
+      {#if coldCcShown}
+        <button class="ns-btn accent small fil-go" data-cold-compact class:sending={coldCcState?.stage === "running"} disabled={!!coldCcBlock} aria-busy={coldCcState?.stage === "running"} use:tip={coldCcBlock ?? compactTip(app.connection?.engine)} onclick={compactCold}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{compactLabel(coldCcState)}</button>
+        <button class="ns-btn ghost small" data-cold-handoff class:sending={wrapSending} disabled={app.busy || !wrapUpText.trim()} use:tip={"Send the wrap-up; the next chat starts small"} onclick={(e) => void sendWrapUpNow(e.currentTarget)}>{coldWords.handoff}</button>
+      {:else}
+        <button class="ns-btn accent small fil-go" data-cold-handoff class:sending={wrapSending} disabled={app.busy || !wrapUpText.trim()} use:tip={"Send the wrap-up; the next chat starts small"} onclick={(e) => void sendWrapUpNow(e.currentTarget)}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{coldWords.handoff}</button>
+      {/if}
+      <button class="ns-btn ghost small" use:tip={"Go on here; hidden until the next reply"} onclick={() => keepCold(wwChat, cache?.warmUntil ?? null)}>{coldWords.keep}</button>
     </div>
   {/if}
   {#if !floating && !slashOpen}
@@ -7301,25 +7333,46 @@
   }
   .comment-chips {
     display: flex;
-    align-items: baseline;
+    align-items: flex-start;
     gap: 8px;
     min-width: 0;
+    container-type: inline-size;
   }
-  /* Item 881: the chips' own wrapping column beside the label. */
+  /* Item 881: the chips' own column beside the label. Item 1222 (his "in each row u could fit in 2 comments"):
+     two chips to a row, each ellipsised inside its half; one chip alone takes the row; under ~460 px of
+     room (a narrow aside card) one to a row. */
   .comment-list {
     flex: 1;
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: center;
+    justify-items: start;
     gap: 6px;
     min-width: 0;
   }
+  .comment-list > .comment-chip:only-child {
+    grid-column: 1 / -1;
+  }
+  @container (max-width: 460px) {
+    .comment-list {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  /* Item 1222 (his "maek the 'comments' text be omre off to the left … to make up more space"): the count over a
+     small word, so the label is a narrow column (was "3 COMMENTS" on one 10.5 px line, ~70 px wide). */
   .comment-k {
-    font: 10.5px var(--mono);
-    letter-spacing: 0.04em;
+    font: 9px/1.15 var(--mono);
+    letter-spacing: 0.02em;
     text-transform: uppercase;
     color: var(--dim);
     flex: none;
+    width: min-content;
+    padding-top: 2px;
+  }
+  .comment-k-n {
+    display: block;
+    font-size: 11px;
+    color: var(--ink2);
   }
   .comment-chip {
     display: inline-flex;
