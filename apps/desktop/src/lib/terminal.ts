@@ -58,6 +58,11 @@ export interface RunState {
   stopped: boolean;
   /** Its end has been handled; a late report does nothing. */
   finished: boolean;
+  /** Item 1202: typed into his own idle shell, not a pty of its own. Its end
+   *  is the shell's prompt mark, and the tab is his shell again after it. */
+  hosted?: boolean;
+  /** A hosted block's end, from the mark (the shell itself goes on). */
+  ended?: { code: number | null; signal: string | null } | null;
 }
 
 /** What `terminal_open` answers, plus what the events add. */
@@ -83,6 +88,8 @@ export interface ShellRow {
   run?: RunState;
   /** Blocks queued to run in this tab after the running one (item 1197), in order. */
   queue?: QueuedRun[];
+  /** Item 1202: the token his zsh's prompt marks carry; absent on any other shell. */
+  mark?: string | null;
 }
 
 /** The pane's default height (the boards' 220–260px), its floor, and the
@@ -99,17 +106,31 @@ export function clampHeight(px: number, columnHeight: number): number {
   return Math.min(max, Math.max(TERM_MIN_HEIGHT, Math.round(px)));
 }
 
+/** Item 1202: a block typed into his own shell is still running there. */
+function hostedRunning(row: ShellRow): boolean {
+  return !!row.run?.hosted && !row.run.finished && row.exit === null;
+}
+
+/** Whether the tab's block has ended: its pty's exit, or, typed into his own
+ *  shell (item 1202), its prompt mark. */
+export function runEnded(row: ShellRow): boolean {
+  if (row.run?.hosted) return row.run.finished || !!row.run.ended || row.exit !== null;
+  return row.exit !== null;
+}
+
 /** A foreground process other than the shell itself — the blue dot. */
 export function isRunning(row: ShellRow): boolean {
   if (row.agentChat) return false;
-  if (row.run) return row.exit === null;
+  if (hostedRunning(row)) return true;
+  if (row.run && !row.run.hosted) return row.exit === null;
   return row.exit === null && row.title !== "" && row.title !== row.shell;
 }
 
 /** The tab's text: the shell, then the running command (12c). */
 export function tabLabel(row: ShellRow): string {
   if (row.agentChat) return row.shell;
-  if (row.run) return row.run.title;
+  if (hostedRunning(row)) return row.run!.title;
+  if (row.run && !row.run.hosted) return row.run.title;
   if (row.exit) return row.shell;
   return isRunning(row) ? row.title : row.shell;
 }
@@ -124,7 +145,172 @@ export function exitLabel(row: ShellRow): string | null {
 /** A click on the tab starts a new shell: only his own shells; a run's tab
  *  stays, showing how it ended (item 503). */
 export function restartsOnClick(row: ShellRow): boolean {
-  return !!row.exit && !row.run && !row.agentChat;
+  return !!row.exit && (!row.run || !!row.run.hosted) && !row.agentChat;
+}
+
+// ---- his zsh's prompt marks (item 1202) ------------------------------------
+
+/**
+ * A mark his own zsh prints (terminal.rs `ZSH_FILES`): `A` before a prompt,
+ * with the folder; `C` as a command line starts; `D` when it ended, with its
+ * status. `P` is zsh's line editor switching bracketed paste on (`h`, it is
+ * reading a line) or off (`l`). `start`/`end` index the scanner's `buf`.
+ */
+export interface PromptMark {
+  kind: "A" | "C" | "D" | "P";
+  token: string;
+  arg: string;
+  start: number;
+  end: number;
+}
+
+const MARK_HEAD = "\x1b]1202;";
+const PASTE_ON = "\x1b[?2004h";
+const PASTE_OFF = "\x1b[?2004l";
+/** A mark longer than this is not one of ours (a folder is never this long). */
+const MARK_MAX = 8192;
+
+function startsWithAt(buf: Uint8Array, at: number, text: string): "yes" | "no" | "short" {
+  for (let k = 0; k < text.length; k++) {
+    if (at + k >= buf.length) return "short";
+    if (buf[at + k] !== text.charCodeAt(k)) return "no";
+  }
+  return "yes";
+}
+
+/**
+ * Finds the marks in a shell's bytes as they arrive, a mark split across two
+ * reads included: the bytes from a mark's unfinished start are held (`safe`
+ * says where they begin) and read again with the next chunk. The bytes
+ * themselves still go to xterm whole; this only reads them.
+ */
+export class MarkScanner {
+  private carry = new Uint8Array(0);
+  private decoder = new TextDecoder();
+
+  feed(chunk: Uint8Array): { buf: Uint8Array; safe: number; marks: PromptMark[] } {
+    let buf = chunk;
+    if (this.carry.length) {
+      buf = new Uint8Array(this.carry.length + chunk.length);
+      buf.set(this.carry);
+      buf.set(chunk, this.carry.length);
+    }
+    const marks: PromptMark[] = [];
+    let safe = buf.length;
+    for (let i = buf.indexOf(0x1b); i >= 0 && i < buf.length; i = buf.indexOf(0x1b, i + 1)) {
+      const head = startsWithAt(buf, i, MARK_HEAD);
+      if (head === "short") {
+        safe = i;
+        break;
+      }
+      if (head === "yes") {
+        const bel = buf.indexOf(0x07, i + MARK_HEAD.length);
+        if (bel < 0) {
+          if (buf.length - i < MARK_MAX) safe = i;
+          if (buf.length - i < MARK_MAX) break;
+          continue;
+        }
+        const body = this.decoder.decode(buf.subarray(i + MARK_HEAD.length, bel));
+        const [token, kind, ...rest] = body.split(";");
+        if (kind === "A" || kind === "C" || kind === "D") {
+          marks.push({ kind, token, arg: rest.join(";"), start: i, end: bel + 1 });
+        }
+        i = bel;
+        continue;
+      }
+      for (const [text, arg] of [
+        [PASTE_ON, "h"],
+        [PASTE_OFF, "l"],
+      ] as const) {
+        const m = startsWithAt(buf, i, text);
+        if (m === "short") safe = Math.min(safe, i);
+        if (m === "yes") marks.push({ kind: "P", token: "", arg, start: i, end: i + text.length });
+      }
+      if (safe === i) break;
+    }
+    this.carry = buf.slice(safe);
+    return { buf, safe, marks };
+  }
+}
+
+/** What a shell's marks say about it now (item 1202). */
+export interface PromptState {
+  /** The token of the marks read so far (checked against the row's). */
+  token: string | null;
+  /** At a prompt: an `A`, no `C` since. */
+  prompt: boolean;
+  /** zsh's line editor is reading a line (bracketed paste on since the prompt). */
+  reading: boolean;
+  /** He typed at this prompt: a line of his may be half-written. */
+  dirty: boolean;
+  /** Keys went in since the last command started (typeahead, or a program's input). */
+  keysSinceStart: boolean;
+  /** A command started since the last prompt. */
+  started: boolean;
+  /** The shell's folder at its last prompt. */
+  cwd: string | null;
+}
+
+export function newPromptState(): PromptState {
+  return { token: null, prompt: false, reading: false, dirty: false, keysSinceStart: false, started: false, cwd: null };
+}
+
+/** A mark changes the state. Marks of another token (a program's forgery, a
+ *  nested shell's) are not his shell's and change nothing. */
+export function applyMark(st: PromptState, m: PromptMark, mark: string | null | undefined): void {
+  if (m.kind === "P") {
+    if (st.prompt) st.reading = m.arg === "h";
+    return;
+  }
+  if (mark ? m.token !== mark : st.token !== null && m.token !== st.token) return;
+  st.token = m.token;
+  if (m.kind === "A") {
+    // Keys typed while a command ran may be typeahead the new prompt shows.
+    st.dirty = st.started && st.keysSinceStart;
+    st.prompt = true;
+    st.reading = false;
+    st.started = false;
+    st.cwd = m.arg || st.cwd;
+  } else if (m.kind === "C") {
+    st.prompt = false;
+    st.reading = false;
+    st.started = true;
+    st.keysSinceStart = false;
+  }
+}
+
+/** Data xterm sends that is not his typing: its answers to a program's queries
+ *  (cursor position, device attributes, focus, colour queries). */
+export function isTerminalReply(data: string): boolean {
+  return /^(?:\x1b\[[\d;?>]*[Rcn]|\x1b\[[IO]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))+$/.test(data);
+}
+
+/** Keys went to the shell: a prompt with them is no longer empty. */
+export function noteKeysIn(st: PromptState, data: string): void {
+  if (!data || isTerminalReply(data)) return;
+  st.keysSinceStart = true;
+  if (st.prompt) st.dirty = true;
+}
+
+/** Whether a block can be typed into the shell now: an idle, empty prompt of
+ *  his marked zsh, in `cwd` (blocker 2529), with nothing of a block's in it. */
+export function canHost(row: ShellRow | undefined, st: PromptState | undefined, cwd: string): boolean {
+  if (!row || !st || row.agentChat || row.exit || !row.mark) return false;
+  if (row.run && !(row.run.hosted && row.run.finished)) return false;
+  if (st.token !== row.mark || !st.prompt || !st.reading || st.dirty) return false;
+  return samePath(st.cwd ?? row.cwd, cwd);
+}
+
+function samePath(a: string, b: string): boolean {
+  const norm = (p: string) => p.replace(/\/+$/, "") || "/";
+  return norm(a) === norm(b);
+}
+
+/** What is written to type a block at his prompt: a bracketed paste, so a
+ *  block of many lines is one command line (one start, one end, one code),
+ *  then Return. */
+export function hostedInput(command: string): string {
+  return `\x1b[200~${command.replace(/\r\n?/g, "\n").replace(/\n+$/, "")}\x1b[201~\r`;
 }
 
 /**

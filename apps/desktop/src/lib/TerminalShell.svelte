@@ -23,7 +23,7 @@
   import * as api from "./api";
   import { addToast } from "./state.svelte";
   import { isMac } from "./platform";
-  import { continueEnded, keepLive, liveShell, registerSink, SHELL_GONE, term } from "./terminal.svelte";
+  import { continueEnded, keepLive, liveShell, noteKeys, registerSink, SHELL_GONE, term } from "./terminal.svelte";
   import { stripAnsi } from "./shellRun";
   import { terminalChord, type LiveShell, type ShellRow } from "./terminal";
   import { termTheme } from "./termTheme";
@@ -75,7 +75,8 @@
     t.open(host);
     // A block's tab says what it runs (item 503): the pty never prints it.
     const header = (command: string) => `\x1b[2m$ ${stripAnsi(command).trim().split("\n").join("\r\n> ")}\x1b[0m\r\n`;
-    if (shell.run) t.write(header(shell.run.command));
+    // A block typed into his own shell (item 1202) shows at his prompt itself.
+    if (shell.run && !shell.run.hosted) t.write(header(shell.run.command));
     // The pane's chords stay the window's: ⌃` (open · focus · hide) and,
     // on macOS, the ⌘ chords the dock handles while it has the focus
     // (⌘T, ⌘W, ⌘⇧], ⌘⇧[). Every other ⌘ chord is the app's too — ⌘K the
@@ -97,6 +98,7 @@
         void continueEnded(shell.id, data);
         return;
       }
+      noteKeys(shell.id, data);
       void api.terminalWrite(shell.id, data).then(
         () => (refused = false),
         (e: unknown) => {
@@ -196,7 +198,7 @@
     live.exitWritten = true;
     const how = exit.code !== null ? `exit ${exit.code}` : exit.signal ? `ended by ${exit.signal}` : "ended";
     xterm.write(
-      shell.run
+      shell.run && !shell.run.hosted
         ? `\r\n\x1b[2m[${shell.run.stopped ? "stopped by you" : how} — type to go on in a new shell beside this]\x1b[0m\r\n`
         : `\r\n\x1b[2m[${shell.shell} ${how} — type or click the tab for a new shell here]\x1b[0m\r\n`,
     );

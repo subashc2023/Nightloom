@@ -230,8 +230,16 @@ describe("1197: which tab a new block runs in", () => {
   it("an ended Run tab with blocks queued is still busy: the next one is about to start", () => {
     expect(pickRunTab({ id: 3, exit: ended, run, queue: [{ key: 1, command: "pwd", title: "pwd" }] })).toEqual({ kind: "busy", id: 3 });
   });
-  it("his own live shell is never written into, idle or running", () => {
+  it("his own live shell is not written into unless idle at an empty prompt (1202)", () => {
     expect(pickRunTab({ id: 4, exit: null })).toEqual({ kind: "new" });
+    expect(pickRunTab({ id: 4, exit: null }, false, true)).toEqual({ kind: "host", id: 4 });
+    expect(pickRunTab({ id: 4, exit: null }, true, true)).toEqual({ kind: "new" });
+  });
+  it("a block running in his shell is busy; ended, his shell takes the next when idle (1202)", () => {
+    const hosted = { ...run, hosted: true };
+    expect(pickRunTab({ id: 8, exit: null, run: hosted })).toEqual({ kind: "busy", id: 8 });
+    expect(pickRunTab({ id: 8, exit: null, run: { ...hosted, ended: { code: 0, signal: null } } }, false, true)).toEqual({ kind: "host", id: 8 });
+    expect(pickRunTab({ id: 8, exit: null, run: { ...hosted, finished: true } }, false, false)).toEqual({ kind: "new" });
   });
   it("his own shell that ended is reused: nothing of his is lost", () => {
     expect(pickRunTab({ id: 5, exit: { code: null, signal: "SIGHUP" } })).toEqual({ kind: "reuse", id: 5 });

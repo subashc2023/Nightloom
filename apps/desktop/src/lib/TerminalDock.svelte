@@ -58,6 +58,7 @@
     filesChanged,
     focusedChord,
     isRunning,
+    runEnded,
     latestCall,
     restartsOnClick,
     shortCwd,
@@ -295,7 +296,7 @@
             {/if}
             <button
               class="term-x"
-              use:tip={{ text: s.agentChat ? "Close this tab" : s.run && s.exit ? "Close this tab" : "Close this shell (it ends)", keys: isMac ? "⌘W" : undefined }}
+              use:tip={{ text: s.agentChat ? "Close this tab" : s.run && !s.run.hosted && s.exit ? "Close this tab" : "Close this shell (it ends)", keys: isMac ? "⌘W" : undefined }}
               aria-label="Close {n.text}"
               onclick={(e) => {
                 e.stopPropagation();
@@ -364,8 +365,8 @@
            the two ways out of a command that never ends. -->
       <div class="term-run" role="status">
         <span class="term-run-cap" use:tip={"Where this command's output goes: to the chat its block came from"}>Output</span>
-        <span class="term-run-note">{front.exit ? (front.run.note ?? "Ended.") : `${front.run.note ? `${front.run.note} ` : ""}Running: what comes next goes to the chat when it ends.`}</span>
-        {#if !front.exit}
+        <span class="term-run-note">{runEnded(front) ? (front.run.note ?? "Ended.") : `${front.run.note ? `${front.run.note} ` : ""}Running: what comes next goes to the chat when it ends.`}</span>
+        {#if !runEnded(front)}
           <span class="term-spacer"></span>
           <button class="ns-btn small" use:tip={"Send what it has printed so far to the chat; it keeps running"} onclick={() => front && void sendSoFar(front.id)}>Send output so far</button>
           <button class="ns-btn small danger" use:tip={"Stop the command: it gets ⌃C, and is ended if it has not stopped a moment later"} onclick={() => front && void stopRun(front.id)}><Icon name="stop" size={10} />Stop</button>

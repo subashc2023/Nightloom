@@ -26,7 +26,7 @@
     toggleCollapsed,
   } from "./terminal.svelte";
   import type { Dock } from "./terminal.svelte";
-  import { exitLabel, isRunning, restartsOnClick, shortCwd, tabLabel } from "./terminal";
+  import { exitLabel, isRunning, restartsOnClick, runEnded, shortCwd, tabLabel } from "./terminal";
   import type { ShellRow } from "./terminal";
 
   interface Props {
@@ -54,7 +54,7 @@
           role="tab"
           aria-selected={s.id === d.active}
           tabindex="-1"
-          use:tip={s.agentChat ? "This chat's commands and their output, view only — drag onto the other pane to move it" : s.run ? s.run.command : s.exit ? `${label} ended — click to start a new shell in ${shortCwd(s.cwd, home)}` : `${s.shell} in ${shortCwd(s.cwd, home)} — drag onto the other pane for a terminal there`}
+          use:tip={s.agentChat ? "This chat's commands and their output, view only — drag onto the other pane to move it" : s.run && !(s.run.hosted && runEnded(s)) ? s.run.command : s.exit ? `${label} ended — click to start a new shell in ${shortCwd(s.cwd, home)}` : `${s.shell} in ${shortCwd(s.cwd, home)} — drag onto the other pane for a terminal there`}
           onclick={() => (restartsOnClick(s) ? void restartShell(s.id) : selectShell(s.id))}
           draggable="true"
           ondragstart={(e) => {
@@ -132,8 +132,8 @@
     </div>
 {:else if front?.run}
       <div class="term-run" role="status">
-        <span class="term-run-note">{front.exit ? (front.run.note ?? "Ended.") : `${front.run.note ? `${front.run.note} ` : ""}Running: what comes next goes to the chat when it ends.`}</span>
-        {#if !front.exit}
+        <span class="term-run-note">{runEnded(front) ? (front.run.note ?? "Ended.") : `${front.run.note ? `${front.run.note} ` : ""}Running: what comes next goes to the chat when it ends.`}</span>
+        {#if !runEnded(front)}
           <span class="term-spacer"></span>
           <button class="term-run-btn" onclick={() => front && void sendSoFar(front.id)}>Send output so far</button>
           <button class="term-run-btn" onclick={() => front && void stopRun(front.id)}>Stop</button>

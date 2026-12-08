@@ -2229,6 +2229,8 @@ export interface ShellInfo {
   pid: number | null;
   shell: string;
   cwd: string;
+  /** Item 1202: his zsh's prompt-mark token; null for a block's pty or another shell. */
+  mark?: string | null;
 }
 export function terminalOpen(cwd: string, cols: number, rows: number): Promise<ShellInfo> {
   return invoke("terminal_open", { cwd, cols, rows });

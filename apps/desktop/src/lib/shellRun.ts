@@ -278,14 +278,29 @@ export function routeRun(s: {
  * clobbered, and Run's exit code and output could not be told apart from his
  * (blocker 2503). `claimed`: another Run is taking this tab right now.
  */
-export type TabPick = { kind: "reuse"; id: number } | { kind: "busy"; id: number } | { kind: "new" };
+/**
+ * Item 1202 (blocker 2503, his answer "yeah sure it can reuse"): `host` — his
+ * own shell is idle at an empty prompt in the block's folder (`hostable`,
+ * read from his zsh's prompt marks by the store), so the block is typed into
+ * it. A block running in his shell is `busy`, as in a Run tab: Queue waits
+ * for it. His shell with anything else in front, or a line of his half
+ * typed, still gets a new tab.
+ */
+export type TabPick =
+  | { kind: "reuse"; id: number }
+  | { kind: "host"; id: number }
+  | { kind: "busy"; id: number }
+  | { kind: "new" };
 export function pickRunTab(
   row: Pick<ShellRow, "id" | "exit" | "run" | "agentChat" | "queue"> | undefined,
   claimed = false,
+  hostable = false,
 ): TabPick {
   if (!row || row.agentChat) return { kind: "new" };
-  if (row.run && (!row.exit || (row.queue?.length ?? 0) > 0)) return claimed ? { kind: "new" } : { kind: "busy", id: row.id };
+  const ended = row.run?.hosted ? row.run.finished || !!row.run.ended || !!row.exit : !!row.exit;
+  if (row.run && (!ended || (row.queue?.length ?? 0) > 0)) return claimed ? { kind: "new" } : { kind: "busy", id: row.id };
   if (claimed) return { kind: "new" };
   if (row.exit) return { kind: "reuse", id: row.id };
+  if (hostable) return { kind: "host", id: row.id };
   return { kind: "new" };
 }
