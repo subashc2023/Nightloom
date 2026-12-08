@@ -31,6 +31,7 @@ import type { ContentBlock, DocumentInput, ImageInput, SessionEvent } from "./ty
 import type { TurnSize } from "./tokens";
 import { exchangeSizes } from "./asideFigures";
 import { estimateView, type ReplyUsageView } from "./replyUsage";
+import { REFUSED_REASON, refusedError } from "./replyFooter";
 
 export interface AsideNote {
   /** Item 775: `changes` — the files the answer changed, and whether the
@@ -166,12 +167,17 @@ export function asideEvents(aside: Pick<Aside, "turns">, waiting: (noteId: strin
       // Notices, retry lines and the like are the live turn's alone.
     }
     blocks.push(...council);
+    // Item 1198: a reply the API's safety classifier stopped says so in its
+    // footer's one line, beside Redo, as the chat's does — never the error
+    // banner, which drew the reply a second time.
+    const refusal = refusedError(t.error);
+    const refusedHere = refusal.refused && blocks.length > 0;
     if (blocks.length > 0) {
       last = put({
         event: "assistant_message",
         model: t.model ?? "aside",
         blocks,
-        stop_reason: null,
+        stop_reason: refusedHere ? REFUSED_REASON : null,
         usage: {
           input_tokens: t.usage?.input_tokens ?? 0,
           output_tokens: t.usage?.output_tokens ?? 0,
@@ -190,7 +196,8 @@ export function asideEvents(aside: Pick<Aside, "turns">, waiting: (noteId: strin
       ns.push({ kind: "changes", text: changesLine(t.changes, waiting(t.noteId)) });
     // Item 674's follow-up: the limit that stopped the last answer is the
     // transcript's limit card (`AsideTranscript`), not a note as well.
-    if (t.error && !(t.limit && i === aside.turns.length - 1)) ns.push({ kind: "error", text: t.error });
+    const error = refusedHere ? refusal.rest : t.error;
+    if (error && !(t.limit && i === aside.turns.length - 1)) ns.push({ kind: "error", text: error });
     if (ns.length) notes.set(last, ns);
   });
   return { events, turnOf, seqOf, notes, bare, sizes, planUse };

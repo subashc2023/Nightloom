@@ -13,9 +13,29 @@ export function hasUsage(u: Usage | null | undefined): boolean {
   return !!u && (u.input_tokens > 0 || u.output_tokens > 0);
 }
 
+/** Item 1198: the one line for a reply the API's safety classifier stopped
+ *  — Anthropic's stop, not Nightloom's. Mirrors `REFUSED_LINE` in
+ *  nightloom-service's `agent/translate.rs`, which writes it as the turn's
+ *  error (so the stop reason reads `error: <this>`). */
+export const REFUSED_LINE = "Anthropic's safety classifier stopped this reply — not Nightloom";
+export const REFUSED_REASON = `error: ${REFUSED_LINE}`;
+
+/** Item 1198: an aside's stored error (its notices joined by "; ") split
+ *  into whether the classifier stopped it and what else it said. */
+export function refusedError(error: string | null | undefined): { refused: boolean; rest: string | null } {
+  if (!error) return { refused: false, rest: error ?? null };
+  const parts = error.split("; ");
+  const refused = parts.includes(REFUSED_LINE);
+  if (!refused) return { refused, rest: error };
+  const rest = parts.filter((p) => p !== REFUSED_LINE).join("; ");
+  return { refused, rest: rest || null };
+}
+
 /** The footer's note on how the reply stopped, or null for a normal end. */
 export function stopNote(stopReason: string | null | undefined): string | null {
   if (!stopReason) return null;
+  // Item 1198: the classifier's stop, in its one line (no "stopped ·" twice).
+  if (stopReason === REFUSED_REASON) return REFUSED_LINE;
   // The API error the CLI ended the reply with (backlog 202).
   // Signed out (backlog 409): the notice above says so and offers Sign in.
   if (isSignedOut(stopReason)) return "stopped · Claude Code is signed out";

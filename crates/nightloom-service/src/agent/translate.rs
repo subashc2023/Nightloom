@@ -90,6 +90,10 @@ pub struct AgentOutcome {
     /// logged in. Read from the CLI's own failure ([`is_sign_in_failure`]);
     /// `api_error` still holds its sentence.
     pub signed_out: bool,
+    /// Item 1198: the API's safety classifier stopped the reply — Anthropic's
+    /// stop, not Nightloom's. `api_error` then holds [`REFUSED_LINE`], one
+    /// short line, never the CLI's paragraph or the reply itself.
+    pub refused: bool,
     /// The CLI's `result` line was read (backlog 332). A stream that ends
     /// without one lost its tail somewhere — the reply was cut off.
     pub result_seen: bool,
@@ -157,6 +161,20 @@ pub struct StoppedAgent {
 
 /// The CLI's synthetic message for a refused request, as it begins.
 pub const LIMIT_TEXT_PREFIX: &str = "You've hit your";
+
+/// Item 1198: the one line a turn the API's safety classifier stopped is
+/// said with — in the footer, the aside's note and the toast alike. The
+/// desktop's `REFUSED_LINE` (`replyFooter.ts`) mirrors it.
+pub const REFUSED_LINE: &str = "Anthropic's safety classifier stopped this reply — not Nightloom";
+
+/// Item 1198: whether the CLI's own sentence is its refusal message —
+/// "…'s safeguards flagged this message" on 2.1.337, "…violate our Usage
+/// Policy" on older builds.
+pub fn is_refusal_text(text: &str) -> bool {
+    text.contains("safeguards flagged this message")
+        || text.contains("Usage Policy")
+        || text.contains("can't help with this. Start a new session")
+}
 
 /// Feeds lines in, gets [`TurnEvent`]s out, accumulates an [`AgentOutcome`].
 #[derive(Debug, Default)]
@@ -249,6 +267,10 @@ pub struct Translator {
     unplaced: HashMap<String, Unplaced>,
     /// Item 1119: each agent id a child's line named, → its spawning call.
     agent_parent: HashMap<String, String>,
+    /// Item 1198: the main thread's reply text, block by block, as its
+    /// `assistant` lines carried it — so a failed `result` that merely
+    /// repeats the reply is never taken for the turn's error.
+    reply_texts: Vec<String>,
 }
 
 /// Item 1119: a resume's `task_started` line, held until its child names
@@ -733,6 +755,15 @@ impl Translator {
         if let Some(hit) = self.outcome.limit.as_mut() {
             hit.agents = stopped_agents(&hit.subagents, &self.subagent_order, &self.subagents);
         }
+        // Item 1198: a turn the classifier stopped is said in one line. Only
+        // a turn that failed: when Claude Code retried the refused request
+        // on a fallback model and that answered, nothing was stopped.
+        if self.outcome.refused && self.outcome.is_error && self.outcome.limit.is_none() {
+            self.outcome.api_error = Some(REFUSED_LINE.to_string());
+            self.outcome.signed_out = false;
+        } else {
+            self.outcome.refused = false;
+        }
         self.outcome
     }
 
@@ -826,6 +857,12 @@ impl Translator {
     }
 
     fn stream_event(&mut self, event: StreamEv) -> Vec<TurnEvent> {
+        // Item 1198: the API's safety classifier ended the stream.
+        if let StreamEv::MessageDelta { delta: Some(d), .. } = &event
+            && d.stop_reason.as_deref() == Some("refusal")
+        {
+            self.outcome.refused = true;
+        }
         match event {
             StreamEv::ContentBlockStart { content_block } => {
                 if content_block.kind == "text" && self.prose_tail.is_some() {
@@ -871,7 +908,9 @@ impl Translator {
             // One per API call, so this is the round's accounting rather
             // than a running total — which is exactly what a context gauge
             // wants and what `TurnEvent::Usage` documents itself as.
-            StreamEv::MessageDelta { usage: Some(raw) } => {
+            StreamEv::MessageDelta {
+                usage: Some(raw), ..
+            } => {
                 let usage = raw.to_usage();
                 self.open_start = None;
                 self.outcome.usage.add(usage);
@@ -880,7 +919,7 @@ impl Translator {
                 let live = self.live.exact(usage.input_tokens + usage.output_tokens);
                 vec![TurnEvent::Usage { usage }, live]
             }
-            StreamEv::MessageDelta { usage: None } | StreamEv::Other => Vec::new(),
+            StreamEv::MessageDelta { usage: None, .. } | StreamEv::Other => Vec::new(),
         }
     }
 
@@ -1268,12 +1307,22 @@ impl Translator {
             return;
         }
         let synthetic = t.message.model.as_deref() == Some("<synthetic>");
+        // Item 1198: Claude Code's frame for a reply the API's safety
+        // classifier stopped (2.1.337: `stop_reason: "refusal"`).
+        if t.message.stop_reason.as_deref() == Some("refusal") {
+            self.outcome.refused = true;
+        }
+        let mut flagged_line = false;
         for b in &t.message.content {
             if let Block::Text { text } = b {
                 let text = text.trim();
                 let flagged =
                     t.is_api_error_message || (synthetic && text.starts_with("API Error"));
                 if flagged && !text.is_empty() && !text.starts_with(LIMIT_TEXT_PREFIX) {
+                    flagged_line = true;
+                    if is_refusal_text(text) {
+                        self.outcome.refused = true;
+                    }
                     self.outcome.api_error = Some(text.to_string());
                     if is_sign_in_failure(t.error.as_deref(), t.api_error_status, text) {
                         self.outcome.signed_out = true;
@@ -1281,6 +1330,30 @@ impl Translator {
                 }
             }
         }
+        // Item 1198: the reply's own words, for the `result` backstop.
+        if !flagged_line && !synthetic && !t.is_api_error_message {
+            for b in &t.message.content {
+                if let Block::Text { text } = b
+                    && !text.trim().is_empty()
+                {
+                    self.reply_texts.push(text.trim().to_string());
+                }
+            }
+        }
+    }
+
+    /// Item 1198: whether `text` is the reply already drawn — a block of
+    /// it, or all of it run together — rather than an error sentence.
+    fn is_the_reply(&self, text: &str) -> bool {
+        if self.reply_texts.is_empty() {
+            return false;
+        }
+        let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let text = squash(text);
+        let whole = squash(&self.reply_texts.join("\n"));
+        self.reply_texts.iter().any(|b| squash(b) == text)
+            || whole == text
+            || (text.len() >= 40 && whole.contains(&text))
     }
 
     /// Whether a main-thread `assistant` line's text came whole, with no
@@ -1327,13 +1400,23 @@ impl Translator {
         // reason only as `result`. Not a stop (`error_during_execution`)
         // and not the limit, which say so elsewhere.
         let plain = r.subtype.as_deref().is_none_or(|s| s == "success");
+        if r.stop_reason.as_deref() == Some("refusal") {
+            self.outcome.refused = true;
+        }
+        // Item 1198: a failed `result` that only repeats the reply already
+        // drawn is no error sentence — taken as one, the whole reply drew
+        // a second time in the red stop note.
         if r.is_error
             && plain
             && self.outcome.api_error.is_none()
             && self.outcome.limit.is_none()
             && let Some(text) = r.result.as_deref().map(str::trim)
             && !text.is_empty()
+            && !self.is_the_reply(text)
         {
+            if is_refusal_text(text) {
+                self.outcome.refused = true;
+            }
             self.outcome.api_error = Some(text.to_string());
             if is_sign_in_failure(None, None, text) {
                 self.outcome.signed_out = true;
@@ -2464,6 +2547,64 @@ mod tests {
         assert!(limit.api_error.is_none());
         let (_, fine) = drive(&[RESULT]);
         assert!(fine.api_error.is_none());
+    }
+
+    // Item 1198: a reply the API's safety classifier stopped. The reply's
+    // own line (streamed, then written whole), Claude Code 2.1.337's frame
+    // for the stop — its shape read from the CLI's own builder (`Kao`, a
+    // synthetic `isApiErrorMessage` line with `stop_reason: "refusal"`;
+    // `external`, the 2.1.337 binary, 2026-12-06), text shortened — and a
+    // failed `result` that repeats the reply (`inferred`: the double he saw
+    // on 2026-12-05 ~8:56 PM, aside d2b1b57f seq 16, exit 1, result seen;
+    // its stdout was not kept).
+    const REPLY_1198: &str = r#"{"type":"assistant","message":{"id":"m1198","model":"claude-opus-5-5","role":"assistant","stop_reason":"refusal","content":[{"type":"text","text":"Here is the labeling page plan, step one of three."}]},"parent_tool_use_id":null,"session_id":"s1198"}"#;
+    const DELTA_REFUSAL: &str = r#"{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"type":"refusal","category":null}},"usage":{"input_tokens":5,"output_tokens":9}},"session_id":"s1198","parent_tool_use_id":null}"#;
+    const FRAME_REFUSAL: &str = r#"{"type":"assistant","message":{"id":"e1198","model":"<synthetic>","role":"assistant","stop_reason":"refusal","content":[{"type":"text","text":"API Error: Claude Opus 5.5's safeguards flagged this message (https://www.anthropic.com/legal/aup). This sometimes happens with safe, normal conversations. Claude Code can't respond to this message with Claude Opus 5.5.\n\nDouble press esc to edit your last message, or try a different model with /model."}]},"parent_tool_use_id":null,"error":"invalid_request","isApiErrorMessage":true,"session_id":"s1198"}"#;
+    const RESULT_REPEATS_REPLY: &str = r#"{"type":"result","subtype":"success","is_error":true,"num_turns":9,"result":"Here is the labeling page plan, step one of three.","stop_reason":"refusal","session_id":"s1198","usage":{"input_tokens":5,"output_tokens":9}}"#;
+
+    #[test]
+    fn a_classifier_stop_is_one_short_line_never_the_reply_again() {
+        // The CLI's frame on stdout, then the failed result.
+        let (_, o) = drive(&[
+            DELTA_REFUSAL,
+            REPLY_1198,
+            FRAME_REFUSAL,
+            RESULT_REPEATS_REPLY,
+        ]);
+        assert!(o.refused);
+        assert_eq!(o.api_error.as_deref(), Some(REFUSED_LINE));
+        assert!(!o.signed_out);
+        // No frame at all: the delta or the result's stop reason says it.
+        let (_, o) = drive(&[DELTA_REFUSAL, REPLY_1198, RESULT_REPEATS_REPLY]);
+        assert_eq!(o.api_error.as_deref(), Some(REFUSED_LINE));
+        // Only the CLI's sentence says it (an older CLI's wording).
+        const OLD: &str = r#"{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"API Error: Claude Code is unable to respond to this request, which appears to violate our Usage Policy (https://www.anthropic.com/legal/aup)."}]},"parent_tool_use_id":null,"isApiErrorMessage":true}"#;
+        let (_, o) = drive(&[OLD, RESULT_FILTERED]);
+        assert_eq!(o.api_error.as_deref(), Some(REFUSED_LINE));
+    }
+
+    #[test]
+    fn a_failed_result_that_repeats_the_reply_is_not_its_error() {
+        const REPLY: &str = r#"{"type":"assistant","message":{"id":"m2","model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"Here is the labeling page plan, step one of three."}]},"parent_tool_use_id":null}"#;
+        const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":true,"num_turns":1,"result":"Here is the labeling page plan, step one of three.","session_id":"s2"}"#;
+        let (_, o) = drive(&[REPLY, RESULT]);
+        assert!(o.is_error);
+        assert!(
+            o.api_error.is_none(),
+            "the reply is never drawn again as the error"
+        );
+        assert!(!o.refused);
+        // A real error sentence still is.
+        let (_, o) = drive(&[REPLY, RESULT_FILTERED]);
+        assert_eq!(o.api_error.as_deref(), Some(FILTER_TEXT));
+    }
+
+    #[test]
+    fn a_refusal_the_cli_answered_on_a_fallback_model_stopped_nothing() {
+        const OK: &str = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"answered on the fallback","stop_reason":"end_turn","session_id":"s3"}"#;
+        let (_, o) = drive(&[DELTA_REFUSAL, OK]);
+        assert!(!o.refused);
+        assert!(o.api_error.is_none());
     }
 
     // Backlog 409: the CLI signed out. Verbatim from its own transcripts
