@@ -90,3 +90,21 @@ export function asideSendJumps(
   if (pinned || after !== before + 1 || !asking) return false;
   return sendJumps(distance, viewport);
 }
+
+/**
+ * Item 1206 (his words: "if im like scrolled at or near the bottom and there's an ask user question, then like
+ * either from clicking one of the ask user question optiosn and clicking send, or even jus like typing my own msg
+ * in and clicking send, it doesn't keep me at the bottom"). A Send that lands at the foot (pinned) was followed
+ * once, on the tick its bubble was drawn; a frame later the reply's own `<ask>` box, hidden while the card under
+ * the transcript stood for it, settles into its answered card (`askSettled`, on a requestAnimationFrame) and
+ * grows the transcript ABOVE the foot by its height — the view kept its `scrollTop`, so his bubble went below the
+ * view and he was left looking at the question. For `SEND_SETTLE_MS` after a Send that lands at the foot, the
+ * transcript's content growing keeps a pinned view at the foot (main chat and asides — one logic); any upward
+ * scroll of his unpins as ever, and outside the window a block he opens near the foot still opens in place.
+ */
+export const SEND_SETTLE_MS = 1500;
+
+/** Whether the content's growth (`settling`: within the window after a Send) moves the view to the foot. */
+export function settleFollows(pinned: boolean, away: boolean, atBottom: boolean, settling: boolean): boolean {
+  return settling && pinned && !away && !atBottom;
+}

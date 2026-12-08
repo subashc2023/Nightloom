@@ -90,7 +90,7 @@ import { hasLaunch } from "../sendMotion";
 // over a copy of the thread laid down just before the call.
 import { prepareDelete, prepareRewind } from "../messageMotion";
 // A Send near the foot lands at the bottom (item 313).
-import { followStep, holdsSelection, restDistance, sendJumps } from "../sendScroll";
+import { followStep, holdsSelection, restDistance, sendJumps, SEND_SETTLE_MS, settleFollows } from "../sendScroll";
 // The first-paint mark of the message's timing line (item 256).
 import { hasText, turnClock } from "../turnTiming";
 // The dot ground the pointer pushes (item 621).
@@ -2074,10 +2074,16 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
       if (!sendJumps(r.distance, r.viewport)) return;
       pinned = true;
       jumpDown = false;
+      settleAfterSend();
       scrollingSelf = true;
       viewport.scrollTop = viewport.scrollHeight;
       requestAnimationFrame(() => (scrollingSelf = false));
     });
+  }
+  // Item 1206: until when a pinned view keeps the foot as the content grows after a Send (`settleFollows`).
+  let sendSettleUntil = 0;
+  function settleAfterSend(): void {
+    sendSettleUntil = performance.now() + SEND_SETTLE_MS;
   }
   $effect(() => {
     const key = sessionKey;
@@ -2113,6 +2119,9 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
       } else if (!pinned) {
         recheckSendJump(key);
       }
+      // Item 1206: landed at the foot — kept there while what the Send changed above it settles (a question's
+      // box turning into its answered card a frame later).
+      if (pinned) settleAfterSend();
     }
     enterLen = len;
   });
@@ -2394,6 +2403,21 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
       measureNav();
     });
     ro.observe(vp);
+    return () => ro.disconnect();
+  });
+  // Item 1206: the content growing just after a Send that landed at the foot (the reply's `<ask>` box settling
+  // into its answered card, on the frame after the card under the transcript went) keeps a pinned view there.
+  $effect(() => {
+    if (!viewport || !inner || typeof ResizeObserver === "undefined") return;
+    const vp = viewport;
+    const ro = new ResizeObserver(() => {
+      if (!settleFollows(pinned, presence.away, atBottom(), performance.now() < sendSettleUntil)) return;
+      if (holdsSelection(document.getSelection(), vp)) return;
+      scrollingSelf = true;
+      vp.scrollTop = vp.scrollHeight;
+      requestAnimationFrame(() => (scrollingSelf = false));
+    });
+    ro.observe(inner);
     return () => ro.disconnect();
   });
 
