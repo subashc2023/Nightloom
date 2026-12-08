@@ -232,18 +232,6 @@ async fn the_scan_lands_in_homes_one_chat_and_the_chat_hands_off_in_place() {
     std::fs::write(root.join("reply2"), "Scorer CI failed at 3:10 AM.").unwrap();
     std::fs::write(root.join("tokens2"), "250000").unwrap();
     std::fs::write(root.join("reply3"), "fresh and fine").unwrap();
-    // A job failed overnight: the scan must read it from the feed.
-    super::append(
-        &config,
-        &super::FeedRow {
-            at: Utc::now() - chrono::Duration::hours(5),
-            kind: "job_failed".into(),
-            label: Some("Scorer CI".into()),
-            chat: None,
-            project: None,
-            line: "the run ended with no reply".into(),
-        },
-    );
     let mut spec = AgentSpec::new(&root);
     spec.binary = stand_in(&root);
     let (tx, _) = broadcast::channel(8);
@@ -266,6 +254,22 @@ async fn the_scan_lands_in_homes_one_chat_and_the_chat_hands_off_in_place() {
 
     // The fake 8:00 AM: its due time.
     let eight = job.next_run;
+    // A job failed overnight: the scan must read it from the feed. Item
+    // 1200: its time hangs off the fake 8:00 AM, not the real clock. The
+    // feed reads in time order (item 1179), and a row at "real now − 5 h"
+    // sorted after the scan's row unless the test ran between 8:00 AM and
+    // 1:00 PM Pacific.
+    super::append(
+        &config,
+        &super::FeedRow {
+            at: eight - chrono::Duration::hours(5),
+            kind: "job_failed".into(),
+            label: Some("Scorer CI".into()),
+            chat: None,
+            project: None,
+            line: "the run ended with no reply".into(),
+        },
+    );
     host.jobs.tick(host.as_ref(), eight).await;
     {
         let guard = host.session.lock().await;
