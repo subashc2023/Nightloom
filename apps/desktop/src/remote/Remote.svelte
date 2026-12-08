@@ -3853,11 +3853,11 @@
   let notes = $state<Record<string, string>>({});
   // Item 766: the secret card's value is the card's own (`SecretAsk`); kept
   // on the chat's host, then a bare Allow.
-  async function useSecret(req: ApprovalRequest, name: string, value: string): Promise<string | null> {
+  async function useSecret(req: ApprovalRequest, name: string, value: string, keepAt: string | null = null): Promise<string | null> {
     const via = sameHost ? client : chatClient;
     if (!value || !via) return "Not connected to the computer running this chat.";
     try {
-      await via.storeSecret(req.chat ?? chatId ?? "", name, value);
+      await via.storeSecret(req.chat ?? chatId ?? "", name, value, keepAt);
     } catch (e) {
       return `Not kept: ${String(e).replace(/^Error:\s*/, "")}`;
     }
@@ -4690,7 +4690,7 @@
             <!-- 766: the chat asks for a secret; typed here, never in the chat. -->
             <SecretAsk
               input={req.input}
-              onuse={(name, value) => useSecret(req, name, value)}
+              onuse={(name, value, keepAt) => useSecret(req, name, value, keepAt)}
               ondecline={() => void answer(req, "deny", undefined, undefined, SECRET_DECLINED)}
               bw={bitwardenFor(req)}
               onstored={async () => {

@@ -25,16 +25,14 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// Hook matchers the chat has and an aside does not, and why.
-/// Item 1195 put the brief's hook (`.*`) in a seated aside; the three gates
-/// that ride on the brief stay out, as they were (blocker 2514).
+/// Item 1195 put the brief's hook (`.*`) in a seated aside; the gates that
+/// ride on the brief stay out, as they were (blocker 2514) — but for
+/// `request_secret`'s, which a seated aside has since item 1217, waiting on
+/// the aside's own secret card.
 const EXEMPT_HOOKS: &[(&str, &str)] = &[
     (
         crate::tools::add_folder::GATE_MATCHER,
         "as before 1195: an aside's add_folder is refused in words (`folder_side`)",
-    ),
-    (
-        crate::secret::GATE_MATCHER,
-        "as before 1195: a gate's card from a side process has no turn waiting on it (blocker 2514)",
     ),
     (
         crate::home::drive::GATE_MATCHER,
@@ -128,7 +126,10 @@ const FIELDS: &[(&str, &str)] = &[
     ),
     ("folder_side", "on: add_folder is refused in words"),
     ("side_cache_mark", "on: marks the chat's prefix"),
-    ("aside_cards", "on when seated (919)"),
+    (
+        "aside_cards",
+        "on when seated (919; the secret card too, 1217)",
+    ),
     (
         "aside_fork",
         "aside only: its fork point's file when he picked one (1056), an env var",
@@ -691,4 +692,142 @@ fn an_aside_s_subagent_gets_the_same_brief_as_the_chat_s() {
         "6"
     );
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Item 1217 (blocker 2514's follow-up): a seated aside carries
+/// `request_secret`'s gate on its own directory, waiting for the aside's
+/// card (`--side-wait`, the wait's timeout); an unseated aside and a
+/// keep-warm ping still carry none.
+#[test]
+fn a_seated_aside_carries_the_secret_gate_waiting_on_its_card() {
+    let chat = full_chat();
+    let aside = seated_aside(&chat);
+    let s = settings(&aside.args("q"));
+    let seat = AsideSeat::dir_for(std::path::Path::new(CHAT_DIR), "u1");
+    let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
+    let entry = pre
+        .iter()
+        .find(|e| e["matcher"] == crate::secret::GATE_MATCHER)
+        .expect("the secret gate in a seated aside");
+    let cmd = entry["hooks"][0]["command"].as_str().unwrap();
+    assert!(cmd.contains(ask::WAIT_ARG), "{cmd}");
+    assert!(
+        cmd.replace('\\', "/")
+            .contains(&seat.to_string_lossy().replace('\\', "/")),
+        "{cmd}"
+    );
+    assert_eq!(entry["hooks"][0]["timeout"], ask::WAIT_TIMEOUT_SECS);
+    // The other gates stay out of an aside.
+    for m in [
+        crate::tools::add_folder::GATE_MATCHER,
+        crate::home::drive::GATE_MATCHER,
+        crate::saved_login::GATE_MATCHER,
+    ] {
+        assert!(!pre.iter().any(|e| e["matcher"] == m), "{m}");
+    }
+    for side in [chat.aside().unwrap(), chat.keep_warm_ping().unwrap()] {
+        let s = settings(&side.args("q"));
+        assert!(
+            !s.to_string().contains(crate::secret::GATE_MATCHER),
+            "no secret gate unseated: {s}"
+        );
+    }
+}
+
+/// Item 1217: an aside's `request_secret` waits on the aside's card (it
+/// was refused in words, `secret::SIDE_REFUSED`); his Allow runs it. A
+/// subagent's is still refused, and a bad `keep_at` is refused before
+/// any card.
+#[test]
+fn an_aside_secret_request_waits_for_its_card() {
+    use std::time::Duration;
+    let d = std::env::temp_dir().join(format!("nl-1217-wait-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let name = crate::mcp_server::mcp_name(crate::secret::TOOL_NAME);
+    let input = serde_json::json!({ "name": "OPENROUTER_KEY", "why": "for the script" });
+    let line = serde_json::json!({
+        "tool_name": name, "tool_use_id": "s1", "permission_mode": "default",
+        "tool_input": input
+    })
+    .to_string();
+    let call = ask::DeferredCall {
+        id: "s1".into(),
+        name: name.clone(),
+        input: input.clone(),
+    };
+    let (d2, l2) = (d.clone(), line.clone());
+    let waiter = std::thread::spawn(move || {
+        ask::decide_waiting(
+            &d2,
+            None,
+            &l2,
+            Duration::from_millis(10),
+            Duration::from_secs(20),
+            &|| true,
+        )
+    });
+    let mut seen = None;
+    for _ in 0..500 {
+        seen = ask::aside_pending(&d);
+        if seen.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        seen,
+        Some(call.clone()),
+        "the secret card shows in the aside"
+    );
+    ask::AskDir::new(&d)
+        .write(
+            &call,
+            &ask::Answer::Allow {
+                updated_input: None,
+                plan_then: None,
+                grant: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(waiter.join().unwrap().decision(), "allow");
+    // A subagent's call inside the aside: refused at once, in words.
+    let sub = serde_json::json!({
+        "tool_name": name, "tool_use_id": "s2", "permission_mode": "default",
+        "agent_id": "a1", "tool_input": input
+    })
+    .to_string();
+    let r = ask::decide_waiting(
+        &d,
+        None,
+        &sub,
+        Duration::from_millis(10),
+        Duration::from_secs(1),
+        &|| true,
+    );
+    assert_eq!(
+        (r.decision(), r.reason()),
+        ("deny", Some(crate::secret::SUBAGENT_REFUSED))
+    );
+    // A keep path outside ~/.config: refused before any card.
+    let bad = serde_json::json!({
+        "tool_name": name, "tool_use_id": "s3", "permission_mode": "default",
+        "tool_input": { "name": "K", "keep_at": "~/.zshrc" }
+    })
+    .to_string();
+    let r = ask::decide_waiting(
+        &d,
+        None,
+        &bad,
+        Duration::from_millis(10),
+        Duration::from_secs(1),
+        &|| true,
+    );
+    assert_eq!(r.decision(), "deny");
+    assert!(
+        r.reason().unwrap().contains("~/.config/"),
+        "{:?}",
+        r.reason()
+    );
+    assert!(ask::aside_pending(&d).is_none());
 }

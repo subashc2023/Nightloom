@@ -548,6 +548,11 @@ export function storeSecret(chat: string, name: string, value: string): Promise<
   return invoke("store_secret", { chat, name, value });
 }
 
+/** Item 1217: copy the value just stored to the file under ~/.config/ the model named; the path it wrote. */
+export function keepSecret(chat: string, name: string, path: string): Promise<string> {
+  return invoke("keep_secret", { chat, name, path });
+}
+
 /** Item 766 part 2: whether the Mac can read from Bitwarden (`bw status`). */
 export function bitwardenReady(): Promise<import("./secret").BwReady> {
   return invoke("bitwarden_ready");

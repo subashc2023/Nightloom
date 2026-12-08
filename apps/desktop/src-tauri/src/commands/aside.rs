@@ -371,7 +371,16 @@ pub(crate) async fn ask_aside(
     let seat = aside
         .as_deref()
         .and_then(|key| seat_for(&app, agent.spec(), target.id(), key));
-    let _seated = seat.as_ref().map(|s| Seated::register(seq, s.dir.clone()));
+    let _seated = seat.as_ref().map(|s| {
+        Seated::register(
+            seq,
+            SeatedAside {
+                dir: s.dir.clone(),
+                chat: target.id().map(str::to_string),
+                scrub: agent.scrub_list(),
+            },
+        )
+    });
     let watch = seat
         .as_ref()
         .map(|s| watch_pending(app.clone(), seq, s.dir.clone(), reasons.clone()));
@@ -839,14 +848,24 @@ mod tests {
 
 /// The asides that are seated now (item 919), by the card's `seq`: where
 /// [`answer_aside_ask`] writes his answer. Gone when the aside ends.
-static SEATED: std::sync::LazyLock<std::sync::Mutex<HashMap<u64, PathBuf>>> =
+static SEATED: std::sync::LazyLock<std::sync::Mutex<HashMap<u64, SeatedAside>>> =
     std::sync::LazyLock::new(Default::default);
+
+/// A seated aside's place (item 919), with what its secret card's Allow
+/// needs (item 1217): the chat its value is stored under, and the scrub
+/// list its run reads.
+#[derive(Clone)]
+pub(crate) struct SeatedAside {
+    dir: PathBuf,
+    chat: Option<String>,
+    scrub: nightloom_service::secret::Scrub,
+}
 
 pub(crate) struct Seated(u64);
 
 impl Seated {
-    fn register(seq: u64, dir: PathBuf) -> Self {
-        SEATED.lock().unwrap().insert(seq, dir);
+    fn register(seq: u64, seat: SeatedAside) -> Self {
+        SEATED.lock().unwrap().insert(seq, seat);
         Self(seq)
     }
 }
@@ -1013,16 +1032,27 @@ pub(crate) fn answer_aside_ask(
     answer: Option<serde_json::Value>,
 ) -> Result<(), String> {
     use nightloom_service::agent::ask::{self, Answer, AskDir};
-    let dir = SEATED
+    let seat = SEATED
         .lock()
         .unwrap()
         .get(&seq)
         .cloned()
         .ok_or_else(|| "this aside is no longer asking".to_string())?;
+    let dir = seat.dir.clone();
     let call = ask::aside_pending(&dir)
         .filter(|c| c.id == id)
         .ok_or_else(|| "this card was already answered".to_string())?;
-    let answer = if decision == "allow" {
+    // Item 1217: an aside's secret card — the window stored his value
+    // first; the Allow notes its path where the chat's tool reads it and
+    // adds it to the aside's scrub, or is refused when nothing arrived.
+    let secret_refused = (decision == "allow"
+        && call.name
+            == nightloom_service::mcp_server::mcp_name(nightloom_service::secret::TOOL_NAME))
+    .then(|| aside_secret_allow(&seat, &call.input).err())
+    .flatten();
+    let answer = if let Some(reason) = secret_refused {
+        Answer::Deny { reason }
+    } else if decision == "allow" {
         Answer::Allow {
             updated_input: answer,
             plan_then: None,
@@ -1043,6 +1073,30 @@ pub(crate) fn answer_aside_ask(
     AskDir::new(&dir)
         .write(&call, &answer)
         .map_err(|e| e.to_string())
+}
+
+/// His Allow on an aside's secret card (item 1217): `Err` is the refusal
+/// the aside's model reads.
+fn aside_secret_allow(seat: &SeatedAside, input: &serde_json::Value) -> Result<(), String> {
+    use nightloom_service::secret;
+    let name = secret::requested_name(input)?;
+    let chat = seat
+        .chat
+        .clone()
+        .or_else(|| {
+            secret::chat_dir_of_seat(&seat.dir)
+                .and_then(|d| d.file_name().map(|f| f.to_string_lossy().into_owned()))
+        })
+        .ok_or_else(|| secret::DECLINED.to_string())?;
+    let chat_dir =
+        secret::chat_dir_of_seat(&seat.dir).ok_or_else(|| secret::DECLINED.to_string())?;
+    secret::answer_aside(
+        &secret::Store::default(),
+        &chat,
+        &chat_dir,
+        &name,
+        Some(&seat.scrub),
+    )
 }
 
 // ---- items 1044 + 1057: the chat's asides and records on disk ----

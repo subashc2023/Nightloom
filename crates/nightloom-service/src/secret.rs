@@ -804,7 +804,8 @@ impl Tool for RequestSecret {
                  the value. Call it instead of asking them to paste a secret. `name` is what to \
                  call it, like GITHUB_TOKEN; `why` is one line for the card: what it is for and \
                  where they find it; `command` is the command you will run with it. The user may \
-                 fill it from Bitwarden. The main chat only, never a subagent."
+                 fill it from Bitwarden. `keep_at` (optional) is a file under ~/.config/ a \
+                 script reads it from for good. The chat or an aside, never a subagent."
                 .into(),
             input_schema: json!({
                 "type": "object",
@@ -820,6 +821,10 @@ impl Tool for RequestSecret {
                     "command": {
                         "type": "string",
                         "description": "The command you will run with it, as you will run it (its first words are enough, like `gh release create`). The user can allow a Bitwarden item always for that command; name it every time."
+                    },
+                    "keep_at": {
+                        "type": "string",
+                        "description": "Only when a script or tool reads the key from a file for good (not just this task): that file, under ~/.config/, like ~/.config/openrouter/key. The card offers to keep a copy there that stays until the user deletes it; never write it there yourself."
                     }
                 },
                 "required": ["name"]
@@ -833,13 +838,32 @@ impl Tool for RequestSecret {
             return Ok(held_reply(&name, &note.path, &note.prefix));
         }
         match stored_path(&self.chat_dir, &name) {
-            Some(path) => Ok(stored_reply(&name, &path)),
+            Some(path) => {
+                let mut reply = stored_reply(&name, &path);
+                // Item 1217: the kept copy, when the model asked for one.
+                let home = std::env::var_os("HOME").map(PathBuf::from);
+                if let Some(Ok(keep)) = home.and_then(|h| requested_keep(&input, &h)) {
+                    reply.push_str(&if kept_matches(&path, &keep) {
+                        kept_line(&name, &keep)
+                    } else {
+                        not_kept_line(&keep)
+                    });
+                }
+                Ok(reply)
+            }
             None => Err(format!(
                 "Not stored: {name} did not reach this call — the user's answer on the card did not arrive. {DECLINED}"
             )),
         }
     }
 }
+
+#[path = "secret_keep.rs"]
+mod keep;
+pub use keep::{
+    KEEP_ROOT, answer_aside, chat_dir_of_seat, keep_copy, kept_line, kept_matches, not_kept_line,
+    requested_keep,
+};
 
 #[path = "secret_release.rs"]
 mod release;

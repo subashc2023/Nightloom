@@ -1524,13 +1524,35 @@ struct SecretRequest {
     chat: String,
     name: String,
     value: String,
+    /// Item 1217: also copy it, from its private file, to this file under
+    /// `~/.config/` for good (the card's "Also keep it at", ticked).
+    #[serde(default)]
+    keep_at: Option<String>,
 }
 
 async fn store_secret(Json(req): Json<SecretRequest>) -> Response {
-    match crate::secret::Store::default().put(&req.chat, &req.name, &req.value) {
-        Ok(_) => StatusCode::OK.into_response(),
-        Err(e) => bad(format!("not kept: {e}")),
+    let store = crate::secret::Store::default();
+    if let Err(e) = store.put(&req.chat, &req.name, &req.value) {
+        return bad(format!("not kept: {e}"));
     }
+    if let Some(keep) = req.keep_at.as_deref().filter(|k| !k.trim().is_empty()) {
+        let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+            return bad("stored, but not kept: no home folder".into());
+        };
+        if let Err(e) = crate::secret::keep_copy(
+            &store,
+            &req.chat,
+            &req.name,
+            std::path::Path::new(keep.trim()),
+            &home,
+        ) {
+            return bad(format!(
+                "stored, but not kept: {}",
+                e.trim_start_matches("Not kept: ")
+            ));
+        }
+    }
+    StatusCode::OK.into_response()
 }
 
 /// Item 766 part 2: whether this host can read from Bitwarden (`bw

@@ -1503,8 +1503,10 @@ export class Client {
 
   /** Keep a secret typed on the phone's `request_secret` card (item 766) on
    *  this host, before the card's Allow. The body goes nowhere else. */
-  async storeSecret(chat: string, name: string, value: string): Promise<void> {
-    await this.call("/secret", { method: "POST", body: JSON.stringify({ chat, name, value }) });
+  async storeSecret(chat: string, name: string, value: string, keepAt: string | null = null): Promise<void> {
+    // Item 1217: `keep_at` — the host also copies it there for good.
+    const body = keepAt ? { chat, name, value, keep_at: keepAt } : { chat, name, value };
+    await this.call("/secret", { method: "POST", body: JSON.stringify(body) });
   }
 
   /** Item 766 part 2: whether this host can read from Bitwarden. */

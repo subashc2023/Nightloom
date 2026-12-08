@@ -17,11 +17,12 @@
     bitwardenTouchStatus,
     bitwardenTouchUnlock,
     bitwardenUseSession,
+    keepSecret,
     storeSecret,
   } from "./api";
   import BitwardenPick from "./BitwardenPick.svelte";
   import { trackCard } from "./waitingNotice.svelte";
-  import { DECLINE_TIP, SECRET_DECLINED, SECRET_WHERE, USE_TIP, secretCommand, secretView, type BwApi } from "./secret";
+  import { DECLINE_TIP, KEEP_TIP, SECRET_DECLINED, SECRET_WHERE, USE_TIP, keepLine, secretCommand, secretView, type BwApi } from "./secret";
   import type { ApprovalRequest } from "./types";
 
   let { req }: { req: ApprovalRequest } = $props();
@@ -46,10 +47,29 @@
     },
   };
 
+  // Item 1217: "Also keep it at <path>" — on by default when the model named
+  // a file (blocker 2592); the copy is made from the stored file, after the
+  // value is stored and before the Allow, so the tool can say it was kept.
+  let keep = $state(true);
+  async function keepCopy(): Promise<string | null> {
+    if (!view.keepAt || !keep) return null;
+    try {
+      await keepSecret(chatOf(), view.name, view.keepAt);
+      return null;
+    } catch (e) {
+      return `Stored, but not kept at ${view.keepAt}: ${String(e).replace(/^Error:\s*/, "")} — untick it to go on without.`;
+    }
+  }
+
   async function allowStored(): Promise<string | null> {
     if (done) return null;
     done = true;
     value = "";
+    const kept = await keepCopy();
+    if (kept) {
+      done = false;
+      return kept;
+    }
     const ok = await resolveApproval(req.id, req.name, "allow");
     if (!ok) {
       done = false;
@@ -80,6 +100,14 @@
       await storeSecret(chat, view.name, value);
     } catch (e) {
       error = `Not kept: ${String(e).replace(/^Error:\s*/, "")}`;
+      done = false;
+      return;
+    }
+    // His value stays in the field until the copy is made, so a failed
+    // copy needs no retyping: untick, or fix the file, and press again.
+    const kept = await keepCopy();
+    if (kept) {
+      error = kept;
       done = false;
       return;
     }
@@ -155,6 +183,12 @@
   </div>
 
   <div class="line small">{SECRET_WHERE}</div>
+  {#if view.keepAt}
+    <label class="keep" use:tip={KEEP_TIP}>
+      <input type="checkbox" bind:checked={keep} disabled={done} />
+      <span>{keepLine(view.keepAt)}</span>
+    </label>
+  {/if}
   {#if error}<div class="line err">{error}</div>{/if}
 
   <div class="actions">
@@ -210,6 +244,29 @@
   }
   .line.small {
     font-size: 12px;
+  }
+  .keep {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--ink);
+    cursor: pointer;
+    border-radius: 6px;
+    padding: 2px 4px;
+    margin: 0 -4px;
+    transition: background 0.12s ease;
+  }
+  .keep:hover {
+    background: var(--hover, color-mix(in srgb, var(--accent) 8%, transparent));
+  }
+  .keep:active {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  .keep input {
+    margin-top: 3px;
+    accent-color: var(--accent);
   }
   .line.err {
     color: var(--danger, var(--accent));

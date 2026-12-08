@@ -39,8 +39,12 @@ impl AgentSpec {
     fn own_gate_entry(&self, matcher: &str, fail_closed: &str) -> Option<serde_json::Value> {
         // An aside's gates are as they were before item 1195 gave it the
         // brief: none (a gate's card in a side process has no turn
-        // waiting on it).
-        if self.side_cache_mark {
+        // waiting on it) — except `request_secret`'s in a seated aside
+        // (item 1217, blocker 2514's follow-up): its hook waits on the
+        // aside's own secret card ([`ask::WAIT_ARG`]), as 919's cards do.
+        let aside_secret =
+            self.side_cache_mark && self.aside_cards && matcher == crate::secret::GATE_MATCHER;
+        if self.side_cache_mark && !aside_secret {
             return None;
         }
         let brief = self.brief.as_ref()?;
@@ -53,6 +57,18 @@ impl AgentSpec {
             ask::shell_quote("--permission-hook"),
             ask::shell_quote(&brief.dir.to_string_lossy()),
         ];
+        if aside_secret {
+            words.push(ask::shell_quote(ask::WAIT_ARG));
+            words.push(fail_closed.to_string());
+            return Some(serde_json::json!({
+                "matcher": matcher,
+                "hooks": [{
+                    "type": "command",
+                    "command": words.join(" "),
+                    "timeout": ask::WAIT_TIMEOUT_SECS,
+                }]
+            }));
+        }
         if self.folder_side {
             words.push(ask::shell_quote(own_browser::SIDE_ARG));
         }
@@ -445,8 +461,11 @@ impl AgentSpec {
             && ask.mode == AskMode::Aside
         {
             ask.dir = seat.dir.clone();
-            self.aside_cards = true;
         }
+        // Seated, the aside shows cards: the Ask position's (above, when
+        // the chat asks) and, since item 1217, `request_secret`'s, which
+        // rides on the brief's directory whatever the chat's position.
+        self.aside_cards = true;
         if let Some(pw) = &mut self.playwright {
             pw.dir = seat.dir.clone();
             pw.wait = !pw.no_card;

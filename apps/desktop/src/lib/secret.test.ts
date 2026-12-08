@@ -12,6 +12,7 @@ import {
   defaultQuery,
   firstField,
   isSecretRequest,
+  keepLine,
   secretCommand,
   secretView,
   wrapperRefusal,
@@ -25,9 +26,9 @@ describe("the secret-request card (item 766)", () => {
   });
 
   it("reads the name raised and the reason, never anything else", () => {
-    expect(secretView({ name: " github_token ", why: " to push " })).toEqual({ name: "GITHUB_TOKEN", why: "to push" });
-    expect(secretView({})).toEqual({ name: "a secret", why: null });
-    expect(secretView(null)).toEqual({ name: "a secret", why: null });
+    expect(secretView({ name: " github_token ", why: " to push " })).toEqual({ name: "GITHUB_TOKEN", why: "to push", keepAt: null });
+    expect(secretView({})).toEqual({ name: "a secret", why: null, keepAt: null });
+    expect(secretView(null)).toEqual({ name: "a secret", why: null, keepAt: null });
   });
 
   it("keeps its tips to two short lines", () => {
@@ -112,5 +113,18 @@ describe("From Bitwarden on the secret card (item 766 part 2)", () => {
     expect(wrapperRefusal("npm publish")).toBeNull();
     expect(wrapperRefusal("./deploy.sh prod")).toBeNull();
     expect(wrapperRefusal(null)).toBeNull();
+  });
+});
+
+describe("a secret kept for good (item 1217)", () => {
+  it("reads the file the model named, and says where the copy goes", () => {
+    expect(secretView({ name: "openrouter_key", keep_at: " ~/.config/openrouter/key " })).toEqual({
+      name: "OPENROUTER_KEY",
+      why: null,
+      keepAt: "~/.config/openrouter/key",
+    });
+    expect(secretView({ name: "K", keep_at: "  " }).keepAt).toBeNull();
+    expect(keepLine("~/.config/openrouter/key")).toContain("~/.config/openrouter/key");
+    expect(keepLine("~/.config/openrouter/key")).toContain("until you delete it");
   });
 });
