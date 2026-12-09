@@ -150,6 +150,7 @@
   import { Hand, atEnd } from "./hand";
   import { sendJumps } from "../lib/sendScroll";
   import { chatPlaceOf, loadChatPlaces, saveChatPlaces, withChatPlace } from "./chatPlaces";
+  import { boxAfterRewind, rewoundText } from "./rewindBack";
   import { NEVER_STARTED, loadUnsettled, sameCount, saveUnsettled, settle, withOut, type Unsettled } from "./unsettled";
   import { NOTIFICATIONS_ROW, PUSH_SHEET, pushOpened } from "./pushSheet";
   import ContextSheet from "./ContextSheet.svelte";
@@ -2486,7 +2487,9 @@
           }
         }
         if (at < 0) return note("Nothing to rewind");
-        if (await act([{ op: "rewind", to: at }], "Rewound")) setDraft("");
+        // Item 1239: the box held only "/rewind" — the message takes its place (the Mac's 247).
+        const back = rewoundText($state.snapshot(events) as SessionEvent[], [{ op: "rewind", to: at }]);
+        if (await act([{ op: "rewind", to: at }], "Rewound")) setDraft(back ?? "");
         return;
       }
       case "context": {
@@ -2878,6 +2881,16 @@
   async function act(actions: ChatAction[], label: string, starts = false): Promise<boolean> {
     if (!chatId) return false;
     return actOn(chatId, sendProject, actions, label, starts);
+  }
+
+  /** Item 1239: the message menu's actions — a Rewind that drops one of his messages puts its text back in the
+   *  box, after anything he had typed there (`rewindBack.ts`, the Mac's 247). */
+  async function menuAct(actions: ChatAction[], label: string, starts = false): Promise<boolean> {
+    const chat = chatId;
+    const back = rewoundText($state.snapshot(events) as SessionEvent[], actions);
+    const ok = await act(actions, label, starts);
+    if (ok && back !== null && chatId === chat) setDraft(boxAfterRewind(draft, back));
+    return ok;
   }
 
   /** The project whose list holds `chat`, as far as the drawer has read
@@ -5350,7 +5363,7 @@
             checkpoint={opOk("checkpoint")}
             blocked={actBlocked}
             problem={error}
-            onact={(actions, label, starts) => act(actions, label, starts)}
+            onact={(actions, label, starts) => menuAct(actions, label, starts)}
             oncopy={copy}
             onwhole={() => menuOn && (menuOn = { row: menuOn.row, part: null, tool: null })}
             onclose={() => ((sheet = null), (menuOn = null))}

@@ -19,6 +19,7 @@ let busy = false;
 let sends: string[] = [];
 let viewing: { chat: string; on: boolean }[] = [];
 let transcripts = 0;
+let acts: unknown[] = [];
 
 function stand(url: string, init?: RequestInit): Response {
   const path = new URL(url, location.origin).pathname;
@@ -60,6 +61,10 @@ function stand(url: string, init?: RequestInit): Response {
       { event: "assistant_message", model: "claude-haiku", blocks: [{ type: "text", text: "an older answer" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 }, at: "2026-12-04T21:00:05Z" },
     ]);
   }
+  if (/\/chats\/c1\/act$/.test(path)) {
+    acts.push(JSON.parse(String(init?.body ?? "{}")));
+    return json({ chat: "c1", events: [{ event: "user_message", text: "an older question", at: "2026-12-04T21:00:00Z" }, { event: "rewind", to: 0, at: "2026-12-04T21:01:00Z" }] });
+  }
   if (/\/chats\/c1\/send$/.test(path)) {
     sends.push(String(init?.body ?? ""));
     busy = true;
@@ -99,6 +104,7 @@ beforeEach(() => {
   viewing = [];
   busy = false;
   transcripts = 0;
+  acts = [];
   localStorage.clear();
   run += 1;
   token = run.toString(16).padStart(32, "0");
@@ -226,5 +232,16 @@ describe("1239: each chat keeps its reading place (the Mac's 065 and 495)", () =
     await go("c3");
     await go("c2");
     expect(el.scrollTop).toBe(20 * ROW);
+  });
+});
+
+describe("1239: a Rewind on the phone puts his message back in the box (the Mac's 247)", () => {
+  it("/rewind drops the last message and its text comes back to change and send again", async () => {
+    await open();
+    await type("/rewind");
+    await until(() => acts.length === 1);
+    expect(acts[0]).toMatchObject({ op: "rewind", to: 0 });
+    await settle();
+    expect(q<HTMLTextAreaElement>("textarea[data-kept]")!.value).toBe("an older question");
   });
 });
