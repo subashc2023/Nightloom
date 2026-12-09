@@ -163,9 +163,14 @@ pub fn write_fork_spec(dir: &Path, spec: &ForkSpec) -> std::io::Result<()> {
 /// 2026-10-03 (nightshift backlog 293): the description says *why* as well
 /// as how, in the words the chat's subagent rules layer uses
 /// (`prompt::CHECKPOINT_WHY`, `FORK_WHY`, `GENERAL_WHY`).
+///
+/// Item 1216: the cross-engine helpers (`super::cross`) ride on the same
+/// roster, always all three — the roster is part of the cached prefix, so
+/// it never depends on which logins or keys exist (the hook refuses in a
+/// sentence instead).
 pub fn agents_json() -> String {
     use crate::prompt::{CHECKPOINT_WHY, FORK_WHY, GENERAL_WHY};
-    serde_json::json!({
+    let mut roster = serde_json::json!({
         CHECKPOINT_AGENT: {
             "description": format!("Long research or a many-step side task, as a fork of this chat from \
                 its checkpoint at cache-read cost: {CHECKPOINT_WHY}. Its report comes back as this \
@@ -177,8 +182,11 @@ pub fn agents_json() -> String {
                 pointer — open only the files the task names — and if the task assumes context you do \
                 not have, say so in your report rather than guess."
         }
-    })
-    .to_string()
+    });
+    if let Some(map) = roster.as_object_mut() {
+        map.extend(super::cross::roster_entries());
+    }
+    roster.to_string()
 }
 
 /// Whether a spawn's input asks for a checkpoint fork.

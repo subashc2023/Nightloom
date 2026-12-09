@@ -3625,6 +3625,48 @@ fn decide_holding_unheld(
     {
         return HookReply::deny(super::fork::report(&out));
     }
+    // Item 1216 (slice 1): a helper on another engine — ChatGPT, Gemini or
+    // an OpenRouter model (`super::cross`). Run by the hook like a
+    // checkpoint fork and answered with `deny` carrying its report; never
+    // let through as a fresh Claude helper, even when it cannot run (the
+    // answer then says why). In the chat's working folder (the fork spec's,
+    // else the CLI's cwd). A chat with fork helpers off has no roster, so
+    // the type is refused there in a sentence. OpenRouter's key from
+    // `~/.config/openrouter/key` (review of 5fedb7fb, finding 6).
+    if let Some(engine) = super::cross::cross_spawn(&fields)
+        && let Some(Value::String(task)) = fields.get("prompt")
+    {
+        let fs = super::fork::read_fork_spec(dir);
+        let cwd = fs
+            .as_ref()
+            .map(|f| f.workspace.clone())
+            .or_else(|| input.cwd.clone())
+            .unwrap_or_else(|| dir.to_path_buf());
+        let claude = fs
+            .as_ref()
+            .map(|f| f.binary.clone())
+            .unwrap_or_else(|| "claude".into());
+        if !super::cross::on_roster(
+            std::env::var("CLAUDE_CODE_FORK_SUBAGENT").ok().as_deref(),
+            fs.as_ref().map(|f| f.argv.as_slice()),
+        ) {
+            return HookReply::deny(super::cross::off_roster(engine));
+        }
+        // From the file item 1217 keeps, never the keychain: a keychain read
+        // from the hook could raise a password prompt (`cross::OPENROUTER_KEY_FILE`).
+        // Read for every engine, so every helper's report is scrubbed of it.
+        let key = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .and_then(|h| super::cross::key_from_file(&h));
+        return HookReply::deny(super::cross::answer(
+            dir,
+            engine,
+            task,
+            &cwd,
+            &claude,
+            key.as_deref(),
+        ));
+    }
     // Item 761: the second and later spawns of one type and model in this
     // turn wait for the first's first reply, so they read its cached
     // prompt; last of the checks, so a refused spawn never leads a group.
@@ -4167,6 +4209,83 @@ mod tests {
     /// the chat's own arguments, with the uuid last. Before either file
     /// exists, or while the uuid is unresolved, the spawn goes through as
     /// a fresh helper, briefed like any other.
+    #[test]
+    fn a_gemini_spawn_runs_on_antigravity_and_is_never_let_through_as_claude() {
+        // Item 1216: a cross-engine spawn is answered by the hook — the
+        // helper's report as the deny reason, with the cost line last; the
+        // fake `agy` stands in for the real one (AGY_BINARY, read by no
+        // other test).
+        let dir = scratch();
+        write(&dir, &compose(&preamble(), &[]).unwrap()).unwrap();
+        let stdin = STDIN.replace(
+            r#""subagent_type":"general-purpose""#,
+            r#""subagent_type":"gemini""#,
+        );
+        let fake = dir.join("fake-agy.sh");
+        std::fs::write(
+            &fake,
+            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", dir.join("agy-args.txt").display())
+                + "echo '{\"event\":\"init\",\"init\":{\"model\":\"gemini-4-hydrogen-low\"}}'\n\
+             echo '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"Code word: PLUM\",\"usage\":{\"input_tokens\":100,\"output_tokens\":5,\"cache_read_tokens\":0}}}'\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // No roster on this chat (no fork spec, no fork env): refused.
+        // (Skipped where the test itself runs under a fork-mode CLI.)
+        if std::env::var("CLAUDE_CODE_FORK_SUBAGENT").as_deref() != Ok("1") {
+            let off = super::decide_with(&dir, &stdin, None);
+            assert_eq!(off.decision(), "deny");
+            assert!(
+                off.hook_specific_output
+                    .as_ref()
+                    .and_then(|o| o.permission_decision_reason.clone())
+                    .unwrap()
+                    .contains("fork helpers switched off")
+            );
+        }
+        // The roster is on: the chat's command line names `--agents`.
+        super::super::fork::write_fork_spec(
+            &dir,
+            &super::super::fork::ForkSpec {
+                binary: "claude".into(),
+                workspace: dir.clone(),
+                argv: vec!["-p".into(), String::new(), "--agents".into(), "{}".into()],
+                env: vec![],
+                env_remove: vec![],
+            },
+        )
+        .unwrap();
+        // SAFETY: AGY_BINARY is read by no other test.
+        unsafe { std::env::set_var(crate::gemini::status::BINARY_ENV, &fake) };
+        let reply = super::decide_with(&dir, &stdin, None);
+        unsafe { std::env::remove_var(crate::gemini::status::BINARY_ENV) };
+        assert_eq!(reply.decision(), "deny");
+        let reason = reply
+            .hook_specific_output
+            .as_ref()
+            .and_then(|o| o.permission_decision_reason.clone())
+            .unwrap();
+        assert!(
+            reason.starts_with("Gemini (gemini-4-hydrogen-low) helper done (Nightloom)"),
+            "{reason}"
+        );
+        assert!(reason.contains("Code word: PLUM"), "{reason}");
+        assert!(
+            reason
+                .lines()
+                .last()
+                .unwrap()
+                .starts_with("[cost: his Google (Antigravity) quota"),
+            "{reason}"
+        );
+        // The helper got the brief and the read-only line, in plan mode.
+        let args = std::fs::read_to_string(dir.join("agy-args.txt")).unwrap();
+        assert!(args.contains(BRIEF_OPEN), "{args}");
+        assert!(args.contains("read-only helper"));
+        assert!(args.contains("--mode\nplan"));
+    }
+
     #[test]
     #[cfg(unix)]
     fn a_checkpoint_spawn_runs_the_fork_and_denies_with_its_report() {
