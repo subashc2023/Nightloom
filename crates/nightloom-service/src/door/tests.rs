@@ -818,6 +818,8 @@ async fn sleep_with_no_holder_holds_the_keepers_stopped_on_disk() {
 /// Night2 (merge10 finding 4): with Nightloom's process running but its
 /// door silent, Sleep still stops on disk and says so — not "is not
 /// running".
+// The running-app check (`desktop_pids`) is unix-only; elsewhere it reports "not running".
+#[cfg(unix)]
 #[tokio::test]
 async fn sleep_says_so_when_the_app_runs_but_its_door_does_not_answer() {
     let (config, project) = home("sleep-night2");
