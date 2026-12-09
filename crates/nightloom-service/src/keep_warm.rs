@@ -1063,6 +1063,11 @@ struct Asleep {
     touched_ms: Option<i64>,
     missed: bool,
     hold: Option<Hold>,
+    /// merge10 review: "until I'm back" ends at the stop (`end_once`); the
+    /// Undo puts the switch back as it was, on disk too.
+    chosen: Option<Mode>,
+    off_by_handoff: bool,
+    at_ms: i64,
 }
 
 impl Entry {
@@ -1116,6 +1121,8 @@ impl Entry {
     /// The stop from Settings' list (item 913) is over: a send, a reply,
     /// or his own switch or hold.
     fn unstop(&mut self) {
+        // merge10 review: a send or reply makes Sleep's Undo moot.
+        self.asleep = None;
         if self.stopped {
             self.stopped = false;
             clear_stop_mark(&self.dir);
@@ -1364,6 +1371,7 @@ impl Registry {
         clear_stop_mark(dir);
         if let Some(e) = inner.get_mut(chat) {
             e.stopped = false;
+            e.asleep = None;
         }
         if !inner.contains_key(chat) {
             if read_choice(dir).unwrap_or(default) == Mode::Off {
@@ -1480,6 +1488,9 @@ impl Registry {
                 touched_ms: e.touched_ms,
                 missed: e.missed,
                 hold: e.hold,
+                chosen: e.chosen,
+                off_by_handoff: e.off_by_handoff,
+                at_ms: now,
             });
             self.stop_until_next(chat, now);
             if let Some(e) = self.inner().get_mut(chat) {
@@ -1514,6 +1525,14 @@ impl Registry {
                 write_hold(&e.dir, &h);
                 e.hold = Some(h);
             }
+            if e.chosen != a.chosen {
+                match a.chosen {
+                    Some(m) => write_mode_by(&e.dir, m, a.at_ms, a.off_by_handoff),
+                    None => clear_choice(&e.dir),
+                }
+                e.chosen = a.chosen;
+            }
+            e.off_by_handoff = a.off_by_handoff;
             woke.push(chat.clone());
         }
         woke
@@ -2381,6 +2400,34 @@ mod tests {
         for d in [a, b, off] {
             let _ = std::fs::remove_dir_all(d);
         }
+    }
+
+    /// merge10 review: Sleep ends "until I'm back" (as any stop does); its
+    /// Undo puts the switch back, on disk too, so the chat pings again.
+    #[test]
+    fn sleep_undo_puts_until_im_back_back() {
+        let c = scratch("sleep-once");
+        let reg = Registry::default();
+        let p = Policy::default();
+        reg.set_mode("c", &c, Mode::Once, Some((spec(), reply(100_000))), 0);
+        let now = 10 * MIN;
+        assert_eq!(reg.sleep(&p, now), vec!["c".to_string()]);
+        assert_eq!(read_choice(&c), Some(Mode::Off), "the stop ended it");
+        assert_eq!(reg.wake(&["c".into()]), vec!["c".to_string()]);
+        assert_eq!(read_choice(&c), Some(Mode::Once), "back on disk");
+        let s = reg.status("c", Some(&c), &p, now);
+        assert_eq!(s.mode, Mode::Once);
+        assert_ne!(s.why, Some(Why::Stopped));
+        assert_eq!(reg.due(&p, 55 * MIN, |_| false).len(), 1, "it pings again");
+        // A send after a Sleep makes its Undo moot, even after a later stop.
+        assert_eq!(reg.sleep(&p, now), vec!["c".to_string()]);
+        reg.sent("c", Some(&c), 11 * MIN);
+        reg.stop_until_next("c", 12 * MIN);
+        assert!(
+            reg.wake(&["c".into()]).is_empty(),
+            "the old Undo does nothing"
+        );
+        let _ = std::fs::remove_dir_all(c);
     }
 
     /// Item 1240: Sleep with no app — a recent chat whose switch is on is
