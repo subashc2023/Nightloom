@@ -344,7 +344,11 @@ impl Agents {
         // spec of its own for it then ([`Self::borrows_tools_off`]).
         let fits = |s: &AgentSpec| read_only || tools_on(s);
         let had = match own {
-            Some((true, spec)) if spec.chat_policy == read_only && fits(&spec) => return Ok(()),
+            // Item 1238: an idle agent with the browser on is not reused
+            // as is; its spec is kept below with the browser off.
+            Some((true, spec)) if spec.chat_policy == read_only && fits(&spec) && !spec.browser => {
+                return Ok(());
+            }
             Some((_, spec)) => {
                 inner.per_chat.remove(chat);
                 Some(spec)
@@ -384,6 +388,10 @@ impl Agents {
             }
         };
         spec.chat_policy = read_only;
+        // Item 1238: a job runs unattended, and with the Browser on each
+        // Claude in Chrome call waits for his card — so a job's run never
+        // has the browser, whatever the rail it borrowed says.
+        spec.browser = false;
         inner.reserved.insert(chat.to_string(), spec);
         Ok(())
     }
@@ -975,6 +983,26 @@ mod tests {
             made.try_lock().unwrap().spec().model.as_deref(),
             Some("shown")
         );
+    }
+
+    /// Item 1238: a job runs unattended, so its run never has the Browser
+    /// (each Claude in Chrome call would wait for a card) — not from the
+    /// newest connection's rail, not from its chat's own idle agent.
+    #[tokio::test]
+    async fn a_jobs_run_never_has_the_browser() {
+        let agents = Agents::default();
+        let mut on = AgentSpec::new(PathBuf::from("/tmp"));
+        on.model = Some("open".into());
+        on.browser = true;
+        agents.connect(ClaudeCodeAgent::new(on), Some("job"));
+        agents.reserve_for_job("job", false, true, None).unwrap();
+        let made = agents.make_reserved("job", None).expect("a kept spec");
+        let spec = made.try_lock().unwrap().spec().clone();
+        assert_eq!(spec.model.as_deref(), Some("open"));
+        assert!(!spec.browser, "the job's own idle agent loses the browser");
+        agents.reserve_for_job("fresh", false, true, None).unwrap();
+        let made = agents.make_reserved("fresh", None).expect("a kept spec");
+        assert!(!made.try_lock().unwrap().spec().browser, "nor the newest's");
     }
 
     /// Item 746's review: the job's chat is the one on screen, its idle

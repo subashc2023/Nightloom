@@ -117,6 +117,7 @@ impl AgentSpec {
             claude_ai_blocked: Vec::new(),
             browser: false,
             playwright: None,
+            browser_gate: None,
             folder_side: false,
             side_cache_mark: false,
             aside_cards: false,
@@ -156,6 +157,9 @@ impl AgentSpec {
             // narrow: with no card to show, its gate refuses (backlog 367).
             if let Some(pw) = &mut self.playwright {
                 pw.no_card = true;
+            }
+            if let Some(g) = &mut self.browser_gate {
+                g.no_card = true;
             }
         }
     }
@@ -230,6 +234,18 @@ impl AgentSpec {
     /// a Claude Code declaration, or a born Chat.
     pub fn refuses_mcp_writers(&self) -> bool {
         self.chat_policy || self.born_chat
+    }
+
+    /// Whether the Ask hook's own matcher takes Claude in Chrome's calls
+    /// here (item 1238): the Ask and Plan positions ([`ask::MATCHER`]'s
+    /// `mcp__` alternative) and an aside seated on an asking chat, whose
+    /// hook runs that matcher. Everywhere else the browser's gate does.
+    pub fn ask_hook_sees_browser(&self) -> bool {
+        self.ask.as_ref().is_some_and(|ask| match ask.mode {
+            AskMode::Ask | AskMode::Plan => true,
+            AskMode::Aside => self.aside_cards && !ask.dir.as_os_str().is_empty(),
+            _ => false,
+        })
     }
 
     /// Whether a send ([`send_guard`]) reaches the Ask hook's card here:
@@ -405,6 +421,11 @@ impl AgentSpec {
         if let Some(pw) = &mut spec.playwright {
             pw.side = true;
         }
+        // Claude in Chrome's gate too (item 1238): refused in words unless
+        // a standing allow covers it — no card waits on a side process.
+        if let Some(g) = &mut spec.browser_gate {
+            g.side = true;
+        }
         spec.folder_side = true;
         spec.side_cache_mark = true;
         spec.own_browser_for_side();
@@ -469,6 +490,13 @@ impl AgentSpec {
         if let Some(pw) = &mut self.playwright {
             pw.dir = seat.dir.clone();
             pw.wait = !pw.no_card;
+        }
+        // Claude in Chrome's gate the same way (item 1238): a seated aside
+        // of an Auto or Plan chat shows the browser's card too (an Ask
+        // chat's seated aside already does, by the Ask hook's matcher).
+        if let Some(g) = &mut self.browser_gate {
+            g.dir = seat.dir.clone();
+            g.wait = !g.no_card;
         }
         // Item 1056: the aside's fork point, when he picked one (the window
         // writes the file before it asks, `ask_aside`'s `fork`).
@@ -640,6 +668,11 @@ impl AgentSpec {
         // (backlog 367).
         if let Some(pw) = &mut spec.playwright {
             pw.side = true;
+        }
+        // Claude in Chrome's gate too (item 1238): refused in words unless
+        // a standing allow covers it — no card waits on a side process.
+        if let Some(g) = &mut spec.browser_gate {
+            g.side = true;
         }
         spec.folder_side = true;
         spec.own_browser_for_side();
@@ -1219,6 +1252,42 @@ impl AgentSpec {
                     .or_insert_with(|| serde_json::Value::Array(Vec::new()));
                 if let serde_json::Value::Array(pre) = pre {
                     pre.push(pw.hook_entry());
+                }
+            }
+        }
+        // Claude in Chrome's gate (item 1238, blocker 2611): with the
+        // Browser on, each call asks first in every position — the Ask
+        // hook already sees it under Ask, Plan and a seated Ask aside, so
+        // the gate is registered everywhere else (Auto, Off, the side
+        // processes), never beside that hook (two hooks on one call race
+        // for its one-shot decision file). A Chat refuses the browser by
+        // its own entry. A process no card waits on — an aside not seated,
+        // a fork, a keep-warm ping, a council seat — refuses in words
+        // unless a standing allow covers the call.
+        if self.browser
+            && !self.refuses_mcp_writers()
+            && !self.ask_hook_sees_browser()
+            && let Some(gate) = &self.browser_gate
+        {
+            let mut gate = gate.clone();
+            let side_process = self.ask.as_ref().is_some_and(|a| {
+                matches!(
+                    a.mode,
+                    AskMode::Aside | AskMode::AutoFork | AskMode::PlanAside
+                )
+            });
+            if side_process && !gate.wait {
+                gate.side = true;
+            }
+            let hooks = settings
+                .entry("hooks")
+                .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+            if let serde_json::Value::Object(hooks) = hooks {
+                let pre = hooks
+                    .entry("PreToolUse")
+                    .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+                if let serde_json::Value::Array(pre) = pre {
+                    pre.push(gate.chrome_entry());
                 }
             }
         }

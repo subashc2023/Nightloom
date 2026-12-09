@@ -164,8 +164,8 @@ pub(crate) async fn connect_agent_body(
     // unless the rail said on; the ones he unticked stay hidden when on.
     claude_ai_connectors: Option<bool>,
     claude_ai_blocked: Option<Vec<String>>,
-    // Claude in Chrome (nightshift backlog 353, blocker 1412): off unless
-    // the rail said on.
+    // Claude in Chrome (nightshift backlog 353, blocker 1412): on unless
+    // the rail said off (item 1238).
     browser: Option<bool>,
     // Nightshift backlog 174: the chat's cache timer reads cold, the
     // Settings default takes changes then, and *Update now* by layer.
@@ -246,9 +246,11 @@ pub(crate) async fn connect_agent_body(
     // nothing, an older one included, is off.
     spec.claude_ai_connectors = claude_ai_connectors.unwrap_or(false);
     spec.claude_ai_blocked = claude_ai_blocked.unwrap_or_default();
-    // Claude in Chrome (backlog 353): his real browser, so off unless the
-    // rail said on — and a rail that says nothing, an older one, is off.
-    spec.browser = browser.unwrap_or(false);
+    // Claude in Chrome (backlog 353): his real browser. ~~Off unless the
+    // rail said on~~ — on unless it said off since item 1238 (blocker 2605,
+    // his "either way im gonna ahve to approve it"): each call asks first
+    // in every position (`AgentSpec::browser_gate`), so on is safe.
+    spec.browser = browser.unwrap_or(true);
     // Effort and the fallback model (backlog 076), as the rail spelled
     // them; empty is the CLI's default and no fallback.
     spec.effort = effort
@@ -705,6 +707,19 @@ pub(crate) async fn connect_agent_body(
                     "--permission-hook".into(),
                 ],
             );
+            // Claude in Chrome's gate (item 1238): the same hook, pointed
+            // per turn as Playwright's is; registered only with the
+            // Browser on, where the Ask hook does not already see it.
+            spec.browser_gate = Some(nightloom_service::agent::own_browser::PlaywrightGate {
+                hook: vec![
+                    exe.to_string_lossy().into_owned(),
+                    "--permission-hook".into(),
+                ],
+                dir: PathBuf::new(),
+                side: false,
+                no_card: false,
+                wait: false,
+            });
             spec.mcp_config = Some(serde_json::json!({ "mcpServers": servers }).to_string());
         }
     } else {

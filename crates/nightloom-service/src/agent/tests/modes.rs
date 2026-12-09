@@ -913,3 +913,167 @@ fn homes_mail_and_calendar_reads_run_without_a_card_in_its_held_chat_only() {
         "another read-only chat still asks: {met:?}"
     );
 }
+
+fn with_browser_gate(mut s: AgentSpec) -> AgentSpec {
+    s.browser = true;
+    s.browser_gate = Some(own_browser::PlaywrightGate {
+        hook: vec!["/app/nl".into(), "--permission-hook".into()],
+        dir: PathBuf::from("/logs/ask/chat-3"),
+        side: false,
+        no_card: false,
+        wait: false,
+    });
+    s
+}
+
+/// The entries that would run on a Claude in Chrome call.
+fn chrome_entries(s: &AgentSpec) -> Vec<serde_json::Value> {
+    pre_entries(s)
+        .into_iter()
+        .filter(|e| {
+            regex_like_matches(
+                e["matcher"].as_str().unwrap_or_default(),
+                "mcp__claude-in-chrome__navigate",
+            )
+        })
+        .collect()
+}
+
+/// Item 1238 (blocker 2611): with the Browser on, a Claude in Chrome call
+/// asks first in every position — exactly one hook sees it, so no two race
+/// for the decision file: the Ask hook under Ask and Plan, the browser's
+/// gate on the chat's directory under Auto, the one resume to Auto and Off.
+/// A Chat refuses it by its own deny; with the Browser off nothing changes.
+#[test]
+fn every_position_asks_before_a_chrome_call_with_one_hook() {
+    let mut off = spec();
+    off.permission_mode = Some("bypassPermissions".into());
+    let mut exiting = asking(AskMode::ExitingToAuto);
+    exiting.permission_mode = Some("auto".into());
+    for (name, s, gate) in [
+        ("off", off, true),
+        ("auto", asking(AskMode::Auto), true),
+        ("exiting to auto", exiting, true),
+        ("ask", asking(AskMode::Ask), false),
+        ("plan", asking(AskMode::Plan), false),
+    ] {
+        let without = s.clone();
+        assert!(
+            !pre_entries(&without)
+                .iter()
+                .any(|e| e["matcher"] == BROWSER_TOOLS_MATCHER),
+            "{name}: Browser off adds no gate"
+        );
+        let s = with_browser_gate(s);
+        let entries = chrome_entries(&s);
+        assert_eq!(
+            entries.len(),
+            1,
+            "{name}: one hook sees the call: {entries:?}"
+        );
+        let command = entries[0]["hooks"][0]["command"].as_str().unwrap();
+        assert!(command.contains("/logs/ask/chat-3"), "{name}: {command}");
+        assert!(
+            !command.contains(own_browser::SIDE_ARG),
+            "{name}: {command}"
+        );
+        assert_eq!(
+            entries[0]["matcher"] == BROWSER_TOOLS_MATCHER,
+            gate,
+            "{name}"
+        );
+        if gate {
+            assert!(
+                command.contains("Claude in Chrome was not used"),
+                "{name}: fails closed"
+            );
+        }
+    }
+    let mut chat = with_browser_gate(asking(AskMode::Auto));
+    chat.chat_policy = true;
+    let entries = chrome_entries(&chat);
+    assert!(
+        entries.iter().all(|e| e["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .starts_with("echo ")),
+        "a Chat only refuses: {entries:?}"
+    );
+}
+
+/// Item 1238: the side processes — an aside nobody seated, a checkpoint
+/// fork, a keep-warm ping, a council seat — refuse a Chrome call in words
+/// (`--side`); a seated aside of an Auto chat waits on its own card
+/// (`--wait`, the aside's directory); an ephemeral chat refuses outright.
+#[test]
+fn side_processes_refuse_a_chrome_call_and_a_seated_aside_waits() {
+    let mut chat = with_browser_gate(asking(AskMode::Auto));
+    chat.resume = Some("s-1".into());
+    let aside = chat.aside().unwrap();
+    let e = chrome_entries(&aside);
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert!(
+        e[0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains(own_browser::SIDE_ARG)
+    );
+
+    let fork = chat.checkpoint_fork().unwrap();
+    let e = chrome_entries(&fork);
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert!(
+        e[0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains(own_browser::SIDE_ARG)
+    );
+
+    let mut seated = chat.aside().unwrap();
+    seated.seat_aside(&AsideSeat {
+        dir: PathBuf::from("/logs/ask/aside-9"),
+        endpoint: None,
+    });
+    let e = chrome_entries(&seated);
+    assert_eq!(e.len(), 1, "{e:?}");
+    let command = e[0]["hooks"][0]["command"].as_str().unwrap();
+    assert!(
+        command.contains("/logs/ask/aside-9") && command.contains(ask::WAIT_ARG),
+        "{command}"
+    );
+
+    // A council seat: the Aside mode with no seat, the gate never told.
+    let mut seat = with_browser_gate(asking(AskMode::Aside));
+    seat.permission_mode = Some("dontAsk".into());
+    let e = chrome_entries(&seat);
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert!(
+        e[0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains(own_browser::SIDE_ARG)
+    );
+
+    // An Ask chat's seated aside: its Ask hook already sees the call.
+    let mut ask_chat = with_browser_gate(asking(AskMode::Ask));
+    ask_chat.resume = Some("s-1".into());
+    let mut ask_aside = ask_chat.aside().unwrap();
+    ask_aside.seat_aside(&AsideSeat {
+        dir: PathBuf::from("/logs/ask/aside-9"),
+        endpoint: None,
+    });
+    let e = chrome_entries(&ask_aside);
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_ne!(e[0]["matcher"], BROWSER_TOOLS_MATCHER);
+
+    let mut eph = with_browser_gate(spec());
+    eph.browser_gate.as_mut().unwrap().no_card = true;
+    let e = chrome_entries(&eph);
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert!(
+        e[0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains(own_browser::CHROME_NO_CARD_REFUSED)
+    );
+}

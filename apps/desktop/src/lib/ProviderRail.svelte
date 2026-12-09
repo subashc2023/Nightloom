@@ -1697,11 +1697,12 @@
         {/if}
       {/if}
       <!-- Claude in Chrome (nightshift backlog 353; blocker 1412): the CLI
-           drives his real, logged-in Chrome through the extension. Off by
-           default; on sends --chrome, off --no-chrome. -->
+           drives his real, logged-in Chrome through the extension. On by
+           default since item 1238 (each call asks first in every
+           position); on sends --chrome, off --no-chrome. -->
       <label class="swq">
         <span class="t">Browser</span>
-        <Hint text="Off (the default): this chat has no browser. On: Claude Code drives your own Chrome through the Claude in Chrome extension — your tabs, logged in as you — to open pages, click, fill forms and read what they show. Chrome must be running with the extension. On Ask each browser call shows an approval card first, and a subagent's is refused; on Auto they run without asking. A Chat refuses them. Safe mode keeps the browser if this is on. Like the other switches here it belongs to the rail, not the chat: it stays as set when you open another chat, and that chat's next turn has the browser too. Flipping it on a running chat re-writes its cached prefix once." />
+        <Hint text="On (the default): Claude Code drives your own Chrome through the Claude in Chrome extension — your tabs, logged in as you. Chrome must be running with the extension. Every browser call shows an approval card first, in every position (Ask, Plan, Auto and Off), unless you allowed that tool for this chat; a subagent's, and an aside's you did not open, are refused. Home's jobs run without it; a Chat refuses it. Off: this chat has no browser. It belongs to the rail, not the chat. Flipping it re-writes a chat's cached prefix once." />
         <input
           type="checkbox"
           class="sw"
