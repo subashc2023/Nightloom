@@ -128,6 +128,11 @@
     if (s.kind === "daily" && readingLive) shown = null;
     else if (s.kind === "warm" && !warmStands(keepWarm.byChat[s.chat], now, skipNow())) shown = null;
   });
+  // merge9 review: a card that goes under the pointer (a button, cold, opened) fires no pointerleave; the next
+  // card must still close on its timer.
+  $effect(() => {
+    if (!shown) hovered = false;
+  });
   // While a kept-warm card is open, the clock moves (its cold moment, its line's figures).
   $effect(() => {
     clearInterval(tickTimer);
