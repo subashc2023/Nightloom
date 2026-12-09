@@ -36,9 +36,32 @@
     <svg class="jl-arrow jl-b-arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>
     {#if count > 0}<span class="p2-badge" class:b-chats={speaking}>{count > 9 ? "9+" : count}</span>{/if}
   </button>
+{:else if look === "C"}
+  <!-- C: a glass pill centred above the box, read out in the Jarvis mono: what is below, then the ⌄. -->
+  <button class="jl jl-c p2-g" class:shown class:speaking data-jump-latest="C" aria-label={label} aria-hidden={!shown} tabindex={shown ? 0 : -1} onclick={onjump}>
+    {#if speaking}
+      <span class="jl-c-dots" aria-hidden="true"><i><b></b></i><i><b></b></i><i><b></b></i></span>
+      <span class="jl-c-t">Replying</span>
+    {:else if count > 0}
+      <span class="jl-c-t"><em>{count > 99 ? "99+" : count}</em> new</span>
+    {:else}
+      <span class="jl-c-t">Latest</span>
+    {/if}
+    <svg class="jl-c-arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>
+  </button>
 {/if}
 
 <style>
+  /* Over the transcript's text the glass frosts what is under it, so the ⌄ and its count stay readable. */
+  .jl,
+  .jl-c {
+    -webkit-backdrop-filter: blur(12px) saturate(1.2);
+    backdrop-filter: blur(12px) saturate(1.2);
+    /* The glass's own recipe, less see-through: it floats over text, not over the page's ground. */
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.015) 55%, rgba(0, 0, 0, 0.06)),
+      color-mix(in srgb, var(--raised, var(--sheet)) 70%, var(--paper));
+  }
   .jl {
     position: absolute;
     bottom: calc(100% + 10px);
@@ -105,6 +128,84 @@
   .jl-b .jl-b-arrow {
     opacity: 1;
     transform: none;
+  }
+  .jl-c {
+    box-sizing: border-box;
+    margin: 0;
+    cursor: pointer;
+    position: absolute;
+    bottom: calc(100% + 10px);
+    left: 50%;
+    z-index: 4;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 34px;
+    padding: 0 10px 0 14px;
+    border-radius: 17px;
+    color: var(--ink2);
+    font: 500 11.5px/1 var(--mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transform: translate(-50%, 6px);
+    transition:
+      opacity 0.16s ease,
+      transform 140ms var(--p2-ease),
+      border-color 140ms,
+      box-shadow 140ms;
+  }
+  .jl-c.shown {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate(-50%, 0);
+  }
+  .jl-c.shown:active {
+    transform: translate(-50%, 0) scale(0.95);
+  }
+  .jl-c em {
+    font-style: normal;
+    color: var(--accent-ink);
+    text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 50%, transparent);
+  }
+  .jl-c.speaking {
+    color: var(--p2-signal);
+    border-color: color-mix(in srgb, var(--p2-signal) 45%, transparent);
+  }
+  .jl-c-arrow {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .jl-c-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .jl-c-dots b {
+    display: block;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 5px currentColor;
+  }
+  .jl-c.shown.speaking .jl-c-dots b {
+    animation: jl-throb 0.84s ease-in-out infinite;
+  }
+  .jl-c.shown.speaking .jl-c-dots i:nth-child(2) b {
+    animation-duration: 0.62s;
+    animation-delay: -0.31s;
+  }
+  .jl-c.shown.speaking .jl-c-dots i:nth-child(3) b {
+    animation-duration: 1.06s;
+    animation-delay: -0.7s;
   }
   .jl-arrow {
     width: 20px;
@@ -185,10 +286,12 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .shown.speaking .jl-dots b,
+    .jl-c.shown.speaking .jl-c-dots b,
     .jl-b.shown.speaking {
       animation: none;
     }
     .jl,
+    .jl-c,
     .jl-arrow,
     .jl-dots,
     .jl-dots i {
