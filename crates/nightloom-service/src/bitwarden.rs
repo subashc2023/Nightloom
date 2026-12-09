@@ -606,8 +606,10 @@ impl Vault {
     }
 
     /// Tests: move the pre-arm's end time, so its ending is checked without
-    /// racing the clock (item 1229).
-    #[cfg(test)]
+    /// racing the clock (item 1229). Unix only, as its one caller is
+    /// (`bitwarden_826_tests.rs` runs `#!/bin/sh` stand-ins): Windows CI's
+    /// clippy read it as dead code.
+    #[cfg(all(test, unix))]
     pub(crate) fn set_armed_until(&self, until: std::time::SystemTime) {
         if let Ok(mut a) = self.armed.lock()
             && let Some(x) = a.as_mut()

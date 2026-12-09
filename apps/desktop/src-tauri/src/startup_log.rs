@@ -104,11 +104,18 @@ pub async fn timed<T, E>(name: &str, fut: impl Future<Output = Result<T, E>>) ->
 }
 
 /// The machine's 1-minute load average, or `None` where it cannot be read.
+#[cfg(unix)]
 pub fn load_1m() -> Option<f64> {
     let mut avg = [0f64; 3];
     // SAFETY: `getloadavg` writes at most `nelem` doubles into the buffer.
     let n = unsafe { libc::getloadavg(avg.as_mut_ptr(), 3) };
     (n >= 1).then_some(avg[0])
+}
+
+/// Windows has no load average (`libc::getloadavg` is Unix only): the log says `load ?`.
+#[cfg(not(unix))]
+pub fn load_1m() -> Option<f64> {
+    None
 }
 
 /// `<config dir>/logs/tab-timing.log` (item 1186), or `None` with no config dir.
