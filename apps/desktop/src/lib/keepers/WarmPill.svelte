@@ -6,7 +6,7 @@
    */
   import { onMount } from "svelte";
   import KeepersList from "../KeepersList.svelte";
-  import { keepWarm, loadAllKeepWarm } from "../keepWarm.svelte";
+  import { keepWarm, loadAllKeepWarm, sleepAll } from "../keepWarm.svelte";
   import { keeperRows } from "../keepWarm";
   import { hudIn, hudOut } from "../hudMenu";
   import { tip } from "../tip";
@@ -24,6 +24,13 @@
   $effect(() => {
     if (n === 0) open = false;
   });
+  let sleeping = $state(false);
+  async function sleep() {
+    sleeping = true;
+    await sleepAll();
+    sleeping = false;
+    open = false;
+  }
   function toggle() {
     if (!open && btn) {
       const r = btn.getBoundingClientRect();
@@ -49,7 +56,12 @@
 {#if open}
   <button class="away" aria-label="Close the list" onclick={() => (open = false)}></button>
   <div class="warm-pop hud-m" role="dialog" aria-label="Chats kept warm now" style:left="{at.left}px" style:bottom="{at.bottom}px" in:hudIn|global={{ anchor: btn }} out:hudOut|global>
-    <div class="hud-head">Chats kept warm now</div>
+    <div class="head-row">
+      <div class="hud-head">Chats kept warm now</div>
+      <!-- Item 1240 (his "a sleep button … whenever i go to bed"): every keeper stops until its next message, the
+           away server's too; no confirm (nothing is lost), Undo in the toast. -->
+      <button class="ns-btn small sleep" disabled={sleeping} use:tip={"Going to bed? Stop every chat's keep-warm\nUntil its next message · Undo in the toast"} onclick={() => void sleep()}>☾ Sleep</button>
+    </div>
     <div class="body"><KeepersList opens onopen={() => (open = false)} /></div>
   </div>
 {/if}
@@ -106,7 +118,17 @@
     padding: 6px 8px 8px;
     box-sizing: border-box;
   }
+  .head-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 0 4px;
+  }
   .hud-head {
+    flex: 1;
     padding: 4px 4px 8px;
+  }
+  .sleep {
+    flex: none;
   }
 </style>

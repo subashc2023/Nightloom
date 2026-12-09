@@ -22,6 +22,10 @@ const MAX_MISSES: u32 = 20;
 pub async fn ask(config: &Path, req: &Request) -> Result<Value, String> {
     match over_socket(config, req).await {
         Some(reply) => reply,
+        // Item 1240: Sleep needs no holder — the stops go on disk.
+        None if matches!(req, Request::Sleep { .. }) => super::sleep_without_app(config)
+            .await
+            .and_then(|s| serde_json::to_value(s).map_err(|e| e.to_string())),
         None => on_disk(config, req.clone()).await,
     }
 }
@@ -80,6 +84,7 @@ async fn on_disk(config: &Path, req: Request) -> Result<Value, String> {
                 serde_json::to_value(super::show(&config, &chat, last, &none)?)
             }
             Request::Status { .. } => serde_json::to_value(Status::default()),
+            Request::Sleep { .. } => return Err("Sleep is answered by `ask` itself".into()),
             Request::Start { .. } | Request::Send { .. } => {
                 return Err(if super::access(&config).writes {
                     super::NO_HOLDER.to_string()

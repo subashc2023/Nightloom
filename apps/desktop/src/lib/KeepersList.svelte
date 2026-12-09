@@ -13,7 +13,7 @@
    */
   import { onMount } from "svelte";
   import { app } from "./state.svelte";
-  import { holdKeepWarm, keepWarm, loadAllKeepWarm, openKeeper, stopKeeper } from "./keepWarm.svelte";
+  import { holdKeepWarm, keepWarm, loadAllKeepWarm, openKeeper, sleepAll, stopKeeper } from "./keepWarm.svelte";
   import { keeperLine, keeperName, keeperRows, nextHold } from "./keepWarm";
   import { tip } from "./tip";
 
@@ -60,6 +60,12 @@
     note = await holdKeepWarm(chat, hours);
     busy = null;
   }
+  let sleeping = $state(false);
+  async function sleep(): Promise<void> {
+    sleeping = true;
+    await sleepAll();
+    sleeping = false;
+  }
   async function stop(chat: string): Promise<void> {
     busy = chat;
     note = null;
@@ -69,6 +75,12 @@
 </script>
 
 <div class="keepers" aria-label="Chats kept warm now">
+  {#if !opens}
+    <!-- Item 1240: Sleep from Settings — every keeper stops until its next message (the warm menu has its own). -->
+    <div class="all">
+      <button class="ns-btn small" disabled={sleeping} use:tip={"Stop every chat's keep-warm until its next message\nThe away server's too · Undo in the toast"} onclick={() => void sleep()}>Stop all</button>
+    </div>
+  {/if}
   {#if rows.length === 0}
     <p class="empty">
       No chat's cache is being kept warm right now. A chat shows here from its reply until its cache would go cold,
@@ -173,6 +185,10 @@
   .line {
     font: 11px var(--mono);
     color: var(--dim);
+  }
+  .all {
+    display: flex;
+    justify-content: flex-end;
   }
   .acts {
     display: flex;

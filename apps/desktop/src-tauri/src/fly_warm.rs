@@ -484,6 +484,49 @@ pub fn release_later(chat: &str) {
     }
 }
 
+/// Item 1240 (Sleep): every chat the away server holds is owed a release
+/// (whatever it holds at its next answer, too), sent now rather than at
+/// the loop's next pass. Returns the chats it held as last heard; `None`
+/// with no away server in play (switch off, none set up, an old server).
+pub fn sleep_all(app: &AppHandle) -> Option<Vec<String>> {
+    let held = {
+        let mut s = shell();
+        if !s.on || s.no_server || s.old(now_ms()) {
+            return None;
+        }
+        let mut held: Vec<String> = s.held.keys().cloned().collect();
+        held.sort();
+        s.owed.extend(held.iter().cloned());
+        s.owed.insert(OWED_ALL.to_string());
+        save_owed(&s.owed);
+        held
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { settle(&app).await });
+    Some(held)
+}
+
+/// Item 1240: Sleep's Undo woke `chat`: a release not yet sent is taken
+/// back; one already sent is undone by pushing its kit again (the server
+/// keeps it warm while the Mac is closed, as before the Sleep).
+pub fn woken(app: &AppHandle, chat: &str) {
+    let pushed = {
+        let mut s = shell();
+        let owed = s.owed.remove(chat);
+        if s.owed.len() == 1 && s.owed.contains(OWED_ALL) {
+            s.owed.remove(OWED_ALL);
+        }
+        save_owed(&s.owed);
+        if owed && s.held.contains_key(chat) {
+            return;
+        }
+        s.on && !s.no_server && !s.old(now_ms())
+    };
+    if pushed {
+        start_push(app, chat, None);
+    }
+}
+
 // ---------- the hooks keep_warm calls ----------
 
 /// The chat's reply landed and the registry took it: push its kit.

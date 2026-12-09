@@ -87,6 +87,12 @@ impl Door {
                 by,
             } => json(self.start(project, text, title, read_only, by).await),
             Request::Send { chat, text, by: _ } => json(self.send(chat, text).await),
+            // Item 1240: the holder that keeps chats warm stops them; one
+            // that keeps none (`nightloom serve`) does it on disk.
+            Request::Sleep { by: _ } => json(match self.host.sleep_warm().await {
+                Some(r) => r,
+                None => super::sleep_without_app(&self.config).await,
+            }),
         }
     }
 

@@ -1136,6 +1136,24 @@ export function keepWarmList(): Promise<import("./keepWarm").KeptStatus[]> {
   return invoke("keep_warm_list");
 }
 
+/** Item 1240: what Sleep stopped (the door's `Slept`). */
+export interface Slept {
+  stopped: { chat: string; title: string }[];
+  away: string[] | null;
+  away_note: string | null;
+  by: string;
+}
+
+/** Item 1240: Sleep — every chat's keep-warm stops until its next send, the away server's too. */
+export function keepWarmSleep(): Promise<Slept> {
+  return invoke("keep_warm_sleep");
+}
+
+/** Item 1240: Sleep's Undo — those chats keep warm again; returns the ones woken. */
+export function keepWarmWake(chats: string[]): Promise<string[]> {
+  return invoke("keep_warm_wake", { chats });
+}
+
 /** Item 608: his Settings default for every chat without its own switch. */
 export function keepWarmDefault(): Promise<boolean> {
   return invoke("keep_warm_default");

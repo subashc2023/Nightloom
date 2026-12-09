@@ -82,7 +82,8 @@ describe("keep-warm tells the truth in every state (item 1006)", () => {
     const line = document.querySelector(".line")?.textContent ?? "";
     expect(line).toMatch(/^warm until \d{1,2}:\d{2} [AP]M · no pings in your sleep \(2–9 AM\)$/);
     const buttons = [...document.querySelectorAll("button")].map((b) => b.textContent?.trim());
-    expect(buttons).toEqual(["Extend to 12 h", "Stop"]);
+    // Item 1240: Settings' list leads with Stop all (Sleep).
+    expect(buttons).toEqual(["Stop all", "Extend to 12 h", "Stop"]);
   });
 
   it("the switch and the notice say warm until its hour ends, not stopped", async () => {

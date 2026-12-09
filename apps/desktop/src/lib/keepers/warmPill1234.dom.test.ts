@@ -22,6 +22,14 @@ vi.mock("@tauri-apps/api/core", () => ({
       return { ...st, hold_hours: args.hours, cap_ms: (args.hours as number) * H };
     }
     if (cmd === "keep_warm_stop_until_next") return true;
+    if (cmd === "keep_warm_sleep") {
+      const stopped = Object.values(backend)
+        .filter((s) => s.warm_until_ms != null && s.why !== "stopped")
+        .map((s) => ({ chat: s.chat, title: s.title ?? "a chat" }));
+      for (const c of stopped) backend[c.chat] = { ...backend[c.chat], scheduled: false, why: "stopped", warm_until_ms: null, next_ping_ms: null };
+      return { stopped, away: stopped.length ? ["lab4"] : null, away_note: null, by: "app" };
+    }
+    if (cmd === "keep_warm_wake") return (args as unknown as { chats: string[] }).chats;
     if (cmd === "chat_home") throw new Error("the list carries the title now");
     throw new Error("no backend");
   },
@@ -30,8 +38,10 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {}, emit: as
 
 await import("../asides.svelte");
 const { app } = await import("../state.svelte");
+const { toastHistory } = await import("../state/toasts.svelte");
 const { keepWarm } = await import("../keepWarm.svelte");
-const { keeperName } = await import("../keepWarm");
+const { keeperName, sleptWords } = await import("../keepWarm");
+const { sleepAll } = await import("../keepWarm.svelte");
 const WarmPill = (await import("./WarmPill.svelte")).default;
 const sidebar = (await import("../Sidebar.svelte?raw")).default;
 const list = (await import("../KeepersList.svelte?raw")).default;
@@ -210,5 +220,41 @@ describe("the warm read-out above Terminal (item 1234, option A)", () => {
     expect(open.slice(0, open.indexOf("\n}"))).toMatch(/useProject\(home\.project \?\? null\)[\s\S]*await openSession\(chat\)/);
     expect(list).toContain("{#if opens}");
     expect(list).toContain('<span class="name">');
+  });
+
+  it("Sleep (item 1240) in the menu stops every keeper through the backend's one command, with an Undo toast", async () => {
+    backend.lab4 = st("lab4", { title: "ICS-51 lab 4" });
+    backend.lps = st("lps", { title: "Midterm prep for LPS 31" });
+    await mountPill();
+    pill()!.click();
+    await settle();
+    const sleep = document.querySelector<HTMLButtonElement>(".warm-pop .sleep")!;
+    expect(sleep.textContent?.trim()).toBe("☾ Sleep");
+    sleep.click();
+    await settle();
+    expect(calls).toContain("keep_warm_sleep");
+    expect(calls.some((c) => c.startsWith("keep_warm_stop_until_next"))).toBe(false);
+    // The backend's keep-warm events would mark them stopped; the stub's list does on the next read.
+    const { loadAllKeepWarm } = await import("../keepWarm.svelte");
+    await loadAllKeepWarm();
+    await settle();
+    expect(pill()).toBeNull();
+    expect(menuOpen()).toBe(false);
+    const t = app.toasts.at(-1) as { text: string; action?: { label: string; run: () => void } };
+    expect(t.text).toBe("Sleep: stopped keeping 2 chats warm until each one's next message. The away server drops its 1 chat too.");
+    expect(t.action?.label).toBe("Undo");
+    t.action!.run();
+    await settle();
+    expect(calls).toContain("keep_warm_wake");
+    expect(toastHistory[0].text).toBe("Kept warm again: 2 chats.");
+  });
+
+  it("Sleep with nothing warm is a no-op with a short line; Settings' list has Stop all", async () => {
+    await sleepAll();
+    expect(app.toasts.at(-1)?.text).toBe("Nothing is being kept warm — nothing to stop.");
+    expect((app.toasts.at(-1) as { action?: unknown }).action).toBeUndefined();
+    expect(sleptWords(1, null, null)).toBe("Sleep: stopped keeping 1 chat warm until its next message.");
+    expect(list).toContain("{#if !opens}");
+    expect(list).toContain(">Stop all</button>");
   });
 });

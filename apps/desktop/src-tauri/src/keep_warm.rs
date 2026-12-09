@@ -678,6 +678,87 @@ fn homes(chats: &[String], folders: &[Folder]) -> std::collections::HashMap<Stri
     out
 }
 
+/// Every chats folder, the projects' then the app-data one ([`homes`]).
+async fn folders(state: &AppState) -> Vec<Folder> {
+    let mut folders: Vec<Folder> = state
+        .workspaces
+        .lock()
+        .await
+        .registry
+        .projects()
+        .into_iter()
+        .map(|p| {
+            let name = (!p.is_unfiled_holder()).then(|| p.name.clone());
+            (Some(p.id.clone()), name, p.session_dir())
+        })
+        .collect();
+    folders.push((None, None, state.default_log_dir.clone()));
+    folders
+}
+
+/// Item 1240 (his "a sleep button … stop all the cache saving", and "you
+/// can … remotely trigger it"): every chat keeping its cache warm stops
+/// until its next send ([`Registry::sleep`], Stop's hold), the window told
+/// each; and the away server drops every chat it holds
+/// ([`crate::fly_warm::sleep_all`]). The window's Sleep and the door's
+/// `chat sleep` both come here.
+pub(crate) async fn sleep_now(app: &AppHandle) -> Result<nightloom_service::door::Slept, String> {
+    let (Some(holder), Some(state)) = (app.try_state::<Holder>(), app.try_state::<AppState>())
+    else {
+        return Err("Nightloom is still starting".into());
+    };
+    let chats = holder.0.sleep(&policy(), now_ms());
+    for chat in &chats {
+        crate::fly_warm::release_later(chat);
+        tell(app, &holder, chat);
+    }
+    let away = crate::fly_warm::sleep_all(app);
+    let folders = folders(&state).await;
+    let names = chats.clone();
+    let mut found = crate::blocking(move || Ok::<_, String>(homes(&names, &folders)))
+        .await
+        .unwrap_or_default();
+    let stopped = chats
+        .into_iter()
+        .map(|chat| nightloom_service::door::SleptChat {
+            title: found
+                .remove(&chat)
+                .and_then(|h| h.title)
+                .unwrap_or_else(|| "a chat".into()),
+            chat,
+        })
+        .collect();
+    Ok(nightloom_service::door::Slept {
+        stopped,
+        away,
+        away_note: None,
+        by: "app".into(),
+    })
+}
+
+/// Item 1240: the window's Sleep (the warm menu's, Settings' Stop all).
+#[tauri::command]
+pub async fn keep_warm_sleep(app: AppHandle) -> Result<nightloom_service::door::Slept, String> {
+    sleep_now(&app).await
+}
+
+/// Item 1240: Sleep's Undo — `chats` (those it stopped) get their runs
+/// back as it found them, and the away server keeps them again. Returns
+/// the chats woken (one sent to or replied in since stays as it is).
+#[tauri::command]
+pub fn keep_warm_wake(
+    app: AppHandle,
+    holder: State<'_, Holder>,
+    chats: Vec<String>,
+) -> Vec<String> {
+    let woke = holder.0.wake(&chats);
+    for chat in &woke {
+        crate::fly_warm::woken(&app, chat);
+        tell(&app, &holder, chat);
+    }
+    woke
+}
+
 /// Item 913: every chat this run holds a keep-warm entry for, with its
 /// status — the list Settings shows ("Chats kept warm now"), each row's
 /// Extend and Stop going through `keep_warm_hold` and `keep_warm_stop`.
@@ -696,19 +777,7 @@ pub async fn keep_warm_list(
         .iter()
         .map(|chat| holder.0.status(chat, None, &policy, now))
         .collect();
-    let mut folders: Vec<Folder> = state
-        .workspaces
-        .lock()
-        .await
-        .registry
-        .projects()
-        .into_iter()
-        .map(|p| {
-            let name = (!p.is_unfiled_holder()).then(|| p.name.clone());
-            (Some(p.id.clone()), name, p.session_dir())
-        })
-        .collect();
-    folders.push((None, None, state.default_log_dir.clone()));
+    let folders = folders(&state).await;
     let chats: Vec<String> = statuses.iter().map(|s| s.chat.clone()).collect();
     let mut found = crate::blocking(move || Ok::<_, String>(homes(&chats, &folders)))
         .await

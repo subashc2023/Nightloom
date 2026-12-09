@@ -6,7 +6,7 @@
  */
 import { listen } from "@tauri-apps/api/event";
 import * as api from "./api";
-import type { KeeperHome, KeepWarmMode, KeepWarmStatus } from "./keepWarm";
+import { sleptWords, type KeeperHome, type KeepWarmMode, type KeepWarmStatus } from "./keepWarm";
 import { app, openRunningChat, openSession, useProject } from "./state.svelte";
 import { addToast } from "./state/toasts.svelte";
 import { missToastFor, type PlanEst } from "./cacheCost";
@@ -155,6 +155,37 @@ export async function openKeeper(chat: string): Promise<void> {
     if ((app.project?.id ?? null) !== (home.project ?? null)) return;
   }
   await openSession(chat);
+}
+
+/** Item 1240 (his "a sleep button … whenever i go to bed i can jus click it"): every keeper stops until its
+ *  next send, the away server's too — at once, no confirm (it loses nothing: a cache just ends), with an Undo
+ *  toast that puts each run back. With nothing kept warm it says so and does nothing. */
+export async function sleepAll(): Promise<void> {
+  let slept: api.Slept;
+  try {
+    slept = await api.keepWarmSleep();
+  } catch (e) {
+    addToast(`Sleep did not stop the keep-warm: ${String(e)}`);
+    return;
+  }
+  const chats = slept.stopped.map((c) => c.chat);
+  const words = sleptWords(chats.length, slept.away, slept.away_note);
+  if (chats.length === 0) {
+    addToast(words);
+    return;
+  }
+  addToast(words, { label: "Undo", run: () => void wakeAll(chats) });
+}
+
+/** Item 1240: Sleep's Undo. */
+export async function wakeAll(chats: string[]): Promise<void> {
+  try {
+    const woke = await api.keepWarmWake(chats);
+    const left = chats.length - woke.length;
+    addToast(`Kept warm again: ${woke.length} chat${woke.length === 1 ? "" : "s"}${left > 0 ? ` (${left} had a message since, so ${left === 1 ? "it runs" : "they run"} as before)` : ""}.`);
+  } catch (e) {
+    addToast(`Undo did not restart the keep-warm: ${String(e)}`);
+  }
 }
 
 /** Item 913: Stop from the list — the run ends now and stays stopped
