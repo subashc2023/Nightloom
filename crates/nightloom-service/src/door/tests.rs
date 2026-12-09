@@ -736,3 +736,52 @@ fn make_the_end_to_end_home() {
     let mut registry = Registry::load_in(&config);
     registry.create("Scratch", Some(work), None).unwrap();
 }
+
+/// Item 1240: `chat sleep` with Nightloom not running — the recent chat's
+/// keep-warm is held stopped on disk (named by its title), nothing is asked
+/// of an away server that is not set up, and a second Sleep finds nothing.
+#[tokio::test]
+async fn sleep_with_no_holder_holds_the_keepers_stopped_on_disk() {
+    let (config, project) = home("sleep1240");
+    let dir = sessions(&config, &project);
+    std::fs::create_dir_all(&dir).unwrap();
+    let id = chat(&dir, "ICS-51 lab 4", "why is my sum one short", "the loop");
+    assert_eq!(
+        cli::parse(&args(&["sleep"])).unwrap().what,
+        cli::What::Sleep
+    );
+    let out = cli::run(&config, &args(&["sleep"])).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout
+            .starts_with("Stopped keeping 1 chat warm until its next message:"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains(&format!("{id}  ICS-51 lab 4")),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("Nightloom is not running"),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains("away server"), "{}", out.stdout);
+    assert!(
+        dir.join("ask")
+            .join(&id)
+            .join(crate::keep_warm::STOP_FILE)
+            .exists()
+    );
+    let again = cli::run(&config, &args(&["sleep", "--json"])).await;
+    let s: Slept = serde_json::from_str(&again.stdout).unwrap();
+    assert!(s.stopped.is_empty());
+    assert_eq!(s.by, "disk");
+    assert_eq!(
+        cli::render_slept(&s),
+        "Nothing was being kept warm.\nNightloom is not running: the stops are on disk and hold at its next launch."
+    );
+    let _ = std::fs::remove_dir_all(&config);
+}

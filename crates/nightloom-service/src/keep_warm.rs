@@ -715,6 +715,57 @@ fn write_handoff_mark(dir: &Path, now: i64) {
     }
 }
 
+/// Item 1240: Sleep with no app running — every chat in `folders` (chats
+/// folders, each chat's keep-warm beside it in `ask/<id>/`) whose log moved
+/// within the longest hold plus the cache's hour, and whose switch is on
+/// (`default_on` for one he never set), is held stopped on disk as
+/// [`Registry::stop_until_next`] holds it, its hold dropped — so the app's
+/// next launch does not start its pings again; its next send does.
+/// Returns those chats, sorted.
+pub fn sleep_on_disk(folders: &[PathBuf], default_on: bool, now_ms: i64) -> Vec<String> {
+    let horizon = std::time::Duration::from_millis(
+        (HOLD_HOURS[HOLD_HOURS.len() - 1] as u64) * 3_600_000 + TTL_MS as u64,
+    );
+    let now = std::time::UNIX_EPOCH + std::time::Duration::from_millis(now_ms.max(0) as u64);
+    let mut out = Vec::new();
+    for folder in folders {
+        let Ok(rd) = std::fs::read_dir(folder) else {
+            continue;
+        };
+        for f in rd.flatten() {
+            let path = f.path();
+            if path.extension().is_none_or(|x| x != "jsonl") {
+                continue;
+            }
+            let Some(id) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+                continue;
+            };
+            if !crate::store::is_log_id(&id) {
+                continue;
+            }
+            let recent = f
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .is_some_and(|t| now.duration_since(t).map_or(true, |d| d <= horizon));
+            if !recent {
+                continue;
+            }
+            let dir = folder.join("ask").join(&id);
+            let mode = read_choice(&dir).unwrap_or(if default_on { Mode::On } else { Mode::Off });
+            if mode == Mode::Off || stopped_on_disk(&dir) {
+                continue;
+            }
+            write_stop_mark(&dir, now_ms);
+            clear_hold(&dir);
+            out.push(id);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// His own choice for the chat, as its folder holds it; `None` when he
 /// never set it (the default applies).
 pub fn read_choice(dir: &Path) -> Option<Mode> {
@@ -999,6 +1050,19 @@ struct Entry {
     /// Item 913: stopped from Settings' list until the next send or reply
     /// ([`STOP_FILE`]).
     stopped: bool,
+    /// Item 1240: what Sleep took from a keeping chat, so its Undo puts
+    /// the run back as it was (this run only; a send makes it moot).
+    asleep: Option<Asleep>,
+}
+
+/// Item 1240: a keeping chat's run as Sleep found it.
+#[derive(Debug, Clone)]
+struct Asleep {
+    spec: Option<AgentSpec>,
+    reply: Option<Reply>,
+    touched_ms: Option<i64>,
+    missed: bool,
+    hold: Option<Hold>,
 }
 
 impl Entry {
@@ -1017,6 +1081,7 @@ impl Entry {
             hold: read_hold(dir),
             off_by_handoff: read_off_by_handoff(dir),
             stopped: stopped_on_disk(dir),
+            asleep: None,
             dir: dir.to_path_buf(),
             spec: None,
             reply: None,
@@ -1044,6 +1109,7 @@ impl Entry {
             hold: None,
             off_by_handoff: false,
             stopped: false,
+            asleep: None,
         }
     }
 
@@ -1389,6 +1455,68 @@ impl Registry {
         }
         write_stop_mark(&e.dir, now);
         was_on
+    }
+
+    /// Item 1240 (his "a sleep button … stop all the cache saving"): every
+    /// chat keeping its cache warm now — on, not stopped, its cache warm
+    /// past `now` — is stopped as [`Self::stop_until_next`] stops it, until
+    /// its next send or reply. Returns those chats, sorted; each one's run
+    /// is kept aside for [`Self::wake`] (the Undo).
+    pub fn sleep(&self, policy: &Policy, now: i64) -> Vec<String> {
+        let keeping: Vec<String> = self
+            .known()
+            .into_iter()
+            .filter(|c| {
+                let s = self.status(c, None, policy, now);
+                s.mode != Mode::Off
+                    && s.why != Some(Why::Stopped)
+                    && s.warm_until_ms.is_some_and(|w| w > now)
+            })
+            .collect();
+        for chat in &keeping {
+            let kept = self.inner().get(chat).map(|e| Asleep {
+                spec: e.spec.clone(),
+                reply: e.reply,
+                touched_ms: e.touched_ms,
+                missed: e.missed,
+                hold: e.hold,
+            });
+            self.stop_until_next(chat, now);
+            if let Some(e) = self.inner().get_mut(chat) {
+                e.asleep = kept;
+            }
+        }
+        keeping
+    }
+
+    /// Item 1240: Sleep's Undo — each of `chats` still stopped by it (no
+    /// send or reply since) gets its run back as Sleep found it, its hold
+    /// too; `step`'s guards decide from there. Returns the chats woken.
+    pub fn wake(&self, chats: &[String]) -> Vec<String> {
+        let mut inner = self.inner();
+        let mut woke = Vec::new();
+        for chat in chats {
+            let Some(e) = inner.get_mut(chat) else {
+                continue;
+            };
+            if !e.stopped {
+                e.asleep = None;
+                continue;
+            }
+            let Some(a) = e.asleep.take() else { continue };
+            e.stopped = false;
+            clear_stop_mark(&e.dir);
+            e.spec = a.spec;
+            e.reply = a.reply;
+            e.touched_ms = a.touched_ms;
+            e.missed = a.missed;
+            if let Some(h) = a.hold {
+                write_hold(&e.dir, &h);
+                e.hold = Some(h);
+            }
+            woke.push(chat.clone());
+        }
+        woke
     }
 
     /// A chat shown with its last reply and agent on hand (after an app
@@ -2208,6 +2336,88 @@ mod tests {
         assert!(!reg.offer("o", &off, &spec(), reply(100_000)));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&off);
+    }
+
+    /// Item 1240: Sleep stops every keeping chat as Stop does (on disk too,
+    /// its hold dropped) and leaves an off or already-stopped one alone;
+    /// its Undo puts each run back, hold and all, but not one sent to since.
+    #[test]
+    fn sleep_stops_every_keeper_and_its_undo_puts_them_back() {
+        let (a, b, off) = (scratch("sleep-a"), scratch("sleep-b"), scratch("sleep-off"));
+        let reg = Registry::default();
+        let p = Policy::default();
+        assert!(reg.offer("a", &a, &spec(), reply(100_000)));
+        assert!(reg.offer("b", &b, &spec(), reply(100_000)));
+        reg.set_hold("b", &b, 12, None, 0);
+        reg.set_mode("off", &off, Mode::Off, None, 0);
+        let now = 10 * MIN;
+        assert_eq!(reg.sleep(&p, now), vec!["a".to_string(), "b".to_string()]);
+        for (c, d) in [("a", &a), ("b", &b)] {
+            assert_eq!(reg.status(c, Some(d), &p, now).why, Some(Why::Stopped));
+            assert!(d.join(STOP_FILE).exists());
+        }
+        assert!(!b.join(HOLD_FILE).exists(), "the hold ends with the run");
+        assert!(
+            reg.due(&p, 2 * HOUR, |_| false).is_empty(),
+            "nothing pinged"
+        );
+        assert!(
+            reg.sleep(&p, now).is_empty(),
+            "a second Sleep finds nothing"
+        );
+        // He sent in a since: its Undo leaves it as the send left it.
+        reg.sent("a", Some(&a), 11 * MIN);
+        assert_eq!(
+            reg.wake(&["a".into(), "b".into(), "off".into()]),
+            vec!["b".to_string()]
+        );
+        assert!(!b.join(STOP_FILE).exists());
+        assert!(b.join(HOLD_FILE).exists(), "the hold is back");
+        let s = reg.status("b", Some(&b), &p, now);
+        assert_ne!(s.why, Some(Why::Stopped));
+        assert_eq!(s.hold_hours, Some(12));
+        assert_eq!(reg.due(&p, 55 * MIN, |_| false).len(), 1, "b pings again");
+        assert!(reg.wake(&["b".into()]).is_empty(), "once");
+        for d in [a, b, off] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// Item 1240: Sleep with no app — a recent chat whose switch is on is
+    /// held stopped on disk (a fresh registry will not start it); an off
+    /// one, an old one and a non-log file are left.
+    #[test]
+    fn sleep_on_disk_holds_recent_on_chats_stopped_for_the_next_launch() {
+        let folder = scratch("sleep-disk");
+        let folders = vec![folder.clone()];
+        std::fs::write(folder.join("recent.jsonl"), "{}\n").unwrap();
+        std::fs::write(folder.join("offchat.jsonl"), "{}\n").unwrap();
+        std::fs::write(folder.join("notes.txt"), "x").unwrap();
+        let off_dir = folder.join("ask").join("offchat");
+        Registry::default().set_mode("offchat", &off_dir, Mode::Off, None, 0);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        assert_eq!(
+            sleep_on_disk(&folders, true, now),
+            vec!["recent".to_string()]
+        );
+        let dir = folder.join("ask").join("recent");
+        assert!(dir.join(STOP_FILE).exists());
+        let fresh = Registry::default();
+        assert!(!fresh.wants_facts("recent", &dir));
+        assert!(
+            sleep_on_disk(&folders, true, now).is_empty(),
+            "already stopped"
+        );
+        // A day and more later the log is too old to be warm.
+        std::fs::write(folder.join("old.jsonl"), "{}\n").unwrap();
+        assert!(sleep_on_disk(&folders, true, now + 26 * HOUR).is_empty());
+        // His default off: a chat he never switched is not kept warm.
+        std::fs::write(folder.join("plain.jsonl"), "{}\n").unwrap();
+        assert!(sleep_on_disk(&folders, false, now).is_empty());
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// Item 913 (blocker 2282): Stop from Settings' list holds until the

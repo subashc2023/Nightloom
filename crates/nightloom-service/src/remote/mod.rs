@@ -758,6 +758,12 @@ pub trait Host: Send + Sync + 'static {
     async fn limit_pause(&self) -> Option<LimitPause> {
         None
     }
+    /// Item 1240: Sleep — stop every chat's keep-warm (and the away
+    /// server's) until its next send. `None` for a holder that keeps
+    /// nothing warm (the door then does it on disk).
+    async fn sleep_warm(&self) -> Option<Result<crate::door::Slept, String>> {
+        None
+    }
     /// Start one dream (the memory pass) as the Mac's Dream button does.
     /// `Ok` once it has started; how it went goes out as `pass-event`s.
     async fn dream(&self) -> Result<(), String> {

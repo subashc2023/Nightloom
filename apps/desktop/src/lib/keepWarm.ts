@@ -47,6 +47,37 @@ export interface KeepWarmStatus {
   sleep?: SleepWindow | null;
 }
 
+/** Item 1234: where a kept-warm chat lives and what it is called, as the
+ *  backend's list sends it (`keep_warm_list`): its title (else its opening
+ *  message), its project's id and name. Older backends send none of these. */
+export interface KeeperHome {
+  title?: string | null;
+  project?: string | null;
+  project_name?: string | null;
+  found?: boolean;
+}
+export type KeptStatus = KeepWarmStatus & KeeperHome;
+
+/** Item 1234: a row's name — the open project's live title first (a rename
+ *  shows at once), then the backend's; "a chat in <project>" only when the
+ *  log has no title or message at all. Pure. */
+export function keeperName(live: string | null | undefined, home: KeeperHome | undefined): string {
+  if (live) return live;
+  if (home?.title) return home.title;
+  if (home?.found) return `a chat in ${home.project_name ?? "no project"}`;
+  return "a chat";
+}
+
+/** Item 1240: Sleep's toast — what stopped, and the away server's part. Pure. */
+export function sleptWords(stopped: number, away: string[] | null, note: string | null): string {
+  if (stopped === 0 && !away?.length) return note ?? "Nothing is being kept warm — nothing to stop.";
+  const chats = `${stopped} chat${stopped === 1 ? "" : "s"}`;
+  let t = stopped > 0 ? `Sleep: stopped keeping ${chats} warm until ${stopped === 1 ? "its" : "each one's"} next message.` : "Sleep: no chat here was being kept warm.";
+  if (away?.length) t += ` The away server drops ${away.length === 1 ? "its 1 chat" : `its ${away.length} chats`} too.`;
+  if (note) t += ` ${note}`;
+  return t;
+}
+
 /** "2 AM", "12 PM" — a whole local hour, 12-hour. */
 export function hourWords(h: number): string {
   const n = ((h % 24) + 24) % 24;

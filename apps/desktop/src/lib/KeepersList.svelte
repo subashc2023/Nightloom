@@ -12,17 +12,23 @@
    * 12 h then 24 h), Stop ends the run now (the chat's switch stays as set).
    */
   import { onMount } from "svelte";
-  import * as api from "./api";
   import { app } from "./state.svelte";
-  import { holdKeepWarm, keepWarm, loadAllKeepWarm, stopKeeper } from "./keepWarm.svelte";
-  import { keeperLine, keeperRows, nextHold } from "./keepWarm";
+  import { holdKeepWarm, keepWarm, loadAllKeepWarm, openKeeper, sleepAll, stopKeeper } from "./keepWarm.svelte";
+  import { keeperLine, keeperName, keeperRows, nextHold } from "./keepWarm";
   import { tip } from "./tip";
+
+  /*
+   * Item 1234: `opens` (the sidebar's menu) makes each row's name a button that opens the chat, in its own
+   * project; `onopen` runs after (the menu closes). Settings' list keeps plain names.
+   */
+  let { opens = false, onopen }: { opens?: boolean; onopen?: () => void } = $props();
 
   let now = $state(Date.now());
   let busy = $state<string | null>(null);
   let note = $state<string | null>(null);
-  // A chat outside the open project has no title here: its project's name, read once.
-  let homes = $state<Record<string, string>>({});
+  // Item 1234: a chat outside the open project reads its title from the backend's list
+  // (`keepWarm.homes`); one that started keeping since the list was read asks for it once.
+  const asked = new Set<string>();
 
   onMount(() => {
     void loadAllKeepWarm();
@@ -33,24 +39,32 @@
   const rows = $derived(keeperRows(keepWarm.byChat, now));
 
   $effect(() => {
-    for (const s of rows) {
-      if (titleOf(s.chat) || s.chat in homes) continue;
-      homes[s.chat] = "";
-      void api
-        .chatHome(s.chat)
-        .then((h) => (homes[s.chat] = h.found ? `a chat in ${h.name ?? "no project"}` : "a chat"))
-        .catch(() => (homes[s.chat] = "a chat"));
-    }
+    const missing = rows.filter((s) => !titleOf(s.chat) && !(s.chat in keepWarm.homes) && !asked.has(s.chat));
+    if (missing.length === 0) return;
+    for (const s of missing) asked.add(s.chat);
+    void loadAllKeepWarm();
   });
 
   function titleOf(chat: string): string | null {
     return app.sessions.find((s) => s.id === chat)?.title ?? null;
+  }
+  const nameOf = (chat: string): string => keeperName(titleOf(chat), keepWarm.homes[chat]);
+
+  async function open(chat: string): Promise<void> {
+    onopen?.();
+    await openKeeper(chat);
   }
 
   async function extend(chat: string, hours: number): Promise<void> {
     busy = chat;
     note = await holdKeepWarm(chat, hours);
     busy = null;
+  }
+  let sleeping = $state(false);
+  async function sleep(): Promise<void> {
+    sleeping = true;
+    await sleepAll();
+    sleeping = false;
   }
   async function stop(chat: string): Promise<void> {
     busy = chat;
@@ -61,6 +75,12 @@
 </script>
 
 <div class="keepers" aria-label="Chats kept warm now">
+  {#if !opens}
+    <!-- Item 1240: Sleep from Settings — every keeper stops until its next message (the warm menu has its own). -->
+    <div class="all">
+      <button class="ns-btn small" disabled={sleeping} use:tip={"Stop every chat's keep-warm until its next message\nThe away server's too · Undo in the toast"} onclick={() => void sleep()}>Stop all</button>
+    </div>
+  {/if}
   {#if rows.length === 0}
     <p class="empty">
       No chat's cache is being kept warm right now. A chat shows here from its reply until its cache would go cold,
@@ -72,7 +92,13 @@
         {@const next = nextHold(s)}
         <li>
           <div class="who">
-            <span class="name"><UnreadDot on={chatUnread(s.chat).on} hint={chatUnread(s.chat).hint} /><FuelLine session={s.chat} inline />{titleOf(s.chat) ?? (homes[s.chat] || "a chat")}</span>
+            {#if opens}
+              <button class="name go" use:tip={"Open this chat"} onclick={() => void open(s.chat)}
+                ><UnreadDot on={chatUnread(s.chat).on} hint={chatUnread(s.chat).hint} /><FuelLine session={s.chat} inline />{nameOf(s.chat)}</button
+              >
+            {:else}
+              <span class="name"><UnreadDot on={chatUnread(s.chat).on} hint={chatUnread(s.chat).hint} /><FuelLine session={s.chat} inline />{nameOf(s.chat)}</span>
+            {/if}
             <span class="line" use:tip={keeperLine(s, now)}>{keeperLine(s, now)}</span>
           </div>
           <div class="acts">
@@ -136,9 +162,33 @@
     font-size: 13px;
     color: var(--ink);
   }
+  .name.go {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+    transition: color 0.12s;
+  }
+  .name.go:hover {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .name.go:active {
+    opacity: 0.75;
+  }
   .line {
     font: 11px var(--mono);
     color: var(--dim);
+  }
+  .all {
+    display: flex;
+    justify-content: flex-end;
   }
   .acts {
     display: flex;

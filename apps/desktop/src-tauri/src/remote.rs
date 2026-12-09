@@ -1195,6 +1195,11 @@ impl Host for DesktopHost {
             .clone()
     }
 
+    /// Item 1240: the door's `chat sleep`, as the window's Sleep does it.
+    async fn sleep_warm(&self) -> Option<Result<nightloom_service::door::Slept, String>> {
+        Some(crate::keep_warm::sleep_now(&self.app).await)
+    }
+
     async fn limit_pause(&self) -> Option<api::LimitPause> {
         self.window
             .lock()

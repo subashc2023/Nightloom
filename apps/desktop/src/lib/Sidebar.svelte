@@ -45,6 +45,7 @@
   import { keptIsCurrent } from "./search";
   import ProjectMenu from "./ProjectMenu.svelte";
   import HomeRow from "./HomeRow.svelte";
+  import WarmPill from "./keepers/WarmPill.svelte"; // Item 1234: "N warm" above Terminal, the list as a menu
   import Icon from "./Icon.svelte";
   import { runMenuCommand } from "./state/menu.svelte";
   import DisableDialog from "./DisableDialog.svelte";
@@ -819,6 +820,8 @@
   {/if}
 
   <div class="side-foot">
+    <!-- Item 1234 (his pick, blocker 2603): the chats kept warm, hidden at 0. -->
+    <WarmPill />
     <!-- New terminal, moved here from the top bar (2026-09-18, his words). -->
     <TerminalButton variant="foot" />
     <!-- His feedback to the agent (item 805); also Nightloom ▸ Send Feedback… and ⌘K. -->

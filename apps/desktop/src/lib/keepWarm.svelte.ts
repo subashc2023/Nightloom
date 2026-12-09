@@ -6,8 +6,8 @@
  */
 import { listen } from "@tauri-apps/api/event";
 import * as api from "./api";
-import type { KeepWarmMode, KeepWarmStatus } from "./keepWarm";
-import { app } from "./state.svelte";
+import { sleptWords, type KeeperHome, type KeepWarmMode, type KeepWarmStatus } from "./keepWarm";
+import { app, openRunningChat, openSession, useProject } from "./state.svelte";
 import { addToast } from "./state/toasts.svelte";
 import { missToastFor, type PlanEst } from "./cacheCost";
 import { nameIn, overtakeToast } from "./holdRule";
@@ -38,8 +38,10 @@ export function pingMissToast(p: PingHeard, chatName: string | null): string | n
   });
 }
 
-export const keepWarm = $state<{ byChat: Record<string, KeepWarmStatus>; defaultOn: boolean | null; hold: api.HoldView | null }>({
+export const keepWarm = $state<{ byChat: Record<string, KeepWarmStatus>; homes: Record<string, KeeperHome>; defaultOn: boolean | null; hold: api.HoldView | null }>({
   byChat: {},
+  // Item 1234: each listed chat's title and project, from `keep_warm_list` (the `keep-warm` events carry none).
+  homes: {},
   // His Settings default (item 608); null until read.
   defaultOn: null,
   // Item 878: the hold rule, his sleep and the scoreboard; null until read.
@@ -129,9 +131,60 @@ export function stopKeepWarm(chat: string): void {
 export async function loadAllKeepWarm(): Promise<void> {
   watchKeepWarm();
   try {
-    for (const s of await api.keepWarmList()) if (s?.chat) keepWarm.byChat[s.chat] = s;
+    for (const k of await api.keepWarmList()) {
+      if (!k?.chat) continue;
+      const { title, project, project_name, found, ...s } = k;
+      keepWarm.byChat[k.chat] = s;
+      if (found !== undefined) keepWarm.homes[k.chat] = { title, project, project_name, found };
+    }
   } catch {
     // An older backend without the list: the rows are the chats read so far.
+  }
+}
+
+/** Item 1234: a click on a kept-warm row's name opens the chat, as its sidebar
+ *  row does — in its own project first when that is not the open one (a chat
+ *  running off screen comes back on screen). A chat whose home is unknown
+ *  opens where it is. */
+export async function openKeeper(chat: string): Promise<void> {
+  if (app.background[chat]) return openRunningChat(chat);
+  const home = keepWarm.homes[chat];
+  const here = app.sessions.some((s) => s.id === chat);
+  if (!here && home?.found && (app.project?.id ?? null) !== (home.project ?? null)) {
+    await useProject(home.project ?? null);
+    if ((app.project?.id ?? null) !== (home.project ?? null)) return;
+  }
+  await openSession(chat);
+}
+
+/** Item 1240 (his "a sleep button … whenever i go to bed i can jus click it"): every keeper stops until its
+ *  next send, the away server's too — at once, no confirm (it loses nothing: a cache just ends), with an Undo
+ *  toast that puts each run back. With nothing kept warm it says so and does nothing. */
+export async function sleepAll(): Promise<void> {
+  let slept: api.Slept;
+  try {
+    slept = await api.keepWarmSleep();
+  } catch (e) {
+    addToast(`Sleep did not stop the keep-warm: ${String(e)}`);
+    return;
+  }
+  const chats = slept.stopped.map((c) => c.chat);
+  const words = sleptWords(chats.length, slept.away, slept.away_note);
+  if (chats.length === 0) {
+    addToast(words);
+    return;
+  }
+  addToast(words, { label: "Undo", run: () => void wakeAll(chats) });
+}
+
+/** Item 1240: Sleep's Undo. */
+export async function wakeAll(chats: string[]): Promise<void> {
+  try {
+    const woke = await api.keepWarmWake(chats);
+    const left = chats.length - woke.length;
+    addToast(`Kept warm again: ${woke.length} chat${woke.length === 1 ? "" : "s"}${left > 0 ? ` (${left} had a message since, so ${left === 1 ? "it runs" : "they run"} as before)` : ""}.`);
+  } catch (e) {
+    addToast(`Undo did not restart the keep-warm: ${String(e)}`);
   }
 }
 

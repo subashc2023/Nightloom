@@ -29,6 +29,8 @@ Start, message and read Nightloom chats from outside the app.
   chat show <id> [--last N | --all]         one chat: its state and last messages
   chat start <project> \"<prompt>\"           a new chat (its id is printed)
   chat send <id> \"<message>\"                a message into a chat
+  chat sleep                                stop every chat's keep-warm (this Mac and the away
+                                            server) until its next message; prints what stopped
 
 Flags:
   --wait          (show, start, send) wait until the chat stops, then print its reply
@@ -75,6 +77,8 @@ pub enum What {
         text: String,
         by: Option<String>,
     },
+    /// Item 1240: stop every keep-warm until each chat's next send.
+    Sleep,
 }
 
 pub fn parse(args: &[String]) -> Result<Parsed, String> {
@@ -140,9 +144,10 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
             text: need("the message")?,
             by,
         },
+        Some("sleep") => What::Sleep,
         Some(other) => {
             return Err(format!(
-                "unknown command {other:?}: the commands are list, show, start and send"
+                "unknown command {other:?}: the commands are list, show, start, send and sleep"
             ));
         }
     };
@@ -261,6 +266,42 @@ pub fn render_view(v: &ChatView) -> String {
     out.trim_end().to_string()
 }
 
+/// Item 1240: Sleep's answer as a terminal reads it.
+pub fn render_slept(s: &super::Slept) -> String {
+    let mut out = if s.stopped.is_empty() {
+        "Nothing was being kept warm.".to_string()
+    } else {
+        let n = s.stopped.len();
+        let mut t = format!(
+            "Stopped keeping {n} chat{} warm until {} next message:\n",
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "its" } else { "each one's" }
+        );
+        for c in &s.stopped {
+            t.push_str(&format!("  {}  {}\n", c.chat, c.title));
+        }
+        t.trim_end().to_string()
+    };
+    if s.by == "disk" {
+        out.push_str(
+            "\nNightloom is not running: the stops are on disk and hold at its next launch.",
+        );
+    }
+    match &s.away {
+        Some(a) if a.is_empty() => out.push_str("\nThe away server held nothing."),
+        Some(a) => out.push_str(&format!(
+            "\nThe away server dropped {} chat{}.",
+            a.len(),
+            if a.len() == 1 { "" } else { "s" }
+        )),
+        None => {}
+    }
+    if let Some(n) = &s.away_note {
+        out.push_str(&format!("\n{n}"));
+    }
+    out
+}
+
 fn outcome_word(w: &Waited) -> &'static str {
     match w {
         Waited::Replied(_) => "replied",
@@ -373,6 +414,14 @@ async fn exec(config: &Path, p: Parsed) -> Result<Output, String> {
     };
     match p.what {
         What::Help => Ok(ok(USAGE.into())),
+        What::Sleep => {
+            let s: super::Slept = client::ask_as(config, &Request::Sleep { by: who(None) }).await?;
+            Ok(ok(if p.json {
+                serde_json::to_string(&s).map_err(|e| e.to_string())?
+            } else {
+                render_slept(&s)
+            }))
+        }
         What::List { project, limit } => {
             let l: Listing = client::ask_as(config, &Request::List { project, limit }).await?;
             Ok(ok(if p.json {

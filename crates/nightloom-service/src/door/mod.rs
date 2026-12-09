@@ -203,6 +203,133 @@ pub enum Request {
         #[serde(default)]
         by: String,
     },
+    /// Item 1240: Sleep — every chat's keep-warm stops until its next send,
+    /// on this Mac and on the away server. Allowed with Outside control
+    /// read-only: it stops spending and loses nothing (a cache just ends).
+    Sleep {
+        #[serde(default)]
+        by: String,
+    },
+}
+
+/// Item 1240: what Sleep stopped.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Slept {
+    /// The chats whose keep-warm it stopped, soonest-named first.
+    pub stopped: Vec<SleptChat>,
+    /// The chats the away server was told to drop; `None` when no away
+    /// server keeps chats warm (none set up, or its switch off).
+    #[serde(default)]
+    pub away: Option<Vec<String>>,
+    /// What the away server did not do, in a sentence.
+    #[serde(default)]
+    pub away_note: Option<String>,
+    /// `app` (Nightloom did it) or `disk` (Nightloom was not running: the
+    /// stops are on disk for its next launch).
+    pub by: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SleptChat {
+    pub chat: String,
+    pub title: String,
+}
+
+/// Item 1240: `chat`'s name for Sleep's list — its title, else "a chat".
+pub fn sleep_title(config: &Path, chat: &str) -> String {
+    read(config, chat)
+        .ok()
+        .map(|r| r.title)
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| "a chat".into())
+}
+
+/// Item 1240: Sleep with Nightloom not running (or only `nightloom serve`,
+/// which keeps nothing warm): every chat that would keep warm is held
+/// stopped on disk ([`crate::keep_warm::sleep_on_disk`]), and the away
+/// server — which keeps chats warm while the Mac's app is closed — is told
+/// to drop every chat it holds, its pings written into the chats' files
+/// first (nothing it did is lost). A chat with a compaction waiting there
+/// is left to the app, which takes it at its next launch.
+pub async fn sleep_without_app(config: &Path) -> Result<Slept, String> {
+    let cfg = config.to_path_buf();
+    let stopped = tokio::task::spawn_blocking(move || {
+        let folders: Vec<PathBuf> = places(&cfg).into_iter().map(|p| p.dir).collect();
+        let default_on = crate::keep_warm::load_default(Some(&cfg));
+        let now = chrono::Utc::now().timestamp_millis();
+        crate::keep_warm::sleep_on_disk(&folders, default_on, now)
+            .into_iter()
+            .map(|chat| SleptChat {
+                title: sleep_title(&cfg, &chat),
+                chat,
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let (away, away_note) = release_away(config).await;
+    Ok(Slept {
+        stopped,
+        away,
+        away_note,
+        by: "disk".into(),
+    })
+}
+
+/// The away server's half of [`sleep_without_app`].
+async fn release_away(config: &Path) -> (Option<Vec<String>>, Option<String>) {
+    let Some(client) = crate::fly_warm::away_client(config) else {
+        return (None, None);
+    };
+    if !crate::fly_warm::load_switch(Some(config)) {
+        return (None, None);
+    }
+    let client = match client {
+        Ok(c) => c,
+        Err(e) => {
+            return (
+                None,
+                Some(format!("the away server could not be asked: {e}")),
+            );
+        }
+    };
+    let here = match client.warm_here().await {
+        Ok(h) => h,
+        Err(e) => return (None, Some(format!("the away server did not answer: {e}"))),
+    };
+    let asks: Vec<PathBuf> = places(config)
+        .into_iter()
+        .map(|p| p.dir.join("ask"))
+        .collect();
+    let reg = crate::keep_warm::Registry::default();
+    let mut drop = Vec::new();
+    let mut waiting = 0;
+    for k in &here.kits {
+        let dir = Path::new(&k.ask_dir);
+        let ours = asks.iter().any(|a| a.join(&k.chat) == dir);
+        if ours && !k.pings.is_empty() {
+            reg.fly_pinged(&k.chat, dir, k.reply_sent_ms, &k.pings);
+        }
+        if !k.compaction.is_null() {
+            waiting += 1;
+            continue;
+        }
+        drop.push(k.chat.clone());
+    }
+    drop.sort();
+    let note = (waiting > 0).then(|| {
+        format!("{waiting} chat(s) left with the away server: a compaction it made waits for Nightloom, which takes it and stops them at its next launch")
+    });
+    if drop.is_empty() {
+        return (Some(drop), note);
+    }
+    match client.warm_release(&drop).await {
+        Ok(()) => (Some(drop), note),
+        Err(e) => (
+            None,
+            Some(format!("the away server did not take the stop: {e}")),
+        ),
+    }
 }
 
 /// Where a chat stands.
