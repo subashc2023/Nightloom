@@ -30,7 +30,6 @@
     leftAt,
     leftCorner,
     markCardShown,
-    openChatById,
     openLeft,
     refreshLeftBehind,
     rowsNow,
@@ -39,7 +38,7 @@
     snoozeLeft,
     warmAsked,
   } from "./leftBehind.svelte";
-  import { keepWarm, loadAllKeepWarm, stopKeeper } from "./keepWarm.svelte";
+  import { keepWarm, loadAllKeepWarm, openKeeper, stopKeeper } from "./keepWarm.svelte";
   import { clockTime, keeperName } from "./keepWarm";
   import { warmPick, warmStands, warmWhy } from "./warmLeft";
 
@@ -177,7 +176,7 @@
     <p class="lc-name">{warmName(chat)}</p>
     {#if st}<p class="lc-why">{warmWhy(st, now, clockTime)}</p>{/if}
     <div class="lc-acts">
-      <button class="ns-btn accent" use:tip={"Open it while its cache is warm\nThe next send reads it back cheaply"} onclick={() => done(() => { answerWarm(chat); void openChatById(chat); })}>Open</button>
+      <button class="ns-btn accent" use:tip={"Open it while its cache is warm\nThe next send reads it back cheaply"} onclick={() => done(() => { answerWarm(chat); void openKeeper(chat); })}>Open</button>
       <button class="ns-btn" disabled={stopping} use:tip={"Stop the pings now, as Settings' Stop does\nThe next send or reply starts them again"} onclick={() => void stopWarm(chat)}>Stop keeping warm</button>
       <button class="ns-btn ghost" use:tip={"Keep it warm; not asked again until you have been back in it"} onclick={() => done(() => answerWarm(chat))}>Not now</button>
     </div>
