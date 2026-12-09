@@ -12,6 +12,9 @@ import { isKeeping, isWarm, type KeepWarmStatus } from "./keepWarm";
 
 /** He has been out of the chat this long before it is asked about (the first ping comes ~55 min after the reply). */
 export const WARM_AWAY_MS = 15 * 60_000;
+/** merge9 review: a chat with no read mark (never recorded, or pruned after a day) cannot show he was back in it;
+ *  its answered card is asked again after this long instead of never. */
+export const WARM_REASK_UNKNOWN_MS = 24 * 60 * 60_000;
 
 /**
  * The kept-warm chat to ask about now, or null. `leftAt`: when he last had each chat in front (the read marks'
@@ -31,7 +34,7 @@ export function warmPick(
     const left = leftAt(s.chat);
     if (now - left < WARM_AWAY_MS) continue;
     const a = asked[s.chat];
-    if (a != null && a >= left) continue;
+    if (a != null && a >= left && !(left === 0 && now - a >= WARM_REASK_UNKNOWN_MS)) continue;
     if (!best || (s.warm_until_ms as number) < (best.warm_until_ms as number)) best = s;
   }
   return best;

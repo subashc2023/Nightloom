@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { KeepWarmStatus } from "./keepWarm";
 import { CARD_OPEN_MS } from "./leftBehind";
-import { WARM_AWAY_MS, prunedAsked, warmPick, warmStands, warmWhy } from "./warmLeft";
+import { WARM_AWAY_MS, WARM_REASK_UNKNOWN_MS, prunedAsked, warmPick, warmStands, warmWhy } from "./warmLeft";
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -24,6 +24,11 @@ const left = (m: Record<string, number>) => (c: string) => m[c] ?? 0;
 const none = new Set<string>();
 
 describe("item 1237: the kept-warm card", () => {
+  it("a chat with no read mark, once answered, is asked again after a day, not never (merge9 review)", () => {
+    const by = { a: st("a") };
+    expect(warmPick(by, NOW, none, left({}), { a: NOW - 60 * MIN })).toBeNull();
+    expect(warmPick(by, NOW, none, left({}), { a: NOW - WARM_REASK_UNKNOWN_MS })?.chat).toBe("a");
+  });
   it("asks about a kept-warm chat he left 15 min ago, not one left 5 min ago", () => {
     const by = { a: st("a"), b: st("b") };
     expect(warmPick(by, NOW, none, left({ a: NOW - 5 * MIN, b: NOW - WARM_AWAY_MS }), {})?.chat).toBe("b");
