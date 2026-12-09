@@ -23,6 +23,7 @@ import {
   type Row,
   type Store,
 } from "./leftBehind";
+import { prunedAsked } from "./warmLeft";
 
 export const LEFT_BEHIND_KEY = "nightloom.leftBehind.v1";
 
@@ -243,3 +244,45 @@ export function resetLeftBehind(now = Date.now()): void {
   jump.chat = null;
   readAt = 0;
 }
+
+// ---- item 1237: the kept-warm card (rules: `warmLeft.ts`) ----
+export const WARM_ASKED_KEY = "nightloom.warmAsked.v1";
+function loadAsked(): Record<string, number> {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(WARM_ASKED_KEY) ?? "{}");
+    return v && typeof v === "object" ? prunedAsked(v as Record<string, number>, Date.now()) : {};
+  } catch {
+    return {};
+  }
+}
+/** Chat id → when he last answered its kept-warm card (asked again once he has been back in it since). */
+export const warmAsked = $state<Record<string, number>>(loadAsked());
+export function answerWarm(chat: string): void {
+  warmAsked[chat] = Date.now();
+  try {
+    localStorage.setItem(WARM_ASKED_KEY, JSON.stringify($state.snapshot(warmAsked)));
+  } catch {
+    /* no storage: held this launch */
+  }
+}
+/** When he last had the chat in front (its read mark's `opened`); 0 when never recorded. */
+export function leftAt(id: string): number {
+  return leftBehind.store.marks[id]?.opened ?? 0;
+}
+/** Running chats and the one in front: never asked about, and an open card about one of them goes. */
+export function skipNow(): Set<string> {
+  return skipSet();
+}
+/** The chat's listing row (every project's), or null before the listing is read. */
+export function chatById(id: string): Chat | null {
+  return leftBehind.chats.find((c) => c.id === id) ?? null;
+}
+/** Open a chat by id, in its own project. */
+export async function openChatById(id: string): Promise<void> {
+  const c = chatById(id);
+  const there = c ? (c.project?.id ?? null) : (app.project?.id ?? null);
+  if ((app.project?.id ?? null) !== there) await useProject(there);
+  await openSession(id);
+}
+/** The corner card's height while open (0 when closed): the toasts stack above it instead of under it. */
+export const leftCorner = $state<{ height: number }>({ height: 0 });

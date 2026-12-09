@@ -137,6 +137,7 @@
   import { openPathAsTab } from "./lib/forYou.svelte";
   import LaunchScreen from "./lib/LaunchScreen.svelte";
   import LeftItCard from "./lib/LeftItCard.svelte";
+  import { leftCorner } from "./lib/leftBehind.svelte";
   import { launch } from "./lib/launch.svelte";
   import { startScheduleRuntime } from "./lib/scheduleRuntime";
   import { startAutoCompactNotices, watchAutoCompactQueued } from "./lib/autoCompact.svelte";
@@ -1155,10 +1156,11 @@
       <!-- The waiting notices (nightshift item 523) share the toasts'
            corner and stack: under the passing toasts, staying until closed
            or answered. -->
-      <!-- Item 771: "Left it?" — once a day, a couple of seconds, in the toasts' corner while it is empty. -->
+      <!-- Item 771: "Left it?" — once a day, a few seconds, in the toasts' corner; it opens while the corner is empty.
+           Item 1237: a kept-warm chat's card stays until answered or cold; while a card is open the toasts stack above it. -->
       <div class="left-corner"><LeftItCard /></div>
       {#if app.toasts.length > 0 || app.pendingApprovals.length > 0 || Object.keys(app.background).length > 0}
-        <div class="toasts">
+        <div class="toasts" style:bottom={leftCorner.height > 0 ? `calc(0.75rem + ${leftCorner.height + 8}px)` : null}>
           {#each app.toasts as t (t.id)}
             <!-- A toast with an action (backlog 066: "Removed from
                  context · Undo"). Every toast takes the pointer for its

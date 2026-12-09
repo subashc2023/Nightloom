@@ -28,8 +28,10 @@ export const PER_DAY = 3;
 export const PER_REPLY = 2;
 /** Left it's Undo, in the row and the toast. */
 export const UNDO_MS = 10_000;
-/** The corner card stays open this long, then tucks itself away (his "opens for a couple seconds"). */
-export const CARD_OPEN_MS = 4_000;
+/** The corner card stays open this long, then tucks itself away (his "opens for a couple seconds"; 4 s until item
+ *  1237, "saw it for legit like 2s and it was gone. thats not good": now the toasts' own 8 s floor, item 923). A
+ *  kept-warm chat's card has no timer at all (`warmLeft.ts`). */
+export const CARD_OPEN_MS = 8_000;
 /** After the pointer leaves the card, it stays this much longer. */
 export const CARD_LINGER_MS = 1_500;
 /** The card waits this long after launch (or after a reply he reads ends) before it opens. */
