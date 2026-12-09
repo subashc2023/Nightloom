@@ -8,6 +8,7 @@ import { tabClick, tabMark, tabMounted } from "./tabTiming";
 import { noteThreadHandoff, takeThreadHandoff } from "./threadHandoff.svelte";
 import { noteHandoffOpened, noteNextTurns, type HandoffOpened } from "./handoffLog";
 import { switchSameToChoose } from "./subagentSwitch";
+import { browserOnOnce } from "./browserDefault1238";
 import { listen } from "@tauri-apps/api/event";
 import * as api from "./api";
 import { isCodex, isGemini } from "./engineCaps";
@@ -1314,6 +1315,14 @@ export async function init(): Promise<void> {
   // (item 540's model rule is enforced there) — the setting and the files.
   try {
     switchSameToChoose(app.draft, localStorage, () => saveLastConnection({ ...app.draft }), api.switchSubagentsSameToChoose);
+  } catch {
+    // Never blocks the launch.
+  }
+  // Item 1238, once ever: the Browser (Claude in Chrome) on — each call
+  // asks first in every position, and the old default's false is in every
+  // saved draft (`browserDefault1238.ts`).
+  try {
+    browserOnOnce(app.draft, localStorage, () => saveLastConnection({ ...app.draft }));
   } catch {
     // Never blocks the launch.
   }

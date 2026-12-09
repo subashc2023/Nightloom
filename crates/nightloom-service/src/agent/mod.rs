@@ -580,6 +580,15 @@ pub struct AgentSpec {
     /// already allows it. `None` when the chat has no Playwright server in
     /// its `mcp_config` (not installed, or a spec that is not a chat's).
     pub playwright: Option<own_browser::PlaywrightGate>,
+    /// Claude in Chrome's gate (nightshift item 1238, blocker 2611): the
+    /// same hook, directory and side flags as [`Self::playwright`]'s, on
+    /// [`BROWSER_TOOLS_MATCHER`], registered with [`Self::browser`] on
+    /// wherever the Ask hook does not already see the browser's calls
+    /// (Auto, Off, the side processes) — so each call asks first in every
+    /// position unless a standing allow covers it. `None` on a spec that
+    /// is not a window chat's (Home's jobs, the nights, the away host:
+    /// their browser is off).
+    pub browser_gate: Option<own_browser::PlaywrightGate>,
     /// `add_folder`'s gate is registered for a process no card waits on —
     /// an aside's or a checkpoint fork's (nightshift item 613): the hook
     /// refuses its call in words instead of deferring it. The gate itself

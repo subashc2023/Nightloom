@@ -228,14 +228,13 @@ describe("loadLastConnection", () => {
     expect(loadLastConnection()!.agentEffort).toBe("max");
   });
 
-  it("reads an absent or non-true Browser as off (backlog 353)", () => {
-    // The switch drives his real, logged-in Chrome: a rail saved before it
-    // existed, or a stray value, must not read back as on.
-    expect(defaultDraft().agentChrome).toBe(false);
+  it("reads the Browser as on unless the draft says false (item 1238)", () => {
+    // ~~An absent or stray value read as off (backlog 353)~~: since item
+    // 1238 each Claude in Chrome call asks first in every position, so the
+    // switch is on by default and only an explicit false is off.
+    expect(defaultDraft().agentChrome).toBe(true);
     save({ provider: "anthropic", engine: "claude-code" });
-    expect(loadLastConnection()!.agentChrome).toBe(false);
-    save({ provider: "anthropic", engine: "claude-code", agentChrome: "true" });
-    expect(loadLastConnection()!.agentChrome).toBe(false);
+    expect(loadLastConnection()!.agentChrome).toBe(true);
     save({ provider: "anthropic", engine: "claude-code", agentChrome: true });
     expect(loadLastConnection()!.agentChrome).toBe(true);
     save({ provider: "anthropic", engine: "claude-code", agentChrome: false });

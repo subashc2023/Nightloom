@@ -222,9 +222,10 @@ export interface ConnectionDraft {
    *  event's server name ("claude.ai Google Drive"). */
   agentClaudeAiBlocked: string[];
   /** Claude in Chrome (nightshift backlog 353; blocker 1412): the CLI
-   *  drives his real, logged-in Chrome through the extension. Off by
-   *  default — on sends `--chrome`, off `--no-chrome` — and a draft saved
-   *  before the switch existed reads as off. */
+   *  drives his real, logged-in Chrome through the extension — on sends
+   *  `--chrome`, off `--no-chrome`. ~~Off by default~~ — on since item 1238
+   *  (blocker 2605): each browser call asks first in every position, so a
+   *  draft that does not say false reads as on. */
   agentChrome: boolean;
   /** `--effort` on the agent engine (backlog 076): `low`, `medium`, `high`,
    *  `xhigh` or `max`, sent as spelled — or empty, the rail's *default*
@@ -338,7 +339,7 @@ export function defaultDraft(): ConnectionDraft {
     agentForkMode: true,
     agentClaudeAi: false,
     agentClaudeAiBlocked: [],
-    agentChrome: false,
+    agentChrome: true,
     agentEffort: "",
     agentFallback: "",
     agentBudget: 0,
@@ -944,8 +945,10 @@ export function loadLastConnection(): ConnectionDraft | null {
       agentClaudeAiBlocked: Array.isArray(parsed.agentClaudeAiBlocked)
         ? (parsed.agentClaudeAiBlocked as unknown[]).filter((x): x is string => typeof x === "string")
         : [],
-      // Claude in Chrome (backlog 353): on only if the draft said true.
-      agentChrome: parsed.agentChrome === true,
+      // Claude in Chrome (backlog 353): ~~on only if the draft said true~~
+      // — on unless it said false (item 1238); `browserOnOnce` turns the
+      // false every draft carried under the old default on, once.
+      agentChrome: parsed.agentChrome !== false,
       // The limits (backlog 165): a draft from before them, or a field
       // that is not a whole number, reads as the default for that field.
       agentLimits: readLimits(parsed.agentLimits),

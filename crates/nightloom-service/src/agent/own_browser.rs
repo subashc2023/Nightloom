@@ -69,6 +69,14 @@ pub const SIDE_REFUSED: &str = "Playwright needs the user's approval first, whic
 /// An ephemeral chat's call: nowhere to pause, nothing to resume.
 pub const NO_CARD_REFUSED: &str = "Playwright needs the user's approval, which this ephemeral chat cannot ask for — answer without the browser";
 
+/// Claude in Chrome's gate where no card can show (item 1238): an
+/// ephemeral chat, or a spec no turn has pointed.
+pub const CHROME_NO_CARD_REFUSED: &str = "Claude in Chrome needs the user's approval for each call, which this chat cannot ask for — answer without the browser";
+
+/// Claude in Chrome's gate fails closed, as Playwright's does (item 1238).
+pub const CHROME_FAIL_CLOSED: &str =
+    "|| { echo 'Claude in Chrome was not used: its approval check could not run.' >&2; exit 2; }";
+
 /// What the model reads while the user has taken the browser over in its
 /// tab (nightshift item 508; the words are the 508 contract's, exactly).
 pub const HELD_BY_USER: &str = "The user has taken over the browser. Wait for them to give it back; do not retry until they say so.";
@@ -326,17 +334,33 @@ impl PlaywrightGate {
     /// never the hook on an empty path, which would read no rules and
     /// defer a call nothing can resume.
     pub fn hook_entry(&self) -> Value {
+        self.entry_on(MATCHER, NO_CARD_REFUSED, FAIL_CLOSED)
+    }
+
+    /// The same gate on Claude in Chrome's tools (nightshift item 1238,
+    /// blocker 2611): registered where the Ask hook does not already see
+    /// them — Auto, Off and the side processes — so a browser call asks
+    /// first in every position, unless a standing allow covers it.
+    pub fn chrome_entry(&self) -> Value {
+        self.entry_on(
+            super::BROWSER_TOOLS_MATCHER,
+            CHROME_NO_CARD_REFUSED,
+            CHROME_FAIL_CLOSED,
+        )
+    }
+
+    fn entry_on(&self, matcher: &str, no_card: &str, fail_closed: &str) -> Value {
         if self.no_card || self.dir.as_os_str().is_empty() {
             let reply = serde_json::json!({
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
                     "permissionDecision": "deny",
-                    "permissionDecisionReason": NO_CARD_REFUSED,
+                    "permissionDecisionReason": no_card,
                 }
             })
             .to_string();
             return serde_json::json!({
-                "matcher": MATCHER,
+                "matcher": matcher,
                 "hooks": [{ "type": "command", "command": super::chat_policy_command(&reply) }]
             });
         }
@@ -351,13 +375,13 @@ impl PlaywrightGate {
         } else if self.side {
             words.push(super::ask::shell_quote(SIDE_ARG));
         }
-        words.push(FAIL_CLOSED.to_string());
+        words.push(fail_closed.to_string());
         let mut hook = serde_json::json!({ "type": "command", "command": words.join(" ") });
         if self.wait {
             hook["timeout"] = super::ask::WAIT_TIMEOUT_SECS.into();
         }
         serde_json::json!({
-            "matcher": MATCHER,
+            "matcher": matcher,
             "hooks": [hook]
         })
     }

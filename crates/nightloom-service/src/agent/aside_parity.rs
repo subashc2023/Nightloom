@@ -124,6 +124,10 @@ const FIELDS: &[(&str, &str)] = &[
         "playwright",
         "same gate; seated, waits for the aside's card (919)",
     ),
+    (
+        "browser_gate",
+        "same gate, side: a Chrome call is refused in words unless allowed; seated, waits for the aside's card (1238)",
+    ),
     ("folder_side", "on: add_folder is refused in words"),
     ("side_cache_mark", "on: marks the chat's prefix"),
     (

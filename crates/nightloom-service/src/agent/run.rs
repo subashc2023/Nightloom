@@ -327,6 +327,9 @@ impl ClaudeCodeAgent {
         if let Some(pw) = &mut self.spec.playwright {
             pw.dir = dir.clone();
         }
+        if let Some(g) = &mut self.spec.browser_gate {
+            g.dir = dir.clone();
+        }
         if let Some(ask) = &mut self.spec.ask {
             ask.dir = dir.clone();
             let _ = AskDir::new(&ask.dir).set_subagents_auto(ask.subagents_auto);

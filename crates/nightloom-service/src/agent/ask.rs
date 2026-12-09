@@ -228,13 +228,20 @@ pub const PLAN_MODE_PASS: [&str; 4] = ["Write", "Edit", "MultiEdit", "NotebookEd
 /// reply rather than as silence.
 pub const SUBAGENT_DENIED: &str = "this call needs the user's approval, which a subagent cannot ask for under Nightloom's Ask position — make the call from the main conversation, or report what you would have done";
 
-/// What a subagent's Claude in Chrome call is refused with under Ask,
-/// whatever *Subagents run on auto* says (nightshift backlog 353 review,
+/// What a subagent's Claude in Chrome call is refused with in every
+/// position since item 1238 (under Ask before it), whatever *Subagents run
+/// on auto* says (nightshift backlog 353 review,
 /// blocker 1415): the browser is his own, logged-in Chrome, and the
 /// Browser switch's promise is that on Ask each browser call shows him a
 /// card first — which a subagent's call never can (it is never deferred).
 /// A standing "allow for this chat" rule still covers it, checked first.
-pub const SUBAGENT_BROWSER_DENIED: &str = "a subagent cannot use the browser under Nightloom's Ask position: each browser call needs the user's approval, which only the main conversation can ask for — make the call from there, or report what you would have done";
+pub const SUBAGENT_BROWSER_DENIED: &str = "a subagent cannot use the browser: each browser call needs the user's approval, which only the main conversation can ask for — make the call from there, or report what you would have done";
+
+/// What a side process's Claude in Chrome call is refused with (item
+/// 1238): an aside nobody seated, a checkpoint fork, a keep-warm ping or a
+/// council seat has no card to show, so the call runs only under a
+/// standing "allow for this chat" rule.
+pub const SIDE_BROWSER_DENIED: &str = "the browser cannot be used from here: each browser call needs the user's approval on a card, which only the main conversation (or an aside they opened) can show — make the call from there, or report what you would have done";
 
 /// Claude in Chrome's tool-name prefix (backlog 353).
 pub const BROWSER_TOOL_PREFIX: &str = "mcp__claude-in-chrome__";
@@ -1189,6 +1196,12 @@ pub fn decide_under(dir: &Path, home: Option<&Path>, stdin_json: &str, side: boo
         } else {
             HookReply::deny(SUBAGENT_DENIED.into())
         };
+    }
+    // Claude in Chrome's gate on a side process (item 1238): an aside not
+    // seated, a fork, a keep-warm ping — no card waits on it, so a call no
+    // standing allow covered is refused in words, never deferred.
+    if side && input.tool_name.starts_with(BROWSER_TOOL_PREFIX) {
+        return HookReply::deny(SIDE_BROWSER_DENIED.into());
     }
     this_calls_answer(dir, &input)
 }
@@ -2597,6 +2610,36 @@ mod tests {
         assert_eq!(decide(&dir, &top), HookReply::defer());
         ask.allow_tool("mcp__claude-in-chrome__navigate").unwrap();
         assert_eq!(decide(&dir, &from_subagent).decision(), "allow");
+    }
+
+    /// Item 1238: Claude in Chrome's gate on a side process (an aside
+    /// nobody seated, a fork, a keep-warm ping) refuses the call in words
+    /// — never a deferral nothing would resume — unless a standing allow
+    /// covers it; the main conversation's call defers to the card in any
+    /// permission mode, Auto's and Off's included.
+    #[test]
+    fn a_side_process_browser_call_is_refused_unless_allowed_and_the_chats_asks() {
+        let dir = scratch();
+        let ask = AskDir::new(&dir);
+        let nav = r#""tool_name":"mcp__claude-in-chrome__navigate""#;
+        let top = STDIN.replace(r#""tool_name":"Write""#, nav);
+        let side = decide_under(&dir, None, &top, true);
+        assert_eq!(side.decision(), "deny");
+        assert_eq!(side.reason(), Some(SIDE_BROWSER_DENIED));
+        for mode in ["auto", "bypassPermissions", "default"] {
+            let m = top.replace(
+                r#""permission_mode":"acceptEdits""#,
+                &format!(r#""permission_mode":"{mode}""#),
+            );
+            assert_eq!(
+                decide_under(&dir, None, &m, false),
+                HookReply::defer(),
+                "{mode}"
+            );
+        }
+        ask.allow_tool("mcp__claude-in-chrome__navigate").unwrap();
+        assert_eq!(decide_under(&dir, None, &top, true).decision(), "allow");
+        assert_eq!(decide_under(&dir, None, &top, false).decision(), "allow");
     }
 
     /// A subagent's question (backlog 294, blocker 1031): refused with the
