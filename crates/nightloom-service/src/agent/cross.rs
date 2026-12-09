@@ -1,0 +1,1084 @@
+//! Helpers on another engine (nightshift item 1216, slice 1, 2026-12-09).
+//!
+//! His words (item 1216): "in the future i might want like any sort of
+//! model (chatgpt, gemini, claude, openrouter, etc.) to be calling any
+//! other thru subagents." Slice 1 (design
+//! `notes/runner-design/1216-design-2026-12-09.md`): a **Claude** chat
+//! calls a helper that runs on ChatGPT, Gemini or an OpenRouter model.
+//!
+//! **How.** The checkpoint fork's route ([`super::fork`]): three more
+//! helper types on the chat's `--agents` roster — [`CHATGPT_AGENT`],
+//! [`GEMINI_AGENT`], [`OPENROUTER_AGENT`]. The brief hook sees the spawn,
+//! runs the other engine's one-shot CLI itself and answers the spawn with
+//! `deny` carrying the report, which the model reads as the Agent call's
+//! result (blocker 287). The command lines (measured 2026-12-09, the build
+//! report has the streams):
+//!
+//! - ChatGPT: `codex exec --json --ephemeral -s read-only
+//!   --skip-git-repo-check [-m <default>]` — his ChatGPT plan, nothing
+//!   written to his Codex history.
+//! - Gemini: `agy -p <task> --output-format stream-json --model
+//!   gemini-4-hydrogen-low --mode plan` — his Google quota; Antigravity
+//!   keeps the conversation in its own history (no ephemeral flag).
+//! - OpenRouter: `claude -p` with `ANTHROPIC_BASE_URL` at OpenRouter, the
+//!   key as `ANTHROPIC_AUTH_TOKEN` and an **empty** `CLAUDE_CONFIG_DIR`
+//!   (without it the CLI sends his Max login and OpenRouter answers 401 —
+//!   measured 2026-12-06); `--tools Read,Grep,Glob`, `--max-turns`
+//!   [`OPENROUTER_MAX_TURNS`], `--max-budget-usd` [`OPENROUTER_MAX_USD`]
+//!   (blocker 2617). Real money from his OpenRouter credits.
+//!
+//! **Read-only, every one** (blocker 2617): their tool calls never reach
+//! Nightloom's approval card, so they get no way to change anything.
+//!
+//! **Never a silent stand-in.** When the engine cannot run (not installed,
+//! no key, no result) the spawn is still denied, with a sentence that says
+//! so — a fresh Claude helper answering in its place would look like a
+//! second opinion and not be one (`tools/review.rs` makes the same point).
+//!
+//! **The environment is built, not inherited.** The hook runs inside the
+//! chat's CLI process tree; the child gets `HOME`, `USER`, `LANG`,
+//! `TMPDIR`, Nightloom's child `PATH` and only the variables its engine
+//! needs — the chat's own CLI settings never leak into it, and the
+//! OpenRouter key is in the child's environment alone.
+//!
+//! **Stop.** The child runs in its own process group; the hook kills the
+//! group at the wall clock ([`CROSS_WALL_MS`]) and when its own parent (the
+//! chat's CLI) goes away — Stop kills the CLI, and the hook would otherwise
+//! wait out the wall clock with a helper still running.
+
+use serde_json::{Map, Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// The helper type that runs on ChatGPT (Codex).
+pub const CHATGPT_AGENT: &str = "chatgpt";
+/// The helper type that runs on Gemini (Antigravity).
+pub const GEMINI_AGENT: &str = "gemini";
+/// The helper type that runs on an OpenRouter model.
+pub const OPENROUTER_AGENT: &str = "openrouter";
+
+/// Gemini's helper model (the cheapest effort of the one family `agy
+/// models` lists, 2026-12-09).
+pub const GEMINI_MODEL: &str = "gemini-4-hydrogen-low";
+/// OpenRouter's helper model (blocker 2617's default; measured working as
+/// a Claude Code process 2026-12-06, $0.045 a small task).
+pub const OPENROUTER_MODEL: &str = "z-ai/glm-5.3";
+/// OpenRouter's Anthropic-shaped endpoint.
+pub const OPENROUTER_BASE: &str = "https://openrouter.ai/api";
+/// The dollar cap on one OpenRouter helper (blocker 2617).
+pub const OPENROUTER_MAX_USD: &str = "0.25";
+/// The turn cap on one OpenRouter helper (blocker 2617).
+pub const OPENROUTER_MAX_TURNS: u32 = 12;
+/// How long the hook waits on a helper: the checkpoint fork's limit,
+/// under the hook's registration timeout.
+pub const CROSS_WALL_MS: u64 = super::fork::FORK_WALL_MS;
+/// Where the helpers' streams are kept: beside the checkpoint forks'.
+pub const CROSS_DIR: &str = super::fork::FORKS_DIR;
+
+/// The engine a helper runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrossEngine {
+    ChatGpt,
+    Gemini,
+    OpenRouter,
+}
+
+impl CrossEngine {
+    pub const ALL: [CrossEngine; 3] = [Self::ChatGpt, Self::Gemini, Self::OpenRouter];
+
+    /// The `subagent_type` that asks for it.
+    pub fn agent_type(self) -> &'static str {
+        match self {
+            Self::ChatGpt => CHATGPT_AGENT,
+            Self::Gemini => GEMINI_AGENT,
+            Self::OpenRouter => OPENROUTER_AGENT,
+        }
+    }
+
+    /// What he and the model call it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ChatGpt => "ChatGPT",
+            Self::Gemini => "Gemini",
+            Self::OpenRouter => "OpenRouter",
+        }
+    }
+
+    fn from_type(t: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.agent_type() == t)
+    }
+
+    /// Who pays: the line's opening words.
+    fn payer(self) -> &'static str {
+        match self {
+            Self::ChatGpt => "his ChatGPT plan quota",
+            Self::Gemini => "his Google (Antigravity) quota",
+            Self::OpenRouter => "OpenRouter credits (real money)",
+        }
+    }
+}
+
+/// The engine a spawn asks for, when it is one of these.
+pub fn cross_spawn(fields: &Map<String, Value>) -> Option<CrossEngine> {
+    fields
+        .get("subagent_type")
+        .and_then(Value::as_str)
+        .and_then(CrossEngine::from_type)
+}
+
+/// Why pick one of them (the rules layer's words, `prompt.rs`).
+pub const CROSS_WHY: &str = "it runs on another company's model — a different prior, read-only, \
+     starting cold with only the brief and your task";
+
+/// The roster entries for `--agents`, beside the checkpoint helper's. The
+/// `prompt` is what a fresh spawn would get if the hook never ran (a CLI
+/// without Nightloom's hook): it says so rather than pretend.
+pub fn roster_entries() -> Map<String, Value> {
+    let mut out = Map::new();
+    for engine in CrossEngine::ALL {
+        let (who, extra) = match engine {
+            CrossEngine::ChatGpt => (
+                "ChatGPT (OpenAI, through Codex)".to_string(),
+                "Uses his ChatGPT plan, no money.",
+            ),
+            CrossEngine::Gemini => (
+                format!("Gemini ({GEMINI_MODEL}, through Antigravity)"),
+                "Uses his Google quota, no money.",
+            ),
+            CrossEngine::OpenRouter => (
+                format!("{OPENROUTER_MODEL} through OpenRouter"),
+                "Costs real money (capped at $0.25 a call): only when another lab's view is worth it.",
+            ),
+        };
+        out.insert(
+            engine.agent_type().into(),
+            json!({
+                "description": format!(
+                    "A helper that runs on {who}, not Claude: {CROSS_WHY}. Read-only — it reads \
+                     files and reports, never edits. Pick it for a second opinion from a different \
+                     model, or a task that model is known to be better at; not for small lookups \
+                     (it starts cold). {extra} Its report comes back as this call's result."
+                ),
+                "prompt": format!(
+                    "You were meant to run on {} through Nightloom, and that did not happen. Say \
+                     so in one sentence and stop; do not do the task as a stand-in.",
+                    engine.label()
+                ),
+            }),
+        );
+    }
+    out
+}
+
+/// One helper's command line, built but not run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Launch {
+    pub engine: CrossEngine,
+    pub binary: PathBuf,
+    pub argv: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub cwd: PathBuf,
+    /// The model, when known before the run (ChatGPT's comes from the
+    /// cached model list; Gemini's is fixed; OpenRouter's is fixed).
+    pub model: Option<String>,
+    /// A folder made for this run alone (OpenRouter's empty config dir),
+    /// removed when the run ends.
+    pub scratch: Option<PathBuf>,
+}
+
+/// The variables every child keeps from the hook's environment.
+const KEPT_ENV: [&str; 4] = ["HOME", "USER", "LANG", "TMPDIR"];
+
+fn base_env() -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = KEPT_ENV
+        .iter()
+        .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
+        .collect();
+    env.push((
+        "PATH".into(),
+        super::child_path().to_string_lossy().into_owned(),
+    ));
+    env
+}
+
+/// The task as the helper gets it: the chat's brief (when there is one
+/// and the task does not already carry it), the read-only line, the task.
+pub fn helper_prompt(brief: Option<&str>, task: &str) -> String {
+    let mut out = String::new();
+    if let Some(b) = brief.map(str::trim).filter(|b| !b.is_empty())
+        && !task.trim_start().starts_with(super::brief::BRIEF_OPEN)
+    {
+        out.push_str(b);
+        out.push_str("\n\n");
+    }
+    out.push_str(
+        "You are a read-only helper called from another assistant's chat: read what you need and \
+         report; do not edit files or run anything that changes them. Your final message is the \
+         report it receives.\n\n",
+    );
+    out.push_str(task.trim());
+    out
+}
+
+/// ChatGPT's default model from Nightloom's cached Codex list
+/// (`~/.nightloom/codex-models.json`, `is_default`).
+fn codex_default_model() -> Option<String> {
+    let path = crate::codex::models::cache_path()?;
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    v.as_array()?
+        .iter()
+        .find(|m| m.get("is_default").and_then(Value::as_bool) == Some(true))
+        .and_then(|m| m.get("id"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+/// The command line for `engine`, or the sentence that says why it cannot
+/// run. `claude` is the chat's own CLI binary (for OpenRouter); `key` is
+/// OpenRouter's key, read by the caller (the hook reads Nightloom's store).
+pub fn launch(
+    engine: CrossEngine,
+    prompt: &str,
+    cwd: &Path,
+    claude: &str,
+    key: Option<&str>,
+) -> Result<Launch, String> {
+    let mut env = base_env();
+    match engine {
+        CrossEngine::ChatGpt => {
+            let binary =
+                crate::codex::status::find_binary(&crate::codex::status::configured_binary())
+                    .ok_or_else(|| "Codex (ChatGPT's CLI) is not installed".to_string())?;
+            let model = codex_default_model();
+            let mut argv: Vec<String> = [
+                "exec",
+                "--json",
+                "--ephemeral",
+                "-s",
+                "read-only",
+                "--skip-git-repo-check",
+            ]
+            .map(String::from)
+            .to_vec();
+            if let Some(m) = &model {
+                argv.push("-m".into());
+                argv.push(m.clone());
+            }
+            argv.push("-C".into());
+            argv.push(cwd.to_string_lossy().into_owned());
+            argv.push(prompt.to_string());
+            // The private install's own `rg` (as `codex::client` does).
+            if let Some(dir) = binary.parent().and_then(|b| b.parent()) {
+                let tools = dir.join("codex-path");
+                if tools.is_dir()
+                    && let Some(p) = env.iter_mut().find(|(k, _)| k == "PATH")
+                {
+                    p.1 = format!("{}:{}", tools.display(), p.1);
+                }
+            }
+            Ok(Launch {
+                engine,
+                binary,
+                argv,
+                env,
+                cwd: cwd.to_path_buf(),
+                model,
+                scratch: None,
+            })
+        }
+        CrossEngine::Gemini => {
+            let binary =
+                crate::gemini::status::find_binary(&crate::gemini::status::configured_binary())
+                    .ok_or_else(|| "the Antigravity CLI (Gemini's) is not installed".to_string())?;
+            let argv = vec![
+                "-p".into(),
+                prompt.to_string(),
+                "--output-format".into(),
+                "stream-json".into(),
+                "--model".into(),
+                GEMINI_MODEL.into(),
+                "--mode".into(),
+                "plan".into(),
+            ];
+            Ok(Launch {
+                engine,
+                binary,
+                argv,
+                env,
+                cwd: cwd.to_path_buf(),
+                model: Some(GEMINI_MODEL.into()),
+                scratch: None,
+            })
+        }
+        CrossEngine::OpenRouter => {
+            let key = key
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+                .ok_or_else(|| {
+                    "no OpenRouter key is stored in Nightloom (Settings → Keys)".to_string()
+                })?;
+            let scratch = std::env::temp_dir().join(format!(
+                "nightloom-cross-{}-{}",
+                std::process::id(),
+                chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+            ));
+            std::fs::create_dir_all(&scratch)
+                .map_err(|e| format!("could not make the helper's config folder: {e}"))?;
+            env.push((
+                "CLAUDE_CONFIG_DIR".into(),
+                scratch.to_string_lossy().into_owned(),
+            ));
+            env.push(("ANTHROPIC_BASE_URL".into(), OPENROUTER_BASE.into()));
+            env.push(("ANTHROPIC_AUTH_TOKEN".into(), key.to_string()));
+            env.push(("ANTHROPIC_API_KEY".into(), String::new()));
+            let argv = vec![
+                "-p".into(),
+                prompt.to_string(),
+                "--model".into(),
+                OPENROUTER_MODEL.into(),
+                "--output-format".into(),
+                "stream-json".into(),
+                "--verbose".into(),
+                "--tools".into(),
+                "Read,Grep,Glob".into(),
+                "--strict-mcp-config".into(),
+                "--max-turns".into(),
+                OPENROUTER_MAX_TURNS.to_string(),
+                "--max-budget-usd".into(),
+                OPENROUTER_MAX_USD.into(),
+                "--no-session-persistence".into(),
+            ];
+            Ok(Launch {
+                engine,
+                binary: PathBuf::from(super::resolve_binary(claude)),
+                argv,
+                env,
+                cwd: cwd.to_path_buf(),
+                model: Some(OPENROUTER_MODEL.into()),
+                scratch: Some(scratch),
+            })
+        }
+    }
+}
+
+/// How a helper's run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrossEnd {
+    /// Its final line arrived.
+    Done,
+    /// The wall clock ran out; the group was killed.
+    Timeout,
+    /// The chat's CLI went away (Stop); the group was killed.
+    Stopped,
+    /// The process exited with no final line.
+    NoResult,
+}
+
+/// What the hook learned from a helper's stream.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Tally {
+    pub text: String,
+    pub model: Option<String>,
+    pub input: u64,
+    pub cached: u64,
+    pub output: u64,
+    pub cost_usd: Option<f64>,
+    pub tool_calls: u64,
+    pub is_error: bool,
+    pub error: Option<String>,
+    pub done: bool,
+}
+
+impl Tally {
+    /// Read one line of `engine`'s stream (shapes measured 2026-12-09).
+    pub fn read(&mut self, engine: CrossEngine, line: &str) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        let n = |v: Option<&Value>, k: &str| {
+            v.and_then(|v| v.get(k))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+        };
+        match engine {
+            CrossEngine::ChatGpt => match v.get("type").and_then(Value::as_str) {
+                Some("item.completed") => {
+                    let item = &v["item"];
+                    match item.get("type").and_then(Value::as_str) {
+                        Some("agent_message") => {
+                            if let Some(t) = s(item, "text") {
+                                self.text = t;
+                            }
+                        }
+                        Some("reasoning") | None => {}
+                        Some(_) => self.tool_calls += 1,
+                    }
+                }
+                Some("turn.completed") => {
+                    let u = v.get("usage");
+                    self.input += n(u, "input_tokens");
+                    self.cached += n(u, "cached_input_tokens");
+                    self.output += n(u, "output_tokens");
+                    self.done = true;
+                }
+                Some("turn.failed") => {
+                    self.is_error = true;
+                    self.error = v["error"]
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    self.done = true;
+                }
+                Some("error") => {
+                    self.is_error = true;
+                    self.error = s(&v, "message");
+                }
+                _ => {}
+            },
+            CrossEngine::Gemini => match v.get("event").and_then(Value::as_str) {
+                Some("init") => {
+                    self.model = v["init"]
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                }
+                Some("step_update") => {
+                    let st = &v["step_update"];
+                    if st.get("step_type").and_then(Value::as_str) == Some("tool")
+                        && st.get("state").and_then(Value::as_str) == Some("DONE")
+                    {
+                        self.tool_calls += 1;
+                    }
+                }
+                Some("result") => {
+                    let r = &v["result"];
+                    self.text = s(r, "response").unwrap_or_default();
+                    let u = r.get("usage");
+                    self.input = n(u, "input_tokens");
+                    self.cached = n(u, "cache_read_tokens");
+                    self.output = n(u, "output_tokens") + n(u, "thinking_tokens");
+                    if r.get("status").and_then(Value::as_str) != Some("SUCCESS") {
+                        self.is_error = true;
+                        self.error = s(r, "status");
+                    }
+                    self.done = true;
+                }
+                _ => {}
+            },
+            CrossEngine::OpenRouter => match v.get("type").and_then(Value::as_str) {
+                Some("assistant") => {
+                    if let Some(blocks) = v["message"]["content"].as_array() {
+                        self.tool_calls += blocks
+                            .iter()
+                            .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"))
+                            .count() as u64;
+                    }
+                }
+                Some("result") => {
+                    self.text = s(&v, "result").unwrap_or_default();
+                    let u = v.get("usage");
+                    self.input = n(u, "input_tokens") + n(u, "cache_creation_input_tokens");
+                    self.cached = n(u, "cache_read_input_tokens");
+                    self.input += self.cached;
+                    self.output = n(u, "output_tokens");
+                    self.cost_usd = v.get("total_cost_usd").and_then(Value::as_f64);
+                    if v.get("is_error").and_then(Value::as_bool) == Some(true) {
+                        self.is_error = true;
+                        self.error = match v.get("subtype").and_then(Value::as_str) {
+                            Some("error_max_budget_usd") => {
+                                Some(format!("it reached its ${OPENROUTER_MAX_USD} cap"))
+                            }
+                            Some("error_max_turns") => {
+                                Some(format!("it reached its {OPENROUTER_MAX_TURNS}-turn cap"))
+                            }
+                            _ => s(&v, "subtype"),
+                        };
+                    }
+                    self.done = true;
+                }
+                _ => {}
+            },
+        }
+    }
+}
+
+/// A finished run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CrossOutcome {
+    pub engine: CrossEngine,
+    pub model: Option<String>,
+    pub tally: Tally,
+    pub duration_ms: u64,
+    pub end: CrossEnd,
+    pub stream_path: PathBuf,
+    /// The last lines of the child's stderr, for a run with no result.
+    pub stderr_tail: String,
+}
+
+fn kill_group(pgid: u32) {
+    // SAFETY: killpg takes plain integers and has no memory effects.
+    unsafe {
+        libc::killpg(pgid as libc::pid_t, libc::SIGKILL);
+    }
+}
+
+fn parent_pid() -> u32 {
+    // SAFETY: getppid has no arguments and cannot fail.
+    unsafe { libc::getppid() as u32 }
+}
+
+fn alive(pid: u32) -> bool {
+    // SAFETY: signal 0 only probes.
+    pid > 1 && unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+}
+
+/// `pid`'s parent, by `ps` (once, at the start of a run).
+fn parent_of(pid: u32) -> Option<u32> {
+    let out = Command::new("/bin/ps")
+        .args(["-o", "ppid=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+/// A watcher in the helper's own process group that kills the group once
+/// `owner` (the hook) is gone — for a hook killed outright, which runs no
+/// code of its own to stop the helper. It dies with the group.
+pub fn guard(owner: u32, pgid: u32) -> std::io::Result<std::process::Child> {
+    Command::new("/bin/sh")
+        .arg("-c")
+        .arg(format!(
+            "while kill -0 {owner} 2>/dev/null; do sleep 1; done; kill -9 -{pgid}"
+        ))
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(pgid as i32)
+        .spawn()
+}
+
+/// Run `launch` to its end (or the wall clock, or the parent's going) and
+/// read its stream; the stream is written whole under `<dir>/forks/`.
+/// `Err` only when the process could not start.
+pub fn run(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<CrossOutcome> {
+    let out = run_inner(dir, launch, wall_ms);
+    if let Some(s) = &launch.scratch {
+        let _ = std::fs::remove_dir_all(s);
+    }
+    out
+}
+
+fn run_inner(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<CrossOutcome> {
+    let forks = dir.join(CROSS_DIR);
+    std::fs::create_dir_all(&forks)?;
+    let stamp = chrono::Local::now().format("%Y%m%dT%H%M%S%.3f").to_string();
+    let tag = launch.engine.agent_type();
+    let stream_path = forks.join(format!("{stamp}-{tag}.jsonl"));
+    let stderr_path = forks.join(format!("{stamp}-{tag}.stderr.txt"));
+    let mut stream = std::fs::File::create(&stream_path)?;
+
+    let mut cmd = Command::new(&launch.binary);
+    cmd.args(&launch.argv)
+        .current_dir(&launch.cwd)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(std::fs::File::create(&stderr_path)?)
+        .process_group(0);
+    for (k, v) in &launch.env {
+        cmd.env(k, v);
+    }
+    // The chat's CLI is the hook's parent, or its grandparent when the hook
+    // runs under a shell: either going means Stop.
+    let parent = parent_pid();
+    let grandparent = parent_of(parent).filter(|&g| g > 1);
+    let started = Instant::now();
+    let mut child = cmd.spawn()?;
+    let pgid = child.id();
+    let mut watcher = guard(std::process::id(), pgid).ok();
+    let stdout = child.stdout.take();
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        if let Some(out) = stdout {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+
+    let deadline = started + Duration::from_millis(wall_ms);
+    let mut tally = Tally::default();
+    let mut end = CrossEnd::NoResult;
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            kill_group(pgid);
+            end = CrossEnd::Timeout;
+            break;
+        }
+        if parent_pid() != parent || grandparent.is_some_and(|g| !alive(g)) {
+            kill_group(pgid);
+            end = CrossEnd::Stopped;
+            break;
+        }
+        match rx.recv_timeout((deadline - now).min(Duration::from_secs(1))) {
+            Ok(line) => {
+                let _ = writeln!(stream, "{line}");
+                tally.read(launch.engine, &line);
+                if tally.done {
+                    end = CrossEnd::Done;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    if end != CrossEnd::Done {
+        kill_group(pgid);
+    }
+    let _ = child.wait();
+    if let Some(w) = watcher.as_mut() {
+        let _ = w.kill();
+        let _ = w.wait();
+    }
+    let _ = stream.flush();
+    let stderr_tail = std::fs::read_to_string(&stderr_path)
+        .map(|t| {
+            let lines: Vec<&str> = t.lines().filter(|l| !l.trim().is_empty()).collect();
+            lines[lines.len().saturating_sub(3)..].join("\n")
+        })
+        .unwrap_or_default();
+    Ok(CrossOutcome {
+        engine: launch.engine,
+        model: tally.model.clone().or_else(|| launch.model.clone()),
+        tally,
+        duration_ms: started.elapsed().as_millis() as u64,
+        end,
+        stream_path,
+        stderr_tail,
+    })
+}
+
+fn thousands(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The closing cost line: who paid, then the figures.
+pub fn cost_line(o: &CrossOutcome) -> String {
+    let t = &o.tally;
+    let paid = match (o.engine, t.cost_usd) {
+        // Claude Code's own estimate (`costBasis: "unknown"` for a model it
+        // does not know, measured 2026-12-09) — not OpenRouter's bill, and
+        // what `--max-budget-usd` is checked against.
+        (CrossEngine::OpenRouter, Some(usd)) => {
+            format!("~${usd:.4} of OpenRouter credits (the CLI's estimate)")
+        }
+        (e, _) => e.payer().to_string(),
+    };
+    format!(
+        "[cost: {paid} — {} tokens in ({} cached), {} out; {} tool call{}; {} s]",
+        thousands(t.input),
+        thousands(t.cached),
+        thousands(t.output),
+        t.tool_calls,
+        if t.tool_calls == 1 { "" } else { "s" },
+        o.duration_ms / 1000
+    )
+}
+
+/// The tool result's text for the model: a lead, the helper's words, the
+/// cost line last.
+pub fn report(o: &CrossOutcome) -> String {
+    let who = match &o.model {
+        Some(m) => format!("{} ({m})", o.engine.label()),
+        None => format!("{} (its default model)", o.engine.label()),
+    };
+    let body = match o.end {
+        CrossEnd::Done if !o.tally.is_error => format!(
+            "{who} helper done (Nightloom): this Agent call ran on {who}, not Claude, read-only; \
+             what follows is its report. The call is complete; do not spawn it again.\n\n{}",
+            if o.tally.text.trim().is_empty() {
+                "(the helper returned no text)"
+            } else {
+                o.tally.text.trim()
+            }
+        ),
+        CrossEnd::Done => format!(
+            "{who} helper failed (Nightloom): it ended in an error ({}). {}Its stream is on disk \
+             at {}; do not spawn it again — report what is known and what is not.",
+            o.tally.error.as_deref().unwrap_or("no reason given"),
+            if o.tally.text.trim().is_empty() {
+                String::new()
+            } else {
+                format!("Its last words: {} ", o.tally.text.trim())
+            },
+            o.stream_path.display()
+        ),
+        CrossEnd::Timeout => format!(
+            "{who} helper stopped (Nightloom): it ran {} minutes and was stopped at its wall-clock \
+             limit before it reported. Its stream is on disk at {}; do not spawn it again.",
+            o.duration_ms / 60_000,
+            o.stream_path.display()
+        ),
+        CrossEnd::Stopped => {
+            format!("{who} helper stopped (Nightloom): the chat was stopped while it ran.",)
+        }
+        CrossEnd::NoResult => format!(
+            "{who} helper ended without a report (Nightloom): it exited after {} s with no final \
+             line{}. Its stream is on disk at {}; do not spawn it again.",
+            o.duration_ms / 1000,
+            if o.stderr_tail.is_empty() {
+                String::new()
+            } else {
+                format!(" (its last error output: {})", o.stderr_tail)
+            },
+            o.stream_path.display()
+        ),
+    };
+    format!("{body}\n\n{}", cost_line(o))
+}
+
+/// The answer when the helper could not start at all.
+pub fn refusal(engine: CrossEngine, why: &str) -> String {
+    format!(
+        "{} helper did not run (Nightloom): {why}. Nothing ran in its place; do not spawn it \
+         again — do the task another way or tell the user.",
+        engine.label()
+    )
+}
+
+/// The hook's whole job for a cross-engine spawn: the text to deny it
+/// with. `cwd` is the chat's working folder; `claude` its CLI binary;
+/// `key` OpenRouter's key (read only for an OpenRouter spawn, by the
+/// caller).
+pub fn answer(
+    dir: &Path,
+    engine: CrossEngine,
+    task: &str,
+    cwd: &Path,
+    claude: &str,
+    key: Option<&str>,
+) -> String {
+    let brief = std::fs::read_to_string(dir.join(super::brief::BRIEF_FILE)).ok();
+    let prompt = helper_prompt(brief.as_deref(), task);
+    match launch(engine, &prompt, cwd, claude, key) {
+        Err(why) => refusal(engine, &why),
+        Ok(l) => match run(dir, &l, CROSS_WALL_MS) {
+            Ok(o) => report(&o),
+            Err(e) => refusal(engine, &format!("its CLI would not start ({e})")),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "nightloom-cross-test-{tag}-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The stream `codex exec --json` printed for one small task
+    /// (2026-12-09 probe, `/tmp/w1216-probe/codex1.jsonl`).
+    const CODEX: &str = r#"{"type":"thread.started","thread_id":"01a25a49"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"/bin/zsh -lc 'cat note.txt'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"/bin/zsh -lc 'cat note.txt'","aggregated_output":"The code word is heliotrope.\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"The code word is **heliotrope**. I’m **GPT-6**."}}
+{"type":"turn.completed","usage":{"input_tokens":26436,"cached_input_tokens":23808,"cache_write_input_tokens":0,"output_tokens":57,"reasoning_output_tokens":0}}"#;
+
+    /// `agy -p … --output-format stream-json` (2026-12-09 probe, trimmed).
+    const AGY: &str = r#"{"event":"init","conversation_id":"05ef","init":{"model":"gemini-4-hydrogen-low","cwd":"/tmp/w","tools":["read_file"]}}
+{"event":"step_update","step_update":{"conversation_id":"05ef","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"read_file"}}
+{"event":"step_update","step_update":{"conversation_id":"05ef","step_index":2,"state":"DONE","step_type":"tool","tool_name":"read_file"}}
+{"event":"step_update","step_update":{"conversation_id":"05ef","step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"The code word"}}
+{"event":"result","result":{"conversation_id":"05ef","status":"SUCCESS","response":"The code word is `heliotrope`.\n","duration_seconds":5.9,"num_turns":1,"usage":{"input_tokens":12894,"output_tokens":266,"thinking_tokens":188,"cache_read_tokens":8567,"total_tokens":13160}}}"#;
+
+    /// `claude -p --output-format stream-json --verbose` on OpenRouter
+    /// (the 1216 test's shape: the `result` line carries OpenRouter's cost).
+    const OPENROUTER: &str = r#"{"type":"system","subtype":"init","model":"z-ai/glm-5.3"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"note.txt"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"heliotrope"}]}}
+{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"heliotrope / GLM-5.3","total_cost_usd":0.045,"usage":{"input_tokens":1200,"cache_creation_input_tokens":0,"cache_read_input_tokens":300,"output_tokens":40}}"#;
+
+    fn tally(engine: CrossEngine, stream: &str) -> Tally {
+        let mut t = Tally::default();
+        for l in stream.lines() {
+            t.read(engine, l);
+        }
+        t
+    }
+
+    #[test]
+    fn the_three_streams_read_as_text_tokens_and_calls() {
+        let c = tally(CrossEngine::ChatGpt, CODEX);
+        assert!(c.done && !c.is_error);
+        assert_eq!(c.text, "The code word is **heliotrope**. I’m **GPT-6**.");
+        assert_eq!(
+            (c.input, c.cached, c.output, c.tool_calls),
+            (26436, 23808, 57, 1)
+        );
+
+        let g = tally(CrossEngine::Gemini, AGY);
+        assert!(g.done && !g.is_error);
+        assert_eq!(g.text.trim(), "The code word is `heliotrope`.");
+        assert_eq!(g.model.as_deref(), Some("gemini-4-hydrogen-low"));
+        assert_eq!(
+            (g.input, g.cached, g.output, g.tool_calls),
+            (12894, 8567, 454, 1)
+        );
+
+        let o = tally(CrossEngine::OpenRouter, OPENROUTER);
+        assert!(o.done && !o.is_error);
+        assert_eq!(o.text, "heliotrope / GLM-5.3");
+        assert_eq!(o.cost_usd, Some(0.045));
+        assert_eq!(
+            (o.input, o.cached, o.output, o.tool_calls),
+            (1500, 300, 40, 1)
+        );
+    }
+
+    #[test]
+    fn a_failed_turn_is_an_error_with_its_reason() {
+        let c = tally(
+            CrossEngine::ChatGpt,
+            r#"{"type":"turn.failed","error":{"message":"usage limit reached"}}"#,
+        );
+        assert!(c.done && c.is_error);
+        assert_eq!(c.error.as_deref(), Some("usage limit reached"));
+        // The dollar cap binding (measured 2026-12-09 with a $0.001 cap).
+        let o = tally(
+            CrossEngine::OpenRouter,
+            r#"{"type":"result","subtype":"error_max_budget_usd","is_error":true,"num_turns":1,"total_cost_usd":0.013266,"result":null}"#,
+        );
+        assert!(o.is_error);
+        assert_eq!(o.error.as_deref(), Some("it reached its $0.25 cap"));
+        let g = tally(
+            CrossEngine::Gemini,
+            r#"{"event":"result","result":{"status":"ERROR","response":""}}"#,
+        );
+        assert!(g.is_error);
+    }
+
+    #[test]
+    fn the_roster_names_three_types_and_every_one_is_read_only_and_honest() {
+        let r = roster_entries();
+        for e in CrossEngine::ALL {
+            let entry = &r[e.agent_type()];
+            let d = entry["description"].as_str().unwrap();
+            assert!(d.contains("Read-only"), "{d}");
+            assert!(entry["prompt"].as_str().unwrap().contains("did not happen"));
+            let mut fields = Map::new();
+            fields.insert("subagent_type".into(), json!(e.agent_type()));
+            assert_eq!(cross_spawn(&fields), Some(e));
+        }
+        assert!(
+            r[OPENROUTER_AGENT]["description"]
+                .as_str()
+                .unwrap()
+                .contains("real money")
+        );
+        let mut other = Map::new();
+        other.insert("subagent_type".into(), json!("general-purpose"));
+        assert_eq!(cross_spawn(&other), None);
+    }
+
+    #[test]
+    fn openrouter_without_a_key_refuses_and_with_one_keeps_it_in_the_childs_env_only() {
+        let cwd = scratch("or");
+        let err = launch(CrossEngine::OpenRouter, "t", &cwd, "claude", None).unwrap_err();
+        assert!(err.contains("no OpenRouter key"));
+        assert!(refusal(CrossEngine::OpenRouter, &err).contains("Nothing ran in its place"));
+
+        let l = launch(
+            CrossEngine::OpenRouter,
+            "t",
+            &cwd,
+            "claude",
+            Some("sk-or-test"),
+        )
+        .unwrap();
+        let env: std::collections::BTreeMap<_, _> = l.env.iter().cloned().collect();
+        assert_eq!(env["ANTHROPIC_AUTH_TOKEN"], "sk-or-test");
+        assert_eq!(env["ANTHROPIC_API_KEY"], "");
+        assert_eq!(env["ANTHROPIC_BASE_URL"], OPENROUTER_BASE);
+        let cfg = PathBuf::from(&env["CLAUDE_CONFIG_DIR"]);
+        assert!(cfg.is_dir() && std::fs::read_dir(&cfg).unwrap().next().is_none());
+        assert!(
+            !l.argv.iter().any(|a| a.contains("sk-or-test")),
+            "the key is never on the argv"
+        );
+        let joined = l.argv.join(" ");
+        assert!(joined.contains("--tools Read,Grep,Glob"));
+        assert!(joined.contains("--max-budget-usd 0.25"));
+        assert!(joined.contains("--max-turns 12"));
+        assert!(joined.contains(&format!("--model {OPENROUTER_MODEL}")));
+        let _ = std::fs::remove_dir_all(cfg);
+    }
+
+    #[test]
+    fn the_helper_prompt_carries_the_brief_once_and_the_read_only_line() {
+        let p = helper_prompt(
+            Some("<nightloom-subagent-brief>\nrules\n</nightloom-subagent-brief>"),
+            "do X",
+        );
+        assert!(p.starts_with("<nightloom-subagent-brief>"));
+        assert!(p.contains("read-only helper"));
+        assert!(p.ends_with("do X"));
+        let again = helper_prompt(
+            Some("<nightloom-subagent-brief>b</nightloom-subagent-brief>"),
+            "<nightloom-subagent-brief>b</nightloom-subagent-brief>\ndo X",
+        );
+        assert_eq!(again.matches("<nightloom-subagent-brief>").count(), 1);
+        assert!(!helper_prompt(None, "do X").contains("brief"));
+    }
+
+    fn fake(dir: &Path, engine: CrossEngine, script: &str) -> Launch {
+        let bin = dir.join("fake.sh");
+        std::fs::write(&bin, format!("#!/bin/sh\n{script}\n")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Launch {
+            engine,
+            binary: bin,
+            argv: vec![],
+            env: base_env(),
+            cwd: dir.to_path_buf(),
+            model: Some("m".into()),
+            scratch: None,
+        }
+    }
+
+    #[test]
+    fn a_run_keeps_its_stream_and_ends_with_the_cost_line() {
+        let dir = scratch("run");
+        let codex = CODEX.replace('\'', "'\\''");
+        let l = fake(
+            &dir,
+            CrossEngine::ChatGpt,
+            &format!("printf '%s\\n' '{codex}'"),
+        );
+        let o = run(&dir, &l, 10_000).unwrap();
+        assert_eq!(o.end, CrossEnd::Done);
+        assert!(o.stream_path.starts_with(dir.join(CROSS_DIR)));
+        assert_eq!(
+            std::fs::read_to_string(&o.stream_path)
+                .unwrap()
+                .lines()
+                .count(),
+            6
+        );
+        let r = report(&o);
+        assert!(r.starts_with("ChatGPT (m) helper done (Nightloom)"));
+        assert!(r.contains("heliotrope"));
+        let last = r.lines().last().unwrap();
+        assert!(last.starts_with("[cost: his ChatGPT plan quota — 26,436 tokens in (23,808 cached), 57 out; 1 tool call;"), "{last}");
+    }
+
+    #[test]
+    fn the_env_is_built_not_inherited() {
+        let dir = scratch("env");
+        // SAFETY: a test-only variable no other test reads.
+        unsafe { std::env::set_var("NIGHTLOOM_CROSS_LEAK_TEST", "leaked") };
+        let l = fake(
+            &dir,
+            CrossEngine::Gemini,
+            r#"printf '{"event":"result","result":{"status":"SUCCESS","response":"%s"}}\n' "${NIGHTLOOM_CROSS_LEAK_TEST:-clean}""#,
+        );
+        let o = run(&dir, &l, 10_000).unwrap();
+        assert_eq!(o.tally.text, "clean");
+    }
+
+    #[test]
+    fn the_wall_clock_kills_the_whole_group_and_a_silent_exit_says_so() {
+        let dir = scratch("wall");
+        let pidfile = dir.join("grandchild.pid");
+        let l = fake(
+            &dir,
+            CrossEngine::Gemini,
+            &format!("sleep 30 & echo $! > {}; wait", pidfile.display()),
+        );
+        let o = run(&dir, &l, 1_500).unwrap();
+        assert_eq!(o.end, CrossEnd::Timeout);
+        std::thread::sleep(Duration::from_millis(300));
+        let pid: i32 = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // SAFETY: signal 0 only probes.
+        let alive = unsafe { libc::kill(pid, 0) == 0 };
+        assert!(!alive, "the helper's own child outlived the wall clock");
+        assert!(report(&o).contains("wall-clock"));
+
+        let quiet = fake(&dir, CrossEngine::ChatGpt, "echo boom >&2; exit 3");
+        let o = run(&dir, &quiet, 5_000).unwrap();
+        assert_eq!(o.end, CrossEnd::NoResult);
+        assert!(report(&o).contains("boom"));
+    }
+
+    #[test]
+    fn the_guard_kills_the_group_when_its_owner_dies() {
+        let mut helper = Command::new("/bin/sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let mut owner = Command::new("/bin/sleep").arg("1").spawn().unwrap();
+        let mut w = guard(owner.id(), helper.id()).unwrap();
+        let _ = owner.wait();
+        let t = Instant::now();
+        let status = loop {
+            if let Some(s) = helper.try_wait().unwrap() {
+                break Some(s);
+            }
+            if t.elapsed() > Duration::from_secs(5) {
+                let _ = helper.kill();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let _ = w.wait();
+        assert!(status.is_some(), "the helper outlived its owner by 5 s");
+    }
+
+    /// Live, one small task per engine on his real logins (item 1216's
+    /// checks): `NIGHTLOOM_CROSS_LIVE=chatgpt|gemini|openrouter`; OpenRouter
+    /// also needs `NIGHTLOOM_CROSS_KEY_FILE` (the key is never printed).
+    #[test]
+    #[ignore = "live: a real helper run on his ChatGPT / Google quota or OpenRouter credits"]
+    fn live_one_helper() {
+        let which = std::env::var("NIGHTLOOM_CROSS_LIVE").expect("NIGHTLOOM_CROSS_LIVE");
+        let engine = CrossEngine::from_type(&which).expect("chatgpt|gemini|openrouter");
+        let dir = PathBuf::from(std::env::var("NIGHTLOOM_CROSS_DIR").expect("NIGHTLOOM_CROSS_DIR"));
+        let cwd = PathBuf::from(std::env::var("NIGHTLOOM_CROSS_CWD").expect("NIGHTLOOM_CROSS_CWD"));
+        let task = std::env::var("NIGHTLOOM_CROSS_TASK").expect("NIGHTLOOM_CROSS_TASK");
+        let key = std::env::var("NIGHTLOOM_CROSS_KEY_FILE")
+            .ok()
+            .and_then(|f| std::fs::read_to_string(f).ok());
+        let text = answer(&dir, engine, &task, &cwd, "claude", key.as_deref());
+        println!("{text}");
+    }
+}

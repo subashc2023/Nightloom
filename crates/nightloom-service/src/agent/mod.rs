@@ -37,6 +37,7 @@ pub mod budget;
 pub mod cli_session;
 pub mod connector_writes;
 pub mod connectors;
+pub mod cross;
 pub mod dev_guard;
 pub mod flat;
 pub mod fork;

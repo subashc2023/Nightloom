@@ -889,7 +889,10 @@ pub fn subagent_rules_body(rules: &SubagentRules<'_>) -> String {
             "\nHelper kinds (subagent_type), what each starts with, and why to pick it:\n\
              - checkpoint: {CHECKPOINT_WHY}. Pick it for long research or a many-step side task.\n\
              - fork: {FORK_WHY}.\n\
-             - general-purpose: {GENERAL_WHY}."
+             - general-purpose: {GENERAL_WHY}.\n\
+             - chatgpt, gemini, openrouter: {CROSS_WHY}. Pick one for a second opinion from \
+             another company's model; openrouter costs real money.",
+            CROSS_WHY = crate::agent::cross::CROSS_WHY
         ));
     } else {
         out.push_str(&format!(
