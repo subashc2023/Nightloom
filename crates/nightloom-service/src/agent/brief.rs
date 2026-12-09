@@ -3630,8 +3630,9 @@ fn decide_holding_unheld(
     // checkpoint fork and answered with `deny` carrying its report; never
     // let through as a fresh Claude helper, even when it cannot run (the
     // answer then says why). In the chat's working folder (the fork spec's,
-    // else the CLI's cwd); OpenRouter's key from Nightloom's store, read
-    // only for that engine.
+    // else the CLI's cwd). A chat with fork helpers off has no roster, so
+    // the type is refused there in a sentence. OpenRouter's key from
+    // `~/.config/openrouter/key` (review of 5fedb7fb, finding 6).
     if let Some(engine) = super::cross::cross_spawn(&fields)
         && let Some(Value::String(task)) = fields.get("prompt")
     {
@@ -3645,9 +3646,18 @@ fn decide_holding_unheld(
             .as_ref()
             .map(|f| f.binary.clone())
             .unwrap_or_else(|| "claude".into());
-        let key = (engine == super::cross::CrossEngine::OpenRouter)
-            .then(|| crate::credentials::provider_key(crate::ProviderKind::Openrouter))
-            .flatten();
+        if !super::cross::on_roster(
+            std::env::var("CLAUDE_CODE_FORK_SUBAGENT").ok().as_deref(),
+            fs.as_ref().map(|f| f.argv.as_slice()),
+        ) {
+            return HookReply::deny(super::cross::off_roster(engine));
+        }
+        // From the file item 1217 keeps, never the keychain: a keychain read
+        // from the hook could raise a password prompt (`cross::OPENROUTER_KEY_FILE`).
+        // Read for every engine, so every helper's report is scrubbed of it.
+        let key = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .and_then(|h| super::cross::key_from_file(&h));
         return HookReply::deny(super::cross::answer(
             dir,
             engine,
@@ -4221,6 +4231,31 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // No roster on this chat (no fork spec, no fork env): refused.
+        // (Skipped where the test itself runs under a fork-mode CLI.)
+        if std::env::var("CLAUDE_CODE_FORK_SUBAGENT").as_deref() != Ok("1") {
+            let off = super::decide_with(&dir, &stdin, None);
+            assert_eq!(off.decision(), "deny");
+            assert!(
+                off.hook_specific_output
+                    .as_ref()
+                    .and_then(|o| o.permission_decision_reason.clone())
+                    .unwrap()
+                    .contains("fork helpers switched off")
+            );
+        }
+        // The roster is on: the chat's command line names `--agents`.
+        super::super::fork::write_fork_spec(
+            &dir,
+            &super::super::fork::ForkSpec {
+                binary: "claude".into(),
+                workspace: dir.clone(),
+                argv: vec!["-p".into(), String::new(), "--agents".into(), "{}".into()],
+                env: vec![],
+                env_remove: vec![],
+            },
+        )
+        .unwrap();
         // SAFETY: AGY_BINARY is read by no other test.
         unsafe { std::env::set_var(crate::gemini::status::BINARY_ENV, &fake) };
         let reply = super::decide_with(&dir, &stdin, None);

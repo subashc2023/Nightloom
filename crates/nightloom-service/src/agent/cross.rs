@@ -175,7 +175,7 @@ pub fn roster_entries() -> Map<String, Value> {
 }
 
 /// One helper's command line, built but not run.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Launch {
     pub engine: CrossEngine,
     pub binary: PathBuf,
@@ -188,6 +188,24 @@ pub struct Launch {
     /// A folder made for this run alone (OpenRouter's empty config dir),
     /// removed when the run ends.
     pub scratch: Option<PathBuf>,
+    /// The key the child carries (OpenRouter's), scrubbed from its stream,
+    /// its stderr and the report.
+    pub secret: Option<String>,
+}
+
+/// Names only for the environment: a value may be a key.
+impl std::fmt::Debug for Launch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Launch")
+            .field("engine", &self.engine)
+            .field("binary", &self.binary)
+            .field("argv", &self.argv)
+            .field("env", &self.env.iter().map(|(k, _)| k).collect::<Vec<_>>())
+            .field("cwd", &self.cwd)
+            .field("model", &self.model)
+            .field("scratch", &self.scratch)
+            .finish()
+    }
 }
 
 /// The variables every child keeps from the hook's environment.
@@ -261,6 +279,10 @@ pub fn launch(
                 "-s",
                 "read-only",
                 "--skip-git-repo-check",
+                // His `~/.codex/config.toml` (MCP servers, profiles) stays
+                // out; the login in `~/.codex/auth.json` is still used
+                // (measured, review finding 3).
+                "--ignore-user-config",
             ]
             .map(String::from)
             .to_vec();
@@ -288,6 +310,7 @@ pub fn launch(
                 cwd: cwd.to_path_buf(),
                 model,
                 scratch: None,
+                secret: None,
             })
         }
         CrossEngine::Gemini => {
@@ -312,6 +335,7 @@ pub fn launch(
                 cwd: cwd.to_path_buf(),
                 model: Some(GEMINI_MODEL.into()),
                 scratch: None,
+                secret: None,
             })
         }
         CrossEngine::OpenRouter => {
@@ -319,7 +343,8 @@ pub fn launch(
                 .map(str::trim)
                 .filter(|k| !k.is_empty())
                 .ok_or_else(|| {
-                    "no OpenRouter key is stored in Nightloom (Settings → Keys)".to_string()
+                    "no OpenRouter key at ~/.config/openrouter/key (a chat's secret card can keep a copy there)"
+                        .to_string()
                 })?;
             let scratch = std::env::temp_dir().join(format!(
                 "nightloom-cross-{}-{}",
@@ -346,6 +371,11 @@ pub fn launch(
                 "--tools".into(),
                 "Read,Grep,Glob".into(),
                 "--strict-mcp-config".into(),
+                // No settings file at all — a project's
+                // `.claude/settings*.json` could set `env` (another base URL,
+                // the key sent elsewhere) or hooks (review finding 4).
+                "--setting-sources".into(),
+                String::new(),
                 "--max-turns".into(),
                 OPENROUTER_MAX_TURNS.to_string(),
                 "--max-budget-usd".into(),
@@ -360,7 +390,70 @@ pub fn launch(
                 cwd: cwd.to_path_buf(),
                 model: Some(OPENROUTER_MODEL.into()),
                 scratch: Some(scratch),
+                secret: Some(key.to_string()),
             })
+        }
+    }
+}
+
+/// Where the hook reads OpenRouter's key: the copy item 1217 keeps for
+/// scripts (`secret_keep`, his click). Never the keychain from the hook — a
+/// keychain read from a process whose signature differs from the item's
+/// can raise a password prompt on his screen (credentials.rs: "a denied
+/// prompt after a re-signed build"), and nothing proves the hook's is the
+/// same (review finding 6).
+pub const OPENROUTER_KEY_FILE: &str = ".config/openrouter/key";
+
+/// OpenRouter's key from [`OPENROUTER_KEY_FILE`] under `home`.
+pub fn key_from_file(home: &Path) -> Option<String> {
+    std::fs::read_to_string(home.join(OPENROUTER_KEY_FILE))
+        .ok()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+}
+
+/// Whether the chat's roster carries these helpers: the chat runs with
+/// fork helpers on (`CLAUDE_CODE_FORK_SUBAGENT=1`, set beside `--agents`
+/// by `spec.rs`, inherited by the hook) or its fork spec's argv names
+/// `--agents`.
+pub fn on_roster(fork_env: Option<&str>, spec_argv: Option<&[String]>) -> bool {
+    fork_env == Some("1") || spec_argv.is_some_and(|a| a.iter().any(|w| w == "--agents"))
+}
+
+/// The answer when the chat has fork helpers off (no roster): the type
+/// was asked for anyway.
+pub fn off_roster(engine: CrossEngine) -> String {
+    refusal(
+        engine,
+        "this chat has fork helpers switched off, so helpers on other engines are off too",
+    )
+}
+
+/// A scratch config folder older than this is a leftover (a hook killed
+/// before it could remove its own).
+pub const STALE_SCRATCH: Duration = Duration::from_secs(24 * 60 * 60);
+/// The scratch folders' name prefix.
+const SCRATCH_PREFIX: &str = "nightloom-cross-";
+
+/// Remove `nightloom-cross-*` folders under `tmp` older than `age`.
+pub fn sweep_scratch(tmp: &Path, age: Duration) {
+    let Ok(entries) = std::fs::read_dir(tmp) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|d| d > age);
+        if old
+            && name.to_string_lossy().starts_with(SCRATCH_PREFIX)
+            && !name.to_string_lossy().starts_with("nightloom-cross-test-")
+            && e.path().is_dir()
+        {
+            let _ = std::fs::remove_dir_all(e.path());
         }
     }
 }
@@ -434,10 +527,10 @@ impl Tally {
                         .map(str::to_string);
                     self.done = true;
                 }
-                Some("error") => {
-                    self.is_error = true;
-                    self.error = s(&v, "message");
-                }
+                // A passing `error` (Codex's "Reconnecting… 1/5") is kept as
+                // the last word but fails nothing: only `turn.failed` does
+                // (review finding 2).
+                Some("error") => self.error = s(&v, "message"),
                 _ => {}
             },
             CrossEngine::Gemini => match v.get("event").and_then(Value::as_str) {
@@ -520,6 +613,36 @@ pub struct CrossOutcome {
     pub stderr_tail: String,
 }
 
+/// How long a finished helper may take to exit on its own.
+const EXIT_GRACE: Duration = Duration::from_secs(2);
+/// How long the hook waits for a killed process to be reaped.
+const REAP_LIMIT: Duration = Duration::from_secs(3);
+
+/// Wait for `child` at most `limit`; `false` when it is still running.
+fn reap_within(child: &mut std::process::Child, limit: Duration) -> bool {
+    let until = Instant::now() + limit;
+    loop {
+        if let Ok(Some(_)) = child.try_wait() {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// What stands in for a secret in anything written or reported.
+pub const SCRUBBED: &str = "[key removed]";
+
+/// `text` with every copy of `secret` replaced.
+pub fn scrub(text: &str, secret: Option<&str>) -> String {
+    match secret.map(str::trim).filter(|k| k.len() >= 8) {
+        Some(k) => text.replace(k, SCRUBBED),
+        None => text.to_string(),
+    }
+}
+
 fn kill_group(pgid: u32) {
     // SAFETY: killpg takes plain integers and has no memory effects.
     unsafe {
@@ -577,7 +700,13 @@ pub fn run(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<CrossOu
 fn run_inner(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<CrossOutcome> {
     let forks = dir.join(CROSS_DIR);
     std::fs::create_dir_all(&forks)?;
-    let stamp = chrono::Local::now().format("%Y%m%dT%H%M%S%.3f").to_string();
+    static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let stamp = format!(
+        "{}-{}-{}",
+        chrono::Local::now().format("%Y%m%dT%H%M%S%.3f"),
+        std::process::id(),
+        RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
     let tag = launch.engine.agent_type();
     let stream_path = forks.join(format!("{stamp}-{tag}.jsonl"));
     let stderr_path = forks.join(format!("{stamp}-{tag}.stderr.txt"));
@@ -631,31 +760,50 @@ fn run_inner(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<Cross
         }
         match rx.recv_timeout((deadline - now).min(Duration::from_secs(1))) {
             Ok(line) => {
+                let line = scrub(&line, launch.secret.as_deref());
                 let _ = writeln!(stream, "{line}");
                 tally.read(launch.engine, &line);
                 if tally.done {
+                    // The answer is in: stop reading. A grandchild still
+                    // holding stdout must not turn a finished run into a
+                    // timeout (review of 5fedb7fb, finding 1).
                     end = CrossEnd::Done;
+                    break;
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    if end != CrossEnd::Done {
-        kill_group(pgid);
+    // A finished helper gets a moment to exit on its own; then the whole
+    // group goes, every time — nothing it started outlives the hook — and
+    // every wait is bounded, so the hook never runs into the CLI's own
+    // hook timeout (which would re-run the spawn as a plain helper).
+    if end == CrossEnd::Done {
+        reap_within(&mut child, EXIT_GRACE);
     }
-    let _ = child.wait();
+    kill_group(pgid);
+    reap_within(&mut child, REAP_LIMIT);
     if let Some(w) = watcher.as_mut() {
         let _ = w.kill();
-        let _ = w.wait();
+        reap_within(w, REAP_LIMIT);
     }
     let _ = stream.flush();
     let stderr_tail = std::fs::read_to_string(&stderr_path)
         .map(|t| {
             let lines: Vec<&str> = t.lines().filter(|l| !l.trim().is_empty()).collect();
-            lines[lines.len().saturating_sub(3)..].join("\n")
+            scrub(
+                &lines[lines.len().saturating_sub(3)..].join("\n"),
+                launch.secret.as_deref(),
+            )
         })
         .unwrap_or_default();
+    if let Some(key) = launch.secret.as_deref()
+        && let Ok(text) = std::fs::read_to_string(&stderr_path)
+        && text.contains(key)
+    {
+        let _ = std::fs::write(&stderr_path, scrub(&text, Some(key)));
+    }
     Ok(CrossOutcome {
         engine: launch.engine,
         model: tally.model.clone().or_else(|| launch.model.clone()),
@@ -687,7 +835,10 @@ pub fn cost_line(o: &CrossOutcome) -> String {
         // does not know, measured 2026-12-09) — not OpenRouter's bill, and
         // what `--max-budget-usd` is checked against.
         (CrossEngine::OpenRouter, Some(usd)) => {
-            format!("~${usd:.4} of OpenRouter credits (the CLI's estimate)")
+            format!(
+                "~${usd:.4} of OpenRouter credits (Claude Code's estimate; the \
+                 ${OPENROUTER_MAX_USD} cap is checked against it)"
+            )
         }
         (e, _) => e.payer().to_string(),
     };
@@ -777,13 +928,20 @@ pub fn answer(
 ) -> String {
     let brief = std::fs::read_to_string(dir.join(super::brief::BRIEF_FILE)).ok();
     let prompt = helper_prompt(brief.as_deref(), task);
-    match launch(engine, &prompt, cwd, claude, key) {
+    sweep_scratch(&std::env::temp_dir(), STALE_SCRATCH);
+    let out = match launch(engine, &prompt, cwd, claude, key) {
         Err(why) => refusal(engine, &why),
-        Ok(l) => match run(dir, &l, CROSS_WALL_MS) {
-            Ok(o) => report(&o),
-            Err(e) => refusal(engine, &format!("its CLI would not start ({e})")),
-        },
-    }
+        Ok(mut l) => {
+            // Any helper can read files, the key's included: scrub it from
+            // every engine's stream and report, not only OpenRouter's.
+            l.secret = key.map(str::to_string);
+            match run(dir, &l, CROSS_WALL_MS) {
+                Ok(o) => report(&o),
+                Err(e) => refusal(engine, &format!("its CLI would not start ({e})")),
+            }
+        }
+    };
+    scrub(&out, key)
 }
 
 #[cfg(test)]
@@ -934,6 +1092,13 @@ mod tests {
         assert!(joined.contains("--tools Read,Grep,Glob"));
         assert!(joined.contains("--max-budget-usd 0.25"));
         assert!(joined.contains("--max-turns 12"));
+        let i = l
+            .argv
+            .iter()
+            .position(|a| a == "--setting-sources")
+            .unwrap();
+        assert_eq!(l.argv[i + 1], "", "no settings file is read");
+        assert!(!format!("{l:?}").contains("sk-or-test"));
         assert!(joined.contains(&format!("--model {OPENROUTER_MODEL}")));
         let _ = std::fs::remove_dir_all(cfg);
     }
@@ -968,6 +1133,7 @@ mod tests {
             cwd: dir.to_path_buf(),
             model: Some("m".into()),
             scratch: None,
+            secret: None,
         }
     }
 
@@ -1037,6 +1203,115 @@ mod tests {
         let o = run(&dir, &quiet, 5_000).unwrap();
         assert_eq!(o.end, CrossEnd::NoResult);
         assert!(report(&o).contains("boom"));
+    }
+
+    #[test]
+    fn a_passing_codex_error_does_not_fail_a_finished_turn() {
+        let c = tally(
+            CrossEngine::ChatGpt,
+            &format!(
+                "{}\n{CODEX}",
+                r#"{"type":"error","message":"Reconnecting... 1/5"}"#
+            ),
+        );
+        assert!(c.done && !c.is_error, "{c:?}");
+        assert!(c.text.contains("heliotrope"));
+    }
+
+    #[test]
+    fn a_finished_answer_is_done_even_when_a_grandchild_holds_stdout() {
+        let dir = scratch("hold");
+        let pidfile = dir.join("holder.pid");
+        // The answer, then a background process that keeps stdout open.
+        let l = fake(
+            &dir,
+            CrossEngine::Gemini,
+            &format!(
+                r#"echo '{{"event":"result","result":{{"status":"SUCCESS","response":"ok"}}}}'; sleep 30 & echo $! > {}; wait"#,
+                pidfile.display()
+            ),
+        );
+        let t = Instant::now();
+        let o = run(&dir, &l, 20_000).unwrap();
+        assert_eq!(o.end, CrossEnd::Done);
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+        std::thread::sleep(Duration::from_millis(300));
+        let pid: u32 = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(!alive(pid), "the holder outlived a finished run");
+    }
+
+    #[test]
+    fn the_key_is_scrubbed_from_stream_stderr_and_report_and_debug_hides_env() {
+        let dir = scratch("scrub");
+        let key = "sk-or-v1-secretsecret";
+        let mut l = fake(
+            &dir,
+            CrossEngine::Gemini,
+            &format!(
+                r#"echo "leak {key}" >&2; echo '{{"event":"result","result":{{"status":"SUCCESS","response":"the key is {key}"}}}}'"#
+            ),
+        );
+        l.secret = Some(key.into());
+        l.env.push(("ANTHROPIC_AUTH_TOKEN".into(), key.into()));
+        assert!(!format!("{l:?}").contains(key));
+        let o = run(&dir, &l, 10_000).unwrap();
+        let r = report(&o);
+        assert!(!r.contains(key) && r.contains(SCRUBBED), "{r}");
+        for f in std::fs::read_dir(dir.join(CROSS_DIR)).unwrap().flatten() {
+            assert!(!std::fs::read_to_string(f.path()).unwrap().contains(key));
+        }
+        assert_eq!(
+            scrub("a short", Some("short")),
+            "a short",
+            "too short to be a key"
+        );
+    }
+
+    #[test]
+    fn two_runs_in_one_moment_keep_separate_streams() {
+        let dir = scratch("names");
+        let l = fake(&dir, CrossEngine::Gemini, "echo hi");
+        let a = run(&dir, &l, 5_000).unwrap();
+        let b = run(&dir, &l, 5_000).unwrap();
+        assert_ne!(a.stream_path, b.stream_path);
+    }
+
+    #[test]
+    fn the_key_file_the_roster_check_and_the_stale_sweep() {
+        let home = scratch("home");
+        assert_eq!(key_from_file(&home), None);
+        std::fs::create_dir_all(home.join(".config/openrouter")).unwrap();
+        std::fs::write(home.join(OPENROUTER_KEY_FILE), "  sk-or-x \n").unwrap();
+        assert_eq!(key_from_file(&home).as_deref(), Some("sk-or-x"));
+
+        assert!(on_roster(Some("1"), None));
+        assert!(on_roster(
+            None,
+            Some(&["--agents".to_string(), "{}".into()])
+        ));
+        assert!(!on_roster(None, Some(&["-p".to_string()])));
+        assert!(!on_roster(None, None));
+        assert!(off_roster(CrossEngine::Gemini).contains("switched off"));
+
+        let tmp = scratch("sweep");
+        let stale = tmp.join("nightloom-cross-1-2");
+        let fresh = tmp.join("nightloom-cross-3-4");
+        let other = tmp.join("something-else");
+        for d in [&stale, &fresh, &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        sweep_scratch(&tmp, Duration::from_millis(10));
+        assert!(!stale.exists() && !fresh.exists(), "both older than 10 ms");
+        assert!(other.exists());
+        let newer = tmp.join("nightloom-cross-5-6");
+        std::fs::create_dir_all(&newer).unwrap();
+        sweep_scratch(&tmp, STALE_SCRATCH);
+        assert!(newer.exists());
     }
 
     #[test]
