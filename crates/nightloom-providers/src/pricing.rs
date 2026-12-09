@@ -564,8 +564,12 @@ const OPENROUTER: &[(&str, Price)] = &[
         "deepseek/deepseek-v4-flash-vision-exp",
         pc(0.2156, 0.6468, 0.00686),
     ),
-    ("deepseek/deepseek-v4-flash-0731", pc(0.06, 0.18, 0.015)),
-    ("deepseek/deepseek-v4-pro-0813", pc(0.3, 4.4, 0.3)),
+    // Re-read from OpenRouter 2026-12-09 (item 1231; was 0.06 / 0.18 / 0.015).
+    ("deepseek/deepseek-v4-flash-0731", pc(0.0458, 0.27, 0.035)),
+    // Re-read 2026-12-09 (item 1231; was 0.3 / 4.4 / 0.3). OpenRouter lists
+    // the cache read (0.29) a hair above the input (0.2857); kept as listed,
+    // so the guard test below allows a read up to 2% over input.
+    ("deepseek/deepseek-v4-pro-0813", pc(0.2857, 4.4, 0.29)),
     // Finding 3, 2026-12-03 6:58 PM (was 0.66 / 1.98 / 0.022).
     ("deepseek/deepseek-v4-pro", pc(0.89, 1.5069, 0.2)),
     ("x-ai/grok-4.3", pc(1.25, 2.5, 0.2)),
@@ -749,7 +753,12 @@ mod tests {
                 if let Some(r) = p.cache_read {
                     // A read discount above the input rate is a transcription
                     // error, not a pricing model anyone offers.
-                    assert!(r >= 0.0 && r <= p.input, "{id}: cache_read {r} > input");
+                    // (2% slack: OpenRouter lists deepseek-v4-pro-0813's read
+                    // 1.5% over its input, 2026-12-09.)
+                    assert!(
+                        r >= 0.0 && r <= p.input * 1.02,
+                        "{id}: cache_read {r} > input"
+                    );
                 }
                 if let Some(w) = p.cache_write {
                     assert!(w >= p.input, "{id}: cache_write {w} < input");
@@ -937,7 +946,13 @@ mod tests {
             ("google/gemini-3.5-flash-lite", 0.3, 2.5, Some(0.03), None),
             ("deepseek/deepseek-v4-flash", 0.09, 0.18, Some(0.018), None),
             // Moved again by item 1180, 2026-12-07.
-            ("deepseek/deepseek-v4-pro-0813", 0.3, 4.4, Some(0.3), None),
+            (
+                "deepseek/deepseek-v4-pro-0813",
+                0.2857,
+                4.4,
+                Some(0.29),
+                None,
+            ),
             ("qwen/qwen3.6-27b", 0.25, 2.43, Some(0.025), None),
             ("moonshotai/kimi-k3.1-pro", 0.253, 8.1, Some(0.18), None),
         ];
