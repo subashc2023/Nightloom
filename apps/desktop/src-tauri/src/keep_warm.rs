@@ -733,6 +733,7 @@ pub(crate) async fn sleep_now(app: &AppHandle) -> Result<nightloom_service::door
         away,
         away_note: None,
         by: "app".into(),
+        app_running: false,
     })
 }
 

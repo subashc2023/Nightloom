@@ -227,6 +227,11 @@ pub struct Slept {
     /// `app` (Nightloom did it) or `disk` (Nightloom was not running: the
     /// stops are on disk for its next launch).
     pub by: String,
+    /// With `by == "disk"`: a Nightloom desktop process is running even
+    /// though its door did not answer (night2, merge10 finding 4) — the
+    /// app reads the stops only at its next launch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub app_running: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -252,6 +257,7 @@ pub fn sleep_title(config: &Path, chat: &str) -> String {
 /// first (nothing it did is lost). A chat with a compaction waiting there
 /// is left to the app, which takes it at its next launch.
 pub async fn sleep_without_app(config: &Path) -> Result<Slept, String> {
+    let app_running = other_desktop_running();
     let cfg = config.to_path_buf();
     let stopped = tokio::task::spawn_blocking(move || {
         let folders: Vec<PathBuf> = places(&cfg).into_iter().map(|p| p.dir).collect();
@@ -273,7 +279,63 @@ pub async fn sleep_without_app(config: &Path) -> Result<Slept, String> {
         away,
         away_note,
         by: "disk".into(),
+        app_running,
     })
+}
+
+/// The pids in `ps -axo pid=,comm=` output whose executable is a
+/// `nightloom-desktop` other than `own`. By executable path's last part,
+/// never by command-line pattern (that once matched the watcher naming the
+/// path: memory roll-watcher-must-not-name-the-app-path).
+fn desktop_pids(ps: &str, own: u32) -> Vec<u32> {
+    ps.lines()
+        .filter_map(|l| {
+            let l = l.trim_start();
+            let (pid, comm) = l.split_once(char::is_whitespace)?;
+            let pid: u32 = pid.parse().ok()?;
+            let name = comm.trim().rsplit('/').next()?;
+            (name == "nightloom-desktop" && pid != own).then_some(pid)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's say on whether the app is running (none: ask `ps`).
+    pub(crate) static APP_RUNNING: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether a Nightloom desktop process other than this one is running
+/// (any build): this very command is the same binary (`--chat sleep`), and
+/// so is any other `--chat` call, so those are left out by their arguments.
+#[cfg(unix)]
+fn other_desktop_running() -> bool {
+    #[cfg(test)]
+    if let Some(v) = APP_RUNNING.with(|c| c.get()) {
+        return v;
+    }
+    let run = |args: &[&str]| {
+        std::process::Command::new("ps")
+            .args(args)
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let Some(list) = run(&["-axo", "pid=,comm="]) else {
+        return false;
+    };
+    desktop_pids(&list, std::process::id())
+        .into_iter()
+        .any(|p| {
+            run(&["-o", "args=", "-p", &p.to_string()])
+                .is_some_and(|a| !a.split_whitespace().any(|w| w == "--chat"))
+        })
+}
+
+#[cfg(not(unix))]
+fn other_desktop_running() -> bool {
+    false
 }
 
 /// The away server's half of [`sleep_without_app`].

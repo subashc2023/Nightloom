@@ -53,6 +53,28 @@ fn chat(dir: &Path, title: &str, user: &str, answer: &str) -> String {
     s.id.clone()
 }
 
+/// A chat whose reply was sent just now, so its 1-hour cache is warm.
+fn warm_chat(dir: &Path, title: &str, user: &str, answer: &str) -> String {
+    let mut s = Session::start(dir, ChatMode::Normal, ChatKind::Build).unwrap();
+    s.record_title_by(title, TitleBy::User);
+    s.record_user(user);
+    s.record_assistant_timed(
+        "test-model",
+        vec![ContentBlock::Text {
+            text: answer.into(),
+        }],
+        Some("end_turn".into()),
+        Usage {
+            cache_read_tokens: Some(10),
+            ..Usage::default()
+        },
+        None,
+        chrono::Utc::now(),
+        Some(nightloom_core::CacheTtl::OneHour),
+    );
+    s.id.clone()
+}
+
 /// What the fake host does with a message.
 #[derive(Clone, Copy, PartialEq)]
 enum Turn {
@@ -745,7 +767,9 @@ async fn sleep_with_no_holder_holds_the_keepers_stopped_on_disk() {
     let (config, project) = home("sleep1240");
     let dir = sessions(&config, &project);
     std::fs::create_dir_all(&dir).unwrap();
-    let id = chat(&dir, "ICS-51 lab 4", "why is my sum one short", "the loop");
+    super::APP_RUNNING.with(|c| c.set(Some(false)));
+    let id = warm_chat(&dir, "ICS-51 lab 4", "why is my sum one short", "the loop");
+    let cold = chat(&dir, "Old chat", "hello", "hi");
     assert_eq!(
         cli::parse(&args(&["sleep"])).unwrap().what,
         cli::What::Sleep
@@ -770,6 +794,11 @@ async fn sleep_with_no_holder_holds_the_keepers_stopped_on_disk() {
     );
     assert!(!out.stdout.contains("away server"), "{}", out.stdout);
     assert!(
+        !out.stdout.contains(&cold),
+        "a chat with no warm cache is not stopped: {}",
+        out.stdout
+    );
+    assert!(
         dir.join("ask")
             .join(&id)
             .join(crate::keep_warm::STOP_FILE)
@@ -784,4 +813,41 @@ async fn sleep_with_no_holder_holds_the_keepers_stopped_on_disk() {
         "Nothing was being kept warm.\nNightloom is not running: the stops are on disk and hold at its next launch."
     );
     let _ = std::fs::remove_dir_all(&config);
+}
+
+/// Night2 (merge10 finding 4): with Nightloom's process running but its
+/// door silent, Sleep still stops on disk and says so — not "is not
+/// running".
+#[tokio::test]
+async fn sleep_says_so_when_the_app_runs_but_its_door_does_not_answer() {
+    let (config, project) = home("sleep-night2");
+    let dir = sessions(&config, &project);
+    std::fs::create_dir_all(&dir).unwrap();
+    super::APP_RUNNING.with(|c| c.set(Some(true)));
+    let id = warm_chat(&dir, "Lab", "q", "a");
+    let out = cli::run(&config, &args(&["sleep"])).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(out.stdout.contains(&id), "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("Nightloom is running but its door did not answer"),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains("is not running"), "{}", out.stdout);
+    assert!(
+        dir.join("ask")
+            .join(&id)
+            .join(crate::keep_warm::STOP_FILE)
+            .exists()
+    );
+    let _ = std::fs::remove_dir_all(&config);
+}
+
+#[test]
+fn desktop_pids_matches_the_executable_not_the_caller() {
+    let ps = "  100 /Applications/Nightloom.app/Contents/MacOS/nightloom-desktop\n  200 /bin/zsh\n  300 /x/target/debug/nightloom-desktop\n  400 /usr/bin/vim\n";
+    assert_eq!(super::desktop_pids(ps, 300), vec![100]);
+    assert_eq!(super::desktop_pids(ps, 1), vec![100, 300]);
+    assert!(super::desktop_pids("12 /bin/sh -c nightloom-desktop\n", 1).is_empty());
 }

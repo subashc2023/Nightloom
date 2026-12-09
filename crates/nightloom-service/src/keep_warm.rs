@@ -715,14 +715,33 @@ fn write_handoff_mark(dir: &Path, now: i64) {
     }
 }
 
+/// Item 1240 (finding 5, night2): whether the chat's cache is warm at
+/// `now_ms` as its folder tells it: its newest reply, or the newest ping
+/// that hit, was sent within the cache's life (the hour for the 1-hour
+/// kind, else five minutes). A chat with no timed reply is not warm.
+fn warm_on_disk(session: &Session, dir: &Path, now_ms: i64) -> bool {
+    let Some(reply) = reply_of(session) else {
+        return false;
+    };
+    let touched = read_pings(dir)
+        .iter()
+        .filter(|l| l.hit && l.error.is_none())
+        .map(|l| l.sent_ms)
+        .fold(reply.sent_ms, i64::max);
+    let life = if reply.one_hour { TTL_MS } else { 5 * 60_000 };
+    now_ms < touched + life
+}
+
 /// Item 1240: Sleep with no app running — every chat in `folders` (chats
-/// folders, each chat's keep-warm beside it in `ask/<id>/`) whose log moved
-/// within the longest hold plus the cache's hour, and whose switch is on
-/// (`default_on` for one he never set), is held stopped on disk as
-/// [`Registry::stop_until_next`] holds it, its hold dropped — so the app's
-/// next launch does not start its pings again; its next send does.
-/// Returns those chats, sorted.
+/// folders, each chat's keep-warm beside it in `ask/<id>/`) that is warm
+/// now ([`warm_on_disk`]) and whose switch is on (`default_on` for one he
+/// never set), is held stopped on disk as [`Registry::stop_until_next`]
+/// holds it, its hold dropped — so the app's next launch does not start
+/// its pings again; its next send does. A cold chat is left alone (no
+/// ping would run for it anyway). Returns those chats, sorted.
 pub fn sleep_on_disk(folders: &[PathBuf], default_on: bool, now_ms: i64) -> Vec<String> {
+    // A log older than this cannot be warm: the cheap gate before a log
+    // is opened.
     let horizon = std::time::Duration::from_millis(
         (HOLD_HOURS[HOLD_HOURS.len() - 1] as u64) * 3_600_000 + TTL_MS as u64,
     );
@@ -754,6 +773,12 @@ pub fn sleep_on_disk(folders: &[PathBuf], default_on: bool, now_ms: i64) -> Vec<
             let dir = folder.join("ask").join(&id);
             let mode = read_choice(&dir).unwrap_or(if default_on { Mode::On } else { Mode::Off });
             if mode == Mode::Off || stopped_on_disk(&dir) {
+                continue;
+            }
+            let Ok(session) = Session::load(&path) else {
+                continue;
+            };
+            if !warm_on_disk(&session, &dir, now_ms) {
                 continue;
             }
             write_stop_mark(&dir, now_ms);
@@ -2430,39 +2455,78 @@ mod tests {
         let _ = std::fs::remove_dir_all(c);
     }
 
-    /// Item 1240: Sleep with no app — a recent chat whose switch is on is
-    /// held stopped on disk (a fresh registry will not start it); an off
-    /// one, an old one and a non-log file are left.
+    /// A chat in `folder` whose last reply was sent at `sent_ms` (1-hour
+    /// cache). Its id.
+    fn timed_chat(folder: &Path, sent_ms: i64) -> String {
+        use nightloom_core::{ChatKind, ChatMode, ContentBlock, Usage};
+        let mut s = Session::start(folder, ChatMode::Normal, ChatKind::Build).unwrap();
+        s.record_user("hi");
+        s.record_assistant_timed(
+            "m",
+            vec![ContentBlock::Text { text: "ok".into() }],
+            Some("end_turn".into()),
+            Usage {
+                cache_read_tokens: Some(10),
+                ..Usage::default()
+            },
+            None,
+            chrono::DateTime::from_timestamp_millis(sent_ms).unwrap(),
+            Some(CacheTtl::OneHour),
+        );
+        s.id.clone()
+    }
+
+    /// Item 1240 (night2): Sleep with no app holds only the chats that are
+    /// warm now (a reply, or a hitting ping, inside the cache's hour) and
+    /// whose switch is on; a cold one, an off one and a non-log file are
+    /// left, and a held one is not counted twice.
     #[test]
-    fn sleep_on_disk_holds_recent_on_chats_stopped_for_the_next_launch() {
+    fn sleep_on_disk_holds_only_warm_on_chats_stopped_for_the_next_launch() {
         let folder = scratch("sleep-disk");
         let folders = vec![folder.clone()];
-        std::fs::write(folder.join("recent.jsonl"), "{}\n").unwrap();
-        std::fs::write(folder.join("offchat.jsonl"), "{}\n").unwrap();
-        std::fs::write(folder.join("notes.txt"), "x").unwrap();
-        let off_dir = folder.join("ask").join("offchat");
-        Registry::default().set_mode("offchat", &off_dir, Mode::Off, None, 0);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_millis() as i64;
-        assert_eq!(
-            sleep_on_disk(&folders, true, now),
-            vec!["recent".to_string()]
+        let warm = timed_chat(&folder, now - 20 * MIN);
+        let cold = timed_chat(&folder, now - 3 * HOUR);
+        let off = timed_chat(&folder, now - 5 * MIN);
+        let pinged = timed_chat(&folder, now - 3 * HOUR);
+        std::fs::write(folder.join("notes.txt"), "x").unwrap();
+        Registry::default().set_mode(&off, &folder.join("ask").join(&off), Mode::Off, None, 0);
+        // A ping that hit 10 minutes ago keeps an old reply's chat warm.
+        append_ping(
+            &folder.join("ask").join(&pinged),
+            &PingLine {
+                sent_ms: now - 10 * MIN,
+                cache_read: 10,
+                cache_write: 0,
+                input: 1,
+                output: 1,
+                cost_usd: None,
+                model: None,
+                context: 10,
+                hit: true,
+                error: None,
+                by: None,
+            },
         );
-        let dir = folder.join("ask").join("recent");
+        let mut want = vec![warm.clone(), pinged.clone()];
+        want.sort();
+        assert_eq!(sleep_on_disk(&folders, true, now), want);
+        let dir = folder.join("ask").join(&warm);
         assert!(dir.join(STOP_FILE).exists());
+        assert!(!folder.join("ask").join(&cold).join(STOP_FILE).exists());
         let fresh = Registry::default();
-        assert!(!fresh.wants_facts("recent", &dir));
+        assert!(!fresh.wants_facts(&warm, &dir));
         assert!(
             sleep_on_disk(&folders, true, now).is_empty(),
             "already stopped"
         );
-        // A day and more later the log is too old to be warm.
-        std::fs::write(folder.join("old.jsonl"), "{}\n").unwrap();
+        // A day and more later the logs are too old to be warm.
         assert!(sleep_on_disk(&folders, true, now + 26 * HOUR).is_empty());
         // His default off: a chat he never switched is not kept warm.
-        std::fs::write(folder.join("plain.jsonl"), "{}\n").unwrap();
+        let _plain = timed_chat(&folder, now - MIN);
         assert!(sleep_on_disk(&folders, false, now).is_empty());
         let _ = std::fs::remove_dir_all(&folder);
     }

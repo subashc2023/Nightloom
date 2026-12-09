@@ -282,7 +282,11 @@ pub fn render_slept(s: &super::Slept) -> String {
         }
         t.trim_end().to_string()
     };
-    if s.by == "disk" {
+    if s.by == "disk" && s.app_running {
+        out.push_str(
+            "\nNightloom is running but its door did not answer: the stops are on disk, and it reads them only at its next launch, so it may keep pinging until then.",
+        );
+    } else if s.by == "disk" {
         out.push_str(
             "\nNightloom is not running: the stops are on disk and hold at its next launch.",
         );
