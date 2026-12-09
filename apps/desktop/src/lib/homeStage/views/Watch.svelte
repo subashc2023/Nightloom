@@ -34,6 +34,8 @@
   import { stepsOf } from "../steps";
   import { arriveWhen, watchShape } from "../arrive";
   import { nudge } from "../tasks.svelte";
+  import WarmCard from "../../keepers/WarmCard.svelte"; // Item 1234 C: the chats kept warm, on Home
+  import { keepersPlace } from "../../keepers/place.svelte";
   import InlineMd from "../../InlineMd.svelte"; // Item 991: model-written lines draw their markdown
 
   const ui = bag("watch", { open: null as string | null, reply: null as string | null });
@@ -94,6 +96,7 @@
     {#if elsewhere}<button class="w-else inline" use:tip={"Not listed on Home\nOpens the Needs-you view"} onclick={() => (app.showNeeds = true)}><span class="w-else-t">{elsewhere}</span><span class="w-else-go">in Needs you →</span></button>{/if}
   </div>
 {/if}
+{#if keepersPlace.at === "card"}<WarmCard />{/if}
 {#if !shape.bare}
 <div class="h9-grid" class:nosteps={!shape.steps} class:onlysteps={!shape.sources && !shape.needs}>
   {#if shape.sources || shape.needs}

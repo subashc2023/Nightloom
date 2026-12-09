@@ -45,6 +45,9 @@
   import { keptIsCurrent } from "./search";
   import ProjectMenu from "./ProjectMenu.svelte";
   import HomeRow from "./HomeRow.svelte";
+  import WarmNow from "./keepers/WarmNow.svelte"; // Item 1234 B
+  import WarmPill from "./keepers/WarmPill.svelte"; // Item 1234 A
+  import { keepersPlace } from "./keepers/place.svelte";
   import Icon from "./Icon.svelte";
   import { runMenuCommand } from "./state/menu.svelte";
   import DisableDialog from "./DisableDialog.svelte";
@@ -202,6 +205,7 @@
 >
   <!-- Item 763 (H1): Home, pinned first above the projects. -->
   <HomeRow />
+  {#if keepersPlace.at === "section"}<WarmNow />{/if}
   <div class="project">
     <button
       class="chip"
@@ -819,6 +823,7 @@
   {/if}
 
   <div class="side-foot">
+    {#if keepersPlace.at === "pill"}<WarmPill />{/if}
     <!-- New terminal, moved here from the top bar (2026-09-18, his words). -->
     <TerminalButton variant="foot" />
     <!-- His feedback to the agent (item 805); also Nightloom ▸ Send Feedback… and ⌘K. -->
