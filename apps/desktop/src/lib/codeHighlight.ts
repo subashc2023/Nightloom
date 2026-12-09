@@ -28,6 +28,9 @@ import swift from "highlight.js/lib/languages/swift";
 import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
+import x86asm from "highlight.js/lib/languages/x86asm";
+import mipsasm from "highlight.js/lib/languages/mipsasm";
+import armasm from "highlight.js/lib/languages/armasm";
 import "./codeHighlight.css";
 
 /** The languages the box knows, in the label menu's order: the fence's
@@ -48,8 +51,21 @@ export const LANGUAGES: { id: string; label: string; hl: string }[] = [
   { id: "json", label: "JSON", hl: "json" },
   { id: "html", label: "HTML", hl: "xml" },
   { id: "css", label: "CSS", hl: "css" },
+  // Item 1235: assembly. Last in the menu, and never guessed (`NEVER_GUESSED`).
+  { id: "x86asm", label: "x86 Assembly", hl: "x86asm" },
+  { id: "mipsasm", label: "MIPS Assembly", hl: "mipsasm" },
+  { id: "armasm", label: "ARM Assembly", hl: "armasm" },
 ];
 
+/** Fence words for assembly that highlight.js does not know as aliases
+ *  (item 1235). `mips` and `arm` are highlight.js's own. */
+const ALIASES: Record<string, string> = {
+  asm: "x86asm", nasm: "x86asm", masm: "x86asm", gas: "x86asm", x86: "x86asm", s: "x86asm",
+};
+
+/** Languages only ever named, never guessed from a paste (item 1235): an
+ *  assembly grammar scores on any line of `word reg, reg` prose or code. */
+const NEVER_GUESSED = new Set(["x86asm", "mipsasm", "armasm"]);
 /** Languages a file tab colours that the chat's code boxes do not offer
  *  (item 380): registered with highlight.js but kept out of `LANGUAGES`, so
  *  the label menu, `languageOf` and `guessLanguage` are what they were.
@@ -58,6 +74,7 @@ const FILE_ONLY = { ini, latex, markdown, yaml };
 
 const DEFS: Record<string, Parameters<typeof hljs.registerLanguage>[1]> = {
   bash, c, cpp, css, go, java, javascript, json, kotlin, python, rust, sql, swift, typescript, xml,
+  x86asm, mipsasm, armasm,
   ...FILE_ONLY,
 };
 for (const [name, def] of Object.entries(DEFS)) hljs.registerLanguage(name, def);
@@ -65,8 +82,9 @@ for (const [name, def] of Object.entries(DEFS)) hljs.registerLanguage(name, def)
 /** A fence's info string (`py`, `c++`, `Python`, `ts`) as one of
  *  `LANGUAGES`, or null when the box does not know it. */
 export function languageOf(info: string): (typeof LANGUAGES)[number] | null {
-  const word = info.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
-  if (!word) return null;
+  const typed = info.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  if (!typed) return null;
+  const word = ALIASES[typed] ?? typed;
   const direct = LANGUAGES.find((l) => l.id === word || l.label.toLowerCase() === word);
   if (direct) return direct;
   const hl = hljs.getLanguage(word);
@@ -165,7 +183,7 @@ export function segmentLines(segs: Seg[]): Seg[][] {
 
 /** highlight.js's guess over the box's languages, with its confidence. */
 export function guessLanguage(code: string): { id: string; relevance: number } | null {
-  const r = hljs.highlightAuto(code, LANGUAGES.map((l) => l.hl));
+  const r = hljs.highlightAuto(code, LANGUAGES.filter((l) => !NEVER_GUESSED.has(l.hl)).map((l) => l.hl));
   if (!r.language) return null;
   const lang = LANGUAGES.find((l) => hljs.getLanguage(l.hl) === hljs.getLanguage(r.language!));
   return lang ? { id: lang.id, relevance: r.relevance } : null;
@@ -194,6 +212,7 @@ const BY_EXTENSION: Record<string, string> = {
   yaml: "yaml", yml: "yaml",
   toml: "ini", ini: "ini", cfg: "ini",
   md: "markdown", markdown: "markdown",
+  asm: "x86asm", s: "x86asm", nasm: "x86asm",
 };
 
 /** highlight.js's language for the file at `path`, by its extension; null

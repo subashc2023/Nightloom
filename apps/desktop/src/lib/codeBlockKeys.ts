@@ -443,7 +443,7 @@ const COMMENT_GROUPS: [string, CommentTokens][] = [
     { open: "//" },
   ],
   [
-    "python py py3 python3 ipython sh bash zsh shell console fish ksh ruby rb yaml yml toml perl pl r rscript powershell ps1 pwsh make makefile mk dockerfile docker cmake elixir ex exs nim julia jl tcl coffee coffeescript graphql gql nix crystal cr awk gdscript conf properties starlark bzl",
+    "mips mipsasm python py py3 python3 ipython sh bash zsh shell console fish ksh ruby rb yaml yml toml perl pl r rscript powershell ps1 pwsh make makefile mk dockerfile docker cmake elixir ex exs nim julia jl tcl coffee coffeescript graphql gql nix crystal cr awk gdscript conf properties starlark bzl",
     { open: "#" },
   ],
   ["sql mysql postgres postgresql psql pgsql plsql sqlite tsql lua haskell hs elm ada vhdl applescript purescript idris agda", { open: "--" }],
