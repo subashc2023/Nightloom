@@ -203,6 +203,9 @@ export const BASELINE: readonly string[] = [
 /** Test files added after 2026-11-25 allowed to read `.svelte` source because
  * what they check is the markup itself: path relative to `src/`, and why. */
 export const MARKUP_TESTS: Readonly<Record<string, string>> = {
+  // Item 1234: where the warm read-out is mounted (the sidebar's foot, above Terminal; no placement switch left) and
+  // the list's rows and buttons are markup; the logic is tested by mounting WarmPill and through keepWarm.svelte.
+  "lib/keepers/warmPill1234.dom.test.ts": "the read-out's place in Sidebar and KeepersList's rows are markup (item 1234)",
   // Item 1122: the bug was a class collision between scoped and global CSS (.lk) — the check is the class names and rules.
   "lib/keyRow1122.test.ts": "the key row's class and app.css's AskLock rule are markup and CSS (item 1122)",
   // Item 1084: one case checks MidTurnBubble's wiring (the waiting bubble notes on leaving, the delivered one runs landMid unless a Send now flight lands); the logic itself is tested through midBrighten.ts.
