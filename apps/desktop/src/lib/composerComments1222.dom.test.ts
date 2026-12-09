@@ -13,9 +13,12 @@ vi.hoisted(() => {
   (globalThis as { __NIGHTLOOM_PLATFORM__?: string }).__NIGHTLOOM_PLATFORM__ = "macos";
 });
 const calls = vi.hoisted(() => [] as { cmd: string; args: unknown }[]);
+// Item 1236: a test may answer a command (the compaction price, the cache rates); the rest reject.
+const answers = vi.hoisted(() => ({}) as Record<string, unknown>);
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (cmd: string, args: unknown) => {
     calls.push({ cmd, args });
+    if (cmd in answers) return answers[cmd];
     return Promise.reject(new Error("no backend"));
   },
 }));
@@ -43,6 +46,9 @@ beforeEach(() => {
   app.connection = { engine: "claude-code", contextLimit: 1_000_000 } as never;
   // His still: a 213k chat whose 1-hour cache lapsed (the reply went 2 h ago).
   calls.length = 0;
+  for (const k of Object.keys(answers)) delete answers[k];
+  // The rates are read once per model per file (`cacheRates.svelte.ts`), so every test answers them.
+  answers.cache_rates = { model: "claude-opus-5-5", read: 0.5, write_1h: 10, write_5m: 6.25, source: "rates", pings: 0 };
   app.events = [
     // A Claude Code session has run, so the chat can compact (compactBlock's "nothing to compact yet" is off).
     { event: "agent_session", id: "sess-1222", at: ago(122) },
@@ -126,5 +132,33 @@ describe("1227: the cold bar leads with Compact", () => {
     const call = calls.find((c) => c.cmd === "compact_claude");
     expect(call, "compact_claude invoked").toBeTruthy();
     expect(call!.args).toMatchObject({ chat: CHAT, trigger: "click", surface: "mac" });
+  });
+});
+
+/*
+ * Item 1236 (blocker 2596, his "as long as it's been measured so that that changes over time"): Compact carries the
+ * measured price — the median ledger cost logged here plus the next send's write of the smaller cache, at the rates
+ * the bar's neighbours use — and a plain "Compact" under three logged compactions.
+ */
+describe("1236: Compact shows a measured price", () => {
+  async function settled(): Promise<HTMLElement> {
+    const host = await box();
+    for (let i = 0; i < 4; i++) {
+      await new Promise((r) => setTimeout(r, 0));
+      flushSync();
+    }
+    return host;
+  }
+  it("reads Compact (≈ $X) from three or more compactions, and says what it is made of", async () => {
+    answers.compact_price = { compactions: 4, ledger_usd: 0.4, next_tokens: 12_000, measured_turns: 1 };
+    const host = await settled();
+    const btn = host.querySelector<HTMLButtonElement>("[data-cold-compact]")!;
+    expect(calls.some((c) => c.cmd === "compact_price")).toBe(true);
+    expect(btn.textContent?.trim()).toBe("Compact (≈ $0.52)");
+  });
+  it("stays a plain Compact under three compactions", async () => {
+    answers.compact_price = { compactions: 2, ledger_usd: null, next_tokens: null, measured_turns: 0 };
+    const host = await settled();
+    expect(host.querySelector("[data-cold-compact]")!.textContent?.trim()).toBe("Compact");
   });
 });

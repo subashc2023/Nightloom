@@ -1219,6 +1219,89 @@ pub fn report(dir: &Path, since: Option<DateTime<Utc>>) -> String {
     out
 }
 
+/// Item 1236: the newest done compactions the cold bar's price reads.
+pub const PRICE_RECENT: usize = 20;
+/// Under this many, the button says a plain "Compact" (his "as long as it's
+/// been measured", blocker 2596).
+pub const PRICE_MIN: usize = 3;
+/// The seed's characters per token when no first turn was measured: the
+/// service's own prose estimate (`agent::translate`), which runs high.
+pub const SEED_CHARS_PER_TOKEN: u64 = 3;
+
+/// Item 1236: what a compaction has cost here, for the cache-cold bar's
+/// "Compact (≈ $X)". The ledger's own cost is measured on every compaction;
+/// the next message's write is the first turn's measured prompt when one was
+/// logged, else the seed's size. Medians over the newest [`PRICE_RECENT`]
+/// done compactions, so the figure moves as compactions log.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PriceFacts {
+    /// Done compactions with a ledger cost, among the newest [`PRICE_RECENT`].
+    pub compactions: usize,
+    /// Median ledger cost (dollars); `None` under [`PRICE_MIN`].
+    pub ledger_usd: Option<f64>,
+    /// Median tokens the first message after a compaction writes.
+    pub next_tokens: Option<u64>,
+    /// Of those compactions, how many had a measured first turn (the rest
+    /// read the seed's size).
+    pub measured_turns: usize,
+}
+
+fn median_f(mut v: Vec<f64>) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    let m = v.len() / 2;
+    Some(if v.len() % 2 == 1 {
+        v[m]
+    } else {
+        (v[m - 1] + v[m]) / 2.0
+    })
+}
+
+/// [`PriceFacts`] from `lines` (oldest first, as [`read_all`] gives them).
+pub fn price_facts_of(lines: &[Line]) -> PriceFacts {
+    let done: Vec<&CompactionLine> = lines
+        .iter()
+        .filter_map(|l| match l {
+            Line::Compaction(c) if c.ok && c.request.cost_usd.is_some() => Some(c.as_ref()),
+            _ => None,
+        })
+        .collect();
+    let recent = &done[done.len().saturating_sub(PRICE_RECENT)..];
+    let mut facts = PriceFacts {
+        compactions: recent.len(),
+        ..Default::default()
+    };
+    if recent.len() < PRICE_MIN {
+        return facts;
+    }
+    let mut tokens = Vec::with_capacity(recent.len());
+    for c in recent {
+        // The first turn on this compaction that went through: its whole prompt.
+        let first = lines.iter().find_map(|l| match l {
+            Line::Turn(t) if t.chat == c.chat && t.n == c.n && t.nth == 1 && t.outcome == "ok" => {
+                let prompt = t.input_tokens + t.cache_read_tokens + t.cache_write_tokens;
+                (prompt > 0).then_some(prompt)
+            }
+            _ => None,
+        });
+        if first.is_some() {
+            facts.measured_turns += 1;
+        }
+        let t = first.unwrap_or_else(|| (c.seed_chars as u64).div_ceil(SEED_CHARS_PER_TOKEN));
+        tokens.push(t as f64);
+    }
+    facts.ledger_usd = median_f(recent.iter().filter_map(|c| c.request.cost_usd).collect());
+    facts.next_tokens = median_f(tokens).map(|t| t.round() as u64);
+    facts
+}
+
+/// [`price_facts_of`] on everything under `dir`.
+pub fn price_facts(dir: &Path) -> PriceFacts {
+    price_facts_of(&read_all(dir))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1747,5 +1830,62 @@ mod tests {
             miss_labels("short", &["short"]).is_empty(),
             "under 20 characters is no repeat"
         );
+    }
+
+    /// Item 1236: medians over done compactions; a measured first turn
+    /// beats the seed's size; under three, no figure.
+    #[test]
+    fn price_facts_take_medians_of_done_compactions() {
+        let at = Utc.with_ymd_and_hms(2026, 12, 9, 0, 0, 0).unwrap();
+        let comp = |chat: &str, n: usize, cost: f64, seed: usize, ok: bool| {
+            Line::Compaction(Box::new(CompactionLine {
+                at,
+                chat: chat.into(),
+                n,
+                ok,
+                seed_chars: seed,
+                request: Request {
+                    cost_usd: Some(cost),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }))
+        };
+        let mut lines = vec![
+            comp("a", 1, 0.60, 30_000, true),
+            comp("b", 1, 0.20, 33_000, true),
+            comp("c", 1, 9.00, 1, false),
+        ];
+        let few = price_facts_of(&lines);
+        assert_eq!(few.compactions, 2);
+        assert_eq!(few.ledger_usd, None, "under three: no figure");
+        lines.push(comp("a", 2, 0.10, 36_000, true));
+        lines.push(Line::Turn(TurnLine {
+            at,
+            chat: "a".into(),
+            n: 2,
+            nth: 1,
+            input_tokens: 5,
+            cache_read_tokens: 0,
+            cache_write_tokens: 40_000,
+            outcome: "ok".into(),
+            ..Default::default()
+        }));
+        // A stopped first turn is no measurement.
+        lines.push(Line::Turn(TurnLine {
+            at,
+            chat: "b".into(),
+            n: 1,
+            nth: 1,
+            cache_write_tokens: 99_000,
+            outcome: "stopped".into(),
+            ..Default::default()
+        }));
+        let f = price_facts_of(&lines);
+        assert_eq!(f.compactions, 3, "the failed one is left out");
+        assert_eq!(f.ledger_usd, Some(0.20));
+        assert_eq!(f.measured_turns, 1);
+        // Seeds 30k and 33k chars → 10k and 11k tokens; the measured 40,005.
+        assert_eq!(f.next_tokens, Some(11_000));
     }
 }

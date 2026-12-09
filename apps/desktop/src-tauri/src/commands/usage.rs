@@ -488,6 +488,21 @@ pub(crate) async fn cache_rates_for(
         .map_err(|e| format!("reading the cache rates failed: {e}"))
 }
 
+/// Item 1236: what a compaction has cost here, for the cache-cold bar's
+/// "Compact (≈ $X)" (`compact_telemetry::price_facts`). Reads only, on the
+/// blocking pool; no telemetry folder is zero compactions.
+#[tauri::command]
+pub(crate) async fn compact_price()
+-> Result<nightloom_service::compact_telemetry::PriceFacts, String> {
+    tokio::task::spawn_blocking(|| {
+        nightloom_service::compact_telemetry::default_dir()
+            .map(|d| nightloom_service::compact_telemetry::price_facts(&d))
+            .unwrap_or_default()
+    })
+    .await
+    .map_err(|e| format!("reading the compaction prices failed: {e}"))
+}
+
 /// The plan's figure refreshed through the CLI's print-mode `/usage` when
 /// the files are over a minute old (nightshift backlog 166, blocker 264):
 /// exact, zero tokens, ~12 s. The front end calls it every five minutes

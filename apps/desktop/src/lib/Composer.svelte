@@ -126,6 +126,8 @@
   import { nextModelLabel, nextModelMenu, nextModelRows, setNextModel } from "./nextChatModel.svelte";
   // Item 768: wrap up while warm; one chip on return to a cold big chat.
   import { chipCosts, coldButtons, coldChipShows, coldTip, coldTitle, contextOf, sentToast, warmDetail, warmTitle, warmWrapAct } from "./warmWrap";
+  import { compactPrice, compactPriceLabel, compactPriceTip } from "./compactPrice";
+  import { compactFacts, loadCompactFacts } from "./compactPrice.svelte";
   import { actedOn, keepCold, keptCold, markActed, warmWrap } from "./warmWrap.svelte";
   // Item 618b: the row's look (Settings → Appearance → Composer row), stamped on the root; rules in src/composerRow.css.
   import { composerRow } from "./composerRow.svelte";
@@ -4502,6 +4504,15 @@
   const coldCcShown = $derived(compactShown(coldCcFacts));
   const coldCcState = $derived(wwChat ? compacting[wwChat] : undefined);
   const coldCcBlock = $derived(compactBlock(coldCcFacts, coldCcState));
+  // Item 1236 (blocker 2596): Compact shows its measured price — the median ledger cost of the compactions logged
+  // here plus the next send's write of the smaller cache, at the rates its neighbours use. Read again each time the
+  // bar comes up and as a compaction here finishes, so the figure moves as compactions log.
+  $effect(() => {
+    if (coldChip && coldCcShown) void untrack(() => loadCompactFacts(true));
+  });
+  $effect(() => {
+    if (coldCcState?.stage === "done") void untrack(() => loadCompactFacts(true));
+  });
   function compactCold(): void {
     const chat = wwChat;
     if (!chat || coldCcBlock) return;
@@ -4578,6 +4589,8 @@
     if (targetModel && onClaudeCode) void loadCacheRates(targetModel);
   });
   const targetRates = $derived(onClaudeCode ? cacheRatesOf(targetModel) : ratesFromPrice(app.connection?.price));
+  // Item 1236: the cold bar's Compact price, here because it needs `targetRates`.
+  const coldCcPrice = $derived(coldCcShown ? compactPrice(compactFacts(), targetRates) : null);
   const layerChange = $derived(cacheBuilt ? layerChangeSinceCache(app.events) : null);
   /** A change pending on a cold cache: costs nothing extra (the chip says so). */
   const coldPending = $derived(
@@ -5186,7 +5199,7 @@
       <strong class="handoff-min-title" use:tip={coldTip(wwCosts, targetRates)}>{coldTitle(wwContext, switchName)}</strong>
       <span class="spacer"></span>
       {#if coldCcShown}
-        <button class="ns-btn accent small fil-go" data-cold-compact class:sending={coldCcState?.stage === "running"} disabled={!!coldCcBlock} aria-busy={coldCcState?.stage === "running"} use:tip={coldCcBlock ?? compactTip(app.connection?.engine)} onclick={compactCold}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{compactLabel(coldCcState)}</button>
+        <button class="ns-btn accent small fil-go" data-cold-compact class:sending={coldCcState?.stage === "running"} disabled={!!coldCcBlock} aria-busy={coldCcState?.stage === "running"} use:tip={coldCcBlock ?? compactPriceTip(coldCcPrice, compactTip(app.connection?.engine))} onclick={compactCold}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{compactPriceLabel(compactLabel(coldCcState), coldCcPrice, coldCcState?.stage === "running")}</button>
         <button class="ns-btn ghost small" data-cold-handoff class:sending={wrapSending} disabled={app.busy || !wrapUpText.trim()} use:tip={"Send the wrap-up; the next chat starts small"} onclick={(e) => void sendWrapUpNow(e.currentTarget)}>{coldWords.handoff}</button>
       {:else}
         <button class="ns-btn accent small fil-go" data-cold-handoff class:sending={wrapSending} disabled={app.busy || !wrapUpText.trim()} use:tip={"Send the wrap-up; the next chat starts small"} onclick={(e) => void sendWrapUpNow(e.currentTarget)}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{coldWords.handoff}</button>
