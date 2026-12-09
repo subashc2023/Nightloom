@@ -148,6 +148,7 @@
   import { browserEnv, pushHost, refreshPush, supportHere, syncBadge, watchPushTaps } from "./push";
   import { VIEW_BEAT_MS, ViewingTracker, viewSay, viewedChat } from "./viewing";
   import { Hand, atEnd } from "./hand";
+  import { sendJumps } from "../lib/sendScroll";
   import { NEVER_STARTED, loadUnsettled, sameCount, saveUnsettled, settle, withOut, type Unsettled } from "./unsettled";
   import { NOTIFICATIONS_ROW, PUSH_SHEET, pushOpened } from "./pushSheet";
   import ContextSheet from "./ContextSheet.svelte";
@@ -2206,6 +2207,18 @@
     return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
   }
 
+  /**
+   * Item 1239: a Send keeps his place unless he is close to the foot — the
+   * Mac's rule exactly (`sendJumps`, item 313: within one screen height of
+   * the bottom), read just before his bubble is drawn. ~~Every send went to
+   * the end~~ (his words: "if i sent a msg then it auto scrolled me down to
+   * the bottom").
+   */
+  function sendLands(): boolean {
+    if (!scroller) return true;
+    return sendJumps(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight, scroller.clientHeight);
+  }
+
   /** After the DOM has the new rows (a tick, not a frame: a page in the
    *  background gets no frames, and it should still land at the end). */
   function scrollToEnd() {
@@ -2347,6 +2360,7 @@
       // already, but it has not moved.
       launch("phone", box);
       unsettle(chatId, text);
+      const lands = sendLands();
       // Drawn at once rather than after the log's re-read: his message is
       // the one thing on the page he already knows the text of.
       events = [
@@ -2359,7 +2373,7 @@
           ...(documents.length > 0 ? { documents } : {}),
         },
       ];
-      scrollToEnd();
+      if (lands) scrollToEnd();
     } catch (e) {
       // Nothing sent: the photos go back into the composer.
       photos = [...sentPhotos, ...photos];
@@ -2631,6 +2645,7 @@
       // its next step (and holds it for the turn's end only when it cannot).
       note(status === "queued" ? (chatRole === "away" ? "Sent to Away — it goes when its turn ends" : "Sent to the Mac mid-turn — Claude takes it as soon as it can") : `Sent to ${chatRole === "away" ? "Away" : "the Mac"}`);
       if (status !== "queued") unsettle(chatId, text);
+      const lands = sendLands();
       events = [
         ...events,
         {
@@ -2641,7 +2656,7 @@
           ...(documents.length > 0 ? { documents } : {}),
         },
       ];
-      scrollToEnd();
+      if (lands) scrollToEnd();
     } catch (e) {
       photos = [...sentPhotos, ...photos];
       endSending(flying);
@@ -2720,8 +2735,9 @@
       if (went === chatId) {
         live = emptyTurn();
         unsettle(chatId, next.text);
+        const lands = sendLands();
         events = [...events, { event: "user_message", text: next.text, at: new Date().toISOString() }];
-        scrollToEnd();
+        if (lands) scrollToEnd();
       }
     } catch (e) {
       // Refused (A30): the row says so and offers Retry; it is not tried
@@ -3473,9 +3489,10 @@
         note("The Mac is mid-turn — the council goes when it ends");
         return true;
       }
+      const lands = sendLands();
       live = emptyTurn();
       events = [...events, { event: "user_message", text, at: new Date().toISOString() }];
-      scrollToEnd();
+      if (lands) scrollToEnd();
       note(`Asked ${council.seats.length} seats`);
       return true;
     } catch (e) {
