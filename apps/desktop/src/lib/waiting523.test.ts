@@ -129,7 +129,7 @@ describe("523: a click jumps straight to the card", () => {
 
 describe("523: where it is drawn", () => {
   it("in the toasts' own corner, under them; every prompt card reports whether it is in view", () => {
-    expect(appSource).toMatch(/<div class="toasts">[\s\S]*<WaitingNotices \/>\s*<\/div>/);
+    expect(appSource).toMatch(/<div class="toasts"[^>]*>[\s\S]*<WaitingNotices \/>\s*<\/div>/);
     expect((promptSource.match(/use:trackCard=\{req\.id\}/g) ?? []).length).toBe(4);
     expect(playwrightSource).toContain("use:trackCard={req.id}");
     expect(noticesSource).toContain("prefers-reduced-motion: reduce");
