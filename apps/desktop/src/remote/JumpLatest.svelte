@@ -30,6 +30,12 @@
     <span class="jl-dots" aria-hidden="true"><i><b></b></i><i><b></b></i><i><b></b></i></span>
     <svg class="jl-arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>
   </button>
+{:else if look === "B"}
+  <!-- B: the ⌄ by the thumb (right edge, above the box), with how many arrived below; live while a reply streams. -->
+  <button class="jl jl-b p2-g p2-gi" class:shown class:speaking data-jump-latest="B" aria-label={label} aria-hidden={!shown} tabindex={shown ? 0 : -1} onclick={onjump}>
+    <svg class="jl-arrow jl-b-arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>
+    {#if count > 0}<span class="p2-badge" class:b-chats={speaking}>{count > 9 ? "9+" : count}</span>{/if}
+  </button>
 {/if}
 
 <style>
@@ -58,6 +64,47 @@
   }
   .jl-a.shown:active {
     transform: translate(-50%, 0) scale(0.93);
+  }
+  .jl-b {
+    right: 14px;
+    transform: translateY(6px);
+  }
+  .jl-b.shown {
+    transform: none;
+  }
+  .jl-b.shown:active {
+    transform: scale(0.93);
+  }
+  /* A reply still coming: the live colour's ring breathes round the glass (the drawer's running node, `.p2-nd.live`). */
+  .jl-b.speaking {
+    border-color: var(--p2-signal);
+    box-shadow:
+      0 0 0 3px var(--p2-signal-soft),
+      0 0 9px var(--p2-signal),
+      0 8px 22px rgba(0, 0, 0, 0.32);
+    color: var(--p2-signal);
+  }
+  .jl-b.shown.speaking {
+    animation: jl-ring 1.6s ease-in-out infinite;
+  }
+  @keyframes jl-ring {
+    0%,
+    100% {
+      box-shadow:
+        0 0 0 3px var(--p2-signal-soft),
+        0 0 9px var(--p2-signal),
+        0 8px 22px rgba(0, 0, 0, 0.32);
+    }
+    50% {
+      box-shadow:
+        0 0 0 6px transparent,
+        0 0 3px var(--p2-signal),
+        0 8px 22px rgba(0, 0, 0, 0.32);
+    }
+  }
+  .jl-b .jl-b-arrow {
+    opacity: 1;
+    transform: none;
   }
   .jl-arrow {
     width: 20px;
@@ -99,18 +146,18 @@
   .jl-dots i:nth-child(2) b {
     transform: scale(0.7);
   }
-  .speaking .jl-dots {
+  .jl-a.speaking .jl-dots {
     opacity: 1;
   }
-  .speaking .jl-arrow {
+  .jl-a.speaking .jl-arrow {
     opacity: 0;
     transform: translateY(-4px) scale(0.4);
   }
   /* A press gathers the dots into the ⌄, as the Mac's hover does. */
-  .speaking:active .jl-dots {
+  .jl-a.speaking:active .jl-dots {
     opacity: 0;
   }
-  .speaking:active .jl-arrow {
+  .jl-a.speaking:active .jl-arrow {
     opacity: 1;
     transform: none;
   }
@@ -137,7 +184,8 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .shown.speaking .jl-dots b {
+    .shown.speaking .jl-dots b,
+    .jl-b.shown.speaking {
       animation: none;
     }
     .jl,
