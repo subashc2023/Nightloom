@@ -1764,16 +1764,22 @@
     const stop = () => (mine = false);
     el?.addEventListener("touchstart", stop, { once: true, passive: true });
     el?.addEventListener("wheel", stop, { once: true, passive: true });
+    let found = false;
     const put = () => {
       if (finger.on(performance.now())) mine = false; // item 1171
       if (!mine || gen !== pinGen || !el || scroller !== el) return;
       const row = el.querySelector<HTMLElement>(`[data-row="${p.row}"]`);
       if (!row) return;
+      found = true;
       el.scrollTop += scrollBy(p, row.getBoundingClientRect().top - el.getBoundingClientRect().top);
     };
     void tick().then(() => {
       put();
-      requestAnimationFrame(put);
+      // merge9 review: his row is gone (a Rewind or compaction since): the end, as before 1239, never the top.
+      requestAnimationFrame(() => {
+        put();
+        if (!found && mine && gen === pinGen && scroller === el) pinToEnd();
+      });
       for (const ms of [120, 400, 900, 1500]) setTimeout(put, ms);
     });
   }
