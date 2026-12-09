@@ -512,10 +512,14 @@ pub fn sleep_all(app: &AppHandle) -> Option<Vec<String>> {
 pub fn woken(app: &AppHandle, chat: &str) {
     let pushed = {
         let mut s = shell();
-        let owed = s.owed.remove(chat);
-        if s.owed.len() == 1 && s.owed.contains(OWED_ALL) {
-            s.owed.remove(OWED_ALL);
+        // merge10 review: "*" is expanded to the chats held now before this
+        // one is taken out — left as "*", `settle` would expand it to every
+        // held chat, this woken one included, and release it after all.
+        if s.owed.remove(OWED_ALL) {
+            let held: Vec<String> = s.held.keys().filter(|c| *c != chat).cloned().collect();
+            s.owed.extend(held);
         }
+        let owed = s.owed.remove(chat);
         save_owed(&s.owed);
         if owed && s.held.contains_key(chat) {
             return;
