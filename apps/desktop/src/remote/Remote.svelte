@@ -148,6 +148,9 @@
   import { browserEnv, pushHost, refreshPush, supportHere, syncBadge, watchPushTaps } from "./push";
   import { VIEW_BEAT_MS, ViewingTracker, viewSay, viewedChat } from "./viewing";
   import { Hand, atEnd } from "./hand";
+  import { sendJumps } from "../lib/sendScroll";
+  import { chatPlaceOf, loadChatPlaces, saveChatPlaces, withChatPlace } from "./chatPlaces";
+  import { boxAfterRewind, rewoundText } from "./rewindBack";
   import { NEVER_STARTED, loadUnsettled, sameCount, saveUnsettled, settle, withOut, type Unsettled } from "./unsettled";
   import { NOTIFICATIONS_ROW, PUSH_SHEET, pushOpened } from "./pushSheet";
   import ContextSheet from "./ContextSheet.svelte";
@@ -1733,6 +1736,24 @@
     location.reload();
   }
 
+  /** Item 1239: each chat's reading place (`chatPlaces.ts`), so switching back lands where he was. */
+  let chatPlaces = loadChatPlaces();
+  let chatPlaceFrame = 0;
+  let chatPlaceSave: ReturnType<typeof setTimeout> | null = null;
+  /** The transcript scrolled (by him or the page): this chat's place, once its rows are drawn. */
+  function keepChatPlace() {
+    if (chatPlaceFrame) return;
+    const id = chatId;
+    chatPlaceFrame = requestAnimationFrame(() => {
+      chatPlaceFrame = 0;
+      // Not while a chat's log is still being read (an empty list is no place of his), nor after a switch.
+      if (!id || chatId !== id || !scroller || events.length === 0) return;
+      chatPlaces = withChatPlace(chatPlaces, id, scrollPlace(rowBoxes(), nearBottom()));
+      if (chatPlaceSave) clearTimeout(chatPlaceSave);
+      chatPlaceSave = setTimeout(() => saveChatPlaces(chatPlaces), 400);
+    });
+  }
+
   /** The transcript back where he was reading: the kept row at its offset,
    *  again as the rows settle, until he touches the list. */
   function restoreScroll(p: ScrollPlace) {
@@ -1946,7 +1967,10 @@
     enterFrom = 0;
     draft = loadDraft(draftKey(id, null));
     void grow();
+    // Item 1239: where he left this chat — the end (as ever) when he was at it, else his row.
+    const kept = chatPlaceOf(chatPlaces, id);
     await refreshTranscript(true);
+    if (kept && !kept.atEnd && chatId === id) restoreScroll(kept);
     if (chatHost !== active) void refreshOther();
     // Item 1014: the pill follows a model changed on the Mac since the last read.
     void readRail();
@@ -2206,6 +2230,20 @@
     return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
   }
 
+  /**
+   * Item 1239: a Send keeps his place unless he is close to the foot — the
+   * Mac's rule exactly (`sendJumps`, item 313: within one screen height of
+   * the bottom), read just before his bubble is drawn. ~~Every send went to
+   * the end~~ (his words: "if i sent a msg then it auto scrolled me down to
+   * the bottom"). One that lands goes there at once and holds the foot while
+   * what the Send changed settles (`pinToEnd`: the Mac's instant land and
+   * its 1206 settle window), until his finger takes the list.
+   */
+  function sendLands(): boolean {
+    if (!scroller) return true;
+    return sendJumps(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight, scroller.clientHeight);
+  }
+
   /** After the DOM has the new rows (a tick, not a frame: a page in the
    *  background gets no frames, and it should still land at the end). */
   function scrollToEnd() {
@@ -2347,6 +2385,7 @@
       // already, but it has not moved.
       launch("phone", box);
       unsettle(chatId, text);
+      const lands = sendLands();
       // Drawn at once rather than after the log's re-read: his message is
       // the one thing on the page he already knows the text of.
       events = [
@@ -2359,7 +2398,7 @@
           ...(documents.length > 0 ? { documents } : {}),
         },
       ];
-      scrollToEnd();
+      if (lands) pinToEnd();
     } catch (e) {
       // Nothing sent: the photos go back into the composer.
       photos = [...sentPhotos, ...photos];
@@ -2450,7 +2489,9 @@
           }
         }
         if (at < 0) return note("Nothing to rewind");
-        if (await act([{ op: "rewind", to: at }], "Rewound")) setDraft("");
+        // Item 1239: the box held only "/rewind" — the message takes its place (the Mac's 247).
+        const back = rewoundText($state.snapshot(events) as SessionEvent[], [{ op: "rewind", to: at }]);
+        if (await act([{ op: "rewind", to: at }], "Rewound")) setDraft(back ?? "");
         return;
       }
       case "context": {
@@ -2631,6 +2672,7 @@
       // its next step (and holds it for the turn's end only when it cannot).
       note(status === "queued" ? (chatRole === "away" ? "Sent to Away — it goes when its turn ends" : "Sent to the Mac mid-turn — Claude takes it as soon as it can") : `Sent to ${chatRole === "away" ? "Away" : "the Mac"}`);
       if (status !== "queued") unsettle(chatId, text);
+      const lands = sendLands();
       events = [
         ...events,
         {
@@ -2641,7 +2683,7 @@
           ...(documents.length > 0 ? { documents } : {}),
         },
       ];
-      scrollToEnd();
+      if (lands) pinToEnd();
     } catch (e) {
       photos = [...sentPhotos, ...photos];
       endSending(flying);
@@ -2720,8 +2762,9 @@
       if (went === chatId) {
         live = emptyTurn();
         unsettle(chatId, next.text);
+        const lands = sendLands();
         events = [...events, { event: "user_message", text: next.text, at: new Date().toISOString() }];
-        scrollToEnd();
+        if (lands) pinToEnd();
       }
     } catch (e) {
       // Refused (A30): the row says so and offers Retry; it is not tried
@@ -2840,6 +2883,16 @@
   async function act(actions: ChatAction[], label: string, starts = false): Promise<boolean> {
     if (!chatId) return false;
     return actOn(chatId, sendProject, actions, label, starts);
+  }
+
+  /** Item 1239: the message menu's actions — a Rewind that drops one of his messages puts its text back in the
+   *  box, after anything he had typed there (`rewindBack.ts`, the Mac's 247). */
+  async function menuAct(actions: ChatAction[], label: string, starts = false): Promise<boolean> {
+    const chat = chatId;
+    const back = rewoundText($state.snapshot(events) as SessionEvent[], actions);
+    const ok = await act(actions, label, starts);
+    if (ok && back !== null && chatId === chat) setDraft(boxAfterRewind(draft, back));
+    return ok;
   }
 
   /** The project whose list holds `chat`, as far as the drawer has read
@@ -3473,9 +3526,10 @@
         note("The Mac is mid-turn — the council goes when it ends");
         return true;
       }
+      const lands = sendLands();
       live = emptyTurn();
       events = [...events, { event: "user_message", text, at: new Date().toISOString() }];
-      scrollToEnd();
+      if (lands) pinToEnd();
       note(`Asked ${council.seats.length} seats`);
       return true;
     } catch (e) {
@@ -4716,7 +4770,7 @@
       <!-- Wave 2C: a swipe right from the left edge opens the drawer. -->
       <div class="edge" use:drag={edgeDrag} aria-hidden="true"></div>
     {/if}
-    <main class="chat" bind:this={scroller} use:pull={{ where: "chat", fn: pullChat }}>
+    <main class="chat" bind:this={scroller} onscroll={keepChatPlace} use:pull={{ where: "chat", fn: pullChat }}>
       <!-- 300 A6: the transcript moves down with the finger and the
            spinner sits in the gap it opens (iOS's own pull, `inferred`),
            then the gap closes and nothing is left under the bar. -->
@@ -5311,7 +5365,7 @@
             checkpoint={opOk("checkpoint")}
             blocked={actBlocked}
             problem={error}
-            onact={(actions, label, starts) => act(actions, label, starts)}
+            onact={(actions, label, starts) => menuAct(actions, label, starts)}
             oncopy={copy}
             onwhole={() => menuOn && (menuOn = { row: menuOn.row, part: null, tool: null })}
             onclose={() => ((sheet = null), (menuOn = null))}
