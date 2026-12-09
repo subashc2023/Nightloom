@@ -40,7 +40,7 @@
     warmAsked,
   } from "./leftBehind.svelte";
   import { keepWarm, loadAllKeepWarm, stopKeeper } from "./keepWarm.svelte";
-  import { clockTime } from "./keepWarm";
+  import { clockTime, keeperName } from "./keepWarm";
   import { warmPick, warmStands, warmWhy } from "./warmLeft";
 
   type Shown = { kind: "daily"; row: Row } | { kind: "warm"; chat: string };
@@ -63,7 +63,13 @@
     const c = chatById(chat);
     if (c) return chatName(c);
     const s = app.sessions.find((x) => x.id === chat);
-    return (s?.title ?? "").trim() || "A chat kept warm";
+    const t = (s?.title ?? "").trim();
+    if (t) return t;
+    // Item 1243: a chat outside the open project — the warm list's own title
+    // (item 1234's keep_warm_list), with its project, never a bare "A chat".
+    const home = keepWarm.homes[chat];
+    const name = keeperName(null, home);
+    return home?.title && home.project_name ? `${name} · ${home.project_name}` : name;
   }
 
   /** Try to open a card: a kept-warm chat first, else today's daily one; else try again in 30 s. */
