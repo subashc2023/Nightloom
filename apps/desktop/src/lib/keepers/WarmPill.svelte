@@ -1,6 +1,6 @@
 <script lang="ts">
   /*
-   * Item 1234, option A: "N warm" in the sidebar's foot while any chat's cache is kept warm (hidden at 0), the
+   * Item 1234 (his pick of option A, blocker 2603: "the one where it's like above the terminal"): "N warm" in the sidebar's foot while any chat's cache is kept warm (hidden at 0), the
    * Jarvis read-out (`.j-read`, item 1140). A click opens "Chats kept warm now" (KeepersList, item 913) as the
    * app's HUD menu (item 620: brackets spring out of the read-out); Esc or a click away closes it.
    */
@@ -50,7 +50,7 @@
   <button class="away" aria-label="Close the list" onclick={() => (open = false)}></button>
   <div class="warm-pop hud-m" role="dialog" aria-label="Chats kept warm now" style:left="{at.left}px" style:bottom="{at.bottom}px" in:hudIn|global={{ anchor: btn }} out:hudOut|global>
     <div class="hud-head">Chats kept warm now</div>
-    <div class="body"><KeepersList /></div>
+    <div class="body"><KeepersList opens onopen={() => (open = false)} /></div>
   </div>
 {/if}
 

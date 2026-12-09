@@ -47,6 +47,27 @@ export interface KeepWarmStatus {
   sleep?: SleepWindow | null;
 }
 
+/** Item 1234: where a kept-warm chat lives and what it is called, as the
+ *  backend's list sends it (`keep_warm_list`): its title (else its opening
+ *  message), its project's id and name. Older backends send none of these. */
+export interface KeeperHome {
+  title?: string | null;
+  project?: string | null;
+  project_name?: string | null;
+  found?: boolean;
+}
+export type KeptStatus = KeepWarmStatus & KeeperHome;
+
+/** Item 1234: a row's name — the open project's live title first (a rename
+ *  shows at once), then the backend's; "a chat in <project>" only when the
+ *  log has no title or message at all. Pure. */
+export function keeperName(live: string | null | undefined, home: KeeperHome | undefined): string {
+  if (live) return live;
+  if (home?.title) return home.title;
+  if (home?.found) return `a chat in ${home.project_name ?? "no project"}`;
+  return "a chat";
+}
+
 /** "2 AM", "12 PM" — a whole local hour, 12-hour. */
 export function hourWords(h: number): string {
   const n = ((h % 24) + 24) % 24;

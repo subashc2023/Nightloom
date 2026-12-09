@@ -6,8 +6,8 @@
  */
 import { listen } from "@tauri-apps/api/event";
 import * as api from "./api";
-import type { KeepWarmMode, KeepWarmStatus } from "./keepWarm";
-import { app } from "./state.svelte";
+import type { KeeperHome, KeepWarmMode, KeepWarmStatus } from "./keepWarm";
+import { app, openRunningChat, openSession, useProject } from "./state.svelte";
 import { addToast } from "./state/toasts.svelte";
 import { missToastFor, type PlanEst } from "./cacheCost";
 import { nameIn, overtakeToast } from "./holdRule";
@@ -38,8 +38,10 @@ export function pingMissToast(p: PingHeard, chatName: string | null): string | n
   });
 }
 
-export const keepWarm = $state<{ byChat: Record<string, KeepWarmStatus>; defaultOn: boolean | null; hold: api.HoldView | null }>({
+export const keepWarm = $state<{ byChat: Record<string, KeepWarmStatus>; homes: Record<string, KeeperHome>; defaultOn: boolean | null; hold: api.HoldView | null }>({
   byChat: {},
+  // Item 1234: each listed chat's title and project, from `keep_warm_list` (the `keep-warm` events carry none).
+  homes: {},
   // His Settings default (item 608); null until read.
   defaultOn: null,
   // Item 878: the hold rule, his sleep and the scoreboard; null until read.
@@ -129,10 +131,30 @@ export function stopKeepWarm(chat: string): void {
 export async function loadAllKeepWarm(): Promise<void> {
   watchKeepWarm();
   try {
-    for (const s of await api.keepWarmList()) if (s?.chat) keepWarm.byChat[s.chat] = s;
+    for (const k of await api.keepWarmList()) {
+      if (!k?.chat) continue;
+      const { title, project, project_name, found, ...s } = k;
+      keepWarm.byChat[k.chat] = s;
+      if (found !== undefined) keepWarm.homes[k.chat] = { title, project, project_name, found };
+    }
   } catch {
     // An older backend without the list: the rows are the chats read so far.
   }
+}
+
+/** Item 1234: a click on a kept-warm row's name opens the chat, as its sidebar
+ *  row does — in its own project first when that is not the open one (a chat
+ *  running off screen comes back on screen). A chat whose home is unknown
+ *  opens where it is. */
+export async function openKeeper(chat: string): Promise<void> {
+  if (app.background[chat]) return openRunningChat(chat);
+  const home = keepWarm.homes[chat];
+  const here = app.sessions.some((s) => s.id === chat);
+  if (!here && home?.found && (app.project?.id ?? null) !== (home.project ?? null)) {
+    await useProject(home.project ?? null);
+    if ((app.project?.id ?? null) !== (home.project ?? null)) return;
+  }
+  await openSession(chat);
 }
 
 /** Item 913: Stop from the list — the run ends now and stays stopped

@@ -1131,8 +1131,8 @@ export function keepWarmStopUntilNext(chat: string): Promise<boolean> {
   return invoke("keep_warm_stop_until_next", { chat });
 }
 
-/** Item 913: every chat the backend holds a keep-warm entry for, with its status. */
-export function keepWarmList(): Promise<import("./keepWarm").KeepWarmStatus[]> {
+/** Item 913: every chat the backend holds a keep-warm entry for, with its status; item 1234: and its title and project. */
+export function keepWarmList(): Promise<import("./keepWarm").KeptStatus[]> {
   return invoke("keep_warm_list");
 }
 

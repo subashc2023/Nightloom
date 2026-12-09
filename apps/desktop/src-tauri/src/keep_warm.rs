@@ -611,20 +611,123 @@ pub fn keep_warm_stop_until_next(app: AppHandle, holder: State<'_, Holder>, chat
     was_on
 }
 
+/// Item 1234: one row of [`keep_warm_list`] — the chat's status and where
+/// it lives, so a row for a chat outside the open project reads its real
+/// title (never "a chat in <project>") and a click can open it there.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Kept {
+    #[serde(flatten)]
+    pub status: Status,
+    /// The chat's name as the sidebar shows it: its title, else its
+    /// opening message; `None` when no folder holds its log.
+    pub title: Option<String>,
+    /// The project whose chats folder holds its log (`chat_home`'s id);
+    /// `None` for the app-data folder or when not found.
+    pub project: Option<String>,
+    /// That project's name; `None` for the unfiled holder or none.
+    pub project_name: Option<String>,
+    /// Whether a chats folder holds its log at all.
+    pub found: bool,
+}
+
+/// Where a chat's log is and what it is called (item 1234).
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Home {
+    title: Option<String>,
+    project: Option<String>,
+    project_name: Option<String>,
+}
+
+/// A chat-folder candidate for [`homes`]: the project's id and name (both
+/// `None` for the app-data folder) and its chats folder.
+type Folder = (Option<String>, Option<String>, std::path::PathBuf);
+
+/// Item 1234: each chat's [`Home`], read from the folders in order — the
+/// first whose chats folder holds `<chat>.jsonl` wins, as `chat_home` does;
+/// each folder's listing (`store::list`, its cached summaries) read once.
+fn homes(chats: &[String], folders: &[Folder]) -> std::collections::HashMap<String, Home> {
+    let mut lists: std::collections::HashMap<std::path::PathBuf, Vec<store::SessionSummary>> =
+        std::collections::HashMap::new();
+    let mut out = std::collections::HashMap::new();
+    for chat in chats {
+        if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            continue;
+        }
+        let file = format!("{chat}.jsonl");
+        let Some((project, name, dir)) = folders.iter().find(|(_, _, d)| d.join(&file).is_file())
+        else {
+            continue;
+        };
+        let list = lists
+            .entry(dir.clone())
+            .or_insert_with(|| store::list(dir).unwrap_or_default());
+        let title = list
+            .iter()
+            .find(|s| s.id == *chat)
+            .map(|s| s.label(120))
+            .filter(|t| !t.is_empty());
+        out.insert(
+            chat.clone(),
+            Home {
+                title,
+                project: project.clone(),
+                project_name: name.clone(),
+            },
+        );
+    }
+    out
+}
+
 /// Item 913: every chat this run holds a keep-warm entry for, with its
 /// status — the list Settings shows ("Chats kept warm now"), each row's
 /// Extend and Stop going through `keep_warm_hold` and `keep_warm_stop`.
-/// The window keeps only the rows that are keeping now.
+/// The window keeps only the rows that are keeping now. Item 1234: each
+/// row carries its chat's title and project ([`Kept`]).
 #[tauri::command]
-pub fn keep_warm_list(holder: State<'_, Holder>) -> Vec<Status> {
+pub async fn keep_warm_list(
+    state: State<'_, AppState>,
+    holder: State<'_, Holder>,
+) -> Result<Vec<Kept>, String> {
     let policy = policy();
     let now = now_ms();
-    holder
+    let statuses: Vec<Status> = holder
         .0
         .known()
         .iter()
         .map(|chat| holder.0.status(chat, None, &policy, now))
-        .collect()
+        .collect();
+    let mut folders: Vec<Folder> = state
+        .workspaces
+        .lock()
+        .await
+        .registry
+        .projects()
+        .into_iter()
+        .map(|p| {
+            let name = (!p.is_unfiled_holder()).then(|| p.name.clone());
+            (Some(p.id.clone()), name, p.session_dir())
+        })
+        .collect();
+    folders.push((None, None, state.default_log_dir.clone()));
+    let chats: Vec<String> = statuses.iter().map(|s| s.chat.clone()).collect();
+    let mut found = crate::blocking(move || Ok::<_, String>(homes(&chats, &folders)))
+        .await
+        .unwrap_or_default();
+    Ok(statuses
+        .into_iter()
+        .map(|status| {
+            let h = found.remove(&status.chat);
+            let is = h.is_some();
+            let h = h.unwrap_or_default();
+            Kept {
+                status,
+                title: h.title,
+                project: h.project,
+                project_name: h.project_name,
+                found: is,
+            }
+        })
+        .collect())
 }
 
 // ---------- item 878: the hold rule's scoreboard ----------
@@ -786,4 +889,89 @@ pub fn keep_warm_set_sleep(
 #[tauri::command]
 pub fn keep_warm_rescore(app: AppHandle) -> bool {
     rescore(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nightloom_core::{ChatKind, ChatMode, Session, TitleBy};
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("nl-1234-{tag}-{}-{}", std::process::id(), now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A chat started in `dir` (named `title` when given); its id.
+    fn chat_in(dir: &std::path::Path, title: Option<&str>) -> String {
+        let before: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        let mut s = Session::start(dir, ChatMode::Normal, ChatKind::Chat).unwrap();
+        s.record_user("walk me through the MIPS loop");
+        if let Some(t) = title {
+            s.record_title_by(t, TitleBy::User);
+        }
+        drop(s);
+        let log = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| !before.contains(p) && p.extension().is_some_and(|x| x == "jsonl"))
+            .unwrap();
+        log.file_stem().unwrap().to_string_lossy().into_owned()
+    }
+
+    /// Item 1234: a kept-warm chat in another project reads its own title
+    /// and names its project; an unnamed one its opening message; the
+    /// app-data folder has no project; an unknown chat is left out.
+    #[test]
+    fn each_kept_chat_carries_its_title_and_project() {
+        let course = scratch("course");
+        let other = scratch("other");
+        let loose = scratch("loose");
+        let lab = chat_in(&course, Some("ICS-51 lab 4"));
+        let poc = chat_in(&other, Some("Nightloom PoC 7"));
+        let bare = chat_in(&loose, None);
+        let folders: Vec<Folder> = vec![
+            (
+                Some("p1".into()),
+                Some("UCI coursework".into()),
+                course.clone(),
+            ),
+            (Some("nl".into()), Some("Nightloom".into()), other.clone()),
+            (None, None, loose.clone()),
+        ];
+        let chats = vec![
+            lab.clone(),
+            poc.clone(),
+            bare.clone(),
+            "gone-chat".into(),
+            "../x".into(),
+        ];
+        let got = homes(&chats, &folders);
+        assert_eq!(
+            got[&poc],
+            Home {
+                title: Some("Nightloom PoC 7".into()),
+                project: Some("nl".into()),
+                project_name: Some("Nightloom".into()),
+            }
+        );
+        assert_eq!(got[&lab].title.as_deref(), Some("ICS-51 lab 4"));
+        assert_eq!(got[&lab].project.as_deref(), Some("p1"));
+        assert_eq!(
+            got[&bare].title.as_deref(),
+            Some("walk me through the MIPS loop")
+        );
+        assert_eq!(got[&bare].project, None);
+        assert!(!got.contains_key("gone-chat"));
+        assert!(!got.contains_key("../x"));
+        for d in [course, other, loose] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
 }
