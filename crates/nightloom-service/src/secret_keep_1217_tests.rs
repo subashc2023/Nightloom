@@ -17,16 +17,19 @@ fn temp(name: &str) -> PathBuf {
 
 #[test]
 fn a_kept_copy_goes_only_under_dot_config() {
-    let home = Path::new("/Users/someone");
+    // An absolute path of this platform (`/Users/...` is not absolute on
+    // Windows, which has no drive letter in it).
+    let base = std::env::temp_dir();
+    let home = base.join("someone");
+    let home = home.as_path();
+    let abs_x = format!("{}/.config/x", home.display());
+    let other_x = format!("{}/.config/x", base.join("other").display());
     let ok = |raw: &str| requested_keep(&json!({ "keep_at": raw }), home);
     assert_eq!(
         ok("~/.config/openrouter/key").unwrap().unwrap(),
         home.join(".config/openrouter/key")
     );
-    assert_eq!(
-        ok("/Users/someone/.config/x").unwrap().unwrap(),
-        home.join(".config/x")
-    );
+    assert_eq!(ok(&abs_x).unwrap().unwrap(), home.join(".config/x"));
     for bad in [
         "~/.zshrc",
         "~/.config",
@@ -35,7 +38,7 @@ fn a_kept_copy_goes_only_under_dot_config() {
         "~/.config/a/../../x",
         ".config/x",
         "/etc/x",
-        "/Users/other/.config/x",
+        other_x.as_str(),
     ] {
         assert!(ok(bad).unwrap().is_err(), "{bad}");
     }

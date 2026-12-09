@@ -287,6 +287,7 @@ pub async fn sleep_without_app(config: &Path) -> Result<Slept, String> {
 /// `nightloom-desktop` other than `own`. By executable path's last part,
 /// never by command-line pattern (that once matched the watcher naming the
 /// path: memory roll-watcher-must-not-name-the-app-path).
+#[cfg(unix)]
 fn desktop_pids(ps: &str, own: u32) -> Vec<u32> {
     ps.lines()
         .filter_map(|l| {

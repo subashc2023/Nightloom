@@ -348,6 +348,7 @@ impl Terminals {
             cmd.env(k, v);
         }
         let mut run_cwd = None;
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut mark = None;
         if let Some(block) = command {
             // Login and interactive, as a tab he opened himself: `-l` for
@@ -868,6 +869,7 @@ pub async fn terminal_run(
 /// `… ; D ; <status> BEL` when it ended, `… ; A ; <folder> BEL` before each
 /// prompt. The token is a shell variable, unexported and taken out of the
 /// environment, so no program the shell starts can print a mark of its own.
+#[cfg(unix)]
 const ZSH_FILES: [(&str, &str); 4] = [
     (
         ".zshenv",
@@ -934,6 +936,7 @@ NIGHTLOOM_USER_ZDOTDIR=$ZDOTDIR
 
 /// The folder [`ZSH_FILES`] are written to: per user (the temp dir is), and
 /// per version of the files, so a newer app never runs an older copy.
+#[cfg(unix)]
 fn zsh_dir() -> PathBuf {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for (name, text) in ZSH_FILES {

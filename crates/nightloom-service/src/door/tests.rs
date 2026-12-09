@@ -844,6 +844,7 @@ async fn sleep_says_so_when_the_app_runs_but_its_door_does_not_answer() {
     let _ = std::fs::remove_dir_all(&config);
 }
 
+#[cfg(unix)]
 #[test]
 fn desktop_pids_matches_the_executable_not_the_caller() {
     let ps = "  100 /Applications/Nightloom.app/Contents/MacOS/nightloom-desktop\n  200 /bin/zsh\n  300 /x/target/debug/nightloom-desktop\n  400 /usr/bin/vim\n";
