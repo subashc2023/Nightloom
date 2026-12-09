@@ -149,6 +149,7 @@
   import { VIEW_BEAT_MS, ViewingTracker, viewSay, viewedChat } from "./viewing";
   import { Hand, atEnd } from "./hand";
   import { sendJumps } from "../lib/sendScroll";
+  import { chatPlaceOf, loadChatPlaces, saveChatPlaces, withChatPlace } from "./chatPlaces";
   import { NEVER_STARTED, loadUnsettled, sameCount, saveUnsettled, settle, withOut, type Unsettled } from "./unsettled";
   import { NOTIFICATIONS_ROW, PUSH_SHEET, pushOpened } from "./pushSheet";
   import ContextSheet from "./ContextSheet.svelte";
@@ -1734,6 +1735,24 @@
     location.reload();
   }
 
+  /** Item 1239: each chat's reading place (`chatPlaces.ts`), so switching back lands where he was. */
+  let chatPlaces = loadChatPlaces();
+  let chatPlaceFrame = 0;
+  let chatPlaceSave: ReturnType<typeof setTimeout> | null = null;
+  /** The transcript scrolled (by him or the page): this chat's place, once its rows are drawn. */
+  function keepChatPlace() {
+    if (chatPlaceFrame) return;
+    const id = chatId;
+    chatPlaceFrame = requestAnimationFrame(() => {
+      chatPlaceFrame = 0;
+      // Not while a chat's log is still being read (an empty list is no place of his), nor after a switch.
+      if (!id || chatId !== id || !scroller || events.length === 0) return;
+      chatPlaces = withChatPlace(chatPlaces, id, scrollPlace(rowBoxes(), nearBottom()));
+      if (chatPlaceSave) clearTimeout(chatPlaceSave);
+      chatPlaceSave = setTimeout(() => saveChatPlaces(chatPlaces), 400);
+    });
+  }
+
   /** The transcript back where he was reading: the kept row at its offset,
    *  again as the rows settle, until he touches the list. */
   function restoreScroll(p: ScrollPlace) {
@@ -1947,7 +1966,10 @@
     enterFrom = 0;
     draft = loadDraft(draftKey(id, null));
     void grow();
+    // Item 1239: where he left this chat — the end (as ever) when he was at it, else his row.
+    const kept = chatPlaceOf(chatPlaces, id);
     await refreshTranscript(true);
+    if (kept && !kept.atEnd && chatId === id) restoreScroll(kept);
     if (chatHost !== active) void refreshOther();
     // Item 1014: the pill follows a model changed on the Mac since the last read.
     void readRail();
@@ -4733,7 +4755,7 @@
       <!-- Wave 2C: a swipe right from the left edge opens the drawer. -->
       <div class="edge" use:drag={edgeDrag} aria-hidden="true"></div>
     {/if}
-    <main class="chat" bind:this={scroller} use:pull={{ where: "chat", fn: pullChat }}>
+    <main class="chat" bind:this={scroller} onscroll={keepChatPlace} use:pull={{ where: "chat", fn: pullChat }}>
       <!-- 300 A6: the transcript moves down with the finger and the
            spinner sits in the gap it opens (iOS's own pull, `inferred`),
            then the gap closes and nothing is left under the bar. -->
