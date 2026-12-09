@@ -2235,7 +2235,9 @@
    * Mac's rule exactly (`sendJumps`, item 313: within one screen height of
    * the bottom), read just before his bubble is drawn. ~~Every send went to
    * the end~~ (his words: "if i sent a msg then it auto scrolled me down to
-   * the bottom").
+   * the bottom"). One that lands goes there at once and holds the foot while
+   * what the Send changed settles (`pinToEnd`: the Mac's instant land and
+   * its 1206 settle window), until his finger takes the list.
    */
   function sendLands(): boolean {
     if (!scroller) return true;
@@ -2396,7 +2398,7 @@
           ...(documents.length > 0 ? { documents } : {}),
         },
       ];
-      if (lands) scrollToEnd();
+      if (lands) pinToEnd();
     } catch (e) {
       // Nothing sent: the photos go back into the composer.
       photos = [...sentPhotos, ...photos];
@@ -2681,7 +2683,7 @@
           ...(documents.length > 0 ? { documents } : {}),
         },
       ];
-      if (lands) scrollToEnd();
+      if (lands) pinToEnd();
     } catch (e) {
       photos = [...sentPhotos, ...photos];
       endSending(flying);
@@ -2762,7 +2764,7 @@
         unsettle(chatId, next.text);
         const lands = sendLands();
         events = [...events, { event: "user_message", text: next.text, at: new Date().toISOString() }];
-        if (lands) scrollToEnd();
+        if (lands) pinToEnd();
       }
     } catch (e) {
       // Refused (A30): the row says so and offers Retry; it is not tried
@@ -3527,7 +3529,7 @@
       const lands = sendLands();
       live = emptyTurn();
       events = [...events, { event: "user_message", text, at: new Date().toISOString() }];
-      if (lands) scrollToEnd();
+      if (lands) pinToEnd();
       note(`Asked ${council.seats.length} seats`);
       return true;
     } catch (e) {

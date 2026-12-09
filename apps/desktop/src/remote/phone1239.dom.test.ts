@@ -165,10 +165,14 @@ describe("1239: a Send keeps his place unless he is near the foot (the Mac's rul
 
   it("from within one screen of the foot, it lands at the bottom", async () => {
     await open();
-    const { to } = await placed(400); // further than the 120 px "near" a reply follows from, inside one screen
+    const { el } = await placed(400); // further than the 120 px "near" a reply follows from, inside one screen
     await type("a question near the end");
     expect(sends).toHaveLength(1);
-    expect(to).toHaveBeenCalled();
+    // At once, as the Mac lands (item 313), and held there while the page settles (its 1206).
+    expect(el.scrollTop).toBe(4000);
+    el.scrollTop = 3000; // the sent turn grew what sits above the foot
+    await new Promise((r) => setTimeout(r, 500));
+    expect(el.scrollTop).toBe(4000);
   });
 
   it("a reply streaming in while he reads up the page does not pull him down", async () => {
