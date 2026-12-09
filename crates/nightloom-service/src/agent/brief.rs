@@ -4209,6 +4209,7 @@ mod tests {
     /// the chat's own arguments, with the uuid last. Before either file
     /// exists, or while the uuid is unresolved, the spawn goes through as
     /// a fresh helper, briefed like any other.
+    #[cfg(unix)]
     #[test]
     fn a_gemini_spawn_runs_on_antigravity_and_is_never_let_through_as_claude() {
         // Item 1216: a cross-engine spawn is answered by the hook — the
@@ -4286,6 +4287,7 @@ mod tests {
         assert!(args.contains("--mode\nplan"));
     }
 
+    #[cfg(unix)]
     #[test]
     #[cfg(unix)]
     fn a_checkpoint_spawn_runs_the_fork_and_denies_with_its_report() {

@@ -47,12 +47,18 @@
 //! wait out the wall clock with a helper still running.
 
 use serde_json::{Map, Value, json};
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 /// The helper type that runs on ChatGPT (Codex).
 pub const CHATGPT_AGENT: &str = "chatgpt";
@@ -614,11 +620,14 @@ pub struct CrossOutcome {
 }
 
 /// How long a finished helper may take to exit on its own.
+#[cfg(unix)]
 const EXIT_GRACE: Duration = Duration::from_secs(2);
 /// How long the hook waits for a killed process to be reaped.
+#[cfg(unix)]
 const REAP_LIMIT: Duration = Duration::from_secs(3);
 
 /// Wait for `child` at most `limit`; `false` when it is still running.
+#[cfg(unix)]
 fn reap_within(child: &mut std::process::Child, limit: Duration) -> bool {
     let until = Instant::now() + limit;
     loop {
@@ -643,6 +652,7 @@ pub fn scrub(text: &str, secret: Option<&str>) -> String {
     }
 }
 
+#[cfg(unix)]
 fn kill_group(pgid: u32) {
     // SAFETY: killpg takes plain integers and has no memory effects.
     unsafe {
@@ -650,17 +660,20 @@ fn kill_group(pgid: u32) {
     }
 }
 
+#[cfg(unix)]
 fn parent_pid() -> u32 {
     // SAFETY: getppid has no arguments and cannot fail.
     unsafe { libc::getppid() as u32 }
 }
 
+#[cfg(unix)]
 fn alive(pid: u32) -> bool {
     // SAFETY: signal 0 only probes.
     pid > 1 && unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
 }
 
 /// `pid`'s parent, by `ps` (once, at the start of a run).
+#[cfg(unix)]
 fn parent_of(pid: u32) -> Option<u32> {
     let out = Command::new("/bin/ps")
         .args(["-o", "ppid=", "-p", &pid.to_string()])
@@ -672,6 +685,7 @@ fn parent_of(pid: u32) -> Option<u32> {
 /// A watcher in the helper's own process group that kills the group once
 /// `owner` (the hook) is gone — for a hook killed outright, which runs no
 /// code of its own to stop the helper. It dies with the group.
+#[cfg(unix)]
 pub fn guard(owner: u32, pgid: u32) -> std::io::Result<std::process::Child> {
     Command::new("/bin/sh")
         .arg("-c")
@@ -686,9 +700,20 @@ pub fn guard(owner: u32, pgid: u32) -> std::io::Result<std::process::Child> {
         .spawn()
 }
 
+/// Run `launch`: cross-engine helpers run in their own process group, which
+/// only a unix system has, so anywhere else the hook refuses in one sentence.
+#[cfg(not(unix))]
+pub fn run(_dir: &Path, _launch: &Launch, _wall_ms: u64) -> std::io::Result<CrossOutcome> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "cross-engine helpers need macOS or Linux; this system cannot run one",
+    ))
+}
+
 /// Run `launch` to its end (or the wall clock, or the parent's going) and
 /// read its stream; the stream is written whole under `<dir>/forks/`.
 /// `Err` only when the process could not start.
+#[cfg(unix)]
 pub fn run(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<CrossOutcome> {
     let out = run_inner(dir, launch, wall_ms);
     if let Some(s) = &launch.scratch {
@@ -697,6 +722,7 @@ pub fn run(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<CrossOu
     out
 }
 
+#[cfg(unix)]
 fn run_inner(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<CrossOutcome> {
     let forks = dir.join(CROSS_DIR);
     std::fs::create_dir_all(&forks)?;
@@ -1120,6 +1146,7 @@ mod tests {
         assert!(!helper_prompt(None, "do X").contains("brief"));
     }
 
+    #[cfg(unix)]
     fn fake(dir: &Path, engine: CrossEngine, script: &str) -> Launch {
         let bin = dir.join("fake.sh");
         std::fs::write(&bin, format!("#!/bin/sh\n{script}\n")).unwrap();
@@ -1137,6 +1164,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_run_keeps_its_stream_and_ends_with_the_cost_line() {
         let dir = scratch("run");
@@ -1163,6 +1191,7 @@ mod tests {
         assert!(last.starts_with("[cost: his ChatGPT plan quota — 26,436 tokens in (23,808 cached), 57 out; 1 tool call;"), "{last}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_env_is_built_not_inherited() {
         let dir = scratch("env");
@@ -1177,6 +1206,7 @@ mod tests {
         assert_eq!(o.tally.text, "clean");
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_wall_clock_kills_the_whole_group_and_a_silent_exit_says_so() {
         let dir = scratch("wall");
@@ -1218,6 +1248,7 @@ mod tests {
         assert!(c.text.contains("heliotrope"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_finished_answer_is_done_even_when_a_grandchild_holds_stdout() {
         let dir = scratch("hold");
@@ -1244,6 +1275,7 @@ mod tests {
         assert!(!alive(pid), "the holder outlived a finished run");
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_key_is_scrubbed_from_stream_stderr_and_report_and_debug_hides_env() {
         let dir = scratch("scrub");
@@ -1271,6 +1303,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn two_runs_in_one_moment_keep_separate_streams() {
         let dir = scratch("names");
@@ -1314,6 +1347,7 @@ mod tests {
         assert!(newer.exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_guard_kills_the_group_when_its_owner_dies() {
         let mut helper = Command::new("/bin/sleep")
