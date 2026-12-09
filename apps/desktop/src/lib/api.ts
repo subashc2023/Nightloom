@@ -1677,6 +1677,12 @@ export function cacheRates(model: string): Promise<import("./cacheCost").CacheRa
   return invoke("cache_rates", { model });
 }
 
+/** Item 1236: what a compaction has cost here (`compact_telemetry::price_facts`),
+ *  for the cache-cold bar's "Compact (≈ $X)". */
+export function compactPrice(): Promise<import("./compactPrice").PriceFacts> {
+  return invoke("compact_price");
+}
+
 /** Each reply's share of the plan's windows (item 323): the chat's
  *  `turn-usage.jsonl`, one line per turn, oldest first. */
 export function turnUsage(session: string): Promise<TurnUsageLine[]> {
