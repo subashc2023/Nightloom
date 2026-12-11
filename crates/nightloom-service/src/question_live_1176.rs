@@ -88,6 +88,7 @@ async fn live_question_turn() {
             workspace: dir.clone(),
             approval: true,
             auto_compact: true,
+            ask_engine: None,
         });
         let out = engine
             .run_turn(&mut s, ASK, &cancel, &card, &mut |e| ev.push(e))
@@ -103,6 +104,7 @@ async fn live_question_turn() {
             workspace: dir.clone(),
             approval: true,
             home: Some(dir.join("home")),
+            ask_engine: None,
         });
         let out = engine
             .run_turn(&mut s, ASK, &cancel, &card, &mut |e| ev.push(e))

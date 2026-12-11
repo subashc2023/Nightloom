@@ -465,6 +465,31 @@ class Server:
             self.agent_message(thread, turn, "msg_1", [said])
             self.usage(thread, turn)
             return self.done(thread, turn)
+        if kind == "mcpapproval":
+            # Item 1216 (review of 0735e416, finding 5): one call announced
+            # with its arguments spelled apart from `tool_params` (null vs
+            # {}), one never announced; Codex asks for both.
+            notify("item/started", {"threadId": thread, "turnId": turn, "item": {
+                "type": "mcpToolCall", "id": "mcp_1", "server": "docs", "tool": "look",
+                "arguments": None, "status": "inProgress"}})
+            meta = lambda tool: {"codex_approval_kind": "mcp_tool_call", "tool_name": tool,
+                                 "tool_params": {}}
+            a = self.ask("mcpServer/elicitation/request",
+                         {"threadId": thread, "turnId": turn, "serverName": "docs", "mode": "form",
+                          "message": "Allow look?", "requestedSchema": {"type": "object"},
+                          "_meta": meta("look")})
+            b = self.ask("mcpServer/elicitation/request",
+                         {"threadId": thread, "turnId": turn, "serverName": "docs", "mode": "form",
+                          "message": "Allow peek?", "requestedSchema": {"type": "object"},
+                          "_meta": meta("peek")})
+            log({"mcp_answers": [a, b]})
+            notify("item/completed", {"threadId": thread, "turnId": turn, "item": {
+                "type": "mcpToolCall", "id": "mcp_1", "server": "docs", "tool": "look",
+                "arguments": None, "status": "completed",
+                "result": {"content": [{"type": "text", "text": "looked"}]}}})
+            self.agent_message(thread, turn, "msg_1", ["Done."])
+            self.usage(thread, turn)
+            return self.done(thread, turn)
         if kind == "nodelta":
             notify("item/completed", {"threadId": thread, "turnId": turn, "item": {
                 "type": "reasoning", "id": "rs_1", "summary": ["Weighing it."], "content": []}})

@@ -68,6 +68,9 @@ pub const CHATGPT_AGENT: &str = "chatgpt";
 pub const GEMINI_AGENT: &str = "gemini";
 /// The helper type that runs on an OpenRouter model.
 pub const OPENROUTER_AGENT: &str = "openrouter";
+/// `ask_engine`'s name for Claude on his Max plan (slice 2). Its turn cap
+/// is his Tuning turn limit (the same CLI as OpenRouter's helper).
+pub const CLAUDE_AGENT: &str = "claude";
 
 /// Gemini's helper model (the cheapest effort of the one family `agy
 /// models` lists, 2026-12-09).
@@ -104,10 +107,24 @@ pub enum CrossEngine {
     ChatGpt,
     Gemini,
     OpenRouter,
+    /// Claude on his Max plan (`claude -p`), a callee for ChatGPT and
+    /// Gemini chats only (slice 2, `ask_engine`): a Claude chat has its own
+    /// Agent tool, so it is never on the roster.
+    Claude,
 }
 
 impl CrossEngine {
+    /// The roster's three (a Claude chat's helper types).
     pub const ALL: [CrossEngine; 3] = [Self::ChatGpt, Self::Gemini, Self::OpenRouter];
+    /// Every engine `ask_engine` can call (slice 2).
+    pub const CALLEES: [CrossEngine; 4] =
+        [Self::Claude, Self::ChatGpt, Self::Gemini, Self::OpenRouter];
+
+    /// The engine `ask_engine`'s `engine` names.
+    pub fn from_name(name: &str) -> Option<Self> {
+        let n = name.trim().to_ascii_lowercase();
+        Self::CALLEES.into_iter().find(|e| e.agent_type() == n)
+    }
 
     /// The `subagent_type` that asks for it.
     pub fn agent_type(self) -> &'static str {
@@ -115,6 +132,7 @@ impl CrossEngine {
             Self::ChatGpt => CHATGPT_AGENT,
             Self::Gemini => GEMINI_AGENT,
             Self::OpenRouter => OPENROUTER_AGENT,
+            Self::Claude => CLAUDE_AGENT,
         }
     }
 
@@ -124,6 +142,7 @@ impl CrossEngine {
             Self::ChatGpt => "ChatGPT",
             Self::Gemini => "Gemini",
             Self::OpenRouter => "OpenRouter",
+            Self::Claude => "Claude",
         }
     }
 
@@ -137,6 +156,7 @@ impl CrossEngine {
             Self::ChatGpt => "his ChatGPT plan quota",
             Self::Gemini => "his Google (Antigravity) quota",
             Self::OpenRouter => "OpenRouter credits (real money)",
+            Self::Claude => "his Claude Max plan quota",
         }
     }
 }
@@ -178,6 +198,8 @@ pub fn roster_entries() -> Map<String, Value> {
                 "an OpenRouter model (his pick in Settings)".to_string(),
                 "Costs real money (capped per call): only when another lab's view is worth it.",
             ),
+            // Never on the roster (`ALL` has three).
+            CrossEngine::Claude => continue,
         };
         out.insert(
             engine.agent_type().into(),
@@ -219,6 +241,9 @@ pub struct Launch {
     /// The cap and turn limit this run was given (OpenRouter's flags), for
     /// the words that name them afterwards.
     pub limits: Limits,
+    /// Ends the stream file's name ([`task_key`]), so the chat's window can
+    /// find the file its Agent row is reading (slice 2's live rows).
+    pub key: Option<String>,
 }
 
 /// The OpenRouter helper's cap and turn limit for one run: his Settings →
@@ -259,6 +284,7 @@ impl std::fmt::Debug for Launch {
             .field("model", &self.model)
             .field("scratch", &self.scratch)
             .field("limits", &self.limits)
+            .field("key", &self.key)
             .finish()
     }
 }
@@ -370,6 +396,7 @@ pub fn launch(
                 scratch: None,
                 secret: None,
                 limits,
+                key: None,
             })
         }
         CrossEngine::Gemini => {
@@ -396,6 +423,7 @@ pub fn launch(
                 scratch: None,
                 secret: None,
                 limits,
+                key: None,
             })
         }
         CrossEngine::OpenRouter => {
@@ -452,9 +480,54 @@ pub fn launch(
                 scratch: Some(scratch),
                 secret: Some(key.to_string()),
                 limits,
+                key: None,
+            })
+        }
+        CrossEngine::Claude => {
+            // His Max plan: the CLI's own login (no key, no base URL), no
+            // settings file, no MCP server, the three reading tools; the
+            // turn cap is his Tuning turn limit.
+            let argv = vec![
+                "-p".into(),
+                prompt.to_string(),
+                "--output-format".into(),
+                "stream-json".into(),
+                "--verbose".into(),
+                "--tools".into(),
+                "Read,Grep,Glob".into(),
+                "--strict-mcp-config".into(),
+                "--setting-sources".into(),
+                String::new(),
+                "--max-turns".into(),
+                limits.max_turns.to_string(),
+                "--no-session-persistence".into(),
+            ];
+            Ok(Launch {
+                engine,
+                binary: PathBuf::from(super::resolve_binary(claude)),
+                argv,
+                env,
+                cwd: cwd.to_path_buf(),
+                model: None,
+                scratch: None,
+                secret: None,
+                limits,
+                key: None,
             })
         }
     }
+}
+
+/// A short, stable name for a task: the stream file ends with it, and the
+/// window computes the same from the Agent row's prompt to find the file.
+pub fn task_key(task: &str) -> String {
+    // FNV-1a, 32 bits: stable across builds (unlike `DefaultHasher`).
+    let mut h: u32 = 0x811c_9dc5;
+    for b in task.trim().bytes() {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    format!("{h:08x}")
 }
 
 /// Where the hook reads OpenRouter's key: the copy item 1217 keeps for
@@ -626,7 +699,17 @@ impl Tally {
                 }
                 _ => {}
             },
-            CrossEngine::OpenRouter => match v.get("type").and_then(Value::as_str) {
+            CrossEngine::OpenRouter | CrossEngine::Claude => match v
+                .get("type")
+                .and_then(Value::as_str)
+            {
+                // Claude's own model name (OpenRouter's is the one asked for).
+                Some("system")
+                    if engine == CrossEngine::Claude
+                        && v.get("subtype").and_then(Value::as_str) == Some("init") =>
+                {
+                    self.model = s(&v, "model");
+                }
                 Some("assistant") => {
                     if let Some(blocks) = v["message"]["content"].as_array() {
                         self.tool_calls += blocks
@@ -729,6 +812,49 @@ fn alive(pid: u32) -> bool {
     pid > 1 && unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
 }
 
+/// The extension of the file an `ask_engine` run keeps its process group
+/// in, under `<chat dir>/forks/`: `<pgid> <runner pid>`, removed at its end.
+pub const PGID_EXT: &str = "pgid";
+
+/// Kill every `ask_engine` helper still running for the chat whose
+/// directory is `dir` — the chat's Stop (item 1216, review of 0735e416,
+/// finding 1: Codex or agy may drop a call without telling the server, and
+/// the server outlives the turn). A group is killed only while its leader
+/// is still the runner's child, so a stale file (a crash) never kills a
+/// stranger that reused the number. Returns how many were killed.
+#[cfg(unix)]
+pub fn stop_helpers(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir.join(CROSS_DIR)) else {
+        return 0;
+    };
+    let mut killed = 0;
+    for path in entries.flatten().map(|e| e.path()) {
+        if path.extension().and_then(|x| x.to_str()) != Some(PGID_EXT) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut nums = text
+            .split_whitespace()
+            .filter_map(|w| w.parse::<u32>().ok());
+        if let (Some(pgid), Some(owner)) = (nums.next(), nums.next())
+            && pgid > 1
+            && owner > 1
+            && parent_of(pgid) == Some(owner)
+        {
+            kill_group(pgid);
+            killed += 1;
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+    killed
+}
+
+/// [`stop_helpers`] without process groups: nothing ever runs to stop.
+#[cfg(not(unix))]
+pub fn stop_helpers(_dir: &Path) -> usize {
+    0
+}
+
 /// `pid`'s parent, by `ps` (once, at the start of a run).
 #[cfg(unix)]
 fn parent_of(pid: u32) -> Option<u32> {
@@ -761,6 +887,17 @@ pub fn guard(owner: u32, pgid: u32) -> std::io::Result<std::process::Child> {
 /// only a unix system has, so anywhere else the hook refuses in one sentence.
 #[cfg(not(unix))]
 pub fn run(_dir: &Path, _launch: &Launch, _wall_ms: u64) -> std::io::Result<CrossOutcome> {
+    run_until(_dir, _launch, _wall_ms, None)
+}
+
+/// [`run`] that also ends when `stop` is set (no unix: refused the same).
+#[cfg(not(unix))]
+pub fn run_until(
+    _dir: &Path,
+    _launch: &Launch,
+    _wall_ms: u64,
+    _stop: Option<&std::sync::atomic::AtomicBool>,
+) -> std::io::Result<CrossOutcome> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
         "cross-engine helpers need macOS or Linux; this system cannot run one",
@@ -772,7 +909,20 @@ pub fn run(_dir: &Path, _launch: &Launch, _wall_ms: u64) -> std::io::Result<Cros
 /// `Err` only when the process could not start.
 #[cfg(unix)]
 pub fn run(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<CrossOutcome> {
-    let out = run_inner(dir, launch, wall_ms);
+    run_until(dir, launch, wall_ms, None)
+}
+
+/// [`run`] that also ends — the group killed, [`CrossEnd::Stopped`] — when
+/// `stop` is set: `ask_engine`'s call cancelled (Stop in a ChatGPT or Gemini
+/// chat), where the server's parent stays alive (slice 2).
+#[cfg(unix)]
+pub fn run_until(
+    dir: &Path,
+    launch: &Launch,
+    wall_ms: u64,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> std::io::Result<CrossOutcome> {
+    let out = run_inner(dir, launch, wall_ms, stop);
     if let Some(s) = &launch.scratch {
         let _ = std::fs::remove_dir_all(s);
     }
@@ -780,7 +930,12 @@ pub fn run(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<CrossOu
 }
 
 #[cfg(unix)]
-fn run_inner(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<CrossOutcome> {
+fn run_inner(
+    dir: &Path,
+    launch: &Launch,
+    wall_ms: u64,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> std::io::Result<CrossOutcome> {
     let forks = dir.join(CROSS_DIR);
     std::fs::create_dir_all(&forks)?;
     static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -790,7 +945,10 @@ fn run_inner(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<Cross
         std::process::id(),
         RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     );
-    let tag = launch.engine.agent_type();
+    let tag = match &launch.key {
+        Some(k) => format!("{}-{k}", launch.engine.agent_type()),
+        None => launch.engine.agent_type().to_string(),
+    };
     let stream_path = forks.join(format!("{stamp}-{tag}.jsonl"));
     let stderr_path = forks.join(format!("{stamp}-{tag}.stderr.txt"));
     let mut stream = std::fs::File::create(&stream_path)?;
@@ -814,6 +972,13 @@ fn run_inner(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<Cross
     let mut child = cmd.spawn()?;
     let pgid = child.id();
     let mut watcher = guard(std::process::id(), pgid).ok();
+    // An `ask_engine` run (a stop flag) names its group beside its stream,
+    // so the chat's Stop can kill it even when the engine never sends
+    // `notifications/cancelled` ([`stop_helpers`]; review of 0735e416).
+    let pgid_file = stop.map(|_| forks.join(format!("{stamp}-{tag}.{PGID_EXT}")));
+    if let Some(f) = &pgid_file {
+        let _ = std::fs::write(f, format!("{pgid} {}", std::process::id()));
+    }
     let stdout = child.stdout.take();
     let (tx, rx) = mpsc::channel::<String>();
     std::thread::spawn(move || {
@@ -839,7 +1004,10 @@ fn run_inner(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<Cross
             end = CrossEnd::Timeout;
             break;
         }
-        if parent_pid() != parent || grandparent.is_some_and(|g| !alive(g)) {
+        if parent_pid() != parent
+            || grandparent.is_some_and(|g| !alive(g))
+            || stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed))
+        {
             kill_group(pgid);
             end = CrossEnd::Stopped;
             break;
@@ -869,6 +1037,9 @@ fn run_inner(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<Cross
         reap_within(&mut child, EXIT_GRACE);
     }
     kill_group(pgid);
+    if let Some(f) = &pgid_file {
+        let _ = std::fs::remove_file(f);
+    }
     reap_within(&mut child, REAP_LIMIT);
     if let Some(w) = watcher.as_mut() {
         let _ = w.kill();
@@ -951,8 +1122,20 @@ pub fn report(o: &CrossOutcome) -> String {
     };
     let body = match o.end {
         CrossEnd::Done if !o.tally.is_error => format!(
-            "{who} helper done (Nightloom): this Agent call ran on {who}, not Claude, read-only; \
+            "{who} helper done (Nightloom): this {} ran on {who}{}, read-only; \
              what follows is its report. The call is complete; do not spawn it again.\n\n{}",
+            // A Claude helper is `ask_engine`'s (slice 2), called from a
+            // ChatGPT or Gemini chat: "not Claude" would be false there.
+            if o.engine == CrossEngine::Claude {
+                "call"
+            } else {
+                "Agent call"
+            },
+            if o.engine == CrossEngine::Claude {
+                ""
+            } else {
+                ", not Claude"
+            },
             if o.tally.text.trim().is_empty() {
                 "(the helper returned no text)"
             } else {
@@ -1015,6 +1198,22 @@ pub fn answer(
     claude: &str,
     key: Option<&str>,
 ) -> String {
+    answer_until(dir, engine, task, cwd, claude, key, None, CROSS_WALL_MS)
+}
+
+/// [`answer`] that ends when `stop` is set (`ask_engine`, slice 2), on a
+/// wall clock of `wall_ms` (a Gemini chat's is under agy's own limit).
+#[allow(clippy::too_many_arguments)]
+pub fn answer_until(
+    dir: &Path,
+    engine: CrossEngine,
+    task: &str,
+    cwd: &Path,
+    claude: &str,
+    key: Option<&str>,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+    wall_ms: u64,
+) -> String {
     let brief = std::fs::read_to_string(dir.join(super::brief::BRIEF_FILE)).ok();
     let prompt = helper_prompt(brief.as_deref(), task);
     sweep_scratch(&std::env::temp_dir(), STALE_SCRATCH);
@@ -1026,7 +1225,9 @@ pub fn answer(
             // Any helper can read files, the key's included: scrub it from
             // every engine's stream and report, not only OpenRouter's.
             l.secret = key.map(str::to_string);
-            match run(dir, &l, CROSS_WALL_MS) {
+            // The window finds this run's stream by the task (live rows).
+            l.key = Some(task_key(task));
+            match run_until(dir, &l, wall_ms, stop) {
                 Ok(o) => report(&o),
                 Err(e) => refusal(engine, &format!("its CLI would not start ({e})")),
             }
@@ -1272,6 +1473,7 @@ mod tests {
             scratch: None,
             secret: None,
             limits: Limits::default(),
+            key: None,
         }
     }
 
@@ -1503,6 +1705,52 @@ mod tests {
         };
         let _ = w.wait();
         assert!(status.is_some(), "the helper outlived its owner by 5 s");
+    }
+
+    /// Item 1216 (review of 0735e416, finding 1): Stop kills a helper named
+    /// in the chat's `forks/`, never a group whose leader is not the named
+    /// runner's child (a stale file), and clears both files.
+    #[cfg(unix)]
+    #[test]
+    fn stop_helpers_kills_the_named_group_and_never_a_stranger() {
+        let dir = scratch("stop-helpers");
+        let forks = dir.join(CROSS_DIR);
+        std::fs::create_dir_all(&forks).unwrap();
+        let spawn = || {
+            Command::new("/bin/sleep")
+                .arg("30")
+                .process_group(0)
+                .spawn()
+                .unwrap()
+        };
+        let mut ours = spawn();
+        let mut stranger = spawn();
+        std::fs::write(
+            forks.join(format!("a-claude.{PGID_EXT}")),
+            format!("{} {}", ours.id(), std::process::id()),
+        )
+        .unwrap();
+        // Named with another owner: its leader is not that process's child.
+        std::fs::write(
+            forks.join(format!("b-claude.{PGID_EXT}")),
+            format!("{} {}", stranger.id(), parent_pid()),
+        )
+        .unwrap();
+        assert_eq!(stop_helpers(&dir), 1);
+        let t = Instant::now();
+        while ours.try_wait().unwrap().is_none() {
+            assert!(t.elapsed() < Duration::from_secs(5), "ours outlived Stop");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            stranger.try_wait().unwrap().is_none(),
+            "a stranger was killed"
+        );
+        let _ = stranger.kill();
+        let _ = stranger.wait();
+        let left = std::fs::read_dir(&forks).unwrap().count();
+        assert_eq!(left, 0, "the pgid files stay");
+        assert_eq!(stop_helpers(&dir.join("missing")), 0);
     }
 
     /// Live, one small task per engine on his real logins (item 1216's

@@ -33,6 +33,7 @@ fn engine(fake: &Fake) -> CodexEngine {
         workspace: fake.dir.clone(),
         approval: false,
         auto_compact: true,
+        ask_engine: None,
     })
 }
 

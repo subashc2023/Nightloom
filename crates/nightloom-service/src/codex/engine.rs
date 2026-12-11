@@ -75,6 +75,9 @@ pub struct CodexSpec {
     /// again, never asking (an approved job); `None`: the thread's own
     /// (every chat he drives).
     pub read_only: Option<bool>,
+    /// Item 1216 slice 2: Nightloom's `ask_engine` server for this chat,
+    /// given to the thread at start, resume and fork. `None`: no server.
+    pub ask_engine: Option<crate::agent::ask_engine::Attach>,
 }
 
 impl CodexSpec {
@@ -431,6 +434,10 @@ pub(super) fn thread_config(spec: &CodexSpec) -> Value {
     let mut config = json!({ "model_context_window": CONTEXT_CEILING });
     if !spec.auto_compact {
         config["model_auto_compact_token_limit"] = json!(NEVER_AUTO_COMPACT);
+    }
+    if let Some(attach) = &spec.ask_engine {
+        config[crate::agent::ask_engine::CODEX_KEY] =
+            attach.codex_entry(spec.approval_policy() != "never");
     }
     config
 }
@@ -1070,6 +1077,20 @@ pub(super) async fn turn(
                         );
                         client.respond(id, json!({ "permissions": {} })).await
                     }
+                    // An MCP tool call Codex asks about (measured 2026-12-11:
+                    // `_meta.codex_approval_kind: "mcp_tool_call"`), item
+                    // 1216 slice 2: his card, as for a command — declining
+                    // it unasked failed every `ask_engine` in an asking chat.
+                    "mcpServer/elicitation/request"
+                        if params
+                            .pointer("/_meta/codex_approval_kind")
+                            .and_then(Value::as_str)
+                            == Some("mcp_tool_call") =>
+                    {
+                        let reply =
+                            mcp_approval(&params, &mut st, &mut sink, approver, cancel).await;
+                        client.respond(id, reply).await
+                    }
                     "mcpServer/elicitation/request" => {
                         st.notice(
                             "A Codex MCP server asked for input. Nightloom cannot show that \
@@ -1281,6 +1302,92 @@ async fn ask(
     }
 }
 
+/// An MCP tool call Codex asks approval for (item 1216 slice 2): the row
+/// it already announced (`item/started` comes first, measured), on his card;
+/// his answer as the elicitation's `action`.
+async fn mcp_approval(
+    params: &Value,
+    st: &mut Stream,
+    sink: &mut Sink<'_, '_>,
+    approver: &dyn Approver,
+    cancel: &CancellationToken,
+) -> Value {
+    let meta = params.get("_meta").unwrap_or(&Value::Null);
+    let server = params.get("serverName").and_then(Value::as_str);
+    let tool = meta.get("tool_name").and_then(Value::as_str);
+    let args = meta
+        .get("tool_params")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let item = json!({
+        "type": "mcpToolCall",
+        "server": server,
+        "tool": tool,
+        "arguments": args,
+    });
+    let name = translate::tool_name(&item).unwrap_or_else(|| "mcp".into());
+    let input = translate::tool_input(&item);
+    // The open row of this call: same name and input; else the one open row
+    // of that name (the arguments Codex announced may be spelled apart from
+    // `tool_params`); else a row of its own, closed below once decided, so
+    // it never spins on (review of 0735e416, finding 5).
+    let same_name: Vec<&String> = st
+        .open
+        .iter()
+        .filter(|(_, n)| **n == name)
+        .map(|(id, _)| id)
+        .collect();
+    let found = same_name
+        .iter()
+        .find(|id| st.inputs.get(**id) == Some(&input))
+        .or_else(|| (same_name.len() == 1).then(|| &same_name[0]))
+        .map(|id| (*id).clone());
+    let own_row = found.is_none();
+    let item_id = found.unwrap_or_else(|| {
+        let id = format!("codex-approval-{}", uuid::Uuid::new_v4());
+        st.announce(&id, &name, input.clone(), sink);
+        id
+    });
+    let call = PendingCall {
+        id: &item_id,
+        name: &name,
+        input: &input,
+        effect: Effect::Mutating,
+    };
+    let decision = tokio::select! {
+        d = approver.approve(&call) => Some(d),
+        _ = cancel.cancelled() => None,
+    };
+    let action = match decision {
+        Some(Decision::Allow) | Some(Decision::AllowAlways) => "accept",
+        Some(Decision::Deny(reason)) => {
+            (sink.on_event)(TurnEvent::ToolDenied {
+                tool_use_id: item_id.clone(),
+                name: name.clone(),
+                reason,
+            });
+            "decline"
+        }
+        None => "cancel",
+    };
+    if own_row {
+        st.open.remove(&item_id);
+        st.inputs.remove(&item_id);
+        let said = match action {
+            "accept" => "Approved; the call runs.",
+            "decline" => "Declined.",
+            _ => "Stopped before it was approved.",
+        };
+        sink.emit(TurnEvent::ToolResult {
+            tool_use_id: item_id,
+            name,
+            content: said.to_string(),
+            is_error: action != "accept",
+        });
+    }
+    json!({ "action": action, "content": if action == "accept" { json!({}) } else { Value::Null } })
+}
+
 /// The model's question (item 1176): its row, the card through
 /// [`Approver::ask_user`], the answered row, and Codex's answer.
 async fn question(
@@ -1373,6 +1480,7 @@ mod tests {
             workspace: fake.dir.clone(),
             approval,
             auto_compact: true,
+            ask_engine: None,
         }
     }
 
@@ -2182,6 +2290,47 @@ mod tests {
             })
             .expect("his message is reported delivered");
         assert!(result < delivered, "after the row's result");
+    }
+
+    /// Item 1216 (review of 0735e416, finding 5): an MCP approval finds its
+    /// call's row even when Codex spelled the arguments apart, and a call
+    /// with no row gets one that closes once decided — no row spins on.
+    #[tokio::test]
+    async fn an_mcp_approval_reuses_its_row_or_closes_its_own() {
+        let fake = Fake::new("mcpapproval");
+        let engine = CodexEngine::new(spec(&fake, true));
+        let mut session = Session::new();
+        let approver = allow();
+        let cancel = CancellationToken::new();
+        let (out, events) = run(&engine, &mut session, "use docs", &cancel, &approver).await;
+        assert!(!out.is_error);
+        let asked = approver.asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 2);
+        assert_eq!(asked[0].0, "mcp_1", "the announced row is reused");
+        let own = asked[1].0.clone();
+        assert!(own.starts_with("codex-approval-"), "{own}");
+        let calls: Vec<&str> = events
+            .iter()
+            .filter_map(|e| match e {
+                TurnEvent::ToolCall { id, .. } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(calls, ["mcp_1", own.as_str()]);
+        for id in ["mcp_1", own.as_str()] {
+            assert!(
+                events.iter().any(|e| matches!(e,
+                    TurnEvent::ToolResult { tool_use_id, .. } if tool_use_id == id)),
+                "{id} never closed"
+            );
+        }
+        let answers = fake
+            .calls()
+            .into_iter()
+            .find_map(|c| c.get("mcp_answers").cloned())
+            .expect("the fake logged the answers");
+        assert_eq!(answers[0]["result"]["action"], "accept");
+        assert_eq!(answers[1]["result"]["action"], "accept");
     }
 
     #[tokio::test]

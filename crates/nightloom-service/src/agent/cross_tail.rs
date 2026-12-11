@@ -1,0 +1,442 @@
+//! Live rows for a helper on another engine (nightshift item 1216, slice 2,
+//! 2026-12-11).
+//!
+//! A cross-engine helper's own CLI writes its stream to
+//! `<chat dir>/forks/<stamp>-<engine>-<key>.jsonl` ([`super::cross`]), where
+//! `<key>` is [`super::cross::task_key`] of the task. The chat's turn loop —
+//! Claude's (`agent/run.rs`), Codex's, Antigravity's — knows the Agent row's
+//! task, so it computes the same key, finds the file and reads what has been
+//! added since the last look. Each helper step becomes a
+//! [`TurnEvent::Subagent`] under the Agent row: its tool calls and results,
+//! and its words. Nothing here changes the report the row closes with; a
+//! file never found means only that the row shows no live steps (slice 1's
+//! shape).
+//!
+//! The stream shapes are slice 1's measured ones (`cross.rs` tests): Codex
+//! `exec --json` items, Antigravity `stream-json` `step_update`s, Claude
+//! Code `stream-json` messages (Claude and OpenRouter helpers).
+
+use std::collections::HashSet;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use serde_json::{Value, json};
+
+use super::cross::{CROSS_DIR, CrossEngine, task_key};
+use crate::TurnEvent;
+
+/// How long before the row's start a stream file may be stamped and still
+/// be its own (the call reaches the server a moment after the row shows;
+/// the margin covers a clock read on either side).
+const EARLY: Duration = Duration::from_secs(5);
+/// The most read from a file in one look.
+const READ_CAP: u64 = 256 * 1024;
+
+/// One Agent row's helper stream, read as it grows.
+pub struct ForkTail {
+    /// The Agent row the steps go under.
+    pub row: String,
+    forks: PathBuf,
+    engine: CrossEngine,
+    suffix: String,
+    since: SystemTime,
+    path: Option<PathBuf>,
+    offset: u64,
+    partial: String,
+    /// Inner calls announced and not finished (their ids, prefixed).
+    open: HashSet<String>,
+}
+
+impl ForkTail {
+    /// The tail for the Agent row `row` that asked `engine` to do `task`,
+    /// in the chat whose directory (the hook's / the server's) is `dir`.
+    pub fn new(dir: &Path, row: &str, engine: CrossEngine, task: &str) -> Self {
+        Self {
+            row: row.to_string(),
+            forks: dir.join(CROSS_DIR),
+            engine,
+            suffix: format!("-{}-{}.jsonl", engine.agent_type(), task_key(task)),
+            since: SystemTime::now()
+                .checked_sub(EARLY)
+                .unwrap_or(SystemTime::UNIX_EPOCH),
+            path: None,
+            offset: 0,
+            partial: String::new(),
+            open: HashSet::new(),
+        }
+    }
+
+    /// The stream file, once it exists: the newest of this row's name made
+    /// since the row started.
+    fn find(&mut self) -> Option<PathBuf> {
+        if self.path.is_none() {
+            let mut best: Option<(String, PathBuf)> = None;
+            for e in std::fs::read_dir(&self.forks).ok()?.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if !name.ends_with(&self.suffix) {
+                    continue;
+                }
+                let fresh = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|t| t >= self.since);
+                if fresh && best.as_ref().is_none_or(|(b, _)| name > *b) {
+                    best = Some((name, e.path()));
+                }
+            }
+            self.path = best.map(|(_, p)| p);
+        }
+        self.path.clone()
+    }
+
+    /// What the helper did since the last look, each wrapped under the row.
+    pub fn poll(&mut self) -> Vec<TurnEvent> {
+        let Some(path) = self.find() else {
+            return Vec::new();
+        };
+        let Ok(mut f) = std::fs::File::open(&path) else {
+            return Vec::new();
+        };
+        if f.seek(SeekFrom::Start(self.offset)).is_err() {
+            return Vec::new();
+        }
+        let mut buf = Vec::new();
+        let Ok(n) = f.take(READ_CAP).read_to_end(&mut buf) else {
+            return Vec::new();
+        };
+        self.offset += n as u64;
+        self.partial.push_str(&String::from_utf8_lossy(&buf));
+        let mut out = Vec::new();
+        while let Some(at) = self.partial.find('\n') {
+            let line: String = self.partial.drain(..=at).collect();
+            let prefix = format!("{}:", self.row);
+            for e in events_of(self.engine, line.trim(), &prefix, &mut self.open) {
+                out.push(TurnEvent::Subagent {
+                    parent_tool_use_id: self.row.clone(),
+                    event: Box::new(e),
+                });
+            }
+        }
+        out
+    }
+
+    /// The calls still open when the row closes, closed (a helper stopped
+    /// mid-call leaves no spinning row).
+    pub fn close(&mut self) -> Vec<TurnEvent> {
+        let mut out = self.poll();
+        let mut left: Vec<String> = self.open.drain().collect();
+        left.sort();
+        for id in left {
+            out.push(TurnEvent::Subagent {
+                parent_tool_use_id: self.row.clone(),
+                event: Box::new(TurnEvent::ToolResult {
+                    tool_use_id: id,
+                    name: String::new(),
+                    content: "[ended with the helper]".into(),
+                    is_error: false,
+                }),
+            });
+        }
+        out
+    }
+}
+
+/// A Codex item's row name, by its type.
+fn codex_name(kind: &str) -> String {
+    match kind {
+        "command_execution" => crate::codex::translate::SHELL.into(),
+        "file_change" => crate::codex::translate::APPLY_PATCH.into(),
+        "web_search" => crate::codex::translate::WEB_SEARCH.into(),
+        other => other.to_string(),
+    }
+}
+
+/// The inner events one stream line makes (unwrapped). Ids are prefixed
+/// with `prefix` so two helpers' calls never share one.
+pub fn events_of(
+    engine: CrossEngine,
+    line: &str,
+    prefix: &str,
+    open: &mut HashSet<String>,
+) -> Vec<TurnEvent> {
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return Vec::new();
+    };
+    let str_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    let mut out = Vec::new();
+    match engine {
+        CrossEngine::ChatGpt => {
+            let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+            let item = &v["item"];
+            let itype = item.get("type").and_then(Value::as_str).unwrap_or("");
+            let id = format!("{prefix}{}", str_of(item, "id").unwrap_or_default());
+            match (kind, itype) {
+                ("item.completed", "agent_message") => {
+                    if let Some(t) = str_of(item, "text").filter(|t| !t.trim().is_empty()) {
+                        out.push(TurnEvent::TextDelta { text: t });
+                    }
+                }
+                (_, "reasoning") | (_, "") => {}
+                ("item.started", _) | ("item.completed", _) => {
+                    let input = match itype {
+                        "command_execution" => {
+                            json!({ "command": str_of(item, "command").unwrap_or_default() })
+                        }
+                        _ => {
+                            let mut i = item.clone();
+                            if let Some(o) = i.as_object_mut() {
+                                o.remove("id");
+                                o.remove("type");
+                                o.remove("aggregated_output");
+                                o.remove("status");
+                            }
+                            i
+                        }
+                    };
+                    if open.insert(id.clone()) {
+                        out.push(TurnEvent::ToolCall {
+                            id: id.clone(),
+                            name: codex_name(itype),
+                            input,
+                        });
+                    }
+                    if kind == "item.completed" {
+                        open.remove(&id);
+                        out.push(TurnEvent::ToolResult {
+                            tool_use_id: id,
+                            name: codex_name(itype),
+                            content: str_of(item, "aggregated_output").unwrap_or_default(),
+                            is_error: item
+                                .get("exit_code")
+                                .and_then(Value::as_i64)
+                                .is_some_and(|c| c != 0)
+                                || str_of(item, "status").as_deref() == Some("failed"),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        CrossEngine::Gemini => {
+            if v.get("event").and_then(Value::as_str) != Some("step_update") {
+                return out;
+            }
+            let st = &v["step_update"];
+            match st.get("step_type").and_then(Value::as_str) {
+                Some("tool") => {
+                    let name = str_of(st, "tool_name").unwrap_or_else(|| "tool".into());
+                    let id = format!(
+                        "{prefix}{}",
+                        st.get("step_index").and_then(Value::as_u64).unwrap_or(0)
+                    );
+                    if open.insert(id.clone()) {
+                        out.push(TurnEvent::ToolCall {
+                            id: id.clone(),
+                            name: name.clone(),
+                            input: json!({}),
+                        });
+                    }
+                    let state = st.get("state").and_then(Value::as_str).unwrap_or("");
+                    if matches!(state, "DONE" | "ERROR" | "FAILED" | "CANCELED") {
+                        open.remove(&id);
+                        out.push(TurnEvent::ToolResult {
+                            tool_use_id: id,
+                            name,
+                            content: String::new(),
+                            is_error: state != "DONE",
+                        });
+                    }
+                }
+                Some("agent_response") => {
+                    if let Some(t) = str_of(st, "text_delta").filter(|t| !t.is_empty()) {
+                        out.push(TurnEvent::TextDelta { text: t });
+                    }
+                }
+                _ => {}
+            }
+        }
+        CrossEngine::OpenRouter | CrossEngine::Claude => {
+            let blocks = v["message"]["content"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            match v.get("type").and_then(Value::as_str) {
+                Some("assistant") => {
+                    for b in blocks {
+                        match b.get("type").and_then(Value::as_str) {
+                            Some("text") => {
+                                if let Some(t) = str_of(&b, "text").filter(|t| !t.trim().is_empty())
+                                {
+                                    out.push(TurnEvent::TextDelta { text: t });
+                                }
+                            }
+                            Some("tool_use") => {
+                                let id =
+                                    format!("{prefix}{}", str_of(&b, "id").unwrap_or_default());
+                                if open.insert(id.clone()) {
+                                    out.push(TurnEvent::ToolCall {
+                                        id,
+                                        name: str_of(&b, "name").unwrap_or_default(),
+                                        input: b.get("input").cloned().unwrap_or(json!({})),
+                                    });
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Some("user") => {
+                    for b in blocks {
+                        if b.get("type").and_then(Value::as_str) != Some("tool_result") {
+                            continue;
+                        }
+                        let id =
+                            format!("{prefix}{}", str_of(&b, "tool_use_id").unwrap_or_default());
+                        if !open.remove(&id) {
+                            continue;
+                        }
+                        let content = match b.get("content") {
+                            Some(Value::String(s)) => s.clone(),
+                            Some(Value::Array(parts)) => parts
+                                .iter()
+                                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                            _ => String::new(),
+                        };
+                        out.push(TurnEvent::ToolResult {
+                            tool_use_id: id,
+                            name: String::new(),
+                            content,
+                            is_error: b.get("is_error").and_then(Value::as_bool) == Some(true),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(events: &[TurnEvent]) -> Vec<String> {
+        events
+            .iter()
+            .map(|e| match e {
+                TurnEvent::Subagent {
+                    parent_tool_use_id,
+                    event,
+                } => format!("{parent_tool_use_id}>{}", names(&[(**event).clone()])[0]),
+                TurnEvent::ToolCall { id, name, .. } => format!("call {id} {name}"),
+                TurnEvent::ToolResult {
+                    tool_use_id,
+                    is_error,
+                    ..
+                } => format!("result {tool_use_id} {is_error}"),
+                TurnEvent::TextDelta { text } => format!("text {text}"),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn each_engines_stream_makes_calls_results_and_words() {
+        let mut open = HashSet::new();
+        let codex = [
+            r#"{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"cat a","aggregated_output":"","exit_code":null,"status":"in_progress"}}"#,
+            r#"{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"cat a","aggregated_output":"hi\n","exit_code":0,"status":"completed"}}"#,
+            r#"{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Done."}}"#,
+        ];
+        let got: Vec<TurnEvent> = codex
+            .iter()
+            .flat_map(|l| events_of(CrossEngine::ChatGpt, l, "r:", &mut open))
+            .collect();
+        assert_eq!(
+            names(&got),
+            ["call r:item_0 shell", "result r:item_0 false", "text Done."]
+        );
+        assert!(open.is_empty());
+
+        let gemini = [
+            r#"{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"read_file"}}"#,
+            r#"{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"read_file"}}"#,
+            r#"{"event":"step_update","step_update":{"step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"The code"}}"#,
+        ];
+        let got: Vec<TurnEvent> = gemini
+            .iter()
+            .flat_map(|l| events_of(CrossEngine::Gemini, l, "g:", &mut open))
+            .collect();
+        assert_eq!(
+            names(&got),
+            ["call g:2 read_file", "result g:2 false", "text The code"]
+        );
+
+        let claude = [
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a"}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"hi"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"It says hi."}]}}"#,
+        ];
+        let got: Vec<TurnEvent> = claude
+            .iter()
+            .flat_map(|l| events_of(CrossEngine::Claude, l, "c:", &mut open))
+            .collect();
+        assert_eq!(
+            names(&got),
+            ["call c:t1 Read", "result c:t1 false", "text It says hi."]
+        );
+    }
+
+    #[test]
+    fn the_tail_finds_its_own_file_reads_as_it_grows_and_closes_open_calls() {
+        let dir = std::env::temp_dir().join(format!(
+            "nightloom-cross-tail-test-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let forks = dir.join(CROSS_DIR);
+        std::fs::create_dir_all(&forks).unwrap();
+        let task = "Read note.txt and report.";
+        let mut tail = ForkTail::new(&dir, "row1", CrossEngine::Claude, task);
+        assert!(tail.poll().is_empty(), "no file yet");
+        // Another task's file and another engine's are not this row's.
+        let other = forks.join(format!(
+            "20261211T000000.000-1-0-claude-{}.jsonl",
+            task_key("x")
+        ));
+        std::fs::write(&other, "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"no\"}]}}\n").unwrap();
+        let mine = forks.join(format!(
+            "20261211T000001.000-1-1-claude-{}.jsonl",
+            task_key(task)
+        ));
+        std::fs::write(
+            &mine,
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Read\",\"input\":{}}]}}\n{\"type\":\"user\",",
+        )
+        .unwrap();
+        assert_eq!(names(&tail.poll()), ["row1>call row1:t1 Read"]);
+        // Half a line waits for its end.
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&mine)
+            .unwrap();
+        writeln!(f, "\"message\":{{\"content\":[]}}}}").unwrap();
+        writeln!(
+            f,
+            "{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"id\":\"t2\",\"name\":\"Grep\",\"input\":{{}}}}]}}}}"
+        )
+        .unwrap();
+        assert_eq!(names(&tail.poll()), ["row1>call row1:t2 Grep"]);
+        // Stopped mid-call: both open calls close with the row.
+        assert_eq!(
+            names(&tail.close()),
+            ["row1>result row1:t1 false", "row1>result row1:t2 false"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

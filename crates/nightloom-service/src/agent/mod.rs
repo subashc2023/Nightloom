@@ -31,6 +31,7 @@
 #[cfg(test)]
 mod aside_parity;
 pub mod ask;
+pub mod ask_engine;
 mod bash_tail;
 pub mod brief;
 pub mod budget;
@@ -38,6 +39,7 @@ pub mod cli_session;
 pub mod connector_writes;
 pub mod connectors;
 pub mod cross;
+pub mod cross_tail;
 pub mod dev_guard;
 pub mod flat;
 pub mod fork;

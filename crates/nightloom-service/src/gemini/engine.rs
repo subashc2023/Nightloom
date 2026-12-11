@@ -64,6 +64,9 @@ pub struct GeminiSpec {
     pub approval: bool,
     /// Where the model list is cached ([`models::FILE`]); `None` skips it.
     pub home: Option<PathBuf>,
+    /// Item 1216 slice 2: Nightloom's `ask_engine` server for this chat,
+    /// in every session's `mcpServers`. `None`: an empty list.
+    pub ask_engine: Option<crate::agent::ask_engine::Attach>,
 }
 
 /// The plan's quota stopped the turn.
@@ -161,6 +164,19 @@ pub(super) struct Live {
     loaded: HashSet<String>,
     /// The newest `configOptions` seen, by session.
     options: HashMap<String, Value>,
+    /// The `mcpServers` every session is opened with (item 1216 slice 2),
+    /// from the spec the server was started for; `Null` reads as `[]`.
+    pub(super) mcp: Value,
+}
+
+impl Live {
+    fn mcp_servers(&self) -> Value {
+        if self.mcp.is_array() {
+            self.mcp.clone()
+        } else {
+            json!([])
+        }
+    }
 }
 
 impl Live {
@@ -403,6 +419,10 @@ impl GeminiEngine {
             .cloned()
             .unwrap_or(Value::Null);
         live.client = Some(client);
+        live.mcp = spec
+            .ask_engine
+            .as_ref()
+            .map_or(json!([]), |a| a.acp_servers());
         Ok(())
     }
 }
@@ -453,13 +473,14 @@ pub(super) async fn open_session(
         } else {
             None
         };
+        let mcp = live.mcp_servers();
         let client = live.client.as_mut().expect("started");
         let reopened = match method {
             Some(method) => Some(
                 client
                     .request_within(
                         method,
-                        json!({ "sessionId": session, "cwd": cwd, "mcpServers": [] }),
+                        json!({ "sessionId": session, "cwd": cwd, "mcpServers": mcp }),
                         START_LIMIT,
                     )
                     .await,
@@ -501,11 +522,12 @@ pub(super) async fn open_session(
 
 /// `session/new` in `cwd`; the id, its options kept.
 pub(super) async fn new_session(live: &mut Live, cwd: &str) -> Result<String, Fail> {
+    let mcp = live.mcp_servers();
     let client = live.client.as_mut().expect("started");
     let answer = client
         .request_within(
             "session/new",
-            json!({ "cwd": cwd, "mcpServers": [] }),
+            json!({ "cwd": cwd, "mcpServers": mcp }),
             START_LIMIT,
         )
         .await
