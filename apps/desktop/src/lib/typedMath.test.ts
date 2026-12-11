@@ -22,7 +22,8 @@ const norm = (t: string) =>
     .replace(/[\s{}]/g, "");
 /** Offered as a piece, not whole (the 455 report's surviving partials). */
 const PARTIAL: Record<string, string[]> = {
-  "the gradient of x^T A x is 2Ax for symmetric A": ["x^T"],
+  // test-change: item 1249 reads x^T A x whole (was the piece x^T); 2Ax alone is still not offered.
+  "the gradient of x^T A x is 2Ax for symmetric A": ["x^T A x"],
   "the softmax is e^(z_i) / sum of e^(z_j)": ["e^{z_j}"],
 };
 const texes = (text: string) => findTypedMath(text).map((s) => s.tex);
@@ -89,7 +90,8 @@ describe("typed maths: traps found in 455", () => {
   });
   it("never wraps half a formula", () => {
     expect(texes("the gradient step is w = w - eta * grad")).toEqual([]);
-    expect(texes("so the recurrence T(n) = 2T(n/2) + n gives n log n?")).toEqual([]);
+    // test-change: item 1249 reads the recurrence whole (his ICS 46 lines) — still never half.
+    expect(findTypedMath("so the recurrence T(n) = 2T(n/2) + n gives n log n?").map((s) => s.src)).toEqual(["T(n) = 2T(n/2) + n", "n log n"]);
   });
 });
 

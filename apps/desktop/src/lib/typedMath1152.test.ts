@@ -63,9 +63,8 @@ describe("item 1152: still plain", () => {
     "x^2==y",
     "16*4=",
     "a. the answer =",
-    // A maths-shaped word after the "=" means the formula runs on unread: never half-wrapped.
-    "T(n) = 2T(n/2) + n",
-    "x^2 = 2T(n/2)",
+    // test-change: item 1249 reads "T(n) = 2T(n/2) + n" and "x^2 = 2T(n/2)" whole
+    // (typedMath1249.test.ts); the rule they stood for — never half-wrapped — holds.
   ])
     it(line, () => expect(got(line)).toEqual([]));
 });

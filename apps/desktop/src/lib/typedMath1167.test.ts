@@ -45,7 +45,7 @@ describe("item 1167: prose is not swept in", () => {
     "the answer is x = 3.",
     "x = 3, so y = 2",
     "1 - 2",
-    "T(n) = 2T(n/2) + n",
+    // test-change: "T(n) = 2T(n/2) + n" is now one formula, whole (item 1249).
     "c. use 3 - 4 cups",
     "C++ = 3",
     "i++ < 10",
