@@ -202,12 +202,54 @@ fn best_in(
         .map(|(id, p)| (*id, *p));
     match (built, fetched) {
         (Some((bid, bp)), Some((fid, fp))) => Some(if fid.len() >= bid.len() {
-            (fid, fp)
+            if fetched_price_sane(fid, &fp, &bp) {
+                (fid, fp)
+            } else {
+                (bid, bp)
+            }
         } else {
-            (bid, live.get(bid).copied().unwrap_or(bp))
+            let fb = live.get(bid).copied().unwrap_or(bp);
+            (
+                bid,
+                if fetched_price_sane(bid, &fb, &bp) {
+                    fb
+                } else {
+                    bp
+                },
+            )
         }),
         (b, f) => f.or(b),
     }
+}
+
+/// How far a fetched OpenRouter price may sit from the built-in row's before
+/// it is refused as a bad fetch (a typo, a promo reading 0).
+const FETCHED_MAX_RATIO: f64 = 10.0;
+
+/// Whether a fetched price `fp` for `id` may replace the built-in `bp`: not
+/// $0 (unless the id is a `:free` one), and not more than 10x off either
+/// way. A refusal keeps the built-in row and is logged once per id.
+fn fetched_price_sane(id: &str, fp: &Price, bp: &Price) -> bool {
+    let zero = fp.input == 0.0 && fp.output == 0.0 && !id.ends_with(":free");
+    let off = |f: f64, b: f64| b > 0.0 && (f > b * FETCHED_MAX_RATIO || f * FETCHED_MAX_RATIO < b);
+    let ok = !zero && !off(fp.input, bp.input) && !off(fp.output, bp.output);
+    if !ok {
+        use std::collections::HashSet;
+        use std::sync::{Mutex, OnceLock};
+        static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+        let first = SEEN
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string());
+        if first {
+            eprintln!(
+                "pricing: refused fetched OpenRouter price for {id} (in {:.4}, out {:.4} per Mtok; built-in in {:.4}, out {:.4}); keeping the built-in row",
+                fp.input, fp.output, bp.input, bp.output
+            );
+        }
+    }
+    ok
 }
 
 // ---------------------------------------------------------------------------
@@ -304,6 +346,9 @@ pub fn parse_openrouter_models(reply: &serde_json::Value) -> Vec<(String, Price)
             }
             let pricing = m.get("pricing")?;
             let mut price = card(pricing)?;
+            if price.input == 0.0 && price.output == 0.0 && !id.ends_with(":free") {
+                return None;
+            }
             if let Some(o) = pricing
                 .get("overrides")
                 .and_then(serde_json::Value::as_array)
@@ -1204,6 +1249,31 @@ mod tests {
             best_in(ProviderKind::Anthropic, "claude-haiku-5-5", Some(&live)),
             best_in(ProviderKind::Anthropic, "claude-haiku-5-5", None)
         );
+    }
+
+    #[test]
+    fn a_1246_a_zero_or_absurd_fetched_price_keeps_the_built_in_row() {
+        let kind = ProviderKind::Openrouter;
+        // A paid model listed at $0 is dropped by the parser; a :free one stays.
+        let rows = parse_openrouter_models(&serde_json::json!({"data": [
+            {"id": "vendor/paid", "pricing": {"prompt": "0", "completion": "0"}},
+            {"id": "vendor/thing:free", "pricing": {"prompt": "0", "completion": "0"}}
+        ]}));
+        let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["vendor/thing:free"]);
+        // A built-in id fetched at $0, at 1000x, and at 1/1000x keeps the built-in price.
+        let (bid, bp) = OPENROUTER[0];
+        for bad in [
+            p(0.0, 0.0),
+            p(bp.input * 1000.0, bp.output),
+            p(bp.input / 1000.0, bp.output),
+        ] {
+            let live = live_of(vec![(bid.to_string(), bad)]);
+            assert_eq!(best_in(kind, bid, Some(&live)), Some((bid, bp)), "{bad:?}");
+        }
+        // Within 10x is believed.
+        let live = live_of(vec![(bid.to_string(), p(bp.input * 5.0, bp.output))]);
+        assert!((best_in(kind, bid, Some(&live)).unwrap().1.input - bp.input * 5.0).abs() < 1e-9);
     }
 
     #[test]

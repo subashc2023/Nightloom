@@ -30,6 +30,8 @@ describe("a typed value", () => {
       ["opus_floor", "1001"],
       ["openrouter_cap_usd", "0.05"],
       ["openrouter_cap_usd", "-1"],
+      ["openrouter_cap_usd", "250"],
+      ["openrouter_cap_usd", "25.01"],
       ["openrouter_cap_usd", ""],
       ["openrouter_max_turns", "0"],
       ["openrouter_max_turns", "201"],
@@ -46,6 +48,7 @@ describe("a typed value", () => {
   });
 
   it("takes the edges of each range", () => {
+    expect(withField(D, "openrouter_cap_usd", "$25")).toEqual({ values: { ...D, openrouter_cap_usd: 25 } });
     expect(withField(D, "openrouter_cap_usd", "$0.10")).toEqual({ values: { ...D, openrouter_cap_usd: 0.1 } });
     expect(withField(D, "openrouter_max_turns", "1")).toEqual({ values: { ...D, openrouter_max_turns: 1 } });
     expect(withField(D, "openrouter_max_turns", "200")).toEqual({ values: { ...D, openrouter_max_turns: 200 } });

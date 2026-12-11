@@ -13,6 +13,8 @@ export type TuningField = keyof Tuning;
 /** The floors are typed in k tokens and kept in tokens. */
 export const FLOOR_MAX_K = 1000;
 export const CAP_MIN_USD = 0.1;
+/** Real money: a slip like 250 for 2.50 is refused (the same bound as Rust). */
+export const CAP_MAX_USD = 25;
 export const TURNS_MIN = 1;
 export const TURNS_MAX = 200;
 
@@ -77,8 +79,8 @@ export function withField(t: Tuning, field: TuningField, raw: string): { values:
       return { values: { ...t, sonnet_never: text === "true" } };
     case "openrouter_cap_usd": {
       const usd = Number(text.replace(/^\$/, ""));
-      if (text === "" || !Number.isFinite(usd) || usd < CAP_MIN_USD - 1e-9) {
-        return { error: `The OpenRouter cap must be at least ${usdWords(CAP_MIN_USD)}; ${Number.isFinite(usd) && text !== "" ? usdWords(usd) : "that"} was not saved.` };
+      if (text === "" || !Number.isFinite(usd) || usd < CAP_MIN_USD - 1e-9 || usd > CAP_MAX_USD + 1e-9) {
+        return { error: `The OpenRouter cap must be ${usdWords(CAP_MIN_USD)} to ${usdWords(CAP_MAX_USD)}; ${Number.isFinite(usd) && text !== "" ? usdWords(usd) : "that"} was not saved.` };
       }
       return { values: { ...t, openrouter_cap_usd: Math.round(usd * 100) / 100 } };
     }

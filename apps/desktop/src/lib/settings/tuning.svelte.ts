@@ -12,12 +12,24 @@ export const tuning = $state<{
   /** The last refusal, by field; cleared by the next save of that field. */
   errors: Partial<Record<TuningField, string>>;
   refreshing: boolean;
-}>({ values: null, defaults: null, prices: null, errors: {}, refreshing: false });
+  /** Words when tuning.json exists but could not be read (his values are not in use). */
+  fileError: string | null;
+}>({ values: null, defaults: null, prices: null, errors: {}, refreshing: false, fileError: null });
+
+// Saves go one after another, each built on the values the last one returned,
+// so a second change never carries a stale copy of the first.
+let queue: Promise<unknown> = Promise.resolve();
+function serial<T>(job: () => Promise<T>): Promise<T> {
+  const run = queue.then(job, job);
+  queue = run.catch(() => undefined);
+  return run;
+}
 
 function take(r: api.TuningReply): void {
   tuning.values = r.values;
   tuning.defaults = r.defaults;
   tuning.prices = r.prices;
+  tuning.fileError = r.error ?? null;
 }
 
 export async function loadTuning(): Promise<void> {
@@ -29,7 +41,11 @@ export async function loadTuning(): Promise<void> {
 }
 
 /** Save `field` from what he typed; the refusal's words, or null when saved. */
-export async function setTuningField(field: TuningField, raw: string): Promise<string | null> {
+export function setTuningField(field: TuningField, raw: string): Promise<string | null> {
+  return serial(() => saveField(field, raw));
+}
+
+async function saveField(field: TuningField, raw: string): Promise<string | null> {
   if (!tuning.values) return "Tuning has not been read yet; nothing was saved.";
   const next = withField(tuning.values, field, raw);
   if ("error" in next) {
@@ -54,6 +70,20 @@ export async function setTuningField(field: TuningField, raw: string): Promise<s
 export async function resetTuningField(field: TuningField): Promise<void> {
   if (!tuning.values || !tuning.defaults) return;
   await setTuningField(field, shown(field, tuning.defaults));
+}
+
+/** Every value back to its default; rewrites a tuning.json that could not be read. */
+export function resetAllTuning(): Promise<void> {
+  return serial(async () => {
+    if (!tuning.defaults) return;
+    try {
+      take(await api.tuningSet(tuning.defaults));
+      tuning.errors = {};
+      void loadAutoCompactDefault();
+    } catch (e) {
+      tuning.fileError = String(e);
+    }
+  });
 }
 
 export async function refreshPrices(): Promise<void> {

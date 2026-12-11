@@ -30,6 +30,8 @@ pub const FILE: &str = "tuning.json";
 pub const FLOOR_MAX: u64 = 1_000_000;
 /// The smallest OpenRouter helper cap, in dollars of Claude Code's estimate.
 pub const CAP_MIN_USD: f64 = 0.10;
+/// The largest cap: real money, so a slip like 250 for 2.50 is refused.
+pub const CAP_MAX_USD: f64 = 25.0;
 /// The turn limit's range for one OpenRouter helper.
 pub const TURNS_MIN: u32 = 1;
 pub const TURNS_MAX: u32 = 200;
@@ -92,9 +94,9 @@ pub fn validate(t: &Tuning) -> Result<(), String> {
     floor_ok("The Opus floor", t.opus_floor)?;
     floor_ok("The Fable floor", t.fable_floor)?;
     let cap = t.openrouter_cap_usd;
-    if !cap.is_finite() || cap < CAP_MIN_USD - 1e-9 {
+    if !cap.is_finite() || !(CAP_MIN_USD - 1e-9..=CAP_MAX_USD + 1e-9).contains(&cap) {
         return Err(format!(
-            "The OpenRouter cap must be at least ${CAP_MIN_USD:.2}; {} was not saved.",
+            "The OpenRouter cap must be ${CAP_MIN_USD:.2} to ${CAP_MAX_USD:.2}; {} was not saved.",
             if cap.is_finite() {
                 format!("${cap:.2}")
             } else {
@@ -182,6 +184,19 @@ fn read_object(config_dir: Option<&Path>) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+/// Words for Settings when `tuning.json` exists but cannot be read as a JSON
+/// object (his values are not in use then); `None` when it reads or is absent.
+pub fn read_error(config_dir: Option<&Path>) -> Option<String> {
+    let text = std::fs::read_to_string(config_dir?.join(FILE)).ok()?;
+    match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Object(_)) => None,
+        _ => Some(
+            "tuning.json could not be read, so your values are not in use (the built-in ones are). Reset all rewrites it."
+                .into(),
+        ),
+    }
+}
+
 /// His tuning in `config_dir`; the built-in value for every field the file
 /// does not give in range (no folder, no file, a file that does not read).
 pub fn load(config_dir: Option<&Path>) -> Tuning {
@@ -198,6 +213,8 @@ pub fn current() -> Tuning {
 /// Only the fields that differ from the defaults are kept; a field the file
 /// holds that this build does not know (a newer build's) is left as it was.
 pub fn save(config_dir: &Path, t: &Tuning) -> Result<Tuning, String> {
+    static SAVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = SAVE.lock().unwrap_or_else(|e| e.into_inner());
     let mut t = t.clone();
     t.openrouter_model = t.openrouter_model.trim().to_string();
     validate(&t)?;
@@ -242,10 +259,18 @@ pub fn save(config_dir: &Path, t: &Tuning) -> Result<Tuning, String> {
     );
     std::fs::create_dir_all(config_dir).map_err(|e| e.to_string())?;
     let path = config_dir.join(FILE);
-    let tmp = path.with_extension("json.tmp");
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = path.with_extension(format!(
+        "json.{}.{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let text = serde_json::to_string_pretty(&Value::Object(obj)).map_err(|e| e.to_string())?;
     std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    if let Err(e) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
     Ok(load(Some(config_dir)))
 }
 
@@ -360,6 +385,10 @@ mod tests {
                 ..base.clone()
             },
             Tuning {
+                openrouter_cap_usd: 250.0,
+                ..base.clone()
+            },
+            Tuning {
                 openrouter_cap_usd: -1.0,
                 ..base.clone()
             },
@@ -406,6 +435,57 @@ mod tests {
             })
             .is_ok()
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_corrupt_file_is_reported_in_words_and_a_good_one_is_not() {
+        let d = dir("readerr");
+        assert_eq!(read_error(Some(&d)), None);
+        assert_eq!(read_error(None), None);
+        std::fs::write(d.join(FILE), r#"{"opus_floor": 150000}"#).unwrap();
+        assert_eq!(read_error(Some(&d)), None);
+        std::fs::write(d.join(FILE), "{not json").unwrap();
+        let e = read_error(Some(&d)).unwrap();
+        assert!(
+            e.contains("could not be read") && e.contains("not in use"),
+            "{e}"
+        );
+        std::fs::write(d.join(FILE), "[1]").unwrap();
+        assert!(read_error(Some(&d)).is_some());
+        // Reset all (a save of the defaults) rewrites it.
+        save(&d, &Tuning::default()).unwrap();
+        assert_eq!(read_error(Some(&d)), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn saves_from_many_threads_leave_a_readable_file_and_no_temp_files() {
+        let d = dir("threads");
+        let hs: Vec<_> = (0..8u64)
+            .map(|i| {
+                let d = d.clone();
+                std::thread::spawn(move || {
+                    save(
+                        &d,
+                        &Tuning {
+                            opus_floor: 100_000 + i * 1000,
+                            ..Tuning::default()
+                        },
+                    )
+                    .unwrap();
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        assert_eq!(read_error(Some(&d)), None);
+        let left: Vec<_> = std::fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, [FILE]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

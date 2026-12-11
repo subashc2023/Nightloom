@@ -233,8 +233,8 @@
   import { keepWarm, loadHold, loadKeepWarmDefault, rescoreHold, setHoldRule, setHoldSleep, setKeepWarmDefault } from "./keepWarm.svelte";
   import { autoCompactDefaults, loadAutoCompactDefault, setAutoCompactDefault } from "./autoCompact.svelte";
   // Item 1246: Settings → Tuning, values read at use time (no build to change one).
-  import { loadTuning, refreshPrices, resetTuningField, setTuningField, tuning } from "./settings/tuning.svelte";
-  import { changed as tuningChanged, defaultWords as tuningDefault, pricesWords, shown as tuningShown, tuningSummary, type TuningField } from "./settings/tuning";
+  import { loadTuning, refreshPrices, resetAllTuning, resetTuningField, setTuningField, tuning } from "./settings/tuning.svelte";
+  import { changed as tuningChanged, defaultWords as tuningDefault, pricesWords, shown as tuningShown, usdWords, tuningSummary, type TuningField } from "./settings/tuning";
   import { AUTO_COMPACT_LABEL, autoCompactSubline } from "./autoCompact";
   import { flyWarm, loadFlyWarm, setFlyWarm } from "./flyWarm.svelte";
   import { FLY_WARM_LABEL, flyWarmSubline } from "./flyWarm";
@@ -3754,6 +3754,12 @@
         {#if tuning.errors[field]}<p class="note small tune-err" role="alert">{tuning.errors[field]}</p>{/if}
       {/snippet}
       <SettingsGroup fold="subscription/tuning" title={subTitle("tuning")} summary={subSummaries.tuning} filtering={subFiltering} matches={subMatches("tuning")}>
+        {#if tuning.fileError}
+          <p class="note small tune-err" role="alert">
+            {tuning.fileError}
+            <button class="ns-btn ghost small" onclick={() => void resetAllTuning()}>Reset all</button>
+          </p>
+        {/if}
         <SettingRow fold="subscription/tuning-opus" shown={subShown("tuning-opus")}>
           {#snippet label()}<span>Auto-compact Opus chats over</span>{/snippet}
           {#snippet control()}
@@ -3831,6 +3837,7 @@
               <input
                 type="number"
                 min="0.10"
+                max="25"
                 step="0.10"
                 value={tuning.values ? tuningShown("openrouter_cap_usd", tuning.values) : ""}
                 disabled={!tuning.values}
@@ -3843,7 +3850,7 @@
           {@render tuneErr("openrouter_cap_usd")}
           {#snippet help()}
             One OpenRouter helper stops at this many dollars of Claude Code's own estimate,
-            which runs about 5× OpenRouter's real bill ($2.50 is about $0.50 of credits).
+            which runs about 5× OpenRouter's real bill ({tuning.values ? usdWords(tuning.values.openrouter_cap_usd) : "the cap"} is about {tuning.values ? usdWords(tuning.values.openrouter_cap_usd / 5) : "a fifth of it"} of credits). Most you can set: $25.
             Read at each helper's start.
           {/snippet}
         </SettingRow>

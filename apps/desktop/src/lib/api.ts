@@ -946,6 +946,8 @@ export interface TuningReply {
   values: Tuning;
   defaults: Tuning;
   prices: PriceStatus;
+  /** Words when tuning.json exists but could not be read; absent from an older backend. */
+  error?: string | null;
 }
 
 export function tuningGet(): Promise<TuningReply> {

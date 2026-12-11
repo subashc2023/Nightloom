@@ -16,6 +16,8 @@ pub struct TuningReply {
     values: Tuning,
     defaults: Tuning,
     prices: openrouter_prices::Status,
+    /// Words when `tuning.json` exists but cannot be read (his values are not in use).
+    error: Option<String>,
 }
 
 fn reply() -> TuningReply {
@@ -27,6 +29,7 @@ fn reply() -> TuningReply {
             .as_deref()
             .map(openrouter_prices::status)
             .unwrap_or_default(),
+        error: tuning::read_error(dir.as_deref()),
     }
 }
 
