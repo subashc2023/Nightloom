@@ -232,6 +232,9 @@
   } from "./settings/subscriptionPane";
   import { keepWarm, loadHold, loadKeepWarmDefault, rescoreHold, setHoldRule, setHoldSleep, setKeepWarmDefault } from "./keepWarm.svelte";
   import { autoCompactDefaults, loadAutoCompactDefault, setAutoCompactDefault } from "./autoCompact.svelte";
+  // Item 1246: Settings → Tuning, values read at use time (no build to change one).
+  import { loadTuning, refreshPrices, resetAllTuning, resetTuningField, setTuningField, tuning } from "./settings/tuning.svelte";
+  import { changed as tuningChanged, defaultWords as tuningDefault, pricesWords, shown as tuningShown, usdWords, tuningSummary, type TuningField } from "./settings/tuning";
   import { AUTO_COMPACT_LABEL, autoCompactSubline } from "./autoCompact";
   import { flyWarm, loadFlyWarm, setFlyWarm } from "./flyWarm.svelte";
   import { FLY_WARM_LABEL, flyWarmSubline } from "./flyWarm";
@@ -1273,6 +1276,7 @@
     }),
     cache: cacheSummary(keepWarm.defaultOn, keeperRows(keepWarm.byChat, Date.now()).length),
     bitwarden: bitwardenSummary(bwRules?.length ?? null, bwSession),
+    tuning: tuningSummary(tuning.values),
   });
   // Item 766 part 2: the secret card's "always" rules, read once the pane
   // opens (a file read; `bw` is not run).
@@ -1313,7 +1317,17 @@
     void loadHold(); // item 878: the hold rule and its scoreboard
     void loadAutoCompactDefault(); // item 1063: automatic compaction's default and floor
     void loadFlyWarm(); // item 1063b: keeping chats warm from the away server
+    void loadTuning(); // item 1246: Settings → Tuning
   });
+  // Item 1246: one Tuning field saved from what he typed; a refusal puts the
+  // saved value back in the box, and its words stay under the field.
+  async function saveTuning(field: TuningField, input: HTMLInputElement, raw: string): Promise<void> {
+    const err = await setTuningField(field, raw);
+    if (err && tuning.values) {
+      if (input.type === "checkbox") input.checked = tuning.values[field] === true;
+      else input.value = tuningShown(field, tuning.values);
+    }
+  }
   // Item 878: the hold rule's controls.
   const hold = $derived(keepWarm.hold);
   const holdOvertake = $derived(hold ? liveOvertake(hold) : null);
@@ -3720,6 +3734,187 @@
             One opened by Touch ID lasts until quit, sleep or screen lock; a key
             you pasted from bw unlock --raw is forgotten after 30 idle minutes
             or when Nightloom quits.
+          {/snippet}
+        </SettingRow>
+      </SettingsGroup>
+      <!-- Item 1246: the numbers that used to need a build. Every value is read where it is used,
+           at the moment it is used, so a change here takes effect with no build and no restart. -->
+      {#snippet tuneFoot(field: TuningField)}
+        {#if tuning.defaults && tuning.values}
+          <span class="tune-def">{tuningDefault(field, tuning.defaults)}</span>
+          <button
+            class="ns-btn ghost small"
+            aria-label={`Reset ${field.replaceAll("_", " ")} to its default`}
+            disabled={!tuningChanged(field, tuning.values, tuning.defaults)}
+            onclick={() => void resetTuningField(field)}>Reset</button
+          >
+        {/if}
+      {/snippet}
+      {#snippet tuneErr(field: TuningField)}
+        {#if tuning.errors[field]}<p class="note small tune-err" role="alert">{tuning.errors[field]}</p>{/if}
+      {/snippet}
+      <SettingsGroup fold="subscription/tuning" title={subTitle("tuning")} summary={subSummaries.tuning} filtering={subFiltering} matches={subMatches("tuning")}>
+        {#if tuning.fileError}
+          <p class="note small tune-err" role="alert">
+            {tuning.fileError}
+            <button class="ns-btn ghost small" onclick={() => void resetAllTuning()}>Reset all</button>
+          </p>
+        {/if}
+        <SettingRow fold="subscription/tuning-opus" shown={subShown("tuning-opus")}>
+          {#snippet label()}<span>Auto-compact Opus chats over</span>{/snippet}
+          {#snippet control()}
+            <label class="sub-num">
+              <input
+                type="number"
+                min="1"
+                max="1000"
+                step="5"
+                value={tuning.values ? tuningShown("opus_floor", tuning.values) : ""}
+                disabled={!tuning.values}
+                aria-label="Auto-compact floor for Opus and unknown models, thousands of tokens"
+                onchange={(e) => void saveTuning("opus_floor", e.currentTarget, e.currentTarget.value)}
+              />
+              <span>k tokens</span>
+              {@render tuneFoot("opus_floor")}
+            </label>
+          {/snippet}
+          {@render tuneErr("opus_floor")}
+          {#snippet help()}
+            A Claude Code chat on Opus (or a model with no floor of its own) is compacted
+            just before its cache goes cold only when its last reply left more context than
+            this. Read at the clock's next look, and sent to the away server with the chat's
+            next reply.
+          {/snippet}
+        </SettingRow>
+        <SettingRow fold="subscription/tuning-fable" shown={subShown("tuning-fable")}>
+          {#snippet label()}<span>Auto-compact Fable chats over</span>{/snippet}
+          {#snippet control()}
+            <label class="sub-num">
+              <input
+                type="number"
+                min="1"
+                max="1000"
+                step="5"
+                value={tuning.values ? tuningShown("fable_floor", tuning.values) : ""}
+                disabled={!tuning.values}
+                aria-label="Auto-compact floor for Fable, thousands of tokens"
+                onchange={(e) => void saveTuning("fable_floor", e.currentTarget, e.currentTarget.value)}
+              />
+              <span>k tokens</span>
+              {@render tuneFoot("fable_floor")}
+            </label>
+          {/snippet}
+          {@render tuneErr("fable_floor")}
+          {#snippet help()}
+            Lower than Opus's because a Fable cold resume costs about twice as much.
+          {/snippet}
+        </SettingRow>
+        <SettingRow fold="subscription/tuning-sonnet" shown={subShown("tuning-sonnet")}>
+          {#snippet label()}
+            <label class="dream-auto cli-auto">
+              <input
+                type="checkbox"
+                aria-label="Never auto-compact Sonnet chats"
+                checked={tuning.values?.sonnet_never ?? true}
+                disabled={!tuning.values}
+                onchange={(e) => void saveTuning("sonnet_never", e.currentTarget, String(e.currentTarget.checked))}
+              />
+              <span>Never auto-compact Sonnet chats</span>
+            </label>
+          {/snippet}
+          {#snippet control()}<span class="sub-num">{@render tuneFoot("sonnet_never")}</span>{/snippet}
+          {@render tuneErr("sonnet_never")}
+          {#snippet help()}
+            On (the default): a Sonnet chat is never compacted automatically — its expected
+            saving was about $0 at every size. Off: Sonnet chats use the Opus floor.
+          {/snippet}
+        </SettingRow>
+        <SettingRow fold="subscription/tuning-cap" shown={subShown("tuning-cap")}>
+          {#snippet label()}<span>OpenRouter helper cap</span>{/snippet}
+          {#snippet control()}
+            <label class="sub-num">
+              <span>$</span>
+              <input
+                type="number"
+                min="0.10"
+                max="25"
+                step="0.10"
+                value={tuning.values ? tuningShown("openrouter_cap_usd", tuning.values) : ""}
+                disabled={!tuning.values}
+                aria-label="OpenRouter helper cap, dollars of Claude Code's estimate"
+                onchange={(e) => void saveTuning("openrouter_cap_usd", e.currentTarget, e.currentTarget.value)}
+              />
+              {@render tuneFoot("openrouter_cap_usd")}
+            </label>
+          {/snippet}
+          {@render tuneErr("openrouter_cap_usd")}
+          {#snippet help()}
+            One OpenRouter helper stops at this many dollars of Claude Code's own estimate,
+            which runs about 5× OpenRouter's real bill ({tuning.values ? usdWords(tuning.values.openrouter_cap_usd) : "the cap"} is about {tuning.values ? usdWords(tuning.values.openrouter_cap_usd / 5) : "a fifth of it"} of credits). Most you can set: $25.
+            Read at each helper's start.
+          {/snippet}
+        </SettingRow>
+        <SettingRow fold="subscription/tuning-turns" shown={subShown("tuning-turns")}>
+          {#snippet label()}<span>OpenRouter helper turn limit</span>{/snippet}
+          {#snippet control()}
+            <label class="sub-num">
+              <input
+                type="number"
+                min="1"
+                max="200"
+                step="1"
+                value={tuning.values ? tuningShown("openrouter_max_turns", tuning.values) : ""}
+                disabled={!tuning.values}
+                aria-label="OpenRouter helper turn limit"
+                onchange={(e) => void saveTuning("openrouter_max_turns", e.currentTarget, e.currentTarget.value)}
+              />
+              <span>turns</span>
+              {@render tuneFoot("openrouter_max_turns")}
+            </label>
+          {/snippet}
+          {@render tuneErr("openrouter_max_turns")}
+          {#snippet help()}
+            1 to 200. The longest measured helper run took 19 turns.
+          {/snippet}
+        </SettingRow>
+        <SettingRow fold="subscription/tuning-model" shown={subShown("tuning-model")}>
+          {#snippet label()}<span>OpenRouter helper model</span>{/snippet}
+          {#snippet control()}
+            <label class="sub-num tune-model">
+              <input
+                type="text"
+                spellcheck="false"
+                autocomplete="off"
+                value={tuning.values ? tuningShown("openrouter_model", tuning.values) : ""}
+                disabled={!tuning.values}
+                aria-label="OpenRouter helper model id"
+                onchange={(e) => void saveTuning("openrouter_model", e.currentTarget, e.currentTarget.value)}
+              />
+              {@render tuneFoot("openrouter_model")}
+            </label>
+          {/snippet}
+          {@render tuneErr("openrouter_model")}
+          {#snippet help()}
+            The OpenRouter id the helper runs on (vendor/model, as OpenRouter lists it).
+            Read at each helper's start; the chat's helper list does not name it, so a change
+            never rewrites a running chat's cache.
+          {/snippet}
+        </SettingRow>
+        <SettingRow fold="subscription/tuning-prices" shown={subShown("tuning-prices")}>
+          {#snippet label()}<span>OpenRouter prices</span>{/snippet}
+          {#snippet control()}
+            <span class="sub-num">
+              <span class="sub-val">{pricesWords(tuning.prices, Date.now())}</span>
+              <button class="ns-btn ghost small" disabled={tuning.refreshing} onclick={() => void refreshPrices()}
+                >{tuning.refreshing ? "Fetching…" : "Fetch now"}</button
+              >
+            </span>
+          {/snippet}
+          {#if tuning.prices?.error}<p class="note small tune-err" role="alert">{tuning.prices.error}</p>{/if}
+          {#snippet help()}
+            Costs of OpenRouter models come from OpenRouter's own models list, fetched at most
+            once a day and kept on disk; with no network, the prices built into this version
+            are used.
           {/snippet}
         </SettingRow>
       </SettingsGroup>
@@ -6794,6 +6989,23 @@
   .sub-num input:focus {
     outline: none;
     border-color: var(--accent);
+  }
+  /* Item 1246: Settings → Tuning. */
+  .sub-num input:disabled {
+    opacity: 0.55;
+  }
+  .tune-model input {
+    width: 13rem;
+    text-align: left;
+  }
+  .tune-def {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--dim);
+  }
+  .tune-err {
+    color: var(--error);
+    margin: 0;
   }
   .sub-tag {
     font-family: var(--mono);

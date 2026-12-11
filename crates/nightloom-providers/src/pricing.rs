@@ -153,8 +153,11 @@ const fn tiered(base: Price, above: u64, long: Price) -> Price {
 /// billed at half, and matching it to the base row overstates by 2x. That is
 /// the safe direction, and the harness never sends batch requests.
 pub fn price(kind: ProviderKind, model: &str) -> Option<Price> {
-    let model = model.to_ascii_lowercase();
-    let table = match kind {
+    best(kind, &model.to_ascii_lowercase()).map(|(_, price)| price)
+}
+
+fn table(kind: ProviderKind) -> &'static [(&'static str, Price)] {
+    match kind {
         ProviderKind::Anthropic => ANTHROPIC,
         // As in `limits`: the generic chat/completions kind covers
         // api.openai.com's legacy endpoint and local servers alike. A local
@@ -164,12 +167,202 @@ pub fn price(kind: ProviderKind, model: &str) -> Option<Price> {
         ProviderKind::Gemini => GEMINI,
         ProviderKind::Groq => GROQ,
         ProviderKind::Openrouter => OPENROUTER,
-    };
-    table
+    }
+}
+
+/// The row [`price`] reads for `model` (lower-cased) and its price. For
+/// OpenRouter the fetched rows ([`set_openrouter_live`]) join the built-in
+/// ones: the longest matching id of either wins, and a fetched row's price
+/// beats the built-in one for the same id (item 1246).
+fn best(kind: ProviderKind, model: &str) -> Option<(&'static str, Price)> {
+    let live = (kind == ProviderKind::Openrouter)
+        .then(openrouter_live)
+        .flatten();
+    best_in(kind, model, live.as_deref())
+}
+
+/// [`best`] over the fetched rows `live` (pure, for the tests).
+fn best_in(
+    kind: ProviderKind,
+    model: &str,
+    live: Option<&LiveRows>,
+) -> Option<(&'static str, Price)> {
+    let built = table(kind)
         .iter()
         .filter(|(id, _)| model.starts_with(id))
         .max_by_key(|(id, _)| id.len())
-        .map(|(_, price)| *price)
+        .map(|(id, p)| (*id, *p));
+    let Some(live) = live.filter(|_| kind == ProviderKind::Openrouter) else {
+        return built;
+    };
+    let fetched = live
+        .iter()
+        .filter(|(id, _)| model.starts_with(**id))
+        .max_by_key(|(id, _)| id.len())
+        .map(|(id, p)| (*id, *p));
+    match (built, fetched) {
+        (Some((bid, bp)), Some((fid, fp))) => Some(if fid.len() >= bid.len() {
+            if fetched_price_sane(fid, &fp, &bp) {
+                (fid, fp)
+            } else {
+                (bid, bp)
+            }
+        } else {
+            let fb = live.get(bid).copied().unwrap_or(bp);
+            (
+                bid,
+                if fetched_price_sane(bid, &fb, &bp) {
+                    fb
+                } else {
+                    bp
+                },
+            )
+        }),
+        (b, f) => f.or(b),
+    }
+}
+
+/// How far a fetched OpenRouter price may sit from the built-in row's before
+/// it is refused as a bad fetch (a typo, a promo reading 0).
+const FETCHED_MAX_RATIO: f64 = 10.0;
+
+/// Whether a fetched price `fp` for `id` may replace the built-in `bp`: not
+/// $0 (unless the id is a `:free` one), and not more than 10x off either
+/// way. A refusal keeps the built-in row and is logged once per id.
+fn fetched_price_sane(id: &str, fp: &Price, bp: &Price) -> bool {
+    let zero = fp.input == 0.0 && fp.output == 0.0 && !id.ends_with(":free");
+    let off = |f: f64, b: f64| b > 0.0 && (f > b * FETCHED_MAX_RATIO || f * FETCHED_MAX_RATIO < b);
+    let ok = !zero && !off(fp.input, bp.input) && !off(fp.output, bp.output);
+    if !ok {
+        use std::collections::HashSet;
+        use std::sync::{Mutex, OnceLock};
+        static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+        let first = SEEN
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string());
+        if first {
+            eprintln!(
+                "pricing: refused fetched OpenRouter price for {id} (in {:.4}, out {:.4} per Mtok; built-in in {:.4}, out {:.4}); keeping the built-in row",
+                fp.input, fp.output, bp.input, bp.output
+            );
+        }
+    }
+    ok
+}
+
+// ---------------------------------------------------------------------------
+// OpenRouter's prices fetched at runtime (nightshift item 1246).
+//
+// OpenRouter's rows drifted four times in six days (the 2026-12-10 item 1242
+// report), each drift a build. The service fetches `/api/v1/models` at most
+// daily, keeps it on disk, and hands the rows here; the OPENROUTER table
+// below is the offline fallback.
+// ---------------------------------------------------------------------------
+
+type LiveRows = std::collections::HashMap<&'static str, Price>;
+
+static OPENROUTER_LIVE: std::sync::RwLock<Option<std::sync::Arc<LiveRows>>> =
+    std::sync::RwLock::new(None);
+
+fn openrouter_live() -> Option<std::sync::Arc<LiveRows>> {
+    OPENROUTER_LIVE
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// One id kept for the process's life, once however often it is fetched:
+/// [`Lookup::row`] is `&'static str`, and the set of ids is bounded by what
+/// OpenRouter lists.
+fn intern(id: String) -> &'static str {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static IDS: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let mut ids = IDS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(have) = ids.get(id.as_str()) {
+        return have;
+    }
+    let leaked: &'static str = Box::leak(id.into_boxed_str());
+    ids.insert(leaked);
+    leaked
+}
+
+/// Use `rows` (lower-cased OpenRouter ids) for OpenRouter prices from now
+/// on; an empty list goes back to the built-in table alone.
+pub fn set_openrouter_live(rows: Vec<(String, Price)>) {
+    let live = (!rows.is_empty()).then(|| {
+        std::sync::Arc::new(
+            rows.into_iter()
+                .map(|(id, p)| (intern(id.to_ascii_lowercase()), p))
+                .collect::<LiveRows>(),
+        )
+    });
+    *OPENROUTER_LIVE.write().unwrap_or_else(|e| e.into_inner()) = live;
+}
+
+/// How many fetched OpenRouter rows are in use (0: the built-in table alone).
+pub fn openrouter_live_rows() -> usize {
+    openrouter_live().map_or(0, |l| l.len())
+}
+
+/// The rows of an OpenRouter `GET /api/v1/models` reply: `pricing.prompt`,
+/// `.completion`, `.input_cache_read`, `.input_cache_write` are USD per
+/// token (strings), and `pricing.overrides[]` with `min_prompt_tokens` is a
+/// long-prompt rate card (Haiku 5.5's, read 2026-12-10). A model with no
+/// prompt or completion price, or a negative one (`-1`: a router's variable
+/// price), is left out.
+pub fn parse_openrouter_models(reply: &serde_json::Value) -> Vec<(String, Price)> {
+    let per = |v: Option<&serde_json::Value>| -> Option<f64> {
+        let v = v?;
+        let x = match v {
+            serde_json::Value::String(s) => s.trim().parse::<f64>().ok()?,
+            serde_json::Value::Number(n) => n.as_f64()?,
+            _ => return None,
+        };
+        (x.is_finite() && x >= 0.0).then_some(x * PER_MTOK)
+    };
+    let card = |p: &serde_json::Value| -> Option<Price> {
+        Some(Price {
+            input: per(p.get("prompt"))?,
+            output: per(p.get("completion"))?,
+            cache_read: per(p.get("input_cache_read")),
+            cache_write: per(p.get("input_cache_write")),
+            long_prompt: None,
+        })
+    };
+    let Some(data) = reply.get("data").and_then(serde_json::Value::as_array) else {
+        return Vec::new();
+    };
+    data.iter()
+        .filter_map(|m| {
+            let id = m.get("id")?.as_str()?.trim().to_ascii_lowercase();
+            if id.is_empty() {
+                return None;
+            }
+            let pricing = m.get("pricing")?;
+            let mut price = card(pricing)?;
+            if price.input == 0.0 && price.output == 0.0 && !id.ends_with(":free") {
+                return None;
+            }
+            if let Some(o) = pricing
+                .get("overrides")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|o| o.first())
+                && let Some(above) = o
+                    .get("min_prompt_tokens")
+                    .and_then(serde_json::Value::as_u64)
+                && let Some(long) = card(o)
+            {
+                price = tiered(price, above, long);
+            }
+            Some((id, price))
+        })
+        .collect()
 }
 
 /// The id of the row [`price`] reads for `model`, or `None` (nightshift
@@ -177,19 +370,7 @@ pub fn price(kind: ProviderKind, model: &str) -> Option<Price> {
 /// `claude-opus-5-6` reads Opus 5's row — so a caller that must say
 /// "Nightloom has no price for this yet" compares the row with the id.
 pub fn matched_row(kind: ProviderKind, model: &str) -> Option<&'static str> {
-    let model = model.to_ascii_lowercase();
-    let table = match kind {
-        ProviderKind::Anthropic => ANTHROPIC,
-        ProviderKind::Openai | ProviderKind::OpenaiChat => OPENAI,
-        ProviderKind::Gemini => GEMINI,
-        ProviderKind::Groq => GROQ,
-        ProviderKind::Openrouter => OPENROUTER,
-    };
-    table
-        .iter()
-        .filter(|(id, _)| model.starts_with(id))
-        .max_by_key(|(id, _)| id.len())
-        .map(|(id, _)| *id)
+    best(kind, &model.to_ascii_lowercase()).map(|(id, _)| id)
 }
 
 /// How a model id met the row [`price`] read for it (nightshift item 1129).
@@ -249,8 +430,7 @@ pub fn same_model_suffix(rest: &str) -> bool {
 /// for weeks, unnoticed). `None` exactly when [`price`] is `None`.
 pub fn lookup(kind: ProviderKind, model: &str) -> Option<Lookup> {
     let lower = model.to_ascii_lowercase();
-    let row = matched_row(kind, &lower)?;
-    let price = price(kind, &lower)?;
+    let (row, price) = best(kind, &lower)?;
     let matched = if lower == row {
         Match::Exact
     } else if same_model_suffix(&lower[row.len()..]) {
@@ -996,5 +1176,114 @@ mod tests {
             assert_eq!((pr.input, pr.output), (i, o), "{id}");
             assert!(!lookup(kind, id).unwrap().estimated(), "{id}");
         }
+    }
+
+    /// Item 1246: OpenRouter's reply, as read 2026-12-10 (trimmed).
+    const MODELS: &str = r#"{"data":[
+        {"id":"z-ai/glm-5.3","pricing":{"prompt":"0.0000000697","completion":"0.0000014","input_cache_read":"0.0000000689"}},
+        {"id":"anthropic/claude-haiku-5.5","pricing":{"prompt":"0.0000001","completion":"0.0000005","input_cache_read":"0.00000001","input_cache_write":"0.000000125","overrides":[{"min_prompt_tokens":100000,"prompt":"0.0000005","completion":"0.0000025","input_cache_read":"0.00000005","input_cache_write":"0.000000625"}]}},
+        {"id":"openrouter/auto","pricing":{"prompt":"-1","completion":"-1"}},
+        {"id":"no/price","pricing":{}},
+        {"id":"Vendor/New-Model","pricing":{"prompt":"0.000002","completion":"0.000008"}}
+    ]}"#;
+
+    fn live_of(rows: Vec<(String, Price)>) -> LiveRows {
+        rows.into_iter().map(|(id, p)| (intern(id), p)).collect()
+    }
+
+    #[test]
+    fn a_1246_the_models_reply_reads_as_rows_per_million() {
+        let rows = parse_openrouter_models(&serde_json::from_str(MODELS).unwrap());
+        let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "z-ai/glm-5.3",
+                "anthropic/claude-haiku-5.5",
+                "vendor/new-model"
+            ]
+        );
+        let glm = rows[0].1;
+        assert!((glm.input - 0.0697).abs() < 1e-9 && (glm.output - 1.4).abs() < 1e-9);
+        assert!((glm.cache_read.unwrap() - 0.0689).abs() < 1e-9);
+        assert_eq!(glm.cache_write, None);
+        let haiku = rows[1].1;
+        let long = haiku.long_prompt.unwrap();
+        assert_eq!(long.above_tokens, 100_000);
+        assert!((long.input - 0.5).abs() < 1e-9 && (long.output - 2.5).abs() < 1e-9);
+        assert!(parse_openrouter_models(&serde_json::json!({"error": "x"})).is_empty());
+    }
+
+    #[test]
+    fn a_1246_a_fetched_row_beats_the_built_in_one_and_adds_new_models() {
+        let kind = ProviderKind::Openrouter;
+        // A built-in row, fetched at three times its price.
+        let (bid, bp) = OPENROUTER[0];
+        let mut fetched = parse_openrouter_models(&serde_json::from_str(MODELS).unwrap());
+        fetched.push((bid.to_string(), p(bp.input * 3.0, bp.output)));
+        let live = live_of(fetched);
+        assert_eq!(best_in(kind, bid, None), Some((bid, bp)));
+        let (row, got) = best_in(kind, bid, Some(&live)).unwrap();
+        assert_eq!(row, bid);
+        assert!(
+            (got.input - bp.input * 3.0).abs() < 1e-9,
+            "the fetched price"
+        );
+        // A model the built-in table never had.
+        assert!(best_in(kind, "vendor/new-model", None).is_none());
+        assert_eq!(
+            best_in(kind, "vendor/new-model", Some(&live)).unwrap().0,
+            "vendor/new-model"
+        );
+        // A built-in row the fetch does not list keeps its built-in price.
+        let other = OPENROUTER
+            .iter()
+            .find(|(id, _)| !live.contains_key(id))
+            .unwrap();
+        assert_eq!(
+            best_in(kind, other.0, Some(&live)),
+            Some((other.0, other.1))
+        );
+        // Never for another provider's table.
+        assert_eq!(
+            best_in(ProviderKind::Anthropic, "claude-haiku-5-5", Some(&live)),
+            best_in(ProviderKind::Anthropic, "claude-haiku-5-5", None)
+        );
+    }
+
+    #[test]
+    fn a_1246_a_zero_or_absurd_fetched_price_keeps_the_built_in_row() {
+        let kind = ProviderKind::Openrouter;
+        // A paid model listed at $0 is dropped by the parser; a :free one stays.
+        let rows = parse_openrouter_models(&serde_json::json!({"data": [
+            {"id": "vendor/paid", "pricing": {"prompt": "0", "completion": "0"}},
+            {"id": "vendor/thing:free", "pricing": {"prompt": "0", "completion": "0"}}
+        ]}));
+        let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["vendor/thing:free"]);
+        // A built-in id fetched at $0, at 1000x, and at 1/1000x keeps the built-in price.
+        let (bid, bp) = OPENROUTER[0];
+        for bad in [
+            p(0.0, 0.0),
+            p(bp.input * 1000.0, bp.output),
+            p(bp.input / 1000.0, bp.output),
+        ] {
+            let live = live_of(vec![(bid.to_string(), bad)]);
+            assert_eq!(best_in(kind, bid, Some(&live)), Some((bid, bp)), "{bad:?}");
+        }
+        // Within 10x is believed.
+        let live = live_of(vec![(bid.to_string(), p(bp.input * 5.0, bp.output))]);
+        assert!((best_in(kind, bid, Some(&live)).unwrap().1.input - bp.input * 5.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_1246_set_live_rows_are_used_by_price_and_lookup() {
+        // An id no other test reads: the live set is the process's.
+        set_openrouter_live(vec![("zz-1246/test-model".into(), p(1.0, 2.0))]);
+        let kind = ProviderKind::Openrouter;
+        assert_eq!(price(kind, "zz-1246/test-model"), Some(p(1.0, 2.0)));
+        let l = lookup(kind, "ZZ-1246/test-model:free").unwrap();
+        assert_eq!((l.row, l.matched), ("zz-1246/test-model", Match::Snapshot));
+        assert!(openrouter_live_rows() >= 1);
     }
 }

@@ -925,6 +925,44 @@ export function autoCompactSetDefault(on: boolean): Promise<AutoCompactDefault> 
   return invoke("auto_compact_set_default", { on });
 }
 
+/** Item 1246: Settings → Tuning — values read by every user at use time, so a save needs no build. */
+export interface Tuning {
+  opus_floor: number;
+  fable_floor: number;
+  sonnet_never: boolean;
+  openrouter_cap_usd: number;
+  openrouter_max_turns: number;
+  openrouter_model: string;
+}
+
+/** Item 1246: OpenRouter's fetched prices — when, how many rows, the last failure. */
+export interface PriceStatus {
+  fetched_ms: number | null;
+  rows: number;
+  error: string | null;
+}
+
+export interface TuningReply {
+  values: Tuning;
+  defaults: Tuning;
+  prices: PriceStatus;
+  /** Words when tuning.json exists but could not be read; absent from an older backend. */
+  error?: string | null;
+}
+
+export function tuningGet(): Promise<TuningReply> {
+  return invoke("tuning_get");
+}
+
+/** Refused (rejects with his words) when a value is out of range; nothing is saved then. */
+export function tuningSet(values: Tuning): Promise<TuningReply> {
+  return invoke("tuning_set", { values });
+}
+
+export function tuningRefreshPrices(): Promise<TuningReply> {
+  return invoke("tuning_refresh_prices");
+}
+
 /** Item 1063: "Never auto-compact this chat", read and set per chat. */
 /** Item 1113: `takes` — the clock will compact the chat before its cache goes cold (the away wrap-up yields);
  *  absent from an older backend. */

@@ -514,7 +514,12 @@ fn extra_of(kit: &Kit) -> Extra {
 pub fn decide(server: &FlyWarm, kit: &Kit, st: &KitState, now: i64) -> Decision {
     let tried = result(server, &kit.chat).is_some_and(|r| for_kit(&r, kit));
     let reply = kit.reply.reply();
-    let floor = auto_compact::floor_for(kit.model.as_deref());
+    // Item 1246: his tuned floors as the kit carries them; a kit from a Mac
+    // build before 1246 carries none, and the built-in floors apply.
+    let floor = match &kit.compact.floors {
+        Some(f) => f.floor_for(kit.model.as_deref()),
+        None => auto_compact::floor_for(kit.model.as_deref()),
+    };
     if kit.compact.floor > 0 && auto_compact::too_small(reply.context, floor) {
         return Decision::No(Why::Small);
     }

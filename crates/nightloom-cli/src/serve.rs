@@ -118,6 +118,11 @@ pub async fn run(args: ServeArgs) -> Result<()> {
     if warm.enabled() {
         println!("keeping Mac chats warm while the Mac is closed: on (NIGHTLOOM_FLY_WARM)");
     }
+    // Item 1246: OpenRouter's prices from `/api/v1/models`, at most daily.
+    tokio::spawn(nightloom_service::openrouter_prices::keep_fresh(
+        config.clone(),
+        |line| println!("{line}"),
+    ));
     nightloom_service::fly_warm_server::watch(warm.clone());
     println!("Ctrl-C stops it; the desktop app can open once it has.");
     // Item 781: on the away server, exit by itself after a quiet spell

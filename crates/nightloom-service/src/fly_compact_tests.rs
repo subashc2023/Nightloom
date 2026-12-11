@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::auto_compact::{LEAD_MS, TRIGGER_FLY};
-use crate::fly_warm::{KitCompact, KitFile, KitPolicy, KitReply};
+use crate::fly_warm::{KitCompact, KitFile, KitFloors, KitPolicy, KitReply};
 use crate::fly_warm_server::Config;
 use crate::keep_warm::{Mode, Policy, TTL_MS};
 use crate::sync::manifest::sha256_hex;
@@ -106,6 +106,7 @@ fn kit(text: &str, mode: Mode, extra: serde_json::Value, (replies, his): (usize,
         compact: KitCompact {
             on: true,
             floor: auto_compact::FLOOR,
+            floors: None,
             replies,
             his_messages: his,
             extra,
@@ -200,6 +201,38 @@ fn setup(mode: Mode) -> Setup {
         mac,
         mac_ws,
     }
+}
+
+/// Item 1246: the server judges a kit by the floors it carries (his
+/// Settings → Tuning on the Mac when the kit was made); a kit with none (a
+/// Mac build before 1246) by the built-in floors.
+#[tokio::test]
+async fn the_server_uses_the_floors_the_kit_carries() {
+    let s = setup(Mode::Off);
+    let st = s.server.state(CHAT);
+    // The kit's reply left 250k: over the built-in Opus floor (175k).
+    assert_ne!(decide(&s.server, &s.kit, &st, AT), Decision::No(Why::Small));
+    let mut tuned = s.kit.clone();
+    tuned.compact.floors = Some(KitFloors {
+        opus: 300_000,
+        fable: 125_000,
+        sonnet_never: true,
+    });
+    assert_eq!(decide(&s.server, &tuned, &st, AT), Decision::No(Why::Small));
+    tuned.compact.floors = Some(KitFloors {
+        opus: 200_000,
+        fable: 125_000,
+        sonnet_never: true,
+    });
+    assert_ne!(decide(&s.server, &tuned, &st, AT), Decision::No(Why::Small));
+    // The field survives the wire, and a kit without it reads as `None`.
+    let back: Kit = serde_json::from_str(&serde_json::to_string(&tuned).unwrap()).unwrap();
+    assert_eq!(back.compact.floors, tuned.compact.floors);
+    let mut old = serde_json::to_value(&s.kit).unwrap();
+    old["compact"].as_object_mut().unwrap().remove("floors");
+    let old: Kit = serde_json::from_value(old).unwrap();
+    assert_eq!(old.compact.floors, None);
+    let _ = std::fs::remove_dir_all(&s.root);
 }
 
 /// 12-01 spec (c): the server's rule — not while kept warm, not under the

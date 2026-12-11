@@ -64,6 +64,10 @@ pub const FLOOR_FABLE: u64 = 125_000;
 /// (`claude-sonnet-*`): never, its expected net saving is about $0 at every
 /// size. Unknown or unnamed models: 175k. The numbers are his pick, blocker 2453 (the middle option, pending item
 /// 1145's recall re-run).
+///
+/// These are the **built-in** numbers (item 1246): the Mac and the away
+/// server read his Settings → Tuning values through
+/// [`crate::tuning::Tuning::floor_for`] at each use, and fall back to these.
 pub fn floor_for(model: Option<&str>) -> Option<u64> {
     let m = model.unwrap_or("").trim().to_ascii_lowercase();
     if m.starts_with("claude-sonnet-") {

@@ -197,9 +197,16 @@ pub struct KitCompact {
     /// the chat not marked "never", and the Mac's own rule allows it.
     #[serde(default)]
     pub on: bool,
-    /// The floor in tokens (175k for Opus and unknown models).
+    /// The floor in tokens (175k for Opus and unknown models; his tuned
+    /// Opus floor since item 1246).
     #[serde(default)]
     pub floor: u64,
+    /// His Settings → Tuning floors when the kit was made (item 1246): the
+    /// server applies them to the kit's model. Absent from a Mac build
+    /// before 1246; the server then uses its built-in floors. An older
+    /// server ignores the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floors: Option<KitFloors>,
     /// Replies in the chat's log when the kit was made.
     #[serde(default)]
     pub replies: usize,
@@ -210,6 +217,35 @@ pub struct KitCompact {
     /// request), owned by [`crate::fly_compact`].
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub extra: serde_json::Value,
+}
+
+/// His auto-compact floors as the kit carries them (item 1246).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KitFloors {
+    pub opus: u64,
+    pub fable: u64,
+    pub sonnet_never: bool,
+}
+
+impl KitFloors {
+    pub fn of(t: &crate::tuning::Tuning) -> Self {
+        Self {
+            opus: t.opus_floor,
+            fable: t.fable_floor,
+            sonnet_never: t.sonnet_never,
+        }
+    }
+
+    /// The floor for `model` by these numbers ([`crate::tuning::Tuning::floor_for`]).
+    pub fn floor_for(&self, model: Option<&str>) -> Option<u64> {
+        crate::tuning::Tuning {
+            opus_floor: self.opus,
+            fable_floor: self.fable,
+            sonnet_never: self.sonnet_never,
+            ..crate::tuning::Tuning::default()
+        }
+        .floor_for(model)
+    }
 }
 
 /// A warm kit: everything the server needs to send one chat's ping.
