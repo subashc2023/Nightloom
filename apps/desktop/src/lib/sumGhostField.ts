@@ -14,6 +14,11 @@ import { sumAnswers, sumShown } from "./sumPrefs.svelte";
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
 let shown: { field: Field; ghost: string; at: number; el: HTMLElement } | null = null;
+/**
+ * Item 1250: on the phone (no Tab, no → on its keyboard) the answer is a button: a tap puts it in, the box keeps
+ * its focus and keyboard. Set by `installSumGhost(target, { tap: true })`; the Mac's stays drawn, not touchable.
+ */
+let tapMode = false;
 
 /** The ghost showing now (for the suite and the composer's own Tab rules). */
 export function shownSum(): { field: Field; ghost: string; at: number } | null {
@@ -78,8 +83,18 @@ export function updateSum(field: Field): void {
   const at = field.selectionStart ?? field.value.length;
   const el = shown?.el ?? document.createElement("span");
   if (!shown) {
-    el.className = "sum-ghost";
-    el.setAttribute("aria-hidden", "true");
+    el.className = tapMode ? "sum-ghost sum-ghost-tap" : "sum-ghost";
+    if (tapMode) {
+      el.setAttribute("role", "button");
+      el.setAttribute("aria-label", "Put the answer in");
+      const keep = (e: Event) => e.preventDefault();
+      el.addEventListener("pointerdown", keep);
+      el.addEventListener("mousedown", keep);
+      el.addEventListener("click", (e) => {
+        e.preventDefault();
+        acceptSum();
+      });
+    } else el.setAttribute("aria-hidden", "true");
     document.body.append(el);
   }
   if (shown && shown.field !== field && sumShown.box === shown.field) sumShown.box = null;
@@ -90,7 +105,7 @@ export function updateSum(field: Field): void {
   el.textContent = ghost;
   const key = document.createElement("span");
   key.className = "sum-ghost-key";
-  key.textContent = "Tab";
+  key.textContent = tapMode ? "tap" : "Tab";
   el.append(key);
   Object.assign(el.style, {
     position: "fixed",
@@ -101,7 +116,8 @@ export function updateSum(field: Field): void {
     fontSize: st.fontSize,
     fontFamily: st.fontFamily,
     whiteSpace: "pre",
-    pointerEvents: "none",
+    pointerEvents: tapMode ? "auto" : "none",
+    cursor: tapMode ? "pointer" : "",
     zIndex: "2147483000",
     color: "var(--dim, #8a8f98)",
     opacity: "0.75",
@@ -198,12 +214,17 @@ function onInput(e: Event): void {
 }
 
 /** Install on a window (the main window's `main.ts`, Quick Entry's). Returns the uninstall. */
-export function installSumGhost(target: Window = window): () => void {
+export function installSumGhost(target: Window = window, opts: { tap?: boolean } = {}): () => void {
+  tapMode = !!opts.tap;
   // Keydown in the capture phase, before any box's own Tab (the composer's ghost line, the maths offer, focus moves).
   target.addEventListener("keydown", onKeyDown, true);
   // Input after the box's own handlers (the 1127 swap included), so the text read is what he sees.
   target.addEventListener("input", onInput);
-  const hide = () => hideSum();
+  // A press on the answer itself (the phone's tap) is not a click elsewhere.
+  const hide = (e?: Event) => {
+    if (e && shown && e.target instanceof Node && shown.el.contains(e.target)) return;
+    hideSum();
+  };
   target.addEventListener("mousedown", hide, true);
   target.addEventListener("focusout", hide, true);
   target.addEventListener("scroll", onScroll, true);

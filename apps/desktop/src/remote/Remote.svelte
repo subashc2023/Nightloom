@@ -167,6 +167,7 @@
   import { hapticsOn, setHaptics } from "./haptics";
   // Item 800: saved prompts after a `/` in the chat's, an aside's and a job's box.
   import { promptBox, setPhonePrompts } from "./promptBox";
+  import { typedMathBox } from "../lib/typedMathBox.svelte"; // Item 1250: typed maths, as the Mac's composer
   // Item 763 H8: Home, the phone's first screen.
   import HomeFirst from "./HomeFirst.svelte";
   import NewChatCard from "./NewChatCard.svelte"; // Item 1065: New chat 1 (his round-2 pick)
@@ -5099,6 +5100,7 @@
             data-kept
             bind:this={box}
             use:promptBox={{ commands: true }}
+            use:typedMathBox={{ key: `phone:${chatId ?? "new"}` }}
             rows="1"
             placeholder={chatId ? "Reply…" : fil ? "Ask anything…" : `Message ${projectName(newProject)}…`}
             bind:value={draft}

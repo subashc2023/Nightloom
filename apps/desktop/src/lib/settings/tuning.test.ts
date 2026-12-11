@@ -1,7 +1,6 @@
-// Settings → Tuning (item 1246): the words, the refusals, and that every
-// field is rendered and bound in the Subscription pane.
+// Settings → Tuning (item 1246): the words and the refusals. That every field is
+// rendered and bound in the Subscription pane: tuningPane1246.dom.test.ts (mounted).
 import { describe, expect, it } from "vitest";
-import modalSrc from "../SettingsModal.svelte?raw";
 import type { Tuning } from "../api";
 import { changed, defaultWords, kWords, pricesWords, shown, tuningSummary, withField } from "./tuning";
 import { matchingControls } from "./subscriptionPane";
@@ -87,22 +86,6 @@ describe("the words", () => {
 });
 
 describe("the Tuning group in Settings", () => {
-  const pane = (() => {
-    const a = modalSrc.indexOf('fold="subscription/tuning"');
-    const b = modalSrc.indexOf("</SettingsGroup>", a);
-    return modalSrc.slice(a, b);
-  })();
-
-  it("binds every field to a save and a Reset", () => {
-    for (const f of ["opus_floor", "fable_floor", "sonnet_never", "openrouter_cap_usd", "openrouter_max_turns", "openrouter_model"]) {
-      expect(pane, f).toContain(`saveTuning("${f}", e.currentTarget`);
-      expect(pane, f).toContain(`tuneFoot("${f}")`);
-      expect(pane, f).toContain(`tuneErr("${f}")`);
-    }
-    expect(modalSrc).toContain("onclick={() => void resetTuningField(field)}>Reset</button");
-    expect(pane).toContain("onclick={() => void refreshPrices()}");
-  });
-
   it("is found by the words he would type", () => {
     expect(matchingControls("tuning", "floor").map((c) => c.id)).toEqual(["tuning-opus", "tuning-fable", "tuning-sonnet"]);
     expect(matchingControls("tuning", "openrouter cap").map((c) => c.id)).toEqual(["tuning-cap"]);
