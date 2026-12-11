@@ -151,6 +151,8 @@
   import { sendJumps } from "../lib/sendScroll";
   import { chatPlaceOf, loadChatPlaces, saveChatPlaces, withChatPlace } from "./chatPlaces";
   import { boxAfterRewind, rewoundText } from "./rewindBack";
+  import JumpLatest from "./JumpLatest.svelte";
+  import { jumpLook } from "./jumpLook.svelte";
   import { NEVER_STARTED, loadUnsettled, sameCount, saveUnsettled, settle, withOut, type Unsettled } from "./unsettled";
   import { NOTIFICATIONS_ROW, PUSH_SHEET, pushOpened } from "./pushSheet";
   import ContextSheet from "./ContextSheet.svelte";
@@ -1734,6 +1736,29 @@
     });
     abort?.abort();
     location.reload();
+  }
+
+  /**
+   * Item 1239b (blocker 2613, the Mac's 218/304): the jump to the latest message. Shown while he reads further up
+   * than "near the end"; `jumpCount` is what arrived below since he left the end (a reply still coming counts).
+   */
+  let awayFromEnd = $state(false);
+  let jumpBase = 0;
+  const jumpCount = $derived(awayFromEnd ? Math.max(0, rows.length - jumpBase) + (liveHere && live ? 1 : 0) : 0);
+  function readEnd() {
+    const away = !!chatId && !!scroller && !nearBottom();
+    if (away && !awayFromEnd) jumpBase = rows.length;
+    awayFromEnd = away;
+  }
+  $effect(() => {
+    void rows.length;
+    void live?.text;
+    void chatId;
+    void tick().then(readEnd);
+  });
+  function jumpToLatest() {
+    if (!scroller) return;
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: reducedMotion() ? "auto" : "smooth" });
   }
 
   /** Item 1239: each chat's reading place (`chatPlaces.ts`), so switching back lands where he was. */
@@ -4776,7 +4801,7 @@
       <!-- Wave 2C: a swipe right from the left edge opens the drawer. -->
       <div class="edge" use:drag={edgeDrag} aria-hidden="true"></div>
     {/if}
-    <main class="chat" bind:this={scroller} onscroll={keepChatPlace} use:pull={{ where: "chat", fn: pullChat }}>
+    <main class="chat" bind:this={scroller} onscroll={() => (keepChatPlace(), readEnd())} use:pull={{ where: "chat", fn: pullChat }}>
       <!-- 300 A6: the transcript moves down with the finger and the
            spinner sits in the gap it opens (iOS's own pull, `inferred`),
            then the gap closes and nothing is left under the bar. -->
@@ -4976,6 +5001,9 @@
       <PassStatusView status={passStatus} onclose={() => (passStatus = null)} />
     {/if}
     <footer class="dock">
+      {#if chatId !== null && jumpLook.at !== "none"}
+        <JumpLatest look={jumpLook.at} shown={awayFromEnd} speaking={!!(liveHere && live)} count={jumpCount} onjump={jumpToLatest} />
+      {/if}
       <!-- Item 1013: over Home (fixed, z 6) a dock toast was drawn under it; `over-home` lifts it above. -->
       {#if toast && toastChat}
         {@const go = toastChat}
