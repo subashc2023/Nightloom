@@ -101,9 +101,20 @@ export function evalSum(src: string): number | null {
     bad = true;
     return NaN;
   }
+  /** Item 1255 (his `ME = 1.71(0.24)=` got nothing): a factor right after a number or `)` that opens with `(`
+   *  or `√`, or a number right after `)`, multiplies — `2(3)`, `(2)(3)`, `(2)3`, `2√3`. Two bare numbers do not. */
+  function implied(t: Tok | undefined): boolean {
+    const prev = toks[p - 1];
+    if (!t || !prev || (prev.k !== "num" && prev.k !== ")")) return false;
+    return t.k === "(" || (t.k === "op" && t.v === "√") || (t.k === "num" && prev.k === ")");
+  }
   function term(): number {
     let v = factor();
-    for (let t = peek(); !bad && t && t.k === "op" && (t.v === "*" || t.v === "/"); t = peek()) {
+    for (let t = peek(); !bad && t && ((t.k === "op" && (t.v === "*" || t.v === "/")) || implied(t)); t = peek()) {
+      if (implied(t) || t.k !== "op") {
+        v *= factor();
+        continue;
+      }
       p++;
       const r = factor();
       if (t.v === "/" && r === 0) bad = true;
@@ -180,7 +191,9 @@ export function sumGhost(text: string, caret: number = text.length): string | nu
   if (/[\^!_∛∜]/.test(before.slice(0, at).trimEnd().slice(-1))) return null;
   const expr = run.slice(lead.length).trim();
   // At least one operator between two operands: "5 =" or "-5 =" is no sum.
-  if (!/[0-9)]\s*[+\-−–*×·÷/^]\s*[-−–(√]?\s*[0-9.(√]/.test(expr) && !/^√/.test(expr)) return null;
+  // Item 1255: implied multiplication counts too — "1.71(0.24) =", "(2)(3) =", "(2)3 =", "2√9 =".
+  const implied = /[0-9.)]\s*[(√]|\)\s*[0-9.]/.test(expr);
+  if (!/[0-9)]\s*[+\-−–*×·÷/^]\s*[-−–(√]?\s*[0-9.(√]/.test(expr) && !/^√/.test(expr) && !implied) return null;
   const v = evalSum(expr);
   if (v === null) return null;
   const answer = formatSum(v, /\d,\d{3}/.test(expr));
