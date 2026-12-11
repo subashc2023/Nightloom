@@ -106,9 +106,9 @@ export function floorForModel(model: string | null | undefined, f: Floors): Chat
   return f.floor ?? null;
 }
 
-/** The floor in words (200000 → "200k"); "200k", the built-in floor, when Rust has not said. */
+/** The floor in words (200000 → "200k"); "175k", the built-in floor, when Rust has not said. */
 export function floorWords(floor: number | null | undefined): string {
-  return floor != null && Number.isFinite(floor) && floor > 0 ? kTokens(floor) : "200k";
+  return floor != null && Number.isFinite(floor) && floor > 0 ? kTokens(floor) : "175k";
 }
 
 /**
@@ -118,7 +118,7 @@ export function floorWords(floor: number | null | undefined): string {
  */
 export function autoCompactSubline(floor: number | null | undefined, f: Floors = {}): string {
   const extra: string[] = [];
-  if (f.fable != null && f.fable !== (floor ?? 200_000)) extra.push(`Fable over ${floorWords(f.fable)}`);
+  if (f.fable != null && f.fable !== (floor ?? 175_000)) extra.push(`Fable over ${floorWords(f.fable)}`);
   if (f.sonnetNever === true) extra.push("Sonnet never");
   const per = extra.length ? ` (${extra.join(", ")})` : "";
   return `Claude Code chats over ${floorWords(floor)}${per}, 5 min before their cache goes cold · Undo on the divider keeps the cache for those 5 min; turns sent since stay out`;

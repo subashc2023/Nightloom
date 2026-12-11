@@ -98,7 +98,7 @@ describe("the Settings switch's sub-line", () => {
     // Vet row 17 ii: never "Undo any time" (after the 5 min an Undo re-sends the full chat cold).
     expect(autoCompactSubline(200_000)).not.toMatch(/any time/);
     expect(autoCompactSubline(300_000)).toMatch(/over 300k/);
-    expect(autoCompactSubline(null)).toMatch(/over 200k/);
+    expect(autoCompactSubline(null)).toMatch(/over 175k/);
   });
 
   it("says the per-model floors when Rust gives them (1064)", () => {
@@ -153,9 +153,9 @@ describe("the phone's per-chat toggle", () => {
 });
 
 describe("follow-up: the floor and the chat's name", () => {
-  it("names the floor Rust gives, 200k only when it gave none", () => {
+  it("names the floor Rust gives, 175k only when it gave none", () => {
     expect(neverTip(false, 200_000)).toMatch(/over 200k/);
-    expect(neverTip(false, null)).toMatch(/over 200k/);
+    expect(neverTip(false, null)).toMatch(/over 175k/);
     expect(neverSub(false, 180_000)).toBe("Off — compacted just before its cache goes cold, over 180k");
     expect(neverSub(null, 180_000)).toBe("Reading this chat's choice…");
   });
