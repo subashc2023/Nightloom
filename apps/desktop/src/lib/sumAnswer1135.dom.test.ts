@@ -43,6 +43,12 @@ describe("the parser", () => {
     expect(sumGhost("values, 1 + 2 =")).toBe(" 3");
     expect(sumGhost("first line\n4 * 5 =")).toBe(" 20");
   });
+  it("a sentence's period ends the text before the sum (his report 2026-12-10)", () => {
+    expect(sumGhost("z is 1.645. SE = 30 / 5 → 6. 6 * 1.645=")).toBe("9.87");
+    expect(sumGhost("done. 2 + 3 =")).toBe(" 5");
+    expect(sumGhost("x 6.6 * 2 =")).toBe(" 13.2");
+    expect(sumGhost("ends. 5 =")).toBeNull();
+  });
   it("bad input is no suggestion: letters, a lone number, a dangling operator, 1,2, ÷ 0, unclosed (, code", () => {
     for (const t of ["5 =", "-5 =", "1 + =", "= ", "1,2 + 3 =", "1 / 0 =", "(1 + 2 =", "1 + 2) =", "a1 + 2 =", "x = 3 =", "a + b =", "if (a == b) =", "1 + 2 <=", "1 + 2 == ", "abc"]) {
       expect(sumGhost(t), t).toBeNull();

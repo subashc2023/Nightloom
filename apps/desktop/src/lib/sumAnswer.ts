@@ -140,7 +140,11 @@ export function sumGhost(text: string, caret: number = text.length): string | nu
   const before = line.slice(mark.length, m.index);
   // `==`, `<=`, `>=`, `!=`: code, not a sum.
   if (/[=<>!]$/.test(before)) return null;
-  const run = SUM_CHARS.exec(before)?.[0] ?? "";
+  // A period not followed by a digit is never part of a number, so it ends a sentence, not the sum: in
+  // "SE → 6. 6 * 1.645=" the sum is "6 * 1.645" (his report 2026-12-10). The run starts after the last one.
+  const whole = SUM_CHARS.exec(before)?.[0] ?? "";
+  const stops = [...whole.matchAll(/\.(?!\d)/g)];
+  const run = stops.length ? whole.slice(stops[stops.length - 1]!.index! + 1) : whole;
   // Separators before the sum ("values, 1 + 2 =") are not part of it.
   const lead = /^(?:[\s,]|\.(?!\d))*/.exec(run)![0];
   // A sum glued to a word is not one: "a1 + 2 =" is not a sum of 1 and 2.
