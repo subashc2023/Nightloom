@@ -39,6 +39,7 @@ fn spec(dir: &std::path::Path) -> GeminiSpec {
         workspace: dir.to_path_buf(),
         approval: true,
         home: Some(dir.join("home")),
+        ask_engine: None,
     }
 }
 

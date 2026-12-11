@@ -75,6 +75,9 @@ pub struct CodexSpec {
     /// again, never asking (an approved job); `None`: the thread's own
     /// (every chat he drives).
     pub read_only: Option<bool>,
+    /// Item 1216 slice 2: Nightloom's `ask_engine` server for this chat,
+    /// given to the thread at start, resume and fork. `None`: no server.
+    pub ask_engine: Option<crate::agent::ask_engine::Attach>,
 }
 
 impl CodexSpec {
@@ -431,6 +434,10 @@ pub(super) fn thread_config(spec: &CodexSpec) -> Value {
     let mut config = json!({ "model_context_window": CONTEXT_CEILING });
     if !spec.auto_compact {
         config["model_auto_compact_token_limit"] = json!(NEVER_AUTO_COMPACT);
+    }
+    if let Some(attach) = &spec.ask_engine {
+        config[crate::agent::ask_engine::CODEX_KEY] =
+            attach.codex_entry(spec.approval_policy() != "never");
     }
     config
 }
@@ -1070,6 +1077,20 @@ pub(super) async fn turn(
                         );
                         client.respond(id, json!({ "permissions": {} })).await
                     }
+                    // An MCP tool call Codex asks about (measured 2026-12-11:
+                    // `_meta.codex_approval_kind: "mcp_tool_call"`), item
+                    // 1216 slice 2: his card, as for a command — declining
+                    // it unasked failed every `ask_engine` in an asking chat.
+                    "mcpServer/elicitation/request"
+                        if params
+                            .pointer("/_meta/codex_approval_kind")
+                            .and_then(Value::as_str)
+                            == Some("mcp_tool_call") =>
+                    {
+                        let reply =
+                            mcp_approval(&params, &mut st, &mut sink, approver, cancel).await;
+                        client.respond(id, reply).await
+                    }
                     "mcpServer/elicitation/request" => {
                         st.notice(
                             "A Codex MCP server asked for input. Nightloom cannot show that \
@@ -1281,6 +1302,68 @@ async fn ask(
     }
 }
 
+/// An MCP tool call Codex asks approval for (item 1216 slice 2): the row
+/// it already announced (`item/started` comes first, measured), on his card;
+/// his answer as the elicitation's `action`.
+async fn mcp_approval(
+    params: &Value,
+    st: &mut Stream,
+    sink: &mut Sink<'_, '_>,
+    approver: &dyn Approver,
+    cancel: &CancellationToken,
+) -> Value {
+    let meta = params.get("_meta").unwrap_or(&Value::Null);
+    let server = params.get("serverName").and_then(Value::as_str);
+    let tool = meta.get("tool_name").and_then(Value::as_str);
+    let args = meta
+        .get("tool_params")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let item = json!({
+        "type": "mcpToolCall",
+        "server": server,
+        "tool": tool,
+        "arguments": args,
+    });
+    let name = translate::tool_name(&item).unwrap_or_else(|| "mcp".into());
+    let input = translate::tool_input(&item);
+    // The open row of this call: same name and input; else a row of its own.
+    let item_id = st
+        .open
+        .iter()
+        .filter(|(id, n)| **n == name && st.inputs.get(*id) == Some(&input))
+        .map(|(id, _)| id.clone())
+        .next()
+        .unwrap_or_else(|| {
+            let id = format!("codex-approval-{}", uuid::Uuid::new_v4());
+            st.announce(&id, &name, input.clone(), sink);
+            id
+        });
+    let call = PendingCall {
+        id: &item_id,
+        name: &name,
+        input: &input,
+        effect: Effect::Mutating,
+    };
+    let decision = tokio::select! {
+        d = approver.approve(&call) => Some(d),
+        _ = cancel.cancelled() => None,
+    };
+    let action = match decision {
+        Some(Decision::Allow) | Some(Decision::AllowAlways) => "accept",
+        Some(Decision::Deny(reason)) => {
+            (sink.on_event)(TurnEvent::ToolDenied {
+                tool_use_id: item_id.clone(),
+                name: name.clone(),
+                reason,
+            });
+            "decline"
+        }
+        None => "cancel",
+    };
+    json!({ "action": action, "content": if action == "accept" { json!({}) } else { Value::Null } })
+}
+
 /// The model's question (item 1176): its row, the card through
 /// [`Approver::ask_user`], the answered row, and Codex's answer.
 async fn question(
@@ -1373,6 +1456,7 @@ mod tests {
             workspace: fake.dir.clone(),
             approval,
             auto_compact: true,
+            ask_engine: None,
         }
     }
 

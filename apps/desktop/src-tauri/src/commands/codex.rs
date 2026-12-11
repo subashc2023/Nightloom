@@ -342,7 +342,27 @@ pub(crate) fn spec_of(args: CodexConnectArgs, binary: String, workspace: PathBuf
         // Each chat's own: read from its log folder at each send
         // ([`auto_compact_of`]); an engine keeps the last read.
         auto_compact: true,
+        ask_engine: None,
     }
+}
+
+/// Item 1216 slice 2: Nightloom's `ask_engine` server for `session` — this
+/// app's binary (`--mcp-serve --ask-engine`), the chat's directory for the
+/// helper's stream, its folder to read in. `None` when the binary is not
+/// known (then the chat has no such tool, as before).
+pub(crate) fn ask_engine_for(
+    session: &Session,
+    log_dir: &std::path::Path,
+    workspace: &std::path::Path,
+) -> Option<nightloom_service::agent::ask_engine::Attach> {
+    let exe = std::env::current_exe().ok()?;
+    Some(nightloom_service::agent::ask_engine::Attach {
+        command: exe.to_string_lossy().into_owned(),
+        serve: nightloom_service::agent::ask_engine::AskEngineServe {
+            dir: crate::keep_warm::ask_dir(session, log_dir),
+            cwd: workspace.to_path_buf(),
+        },
+    })
 }
 
 /// Item 1121: the chat's auto-compact — his Settings default, unless the
@@ -660,6 +680,8 @@ pub(crate) async fn send_codex(
         &files.unwrap_or_default(),
     )?;
     let auto_compact = auto_compact_of(session, &log_dir);
+    // Item 1216 slice 2: `ask_engine`, a helper on any engine, for this chat.
+    spec.ask_engine = ask_engine_for(session, &log_dir, &spec.workspace);
     let engine = engine_for(&state, &chat_id, spec, Some(auto_compact));
     let approver = CodexApprover {
         pending: &state.gate.pending,
@@ -721,6 +743,7 @@ pub(crate) async fn job_spec(
         approval: false,
         auto_compact: true,
         read_only: Some(true),
+        ask_engine: None,
     }
 }
 
@@ -893,6 +916,7 @@ mod tests {
             workspace: PathBuf::from("/work"),
             approval: true,
             auto_compact: true,
+            ask_engine: None,
         };
         let mut engines = HashMap::new();
         for chat in ["a", "b"] {

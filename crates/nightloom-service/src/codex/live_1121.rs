@@ -168,6 +168,7 @@ async fn live_wave1() {
         workspace: workspace.clone(),
         approval: true,
         auto_compact: true,
+        ask_engine: None,
     }));
     let mut r = Report {
         out: out.clone(),

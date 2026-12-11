@@ -57,6 +57,7 @@ fn spec(fake: &Fake) -> GeminiSpec {
         workspace: fake.dir.clone(),
         approval: true,
         home: Some(fake.dir.join("home")),
+        ask_engine: None,
     }
 }
 

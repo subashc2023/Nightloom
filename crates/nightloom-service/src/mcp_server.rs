@@ -216,6 +216,9 @@ const OWN_EFFECTS: &[(&str, Effect)] = &[
     (crate::feedback::TOOL_NAME, Effect::Session),
     ("fetch_page", Effect::Mutating),
     ("context_status", Effect::ReadOnly),
+    // A helper on another engine (item 1216 slice 2): leaves the machine
+    // and may spend money; served alone with `--ask-engine`.
+    (crate::agent::ask_engine::TOOL_NAME, Effect::Mutating),
     ("memory_where", Effect::ReadOnly),
     ("ask", Effect::ReadOnly),
     ("propose_instructions", Effect::Mutating),
@@ -1201,6 +1204,15 @@ pub async fn serve(
         serve_tools(tools, reader, writer).await;
         return Ok(());
     }
+    // A ChatGPT or Gemini chat's server (item 1216 slice 2, `--ask-engine`):
+    // `ask_engine` alone — none of a Claude chat's tools.
+    if let Some(chat) = &args.ask_engine {
+        let tools: Vec<Box<dyn Tool>> = vec![Box::new(crate::agent::ask_engine::AskEngine::new(
+            chat.clone(),
+        ))];
+        serve_tools(tools, reader, writer).await;
+        return Ok(());
+    }
     // The door's server (item 767, `--outside`): for an agent that is not
     // a Nightloom chat — the four chat tools, none of a chat's own.
     if args.outside {
@@ -1421,6 +1433,9 @@ pub struct ServeArgs {
     pub outside: bool,
     /// Who the sidebar says started a chat this server starts (`--as <who>`).
     pub outside_as: Option<String>,
+    /// A ChatGPT or Gemini chat's server (`--ask-engine <json>`, item 1216
+    /// slice 2): `ask_engine` alone, for that chat's folder and directory.
+    pub ask_engine: Option<crate::agent::ask_engine::AskEngineServe>,
 }
 
 impl ServeArgs {
@@ -1440,6 +1455,7 @@ impl ServeArgs {
             budget_dir: None,
             outside: false,
             outside_as: None,
+            ask_engine: None,
         }
     }
 
@@ -1459,6 +1475,7 @@ impl ServeArgs {
             budget_dir: None,
             outside: false,
             outside_as: None,
+            ask_engine: None,
         }
     }
 }
@@ -1534,6 +1551,10 @@ pub async fn serve_tools_noted(
     // call it no longer wants by ending the process, and every tool here
     // either finishes in milliseconds or bounds itself (the fetch's 30s).
     let cancel = CancellationToken::new();
+    // Each call's own token, by its request id (item 1216 slice 2): a
+    // `notifications/cancelled` naming it cancels that call alone — the one
+    // tool that runs for minutes (`ask_engine`) stops its helper on it.
+    let calls: Arc<std::sync::Mutex<HashMap<String, CancellationToken>>> = Arc::default();
     let mut lines = BufReader::new(reader).lines();
     let mut in_flight = tokio::task::JoinSet::new();
     while let Ok(Some(line)) = lines.next_line().await {
@@ -1560,17 +1581,37 @@ pub async fn serve_tools_noted(
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
         let Some(id) = id else {
             // A notification is owed nothing. `notifications/initialized`
-            // is the one that always arrives; anything else the client may
-            // send (`cancelled`, `progress`) is likewise ignored.
+            // is the one that always arrives; `cancelled` ends the call it
+            // names; anything else (`progress`) is ignored.
+            if method == "notifications/cancelled"
+                && let Some(req) = params.get("requestId").filter(|r| !r.is_null())
+                && let Some(token) = calls
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .get(&req.to_string())
+            {
+                token.cancel();
+            }
             continue;
         };
         let method = method.to_string();
         let tools = Arc::clone(&tools);
         let note = Arc::clone(&note);
         let writer = Arc::clone(&writer);
-        let cancel = cancel.clone();
+        let cancel = cancel.child_token();
+        let id_key = id.to_string();
+        calls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(id_key.clone(), cancel.clone());
+        let calls = Arc::clone(&calls);
         in_flight.spawn(async move {
-            let reply = match handle(&tools, &note, &method, params, &cancel).await {
+            let answered = handle(&tools, &note, &method, params, &cancel).await;
+            calls
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&id_key);
+            let reply = match answered {
                 Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
                 Err((code, message)) => json!({
                     "jsonrpc": "2.0",
@@ -1725,6 +1766,12 @@ pub fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
                 .next()
                 .ok_or_else(|| "--budget-dir needs the chat's directory".to_string())?;
             out.budget_dir = Some(PathBuf::from(dir));
+        } else if arg == "--ask-engine" {
+            let json = it
+                .next()
+                .ok_or_else(|| "--ask-engine needs the chat".to_string())?;
+            out.ask_engine = Some(crate::agent::ask_engine::AskEngineServe::parse(json)?);
+            out.remember = false;
         } else if arg == "--rename-note" {
             let json = it
                 .next()
@@ -1760,7 +1807,9 @@ pub fn run_blocking(args: &[String]) -> Result<(), String> {
     let args = parse_args(args)?;
     let config = match crate::project::config_dir() {
         Some(config) => config,
-        None if args.dream.is_some() || args.rename.is_some() => PathBuf::new(),
+        None if args.dream.is_some() || args.rename.is_some() || args.ask_engine.is_some() => {
+            PathBuf::new()
+        }
         None => return Err("no user config directory — there are no chats to serve".to_string()),
     };
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
@@ -2583,6 +2632,41 @@ mod tests {
         assert_eq!(of(&["--budget-dir", "/logs/ask/.."]), None);
     }
 
+    /// Item 1216 slice 2: `--ask-engine <json>` serves `ask_engine` alone,
+    /// and a `notifications/cancelled` for an unknown id is harmless.
+    #[tokio::test]
+    async fn an_ask_engine_server_serves_that_tool_alone() {
+        let serve_arg = crate::agent::ask_engine::AskEngineServe {
+            dir: std::env::temp_dir(),
+            cwd: std::env::temp_dir(),
+        };
+        let args = parse_args(&["--ask-engine".into(), serve_arg.to_arg()]).unwrap();
+        assert_eq!(args.ask_engine.as_ref(), Some(&serve_arg));
+        assert!(!args.remember);
+        let (client_side, server_side) = tokio::io::duplex(1 << 16);
+        let (sr, sw) = tokio::io::split(server_side);
+        tokio::spawn(async move { serve(PathBuf::new(), args, sr, sw).await.unwrap() });
+        let (r, mut w) = tokio::io::split(client_side);
+        let mut lines = BufReader::new(r).lines();
+        send(
+            &mut w,
+            r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":99}}"#,
+        )
+        .await;
+        send(&mut w, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await;
+        let listed = recv(&mut lines).await;
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(names, [crate::agent::ask_engine::TOOL_NAME]);
+        send(&mut w, r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask_engine","arguments":{"engine":"nope","task":"x"}}}"#).await;
+        let refused = recv(&mut lines).await;
+        assert_eq!(refused["result"]["isError"], true);
+    }
+
     #[test]
     fn the_flag_parses_both_spellings_and_nothing_else() {
         let args = |s: &[&str]| s.iter().map(|a| a.to_string()).collect::<Vec<_>>();
@@ -3061,6 +3145,12 @@ mod tests {
             },
         )));
         served.extend(crate::tools::notes::note_tools(config.clone()));
+        served.push(Box::new(crate::agent::ask_engine::AskEngine::new(
+            crate::agent::ask_engine::AskEngineServe {
+                dir: config.clone(),
+                cwd: config.clone(),
+            },
+        )));
         served.push(Box::new(crate::agent::budget::SetBudget::new(
             config.clone(),
         )));

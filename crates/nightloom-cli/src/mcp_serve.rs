@@ -79,6 +79,7 @@ pub async fn run(args: McpServeArgs) -> Result<()> {
             budget_dir: None,
             outside: args.outside,
             outside_as: args.outside_as,
+            ask_engine: None,
         },
     };
     mcp_server::serve_stdio(config, serve_args)

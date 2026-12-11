@@ -60,6 +60,7 @@ async fn live_helper() {
         workspace: dir.clone(),
         approval: true,
         home: Some(dir.join("home")),
+        ask_engine: None,
     });
     let mut s = Session::new();
     let mut events = Vec::new();

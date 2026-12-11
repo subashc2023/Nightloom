@@ -72,6 +72,7 @@ async fn live_helper() {
         workspace,
         approval: false,
         auto_compact: true,
+        ask_engine: None,
     });
     let mut s = Session::new();
     let mut events = Vec::new();

@@ -26,6 +26,15 @@ pub fn tool_name(item: &Value) -> Option<String> {
         "commandExecution" => Some(SHELL.into()),
         "fileChange" => Some(APPLY_PATCH.into()),
         "webSearch" => Some(WEB_SEARCH.into()),
+        // A helper on another engine (item 1216 slice 2): an Agent row.
+        "mcpToolCall"
+            if crate::agent::ask_engine::is_ask_engine(
+                text(item, "server"),
+                text(item, "tool"),
+            ) =>
+        {
+            Some(crate::codex::helpers::AGENT_TOOL.into())
+        }
         "mcpToolCall" => Some(format!(
             "mcp:{}/{}",
             text(item, "server").unwrap_or("?"),
@@ -47,6 +56,14 @@ pub fn tool_input(item: &Value) -> Value {
         }
         Some("fileChange") => json!({ "changes": changes(item) }),
         Some("webSearch") => json!({ "query": search_query(item) }),
+        Some("mcpToolCall")
+            if crate::agent::ask_engine::is_ask_engine(
+                text(item, "server"),
+                text(item, "tool"),
+            ) =>
+        {
+            crate::agent::ask_engine::agent_row_input(item.get("arguments").unwrap_or(&Value::Null))
+        }
         Some("mcpToolCall") => item
             .get("arguments")
             .filter(|a| !a.is_null())

@@ -51,6 +51,7 @@ async fn live_held_job_turn() {
             workspace: dir.clone(),
             approval: false,
             auto_compact: true,
+            ask_engine: None,
         });
         let out = engine
             .run_turn(&mut s, ASK, &cancel, &Allow, &mut |e| ev.push(e))
@@ -66,6 +67,7 @@ async fn live_held_job_turn() {
             workspace: dir.clone(),
             approval: true,
             home: Some(dir.join("home")),
+            ask_engine: None,
         });
         let held = crate::jobs::HeldApprover(&Allow);
         let out = engine

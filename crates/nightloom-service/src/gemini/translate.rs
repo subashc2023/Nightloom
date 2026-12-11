@@ -15,10 +15,23 @@ fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
+/// An `ask_engine` call's arguments (item 1216 slice 2): agy names an MCP
+/// call `call_mcp_tool` with `rawInput {ServerName, ToolName, Arguments}`
+/// (measured 2026-12-11, agy 1.5.27); a later update may carry `name` or
+/// `rawInput` alone, so either is read.
+pub fn ask_engine_args(call: &Value) -> Option<&Value> {
+    let raw = call.get("rawInput").or_else(|| call.get("args"))?;
+    crate::agent::ask_engine::is_ask_engine(text(raw, "ServerName"), text(raw, "ToolName"))
+        .then(|| raw.get("Arguments").unwrap_or(&Value::Null))
+}
+
 /// A tool call's row name: ACP's `kind` on the names the window already
 /// draws for Codex (a command, a file change, a web search); anything else
 /// is its own `name`, else its kind, else `tool`.
 pub fn tool_name(call: &Value) -> String {
+    if ask_engine_args(call).is_some() {
+        return crate::codex::helpers::AGENT_TOOL.into();
+    }
     match text(call, "kind") {
         Some("execute") => SHELL.into(),
         Some("edit" | "delete" | "move") => APPLY_PATCH.into(),
@@ -30,6 +43,9 @@ pub fn tool_name(call: &Value) -> String {
 /// What the row shows as the call's input: its raw input, with the title
 /// beside it, and for a command the command line where the row looks.
 pub fn tool_input(call: &Value) -> Value {
+    if let Some(args) = ask_engine_args(call) {
+        return crate::agent::ask_engine::agent_row_input(args);
+    }
     let mut input = match call.get("rawInput") {
         Some(Value::Object(m)) => Value::Object(m.clone()),
         Some(v) if !v.is_null() => json!({ "input": v }),

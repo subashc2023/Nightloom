@@ -39,6 +39,7 @@ fn engine(fake: &Fake) -> GeminiEngine {
         workspace: fake.dir.clone(),
         approval: true,
         home: None,
+        ask_engine: None,
     })
 }
 
@@ -353,6 +354,7 @@ async fn live_probe_one_seat() {
         workspace: dir.clone(),
         approval: true,
         home: None,
+        ask_engine: None,
     };
     let mut s = Session::new();
     s.record_user("Remember the code word PLUM-42.");
