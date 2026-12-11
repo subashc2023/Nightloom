@@ -3614,6 +3614,9 @@ fn decide_holding_unheld(
             super::fork::FORK_WALL_MS,
         )
     {
+        // 1244: it ran synchronously and is done; a hook-run helper never
+        // starts as a CLI subagent, so nothing else gives this back.
+        release(held);
         return HookReply::deny(super::fork::report(&out));
     }
     if super::fork::is_checkpoint_spawn(&fields)
@@ -3623,6 +3626,9 @@ fn decide_holding_unheld(
         && let Some(uuid) = cp.uuid.as_deref()
         && let Ok(out) = super::fork::run_fork(dir, &fs, uuid, task, super::fork::FORK_WALL_MS)
     {
+        // 1244: it ran synchronously and is done; a hook-run helper never
+        // starts as a CLI subagent, so nothing else gives this back.
+        release(held);
         return HookReply::deny(super::fork::report(&out));
     }
     // Item 1216 (slice 1): a helper on another engine — ChatGPT, Gemini or
@@ -3650,6 +3656,7 @@ fn decide_holding_unheld(
             std::env::var("CLAUDE_CODE_FORK_SUBAGENT").ok().as_deref(),
             fs.as_ref().map(|f| f.argv.as_slice()),
         ) {
+            release(held);
             return HookReply::deny(super::cross::off_roster(engine));
         }
         // From the file item 1217 keeps, never the keychain: a keychain read
@@ -3658,14 +3665,9 @@ fn decide_holding_unheld(
         let key = std::env::var_os("HOME")
             .map(PathBuf::from)
             .and_then(|h| super::cross::key_from_file(&h));
-        return HookReply::deny(super::cross::answer(
-            dir,
-            engine,
-            task,
-            &cwd,
-            &claude,
-            key.as_deref(),
-        ));
+        let answer = super::cross::answer(dir, engine, task, &cwd, &claude, key.as_deref());
+        release(held);
+        return HookReply::deny(answer);
     }
     // Item 761: the second and later spawns of one type and model in this
     // turn wait for the first's first reply, so they read its cached
@@ -4390,6 +4392,75 @@ mod tests {
             r#""subagent_type":"fork""#,
         );
         assert_eq!(super::decide_with(&dir, &plain, None).decision(), "allow");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 1244: a spawn the hook answers itself (checkpoint fork, cross-engine
+    /// helper) gives its budget reservation back; one that falls through to
+    /// a fresh helper keeps it.
+    #[cfg(unix)]
+    #[test]
+    fn a_hook_answered_spawn_leaves_no_reservation_behind() {
+        use super::super::fork::{self, Checkpoint, CheckpointSetBy, ForkSpec};
+        let dir = scratch();
+        write(&dir, &compose(&preamble(), &[]).unwrap()).unwrap();
+        super::write_turn_budget(
+            &dir,
+            &super::TurnBudget {
+                started_at_ms: 1,
+                ..Default::default()
+            },
+        );
+        let held = |d: &std::path::Path| super::read_turn_budget(d).unwrap().reserved.len();
+        // A cross-engine type in a chat with no roster: refused in a sentence.
+        let cross = STDIN.replace(
+            r#""subagent_type":"general-purpose""#,
+            r#""subagent_type":"chatgpt""#,
+        );
+        let reply = super::decide_with(&dir, &cross, None);
+        assert_eq!(reply.decision(), "deny");
+        assert_eq!(held(&dir), 0, "cross-engine spawn left a reservation");
+        // A checkpoint spawn with no fork spec is a fresh helper: it holds.
+        let stdin = STDIN.replace(
+            r#""subagent_type":"general-purpose""#,
+            r#""subagent_type":"checkpoint""#,
+        );
+        assert_eq!(super::decide_with(&dir, &stdin, None).decision(), "allow");
+        assert_eq!(held(&dir), 1, "a fresh helper keeps its reservation");
+        // A resolved checkpoint: the fork runs, denies with its report, and
+        // adds nothing to what is held.
+        let fake = dir.join("fake-claude.sh");
+        std::fs::write(
+            &fake,
+            "#!/bin/sh\necho '{\"type\":\"result\",\"result\":\"ok\",\"session_id\":\"f\",\"num_turns\":1,\"is_error\":false,\"usage\":{}}'\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fork::write_fork_spec(
+            &dir,
+            &ForkSpec {
+                binary: fake.to_string_lossy().into_owned(),
+                workspace: dir.clone(),
+                argv: vec!["-p".into(), String::new(), "--resume".into(), "s".into()],
+                env: vec![],
+                env_remove: vec![],
+            },
+        )
+        .unwrap();
+        fork::write_checkpoint(
+            &dir,
+            &Checkpoint {
+                index: 1,
+                uuid: Some("s2".into()),
+                resolved_in: Some("s".into()),
+                set_by: CheckpointSetBy::Auto,
+                at_ms: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(super::decide_with(&dir, &stdin, None).decision(), "deny");
+        assert_eq!(held(&dir), 1, "checkpoint fork left a reservation");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

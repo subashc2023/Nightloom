@@ -5,6 +5,7 @@ import { mount } from "svelte";
 import Remote from "./Remote.svelte";
 import { installMathCopy } from "../lib/mathCopy";
 import { installDiagrams } from "../lib/diagrams";
+import { installSumGhost } from "../lib/sumGhostField";
 import { applyDrawerMotion, applyLook, loadLook } from "./look";
 import { hostsAtLoad, manifestHref, setManifest } from "./homeScreen";
 import { loadHosts, pair } from "./hosts";
@@ -20,6 +21,8 @@ installMathCopy();
 
 // Item 821: a ```mermaid or ```svg block draws as its diagram, as on the desktop.
 installDiagrams();
+// Item 1250: a sum ending in = shows its answer in the phone's boxes too; a tap puts it in (no Tab on a phone).
+installSumGhost(window, { tap: true });
 
 // Item 572: the phone's own look on <html> before the first paint.
 applyLook(loadLook());

@@ -86,8 +86,9 @@
   import TypedMathBar from "./TypedMathBar.svelte";
   import MathText from "./MathText.svelte";
   import { renderReply } from "./markdown";
-  import { applyTypedMath, findTypedMath, rebaseTypedMath, wrapTypedMath, type TypedMathSpan } from "./typedMath";
-  import { clearDenied, deniedFor, denyTypedMath, typedMathPrefs } from "./typedMathPrefs.svelte";
+  import { applyTypedMath, findTypedMath, wrapTypedMath, type TypedMathSpan } from "./typedMath";
+  import { TypedMathOffer } from "./typedMathOffer.svelte";
+  import { denyTypedMath, typedMathPrefs } from "./typedMathPrefs.svelte";
   import {
     RE_ASK,
     abortWrapUp,
@@ -1430,70 +1431,24 @@
    * step, × or Esc declines and that text is not offered again in this
    * draft (`typedMathPrefs.svelte.ts`). The rules: `typedMath.ts`.
    */
-  const MATH_PAUSE_MS = 600;
   /** Item 687: a paste this long is not scanned for typed maths. */
   const PASTE_NO_MATH = 200;
-  let mathSpans = $state<TypedMathSpan[]>([]);
-  let mathTimer: ReturnType<typeof setTimeout> | null = null;
-  let mathKey = untrack(() => key);
-  /** Item 687: the text the offers' offsets are into, so an edit moves them. */
-  let mathPrev = "";
+  // Item 1250: the offer's state (pause, moves with edits, declines) is shared with the phone's box.
+  const mathOffer = new TypedMathOffer({ text: () => text, key: () => key, composing: () => composing });
+  const mathSpans = $derived(mathOffer.spans);
   $effect(() => {
     const t = text;
     const k = key;
     const on = typedMathPrefs.on;
-    untrack(() => scheduleMath(t, k, on));
+    untrack(() => mathOffer.schedule(t, k, on));
   });
-  $effect(() => () => {
-    if (mathTimer) clearTimeout(mathTimer);
-  });
-  /** Per keystroke: drop offers whose text moved, restart the pause. */
-  function scheduleMath(t: string, k: string, on: boolean): void {
-    if (mathTimer) clearTimeout(mathTimer);
-    mathTimer = null;
-    if (k !== mathKey) {
-      mathKey = k;
-      mathSpans = [];
-    }
-    if (!on || !t) {
-      if (mathSpans.length) mathSpans = [];
-      // A sent or emptied draft is a new draft: what was declined may be offered again.
-      if (!t) clearDenied(k);
-      return;
-    }
-    // Item 687: moved with the edit, not dropped — typing above a formula
-    // no longer hides the bar until the pause (the page jumped per key).
-    if (mathSpans.length) {
-      const moved = rebaseTypedMath(mathPrev, t, mathSpans);
-      if (moved !== mathSpans) mathSpans = moved;
-    }
-    mathPrev = t;
-    mathTimer = setTimeout(findMathNow, MATH_PAUSE_MS);
-  }
-  function findMathNow(): void {
-    mathTimer = null;
-    // Not under an open input-method composition: its text is not his yet.
-    if (composing) {
-      mathTimer = setTimeout(findMathNow, MATH_PAUSE_MS);
-      return;
-    }
-    const d = deniedFor(key);
-    mathPrev = text;
-    mathSpans = findTypedMath(text).filter((s) => !d.has(s.src));
-  }
+  $effect(() => () => mathOffer.stop());
   /** Wrap `one` (or every offered formula) as `$…$` (`$$…$$` for a whole line): one undo step. */
   function acceptMath(one: TypedMathSpan | null): void {
     if (!ta) return;
     const t = text;
-    const offered = one ? [one] : mathSpans;
-    // Found again on the text as it stands, so the offsets are current.
-    // Item 490: one chip stands for every occurrence of its formula, so
-    // accepting it wraps them all (keeping one already keeps them all).
-    const chosen = findTypedMath(t).filter((s) => offered.some((o) => o.src === s.src && o.tex === s.tex));
-    if (chosen.length === 0) {
-      mathSpans = [];
-      return;
-    }
+    const chosen = mathOffer.chosen(t, one);
+    if (chosen.length === 0) return;
     let next: string;
     if (ta instanceof LiveBoxHandle) {
       ta.replaceRanges(chosen.map((s) => ({ from: s.from, to: s.to, insert: wrapTypedMath(s) })));
@@ -1512,16 +1467,12 @@
         autogrow();
       });
     }
-    const d = deniedFor(key);
-    mathPrev = next;
-    mathSpans = findTypedMath(next).filter((s) => !d.has(s.src));
+    mathOffer.accepted(next);
     ta.focus();
   }
   /** Keep `one` (or every offered formula) as typed, for this draft. */
   function denyMath(one: TypedMathSpan | null): void {
-    const srcs = (one ? [one] : mathSpans).map((s) => s.src);
-    denyTypedMath(key, srcs);
-    mathSpans = mathSpans.filter((s) => !srcs.includes(s.src));
+    mathOffer.deny(one);
     ta?.focus();
   }
 

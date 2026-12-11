@@ -14,6 +14,7 @@
   import { codeBlocks } from "./codeBlocks";
   import { takeBlockKey } from "../lib/codeBlockKeys";
   import { promptBox } from "./promptBox"; // Item 800: saved prompts after a `/`.
+  import { typedMathBox } from "../lib/typedMathBox.svelte"; // Item 1250: typed maths, as the Mac's asides
   import { renderMarkdown } from "../lib/markdown";
   import MathText from "../lib/MathText.svelte";
   import PhoneUserText from "./PhoneUserText.svelte"; // Item 1210: his question drawn as his sent message is.
@@ -229,6 +230,7 @@
     bind:this={asBox}
     data-kept
     use:promptBox
+    use:typedMathBox={{ key: `phone-aside:${chat}` }}
     rows="3"
     placeholder={asking ? "Wait for this answer…" : "A quick question, beside the chat…"}
     bind:value={text}
