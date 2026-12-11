@@ -45,6 +45,11 @@ const PAIRS: { open: string; close: string; display: boolean }[] = [
 // that span fell back to raw text.
 const DOLLAR = /^\$((?:\\[^\n]|[^\s$`\\])(?:(?:\\[^\n]|[^\n$`\\]){0,158}(?:\\[^\n]|[^\s$`\\]))?)\$(?!\d)/;
 
+/** Item 1254: one line, no backtick, the same cap and no digit past the close — spaces inside allowed. */
+const DOLLAR_SPACED = /^\$([^\n$`]{1,160})\$(?!\d)/;
+/** Unmistakable TeX: a command (`\mu`, `\frac`) or a sub/superscript on a letter, digit or brace. */
+const TEX_SIGNAL = /\\[A-Za-z]+|[A-Za-z0-9}][_^][A-Za-z0-9{\\]/;
+
 /** Where the next thing that could open a formula starts. */
 const OPENER = /\$|\\[[(]/;
 
@@ -64,7 +69,13 @@ function matchInline(src: string): Hit | null {
     return { raw: src.slice(0, end + p.close.length), tex, display: p.display };
   }
   const m = DOLLAR.exec(src);
-  return m ? { raw: m[0], tex: m[1], display: false } : null;
+  if (m) return { raw: m[0], tex: m[1], display: false };
+  // Item 1254: a model writes `$H_0: \mu = $ claim` — a space just inside a delimiter, which the money
+  // guard refuses. Kept as maths only when the inside is plainly TeX (a `\command`, or `_`/`^` on a
+  // letter, digit or brace); "between $5 and $10" has neither, so money stays text.
+  const loose = DOLLAR_SPACED.exec(src);
+  if (loose && loose[1].trim() && TEX_SIGNAL.test(loose[1])) return { raw: loose[0], tex: loose[1].trim(), display: false };
+  return null;
 }
 
 /**
