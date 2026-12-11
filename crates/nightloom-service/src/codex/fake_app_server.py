@@ -490,6 +490,19 @@ class Server:
             self.agent_message(thread, turn, "msg_1", ["Done."])
             self.usage(thread, turn)
             return self.done(thread, turn)
+        if kind == "askhelper":
+            # Item 1251 review: an `ask_engine` call of nightloom's own
+            # server, whose helper's stream the test has put in `forks/`.
+            args = {"engine": "claude", "task": "Read a.txt and report."}
+            item = {"type": "mcpToolCall", "id": "ask_1", "server": "nightloom",
+                    "tool": "ask_engine", "arguments": args, "status": "inProgress"}
+            notify("item/started", {"threadId": thread, "turnId": turn, "item": item})
+            notify("item/completed", {"threadId": thread, "turnId": turn, "item": dict(
+                item, status="completed",
+                result={"content": [{"type": "text", "text": "The report."}]})})
+            self.agent_message(thread, turn, "msg_1", ["Done."])
+            self.usage(thread, turn)
+            return self.done(thread, turn)
         if kind == "nodelta":
             notify("item/completed", {"threadId": thread, "turnId": turn, "item": {
                 "type": "reasoning", "id": "rs_1", "summary": ["Weighing it."], "content": []}})

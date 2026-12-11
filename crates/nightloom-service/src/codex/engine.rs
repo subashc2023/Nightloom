@@ -1029,6 +1029,12 @@ pub(super) async fn turn(
         on_event,
         tails: crate::agent::cross_tail::Tails::for_ask_engine(
             spec.ask_engine.as_ref().map(|a| a.serve.dir.clone()),
+        )
+        .with_scrub(
+            spec.ask_engine
+                .as_ref()
+                .map(|a| a.scrub.clone())
+                .unwrap_or_default(),
         ),
     };
     let mut tails_tick = tokio::time::interval(crate::agent::cross_tail::TICK);
@@ -2459,5 +2465,50 @@ mod tests {
         assert!(err.contains("another engine"), "{err}");
         // Nothing was started for either.
         assert_eq!(fake.processes(), 0);
+    }
+
+    /// Item 1251 review: the helper's live rows under an `ask_engine` row
+    /// are scrubbed of the secrets he typed in this chat.
+    #[tokio::test]
+    async fn a_helpers_live_rows_are_scrubbed_of_typed_secrets() {
+        let fake = Fake::new("askhelper");
+        let ask_dir = fake.dir.join("ask");
+        let forks = ask_dir.join(crate::agent::cross::CROSS_DIR);
+        std::fs::create_dir_all(&forks).unwrap();
+        std::fs::write(
+            forks.join(format!(
+                "20261211T000000.000-1-0-claude-{}.jsonl",
+                crate::agent::cross::task_key("Read a.txt and report.")
+            )),
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Bash\",\"input\":{\"command\":\"echo fake-secret-value-1251\"}}]}}\n{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"fake-secret-value-1251\"}]}}\n",
+        )
+        .unwrap();
+        let store = crate::secret::Store::at(fake.dir.join("secrets"));
+        store.put("c", "TOKEN", "fake-secret-value-1251").unwrap();
+        let scrub = crate::secret::Scrub::default();
+        scrub.add(store.get("c", "TOKEN").unwrap());
+        let mut sp = spec(&fake, false);
+        sp.ask_engine = Some(crate::agent::ask_engine::Attach {
+            command: "/nonexistent/nightloom".into(),
+            serve: crate::agent::ask_engine::AskEngineServe {
+                dir: ask_dir,
+                cwd: fake.dir.clone(),
+                wall_s: None,
+                poll: false,
+            },
+            scrub,
+        });
+        let engine = CodexEngine::new(sp);
+        let mut s = Session::new();
+        let (_out, events) = run(&engine, &mut s, "ask", &CancellationToken::new(), &allow()).await;
+        let inner: Vec<String> = events
+            .iter()
+            .filter(|e| matches!(e, TurnEvent::Subagent { .. }))
+            .map(|e| format!("{e:?}"))
+            .collect();
+        assert!(!inner.is_empty(), "the helper's steps show");
+        let shown = inner.join("\n");
+        assert!(!shown.contains("fake-secret"), "{shown}");
+        assert!(shown.contains("[secret TOKEN]"), "{shown}");
     }
 }

@@ -219,6 +219,7 @@ pub struct Tails {
     dir: Option<PathBuf>,
     engines: &'static [CrossEngine],
     open: Vec<ForkTail>,
+    scrub: crate::secret::Scrub,
 }
 
 impl Tails {
@@ -229,7 +230,22 @@ impl Tails {
             dir: dir.filter(|d| !d.as_os_str().is_empty()),
             engines,
             open: Vec::new(),
+            scrub: Default::default(),
         }
+    }
+
+    /// Every step this hands back is scrubbed of `scrub`'s secrets (item
+    /// 766), as the main stream's lines are.
+    pub fn with_scrub(mut self, scrub: crate::secret::Scrub) -> Self {
+        self.scrub = scrub;
+        self
+    }
+
+    fn scrubbed(&self, events: Vec<TurnEvent>) -> Vec<TurnEvent> {
+        events
+            .into_iter()
+            .map(|e| scrub_event(&self.scrub, e))
+            .collect()
     }
 
     /// A Claude chat's: the roster's three types (`claude` there is one of
@@ -265,7 +281,10 @@ impl Tails {
             }
             TurnEvent::ToolResult { tool_use_id, .. } => {
                 match self.open.iter().position(|t| t.row == *tool_use_id) {
-                    Some(at) => self.open.remove(at).close(),
+                    Some(at) => {
+                        let steps = self.open.remove(at).close();
+                        self.scrubbed(steps)
+                    }
                     None => Vec::new(),
                 }
             }
@@ -275,12 +294,14 @@ impl Tails {
 
     /// What every open tail's helper did since the last look.
     pub fn poll(&mut self) -> Vec<TurnEvent> {
-        self.open.iter_mut().flat_map(ForkTail::poll).collect()
+        let steps = self.open.iter_mut().flat_map(ForkTail::poll).collect();
+        self.scrubbed(steps)
     }
 
     /// The turn ended: every tail's last steps, its open calls closed.
     pub fn finish(&mut self) -> Vec<TurnEvent> {
-        self.open.drain(..).flat_map(|mut t| t.close()).collect()
+        let steps = self.open.drain(..).flat_map(|mut t| t.close()).collect();
+        self.scrubbed(steps)
     }
 }
 

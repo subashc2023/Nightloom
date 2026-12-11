@@ -49,6 +49,7 @@ fn attach(server: &str, chat: &std::path::Path, ws: &std::path::Path) -> Attach 
             wall_s: None,
             poll: false,
         },
+        scrub: Default::default(),
     }
 }
 

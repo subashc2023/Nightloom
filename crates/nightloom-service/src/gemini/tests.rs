@@ -1062,6 +1062,7 @@ async fn a_polled_helper_is_one_agent_row_closed_by_its_report() {
             wall_s: None,
             poll: false,
         },
+        scrub: Default::default(),
     });
     let engine = GeminiEngine::new(sp);
     let mut s = Session::new();
@@ -1157,4 +1158,48 @@ async fn a_failed_poll_closes_the_row_as_an_error() {
         closed,
         [("the helper's runner failed: boom".to_string(), true)]
     );
+}
+
+/// Item 1251 review: the helper's live rows are scrubbed of the secrets he
+/// typed in this chat.
+#[tokio::test]
+async fn a_helpers_live_rows_are_scrubbed_of_typed_secrets() {
+    let fake = Fake::new("ask-poll");
+    let ask_dir = fake.dir.join("ask");
+    let forks = ask_dir.join(crate::agent::cross::CROSS_DIR);
+    std::fs::create_dir_all(&forks).unwrap();
+    std::fs::write(
+        forks.join(format!(
+            "20261211T000000.000-1-0-claude-{}.jsonl",
+            crate::agent::cross::task_key("Read a.txt and report.")
+        )),
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Bash\",\"input\":{\"command\":\"echo fake-secret-value-1251\"}}]}}\n{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"fake-secret-value-1251\"}]}}\n",
+    )
+    .unwrap();
+    let store = crate::secret::Store::at(fake.dir.join("secrets"));
+    store.put("c", "TOKEN", "fake-secret-value-1251").unwrap();
+    let scrub = crate::secret::Scrub::default();
+    scrub.add(store.get("c", "TOKEN").unwrap());
+    let mut sp = spec(&fake);
+    sp.ask_engine = Some(crate::agent::ask_engine::Attach {
+        command: "/nonexistent/nightloom".into(),
+        serve: crate::agent::ask_engine::AskEngineServe {
+            dir: ask_dir,
+            cwd: fake.dir.clone(),
+            wall_s: None,
+            poll: false,
+        },
+        scrub,
+    });
+    let engine = GeminiEngine::new(sp);
+    let mut s = Session::new();
+    let (_out, events) = run(&engine, &mut s, "ask", &Scripted::new(Decision::Allow)).await;
+    let shown: String = events
+        .iter()
+        .filter(|e| matches!(e, TurnEvent::Subagent { .. }))
+        .map(|e| format!("{e:?}\n"))
+        .collect();
+    assert!(!shown.is_empty(), "the helper's steps show");
+    assert!(!shown.contains("fake-secret"), "{shown}");
+    assert!(shown.contains("[secret TOKEN]"), "{shown}");
 }

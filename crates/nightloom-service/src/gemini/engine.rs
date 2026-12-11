@@ -1126,6 +1126,12 @@ pub(super) async fn turn(
         on_event,
         tails: crate::agent::cross_tail::Tails::for_ask_engine(
             spec.ask_engine.as_ref().map(|a| a.serve.dir.clone()),
+        )
+        .with_scrub(
+            spec.ask_engine
+                .as_ref()
+                .map(|a| a.scrub.clone())
+                .unwrap_or_default(),
         ),
     };
     let mut tails_tick = tokio::time::interval(crate::agent::cross_tail::TICK);

@@ -100,6 +100,9 @@ impl AskEngineServe {
 pub struct Attach {
     pub command: String,
     pub serve: AskEngineServe,
+    /// The secrets he typed in this chat (item 766): the helper's live
+    /// rows are scrubbed of them as the main stream is.
+    pub scrub: crate::secret::Scrub,
 }
 
 impl Attach {
@@ -643,6 +646,7 @@ mod tests {
                 wall_s: None,
                 poll: false,
             },
+            scrub: Default::default(),
         };
         assert_eq!(
             a.codex_entry(false)["default_tools_approval_mode"],

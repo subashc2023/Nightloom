@@ -352,6 +352,7 @@ pub(crate) fn spec_of(args: CodexConnectArgs, binary: String, workspace: PathBuf
 /// known (then the chat has no such tool, as before).
 pub(crate) fn ask_engine_for(
     session: &Session,
+    chat_id: &str,
     log_dir: &std::path::Path,
     workspace: &std::path::Path,
 ) -> Option<nightloom_service::agent::ask_engine::Attach> {
@@ -364,6 +365,17 @@ pub(crate) fn ask_engine_for(
             wall_s: None,
             // Set by `Attach::acp_servers` for a Gemini chat (item 1251).
             poll: false,
+        },
+        // Item 766: the secrets he typed here, kept out of the helper's
+        // live rows as the main stream is.
+        scrub: {
+            let store = nightloom_service::secret::Store::default();
+            store.sweep(nightloom_service::secret::LIFETIME);
+            let scrub = nightloom_service::secret::Scrub::default();
+            for s in store.all(chat_id) {
+                scrub.add(s);
+            }
+            scrub
         },
     })
 }
@@ -724,7 +736,7 @@ pub(crate) async fn send_codex(
     )?;
     let auto_compact = auto_compact_of(session, &log_dir);
     // Item 1216 slice 2: `ask_engine`, a helper on any engine, for this chat.
-    spec.ask_engine = ask_engine_for(session, &log_dir, &spec.workspace);
+    spec.ask_engine = ask_engine_for(session, &chat_id, &log_dir, &spec.workspace);
     let _helpers = spec
         .ask_engine
         .as_ref()
