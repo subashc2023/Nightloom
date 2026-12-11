@@ -1406,6 +1406,26 @@ function rendersAsTex(tex: string): boolean {
 }
 
 /**
+ * Item 1249 (no flicker while he types): offers from the last pause that are still in `text` where they were, on a line
+ * he is still typing a formula on (it ends in an operator, `H_a > `, `1.5 / √`), and that nothing found now overlaps.
+ * A half formula is never offered, so without this the bar showed `H_a`, dropped out at the pause after `H_a > `, and
+ * came back at `H_a > 4`. Kept inline (`display` off): the line is no longer the formula alone.
+ */
+export function keptWhileTyping(text: string, prev: TypedMathSpan[], found: TypedMathSpan[]): TypedMathSpan[] {
+  const out: TypedMathSpan[] = [];
+  for (const sp of prev) {
+    if (text.slice(sp.from, sp.to) !== sp.src) continue;
+    if (found.some((f) => f.from < sp.to && sp.from < f.to)) continue;
+    const nl = text.indexOf("\n", sp.to);
+    const rest = text.slice(sp.to, nl < 0 ? text.length : nl).trimEnd();
+    // An operator at the end of the line, and no prose word since the formula.
+    if (!/[+\-*/=<>≤≥≠^_±·×÷√:(]$/.test(rest) || /[A-Za-z]{3,}/.test(rest)) continue;
+    out.push(sp.display ? { ...sp, display: false } : sp);
+  }
+  return out;
+}
+
+/**
  * `text` with `spans` wrapped as `$tex$` (spans in order, from `findTypedMath`
  * on this same text), and `caret` carried across the edits: a caret inside a
  * span lands after its formula.

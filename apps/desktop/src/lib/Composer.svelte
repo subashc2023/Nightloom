@@ -86,7 +86,7 @@
   import TypedMathBar from "./TypedMathBar.svelte";
   import MathText from "./MathText.svelte";
   import { renderReply } from "./markdown";
-  import { applyTypedMath, findTypedMath, rebaseTypedMath, wrapTypedMath, type TypedMathSpan } from "./typedMath";
+  import { applyTypedMath, findTypedMath, keptWhileTyping, rebaseTypedMath, wrapTypedMath, type TypedMathSpan } from "./typedMath";
   import { clearDenied, deniedFor, denyTypedMath, typedMathPrefs } from "./typedMathPrefs.svelte";
   import {
     RE_ASK,
@@ -1478,8 +1478,12 @@
       return;
     }
     const d = deniedFor(key);
+    // mathSpans were moved with each edit (scheduleMath), so they are offsets into `text`.
+    const found = findTypedMath(text).filter((s) => !d.has(s.src));
+    // Item 1249: a formula still being typed keeps the offer it grows from (no bar off-and-on at each pause).
+    const kept = keptWhileTyping(text, mathSpans, found);
     mathPrev = text;
-    mathSpans = findTypedMath(text).filter((s) => !d.has(s.src));
+    mathSpans = kept.length ? [...found, ...kept].sort((a, b) => a.from - b.from) : found;
   }
   /** Wrap `one` (or every offered formula) as `$…$` (`$$…$$` for a whole line): one undo step. */
   function acceptMath(one: TypedMathSpan | null): void {
@@ -1489,7 +1493,11 @@
     // Found again on the text as it stands, so the offsets are current.
     // Item 490: one chip stands for every occurrence of its formula, so
     // accepting it wraps them all (keeping one already keeps them all).
-    const chosen = findTypedMath(t).filter((s) => offered.some((o) => o.src === s.src && o.tex === s.tex));
+    const found = findTypedMath(t);
+    const chosen = found.filter((s) => offered.some((o) => o.src === s.src && o.tex === s.tex));
+    // Item 1249: an offer kept while he types on (`H_a` with `H_a > ` after it) is taken where it stands.
+    for (const k of keptWhileTyping(t, offered, found)) if (!chosen.some((c) => c.src === k.src)) chosen.push(k);
+    chosen.sort((a, b) => a.from - b.from);
     if (chosen.length === 0) {
       mathSpans = [];
       return;
