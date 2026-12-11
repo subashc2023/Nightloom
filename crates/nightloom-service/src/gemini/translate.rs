@@ -25,11 +25,19 @@ pub fn ask_engine_args(call: &Value) -> Option<&Value> {
         .then(|| raw.get("Arguments").unwrap_or(&Value::Null))
 }
 
+/// An `ask_engine_result` call's arguments (item 1251), read as
+/// [`ask_engine_args`] reads its start's.
+pub fn ask_result_args(call: &Value) -> Option<&Value> {
+    let raw = call.get("rawInput").or_else(|| call.get("args"))?;
+    crate::agent::ask_engine::is_ask_result(text(raw, "ServerName"), text(raw, "ToolName"))
+        .then(|| raw.get("Arguments").unwrap_or(&Value::Null))
+}
+
 /// A tool call's row name: ACP's `kind` on the names the window already
 /// draws for Codex (a command, a file change, a web search); anything else
 /// is its own `name`, else its kind, else `tool`.
 pub fn tool_name(call: &Value) -> String {
-    if ask_engine_args(call).is_some() {
+    if ask_engine_args(call).is_some() || ask_result_args(call).is_some() {
         return crate::codex::helpers::AGENT_TOOL.into();
     }
     match text(call, "kind") {
@@ -45,6 +53,9 @@ pub fn tool_name(call: &Value) -> String {
 pub fn tool_input(call: &Value) -> Value {
     if let Some(args) = ask_engine_args(call) {
         return crate::agent::ask_engine::agent_row_input(args);
+    }
+    if let Some(args) = ask_result_args(call) {
+        return crate::agent::ask_engine::result_row_input(args);
     }
     let mut input = match call.get("rawInput") {
         Some(Value::Object(m)) => Value::Object(m.clone()),

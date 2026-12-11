@@ -895,6 +895,13 @@ impl ClaudeCodeAgent {
         held_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut held_shown: std::collections::BTreeSet<String> = Default::default();
         let mut spawn_seen: Option<tokio::time::Instant> = None;
+        // Item 1216 (owed by slice 2): a ChatGPT, Gemini or OpenRouter
+        // helper's own steps under its Agent row while the hook runs it,
+        // read from the stream it keeps in the chat's `forks/`.
+        let mut cross_tails =
+            super::cross_tail::Tails::for_claude(spec.brief.as_ref().map(|b| b.dir.clone()));
+        let mut cross_tick = tokio::time::interval(super::cross_tail::TICK);
+        cross_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         loop {
             // A subagent's end the main thread was not told of (406): the
@@ -1038,6 +1045,12 @@ impl ClaudeCodeAgent {
                             held_shown.remove(&id);
                             on_event(TurnEvent::ToolOutput { tool_use_id: id, lines: Vec::new() });
                         }
+                    }
+                    continue;
+                }
+                _ = cross_tick.tick(), if cross_tails.active() => {
+                    for e in cross_tails.poll() {
+                        on_event(e);
                     }
                     continue;
                 }
@@ -1241,6 +1254,10 @@ impl ClaudeCodeAgent {
                                 t.mark(crate::turn_timing::Mark::FirstText);
                             }
                         }
+                        // A cross helper's row: its last steps first.
+                        for e in cross_tails.observe(&event) {
+                            on_event(e);
+                        }
                         on_event(event);
                     }
                 }
@@ -1254,6 +1271,11 @@ impl ClaudeCodeAgent {
             }
         }
         drop(held_stdin);
+        // A cross helper's row still open (Stop, a cut stream): its steps
+        // so far, its open calls closed, before the turn's own end.
+        for e in cross_tails.finish() {
+            on_event(e);
+        }
 
         // How the stop went, for the one notice the turn shows: the CLI
         // closed the turn on the interrupt, or had to be killed.

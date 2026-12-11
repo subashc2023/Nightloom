@@ -633,12 +633,34 @@ pub(super) fn unanswered(
 struct Sink<'s, 'e> {
     rec: Recorder<'s>,
     on_event: &'e mut (dyn FnMut(TurnEvent) + Send),
+    /// Item 1216 (owed by slice 2): an `ask_engine` helper's own steps
+    /// under its Agent row while it runs.
+    tails: crate::agent::cross_tail::Tails,
 }
 
 impl Sink<'_, '_> {
     fn emit(&mut self, event: TurnEvent) {
+        // A helper's row: its last steps before its result.
+        for e in self.tails.observe(&event) {
+            self.rec.push(&e);
+            (self.on_event)(e);
+        }
         self.rec.push(&event);
         (self.on_event)(event);
+    }
+
+    /// The open helper rows' new steps (on the tails' tick), and at the
+    /// turn's end, every open row's last ones.
+    fn tail_steps(&mut self, finish: bool) {
+        let steps = if finish {
+            self.tails.finish()
+        } else {
+            self.tails.poll()
+        };
+        for e in steps {
+            self.rec.push(&e);
+            (self.on_event)(e);
+        }
     }
 }
 
@@ -673,6 +695,12 @@ struct Stream {
     held: Vec<(Option<String>, String)>,
     /// Antigravity's own helpers (item 1183).
     helpers: super::helpers::Helpers,
+    /// Item 1251: `ask_engine` rows whose helper answered with a ticket
+    /// and runs on — ticket → the row, kept open across the polls.
+    waiting: HashMap<String, String>,
+    /// `ask_engine_result` calls for a waiting row, drawn as no row of
+    /// their own: call id → ticket.
+    polls: HashMap<String, String>,
 }
 
 impl Stream {
@@ -793,6 +821,19 @@ impl Stream {
         if self.helper_call(call, false, sink) {
             return id;
         }
+        // A poll for a row already waiting (item 1251): no row of its own.
+        if self.polls.contains_key(&id) {
+            return id;
+        }
+        if let Some(ticket) = translate::ask_result_args(call)
+            .and_then(|a| a.get("ticket"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            && self.waiting.contains_key(ticket)
+        {
+            self.polls.insert(id.clone(), ticket.to_string());
+            return id;
+        }
         if self.open.contains_key(&id) || self.finished.contains(&id) {
             return id;
         }
@@ -827,6 +868,25 @@ impl Stream {
         }
         let status = update.get("status").and_then(Value::as_str).unwrap_or("");
         let content = translate::content_text(update);
+        // A poll under a waiting row (item 1251): its report closes that
+        // row; "still running" and a failed poll leave it waiting.
+        if let Some(ticket) = self.polls.get(&id).cloned() {
+            if matches!(status, "completed" | "failed") {
+                self.polls.remove(&id);
+                if status == "completed"
+                    && crate::agent::ask_engine::still_running(&content).is_none()
+                    && let Some(row) = self.waiting.remove(&ticket)
+                {
+                    sink.emit(TurnEvent::ToolResult {
+                        tool_use_id: row,
+                        name: crate::codex::helpers::AGENT_TOOL.into(),
+                        content,
+                        is_error: false,
+                    });
+                }
+            }
+            return;
+        }
         if status == "pending"
             && self.open.get(&id).map(String::as_str) == Some(crate::question::QUESTION_TOOL)
         {
@@ -840,6 +900,21 @@ impl Stream {
                 };
                 self.inputs.remove(&id);
                 if self.declined.remove(&id) {
+                    return;
+                }
+                // An `ask_engine` row whose helper runs on (item 1251):
+                // open until a poll brings the report.
+                if status == "completed"
+                    && name == crate::codex::helpers::AGENT_TOOL
+                    && let Some(ticket) = crate::agent::ask_engine::still_running(&content)
+                {
+                    (sink.on_event)(TurnEvent::ToolOutput {
+                        tool_use_id: id.clone(),
+                        lines: vec![format!("running in the background (ticket {ticket})")],
+                    });
+                    // Its later updates add nothing; a poll closes it.
+                    self.finished.insert(id.clone());
+                    self.waiting.insert(ticket, id);
                     return;
                 }
                 sink.emit(TurnEvent::ToolResult {
@@ -864,6 +939,30 @@ impl Stream {
                 });
             }
             _ => {}
+        }
+    }
+
+    /// The turn ended with `ask_engine` rows still waiting (item 1251):
+    /// each closes saying where its helper is.
+    fn close_waiting(&mut self, reason: &str, sink: &mut Sink<'_, '_>) {
+        self.polls.clear();
+        let mut waiting: Vec<(String, String)> = self.waiting.drain().collect();
+        waiting.sort();
+        for (ticket, row) in waiting {
+            let content = if reason == "stopped" {
+                format!("Stopped with the reply; the helper (ticket {ticket}) was stopped too.")
+            } else {
+                format!(
+                    "The reply ended before the helper's report; it runs on in the background \
+                     as ticket {ticket} — ask_engine_result with that ticket collects it."
+                )
+            };
+            sink.emit(TurnEvent::ToolResult {
+                tool_use_id: row,
+                name: crate::codex::helpers::AGENT_TOOL.into(),
+                content,
+                is_error: false,
+            });
         }
     }
 
@@ -1017,7 +1116,15 @@ pub(super) async fn turn(
     let model = label(spec, out.model.as_deref());
     let mut rec = Recorder::new(&mut *session, model.clone());
     rec.default_cache_ttl(None);
-    let mut sink = Sink { rec, on_event };
+    let mut sink = Sink {
+        rec,
+        on_event,
+        tails: crate::agent::cross_tail::Tails::for_ask_engine(
+            spec.ask_engine.as_ref().map(|a| a.serve.dir.clone()),
+        ),
+    };
+    let mut tails_tick = tokio::time::interval(crate::agent::cross_tail::TICK);
+    tails_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut st = Stream::default();
     let mut notices = std::mem::take(&mut out.notices);
 
@@ -1045,6 +1152,10 @@ pub(super) async fn turn(
                 break None;
             }
             // What streamed before an answer is read first.
+            _ = tails_tick.tick(), if sink.tails.active() => {
+                sink.tail_steps(false);
+                continue;
+            }
             next = client.next() => next,
             (at, done) = first_answer(&mut answers) => {
                 answers.remove(at);
@@ -1174,7 +1285,16 @@ pub(super) async fn turn(
             }
             Some(Incoming::Request { id, method, params }) => {
                 let answered = if method == "session/request_permission" {
-                    let outcome = if spec.approval {
+                    let call = params.get("toolCall").unwrap_or(&Value::Null);
+                    // Item 1251: a poll starts nothing — it waits on a
+                    // helper he already allowed — so it never asks him.
+                    let outcome = if translate::ask_result_args(call).is_some() {
+                        st.announce(call, &mut sink);
+                        selected(translate::option_for(
+                            params.get("options").unwrap_or(&Value::Null),
+                            &["allow_once", "allow_always"],
+                        ))
+                    } else if spec.approval {
                         let outcome = ask(&params, &mut st, &mut sink, approver, cancel).await;
                         let line = "Antigravity offers no \"always\" for this, so it was allowed \
                                     once; it will ask again next time."
@@ -1256,6 +1376,10 @@ pub(super) async fn turn(
         }
     };
 
+    // An `ask_engine` row still waiting on its helper (item 1251), then
+    // every helper row's steps so far.
+    st.close_waiting(&reason, &mut sink);
+    sink.tail_steps(true);
     // Its helpers end with it (item 1183).
     for e in st.helpers.finish(&reason) {
         st.helper_event(e, &mut sink);

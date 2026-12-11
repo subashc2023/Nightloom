@@ -252,6 +252,44 @@ def prompt(msg):
             update(sid, dict(call, sessionUpdate="tool_call_update", status="in_progress"))
             update(sid, dict(call, sessionUpdate="tool_call_update", status="completed"))
             chunk(sid, "You chose " + said + ".")
+    elif sc in ("ask-poll", "ask-poll-unfinished"):
+        # Item 1251: a poll-mode `ask_engine` (shapes as the real agy's,
+        # 2026-12-11): the start answers with a ticket; each poll is a
+        # `call_mcp_tool` of its own, asking permission like any MCP call.
+        def mcp(cid, tool, args, status, text=None):
+            raw = {"ServerName": "nightloom", "ToolName": tool, "Arguments": args}
+            u = {"sessionUpdate": "tool_call_update", "toolCallId": cid, "name": "call_mcp_tool",
+                 "kind": "execute", "title": "MCP Tool " + tool, "status": status, "rawInput": raw}
+            if text is not None:
+                u["content"] = [{"type": "content", "content": {"type": "text", "text": text}}]
+            return u
+        task = {"engine": "claude", "task": "Read a.txt and report."}
+        update(sid, dict(mcp("a1", "ask_engine", task, "in_progress"), sessionUpdate="tool_call"))
+        update(sid, mcp("a1", "ask_engine", task, "completed",
+                        "Still running — ticket h1. The Claude helper has run 1m 00s. Call "
+                        "ask_engine_result with ticket \"h1\" to wait for its report."))
+        if sc == "ask-poll-unfinished":
+            chunk(sid, "I will look later.")
+        else:
+            PERM[0] += 1
+            pid = str(PERM[0])
+            ask = dict(mcp("p1", "ask_engine_result", {"ticket": "h1"}, "pending"), sessionUpdate="tool_call")
+            send({"id": pid, "method": "session/request_permission", "params": {
+                "sessionId": sid, "toolCall": ask,
+                "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                            {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}})
+            while True:
+                m = next_msg()
+                if m.get("id") == pid and "method" not in m:
+                    break
+            log({"decision": m.get("result", {}).get("outcome", {})})
+            update(sid, mcp("p1", "ask_engine_result", {"ticket": "h1"}, "completed",
+                            "Still running — ticket h1. The Claude helper has run 3m 30s."))
+            update(sid, dict(mcp("p2", "ask_engine_result", {"ticket": "h1"}, "in_progress"),
+                             sessionUpdate="tool_call"))
+            update(sid, mcp("p2", "ask_engine_result", {"ticket": "h1"}, "completed",
+                            "The code word is heliotrope."))
+            chunk(sid, "Done.")
     elif sc == "steer":
         chunk(sid, "Working")
         while True:

@@ -1034,3 +1034,100 @@ async fn an_asides_follow_up_after_a_rewind_reseeds_from_the_chat_as_it_stands()
     assert!(last().contains("my name is Grace"), "{}", last());
     assert!(!last().contains("forget it"), "{}", last());
 }
+
+/// Item 1251: a poll-mode `ask_engine` is one Agent row across its start
+/// and polls; the polls draw no rows and never ask him; the helper's own
+/// steps (its stream in the chat's `forks/`) come under the row before the
+/// report closes it.
+#[tokio::test]
+async fn a_polled_helper_is_one_agent_row_closed_by_its_report() {
+    let fake = Fake::new("ask-poll");
+    let ask_dir = fake.dir.join("ask");
+    let forks = ask_dir.join(crate::agent::cross::CROSS_DIR);
+    std::fs::create_dir_all(&forks).unwrap();
+    std::fs::write(
+        forks.join(format!(
+            "20261211T000000.000-1-0-claude-{}.jsonl",
+            crate::agent::cross::task_key("Read a.txt and report.")
+        )),
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Read\",\"input\":{}}]}}\n",
+    )
+    .unwrap();
+    let mut sp = spec(&fake);
+    sp.ask_engine = Some(crate::agent::ask_engine::Attach {
+        command: "/nonexistent/nightloom".into(),
+        serve: crate::agent::ask_engine::AskEngineServe {
+            dir: ask_dir,
+            cwd: fake.dir.clone(),
+            wall_s: None,
+            poll: false,
+        },
+    });
+    let engine = GeminiEngine::new(sp);
+    let mut s = Session::new();
+    let asker = Scripted::new(Decision::Deny("no".into()));
+    let (out, events) = run(&engine, &mut s, "ask a helper", &asker).await;
+    assert!(!out.is_error, "{out:?}");
+    let calls: Vec<String> = events
+        .iter()
+        .filter_map(|e| match e {
+            TurnEvent::ToolCall { id, name, .. } => Some(format!("{id} {name}")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls, ["a1 Agent"]);
+    let results: Vec<(String, String)> = events
+        .iter()
+        .filter_map(|e| match e {
+            TurnEvent::ToolResult {
+                tool_use_id,
+                content,
+                ..
+            } => Some((tool_use_id.clone(), content.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        results,
+        [("a1".to_string(), "The code word is heliotrope.".to_string())]
+    );
+    let inner = events
+        .iter()
+        .position(|e| matches!(e, TurnEvent::Subagent { parent_tool_use_id, event }
+            if parent_tool_use_id == "a1" && matches!(&**event, TurnEvent::ToolCall { name, .. } if name == "Read")))
+        .expect("the helper's step under its row");
+    let closed = events
+        .iter()
+        .position(|e| matches!(e, TurnEvent::ToolResult { .. }))
+        .unwrap();
+    assert!(inner < closed);
+    // The poll was allowed without a card, though this chat asks.
+    assert!(asker.asked.lock().unwrap().is_empty());
+    let decided = std::fs::read_to_string(fake.dir.join("calls.jsonl")).unwrap();
+    assert!(decided.contains(r#""optionId": "allow""#), "{decided}");
+    assert_eq!(last_reply(&s), "Done.");
+}
+
+/// Item 1251: a reply that ends with its helper still running closes the
+/// row saying where the helper is.
+#[tokio::test]
+async fn a_reply_ending_before_the_report_says_the_helper_runs_on() {
+    let fake = Fake::new("ask-poll-unfinished");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    let (out, events) = run(&engine, &mut s, "ask", &Scripted::new(Decision::Allow)).await;
+    assert!(!out.is_error, "{out:?}");
+    let closed = events.iter().find_map(|e| match e {
+        TurnEvent::ToolResult {
+            tool_use_id,
+            content,
+            ..
+        } if tool_use_id == "a1" => Some(content.clone()),
+        _ => None,
+    });
+    let closed = closed.expect("the row closes");
+    assert!(
+        closed.contains("in the background as ticket h1"),
+        "{closed}"
+    );
+}

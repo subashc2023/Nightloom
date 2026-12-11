@@ -193,6 +193,13 @@ const ASK_ENGINE_INSTRUCTIONS: &str = "Nightloom's tool: ask_engine, a read-only
      AI engine (claude, chatgpt, gemini or openrouter) that does a task you write in full and \
      reports back.";
 
+/// [`ASK_ENGINE_INSTRUCTIONS`] for a poll-mode server (item 1251, a Gemini
+/// chat's): the two tools. Static as well.
+const ASK_ENGINE_POLL_INSTRUCTIONS: &str = "Nightloom's tools: ask_engine, a read-only helper on \
+     another AI engine (claude, chatgpt, gemini or openrouter) that does a task you write in full \
+     and reports back; and ask_engine_result, which waits for a helper that answered \"Still \
+     running — ticket …\" — call it again while it says still running.";
+
 /// What `initialize` says to a dream: the one tool, and when to call it —
 /// the instruction's own rule, restated where a host that surfaces server
 /// instructions will put it.
@@ -227,6 +234,8 @@ const OWN_EFFECTS: &[(&str, Effect)] = &[
     // A helper on another engine (item 1216 slice 2): leaves the machine
     // and may spend money; served alone with `--ask-engine`.
     (crate::agent::ask_engine::TOOL_NAME, Effect::Mutating),
+    // Its poll (item 1251): waits on a helper already started.
+    (crate::agent::ask_engine::RESULT_TOOL, Effect::ReadOnly),
     ("memory_where", Effect::ReadOnly),
     ("ask", Effect::ReadOnly),
     ("propose_instructions", Effect::Mutating),
@@ -295,6 +304,12 @@ fn instructions_for(tools: &[Box<dyn Tool>]) -> String {
     }
     if tools.len() == 1 && tools[0].def().name == crate::agent::ask_engine::TOOL_NAME {
         return ASK_ENGINE_INSTRUCTIONS.to_string();
+    }
+    if tools.len() == 2
+        && tools[0].def().name == crate::agent::ask_engine::TOOL_NAME
+        && tools[1].def().name == crate::agent::ask_engine::RESULT_TOOL
+    {
+        return ASK_ENGINE_POLL_INSTRUCTIONS.to_string();
     }
     // The door's server (item 767): the four chat tools and nothing else.
     if tools
@@ -1217,10 +1232,15 @@ pub async fn serve(
     }
     // A ChatGPT or Gemini chat's server (item 1216 slice 2, `--ask-engine`):
     // `ask_engine` alone — none of a Claude chat's tools.
+    // In poll mode (item 1251, a Gemini chat's) `ask_engine_result` beside
+    // it, sharing its helpers.
     if let Some(chat) = &args.ask_engine {
-        let tools: Vec<Box<dyn Tool>> = vec![Box::new(crate::agent::ask_engine::AskEngine::new(
-            chat.clone(),
-        ))];
+        let ask = crate::agent::ask_engine::AskEngine::new(chat.clone());
+        let result = chat.poll.then(|| ask.result_tool());
+        let mut tools: Vec<Box<dyn Tool>> = vec![Box::new(ask)];
+        if let Some(result) = result {
+            tools.push(Box::new(result));
+        }
         serve_tools(tools, reader, writer).await;
         return Ok(());
     }
@@ -2698,6 +2718,7 @@ mod tests {
             dir: std::env::temp_dir(),
             cwd: std::env::temp_dir(),
             wall_s: None,
+            poll: false,
         };
         let args = parse_args(&["--ask-engine".into(), serve_arg.to_arg()]).unwrap();
         assert_eq!(args.ask_engine.as_ref(), Some(&serve_arg));
@@ -2740,6 +2761,53 @@ mod tests {
             assert!(!said.contains(absent), "{absent} named: {said}");
         }
         send(&mut w, r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask_engine","arguments":{"engine":"nope","task":"x"}}}"#).await;
+        let refused = recv(&mut lines).await;
+        assert_eq!(refused["result"]["isError"], true);
+    }
+
+    /// Item 1251: a poll-mode server (a Gemini chat's) serves `ask_engine`
+    /// and `ask_engine_result`, says so in `initialize`, and refuses a
+    /// ticket it never gave.
+    #[tokio::test]
+    async fn a_poll_mode_server_serves_the_poll_tool_too() {
+        let serve_arg = crate::agent::ask_engine::AskEngineServe {
+            dir: std::env::temp_dir(),
+            cwd: std::env::temp_dir(),
+            wall_s: None,
+            poll: true,
+        };
+        let args = parse_args(&["--ask-engine".into(), serve_arg.to_arg()]).unwrap();
+        let (client_side, server_side) = tokio::io::duplex(1 << 16);
+        let (sr, sw) = tokio::io::split(server_side);
+        tokio::spawn(async move { serve(PathBuf::new(), args, sr, sw).await.unwrap() });
+        let (r, mut w) = tokio::io::split(client_side);
+        let mut lines = BufReader::new(r).lines();
+        send(&mut w, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await;
+        let listed = recv(&mut lines).await;
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                crate::agent::ask_engine::TOOL_NAME,
+                crate::agent::ask_engine::RESULT_TOOL
+            ]
+        );
+        send(
+            &mut w,
+            r#"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{}}"#,
+        )
+        .await;
+        let init = recv(&mut lines).await;
+        assert_eq!(
+            init["result"]["instructions"].as_str().unwrap(),
+            ASK_ENGINE_POLL_INSTRUCTIONS
+        );
+        send(&mut w, r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask_engine_result","arguments":{"ticket":"h9"}}}"#).await;
         let refused = recv(&mut lines).await;
         assert_eq!(refused["result"]["isError"], true);
     }
@@ -3222,13 +3290,15 @@ mod tests {
             },
         )));
         served.extend(crate::tools::notes::note_tools(config.clone()));
-        served.push(Box::new(crate::agent::ask_engine::AskEngine::new(
-            crate::agent::ask_engine::AskEngineServe {
+        let ask =
+            crate::agent::ask_engine::AskEngine::new(crate::agent::ask_engine::AskEngineServe {
                 dir: config.clone(),
                 cwd: config.clone(),
                 wall_s: None,
-            },
-        )));
+                poll: true,
+            });
+        served.push(Box::new(ask.result_tool()));
+        served.push(Box::new(ask));
         served.push(Box::new(crate::agent::budget::SetBudget::new(
             config.clone(),
         )));

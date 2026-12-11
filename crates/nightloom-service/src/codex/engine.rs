@@ -480,12 +480,34 @@ pub(super) fn says_signed_out(e: &ClientError) -> bool {
 struct Sink<'s, 'e> {
     rec: Recorder<'s>,
     on_event: &'e mut (dyn FnMut(TurnEvent) + Send),
+    /// Item 1216 (owed by slice 2): an `ask_engine` helper's own steps
+    /// under its Agent row while it runs.
+    tails: crate::agent::cross_tail::Tails,
 }
 
 impl Sink<'_, '_> {
     fn emit(&mut self, event: TurnEvent) {
+        // A helper's row: its last steps before its result.
+        for e in self.tails.observe(&event) {
+            self.rec.push(&e);
+            (self.on_event)(e);
+        }
         self.rec.push(&event);
         (self.on_event)(event);
+    }
+
+    /// The open helper rows' new steps (on the tails' tick), and at the
+    /// turn's end, every open row's last ones.
+    fn tail_steps(&mut self, finish: bool) {
+        let steps = if finish {
+            self.tails.finish()
+        } else {
+            self.tails.poll()
+        };
+        for e in steps {
+            self.rec.push(&e);
+            (self.on_event)(e);
+        }
     }
 }
 
@@ -1002,7 +1024,15 @@ pub(super) async fn turn(
     let mut rec = Recorder::new(&mut *session, model.clone());
     // Codex's cache is not Nightloom's to time (no keep-warm, no cache chip).
     rec.default_cache_ttl(None);
-    let mut sink = Sink { rec, on_event };
+    let mut sink = Sink {
+        rec,
+        on_event,
+        tails: crate::agent::cross_tail::Tails::for_ask_engine(
+            spec.ask_engine.as_ref().map(|a| a.serve.dir.clone()),
+        ),
+    };
+    let mut tails_tick = tokio::time::interval(crate::agent::cross_tail::TICK);
+    tails_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut st = Stream {
         turn_id: started
             .pointer("/turn/id")
@@ -1049,6 +1079,10 @@ pub(super) async fn turn(
                     (sink.on_event)(taken.event.clone());
                     st.steered.push(taken);
                 }
+                continue;
+            }
+            _ = tails_tick.tick(), if sink.tails.active() => {
+                sink.tail_steps(false);
                 continue;
             }
             next = client.next() => next,
@@ -1171,6 +1205,8 @@ pub(super) async fn turn(
         }
     };
 
+    // An `ask_engine` row left open (Stop, a cut stream): its steps so far.
+    sink.tail_steps(true);
     // A steer Codex took but never reported reading: his words are kept,
     // after the reply.
     for taken in std::mem::take(&mut st.steered) {

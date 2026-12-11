@@ -142,6 +142,83 @@ impl ForkTail {
     }
 }
 
+/// How often a turn loop looks at its open tails.
+pub const TICK: Duration = Duration::from_secs(1);
+
+/// The tails of a turn's open cross-helper Agent rows (item 1216 owed,
+/// 2026-12-11): fed every event the turn shows, it starts a tail on an
+/// `Agent` call whose `subagent_type` is one of `engines`, and on that
+/// row's result hands back the tail's last steps (and closes its open
+/// calls) to show *before* the result. Polled on [`TICK`] while any is open.
+pub struct Tails {
+    dir: Option<PathBuf>,
+    engines: &'static [CrossEngine],
+    open: Vec<ForkTail>,
+}
+
+impl Tails {
+    /// `dir`: the chat's directory whose `forks/` the helpers write to
+    /// (`None`: no helper of this chat can run, so nothing is tailed).
+    pub fn new(dir: Option<PathBuf>, engines: &'static [CrossEngine]) -> Self {
+        Self {
+            dir: dir.filter(|d| !d.as_os_str().is_empty()),
+            engines,
+            open: Vec::new(),
+        }
+    }
+
+    /// A Claude chat's: the roster's three types (`claude` there is one of
+    /// his own agent types, not a cross helper).
+    pub fn for_claude(dir: Option<PathBuf>) -> Self {
+        Self::new(dir, &CrossEngine::ALL)
+    }
+
+    /// A ChatGPT or Gemini chat's (`ask_engine`'s four callees).
+    pub fn for_ask_engine(dir: Option<PathBuf>) -> Self {
+        Self::new(dir, &CrossEngine::CALLEES)
+    }
+
+    pub fn active(&self) -> bool {
+        !self.open.is_empty()
+    }
+
+    /// Look at one event the turn is about to show; what to show first.
+    pub fn observe(&mut self, event: &TurnEvent) -> Vec<TurnEvent> {
+        match event {
+            TurnEvent::ToolCall { id, name, input } if crate::agent::brief::is_spawn(name) => {
+                if let Some(dir) = &self.dir
+                    && let Some(engine) = input
+                        .get("subagent_type")
+                        .and_then(Value::as_str)
+                        .and_then(|t| self.engines.iter().copied().find(|e| e.agent_type() == t))
+                    && let Some(task) = input.get("prompt").and_then(Value::as_str)
+                    && !self.open.iter().any(|t| t.row == *id)
+                {
+                    self.open.push(ForkTail::new(dir, id, engine, task));
+                }
+                Vec::new()
+            }
+            TurnEvent::ToolResult { tool_use_id, .. } => {
+                match self.open.iter().position(|t| t.row == *tool_use_id) {
+                    Some(at) => self.open.remove(at).close(),
+                    None => Vec::new(),
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// What every open tail's helper did since the last look.
+    pub fn poll(&mut self) -> Vec<TurnEvent> {
+        self.open.iter_mut().flat_map(ForkTail::poll).collect()
+    }
+
+    /// The turn ended: every tail's last steps, its open calls closed.
+    pub fn finish(&mut self) -> Vec<TurnEvent> {
+        self.open.drain(..).flat_map(|mut t| t.close()).collect()
+    }
+}
+
 /// A Codex item's row name, by its type.
 fn codex_name(kind: &str) -> String {
     match kind {
@@ -437,6 +514,53 @@ mod tests {
             names(&tail.close()),
             ["row1>result row1:t1 false", "row1>result row1:t2 false"]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 1216 owed: a turn's tails start on a cross helper's Agent row
+    /// only, read its stream while it runs, and hand back its last steps
+    /// before the row's result.
+    #[test]
+    fn tails_follow_cross_rows_only_and_close_before_the_result() {
+        let dir = std::env::temp_dir().join(format!(
+            "nightloom-cross-tails-test-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let forks = dir.join(CROSS_DIR);
+        std::fs::create_dir_all(&forks).unwrap();
+        let task = "Read b.txt and report.";
+        let call = |id: &str, kind: &str| TurnEvent::ToolCall {
+            id: id.into(),
+            name: "Agent".into(),
+            input: json!({"subagent_type": kind, "prompt": task}),
+        };
+        // A Claude chat's own `claude` agent type is not a cross helper.
+        let mut claude = Tails::for_claude(Some(dir.clone()));
+        assert!(claude.observe(&call("a", "claude")).is_empty());
+        assert!(!claude.active());
+        let mut tails = Tails::for_ask_engine(Some(dir.clone()));
+        tails.observe(&call("row9", "claude"));
+        assert!(tails.active());
+        assert!(tails.poll().is_empty(), "no file yet");
+        std::fs::write(
+            forks.join(format!("20261211T000002.000-1-2-claude-{}.jsonl", task_key(task))),
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Read\",\"input\":{}}]}}\n",
+        )
+        .unwrap();
+        assert_eq!(names(&tails.poll()), ["row9>call row9:t1 Read"]);
+        let before = tails.observe(&TurnEvent::ToolResult {
+            tool_use_id: "row9".into(),
+            name: "Agent".into(),
+            content: "report".into(),
+            is_error: false,
+        });
+        assert_eq!(names(&before), ["row9>result row9:t1 false"]);
+        assert!(!tails.active());
+        // No directory: nothing is tailed.
+        let mut none = Tails::for_ask_engine(None);
+        none.observe(&call("r", "gemini"));
+        assert!(!none.active());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

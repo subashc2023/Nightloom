@@ -362,6 +362,8 @@ pub(crate) fn ask_engine_for(
             dir: crate::keep_warm::ask_dir(session, log_dir),
             cwd: workspace.to_path_buf(),
             wall_s: None,
+            // Set by `Attach::acp_servers` for a Gemini chat (item 1251).
+            poll: false,
         },
     })
 }
