@@ -88,7 +88,7 @@ export function undoLabel(earlier: boolean): string {
   return earlier ? "Continue from the earlier compaction instead" : "Continue from the full chat instead";
 }
 
-/** What Rust says the floors are (`auto_compact_default`): the default (Opus's), Fable's, and whether Sonnet is never compacted. */
+/** What Rust says the floors are (`auto_compact_default`): the default (Opus, unknown models), Fable's, and whether Sonnet is never compacted. */
 export interface Floors {
   floor?: number | null;
   fable?: number | null;

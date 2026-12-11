@@ -197,8 +197,7 @@ pub struct KitCompact {
     /// the chat not marked "never", and the Mac's own rule allows it.
     #[serde(default)]
     pub on: bool,
-    /// The floor in tokens (a nonzero flag; the per-model value is
-    /// `auto_compact::floor_for`, applied on the Fly side).
+    /// The floor in tokens (200k).
     #[serde(default)]
     pub floor: u64,
     /// Replies in the chat's log when the kit was made.
