@@ -774,6 +774,35 @@ const STOP = new Set(
 /** Letters glued after a number that are its unit, not a variable: 4min, 2GB, 10ns, 6pm. */
 const UNITS =
   /^(?:st|nd|rd|th|am|pm|px|pt|em|ms|ns|us|s|sec|secs|min|mins|hr|hrs|h|m|k|kb|mb|gb|tb|b|bit|bits|byte|bytes|km|cm|mm|kg|lb|lbs|hz|khz|mhz|ghz|ox|mil|bil|x)$/i;
+/**
+ * Item 1249: statistics names he types in lower case (`√a*var^2`, `std/√n`): a name, drawn as text, when an operator
+ * is glued to it; spaced ("the std using…") it is a prose word.
+ */
+const STAT_NAMES = new Set(["var", "std", "sd", "se", "cov", "stdev"]);
+const gluedOp = (x: { k: string; s: string; from: number; to: number } | undefined, at: number) =>
+  !!x && x.k === "op" && /^[*/^·×÷]$/.test(x.s) && (x.to === at || x.from === at);
+/**
+ * Item 1249: "or" / "and" between two events inside a probability, `P(S or J)`, `P(A and B | C)`: the events are
+ * single capitals, and the bracket round them is P's (or Pr's), glued.
+ */
+function inProbability(L: { k: string; s: string; from: number; to: number }[], i: number): boolean {
+  const side = (d: 1 | -1) => {
+    let j = i + d;
+    while (L[j]?.k === "ws") j += d;
+    return L[j];
+  };
+  const ev = (y?: { k: string; s: string }) => !!y && y.k === "id" && /^[A-Z]$/.test(y.s);
+  if (!ev(side(-1)) || !ev(side(1))) return false;
+  let d = 0;
+  for (let j = i - 1; j >= 0; j--) {
+    if (L[j].k === "close") d++;
+    else if (L[j].k === "open" && d-- === 0) return L[j].s === "(" && /^(P|Pr)$/.test(L[j - 1]?.s ?? "") && L[j - 1].to === L[j].from;
+  }
+  return false;
+}
+/** Across that operator: maths (a number, root, letter, Greek, bracket, power), not another word. */
+const mathAcross = (y: { k: string; s: string } | undefined) =>
+  !!y && y.k !== "ws" && y.k !== "other" && !(y.k === "id" && /^[A-Za-z]{2,}$/.test(y.s) && !GREEK.has(y.s));
 /** Names read as names, never as a product of letters. */
 const NAMES = new Set(["sqrt", "ceil", "floor", "max", "min", "mod", "Var", "Cov", "choose"]);
 const GREEK_CHAR: Record<string, string> = {
@@ -794,7 +823,7 @@ interface Lex {
   from: number;
   to: number;
   /** id: what it is here. */
-  role?: "var" | "name" | "call" | "prod" | "word" | "unit" | "text";
+  role?: "var" | "name" | "call" | "prod" | "word" | "unit" | "text" | "setop";
   /** id: a bar or hat typed as a combining mark: x̄, p̂. */
   deco?: "bar" | "hat";
 }
@@ -852,6 +881,7 @@ function lexLine(line: string): Lex[] {
     const next = out[i + 1];
     const gluedCall = next?.k === "open" && next.s === "(" && next.from === x.to;
     if (prev?.k === "other" && prev.s === "'" && prev.to === x.from) x.role = "word"; // the s of it's
+    else if ((s === "or" || s === "and") && inProbability(out, i)) x.role = "setop"; // item 1249: P(S or J)
     else if (prev?.k === "num" && prev.to === x.from) {
       // 4min, 2GB: a unit; 4T, 2n, 4ac, 2ln: a coefficient.
       if (UNITS.test(s) && !(s === "x" && gluedCall)) x.role = "unit";
@@ -870,9 +900,12 @@ function lexLine(line: string): Lex[] {
       const infix = s === "mod" || s === "choose";
       x.role = arg && (!infix || isOperandLike(near(i, -1))) ? "name" : "word";
     }
+    else if (STAT_NAMES.has(s.toLowerCase()) && ((gluedOp(prev, x.from) && mathAcross(out[i - 2])) || (gluedOp(next, x.to) && mathAcross(out[i + 2]))))
+      x.role = "text"; // √a*var^2, std/√n; not "sd/se"
     else if (/^[A-Za-z]$/.test(s)) x.role = "var";
     else if (/^[A-Za-z]\d{1,2}$/.test(s)) x.role = next?.k === "op" && next.s === "_" ? "word" : "var"; // x1, t0; not x86_64
     else if (gluedCall && /^[A-Z][A-Za-z]{1,4}$/.test(s)) x.role = "call"; // SD(X+Y), Binom(5, 0.7)
+    else if (gluedCall && /^[a-z][A-Z]$/.test(s)) x.role = "prod"; // item 1249: aT(n/b), as 4T(n/2)
     else if (/^[a-z]{2}$/.test(s) && !STOP.has(s) && (ctxOp(near(i, -1)) || ctxOp(near(i, 1)))) x.role = "prod"; // np < 10, T=pn
     else x.role = "word";
   });
@@ -988,7 +1021,8 @@ function segAm(L: Lex[], a: number, b: number, wrapped = new Set<number>()): { a
           am += " CHOOSE ";
           break;
         }
-        if (x.role === "call" || x.role === "text" || s === "Var" || s === "Cov") am += `"${s}"`;
+        if (x.role === "setop") am += ` " ${s} " `;
+        else if (x.role === "call" || x.role === "text" || s === "Var" || s === "Cov") am += `"${s}"`;
         else if (x.role === "prod") am += ` ${[...s].join(" ")} `;
         else if (x.role === "var" && /^(hat|bar)$/.test(s) && L[i - 1]?.s === "_") am += s; // x_bar: texOf reads it
         else if (x.role === "var" && s.length > 1 && /^[A-Za-z]{2,}$/.test(s) && L[i - 1]?.s === "_") am += `"${s}"`; // a word subscript: t_"pd"
@@ -1101,12 +1135,12 @@ function segmentsOf(line: string, prot: [number, number][]): { from: number; to:
   // Cut into pieces: at prose words, stray punctuation, protected text, and
   // commas / colons outside brackets — but "H_0 : mu = 5", a hypothesis's
   // name, keeps its colon.
-  const pieces: [number, number][] = [];
+  const pieces: [number, number, boolean][] = [];
   let start = -1;
   let depth = 0;
   let tainted = false;
-  const cut = (end: number) => {
-    if (start >= 0 && !tainted) pieces.push([start, end]);
+  const cut = (end: number, byWord = false) => {
+    if (start >= 0 && !tainted) pieces.push([start, end, byWord]);
     start = -1;
     depth = 0;
     tainted = false;
@@ -1131,7 +1165,7 @@ function segmentsOf(line: string, prot: [number, number][]): { from: number; to:
       (x.k === "id" && (x.role === "word" || x.role === "unit")) ||
       ((x.k === "comma" || x.k === "colon") && depth === 0 && !colonJoins);
     if (breaks) {
-      cut(i - 1);
+      cut(i - 1, x.k === "id" && x.role === "word");
       return;
     }
     if (start < 0) {
@@ -1142,7 +1176,22 @@ function segmentsOf(line: string, prot: [number, number][]): { from: number; to:
     else if (x.k === "close") depth = Math.max(0, depth - 1);
   });
   cut(L.length - 1);
-  for (let [a, b] of pieces) {
+  for (let [a, b, byWord] of pieces) {
+    // Item 1249: prose inside a bracket the formula opened, "T(n) = aT(n/b) + (n work)": the formula is what comes
+    // before that bracket and the + or - joining it; the rest stays text.
+    if (byWord) {
+      let d = 0;
+      let open = -1;
+      for (let j = b; j > a && open < 0; j--) {
+        if (L[j].k === "close") d++;
+        else if (L[j].k === "open" && d-- === 0) open = j;
+      }
+      if (open > a) {
+        let e = open - 1;
+        while (e > a && L[e].k === "ws") e--;
+        if (L[e].k === "op" && (L[e].s === "+" || L[e].s === "-") && L[e - 1]?.k === "ws") b = e - 1;
+      }
+    }
     // Trim the edges: spaces, brackets nobody closed, "~ n/2" 's approx sign.
     const trim = () => {
       for (let changed = true; changed && a <= b; ) {

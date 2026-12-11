@@ -5,7 +5,7 @@ import { LINES_1249 } from "./typedMath1249.fixture";
 import { scoreAll, scoreLine } from "./typedMath1249.score";
 
 // Item 1249: his own typed maths (215 lines) + 31 generated stats variants (1249b), hand-labelled. Measured before
-// the fix (nightshift 6d91e743): 100/190 found (52.6%), 1 false positive; 1249b: 213/217 (98.2%), 1.
+// the fix (nightshift 6d91e743): 100/190 found (52.6%), 1 false positive; 1249b: 217/217 (100%), 1.
 describe("item 1249: his typed maths, as a corpus", () => {
   const r = scoreAll();
   it("recall ≥ 90%, false positives not above before (1)", () => {
@@ -14,12 +14,8 @@ describe("item 1249: his typed maths, as a corpus", () => {
   });
   // Every line: what it finds is right (no prose turned into maths), and a
   // miss is only one of the known ones (each with its reason in the report).
-  const KNOWN_MISSES = new Set([
-    "C4. P(J or S) = 50+35-20 = 65. P(neither) = 0.35. P(S | J) = P(S^J) / P(J) which is P(S) + P(J) - P(S or J) / P(J)",
-    "wait why is aX standard deviation √a^2 var^2 instead of just like √a*var^2.",
-    "surely you could just find the original population std using the same std/√n equation",
-    "T(n) = aT(n/b) + (n work)",
-  ]);
+  // 1249b fixed the last four (P(S or J), √a*var^2, std/√n, T(n) = aT(n/b) + (n work)): none left.
+  const KNOWN_MISSES = new Set<string>([]);
   for (const line of LINES_1249)
     it(line.t, () => {
       const s = scoreLine(line);
