@@ -75,10 +75,18 @@ pub const GEMINI_MODEL: &str = "gemini-4-hydrogen-low";
 pub const OPENROUTER_MODEL: &str = "z-ai/glm-5.3";
 /// OpenRouter's Anthropic-shaped endpoint.
 pub const OPENROUTER_BASE: &str = "https://openrouter.ai/api";
-/// The dollar cap on one OpenRouter helper (blocker 2617).
-pub const OPENROUTER_MAX_USD: &str = "0.25";
-/// The turn cap on one OpenRouter helper (blocker 2617).
-pub const OPENROUTER_MAX_TURNS: u32 = 12;
+/// The dollar cap on one OpenRouter helper, checked against Claude Code's
+/// own estimate (blocker 2617). Raised from 0.25 to 2.50 on 2026-12-10:
+/// the estimate runs 4.6-5.8x OpenRouter's real bill (three real runs
+/// billed $0.013 / $0.178 / $0.089), so $2.50 is about $0.50 of credits
+/// (`notes/runner-design/2617-measure-report-2026-12-10.md`).
+pub const OPENROUTER_MAX_USD: &str = "2.50";
+/// The turn cap on one OpenRouter helper (blocker 2617). Raised from 12 to
+/// 40 on 2026-12-10: the longest measured run took 19 turns (same report).
+pub const OPENROUTER_MAX_TURNS: u32 = 40;
+/// How many times Claude Code's estimate exceeds OpenRouter's bill, for the
+/// cost line (measured 2026-12-10: 4.6-5.8x; 5 is the round figure).
+const OPENROUTER_ESTIMATE_RATIO: f64 = 5.0;
 /// How long the hook waits on a helper: the checkpoint fork's limit,
 /// under the hook's registration timeout.
 pub const CROSS_WALL_MS: u64 = super::fork::FORK_WALL_MS;
@@ -157,7 +165,7 @@ pub fn roster_entries() -> Map<String, Value> {
             ),
             CrossEngine::OpenRouter => (
                 format!("{OPENROUTER_MODEL} through OpenRouter"),
-                "Costs real money (capped at $0.25 a call): only when another lab's view is worth it.",
+                "Costs real money (capped at about $0.50 of credits a call): only when another lab's view is worth it.",
             ),
         };
         out.insert(
@@ -859,11 +867,13 @@ pub fn cost_line(o: &CrossOutcome) -> String {
     let paid = match (o.engine, t.cost_usd) {
         // Claude Code's own estimate (`costBasis: "unknown"` for a model it
         // does not know, measured 2026-12-09) — not OpenRouter's bill, and
-        // what `--max-budget-usd` is checked against.
+        // what `--max-budget-usd` is checked against. It runs about 5x the
+        // bill (measured 2026-12-10), so the line shows the bill-scale figure.
         (CrossEngine::OpenRouter, Some(usd)) => {
             format!(
-                "~${usd:.4} of OpenRouter credits (Claude Code's estimate; the \
-                 ${OPENROUTER_MAX_USD} cap is checked against it)"
+                "≈ ${:.2} of OpenRouter credits (Claude Code's estimate ÷ {OPENROUTER_ESTIMATE_RATIO}, \
+                 measured 2026-12-10; the ${OPENROUTER_MAX_USD} cap is on the estimate)",
+                usd / OPENROUTER_ESTIMATE_RATIO
             )
         }
         (e, _) => e.payer().to_string(),
@@ -1058,7 +1068,7 @@ mod tests {
             r#"{"type":"result","subtype":"error_max_budget_usd","is_error":true,"num_turns":1,"total_cost_usd":0.013266,"result":null}"#,
         );
         assert!(o.is_error);
-        assert_eq!(o.error.as_deref(), Some("it reached its $0.25 cap"));
+        assert_eq!(o.error.as_deref(), Some("it reached its $2.50 cap"));
         let g = tally(
             CrossEngine::Gemini,
             r#"{"event":"result","result":{"status":"ERROR","response":""}}"#,
@@ -1116,8 +1126,8 @@ mod tests {
         );
         let joined = l.argv.join(" ");
         assert!(joined.contains("--tools Read,Grep,Glob"));
-        assert!(joined.contains("--max-budget-usd 0.25"));
-        assert!(joined.contains("--max-turns 12"));
+        assert!(joined.contains("--max-budget-usd 2.50"));
+        assert!(joined.contains("--max-turns 40"));
         let i = l
             .argv
             .iter()
@@ -1189,6 +1199,27 @@ mod tests {
         assert!(r.contains("heliotrope"));
         let last = r.lines().last().unwrap();
         assert!(last.starts_with("[cost: his ChatGPT plan quota — 26,436 tokens in (23,808 cached), 57 out; 1 tool call;"), "{last}");
+    }
+
+    #[test]
+    fn the_openrouter_cost_line_shows_the_bill_scale_figure() {
+        let o = CrossOutcome {
+            engine: CrossEngine::OpenRouter,
+            model: None,
+            tally: tally(
+                CrossEngine::OpenRouter,
+                r#"{"type":"result","subtype":"success","is_error":false,"num_turns":3,"total_cost_usd":0.89,"result":"ok"}"#,
+            ),
+            duration_ms: 4000,
+            end: CrossEnd::Done,
+            stream_path: PathBuf::new(),
+            stderr_tail: String::new(),
+        };
+        let line = cost_line(&o);
+        assert!(
+            line.starts_with("[cost: ≈ $0.18 of OpenRouter credits (Claude Code's estimate ÷ 5, measured 2026-12-10; the $2.50 cap is on the estimate) —"),
+            "{line}"
+        );
     }
 
     #[cfg(unix)]

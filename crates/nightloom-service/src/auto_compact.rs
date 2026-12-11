@@ -46,9 +46,13 @@ use std::path::Path;
 
 /// The default token floor: a chat whose last reply left no more context
 /// than this is not compacted (1064 fix C: under it the ledger is about as
-/// long as the chat, and recall was lowest on the 62k chat). Opus and any
-/// model without a rule of its own use it; see [`floor_for`].
+/// long as the chat, and recall was lowest on the 62k chat). Any model
+/// without a rule of its own uses it; see [`floor_for`].
 pub const FLOOR: u64 = 200_000;
+
+/// The Opus floor (blocker 2622, 2026-12-10: lowered from 200k to 150k; the
+/// 1241 report's data).
+pub const FLOOR_OPUS: u64 = 150_000;
 
 /// The Fable floor, lower because a Fable cold resume costs twice Opus's.
 pub const FLOOR_FABLE: u64 = 125_000;
@@ -59,8 +63,8 @@ pub const FLOOR_FABLE: u64 = 125_000;
 /// 1064-floor-report-2026-12-03.md`, follow-up 10:00 PM, `measured`): he
 /// returns to a stopped chat with probability 0.54 (28 stops), a compaction
 /// costs about $1.90 per million tokens of context, and a cold resume is
-/// priced at the model's 1-hour write rate. Opus 5.5 (`claude-opus-5*`):
-/// 200k. Fable (`claude-fable-*`): 125k. Sonnet
+/// priced at the model's 1-hour write rate. Opus (`claude-opus-*`):
+/// 150k (200k until blocker 2622, 2026-12-10). Fable (`claude-fable-*`): 125k. Sonnet
 /// (`claude-sonnet-*`): never, its expected net saving is about $0 at every
 /// size. Unknown or unnamed models: 200k. The numbers are his pick, blocker 2453 (the middle option, pending item
 /// 1145's recall re-run).
@@ -70,8 +74,10 @@ pub fn floor_for(model: Option<&str>) -> Option<u64> {
         None
     } else if m.starts_with("claude-fable-") {
         Some(FLOOR_FABLE)
+    } else if m.starts_with("claude-opus-") {
+        Some(FLOOR_OPUS)
     } else {
-        // `claude-opus-5*`, and any model with no rule of its own.
+        // Any model with no rule of its own.
         Some(FLOOR)
     }
 }
@@ -568,7 +574,7 @@ mod tests {
             "incognito and ephemeral"
         );
         assert_eq!(no(Facts { reply: None, ..f }), Some(Why::NoReply));
-        assert_eq!(no(facts(190_000)), Some(Why::Small), "Opus 5.5 at 190k");
+        assert_eq!(no(facts(140_000)), Some(Why::Small), "Opus 5.5 at 140k");
         assert_eq!(decide(&facts(210_000), at), Decision::Compact);
         let five_min = Facts {
             reply: Some(Reply {
@@ -595,11 +601,11 @@ mod tests {
         let small = |model: Option<&str>, ctx: u64| too_small(ctx, floor_for(model));
         let opus = Some("claude-opus-5-5");
         assert!(
-            small(opus, 200_000) && !small(opus, 200_001),
-            "Opus 5.5: 200k"
+            small(opus, 150_000) && !small(opus, 150_001),
+            "Opus 5.5: 150k"
         );
-        assert!(!small(Some("claude-opus-5-5[1m]"), 210_000));
-        assert!(!small(Some("claude-opus-5"), 210_000));
+        assert!(!small(Some("claude-opus-5-5[1m]"), 160_000));
+        assert!(!small(Some("claude-opus-5"), 160_000));
         let fable = Some("claude-fable-5-2");
         assert!(
             small(fable, 125_000) && !small(fable, 125_001),
@@ -608,6 +614,7 @@ mod tests {
         assert!(small(fable, 90_000));
         assert_eq!(floor_for(Some("claude-sonnet-5-5")), None);
         assert!(small(Some("claude-sonnet-5-5"), 900_000), "Sonnet is never");
+        // Unknown models keep the 200k default.
         for m in [None, Some("some-unknown-model"), Some("claude-haiku-5-5")] {
             assert_eq!(floor_for(m), Some(200_000), "{m:?}");
         }
@@ -658,7 +665,7 @@ mod tests {
             0
         ));
         assert!(!will_compact(&Facts { reply: None, ..f }, 0));
-        assert!(!will_compact(&facts(190_000), 0));
+        assert!(!will_compact(&facts(140_000), 0));
         let five_min = Facts {
             reply: Some(Reply {
                 one_hour: false,

@@ -224,7 +224,7 @@ async fn tick(app: &AppHandle) {
 #[derive(serde::Serialize)]
 pub struct DefaultReply {
     on: bool,
-    /// The default floor (Opus, unknown models); `fable_floor` and
+    /// The default floor Settings shows (Opus's); `fable_floor` and
     /// `sonnet_never` are the per-model ones (`auto_compact::floor_for`).
     floor: u64,
     fable_floor: u64,
@@ -234,7 +234,7 @@ pub struct DefaultReply {
 fn default_reply() -> DefaultReply {
     DefaultReply {
         on: auto_compact::load_default(config_dir().as_deref()),
-        floor: auto_compact::floor_for(None).unwrap_or(auto_compact::FLOOR),
+        floor: auto_compact::floor_for(Some("claude-opus-5-5")).unwrap_or(auto_compact::FLOOR_OPUS),
         fable_floor: auto_compact::floor_for(Some("claude-fable-5-2"))
             .unwrap_or(auto_compact::FLOOR_FABLE),
         sonnet_never: auto_compact::floor_for(Some("claude-sonnet-5-5")).is_none(),

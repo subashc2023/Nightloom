@@ -1483,10 +1483,10 @@ mod tests {
     #[test]
     fn a_compaction_only_kit_goes_up_over_the_floor_and_shows_as_not_pinged() {
         const OPUS: Option<&str> = Some("claude-opus-4-5");
-        let over = auto_compact::FLOOR + 1;
+        let over = auto_compact::FLOOR_OPUS + 1;
         assert!(worth_compacting(true, over, OPUS));
         assert!(
-            !worth_compacting(true, auto_compact::FLOOR, OPUS),
+            !worth_compacting(true, auto_compact::FLOOR_OPUS, OPUS),
             "at the floor: not"
         );
         assert!(!worth_compacting(false, over, OPUS), "his switch");
