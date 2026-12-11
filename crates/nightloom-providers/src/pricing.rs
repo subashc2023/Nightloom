@@ -564,14 +564,15 @@ const OPENROUTER: &[(&str, Price)] = &[
         "deepseek/deepseek-v4-flash-vision-exp",
         pc(0.2156, 0.6468, 0.00686),
     ),
-    // Re-read from OpenRouter 2026-12-09 (item 1231; was 0.06 / 0.18 / 0.015).
-    ("deepseek/deepseek-v4-flash-0731", pc(0.0458, 0.27, 0.035)),
-    // Re-read 2026-12-09 (item 1231; was 0.3 / 4.4 / 0.3). OpenRouter lists
-    // the cache read (0.29) a hair above the input (0.2857); kept as listed,
-    // so the guard test below allows a read up to 2% over input.
-    ("deepseek/deepseek-v4-pro-0813", pc(0.2857, 4.4, 0.29)),
+    // Re-read from OpenRouter 2026-12-10 (item 1242; 1231 had 0.0458 / 0.27 / 0.035, which
+    // is back to 0.06 / 0.18 / 0.015).
+    ("deepseek/deepseek-v4-flash-0731", pc(0.06, 0.18, 0.015)),
+    // Re-read 2026-12-10 (item 1242; 1231 had 0.2857 / 4.4 / 0.29 and the 2% guard slack below
+    // stays, since OpenRouter has listed a read above input).
+    ("deepseek/deepseek-v4-pro-0813", pc(0.55, 2.0, 0.3)),
     // Finding 3, 2026-12-03 6:58 PM (was 0.66 / 1.98 / 0.022).
-    ("deepseek/deepseek-v4-pro", pc(0.89, 1.5069, 0.2)),
+    // Re-read 2026-12-10 (item 1242; was 0.89 / 1.5069 / 0.2).
+    ("deepseek/deepseek-v4-pro", pc(0.39053, 1.5721, 0.23)),
     ("x-ai/grok-4.3", pc(1.25, 2.5, 0.2)),
     ("x-ai/grok-4.5", pc(2.0, 6.0, 0.3)),
     ("x-ai/grok-4.6", pc(2.0, 6.0, 0.5)),
@@ -585,7 +586,8 @@ const OPENROUTER: &[(&str, Price)] = &[
     ("moonshotai/kimi-k3", pc(0.192, 15.9, 0.182)),
     ("moonshotai/kimi-k3.1-pro", pc(0.253, 8.1, 0.18)),
     // Item 1161: was 0.289 / 2.4, no cache read.
-    ("qwen/qwen3.6-27b", pc(0.25, 2.43, 0.025)),
+    // Re-read 2026-12-10 (item 1242; was 0.25 / 2.43 / 0.025).
+    ("qwen/qwen3.6-27b", pc(0.249, 2.43, 0.09462)),
     (
         "qwen/qwen3.6-plus",
         Price {
@@ -946,14 +948,8 @@ mod tests {
             ("google/gemini-3.5-flash-lite", 0.3, 2.5, Some(0.03), None),
             ("deepseek/deepseek-v4-flash", 0.09, 0.18, Some(0.018), None),
             // Moved again by item 1180, 2026-12-07.
-            (
-                "deepseek/deepseek-v4-pro-0813",
-                0.2857,
-                4.4,
-                Some(0.29),
-                None,
-            ),
-            ("qwen/qwen3.6-27b", 0.25, 2.43, Some(0.025), None),
+            ("deepseek/deepseek-v4-pro-0813", 0.55, 2.0, Some(0.3), None),
+            ("qwen/qwen3.6-27b", 0.249, 2.43, Some(0.09462), None),
             ("moonshotai/kimi-k3.1-pro", 0.253, 8.1, Some(0.18), None),
         ];
         for (id, i, o, r, w) in rows {
