@@ -929,7 +929,8 @@
    "kind": "pos",
    "text": "so the recurrence T(n) = 2T(n/2) + n gives n log n?",
    "expect": [
-    "T(n) = 2T(\\frac{n}{2}) + n"
+    "T(n) = 2T(\\frac{n}{2}) + n",
+    "n \\log n"
    ]
   },
   {
@@ -981,7 +982,8 @@
    "kind": "pos",
    "text": "is the half-life t_(1/2) = ln(2)/k",
    "expect": [
-    "t_{1/2} = \\frac{\\ln(2)}{k}"
+    "t_{1/2} = \\frac{\\ln(2)}{k}",
+    "t_{\\frac{1}{2}} = \\frac{\\ln(2)}{k}"
    ]
   },
   {
