@@ -873,15 +873,18 @@ impl Stream {
         if let Some(ticket) = self.polls.get(&id).cloned() {
             if matches!(status, "completed" | "failed") {
                 self.polls.remove(&id);
-                if status == "completed"
-                    && crate::agent::ask_engine::still_running(&content).is_none()
+                // A failed poll is the helper's end too (its ticket is
+                // gone from the server): the row closes as an error with
+                // the poll's own words, never "runs on" (1251 review).
+                let failed = status == "failed";
+                if (failed || crate::agent::ask_engine::still_running(&content).is_none())
                     && let Some(row) = self.waiting.remove(&ticket)
                 {
                     sink.emit(TurnEvent::ToolResult {
                         tool_use_id: row,
                         name: crate::codex::helpers::AGENT_TOOL.into(),
                         content,
-                        is_error: false,
+                        is_error: failed,
                     });
                 }
             }
@@ -908,7 +911,7 @@ impl Stream {
                     && name == crate::codex::helpers::AGENT_TOOL
                     && let Some(ticket) = crate::agent::ask_engine::still_running(&content)
                 {
-                    (sink.on_event)(TurnEvent::ToolOutput {
+                    sink.emit(TurnEvent::ToolOutput {
                         tool_use_id: id.clone(),
                         lines: vec![format!("running in the background (ticket {ticket})")],
                     });
@@ -954,7 +957,9 @@ impl Stream {
             } else {
                 format!(
                     "The reply ended before the helper's report; it runs on in the background \
-                     as ticket {ticket} — ask_engine_result with that ticket collects it."
+                     as ticket {ticket} — ask_engine_result with that ticket collects it; left \
+                     alone for {} minutes it is stopped.",
+                    crate::agent::ask_engine::UNPOLLED_REAP_S / 60
                 )
             };
             sink.emit(TurnEvent::ToolResult {

@@ -1050,7 +1050,7 @@ impl ClaudeCodeAgent {
                 }
                 _ = cross_tick.tick(), if cross_tails.active() => {
                     for e in cross_tails.poll() {
-                        on_event(e);
+                        on_event(super::cross_tail::scrub_event(&self.scrub, e));
                     }
                     continue;
                 }
@@ -1256,7 +1256,7 @@ impl ClaudeCodeAgent {
                         }
                         // A cross helper's row: its last steps first.
                         for e in cross_tails.observe(&event) {
-                            on_event(e);
+                            on_event(super::cross_tail::scrub_event(&self.scrub, e));
                         }
                         on_event(event);
                     }
@@ -1274,7 +1274,7 @@ impl ClaudeCodeAgent {
         // A cross helper's row still open (Stop, a cut stream): its steps
         // so far, its open calls closed, before the turn's own end.
         for e in cross_tails.finish() {
-            on_event(e);
+            on_event(super::cross_tail::scrub_event(&self.scrub, e));
         }
 
         // How the stop went, for the one notice the turn shows: the CLI

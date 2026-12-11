@@ -19,6 +19,7 @@
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
@@ -33,6 +34,19 @@ const EARLY: Duration = Duration::from_secs(5);
 /// The most read from a file in one look.
 const READ_CAP: u64 = 256 * 1024;
 
+/// The stream files some tail of this process has taken (finding 5 of the
+/// 1251 review): two helpers with the same engine and task each get their
+/// own file, the older one to the tail that started first.
+static CLAIMED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+
+fn claim(path: &Path) -> bool {
+    CLAIMED
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(path.to_path_buf())
+}
+
 /// One Agent row's helper stream, read as it grows.
 pub struct ForkTail {
     /// The Agent row the steps go under.
@@ -43,7 +57,9 @@ pub struct ForkTail {
     since: SystemTime,
     path: Option<PathBuf>,
     offset: u64,
-    partial: String,
+    /// Bytes read after the last newline: kept as bytes so a character
+    /// split across two reads is decoded whole.
+    partial: Vec<u8>,
     /// Inner calls announced and not finished (their ids, prefixed).
     open: HashSet<String>,
 }
@@ -62,13 +78,13 @@ impl ForkTail {
                 .unwrap_or(SystemTime::UNIX_EPOCH),
             path: None,
             offset: 0,
-            partial: String::new(),
+            partial: Vec::new(),
             open: HashSet::new(),
         }
     }
 
-    /// The stream file, once it exists: the newest of this row's name made
-    /// since the row started.
+    /// The stream file, once it exists: the oldest of this row's name made
+    /// since the row started that no other tail has taken.
     fn find(&mut self) -> Option<PathBuf> {
         if self.path.is_none() {
             let mut best: Option<(String, PathBuf)> = None;
@@ -81,11 +97,21 @@ impl ForkTail {
                     .metadata()
                     .and_then(|m| m.modified())
                     .is_ok_and(|t| t >= self.since);
-                if fresh && best.as_ref().is_none_or(|(b, _)| name > *b) {
-                    best = Some((name, e.path()));
+                if fresh && best.as_ref().is_none_or(|(b, _)| name < *b) {
+                    // Only a free file competes; claimed ones are skipped.
+                    let taken = CLAIMED
+                        .get()
+                        .is_some_and(|c| c.lock().is_ok_and(|c| c.contains(&e.path())));
+                    if !taken {
+                        best = Some((name, e.path()));
+                    }
                 }
             }
-            self.path = best.map(|(_, p)| p);
+            if let Some((_, p)) = best
+                && claim(&p)
+            {
+                self.path = Some(p);
+            }
         }
         self.path.clone()
     }
@@ -106,10 +132,11 @@ impl ForkTail {
             return Vec::new();
         };
         self.offset += n as u64;
-        self.partial.push_str(&String::from_utf8_lossy(&buf));
+        self.partial.extend_from_slice(&buf);
         let mut out = Vec::new();
-        while let Some(at) = self.partial.find('\n') {
-            let line: String = self.partial.drain(..=at).collect();
+        while let Some(at) = self.partial.iter().position(|b| *b == b'\n') {
+            let bytes: Vec<u8> = self.partial.drain(..=at).collect();
+            let line = String::from_utf8_lossy(&bytes).into_owned();
             let prefix = format!("{}:", self.row);
             for e in events_of(self.engine, line.trim(), &prefix, &mut self.open) {
                 out.push(TurnEvent::Subagent {
@@ -139,6 +166,44 @@ impl ForkTail {
             });
         }
         out
+    }
+}
+
+/// A tail's event with every secret he typed (item 766) replaced, as the
+/// main stream's lines are: a helper that prints one in its own steps shows
+/// and logs the mark instead (finding 2 of the 1251 review).
+pub fn scrub_event(scrub: &crate::secret::Scrub, event: TurnEvent) -> TurnEvent {
+    if scrub.is_empty() {
+        return event;
+    }
+    match event {
+        TurnEvent::Subagent {
+            parent_tool_use_id,
+            event,
+        } => TurnEvent::Subagent {
+            parent_tool_use_id,
+            event: Box::new(scrub_event(scrub, *event)),
+        },
+        TurnEvent::TextDelta { text } => TurnEvent::TextDelta {
+            text: scrub.text(&text),
+        },
+        TurnEvent::ToolCall { id, name, input } => TurnEvent::ToolCall {
+            id,
+            name,
+            input: scrub.value(&input),
+        },
+        TurnEvent::ToolResult {
+            tool_use_id,
+            name,
+            content,
+            is_error,
+        } => TurnEvent::ToolResult {
+            tool_use_id,
+            name,
+            content: scrub.text(&content),
+            is_error,
+        },
+        other => other,
     }
 }
 
@@ -561,6 +626,108 @@ mod tests {
         let mut none = Tails::for_ask_engine(None);
         none.observe(&call("r", "gemini"));
         assert!(!none.active());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_forks(name: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "nightloom-cross-tail-{name}-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let forks = dir.join(CROSS_DIR);
+        std::fs::create_dir_all(&forks).unwrap();
+        (dir, forks)
+    }
+
+    fn say(text: &str) -> String {
+        format!(
+            "{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{text}\"}}]}}}}\n"
+        )
+    }
+
+    /// Item 1251 review: two helpers with the same engine and task each
+    /// read their own file, not the same one.
+    #[test]
+    fn two_tails_with_the_same_task_get_distinct_files() {
+        let (dir, forks) = temp_forks("distinct");
+        let task = "Read same.txt and report.";
+        let name = |n: u32| {
+            format!(
+                "20261211T00000{n}.000-1-{n}-claude-{}.jsonl",
+                task_key(task)
+            )
+        };
+        let mut a = ForkTail::new(&dir, "rowA", CrossEngine::Claude, task);
+        let mut b = ForkTail::new(&dir, "rowB", CrossEngine::Claude, task);
+        std::fs::write(forks.join(name(1)), say("first")).unwrap();
+        assert_eq!(names(&a.poll()), ["rowA>text first"]);
+        assert!(b.poll().is_empty(), "the first file is A's");
+        std::fs::write(forks.join(name(2)), say("second")).unwrap();
+        assert_eq!(names(&b.poll()), ["rowB>text second"]);
+        assert!(a.poll().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 1251 review: a character split across two reads is whole.
+    #[test]
+    fn a_character_split_across_reads_is_not_broken() {
+        let (dir, forks) = temp_forks("utf8");
+        let task = "Read utf.txt and report.";
+        let mut tail = ForkTail::new(&dir, "r", CrossEngine::Claude, task);
+        let path = forks.join(format!(
+            "20261211T000001.000-1-1-claude-{}.jsonl",
+            task_key(task)
+        ));
+        let line = say("caf\u{e9} \u{4e16}");
+        let bytes = line.as_bytes();
+        let cut = line.find('\u{4e16}').unwrap() + 1; // inside the 3-byte char
+        std::fs::write(&path, &bytes[..cut]).unwrap();
+        assert!(tail.poll().is_empty());
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        f.write_all(&bytes[cut..]).unwrap();
+        assert_eq!(names(&tail.poll()), ["r>text caf\u{e9} \u{4e16}"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 1251 review: a tail's steps go through the item-766 scrub.
+    #[test]
+    fn a_tails_steps_are_scrubbed_of_typed_secrets() {
+        let (dir, _) = temp_forks("scrub");
+        let store = crate::secret::Store::at(dir.join("s"));
+        store.put("c", "TOKEN", "fake-secret-value-1251").unwrap();
+        let scrub = crate::secret::Scrub::default();
+        scrub.add(store.get("c", "TOKEN").unwrap());
+        let wrap = |e| TurnEvent::Subagent {
+            parent_tool_use_id: "r".into(),
+            event: Box::new(e),
+        };
+        let shown = format!(
+            "{:?}",
+            [
+                wrap(TurnEvent::TextDelta {
+                    text: "key fake-secret-value-1251".into()
+                }),
+                wrap(TurnEvent::ToolCall {
+                    id: "t".into(),
+                    name: "Bash".into(),
+                    input: json!({"command": "curl -H fake-secret-value-1251"}),
+                }),
+                wrap(TurnEvent::ToolResult {
+                    tool_use_id: "t".into(),
+                    name: String::new(),
+                    content: "fake-secret-value-1251".into(),
+                    is_error: false,
+                }),
+            ]
+            .map(|e| scrub_event(&scrub, e))
+        );
+        assert!(!shown.contains("fake-secret"), "{shown}");
+        assert!(shown.contains("[secret TOKEN]"), "{shown}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -252,7 +252,7 @@ def prompt(msg):
             update(sid, dict(call, sessionUpdate="tool_call_update", status="in_progress"))
             update(sid, dict(call, sessionUpdate="tool_call_update", status="completed"))
             chunk(sid, "You chose " + said + ".")
-    elif sc in ("ask-poll", "ask-poll-unfinished"):
+    elif sc in ("ask-poll", "ask-poll-unfinished", "ask-poll-failed"):
         # Item 1251: a poll-mode `ask_engine` (shapes as the real agy's,
         # 2026-12-11): the start answers with a ticket; each poll is a
         # `call_mcp_tool` of its own, asking permission like any MCP call.
@@ -287,8 +287,12 @@ def prompt(msg):
                             "Still running — ticket h1. The Claude helper has run 3m 30s."))
             update(sid, dict(mcp("p2", "ask_engine_result", {"ticket": "h1"}, "in_progress"),
                              sessionUpdate="tool_call"))
-            update(sid, mcp("p2", "ask_engine_result", {"ticket": "h1"}, "completed",
-                            "The code word is heliotrope."))
+            if sc == "ask-poll-failed":
+                update(sid, mcp("p2", "ask_engine_result", {"ticket": "h1"}, "failed",
+                                "the helper's runner failed: boom"))
+            else:
+                update(sid, mcp("p2", "ask_engine_result", {"ticket": "h1"}, "completed",
+                                "The code word is heliotrope."))
             chunk(sid, "Done.")
     elif sc == "steer":
         chunk(sid, "Working")

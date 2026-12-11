@@ -233,14 +233,56 @@ struct Job {
     tail: super::cross_tail::ForkTail,
     steps: usize,
     last: Option<String>,
+    /// When the model last asked about it (or it was started): a helper
+    /// left alone for [`UNPOLLED_REAP_S`] is stopped.
+    touched: Instant,
 }
 
 /// The helpers a poll-mode server has started and not yet reported, by
 /// ticket. Shared by its two tools; dropped with them when the server
 /// ends, which stops every helper still running.
-#[derive(Default)]
 pub struct Jobs {
     inner: Mutex<(u64, HashMap<String, Job>)>,
+    /// Random per server, so a restarted server's tickets never repeat the
+    /// old one's (finding 4 of the 1251 review).
+    prefix: String,
+}
+
+impl Default for Jobs {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::default(),
+            prefix: uuid::Uuid::new_v4().simple().to_string()[..6].to_string(),
+        }
+    }
+}
+
+/// How long a helper may sit unpolled before it is stopped (finding 3 of
+/// the 1251 review): a model that gave up, or a chat closed with agy still
+/// up, must not leave it spending to the runner's 45-minute wall.
+pub const UNPOLLED_REAP_S: u64 = 600;
+
+/// Stop and forget `ticket` once nobody has asked about it for `idle`.
+/// Holds the jobs weakly: the server's end ends it.
+pub fn spawn_reaper(jobs: &Arc<Jobs>, ticket: String, idle: Duration) {
+    let weak = Arc::downgrade(jobs);
+    tokio::spawn(async move {
+        loop {
+            let Some(jobs) = weak.upgrade() else { return };
+            let due = match jobs.lock().1.get(&ticket) {
+                None => return,
+                Some(j) => j.touched + idle,
+            };
+            if Instant::now() >= due {
+                if let Some(j) = jobs.lock().1.remove(&ticket) {
+                    j.stop.store(true, Ordering::Relaxed);
+                }
+                return;
+            }
+            drop(jobs);
+            tokio::time::sleep_until(due).await;
+        }
+    });
 }
 
 impl Drop for Jobs {
@@ -260,7 +302,7 @@ impl Jobs {
     fn add(&self, job: Job) -> String {
         let mut g = self.lock();
         g.0 += 1;
-        let ticket = format!("h{}", g.0);
+        let ticket = format!("h{}{}", self.prefix, g.0);
         g.1.insert(ticket.clone(), job);
         ticket
     }
@@ -269,10 +311,10 @@ impl Jobs {
         &self,
         ticket: &str,
     ) -> Option<(Arc<AtomicBool>, tokio::sync::watch::Receiver<Done>)> {
-        self.lock()
-            .1
-            .get(ticket)
-            .map(|j| (Arc::clone(&j.stop), j.done.clone()))
+        self.lock().1.get_mut(ticket).map(|j| {
+            j.touched = Instant::now();
+            (Arc::clone(&j.stop), j.done.clone())
+        })
     }
 
     fn remove(&self, ticket: &str) {
@@ -293,6 +335,7 @@ impl Jobs {
                 job.last = Some(name);
             }
         }
+        job.touched = Instant::now();
         let secs = job.started.elapsed().as_secs();
         let progress = match (&job.last, job.steps) {
             (Some(last), n) => format!(
@@ -304,10 +347,11 @@ impl Jobs {
         format!(
             "{STILL_RUNNING}{ticket}. The {} helper has run {}m {:02}s{progress}. Call \
              {RESULT_TOOL} with ticket \"{ticket}\" to wait for its report, and again each time \
-             it says still running.",
+             it says still running; a helper left alone for {} minutes is stopped.",
             job.engine.label(),
             secs / 60,
-            secs % 60
+            secs % 60,
+            UNPOLLED_REAP_S / 60
         )
     }
 }
@@ -382,7 +426,7 @@ impl Tool for AskEngineResult {
                 "properties": {
                     "ticket": {
                         "type": "string",
-                        "description": "The ticket ask_engine answered with (\"h1\", …)."
+                        "description": "The ticket ask_engine answered with (\"h3k9x21\", …)."
                     }
                 },
                 "required": ["ticket"]
@@ -525,7 +569,13 @@ impl Tool for AskEngine {
             tail: super::cross_tail::ForkTail::new(&self.serve.dir, "poll", engine, &tail_task),
             steps: 0,
             last: None,
+            touched: Instant::now(),
         });
+        spawn_reaper(
+            &self.jobs,
+            ticket.clone(),
+            Duration::from_secs(UNPOLLED_REAP_S),
+        );
         match wait_for(done, &stop, Duration::from_secs(START_WAIT_S), cancel).await {
             Some(r) => {
                 self.jobs.remove(&ticket);
@@ -703,6 +753,7 @@ mod tests {
             ),
             steps: 0,
             last: None,
+            touched: Instant::now(),
         });
         let c = CancellationToken::new();
         let said = r.call(json!({"ticket": ticket}), &c).await.unwrap();
@@ -742,6 +793,7 @@ mod tests {
             ),
             steps: 0,
             last: None,
+            touched: Instant::now(),
         });
         let flag = Arc::clone(&stop);
         tokio::spawn(async move {
@@ -781,9 +833,68 @@ mod tests {
             ),
             steps: 0,
             last: None,
+            touched: Instant::now(),
         });
         drop(r);
         drop(t);
         assert!(stop2.load(Ordering::Relaxed));
+    }
+
+    fn idle_job(t: &AskEngine, task: &str) -> (String, Arc<AtomicBool>) {
+        let stop: Arc<AtomicBool> = Arc::default();
+        let (_tx, done) = tokio::sync::watch::channel::<Done>(None);
+        let ticket = t.jobs.add(Job {
+            engine: CrossEngine::Gemini,
+            stop: Arc::clone(&stop),
+            done,
+            started: Instant::now(),
+            tail: crate::agent::cross_tail::ForkTail::new(
+                &t.serve.dir,
+                "poll",
+                CrossEngine::Gemini,
+                task,
+            ),
+            steps: 0,
+            last: None,
+            touched: Instant::now(),
+        });
+        (ticket, stop)
+    }
+
+    /// Item 1251 review: a helper nobody asks about is stopped and
+    /// forgotten after the idle time; a poll resets the clock.
+    #[tokio::test(start_paused = true)]
+    async fn a_helper_left_unpolled_is_stopped_and_forgotten() {
+        let t = poll_tool();
+        let (kept, kept_stop) = idle_job(&t, "kept");
+        let (gone, gone_stop) = idle_job(&t, "gone");
+        let idle = Duration::from_secs(UNPOLLED_REAP_S);
+        spawn_reaper(&t.jobs, kept.clone(), idle);
+        spawn_reaper(&t.jobs, gone.clone(), idle);
+        tokio::time::sleep(idle - Duration::from_secs(60)).await;
+        assert!(t.jobs.handle(&kept).is_some(), "a poll resets the clock");
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        assert!(t.jobs.handle(&gone).is_none());
+        assert!(gone_stop.load(Ordering::Relaxed));
+        assert!(t.jobs.handle(&kept).is_some());
+        assert!(!kept_stop.load(Ordering::Relaxed));
+        tokio::time::sleep(idle + Duration::from_secs(60)).await;
+        assert!(t.jobs.handle(&kept).is_none());
+        assert!(kept_stop.load(Ordering::Relaxed));
+    }
+
+    /// Item 1251 review: tickets carry a random per-server prefix, still
+    /// alphanumeric so a "still running" answer names them whole.
+    #[test]
+    fn tickets_carry_a_random_per_server_prefix() {
+        let a = Jobs::default();
+        let b = Jobs::default();
+        assert_ne!(a.prefix, b.prefix);
+        let said = format!(
+            "{STILL_RUNNING}h{}7. The Claude helper has run 0m 05s.",
+            a.prefix
+        );
+        assert_eq!(still_running(&said), Some(format!("h{}7", a.prefix)));
+        assert!(a.prefix.chars().all(|c| c.is_ascii_alphanumeric()));
     }
 }

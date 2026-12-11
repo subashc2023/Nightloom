@@ -1131,3 +1131,30 @@ async fn a_reply_ending_before_the_report_says_the_helper_runs_on() {
         "{closed}"
     );
 }
+
+/// Item 1251 review: a poll that fails (the helper's end: its ticket is
+/// gone) closes the waiting row as an error with the poll's words, not
+/// "runs on in the background".
+#[tokio::test]
+async fn a_failed_poll_closes_the_row_as_an_error() {
+    let fake = Fake::new("ask-poll-failed");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    let (_out, events) = run(&engine, &mut s, "ask", &Scripted::new(Decision::Allow)).await;
+    let closed: Vec<(String, bool)> = events
+        .iter()
+        .filter_map(|e| match e {
+            TurnEvent::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+                ..
+            } if tool_use_id == "a1" => Some((content.clone(), *is_error)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        closed,
+        [("the helper's runner failed: boom".to_string(), true)]
+    );
+}
