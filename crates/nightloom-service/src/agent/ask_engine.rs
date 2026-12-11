@@ -26,10 +26,24 @@
 //! The server for this tool serves it **alone**: the chat tools on these
 //! engines (remember, send_file, …) are not part of this item, and each
 //! would need its own approval story there.
+//!
+//! **Start, then poll (item 1251, 2026-12-11).** Antigravity cuts every MCP
+//! call at 3 minutes (measured; progress does not extend it), so a Gemini
+//! chat's server runs in poll mode ([`AskEngineServe::poll`]): `ask_engine`
+//! starts the helper and answers within [`START_WAIT_S`] with the report if
+//! it is done, else "Still running — ticket hN"; a second tool,
+//! [`RESULT_TOOL`] `{ticket}`, waits up to [`POLL_WAIT_S`] and answers with
+//! the report or "Still running" and its progress. The helper keeps the
+//! runner's own 45-minute clock; a cancelled call of either kind stops it,
+//! and so does the server's end (its jobs' [`Drop`]). A ChatGPT chat keeps
+//! the one long call (Codex's tool timeout is set past the runner's clock).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::time::Instant;
 
 use nightloom_core::ToolDef;
 use nightloom_core::tool::{CancellationToken, Effect, Tool};
@@ -55,6 +69,12 @@ pub struct AskEngineServe {
     /// a Gemini chat's ([`GEMINI_WALL_S`]). `None`: the runner's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wall_s: Option<u64>,
+    /// Start, then poll (item 1251): the calling engine cuts a tool call
+    /// short (a Gemini chat's agy, at 3 minutes), so `ask_engine` answers
+    /// with a ticket when the helper is not done within [`START_WAIT_S`],
+    /// and [`RESULT_TOOL`] is served beside it. `false`: one long call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub poll: bool,
 }
 
 impl AskEngineServe {
@@ -80,6 +100,9 @@ impl AskEngineServe {
 pub struct Attach {
     pub command: String,
     pub serve: AskEngineServe,
+    /// The secrets he typed in this chat (item 766): the helper's live
+    /// rows are scrubbed of them as the main stream is.
+    pub scrub: crate::secret::Scrub,
 }
 
 impl Attach {
@@ -107,13 +130,14 @@ impl Attach {
     /// 2026-12-11 against agy 1.5.27: each call then asks
     /// `session/request_permission`, the existing card's path).
     ///
-    /// The helper's wall clock is held under agy's own tool-call limit
-    /// ([`GEMINI_WALL_S`]), so the runner's "stopped at its limit" report
-    /// reaches the chat before agy gives up on the call (review of
-    /// 0735e416, finding 2).
+    /// In poll mode (item 1251): agy cuts every MCP call at
+    /// [`GEMINI_TOOL_LIMIT_S`], so each call answers well inside it and the
+    /// helper keeps the runner's own clock across calls. (Slice 2's review
+    /// fix held the helper itself to 2 minutes instead.)
     pub fn acp_servers(&self) -> Value {
         let serve = AskEngineServe {
-            wall_s: Some(GEMINI_WALL_S),
+            wall_s: None,
+            poll: true,
             ..self.serve.clone()
         };
         json!([{
@@ -132,6 +156,36 @@ pub const CODEX_KEY: &str = "mcp_servers.nightloom";
 /// agy's `call_mcp_tool` raw input) is this tool.
 pub fn is_ask_engine(server: Option<&str>, tool: Option<&str>) -> bool {
     server == Some(crate::mcp_server::SERVER_NAME) && tool == Some(TOOL_NAME)
+}
+
+/// Whether an MCP call is [`RESULT_TOOL`] (item 1251).
+pub fn is_ask_result(server: Option<&str>, tool: Option<&str>) -> bool {
+    server == Some(crate::mcp_server::SERVER_NAME) && tool == Some(RESULT_TOOL)
+}
+
+/// How a "still running" answer begins; the ticket follows it.
+pub const STILL_RUNNING: &str = "Still running — ticket ";
+
+/// The ticket a "still running" answer names (item 1251), so the chat's
+/// turn keeps the Agent row open across the polls; `None` for a report.
+pub fn still_running(content: &str) -> Option<String> {
+    let at = content.find(STILL_RUNNING)? + STILL_RUNNING.len();
+    let ticket: String = content[at..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect();
+    (!ticket.is_empty()).then_some(ticket)
+}
+
+/// The Agent row's input for a [`RESULT_TOOL`] call whose start this turn
+/// did not see (a later turn collecting a ticket): a row of its own.
+pub fn result_row_input(arguments: &Value) -> Value {
+    let ticket = arguments
+        .get("ticket")
+        .and_then(Value::as_str)
+        .unwrap_or("?");
+    let task = format!("Wait for the report of helper {ticket}.");
+    crate::codex::helpers::agent_input("helper", &task, &task, None)
 }
 
 /// The `Agent` row's input for an `ask_engine` call's arguments: its
@@ -158,22 +212,256 @@ pub const TOOL_TIMEOUT_S: u64 = cross::CROSS_WALL_MS / 1000 + 60;
 /// `mcp_config.json` documents no timeout field, and the ACP entry has none.
 pub const GEMINI_TOOL_LIMIT_S: u64 = 180;
 
-/// A Gemini chat's helper wall clock: agy's limit less a minute, so the
-/// runner's own report arrives first — never past the runner's own clock.
-pub const GEMINI_WALL_S: u64 = {
-    let under = GEMINI_TOOL_LIMIT_S - 60;
-    let own = cross::CROSS_WALL_MS / 1000;
-    if under < own { under } else { own }
-};
+/// Poll mode (item 1251): how long `ask_engine` waits for the helper before
+/// it answers with a ticket.
+pub const START_WAIT_S: u64 = 60;
+/// Poll mode: how long one [`RESULT_TOOL`] call waits — well inside agy's
+/// [`GEMINI_TOOL_LIMIT_S`].
+pub const POLL_WAIT_S: u64 = 150;
+const _: () = assert!(START_WAIT_S < GEMINI_TOOL_LIMIT_S && POLL_WAIT_S + 20 < GEMINI_TOOL_LIMIT_S);
+
+/// The poll tool's name on the wire (item 1251).
+pub const RESULT_TOOL: &str = "ask_engine_result";
+
+/// A helper's answer once it has one.
+type Done = Option<Result<String, String>>;
+
+/// One helper started in poll mode.
+struct Job {
+    engine: CrossEngine,
+    stop: Arc<AtomicBool>,
+    done: tokio::sync::watch::Receiver<Done>,
+    started: Instant,
+    /// Its stream, read for the "still running" line's progress.
+    tail: super::cross_tail::ForkTail,
+    steps: usize,
+    last: Option<String>,
+    /// When the model last asked about it (or it was started): a helper
+    /// left alone for [`UNPOLLED_REAP_S`] is stopped.
+    touched: Instant,
+}
+
+/// The helpers a poll-mode server has started and not yet reported, by
+/// ticket. Shared by its two tools; dropped with them when the server
+/// ends, which stops every helper still running.
+pub struct Jobs {
+    inner: Mutex<(u64, HashMap<String, Job>)>,
+    /// Random per server, so a restarted server's tickets never repeat the
+    /// old one's (finding 4 of the 1251 review).
+    prefix: String,
+}
+
+impl Default for Jobs {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::default(),
+            prefix: uuid::Uuid::new_v4().simple().to_string()[..6].to_string(),
+        }
+    }
+}
+
+/// How long a helper may sit unpolled before it is stopped (finding 3 of
+/// the 1251 review): a model that gave up, or a chat closed with agy still
+/// up, must not leave it spending to the runner's 45-minute wall.
+pub const UNPOLLED_REAP_S: u64 = 600;
+
+/// Stop and forget `ticket` once nobody has asked about it for `idle`.
+/// Holds the jobs weakly: the server's end ends it.
+pub fn spawn_reaper(jobs: &Arc<Jobs>, ticket: String, idle: Duration) {
+    let weak = Arc::downgrade(jobs);
+    tokio::spawn(async move {
+        loop {
+            let Some(jobs) = weak.upgrade() else { return };
+            let due = match jobs.lock().1.get(&ticket) {
+                None => return,
+                Some(j) => j.touched + idle,
+            };
+            if Instant::now() >= due {
+                if let Some(j) = jobs.lock().1.remove(&ticket) {
+                    j.stop.store(true, Ordering::Relaxed);
+                }
+                return;
+            }
+            drop(jobs);
+            tokio::time::sleep_until(due).await;
+        }
+    });
+}
+
+impl Drop for Jobs {
+    fn drop(&mut self) {
+        let inner = self.inner.get_mut().unwrap_or_else(|p| p.into_inner());
+        for job in inner.1.values() {
+            job.stop.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Jobs {
+    fn lock(&self) -> std::sync::MutexGuard<'_, (u64, HashMap<String, Job>)> {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn add(&self, job: Job) -> String {
+        let mut g = self.lock();
+        g.0 += 1;
+        let ticket = format!("h{}{}", self.prefix, g.0);
+        g.1.insert(ticket.clone(), job);
+        ticket
+    }
+
+    fn handle(
+        &self,
+        ticket: &str,
+    ) -> Option<(Arc<AtomicBool>, tokio::sync::watch::Receiver<Done>)> {
+        self.lock().1.get_mut(ticket).map(|j| {
+            j.touched = Instant::now();
+            (Arc::clone(&j.stop), j.done.clone())
+        })
+    }
+
+    fn remove(&self, ticket: &str) {
+        self.lock().1.remove(ticket);
+    }
+
+    /// "Still running …" for `ticket`, with what its stream shows so far.
+    fn running_line(&self, ticket: &str) -> String {
+        let mut g = self.lock();
+        let Some(job) = g.1.get_mut(ticket) else {
+            return format!("{STILL_RUNNING}{ticket}.");
+        };
+        for e in job.tail.poll() {
+            if let crate::TurnEvent::Subagent { event, .. } = e
+                && let crate::TurnEvent::ToolCall { name, .. } = *event
+            {
+                job.steps += 1;
+                job.last = Some(name);
+            }
+        }
+        job.touched = Instant::now();
+        let secs = job.started.elapsed().as_secs();
+        let progress = match (&job.last, job.steps) {
+            (Some(last), n) => format!(
+                "; {n} tool call{} so far, the last {last}",
+                if n == 1 { "" } else { "s" }
+            ),
+            (None, _) => String::new(),
+        };
+        format!(
+            "{STILL_RUNNING}{ticket}. The {} helper has run {}m {:02}s{progress}. Call \
+             {RESULT_TOOL} with ticket \"{ticket}\" to wait for its report, and again each time \
+             it says still running; a helper left alone for {} minutes is stopped.",
+            job.engine.label(),
+            secs / 60,
+            secs % 60,
+            UNPOLLED_REAP_S / 60
+        )
+    }
+}
+
+/// Wait for a helper's answer up to `limit`, or until `cancel` fires —
+/// then stop it and wait for the answer its stop gives.
+async fn wait_for(
+    mut done: tokio::sync::watch::Receiver<Done>,
+    stop: &AtomicBool,
+    limit: Duration,
+    cancel: &CancellationToken,
+) -> Option<Result<String, String>> {
+    let waited = tokio::select! {
+        r = tokio::time::timeout(limit, done.wait_for(Option::is_some)) => Some(match r {
+            Ok(Ok(v)) => v.clone(),
+            Ok(Err(_)) => Some(Err("the helper's runner went away".into())),
+            Err(_) => None,
+        }),
+        _ = cancel.cancelled() => None,
+    };
+    if let Some(v) = waited {
+        return v;
+    }
+    stop.store(true, Ordering::Relaxed);
+    match done.wait_for(Option::is_some).await {
+        Ok(v) => v.clone(),
+        Err(_) => Some(Err("the helper's runner went away".into())),
+    }
+}
 
 /// The tool.
 pub struct AskEngine {
     serve: AskEngineServe,
+    jobs: Arc<Jobs>,
 }
 
 impl AskEngine {
     pub fn new(serve: AskEngineServe) -> Self {
-        Self { serve }
+        Self {
+            serve,
+            jobs: Arc::default(),
+        }
+    }
+
+    /// Its poll tool, sharing its helpers (item 1251; poll mode only).
+    pub fn result_tool(&self) -> AskEngineResult {
+        AskEngineResult {
+            jobs: Arc::clone(&self.jobs),
+        }
+    }
+}
+
+/// `ask_engine_result{ticket}` (item 1251): wait for a helper a poll-mode
+/// `ask_engine` started.
+pub struct AskEngineResult {
+    jobs: Arc<Jobs>,
+}
+
+const RESULT_DESCRIPTION: &str = "Wait for the report of a helper ask_engine started and \
+     answered with a ticket. Waits up to about two and a half minutes, then returns the report, \
+     or \"Still running\" with its progress: then call this again with the same ticket, until \
+     the report comes. Each report is given once.";
+
+#[async_trait::async_trait]
+impl Tool for AskEngineResult {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: RESULT_TOOL.into(),
+            description: RESULT_DESCRIPTION.into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "ticket": {
+                        "type": "string",
+                        "description": "The ticket ask_engine answered with (\"h3k9x21\", …)."
+                    }
+                },
+                "required": ["ticket"]
+            }),
+        }
+    }
+
+    /// Read-only: it starts nothing; it waits on a helper already allowed.
+    fn effect(&self) -> Effect {
+        Effect::ReadOnly
+    }
+
+    async fn call(&self, input: Value, cancel: &CancellationToken) -> Result<String, String> {
+        let ticket = input
+            .get("ticket")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        let Some((stop, done)) = self.jobs.handle(&ticket) else {
+            return Err(format!(
+                "no helper with ticket {ticket:?} here: a report is given once, and a helper \
+                 started before the chat's engine restarted is gone"
+            ));
+        };
+        match wait_for(done, &stop, Duration::from_secs(POLL_WAIT_S), cancel).await {
+            Some(r) => {
+                self.jobs.remove(&ticket);
+                r
+            }
+            None => Ok(self.jobs.running_line(&ticket)),
+        }
     }
 }
 
@@ -189,12 +477,21 @@ const DESCRIPTION: &str = "Ask a helper on another AI engine to do a task and re
      from a different model or a task another model is known to be better at, not for small \
      lookups. The result is its report, with a cost line last.";
 
+/// Poll mode's addition (item 1251): what to do with a ticket.
+const POLL_DESCRIPTION: &str = " If the helper is not done within about a minute, the result \
+     is \"Still running — ticket hN\" instead: then call ask_engine_result with that ticket, and \
+     again each time it says still running, until the report comes.";
+
 #[async_trait::async_trait]
 impl Tool for AskEngine {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: TOOL_NAME.into(),
-            description: DESCRIPTION.into(),
+            description: if self.serve.poll {
+                format!("{DESCRIPTION}{POLL_DESCRIPTION}")
+            } else {
+                DESCRIPTION.into()
+            },
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -235,7 +532,8 @@ impl Tool for AskEngine {
         let serve = self.serve.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
-        let mut job = tokio::task::spawn_blocking(move || {
+        let tail_task = task.clone();
+        let job = tokio::task::spawn_blocking(move || {
             let key = std::env::var_os("HOME")
                 .map(PathBuf::from)
                 .and_then(|h| cross::key_from_file(&h));
@@ -253,14 +551,41 @@ impl Tool for AskEngine {
                 wall_ms,
             )
         });
-        let joined = tokio::select! {
-            r = &mut job => r,
-            _ = cancel.cancelled() => {
-                stop.store(true, Ordering::Relaxed);
-                job.await
+        let (tx, done) = tokio::sync::watch::channel::<Done>(None);
+        tokio::spawn(async move {
+            let r = job
+                .await
+                .map_err(|e| format!("the helper's runner failed: {e}"));
+            let _ = tx.send(Some(r));
+        });
+        if !self.serve.poll {
+            // One long call (a ChatGPT chat): until the helper is done.
+            return wait_for(done, &stop, Duration::MAX, cancel)
+                .await
+                .unwrap_or_else(|| Err("the helper's runner went away".into()));
+        }
+        let ticket = self.jobs.add(Job {
+            engine,
+            stop: Arc::clone(&stop),
+            done: done.clone(),
+            started: Instant::now(),
+            tail: super::cross_tail::ForkTail::new(&self.serve.dir, "poll", engine, &tail_task),
+            steps: 0,
+            last: None,
+            touched: Instant::now(),
+        });
+        spawn_reaper(
+            &self.jobs,
+            ticket.clone(),
+            Duration::from_secs(UNPOLLED_REAP_S),
+        );
+        match wait_for(done, &stop, Duration::from_secs(START_WAIT_S), cancel).await {
+            Some(r) => {
+                self.jobs.remove(&ticket);
+                r
             }
-        };
-        joined.map_err(|e| format!("the helper's runner failed: {e}"))
+            None => Ok(self.jobs.running_line(&ticket)),
+        }
     }
 }
 
@@ -274,8 +599,11 @@ mod tests {
             dir: PathBuf::from("/logs/ask/abc"),
             cwd: PathBuf::from("/w"),
             wall_s: None,
+            poll: false,
         };
         assert_eq!(AskEngineServe::parse(&s.to_arg()).unwrap(), s);
+        // A ChatGPT chat's argument is spelled as before (no `poll` key).
+        assert!(!s.to_arg().contains("poll"));
         let args = s.server_args();
         assert_eq!(args[0], "--mcp-serve");
         assert_eq!(args[1], "--ask-engine");
@@ -316,7 +644,9 @@ mod tests {
                 dir: "/d".into(),
                 cwd: "/w".into(),
                 wall_s: None,
+                poll: false,
             },
+            scrub: Default::default(),
         };
         assert_eq!(
             a.codex_entry(false)["default_tools_approval_mode"],
@@ -330,15 +660,16 @@ mod tests {
         assert_eq!(a.codex_entry(true)["tool_timeout_sec"], TOOL_TIMEOUT_S);
         assert_eq!(a.acp_servers()[0]["name"], "nightloom");
         assert_eq!(a.acp_servers()[0]["args"][1], "--ask-engine");
-        // Gemini's helper ends before agy's own limit; Codex's keeps the
-        // runner's clock (its argument carries no wall).
+        // Item 1251: Gemini's server polls, and its helper keeps the
+        // runner's own clock; Codex's is one long call on the same clock.
         let gemini =
             AskEngineServe::parse(a.acp_servers()[0]["args"][2].as_str().unwrap()).unwrap();
-        assert_eq!(gemini.wall_s, Some(GEMINI_WALL_S));
-        const { assert!(GEMINI_WALL_S < GEMINI_TOOL_LIMIT_S) };
+        assert_eq!(gemini.wall_s, None);
+        assert!(gemini.poll);
         let codex =
             AskEngineServe::parse(a.codex_entry(true)["args"][2].as_str().unwrap()).unwrap();
         assert_eq!(codex.wall_s, None);
+        assert!(!codex.poll);
     }
 
     #[tokio::test]
@@ -347,6 +678,7 @@ mod tests {
             dir: std::env::temp_dir(),
             cwd: std::env::temp_dir(),
             wall_s: None,
+            poll: false,
         });
         let c = CancellationToken::new();
         let e = t
@@ -367,5 +699,206 @@ mod tests {
             CrossEngine::from_name("openrouter"),
             Some(CrossEngine::OpenRouter)
         );
+    }
+
+    /// Item 1251: a still-running answer names its ticket; a report does not.
+    #[test]
+    fn a_still_running_answer_names_its_ticket() {
+        assert_eq!(
+            still_running("Still running — ticket h12. The Claude helper has run 1m 00s.")
+                .as_deref(),
+            Some("h12")
+        );
+        assert_eq!(still_running("The code word is heliotrope."), None);
+        assert_eq!(still_running(STILL_RUNNING), None);
+        assert_eq!(
+            result_row_input(&json!({"ticket": "h3"}))["subagent_type"],
+            "helper"
+        );
+    }
+
+    fn poll_tool() -> AskEngine {
+        AskEngine::new(AskEngineServe {
+            dir: std::env::temp_dir().join("nightloom-ask-poll-test-none"),
+            cwd: std::env::temp_dir(),
+            wall_s: None,
+            poll: true,
+        })
+    }
+
+    /// Item 1251: a poll waits its time and says still running; once the
+    /// helper is done it gets the report, once; a stranger's ticket is
+    /// refused. The descriptions tell the model to poll only in poll mode.
+    #[tokio::test(start_paused = true)]
+    async fn a_poll_says_still_running_then_gives_the_report_once() {
+        let t = poll_tool();
+        assert!(t.def().description.contains(RESULT_TOOL));
+        assert!(
+            !AskEngine::new(AskEngineServe {
+                poll: false,
+                ..t.serve.clone()
+            })
+            .def()
+            .description
+            .contains(RESULT_TOOL)
+        );
+        let r = t.result_tool();
+        let (tx, done) = tokio::sync::watch::channel::<Done>(None);
+        let ticket = t.jobs.add(Job {
+            engine: CrossEngine::Claude,
+            stop: Arc::default(),
+            done,
+            started: Instant::now(),
+            tail: crate::agent::cross_tail::ForkTail::new(
+                &t.serve.dir,
+                "poll",
+                CrossEngine::Claude,
+                "x",
+            ),
+            steps: 0,
+            last: None,
+            touched: Instant::now(),
+        });
+        let c = CancellationToken::new();
+        let said = r.call(json!({"ticket": ticket}), &c).await.unwrap();
+        assert_eq!(
+            still_running(&said).as_deref(),
+            Some(ticket.as_str()),
+            "{said}"
+        );
+        assert!(said.contains("2m 30s"), "{said}");
+        tx.send(Some(Ok("the report".into()))).unwrap();
+        assert_eq!(
+            r.call(json!({"ticket": ticket}), &c).await.unwrap(),
+            "the report"
+        );
+        let e = r.call(json!({"ticket": ticket}), &c).await.unwrap_err();
+        assert!(e.contains("given once"), "{e}");
+    }
+
+    /// Item 1251: a cancelled poll (Stop) stops the helper and answers with
+    /// what its stop gave.
+    #[tokio::test]
+    async fn a_cancelled_poll_stops_the_helper() {
+        let t = poll_tool();
+        let r = t.result_tool();
+        let (tx, done) = tokio::sync::watch::channel::<Done>(None);
+        let stop: Arc<AtomicBool> = Arc::default();
+        let ticket = t.jobs.add(Job {
+            engine: CrossEngine::Gemini,
+            stop: Arc::clone(&stop),
+            done,
+            started: Instant::now(),
+            tail: crate::agent::cross_tail::ForkTail::new(
+                &t.serve.dir,
+                "poll",
+                CrossEngine::Gemini,
+                "x",
+            ),
+            steps: 0,
+            last: None,
+            touched: Instant::now(),
+        });
+        let flag = Arc::clone(&stop);
+        tokio::spawn(async move {
+            while !flag.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let _ = tx.send(Some(Ok("stopped".into())));
+        });
+        let c = CancellationToken::new();
+        let cc = c.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            cc.cancel();
+        });
+        let got = tokio::time::timeout(
+            Duration::from_secs(5),
+            r.call(json!({"ticket": ticket}), &c),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(got, "stopped");
+        assert!(stop.load(Ordering::Relaxed));
+        // The server's end stops whatever is left.
+        let stop2: Arc<AtomicBool> = Arc::default();
+        let (_tx2, done2) = tokio::sync::watch::channel::<Done>(None);
+        t.jobs.add(Job {
+            engine: CrossEngine::Gemini,
+            stop: Arc::clone(&stop2),
+            done: done2,
+            started: Instant::now(),
+            tail: crate::agent::cross_tail::ForkTail::new(
+                &t.serve.dir,
+                "poll",
+                CrossEngine::Gemini,
+                "y",
+            ),
+            steps: 0,
+            last: None,
+            touched: Instant::now(),
+        });
+        drop(r);
+        drop(t);
+        assert!(stop2.load(Ordering::Relaxed));
+    }
+
+    fn idle_job(t: &AskEngine, task: &str) -> (String, Arc<AtomicBool>) {
+        let stop: Arc<AtomicBool> = Arc::default();
+        let (_tx, done) = tokio::sync::watch::channel::<Done>(None);
+        let ticket = t.jobs.add(Job {
+            engine: CrossEngine::Gemini,
+            stop: Arc::clone(&stop),
+            done,
+            started: Instant::now(),
+            tail: crate::agent::cross_tail::ForkTail::new(
+                &t.serve.dir,
+                "poll",
+                CrossEngine::Gemini,
+                task,
+            ),
+            steps: 0,
+            last: None,
+            touched: Instant::now(),
+        });
+        (ticket, stop)
+    }
+
+    /// Item 1251 review: a helper nobody asks about is stopped and
+    /// forgotten after the idle time; a poll resets the clock.
+    #[tokio::test(start_paused = true)]
+    async fn a_helper_left_unpolled_is_stopped_and_forgotten() {
+        let t = poll_tool();
+        let (kept, kept_stop) = idle_job(&t, "kept");
+        let (gone, gone_stop) = idle_job(&t, "gone");
+        let idle = Duration::from_secs(UNPOLLED_REAP_S);
+        spawn_reaper(&t.jobs, kept.clone(), idle);
+        spawn_reaper(&t.jobs, gone.clone(), idle);
+        tokio::time::sleep(idle - Duration::from_secs(60)).await;
+        assert!(t.jobs.handle(&kept).is_some(), "a poll resets the clock");
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        assert!(t.jobs.handle(&gone).is_none());
+        assert!(gone_stop.load(Ordering::Relaxed));
+        assert!(t.jobs.handle(&kept).is_some());
+        assert!(!kept_stop.load(Ordering::Relaxed));
+        tokio::time::sleep(idle + Duration::from_secs(60)).await;
+        assert!(t.jobs.handle(&kept).is_none());
+        assert!(kept_stop.load(Ordering::Relaxed));
+    }
+
+    /// Item 1251 review: tickets carry a random per-server prefix, still
+    /// alphanumeric so a "still running" answer names them whole.
+    #[test]
+    fn tickets_carry_a_random_per_server_prefix() {
+        let a = Jobs::default();
+        let b = Jobs::default();
+        assert_ne!(a.prefix, b.prefix);
+        let said = format!(
+            "{STILL_RUNNING}h{}7. The Claude helper has run 0m 05s.",
+            a.prefix
+        );
+        assert_eq!(still_running(&said), Some(format!("h{}7", a.prefix)));
+        assert!(a.prefix.chars().all(|c| c.is_ascii_alphanumeric()));
     }
 }

@@ -401,6 +401,14 @@ pub struct Scrub {
     inner: Arc<Mutex<Vec<Secret>>>,
 }
 
+/// Two scrubs are equal when they are the same list (a clone).
+impl PartialEq for Scrub {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+impl Eq for Scrub {}
+
 impl std::fmt::Debug for Scrub {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Scrub({} values)", self.len())

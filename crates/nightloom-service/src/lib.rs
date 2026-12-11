@@ -66,6 +66,8 @@ pub mod keep_warm;
 pub mod knowledge;
 pub mod layer_note;
 pub mod lift;
+#[cfg(all(test, unix))]
+mod live_1251;
 pub mod mcp_server;
 pub mod memory_where;
 pub mod model_list;
