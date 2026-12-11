@@ -419,6 +419,17 @@ pub fn turn_read(session: &Session, before: usize) -> Option<TurnRead> {
             rewound = true;
         } else if live.contains(&i) && CHOSEN.contains(&name.as_str()) {
             chosen = Some(format!("a {name} marker"));
+        } else if live.contains(&i)
+            && let SessionEvent::HandOff { compact, .. } = e
+            && !compact.as_ref().is_some_and(|c| {
+                // Item 1253: an Undo resumed the session the compaction left — the old cache is due.
+                events.iter().skip(i + 1).any(
+                    |x| matches!(x, SessionEvent::AgentSession { id, .. } if *id == c.from_session),
+                )
+            })
+        {
+            // Item 1253: a hand-off or compaction gave the chat a new prefix by his choice.
+            chosen = Some("a hand-off or compaction".to_string());
         }
     }
     if chosen.is_none()

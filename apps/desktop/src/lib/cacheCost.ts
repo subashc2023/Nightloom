@@ -57,6 +57,18 @@ const KEY_FIELDS = ["engine", "model", "tools", "safe_mode", "plan", "tools_swit
 
 type Reply = Extract<SessionEvent, { event: "assistant_message" }>;
 
+/** Item 1253: a compaction an Undo took back — a later session record resumes the session it left. */
+function handOffUndone(events: SessionEvent[], at: number): boolean {
+  const e = events[at] as { compact?: { from_session?: string } | null };
+  const from = e.compact?.from_session;
+  if (!from) return false;
+  for (let i = at + 1; i < events.length; i++) {
+    const x = events[i] as { event: string; id?: string };
+    if (x.event === "agent_session" && x.id === from) return true;
+  }
+  return false;
+}
+
 /**
  * The turn's first round, read off the log: `before` is how many
  * assistant messages the log held when the turn was sent, so the turn's
@@ -97,6 +109,9 @@ export function turnRead(events: SessionEvent[], before: number): RoundRead | nu
     const e = events[i];
     if (e.event === "rewind") rewound = true;
     else if (live[i] && CHOSEN.has(e.event)) chosen = true;
+    // Item 1253: a hand-off or compaction between the two replies gave the chat a new prefix by his
+    // choice (its first send writes the seed) — unless an Undo resumed the session it left.
+    else if (live[i] && e.event === "hand_off" && !handOffUndone(events, i)) chosen = true;
   }
   if (was.cache_key && first.cache_key) {
     const a = was.cache_key as unknown as Record<string, unknown>;
