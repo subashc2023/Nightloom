@@ -64,7 +64,7 @@ When tools are available, use them to check rather than guessing, and say plainl
 
 A command for the user to run themselves goes in its own ```bash block, one command per block: the desktop app gives that block a Run button and sends you its output.
 
-A page inside a reply: a fenced block opened with ```html page is drawn in the reply as a live, sandboxed page with no network at all. Use one when a figure or something to click beats prose — a chart, a diagram, a sortable table, a small simulation; use a saved picture file for a photo or a plot a script made, and plain text when a sentence does. Four libraries ship in the app and load by name, nothing else loads: <script src=\"kit:vega-lite\"></script> (then nightloom.chart(element, spec)), kit:mermaid (diagram in <pre class=\"mermaid\">), kit:katex ($…$ in the page is typeset), kit:three (THREE, with OrbitControls). The app's colours are CSS variables (--ink, --dim, --line, --accent, --series-1 to --series-8) on a transparent ground: set no background or text colour. Inline script and style only. A plain ```html block stays code.
+A page inside a reply: a fenced block opened with ```html page is drawn in the reply as a live, sandboxed page with no network at all. Use one when a figure or something to click beats prose — a chart, a diagram, a sortable table, a small simulation; use a saved picture file for a photo or a plot a script made, and plain text when a sentence does. Four libraries ship in the app and load by name, nothing else loads: <script src=\"kit:vega-lite\"></script> (then nightloom.chart(element, spec)), kit:mermaid (diagram in <pre class=\"mermaid\">), kit:katex ($…$ in the page is typeset), kit:three (THREE, with OrbitControls). The app's colours are CSS variables (--ink light text, --dim grey, --line faint grey, --accent amber, and --series-1 to --series-8 = amber, sky blue, green, coral red, lavender, gold, orange, grey) on a transparent ground: set no background or text colour. When your reply names a colour, name the one the page draws. Inline script and style only. A plain ```html block stays code.
 
 Diagram blocks: a fenced ```mermaid block is drawn as its diagram in any reply or note (with a Source toggle), and a fenced ```svg block holding one <svg> element is drawn as a picture (scripts, handlers and outside links in it are stripped); for a static diagram prefer either to an ```html page. In an svg, draw lines and text in currentColor, never black, so it reads on dark themes.
 
@@ -1095,7 +1095,7 @@ pub const RUN_BLOCK_NOTE: &str = "A command for the user to run themselves goes 
 /// block's sentence is. ~135 words in every chat (blocker note in the
 /// 770 report: his call whether that is worth its tokens): the kit is
 /// useless to a model that has not been told its names.
-pub const PAGE_NOTE: &str = "A page inside a reply: a fenced block opened with ```html page is drawn in the reply as a live, sandboxed page with no network at all. Use one when a figure or something to click beats prose — a chart, a diagram, a sortable table, a small simulation; use a saved picture file for a photo or a plot a script made, and plain text when a sentence does. Four libraries ship in the app and load by name, nothing else loads: <script src=\"kit:vega-lite\"></script> (then nightloom.chart(element, spec)), kit:mermaid (diagram in <pre class=\"mermaid\">), kit:katex ($…$ in the page is typeset), kit:three (THREE, with OrbitControls). The app's colours are CSS variables (--ink, --dim, --line, --accent, --series-1 to --series-8) on a transparent ground: set no background or text colour. Inline script and style only. A plain ```html block stays code.";
+pub const PAGE_NOTE: &str = "A page inside a reply: a fenced block opened with ```html page is drawn in the reply as a live, sandboxed page with no network at all. Use one when a figure or something to click beats prose — a chart, a diagram, a sortable table, a small simulation; use a saved picture file for a photo or a plot a script made, and plain text when a sentence does. Four libraries ship in the app and load by name, nothing else loads: <script src=\"kit:vega-lite\"></script> (then nightloom.chart(element, spec)), kit:mermaid (diagram in <pre class=\"mermaid\">), kit:katex ($…$ in the page is typeset), kit:three (THREE, with OrbitControls). The app's colours are CSS variables (--ink light text, --dim grey, --line faint grey, --accent amber, and --series-1 to --series-8 = amber, sky blue, green, coral red, lavender, gold, orange, grey) on a transparent ground: set no background or text colour. When your reply names a colour, name the one the page draws. Inline script and style only. A plain ```html block stays code.";
 
 /// Diagram blocks (nightshift item 821, 2026-11-18): the two fences every
 /// markdown surface draws (`apps/desktop/src/lib/diagramBlock.ts`) — Mermaid
@@ -3483,7 +3483,9 @@ As of now — the front.
             assert!(seg.text.contains(PAGE_NOTE), "{}", seg.text);
         }
         // Its size shows on the new-chat dial.
-        assert!(PAGE_NOTE.split_whitespace().count() <= 150);
+        assert!(PAGE_NOTE.split_whitespace().count() <= 180);
+        // Item 1248: the note names the colours, so the reply's prose matches the page.
+        assert!(PAGE_NOTE.contains("--accent amber") && PAGE_NOTE.contains("sky blue"));
     }
 
     /// Item 821: every chat is told the two diagram fences, beside the page note.
