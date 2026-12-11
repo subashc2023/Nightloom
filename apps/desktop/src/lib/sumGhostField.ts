@@ -7,13 +7,13 @@
  * hides it. Never inserted by itself.
  * Off when the composer's "math" switch is off (`sumPrefs.svelte.ts`).
  */
-import { sumGhost } from "./sumAnswer";
+import { sumGhostAt } from "./sumAnswer";
 import { swapField } from "./typedSwap";
 import { sumAnswers, sumShown } from "./sumPrefs.svelte";
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
-let shown: { field: Field; ghost: string; at: number; el: HTMLElement } | null = null;
+let shown: { field: Field; ghost: string; at: number; back: number; el: HTMLElement } | null = null;
 /**
  * Item 1250: on the phone (no Tab, no → on its keyboard) the answer is a button: a tap puts it in, the box keeps
  * its focus and keyboard. Set by `installSumGhost(target, { tap: true })`; the Mac's stays drawn, not touchable.
@@ -33,10 +33,15 @@ export function hideSum(): void {
 
 /** What the field's caret would show, or null: the switch on, no selection, a sum ending in `=` at the caret. */
 export function sumFor(field: Field): string | null {
+  return sumForAt(field)?.text ?? null;
+}
+
+/** Item 1256: the ghost and how far before the caret it goes in (1: inside a formula's closing `$`). */
+function sumForAt(field: Field): { text: string; back: number } | null {
   if (!sumAnswers.on) return null;
   const { selectionStart: a, selectionEnd: b } = field;
   if (a === null || a !== b) return null;
-  return sumGhost(field.value, a);
+  return sumGhostAt(field.value, a);
 }
 
 const COPY = [
@@ -75,7 +80,8 @@ function caretPoint(field: Field, at: number): { x: number; y: number; h: number
 
 /** Show (or move, or drop) the ghost for this field. */
 export function updateSum(field: Field): void {
-  const ghost = sumFor(field);
+  const found = sumForAt(field);
+  const ghost = found?.text ?? null;
   if (!ghost) {
     if (shown) hideSum();
     return;
@@ -98,7 +104,7 @@ export function updateSum(field: Field): void {
     document.body.append(el);
   }
   if (shown && shown.field !== field && sumShown.box === shown.field) sumShown.box = null;
-  shown = { field, ghost, at, el };
+  shown = { field, ghost, at, back: found?.back ?? 0, el };
   if (sumShown.box !== field) sumShown.box = field;
   const st = getComputedStyle(field);
   const p = caretPoint(field, at);
@@ -138,7 +144,9 @@ export function acceptSum(): boolean {
   const s = shown;
   if (!s) return false;
   hideSum();
-  const { field, ghost, at } = s;
+  const { field, ghost, back } = s;
+  // Item 1256: inside a formula's closing `$` when the sum was swapped into one.
+  const at = s.at - back;
   if (document.activeElement !== field) field.focus();
   field.setSelectionRange(at, at);
   let done = false;
@@ -151,6 +159,7 @@ export function acceptSum(): boolean {
     field.setRangeText(ghost, at, at, "end");
     field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertReplacementText", data: ghost }));
   }
+  if (back) field.setSelectionRange(s.at + ghost.length, s.at + ghost.length);
   return true;
 }
 

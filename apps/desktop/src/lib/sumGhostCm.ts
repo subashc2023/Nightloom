@@ -6,20 +6,21 @@
  */
 import { Prec, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet } from "@codemirror/view";
-import { sumGhost } from "./sumAnswer";
+import { sumGhostAt } from "./sumAnswer";
 import { sumAnswers, sumShown } from "./sumPrefs.svelte";
 
-type Ghost = { text: string; at: number; hidden: boolean } | null;
+/** `back`: item 1256 — the answer goes that many characters before the caret (inside a formula's closing `$`). */
+type Ghost = { text: string; at: number; back: number; hidden: boolean } | null;
 
 const hideSumEffect = StateEffect.define<null>();
 
-function compute(state: EditorState): { text: string; at: number } | null {
+function compute(state: EditorState): { text: string; at: number; back: number } | null {
   if (!sumAnswers.on) return null;
   const sel = state.selection.main;
   if (!sel.empty) return null;
   const line = state.doc.lineAt(sel.head);
-  const text = sumGhost(line.text, sel.head - line.from);
-  return text ? { text, at: sel.head } : null;
+  const g = sumGhostAt(line.text, sel.head - line.from);
+  return g ? { text: g.text, at: sel.head, back: g.back } : null;
 }
 
 class SumWidget extends WidgetType {
@@ -70,7 +71,7 @@ export function acceptSumCm(view: EditorView): boolean {
   const g = view.state.field(sumGhostField, false);
   if (!g || g.hidden || view.state.selection.main.head !== g.at) return false;
   view.dispatch({
-    changes: { from: g.at, insert: g.text },
+    changes: { from: g.at - g.back, insert: g.text },
     selection: { anchor: g.at + g.text.length },
     userEvent: "input.complete",
     scrollIntoView: true,

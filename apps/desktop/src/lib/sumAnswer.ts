@@ -201,3 +201,93 @@ export function sumGhost(text: string, caret: number = text.length): string | nu
   // His spacing (item 1148): a space after the `=` only when he put one before it — "16*4=" → "64", "16 * 4 =" → " 64".
   return (m[1] || !/\s$/.test(before) ? "" : " ") + answer;
 }
+
+/**
+ * Item 1256 (his `√((9^2/36) + 12^2/36)=` got nothing): typing `=` lets typed maths swap the line into a formula
+ * with the `=` inside it — `$\sqrt{(\frac{9^{2}}{36}) + \frac{12^{2}}{36}} =$`. That TeX read back as a sum:
+ * \sqrt{x} → √(x), \frac{a}{b} → ((a)/(b)), ^{n} → ^(n), \left( \right) → ( ), \cdot \times → ×, \div → ÷,
+ * remaining braces → parentheses. Anything else (a \text label before the last `=` aside) is no sum: null.
+ */
+export function sumFromTex(tex: string): string | null {
+  let t = tex.trim();
+  if (!t.endsWith("=")) return null;
+  t = t.slice(0, -1);
+  // A label before an earlier `=` ("\text{SE} = …") is not part of the sum.
+  const eq = t.lastIndexOf("=");
+  if (eq >= 0) t = t.slice(eq + 1);
+  t = t
+    .replace(/\\left\s*([()[\]])/g, "$1")
+    .replace(/\\right\s*([()[\]])/g, "$1")
+    .replace(/\\(?:cdot|times)/g, "×")
+    .replace(/\\div/g, "÷")
+    .replace(/\\[,;:! ]/g, " ");
+  let out = "";
+  let i = 0;
+  /** The `{…}` group at `i` (after spaces), its inside converted; null when there is none. */
+  const group = (): string | null => {
+    while (t[i] === " ") i++;
+    if (t[i] !== "{") return null;
+    let depth = 0;
+    const start = i;
+    for (; i < t.length; i++) {
+      if (t[i] === "{") depth++;
+      else if (t[i] === "}" && --depth === 0) break;
+    }
+    if (depth !== 0) return null;
+    const inner = sumFromTex(t.slice(start + 1, i) + "=");
+    i++;
+    return inner;
+  };
+  while (i < t.length) {
+    if (t.startsWith("\\sqrt", i)) {
+      i += 5;
+      const g = group();
+      if (g === null) return null;
+      out += `√(${g})`;
+    } else if (t.startsWith("\\frac", i) || t.startsWith("\\dfrac", i) || t.startsWith("\\tfrac", i)) {
+      i += t.startsWith("\\frac", i) ? 5 : 6;
+      const a = group();
+      const b = a === null ? null : group();
+      if (a === null || b === null) return null;
+      out += `((${a})/(${b}))`;
+    } else if (t[i] === "{") {
+      const g = group();
+      if (g === null) return null;
+      out += `(${g})`;
+    } else if (t[i] === "\\") {
+      return null;
+    } else {
+      out += t[i];
+      i++;
+    }
+  }
+  return out.trim() || null;
+}
+
+/**
+ * The ghost and where it goes: `back` characters before the caret. 0 for a plain `… =`; 1 when the line ends in a
+ * formula holding the `=` (`…=$`, item 1256), so the answer lands inside the formula, before its closing `$`.
+ */
+export function sumGhostAt(text: string, caret: number = text.length): { text: string; back: number } | null {
+  const plain = sumGhost(text, caret);
+  if (plain) return { text: plain, back: 0 };
+  if (caret < 1 || text[caret - 1] !== "$") return null;
+  const lineEnd = text.indexOf("\n", caret);
+  if (text.slice(caret, lineEnd < 0 ? text.length : lineEnd).trim() !== "") return null;
+  const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
+  const line = text.slice(lineStart, caret - 1);
+  const open = line.lastIndexOf("$");
+  if (open < 0 || line[open - 1] === "$") return null;
+  const tex = line.slice(open + 1);
+  if (!/=\s*$/.test(tex)) return null;
+  const sum = sumFromTex(tex);
+  if (!sum) return null;
+  const v = evalSum(sum);
+  if (v === null) return null;
+  // At least one operation (√, a fraction or an operator): "$x =$" or "$5 =$" is no sum.
+  if (!/[+\-−–*×·÷/^√]/.test(sum)) return null;
+  const answer = formatSum(v);
+  if (answer === null) return null;
+  return { text: (/\s=\s*$/.test(tex) ? " " : "") + answer, back: 1 };
+}
+
