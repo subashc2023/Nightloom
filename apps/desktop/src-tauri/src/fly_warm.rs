@@ -55,7 +55,7 @@ use nightloom_core::Session;
 use nightloom_service::fly_warm::{self as fw, HereKit, Kit, KitCompact, KitInput, Touch};
 use nightloom_service::keep_warm::{self, KitFacts, Policy};
 use nightloom_service::{
-    auto_compact, cache_miss, cli_update, compact_ledger, fly_compact, fly_warm_env, store,
+    auto_compact, cache_miss, cli_update, compact_ledger, fly_compact, fly_warm_env, store, tuning,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -141,7 +141,12 @@ fn sweep_rule(
 /// server's rule could compact it — his switches allow it and the reply is
 /// over the floor for its model (Sonnet: never).
 fn worth_compacting(on: bool, context: u64, model: Option<&str>) -> bool {
-    on && !auto_compact::too_small(context, auto_compact::floor_for(model))
+    worth_compacting_with(&tuning::current(), on, context, model)
+}
+
+/// [`worth_compacting`] by tuning `t` (item 1246: his floors, read at the push).
+fn worth_compacting_with(t: &tuning::Tuning, on: bool, context: u64, model: Option<&str>) -> bool {
+    on && !auto_compact::too_small(context, t.floor_for(model))
 }
 
 #[derive(Default)]
@@ -768,12 +773,15 @@ fn make_kit(
         Err(_) => compact_ledger::Folder::new(folder_dir),
     };
     let config = config();
+    // Item 1246: his Settings → Tuning floors as they are at this push.
+    let tuned = tuning::load(config.as_deref());
     let compact = KitCompact {
         on: auto_compact::load_default(config.as_deref())
             && !auto_compact::ChatFile::load(&facts.dir).never
             // Item 1113: nor on the away server, a chat already handed off.
             && !keep_warm::handed_off_once(&facts.dir),
-        floor: auto_compact::FLOOR,
+        floor: tuned.opus_floor,
+        floors: Some(fw::KitFloors::of(&tuned)),
         replies: counts.0,
         his_messages: counts.1,
         extra: fly_compact::kit_extra_on(
@@ -1483,6 +1491,9 @@ mod tests {
     #[test]
     fn a_compaction_only_kit_goes_up_over_the_floor_and_shows_as_not_pinged() {
         const OPUS: Option<&str> = Some("claude-opus-4-5");
+        // The built-in floors (his own file may say otherwise, item 1246).
+        let t = tuning::Tuning::default();
+        let worth_compacting = |on, ctx, m| worth_compacting_with(&t, on, ctx, m);
         let over = auto_compact::FLOOR + 1;
         assert!(worth_compacting(true, over, OPUS));
         assert!(
@@ -1494,6 +1505,12 @@ mod tests {
             !worth_compacting(true, over, Some("claude-sonnet-4-5")),
             "Sonnet never auto-compacts"
         );
+        // Item 1246: a tuned floor is the one the push uses.
+        let tuned = tuning::Tuning {
+            opus_floor: over + 10,
+            ..tuning::Tuning::default()
+        };
+        assert!(!worth_compacting_with(&tuned, true, over, OPUS));
 
         let mut s = Shell {
             on: true,

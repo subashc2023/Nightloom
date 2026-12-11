@@ -27,6 +27,7 @@ use crate::AppState;
 use nightloom_core::{ChatMode, Session};
 use nightloom_service::auto_compact::{self, ChatFile, Decision, Facts, Last};
 use nightloom_service::keep_warm::{self, Reply};
+use nightloom_service::tuning;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -154,7 +155,8 @@ fn facts_of(
         busy: state.agents.busy(chat) || crate::commands::compact_cc::running(chat),
         queued: queued_for(app, state, chat),
         tried: file.tried_reply_ms == Some(t.reply.sent_ms),
-        floor: auto_compact::floor_for(t.model.as_deref()),
+        // Item 1246: his Settings → Tuning floors, read at every tick.
+        floor: tuning::load(config_dir().as_deref()).floor_for(t.model.as_deref()),
     }
 }
 
@@ -225,19 +227,20 @@ async fn tick(app: &AppHandle) {
 pub struct DefaultReply {
     on: bool,
     /// The default floor (Opus, unknown models); `fable_floor` and
-    /// `sonnet_never` are the per-model ones (`auto_compact::floor_for`).
+    /// `sonnet_never` are the per-model ones — his Settings → Tuning values
+    /// (item 1246, `tuning::Tuning::floor_for`).
     floor: u64,
     fable_floor: u64,
     sonnet_never: bool,
 }
 
 fn default_reply() -> DefaultReply {
+    let t = tuning::load(config_dir().as_deref());
     DefaultReply {
         on: auto_compact::load_default(config_dir().as_deref()),
-        floor: auto_compact::floor_for(None).unwrap_or(auto_compact::FLOOR),
-        fable_floor: auto_compact::floor_for(Some("claude-fable-5-2"))
-            .unwrap_or(auto_compact::FLOOR_FABLE),
-        sonnet_never: auto_compact::floor_for(Some("claude-sonnet-5-5")).is_none(),
+        floor: t.opus_floor,
+        fable_floor: t.fable_floor,
+        sonnet_never: t.sonnet_never,
     }
 }
 

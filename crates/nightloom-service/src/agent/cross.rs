@@ -25,7 +25,9 @@
 //!   (without it the CLI sends his Max login and OpenRouter answers 401 —
 //!   measured 2026-12-06); `--tools Read,Grep,Glob`, `--max-turns`
 //!   [`OPENROUTER_MAX_TURNS`], `--max-budget-usd` [`OPENROUTER_MAX_USD`]
-//!   (blocker 2617). Real money from his OpenRouter credits.
+//!   (blocker 2617). Real money from his OpenRouter credits. The model, the
+//!   cap and the turn limit are his Settings → Tuning values, read at each
+//!   spawn (item 1246, [`crate::tuning`]); these constants are the defaults.
 //!
 //! **Read-only, every one** (blocker 2617): their tool calls never reach
 //! Nightloom's approval card, so they get no way to change anything.
@@ -71,7 +73,8 @@ pub const OPENROUTER_AGENT: &str = "openrouter";
 /// models` lists, 2026-12-09).
 pub const GEMINI_MODEL: &str = "gemini-4-hydrogen-low";
 /// OpenRouter's helper model (blocker 2617's default; measured working as
-/// a Claude Code process 2026-12-06, $0.045 a small task).
+/// a Claude Code process 2026-12-06, $0.045 a small task). The default of
+/// [`crate::tuning::Tuning::openrouter_model`].
 pub const OPENROUTER_MODEL: &str = "z-ai/glm-5.3";
 /// OpenRouter's Anthropic-shaped endpoint.
 pub const OPENROUTER_BASE: &str = "https://openrouter.ai/api";
@@ -79,10 +82,12 @@ pub const OPENROUTER_BASE: &str = "https://openrouter.ai/api";
 /// own estimate (blocker 2617). Raised from 0.25 to 2.50 on 2026-12-10:
 /// the estimate runs 4.6-5.8x OpenRouter's real bill (three real runs
 /// billed $0.013 / $0.178 / $0.089), so $2.50 is about $0.50 of credits
-/// (`notes/runner-design/2617-measure-report-2026-12-10.md`).
-pub const OPENROUTER_MAX_USD: &str = "2.50";
+/// (`notes/runner-design/2617-measure-report-2026-12-10.md`). The default of
+/// [`crate::tuning::Tuning::openrouter_cap_usd`].
+pub const OPENROUTER_MAX_USD: f64 = 2.50;
 /// The turn cap on one OpenRouter helper (blocker 2617). Raised from 12 to
 /// 40 on 2026-12-10: the longest measured run took 19 turns (same report).
+/// The default of [`crate::tuning::Tuning::openrouter_max_turns`].
 pub const OPENROUTER_MAX_TURNS: u32 = 40;
 /// How many times Claude Code's estimate exceeds OpenRouter's bill, for the
 /// cost line (measured 2026-12-10: 4.6-5.8x; 5 is the round figure).
@@ -151,6 +156,12 @@ pub const CROSS_WHY: &str = "it runs on another company's model — a different 
 /// The roster entries for `--agents`, beside the checkpoint helper's. The
 /// `prompt` is what a fresh spawn would get if the hook never ran (a CLI
 /// without Nightloom's hook): it says so rather than pretend.
+///
+/// Item 1246: the OpenRouter entry names no model and no cap. Both are his
+/// Settings → Tuning values, and the roster is part of every chat's prompt
+/// prefix: a number here would make each change of his rewrite the cache
+/// of every chat at its next turn. The helper's report names the model it
+/// ran on, and its cost line the cap.
 pub fn roster_entries() -> Map<String, Value> {
     let mut out = Map::new();
     for engine in CrossEngine::ALL {
@@ -164,8 +175,8 @@ pub fn roster_entries() -> Map<String, Value> {
                 "Uses his Google quota, no money.",
             ),
             CrossEngine::OpenRouter => (
-                format!("{OPENROUTER_MODEL} through OpenRouter"),
-                "Costs real money (capped at about $0.50 of credits a call): only when another lab's view is worth it.",
+                "an OpenRouter model (his pick in Settings)".to_string(),
+                "Costs real money (capped per call): only when another lab's view is worth it.",
             ),
         };
         out.insert(
@@ -205,6 +216,35 @@ pub struct Launch {
     /// The key the child carries (OpenRouter's), scrubbed from its stream,
     /// its stderr and the report.
     pub secret: Option<String>,
+    /// The cap and turn limit this run was given (OpenRouter's flags), for
+    /// the words that name them afterwards.
+    pub limits: Limits,
+}
+
+/// The OpenRouter helper's cap and turn limit for one run: his Settings →
+/// Tuning values when it was launched (item 1246).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Limits {
+    pub cap_usd: f64,
+    pub max_turns: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            cap_usd: OPENROUTER_MAX_USD,
+            max_turns: OPENROUTER_MAX_TURNS,
+        }
+    }
+}
+
+impl Limits {
+    pub fn of(t: &crate::tuning::Tuning) -> Self {
+        Self {
+            cap_usd: t.openrouter_cap_usd,
+            max_turns: t.openrouter_max_turns,
+        }
+    }
 }
 
 /// Names only for the environment: a value may be a key.
@@ -218,6 +258,7 @@ impl std::fmt::Debug for Launch {
             .field("cwd", &self.cwd)
             .field("model", &self.model)
             .field("scratch", &self.scratch)
+            .field("limits", &self.limits)
             .finish()
     }
 }
@@ -271,15 +312,18 @@ fn codex_default_model() -> Option<String> {
 
 /// The command line for `engine`, or the sentence that says why it cannot
 /// run. `claude` is the chat's own CLI binary (for OpenRouter); `key` is
-/// OpenRouter's key, read by the caller (the hook reads Nightloom's store).
+/// OpenRouter's key, read by the caller (the hook reads Nightloom's store);
+/// `t` his tuning, read by the caller at the spawn (item 1246).
 pub fn launch(
     engine: CrossEngine,
     prompt: &str,
     cwd: &Path,
     claude: &str,
     key: Option<&str>,
+    t: &crate::tuning::Tuning,
 ) -> Result<Launch, String> {
     let mut env = base_env();
+    let limits = Limits::of(t);
     match engine {
         CrossEngine::ChatGpt => {
             let binary =
@@ -325,6 +369,7 @@ pub fn launch(
                 model,
                 scratch: None,
                 secret: None,
+                limits,
             })
         }
         CrossEngine::Gemini => {
@@ -350,6 +395,7 @@ pub fn launch(
                 model: Some(GEMINI_MODEL.into()),
                 scratch: None,
                 secret: None,
+                limits,
             })
         }
         CrossEngine::OpenRouter => {
@@ -378,7 +424,7 @@ pub fn launch(
                 "-p".into(),
                 prompt.to_string(),
                 "--model".into(),
-                OPENROUTER_MODEL.into(),
+                t.openrouter_model.clone(),
                 "--output-format".into(),
                 "stream-json".into(),
                 "--verbose".into(),
@@ -391,9 +437,9 @@ pub fn launch(
                 "--setting-sources".into(),
                 String::new(),
                 "--max-turns".into(),
-                OPENROUTER_MAX_TURNS.to_string(),
+                limits.max_turns.to_string(),
                 "--max-budget-usd".into(),
-                OPENROUTER_MAX_USD.into(),
+                t.cap_words(),
                 "--no-session-persistence".into(),
             ];
             Ok(Launch {
@@ -402,9 +448,10 @@ pub fn launch(
                 argv,
                 env,
                 cwd: cwd.to_path_buf(),
-                model: Some(OPENROUTER_MODEL.into()),
+                model: Some(t.openrouter_model.clone()),
                 scratch: Some(scratch),
                 secret: Some(key.to_string()),
+                limits,
             })
         }
     }
@@ -498,6 +545,8 @@ pub struct Tally {
     pub is_error: bool,
     pub error: Option<String>,
     pub done: bool,
+    /// The run's cap and turn limit, for the words that name them.
+    pub limits: Limits,
 }
 
 impl Tally {
@@ -598,10 +647,10 @@ impl Tally {
                         self.is_error = true;
                         self.error = match v.get("subtype").and_then(Value::as_str) {
                             Some("error_max_budget_usd") => {
-                                Some(format!("it reached its ${OPENROUTER_MAX_USD} cap"))
+                                Some(format!("it reached its ${:.2} cap", self.limits.cap_usd))
                             }
                             Some("error_max_turns") => {
-                                Some(format!("it reached its {OPENROUTER_MAX_TURNS}-turn cap"))
+                                Some(format!("it reached its {}-turn cap", self.limits.max_turns))
                             }
                             _ => s(&v, "subtype"),
                         };
@@ -778,7 +827,10 @@ fn run_inner(dir: &Path, launch: &Launch, wall_ms: u64) -> std::io::Result<Cross
     });
 
     let deadline = started + Duration::from_millis(wall_ms);
-    let mut tally = Tally::default();
+    let mut tally = Tally {
+        limits: launch.limits,
+        ..Tally::default()
+    };
     let mut end = CrossEnd::NoResult;
     loop {
         let now = Instant::now();
@@ -872,8 +924,9 @@ pub fn cost_line(o: &CrossOutcome) -> String {
         (CrossEngine::OpenRouter, Some(usd)) => {
             format!(
                 "≈ ${:.2} of OpenRouter credits (Claude Code's estimate ÷ {OPENROUTER_ESTIMATE_RATIO}, \
-                 measured 2026-12-10; the ${OPENROUTER_MAX_USD} cap is on the estimate)",
-                usd / OPENROUTER_ESTIMATE_RATIO
+                 measured 2026-12-10; the ${:.2} cap is on the estimate)",
+                usd / OPENROUTER_ESTIMATE_RATIO,
+                t.limits.cap_usd
             )
         }
         (e, _) => e.payer().to_string(),
@@ -965,7 +1018,9 @@ pub fn answer(
     let brief = std::fs::read_to_string(dir.join(super::brief::BRIEF_FILE)).ok();
     let prompt = helper_prompt(brief.as_deref(), task);
     sweep_scratch(&std::env::temp_dir(), STALE_SCRATCH);
-    let out = match launch(engine, &prompt, cwd, claude, key) {
+    // Item 1246: his Settings → Tuning values as they are at this spawn.
+    let tuning = crate::tuning::current();
+    let out = match launch(engine, &prompt, cwd, claude, key, &tuning) {
         Err(why) => refusal(engine, &why),
         Ok(mut l) => {
             // Any helper can read files, the key's included: scrub it from
@@ -1102,7 +1157,15 @@ mod tests {
     #[test]
     fn openrouter_without_a_key_refuses_and_with_one_keeps_it_in_the_childs_env_only() {
         let cwd = scratch("or");
-        let err = launch(CrossEngine::OpenRouter, "t", &cwd, "claude", None).unwrap_err();
+        let err = launch(
+            CrossEngine::OpenRouter,
+            "t",
+            &cwd,
+            "claude",
+            None,
+            &crate::tuning::Tuning::default(),
+        )
+        .unwrap_err();
         assert!(err.contains("no OpenRouter key"));
         assert!(refusal(CrossEngine::OpenRouter, &err).contains("Nothing ran in its place"));
 
@@ -1112,6 +1175,7 @@ mod tests {
             &cwd,
             "claude",
             Some("sk-or-test"),
+            &crate::tuning::Tuning::default(),
         )
         .unwrap();
         let env: std::collections::BTreeMap<_, _> = l.env.iter().cloned().collect();
@@ -1137,6 +1201,42 @@ mod tests {
         assert!(!format!("{l:?}").contains("sk-or-test"));
         assert!(joined.contains(&format!("--model {OPENROUTER_MODEL}")));
         let _ = std::fs::remove_dir_all(cfg);
+    }
+
+    /// Item 1246: the model, cap and turn limit are his tuning at the spawn.
+    #[test]
+    fn openrouter_takes_his_tuned_model_cap_and_turns() {
+        let cwd = scratch("tuned");
+        let t = crate::tuning::Tuning {
+            openrouter_cap_usd: 1.0,
+            openrouter_max_turns: 12,
+            openrouter_model: "x-ai/some-model".into(),
+            ..crate::tuning::Tuning::default()
+        };
+        let l = launch(CrossEngine::OpenRouter, "t", &cwd, "claude", Some("k"), &t).unwrap();
+        let joined = l.argv.join(" ");
+        assert!(joined.contains("--max-budget-usd 1.00"), "{joined}");
+        assert!(joined.contains("--max-turns 12"));
+        assert!(joined.contains("--model x-ai/some-model"));
+        assert_eq!(l.model.as_deref(), Some("x-ai/some-model"));
+        let mut g = Tally {
+            limits: l.limits,
+            ..Tally::default()
+        };
+        g.read(
+            CrossEngine::OpenRouter,
+            r#"{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":1.01}"#,
+        );
+        assert_eq!(g.error.as_deref(), Some("it reached its $1.00 cap"));
+        let mut g = Tally {
+            limits: l.limits,
+            ..Tally::default()
+        };
+        g.read(
+            CrossEngine::OpenRouter,
+            r#"{"type":"result","subtype":"error_max_turns","is_error":true}"#,
+        );
+        assert_eq!(g.error.as_deref(), Some("it reached its 12-turn cap"));
     }
 
     #[test]
@@ -1171,6 +1271,7 @@ mod tests {
             model: Some("m".into()),
             scratch: None,
             secret: None,
+            limits: Limits::default(),
         }
     }
 

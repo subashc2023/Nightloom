@@ -10,7 +10,7 @@
 // one-line summaries. `SettingsModal.svelte` renders it; the test checks
 // every control here is still rendered and still bound.
 
-export type GroupId = "handoff" | "models" | "subagents" | "updates" | "cache" | "bitwarden";
+export type GroupId = "handoff" | "models" | "subagents" | "updates" | "cache" | "bitwarden" | "tuning";
 
 export interface Group {
   id: GroupId;
@@ -27,6 +27,8 @@ export const GROUPS: readonly Group[] = [
   { id: "cache", title: "Keeping caches warm" },
   // Item 766 part 2: the secret card's "Always for this command" rules.
   { id: "bitwarden", title: "Bitwarden" },
+  // Item 1246: the numbers that used to need a build, read at use time.
+  { id: "tuning", title: "Tuning" },
 ];
 
 export interface Control {
@@ -65,6 +67,14 @@ export const CONTROLS: readonly Control[] = [
   { id: "bitwarden-touch", group: "bitwarden", label: "Unlocking with Touch ID", terms: "bitwarden touch id fingerprint unlock master password keychain set up forget lock" },
   { id: "bitwarden-prearm", group: "bitwarden", label: "Secrets for an away run", terms: "bitwarden pre-arm prearm overnight async away run night secrets end time touch id" },
   { id: "bitwarden-session", group: "bitwarden", label: "Locked or unlocked", terms: "bitwarden session key unlock lock forget held bw vault" },
+  // Item 1246: tuning values that change without a build.
+  { id: "tuning-opus", group: "tuning", label: "Auto-compact floor, Opus", terms: "auto compact compaction floor opus tokens 175k unknown model threshold" },
+  { id: "tuning-fable", group: "tuning", label: "Auto-compact floor, Fable", terms: "auto compact compaction floor fable tokens 125k threshold" },
+  { id: "tuning-sonnet", group: "tuning", label: "Never auto-compact Sonnet", terms: "auto compact compaction sonnet never floor" },
+  { id: "tuning-cap", group: "tuning", label: "OpenRouter helper cap", terms: "openrouter helper subagent cap budget dollars money max-budget-usd estimate" },
+  { id: "tuning-turns", group: "tuning", label: "OpenRouter helper turn limit", terms: "openrouter helper subagent turns max-turns limit" },
+  { id: "tuning-model", group: "tuning", label: "OpenRouter helper model", terms: "openrouter helper subagent model default glm z-ai" },
+  { id: "tuning-prices", group: "tuning", label: "OpenRouter prices", terms: "openrouter prices price table fetched refresh models cost" },
 ];
 
 /** The filter's words, lower-cased; empty when the box is blank. */

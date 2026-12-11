@@ -143,6 +143,8 @@ mod set_aside;
 mod startup_log;
 /// The terminal pane's shells (nightshift backlog 113).
 mod terminal;
+// Item 1246: Settings → Tuning, and OpenRouter's fetched prices.
+mod tuning;
 // The clock behind Send later and the limit resume (backlog 535).
 mod wake;
 /// Web tabs: a clicked link as a child webview in a pane (backlog 172).
@@ -1649,6 +1651,8 @@ fn main() {
             fly_warm::watch(app.handle().clone());
             app.manage(auto_compact::Auto::default());
             auto_compact::watch(app.handle().clone());
+            // Item 1246: OpenRouter's prices, fetched at most daily.
+            tuning::watch();
             wake::mark_launch();
             wake::watch(app.handle().clone());
             // A debug build's measurement of item 324's refit, only with
@@ -1749,6 +1753,9 @@ fn main() {
             commands::compact_cc::uncompact_claude,
             auto_compact::auto_compact_default,
             auto_compact::auto_compact_set_default,
+            tuning::tuning_get,
+            tuning::tuning_set,
+            tuning::tuning_refresh_prices,
             auto_compact::auto_compact_chat,
             auto_compact::auto_compact_chat_set,
             auto_compact::auto_compact_queued,
