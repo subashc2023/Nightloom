@@ -60,6 +60,7 @@ export function texSymbols(tex: string): string {
     if (s === before) break;
   }
   s = s
+    .replace(/\^\(\\ast\)|\^\\ast\b/g, "*") // item 1249: a critical value t^{\ast} is the t* he typed
     .replace(/\\[,;:! ]/g, "") // \, \; \: \! \␣
     .replace(/\\([{}|$%&#_])/g, "$1")
     .replace(/\\([A-Za-z]+)/g, (_m, c: string) => (c in CMD ? CMD[c] : `\\${c}`))

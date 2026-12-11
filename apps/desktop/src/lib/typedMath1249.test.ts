@@ -4,8 +4,8 @@ import { faithful } from "./typedMath";
 import { LINES_1249 } from "./typedMath1249.fixture";
 import { scoreAll, scoreLine } from "./typedMath1249.score";
 
-// Item 1249: his own typed maths (215 lines), hand-labelled. Measured before the
-// fix (nightshift 6d91e743): 100/190 found (52.6%), 1 false positive.
+// Item 1249: his own typed maths (215 lines) + 31 generated stats variants (1249b), hand-labelled. Measured before
+// the fix (nightshift 6d91e743): 100/190 found (52.6%), 1 false positive; 1249b: 213/217 (98.2%), 1.
 describe("item 1249: his typed maths, as a corpus", () => {
   const r = scoreAll();
   it("recall ≥ 90%, false positives not above before (1)", () => {

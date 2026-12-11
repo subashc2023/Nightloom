@@ -8,6 +8,8 @@
  * (`$\frac{T}{\theta^{2}}$`) are given back as he typed them (`T/theta^2`);
  * those are marked `r` (reconstructed). The last four lines are item 1249's
  * own examples (he typed them in the composer; not yet in a sent message).
+ * Item 1249b added 31 generated stats variants (hypotheses, CIs, σ², p̂,
+ * units, code lines), marked in their own section: not his text.
  *
  * Labels, by hand:
  * - `want`: each formula that SHOULD be offered — the span as typed. An
@@ -243,6 +245,40 @@ export const LINES_1249: Line[] = [
   { t: "g. 0.2. does 0.2 * 0.15 = 0.05*0.6 → 0.03 = 0.03 indeed, so yes they are independent", want: [], opt: ["0.2 * 0.15 = 0.05*0.6 → 0.03 = 0.03", "0.2 * 0.15 = 0.05*0.6", "0.03 = 0.03"] },
   { t: "k & i & ~j = 0.2", want: [], opt: ["k & i & ~j = 0.2", "j = 0.2"] },
   { t: "a. the chance is less than 1/3", want: [], opt: ["1/3"] },
+
+  // ---- generated stats variants (1249b): hypotheses, CIs, σ², p̂, units, code — not his text ----
+  { t: "H_0 : μ = 5", want: [[["H_0 : μ = 5", "\\mu"]]] },
+  { t: "H_a: p ≠ 0.3", want: [[["H_a: p ≠ 0.3", "\\ne"]]] },
+  { t: "H_0: mu = 5 vs H_a: mu > 5", want: [[["H_0: mu = 5", "\\mu"]], [["H_a: mu > 5", "\\mu"]]] },
+  { t: "the CI is x̄ ± 1.96·σ/√n", want: [[["x̄ ± 1.96·σ/√n", "\\pm"]]] },
+  { t: "x_bar +- 1.96 * sigma/sqrt(n)", want: [[["x_bar +- 1.96 * sigma/sqrt(n)", "\\pm"]]] },
+  { t: "z = (p̂ - 0.5) / √(0.5(0.5)/100)", want: [[["z = (p̂ - 0.5) / √(0.5(0.5)/100)", "\\hat{p}"]]] },
+  { t: "t = (x_bar - 50) / (s/√n)", want: [[["t = (x_bar - 50) / (s/√n)", "\\sqrt{n}"]]] },
+  { t: "σ² = 4 so σ = 2", want: [[["σ² = 4", "\\sigma^{2}"]], "σ = 2"] },
+  { t: "sigma^2 = 4 so sigma = 2", want: [[["sigma^2 = 4", "\\sigma^{2}"]], "sigma = 2"] },
+  { t: "Σ x_i = 120", want: [[["Σ x_i = 120", "x_{i}"]]] },
+  { t: "alpha = 0.05 so reject H_0", want: [[["alpha = 0.05", "\\alpha"]], "H_0"] },
+  { t: "the p-value is 0.03 < α", want: [[["0.03 < α", "\\alpha"]]] },
+  { t: "p-hat = 0.42", want: [], opt: ["p-hat = 0.42", "0.42"] },
+  { t: "P(Z > 1.96) = 0.025", want: ["P(Z > 1.96) = 0.025"] },
+  { t: "n ≥ 30 so CLT applies", want: [[["n ≥ 30", "\\ge"]]] },
+  { t: "the mean is 4.5 kg and SD 2 kg", want: [] },
+  { t: "it took 4min and 30s", want: [] },
+  { t: "SE = σ/√n = 2/√25 = 0.4", want: [[["SE = σ/√n = 2/√25 = 0.4", "\\sqrt{25}"]]] },
+  { t: "E(X) = np = 10 * 0.3 = 3", want: ["E(X) = np = 10 * 0.3 = 3"] },
+  { t: "Var(X) = np(1-p)", want: [[["Var(X) = np(1-p)", "\\text{Var}"]]] },
+  { t: "for i in range(10): x += i", want: [] },
+  { t: "if (x == 5) return y;", want: [] },
+  { t: "const n = arr.length - 1;", want: [] },
+  { t: "let total = a + b", want: [] },
+  { t: "x = x + 1  # increment", want: [], opt: ["x = x + 1"] },
+  { t: "see section 2.3 and pages 4-5", want: [] },
+  { t: "we met at 3:30 with 2-3 people", want: [] },
+  // found by the variants (1249b): t*, f/g read as functions, code lines
+  { t: "x̄ ± t*·s/√n with df = n-1", want: [[["x̄ ± t*·s/√n", "t^{\\ast}"]], "df = n-1"] },
+  { t: "so f = 2x and g = 9.8", want: [[["f = 2x", "f = 2 x"]], [["g = 9.8", "g = 9.8"]]] },
+  { t: "for (int i = 0; i < n; i++)", want: [] },
+  { t: "if (a[k] > max) max = a[k];", want: [] },
 
   // ---- item 1249's own examples (typed in the composer) ----
   { t: "the SE is 1.5 / √n", want: [[["1.5 / √n", "\\sqrt{n}"]]] },

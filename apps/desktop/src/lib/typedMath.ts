@@ -71,7 +71,10 @@ export function groupTypedMath(spans: TypedMathSpan[]): TypedMathGroup[] {
 let parser: AsciiMathParser | null = null;
 function am(src: string): string {
   parser ??= new AsciiMathParser();
-  return parser.parse(src);
+  // Item 1249: AsciiMath reads a lone f or g as a function name and wraps the next token as its argument
+  // (`f = 2x` → `f{=} 2 x`, `x = f + g` → `x = f{+} g`), which sets the operator as a plain symbol (no spacing).
+  // A variable named f or g is just a letter; f(x) keeps its call.
+  return parser.parse(src).replace(/(?<![\\A-Za-z])([fg])\{(?!\\left\b)([^{}]*)\}/g, "$1 $2");
 }
 
 const GREEK = new Set(
@@ -126,6 +129,19 @@ export function protectedRanges(text: string): [number, number][] {
   };
   notMaths(/(^|\s)(~?\.{0,2}\/\S+|\S+\/\S+\/\S*|\S+\/\S+\.[a-z]{1,5}\b)/gi); // paths
   notMaths(/(?<![=<>+*/(]\s?)(^|\s)--?[A-Za-z]\S*/g); // command-line flags
+  // Item 1249: a line of C-family or JS code is code, not formulas — `for (int i = 0; i < n; i++)` offered `i = 0`,
+  // `if (a[k] > max) max = a[k];` offered `a[k]`, `let total = a + b` offered `a + b`. Signs that are code, not maths:
+  // a statement ending in `;`, an increment, a control word with its brackets and a body, a declaration of a word.
+  for (const m of text.matchAll(/^.*$/gm)) {
+    const l = m[0];
+    if (
+      (/;\s*$/.test(l) && /[=(]|\breturn\b/.test(l)) ||
+      /\w\+\+\s*[;)]|--\s*[;)]/.test(l) ||
+      /\b(?:for|while|if|switch)\s*\(.*\)\s*(?:\{|;|\w+\s*[+\-*/]?=[^=]|return\b)/.test(l) ||
+      /^\s*(?:let|const|var)\s+[A-Za-z_]\w{2,}\s*=/.test(l)
+    )
+      out.push([m.index, m.index + l.length]);
+  }
   add(/\b\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}\b/g); // dates
   add(/\b\d+\.\d+\.\d+\b/g); // versions
   // Item 490: a list marker at the start of a line ("4.", "2)", "-") is the
@@ -1019,6 +1035,16 @@ function segAm(L: Lex[], a: number, b: number, wrapped = new Set<number>()): { a
           }
           am += "_";
           break;
+        }
+        // Item 1249: a star glued to a letter and followed by a product sign is a critical value, t* or z*
+        // (`x̄ ± t*·s/√n`), not a second times: it was drawn `t · ·`.
+        if (x.s === "*" && L[i - 1]?.to === x.from && (L[i - 1].k === "id" || L[i - 1].k === "greek")) {
+          let n = i + 1;
+          while (L[n]?.k === "ws") n++;
+          if (L[n]?.k === "op" && /^[·×*]$/.test(L[n].s)) {
+            am += "^(**)";
+            break;
+          }
         }
         am += ` ${OP_AM[x.s] ?? x.s} `;
         break;
