@@ -361,8 +361,49 @@ pub(crate) fn ask_engine_for(
         serve: nightloom_service::agent::ask_engine::AskEngineServe {
             dir: crate::keep_warm::ask_dir(session, log_dir),
             cwd: workspace.to_path_buf(),
+            wall_s: None,
         },
     })
+}
+
+/// Item 1216 (review of 0735e416, finding 1): Stop in a ChatGPT or Gemini
+/// chat kills the chat's `ask_engine` helpers itself — Codex or agy may
+/// drop the call without telling Nightloom's server, which outlives the
+/// turn. Armed for one turn: when its Stop token fires, every helper named
+/// in the chat's `forks/` is killed; dropped (the turn over), a Stop that
+/// fired is acted on once more, so a helper started just before it goes too.
+pub(crate) struct HelperStop {
+    cancel: CancellationToken,
+    dir: std::path::PathBuf,
+    watch: tauri::async_runtime::JoinHandle<()>,
+}
+
+impl HelperStop {
+    pub(crate) fn arm(cancel: &CancellationToken, dir: std::path::PathBuf) -> Self {
+        let fired = cancel.clone();
+        let at = dir.clone();
+        let watch = tauri::async_runtime::spawn(async move {
+            fired.cancelled().await;
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                nightloom_service::agent::cross::stop_helpers(&at)
+            })
+            .await;
+        });
+        Self {
+            cancel: cancel.clone(),
+            dir,
+            watch,
+        }
+    }
+}
+
+impl Drop for HelperStop {
+    fn drop(&mut self) {
+        self.watch.abort();
+        if self.cancel.is_cancelled() {
+            nightloom_service::agent::cross::stop_helpers(&self.dir);
+        }
+    }
 }
 
 /// Item 1121: the chat's auto-compact — his Settings default, unless the
@@ -682,6 +723,10 @@ pub(crate) async fn send_codex(
     let auto_compact = auto_compact_of(session, &log_dir);
     // Item 1216 slice 2: `ask_engine`, a helper on any engine, for this chat.
     spec.ask_engine = ask_engine_for(session, &log_dir, &spec.workspace);
+    let _helpers = spec
+        .ask_engine
+        .as_ref()
+        .map(|a| HelperStop::arm(&cancel, a.serve.dir.clone()));
     let engine = engine_for(&state, &chat_id, spec, Some(auto_compact));
     let approver = CodexApprover {
         pending: &state.gate.pending,

@@ -1327,18 +1327,27 @@ async fn mcp_approval(
     });
     let name = translate::tool_name(&item).unwrap_or_else(|| "mcp".into());
     let input = translate::tool_input(&item);
-    // The open row of this call: same name and input; else a row of its own.
-    let item_id = st
+    // The open row of this call: same name and input; else the one open row
+    // of that name (the arguments Codex announced may be spelled apart from
+    // `tool_params`); else a row of its own, closed below once decided, so
+    // it never spins on (review of 0735e416, finding 5).
+    let same_name: Vec<&String> = st
         .open
         .iter()
-        .filter(|(id, n)| **n == name && st.inputs.get(*id) == Some(&input))
-        .map(|(id, _)| id.clone())
-        .next()
-        .unwrap_or_else(|| {
-            let id = format!("codex-approval-{}", uuid::Uuid::new_v4());
-            st.announce(&id, &name, input.clone(), sink);
-            id
-        });
+        .filter(|(_, n)| **n == name)
+        .map(|(id, _)| id)
+        .collect();
+    let found = same_name
+        .iter()
+        .find(|id| st.inputs.get(**id) == Some(&input))
+        .or_else(|| (same_name.len() == 1).then(|| &same_name[0]))
+        .map(|id| (*id).clone());
+    let own_row = found.is_none();
+    let item_id = found.unwrap_or_else(|| {
+        let id = format!("codex-approval-{}", uuid::Uuid::new_v4());
+        st.announce(&id, &name, input.clone(), sink);
+        id
+    });
     let call = PendingCall {
         id: &item_id,
         name: &name,
@@ -1361,6 +1370,21 @@ async fn mcp_approval(
         }
         None => "cancel",
     };
+    if own_row {
+        st.open.remove(&item_id);
+        st.inputs.remove(&item_id);
+        let said = match action {
+            "accept" => "Approved; the call runs.",
+            "decline" => "Declined.",
+            _ => "Stopped before it was approved.",
+        };
+        sink.emit(TurnEvent::ToolResult {
+            tool_use_id: item_id,
+            name,
+            content: said.to_string(),
+            is_error: action != "accept",
+        });
+    }
     json!({ "action": action, "content": if action == "accept" { json!({}) } else { Value::Null } })
 }
 
@@ -2266,6 +2290,47 @@ mod tests {
             })
             .expect("his message is reported delivered");
         assert!(result < delivered, "after the row's result");
+    }
+
+    /// Item 1216 (review of 0735e416, finding 5): an MCP approval finds its
+    /// call's row even when Codex spelled the arguments apart, and a call
+    /// with no row gets one that closes once decided — no row spins on.
+    #[tokio::test]
+    async fn an_mcp_approval_reuses_its_row_or_closes_its_own() {
+        let fake = Fake::new("mcpapproval");
+        let engine = CodexEngine::new(spec(&fake, true));
+        let mut session = Session::new();
+        let approver = allow();
+        let cancel = CancellationToken::new();
+        let (out, events) = run(&engine, &mut session, "use docs", &cancel, &approver).await;
+        assert!(!out.is_error);
+        let asked = approver.asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 2);
+        assert_eq!(asked[0].0, "mcp_1", "the announced row is reused");
+        let own = asked[1].0.clone();
+        assert!(own.starts_with("codex-approval-"), "{own}");
+        let calls: Vec<&str> = events
+            .iter()
+            .filter_map(|e| match e {
+                TurnEvent::ToolCall { id, .. } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(calls, ["mcp_1", own.as_str()]);
+        for id in ["mcp_1", own.as_str()] {
+            assert!(
+                events.iter().any(|e| matches!(e,
+                    TurnEvent::ToolResult { tool_use_id, .. } if tool_use_id == id)),
+                "{id} never closed"
+            );
+        }
+        let answers = fake
+            .calls()
+            .into_iter()
+            .find_map(|c| c.get("mcp_answers").cloned())
+            .expect("the fake logged the answers");
+        assert_eq!(answers[0]["result"]["action"], "accept");
+        assert_eq!(answers[1]["result"]["action"], "accept");
     }
 
     #[tokio::test]

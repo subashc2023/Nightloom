@@ -50,6 +50,11 @@ pub struct AskEngineServe {
     pub dir: PathBuf,
     /// The chat's working folder: the helper reads there.
     pub cwd: PathBuf,
+    /// The helper's wall clock in seconds when the calling engine gives up
+    /// on a tool call sooner than the runner's own ([`cross::CROSS_WALL_MS`]):
+    /// a Gemini chat's ([`GEMINI_WALL_S`]). `None`: the runner's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall_s: Option<u64>,
 }
 
 impl AskEngineServe {
@@ -101,11 +106,20 @@ impl Attach {
     /// The ACP `session/new` / `load` / `resume` `mcpServers` list (measured
     /// 2026-12-11 against agy 1.5.27: each call then asks
     /// `session/request_permission`, the existing card's path).
+    ///
+    /// The helper's wall clock is held under agy's own tool-call limit
+    /// ([`GEMINI_WALL_S`]), so the runner's "stopped at its limit" report
+    /// reaches the chat before agy gives up on the call (review of
+    /// 0735e416, finding 2).
     pub fn acp_servers(&self) -> Value {
+        let serve = AskEngineServe {
+            wall_s: Some(GEMINI_WALL_S),
+            ..self.serve.clone()
+        };
         json!([{
             "name": crate::mcp_server::SERVER_NAME,
             "command": self.command,
-            "args": self.serve.server_args(),
+            "args": serve.server_args(),
             "env": [],
         }])
     }
@@ -136,6 +150,21 @@ pub fn agent_row_input(arguments: &Value) -> Value {
 /// clock and a minute more, so the runner's "stopped at its limit" report
 /// arrives before the engine gives up on the call.
 pub const TOOL_TIMEOUT_S: u64 = cross::CROSS_WALL_MS / 1000 + 60;
+
+/// How long agy (Antigravity's CLI) waits on one MCP tool call before it
+/// gives up on it. Measured 2026-12-11 against agy 1.5.29 with a fake tool
+/// that sleeps: at 180 s agy sent `notifications/cancelled` ("context
+/// deadline exceeded") and failed the call "timed out after 3m0s". Its
+/// `mcp_config.json` documents no timeout field, and the ACP entry has none.
+pub const GEMINI_TOOL_LIMIT_S: u64 = 180;
+
+/// A Gemini chat's helper wall clock: agy's limit less a minute, so the
+/// runner's own report arrives first — never past the runner's own clock.
+pub const GEMINI_WALL_S: u64 = {
+    let under = GEMINI_TOOL_LIMIT_S - 60;
+    let own = cross::CROSS_WALL_MS / 1000;
+    if under < own { under } else { own }
+};
 
 /// The tool.
 pub struct AskEngine {
@@ -210,6 +239,9 @@ impl Tool for AskEngine {
             let key = std::env::var_os("HOME")
                 .map(PathBuf::from)
                 .and_then(|h| cross::key_from_file(&h));
+            let wall_ms = serve
+                .wall_s
+                .map_or(cross::CROSS_WALL_MS, |s| s.saturating_mul(1000));
             cross::answer_until(
                 &serve.dir,
                 engine,
@@ -218,6 +250,7 @@ impl Tool for AskEngine {
                 "claude",
                 key.as_deref(),
                 Some(&flag),
+                wall_ms,
             )
         });
         let joined = tokio::select! {
@@ -240,6 +273,7 @@ mod tests {
         let s = AskEngineServe {
             dir: PathBuf::from("/logs/ask/abc"),
             cwd: PathBuf::from("/w"),
+            wall_s: None,
         };
         assert_eq!(AskEngineServe::parse(&s.to_arg()).unwrap(), s);
         let args = s.server_args();
@@ -281,6 +315,7 @@ mod tests {
             serve: AskEngineServe {
                 dir: "/d".into(),
                 cwd: "/w".into(),
+                wall_s: None,
             },
         };
         assert_eq!(
@@ -295,6 +330,15 @@ mod tests {
         assert_eq!(a.codex_entry(true)["tool_timeout_sec"], TOOL_TIMEOUT_S);
         assert_eq!(a.acp_servers()[0]["name"], "nightloom");
         assert_eq!(a.acp_servers()[0]["args"][1], "--ask-engine");
+        // Gemini's helper ends before agy's own limit; Codex's keeps the
+        // runner's clock (its argument carries no wall).
+        let gemini =
+            AskEngineServe::parse(a.acp_servers()[0]["args"][2].as_str().unwrap()).unwrap();
+        assert_eq!(gemini.wall_s, Some(GEMINI_WALL_S));
+        const { assert!(GEMINI_WALL_S < GEMINI_TOOL_LIMIT_S) };
+        let codex =
+            AskEngineServe::parse(a.codex_entry(true)["args"][2].as_str().unwrap()).unwrap();
+        assert_eq!(codex.wall_s, None);
     }
 
     #[tokio::test]
@@ -302,6 +346,7 @@ mod tests {
         let t = AskEngine::new(AskEngineServe {
             dir: std::env::temp_dir(),
             cwd: std::env::temp_dir(),
+            wall_s: None,
         });
         let c = CancellationToken::new();
         let e = t

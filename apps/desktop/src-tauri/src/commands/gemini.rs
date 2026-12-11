@@ -336,6 +336,10 @@ pub(crate) async fn send_gemini(
     )?;
     // Item 1216 slice 2: `ask_engine`, a helper on any engine, for this chat.
     spec.ask_engine = super::codex::ask_engine_for(session, &log_dir, &spec.workspace);
+    let _helpers = spec
+        .ask_engine
+        .as_ref()
+        .map(|a| super::codex::HelperStop::arm(&cancel, a.serve.dir.clone()));
     let engine = engine_for(&state, &chat_id, spec);
     let approver = commands::codex::CodexApprover {
         pending: &state.gate.pending,

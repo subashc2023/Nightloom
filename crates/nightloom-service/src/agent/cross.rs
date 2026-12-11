@@ -812,6 +812,49 @@ fn alive(pid: u32) -> bool {
     pid > 1 && unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
 }
 
+/// The extension of the file an `ask_engine` run keeps its process group
+/// in, under `<chat dir>/forks/`: `<pgid> <runner pid>`, removed at its end.
+pub const PGID_EXT: &str = "pgid";
+
+/// Kill every `ask_engine` helper still running for the chat whose
+/// directory is `dir` — the chat's Stop (item 1216, review of 0735e416,
+/// finding 1: Codex or agy may drop a call without telling the server, and
+/// the server outlives the turn). A group is killed only while its leader
+/// is still the runner's child, so a stale file (a crash) never kills a
+/// stranger that reused the number. Returns how many were killed.
+#[cfg(unix)]
+pub fn stop_helpers(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir.join(CROSS_DIR)) else {
+        return 0;
+    };
+    let mut killed = 0;
+    for path in entries.flatten().map(|e| e.path()) {
+        if path.extension().and_then(|x| x.to_str()) != Some(PGID_EXT) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut nums = text
+            .split_whitespace()
+            .filter_map(|w| w.parse::<u32>().ok());
+        if let (Some(pgid), Some(owner)) = (nums.next(), nums.next())
+            && pgid > 1
+            && owner > 1
+            && parent_of(pgid) == Some(owner)
+        {
+            kill_group(pgid);
+            killed += 1;
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+    killed
+}
+
+/// [`stop_helpers`] without process groups: nothing ever runs to stop.
+#[cfg(not(unix))]
+pub fn stop_helpers(_dir: &Path) -> usize {
+    0
+}
+
 /// `pid`'s parent, by `ps` (once, at the start of a run).
 #[cfg(unix)]
 fn parent_of(pid: u32) -> Option<u32> {
@@ -929,6 +972,13 @@ fn run_inner(
     let mut child = cmd.spawn()?;
     let pgid = child.id();
     let mut watcher = guard(std::process::id(), pgid).ok();
+    // An `ask_engine` run (a stop flag) names its group beside its stream,
+    // so the chat's Stop can kill it even when the engine never sends
+    // `notifications/cancelled` ([`stop_helpers`]; review of 0735e416).
+    let pgid_file = stop.map(|_| forks.join(format!("{stamp}-{tag}.{PGID_EXT}")));
+    if let Some(f) = &pgid_file {
+        let _ = std::fs::write(f, format!("{pgid} {}", std::process::id()));
+    }
     let stdout = child.stdout.take();
     let (tx, rx) = mpsc::channel::<String>();
     std::thread::spawn(move || {
@@ -987,6 +1037,9 @@ fn run_inner(
         reap_within(&mut child, EXIT_GRACE);
     }
     kill_group(pgid);
+    if let Some(f) = &pgid_file {
+        let _ = std::fs::remove_file(f);
+    }
     reap_within(&mut child, REAP_LIMIT);
     if let Some(w) = watcher.as_mut() {
         let _ = w.kill();
@@ -1145,10 +1198,12 @@ pub fn answer(
     claude: &str,
     key: Option<&str>,
 ) -> String {
-    answer_until(dir, engine, task, cwd, claude, key, None)
+    answer_until(dir, engine, task, cwd, claude, key, None, CROSS_WALL_MS)
 }
 
-/// [`answer`] that ends when `stop` is set (`ask_engine`, slice 2).
+/// [`answer`] that ends when `stop` is set (`ask_engine`, slice 2), on a
+/// wall clock of `wall_ms` (a Gemini chat's is under agy's own limit).
+#[allow(clippy::too_many_arguments)]
 pub fn answer_until(
     dir: &Path,
     engine: CrossEngine,
@@ -1157,6 +1212,7 @@ pub fn answer_until(
     claude: &str,
     key: Option<&str>,
     stop: Option<&std::sync::atomic::AtomicBool>,
+    wall_ms: u64,
 ) -> String {
     let brief = std::fs::read_to_string(dir.join(super::brief::BRIEF_FILE)).ok();
     let prompt = helper_prompt(brief.as_deref(), task);
@@ -1171,7 +1227,7 @@ pub fn answer_until(
             l.secret = key.map(str::to_string);
             // The window finds this run's stream by the task (live rows).
             l.key = Some(task_key(task));
-            match run_until(dir, &l, CROSS_WALL_MS, stop) {
+            match run_until(dir, &l, wall_ms, stop) {
                 Ok(o) => report(&o),
                 Err(e) => refusal(engine, &format!("its CLI would not start ({e})")),
             }
@@ -1649,6 +1705,52 @@ mod tests {
         };
         let _ = w.wait();
         assert!(status.is_some(), "the helper outlived its owner by 5 s");
+    }
+
+    /// Item 1216 (review of 0735e416, finding 1): Stop kills a helper named
+    /// in the chat's `forks/`, never a group whose leader is not the named
+    /// runner's child (a stale file), and clears both files.
+    #[cfg(unix)]
+    #[test]
+    fn stop_helpers_kills_the_named_group_and_never_a_stranger() {
+        let dir = scratch("stop-helpers");
+        let forks = dir.join(CROSS_DIR);
+        std::fs::create_dir_all(&forks).unwrap();
+        let spawn = || {
+            Command::new("/bin/sleep")
+                .arg("30")
+                .process_group(0)
+                .spawn()
+                .unwrap()
+        };
+        let mut ours = spawn();
+        let mut stranger = spawn();
+        std::fs::write(
+            forks.join(format!("a-claude.{PGID_EXT}")),
+            format!("{} {}", ours.id(), std::process::id()),
+        )
+        .unwrap();
+        // Named with another owner: its leader is not that process's child.
+        std::fs::write(
+            forks.join(format!("b-claude.{PGID_EXT}")),
+            format!("{} {}", stranger.id(), parent_pid()),
+        )
+        .unwrap();
+        assert_eq!(stop_helpers(&dir), 1);
+        let t = Instant::now();
+        while ours.try_wait().unwrap().is_none() {
+            assert!(t.elapsed() < Duration::from_secs(5), "ours outlived Stop");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            stranger.try_wait().unwrap().is_none(),
+            "a stranger was killed"
+        );
+        let _ = stranger.kill();
+        let _ = stranger.wait();
+        let left = std::fs::read_dir(&forks).unwrap().count();
+        assert_eq!(left, 0, "the pgid files stay");
+        assert_eq!(stop_helpers(&dir.join("missing")), 0);
     }
 
     /// Live, one small task per engine on his real logins (item 1216's

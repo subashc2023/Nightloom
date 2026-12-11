@@ -185,6 +185,14 @@ const ADD_FOLDER_INSTRUCTION: &str = " When the user asks you to look in a folde
 const REMEMBER_INSTRUCTION: &str =
     " To leave something for the user's long-term memory use remember.";
 
+/// A ChatGPT or Gemini chat's server (item 1216, `--ask-engine`): one line
+/// naming the one tool it serves and nothing else (review of 0735e416,
+/// finding 3: the chat server's text named tools this server has not).
+/// Static, so the engine's cached prefix never changes for it.
+const ASK_ENGINE_INSTRUCTIONS: &str = "Nightloom's tool: ask_engine, a read-only helper on another \
+     AI engine (claude, chatgpt, gemini or openrouter) that does a task you write in full and \
+     reports back.";
+
 /// What `initialize` says to a dream: the one tool, and when to call it —
 /// the instruction's own rule, restated where a host that surfaces server
 /// instructions will put it.
@@ -284,6 +292,9 @@ pub fn effect_of(cli_name: &str) -> Effect {
 fn instructions_for(tools: &[Box<dyn Tool>]) -> String {
     if tools.len() == 1 && tools[0].def().name == "propose_instructions" {
         return DREAM_INSTRUCTIONS.to_string();
+    }
+    if tools.len() == 1 && tools[0].def().name == crate::agent::ask_engine::TOOL_NAME {
+        return ASK_ENGINE_INSTRUCTIONS.to_string();
     }
     // The door's server (item 767): the four chat tools and nothing else.
     if tools
@@ -1547,9 +1558,12 @@ pub async fn serve_tools_noted(
     let note: Arc<str> = note.unwrap_or_default().into();
     let tools: Arc<Vec<Box<dyn Tool>>> = Arc::new(tools);
     let writer: SharedWriter = Arc::new(tokio::sync::Mutex::new(Box::new(writer)));
-    // One token for the life of the server, never cancelled: the CLI ends a
-    // call it no longer wants by ending the process, and every tool here
-    // either finishes in milliseconds or bounds itself (the fetch's 30s).
+    // One token for the life of the server, cancelled when the client goes
+    // (stdin closes): the CLI ends a call it no longer wants by ending the
+    // process, and every tool here either finishes in milliseconds or
+    // bounds itself (the fetch's 30s) — except `ask_engine`, whose helper
+    // would otherwise run on for its whole wall clock after a Codex or agy
+    // that dropped the call (item 1216, review of 0735e416, finding 1).
     let cancel = CancellationToken::new();
     // Each call's own token, by its request id (item 1216 slice 2): a
     // `notifications/cancelled` naming it cancels that call alone — the one
@@ -1625,9 +1639,12 @@ pub async fn serve_tools_noted(
         // accumulate a handle per call.
         while in_flight.try_join_next().is_some() {}
     }
-    // EOF: the client is done. Whatever is still running is allowed to
-    // finish and answer — a reply to a closed pipe costs nothing — rather
-    // than dropped mid-write.
+    // EOF: the client is done, so nobody waits on a call still running:
+    // each is cancelled (a tool that honours its token stops — the helper
+    // behind `ask_engine` is killed), then awaited, so a reply still goes
+    // out — to a closed pipe it costs nothing — rather than dropped
+    // mid-write.
+    cancel.cancel();
     while in_flight.join_next().await.is_some() {}
 }
 
@@ -2632,6 +2649,47 @@ mod tests {
         assert_eq!(of(&["--budget-dir", "/logs/ask/.."]), None);
     }
 
+    /// Item 1216 (review of 0735e416, finding 1): when the client's stdin
+    /// closes, a call still running is cancelled — a tool waiting on its
+    /// token ends at once rather than running out its own clock.
+    #[tokio::test]
+    async fn a_closed_stdin_cancels_the_calls_still_running() {
+        struct Waits(Arc<std::sync::atomic::AtomicBool>);
+        #[async_trait::async_trait]
+        impl Tool for Waits {
+            fn def(&self) -> ToolDef {
+                ToolDef {
+                    name: "waits".into(),
+                    description: "Waits for its token.".into(),
+                    input_schema: json!({"type": "object"}),
+                }
+            }
+            fn effect(&self) -> Effect {
+                Effect::ReadOnly
+            }
+            async fn call(&self, _: Value, cancel: &CancellationToken) -> Result<String, String> {
+                cancel.cancelled().await;
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok("stopped".into())
+            }
+        }
+        let saw = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let tools: Vec<Box<dyn Tool>> = vec![Box::new(Waits(Arc::clone(&saw)))];
+        let (client_side, server_side) = tokio::io::duplex(1 << 16);
+        let (sr, sw) = tokio::io::split(server_side);
+        let served = tokio::spawn(serve_tools(tools, sr, sw));
+        let (r, mut w) = tokio::io::split(client_side);
+        send(&mut w, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"waits","arguments":{}}}"#).await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!saw.load(std::sync::atomic::Ordering::SeqCst));
+        drop((r, w));
+        tokio::time::timeout(std::time::Duration::from_secs(5), served)
+            .await
+            .expect("the server ended once its stdin closed")
+            .unwrap();
+        assert!(saw.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
     /// Item 1216 slice 2: `--ask-engine <json>` serves `ask_engine` alone,
     /// and a `notifications/cancelled` for an unknown id is harmless.
     #[tokio::test]
@@ -2639,6 +2697,7 @@ mod tests {
         let serve_arg = crate::agent::ask_engine::AskEngineServe {
             dir: std::env::temp_dir(),
             cwd: std::env::temp_dir(),
+            wall_s: None,
         };
         let args = parse_args(&["--ask-engine".into(), serve_arg.to_arg()]).unwrap();
         assert_eq!(args.ask_engine.as_ref(), Some(&serve_arg));
@@ -2662,6 +2721,24 @@ mod tests {
             .filter_map(|t| t["name"].as_str())
             .collect();
         assert_eq!(names, [crate::agent::ask_engine::TOOL_NAME]);
+        // Its instructions name that tool and none it does not serve.
+        send(
+            &mut w,
+            r#"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{}}"#,
+        )
+        .await;
+        let init = recv(&mut lines).await;
+        let said = init["result"]["instructions"].as_str().unwrap();
+        assert_eq!(said, ASK_ENGINE_INSTRUCTIONS);
+        for absent in [
+            "fetch_page",
+            "WebFetch",
+            "playwright",
+            "browser",
+            "context_status",
+        ] {
+            assert!(!said.contains(absent), "{absent} named: {said}");
+        }
         send(&mut w, r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask_engine","arguments":{"engine":"nope","task":"x"}}}"#).await;
         let refused = recv(&mut lines).await;
         assert_eq!(refused["result"]["isError"], true);
@@ -3149,6 +3226,7 @@ mod tests {
             crate::agent::ask_engine::AskEngineServe {
                 dir: config.clone(),
                 cwd: config.clone(),
+                wall_s: None,
             },
         )));
         served.push(Box::new(crate::agent::budget::SetBudget::new(
