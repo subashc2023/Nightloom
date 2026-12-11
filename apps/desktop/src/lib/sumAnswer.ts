@@ -8,8 +8,10 @@
  */
 
 type Tok = { k: "num"; v: number; commas: boolean } | { k: "op"; v: string } | { k: "(" } | { k: ")" };
+// Item 1249 (his `SE = √((25/20) + 36/16) =` answered 3.5, the √ ignored): a root and a power are read too —
+// √ takes the factor after it (√(…), √2, √-x is no number), ^ binds tighter than × ÷ and from the right.
 
-const OPS: Record<string, string> = { "+": "+", "-": "-", "−": "-", "–": "-", "*": "*", "×": "*", "/": "/", "÷": "/" };
+const OPS: Record<string, string> = { "+": "+", "-": "-", "−": "-", "–": "-", "*": "*", "×": "*", "·": "*", "/": "/", "÷": "/", "^": "^", "√": "√" };
 
 function lex(src: string): Tok[] | null {
   const out: Tok[] = [];
@@ -54,17 +56,40 @@ export function evalSum(src: string): number | null {
   let p = 0;
   let bad = false;
   const peek = () => toks[p];
+  /** A sign or a root, then a power: -2^2 is -4, √9^2 … reads √(9^2). */
+  function factor(): number {
+    const t = toks[p];
+    if (t?.k === "op" && (t.v === "-" || t.v === "+")) {
+      p++;
+      const v = factor();
+      return t.v === "-" ? -v : v;
+    }
+    if (t?.k === "op" && t.v === "√") {
+      p++;
+      const v = factor();
+      if (v < 0) bad = true;
+      return Math.sqrt(v);
+    }
+    return power();
+  }
+  function power(): number {
+    const b = primary();
+    const t = peek();
+    if (!bad && t?.k === "op" && t.v === "^") {
+      p++;
+      const e = factor();
+      const v = b ** e;
+      if (!Number.isFinite(v)) bad = true;
+      return v;
+    }
+    return b;
+  }
   function primary(): number {
     const t = toks[p];
     if (!t) return ((bad = true), NaN);
     if (t.k === "num") {
       p++;
       return t.v;
-    }
-    if (t.k === "op" && (t.v === "-" || t.v === "+")) {
-      p++;
-      const v = primary();
-      return t.v === "-" ? -v : v;
     }
     if (t.k === "(") {
       p++;
@@ -77,10 +102,10 @@ export function evalSum(src: string): number | null {
     return NaN;
   }
   function term(): number {
-    let v = primary();
+    let v = factor();
     for (let t = peek(); !bad && t && t.k === "op" && (t.v === "*" || t.v === "/"); t = peek()) {
       p++;
-      const r = primary();
+      const r = factor();
       if (t.v === "/" && r === 0) bad = true;
       v = t.v === "*" ? v * r : v / r;
     }
@@ -118,7 +143,7 @@ export function formatSum(v: number, commas = false): string | null {
 }
 
 /** The characters a sum may hold — the expression is the longest run of these before the `=`. */
-const SUM_CHARS = /[0-9.,+\-−–*×÷/() \t]+$/;
+const SUM_CHARS = /[0-9.,+\-−–*×·÷/^√() \t]+$/;
 
 /**
  * The ghost answer for `text` with the caret at `caret`: the text before the caret on its line ends in `=` (one
@@ -150,9 +175,12 @@ export function sumGhost(text: string, caret: number = text.length): string | nu
   // A sum glued to a word is not one: "a1 + 2 =" is not a sum of 1 and 2.
   const at = before.length - run.length;
   if (!lead && at > 0 && /[\p{L}\p{N}_]/u.test(before[at - 1]!)) return null;
+  // Item 1249: nor one glued to what it does not read — "x^2 + 3 =", "3! + 2 =", "a_1 + 2 =", "∛8 + 1 =": no
+  // answer beats a wrong one.
+  if (/[\^!_∛∜]/.test(before.slice(0, at).trimEnd().slice(-1))) return null;
   const expr = run.slice(lead.length).trim();
   // At least one operator between two operands: "5 =" or "-5 =" is no sum.
-  if (!/[0-9)]\s*[+\-−–*×÷/]\s*[-−–(]?\s*[0-9.(]/.test(expr)) return null;
+  if (!/[0-9)]\s*[+\-−–*×·÷/^]\s*[-−–(√]?\s*[0-9.(√]/.test(expr) && !/^√/.test(expr)) return null;
   const v = evalSum(expr);
   if (v === null) return null;
   const answer = formatSum(v, /\d,\d{3}/.test(expr));

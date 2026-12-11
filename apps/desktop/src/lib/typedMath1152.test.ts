@@ -23,8 +23,10 @@ describe("item 1152: his three lines", () => {
   it("c. the whole-line formula still converts", () => {
     expect(got("c. 2^31/2^12 = 2^19")).toEqual([["2^31/2^12 = 2^19", "\\frac{2^{31}}{2^{12}} = 2^{19}"]]);
   });
-  it("the sum ghost never takes these lines (so the bar does not wait on it)", () => {
-    for (const l of ["b. 2GB/4KB which is 2^31/2^12=", "b. 2GB/4KB which is 2^31/2^12 =", "2^31/2^12="]) expect(sumGhost(l)).toBeNull();
+  // 1249: the sum answer now reads ^, so these lines get their (correct) answer; the bar waits only while it shows and
+  // offers the formula after Tab or Escape (sumMathBar1135.dom.test.ts, the 1249 block).
+  it("the sum ghost answers these lines correctly (2^31/2^12 = 524288)", () => {
+    for (const l of ["b. 2GB/4KB which is 2^31/2^12=", "b. 2GB/4KB which is 2^31/2^12 =", "2^31/2^12="]) expect(sumGhost(l)?.trim()).toBe("524288");
   });
 });
 

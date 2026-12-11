@@ -88,3 +88,29 @@ describe("1135: the maths bar comes back once the sum's answer is dismissed", ()
     expect(document.querySelector(".tm-bar")).not.toBeNull();
   });
 });
+
+describe("1249: a power sum (^ now answered) still gets the maths offer once the answer is dealt with", () => {
+  async function start(): Promise<void> {
+    mounted.push(mount(Composer, { target: document.body, props: {} }));
+    await settle();
+    type("b. 2GB/4KB which is 2^31/2^12=");
+    await settle(250);
+    expect(shownSum()?.ghost.trim()).toBe("524288");
+    expect(document.querySelector(".tm-bar")).toBeNull();
+  }
+  it("Escape: the answer goes, the bar offers the formula", async () => {
+    await start();
+    box().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await settle(250);
+    expect(shownSum()).toBeNull();
+    expect(document.querySelector(".tm-bar .tm-src")?.textContent).toContain("2^31/2^12=");
+  });
+  it("Tab: the answer goes in, the bar offers the whole formula with it", async () => {
+    await start();
+    box().dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    await settle(250);
+    expect(shownSum()).toBeNull();
+    expect(box().value).toMatch(/2\^31\/2\^12= ?524288$/);
+    expect(document.querySelector(".tm-bar .tm-src")?.textContent).toMatch(/2\^31\/2\^12= ?524288/);
+  });
+});
