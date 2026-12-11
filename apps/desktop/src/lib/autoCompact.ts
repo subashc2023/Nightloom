@@ -39,6 +39,19 @@ export function liveCompaction(events: readonly SessionEvent[]): HandOff | null 
   return null;
 }
 
+/** Item 1252: the service's own characters per token for a seed (`SEED_CHARS_PER_TOKEN` in
+ *  compact_telemetry.rs, the Compact price's next-send estimate); it runs high, offsetting the
+ *  system prompt the seed leaves out. */
+export const SEED_CHARS_PER_TOKEN = 3;
+
+/** Item 1252: what the next request carries while the chat sits on its live compaction with no
+ *  measured reply since — the seed's size, an estimate; null when no compaction is live. Callers ask
+ *  only once no reply after the compaction reported usage (the first one's real figure wins). */
+export function seedTokens(events: readonly SessionEvent[]): number | null {
+  const h = liveCompaction(events);
+  return h ? Math.ceil(h.brief.length / SEED_CHARS_PER_TOKEN) : null;
+}
+
 /** Item 1113: the chat lives on a compaction it has had no reply since — its next request carries the
  *  ledger, so no hand-off card is due in it whatever the full chat's last reading said. */
 export function freshlyCompacted(events: readonly SessionEvent[]): boolean {

@@ -18,6 +18,7 @@
  * Filament IV header reads from the chat's log.
  */
 import type { SessionEvent } from "../lib/types";
+import { liveCompaction, SEED_CHARS_PER_TOKEN } from "../lib/autoCompact";
 
 export type Look = "filament" | "classic";
 export const LOOK_KEY = "nightloom.remote.look";
@@ -89,12 +90,18 @@ export interface ContextLine {
   used: number | null;
   /** When the prompt cache expires, ms epoch; null when the log has no clock. */
   warmUntil: number | null;
+  /** Item 1252: `used` is the live compaction seed's estimate (no reply since reported usage). */
+  estimated?: boolean;
 }
 
 const TTL_MS: Record<string, number> = { "5m": 5 * 60_000, "1h": 60 * 60_000 };
 
 export function contextLine(events: readonly SessionEvent[], live: readonly boolean[]): ContextLine {
+  // Item 1252: a reply before the live compaction measured the full chat, not what the next request
+  // carries — stop there and read the seed's size, as the desktop's `contextUsed` does.
+  const compacted = liveCompaction(events);
   for (let i = events.length - 1; i >= 0; i--) {
+    if (compacted && i === compacted.index) return { used: Math.ceil(compacted.brief.length / SEED_CHARS_PER_TOKEN), warmUntil: null, estimated: true };
     if (live[i] === false) continue;
     const e = events[i] as SessionEvent & {
       usage?: { input_tokens: number; output_tokens: number } | null;

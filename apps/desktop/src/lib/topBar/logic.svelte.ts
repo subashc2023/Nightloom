@@ -4,7 +4,7 @@
 import { paceWarn, WARN_PCT } from "../pace";
 import { dialWindow, staleTag, stopLine, type DialFigures } from "../planDials";
 import { codexChip, engineDials, enginePlan } from "../codexPlan";
-import { addToast, app, chatMode, contextUsed, currentTodos, liveFlags, latestSubagents, subagentsOfTurn, liveChats, openSession, chatThread, asideReads, type Aside } from "../state.svelte";
+import { addToast, app, chatMode, contextSeeded, contextUsed, currentTodos, liveFlags, latestSubagents, subagentsOfTurn, liveChats, openSession, chatThread, asideReads, type Aside } from "../state.svelte";
 import { touchedUntil } from "../keepWarm";
 import { keepWarm } from "../keepWarm.svelte";
 import { cacheState } from "../cache";
@@ -183,7 +183,8 @@ export function topBarLogic(props: () => TopBarLogicProps) {
       ? liveFor(liveContextOf(app.activeSessionId), lastLoggedTurn(app.events)?.startedAt ?? null)
       : null,
   );
-  const liveEst = $derived(liveCtx != null && liveCtx.estimate > 0);
+  // Item 1252: right after a compaction the figure is the seed's estimate (`~`, dimmed) until its first reply.
+  const liveEst = $derived((liveCtx != null && liveCtx.estimate > 0) || (!aside && liveCtx == null && contextSeeded()));
   let landFlash = $state(false);
   let wasLive = false;
   $effect(() => {

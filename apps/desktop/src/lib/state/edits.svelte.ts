@@ -3,7 +3,7 @@ import * as api from "../api";
 import { isCodex, offReason } from "../engineCaps";
 import { isMac } from "../platform";
 import { hasUsage } from "../replyFooter";
-import { liveCompaction } from "../autoCompact";
+import { liveCompaction, seedTokens } from "../autoCompact";
 import { enqueueMessage, nextQueueId, nextAttachmentId } from "../drafts.svelte";
 import { contextOf } from "../chatContext.svelte";
 import { aimOf, indexOfAim, type Aim } from "../aim";
@@ -624,7 +624,14 @@ function unshowName(id: string, had: string | null | undefined): void {
  */
 export function contextUsed(): number | null {
   const u = app.liveUsage ?? lastAssistantUsage();
-  return u ? u.input_tokens + u.output_tokens : null;
+  // Item 1252: right after a compaction no reply has measured the new prefix — read the seed's size
+  // (an estimate, `contextSeeded`) rather than nothing; the first reply's real figure replaces it.
+  return u ? u.input_tokens + u.output_tokens : seedTokens(app.events);
+}
+
+/** Item 1252: `contextUsed` is the compaction seed's estimate (no reply since has reported usage). */
+export function contextSeeded(): boolean {
+  return app.liveUsage == null && lastAssistantUsage() == null && seedTokens(app.events) != null;
 }
 
 /**

@@ -3,7 +3,7 @@
 // one look binds to something the other does not. Moved verbatim from RightRail.svelte's script.
 import { codexRailRows, enginePlan } from "../codexPlan";
 import { ContextDrive } from "../contextDrive.svelte";
-import { addToast, app, asideReads, chatMode, asidesOf, chatAgentSession, contextUsed, currentTodos, type Aside } from "../state.svelte";
+import { addToast, app, asideReads, chatMode, asidesOf, chatAgentSession, contextSeeded, contextUsed, currentTodos, type Aside } from "../state.svelte";
 import * as api from "../api";
 import { figuresOf, trackOpenChatFigures } from "../chatFigures.svelte";
 import { modelName, spenderName, stackParts, type ScopedLimits, type SessionFigures } from "../usageFigures";
@@ -96,13 +96,14 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
     return contextOf(asideChat)?.used ?? null;
   });
   const af = $derived(column && aside ? asideFigures(aside, now, asideBase) : null);
-  /** Item 639: the dial's figure is an estimate (no turn kept its tokens). */
-  const est = $derived(af?.estimated ?? null);
   const liveCtx = $derived(
     column && !aside && app.busy && app.live != null
       ? liveFor(liveContextOf(app.activeSessionId), lastLoggedTurn(app.events)?.startedAt ?? null)
       : null,
   );
+  /** Item 639: the dial's figure is an estimate (no turn kept its tokens). */
+  // Item 1252: the main chat's figure is the compaction seed's estimate until its first reply.
+  const est = $derived(af ? af.estimated : column && !liveCtx ? contextSeeded() : null);
   /** Context: the next request's prefix over the window (the top bar's gauge's figures). */
   const used = $derived(column ? (af ? af.used : liveCtx ? liveTokens(liveCtx) : contextUsed()) : null);
   const limit = $derived(app.connection?.contextLimit ?? (aside && asideChat ? contextOf(asideChat)?.limit || null : null));

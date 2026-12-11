@@ -3275,7 +3275,7 @@
       return {
         head: `Context & ${ownPlan.name} plan`,
         stale: null,
-        ctx: ctxLine.used !== null ? { used: ctxLine.used, limit: ctxLimit, estimated: false, agents: 0 } : null,
+        ctx: ctxLine.used !== null ? { used: ctxLine.used, limit: ctxLimit, estimated: !!ctxLine.estimated, agents: 0 } : null,
         ...engineDials(ownPlan, now),
         stop: stopLine(rail?.limits),
         spend: null,
@@ -3283,7 +3283,7 @@
     return {
       head: "Context & plan",
       stale: p ? staleTag(p, now) : null,
-      ctx: ctxLine.used !== null ? { used: ctxLine.used, limit: ctxLimit, estimated: false, agents: 0 } : null,
+      ctx: ctxLine.used !== null ? { used: ctxLine.used, limit: ctxLimit, estimated: !!ctxLine.estimated, agents: 0 } : null,
       five: p ? dialWindow(p.five_hour, p.five_hour_resets_at, usage?.pace?.five_hour, now) : null,
       week: p ? dialWindow(p.seven_day, p.seven_day_resets_at, usage?.pace?.seven_day, now) : null,
       stop: stopLine(rail?.limits),
@@ -4514,7 +4514,7 @@
       >
         {#if ctxLine.used !== null}
           <span class="ctx-k">Context</span>
-          <b class="ctx-v">{kTokens(ctxLine.used)}</b>
+          <b class="ctx-v">{ctxLine.estimated ? "~" : ""}{kTokens(ctxLine.used)}</b>
           {#if ctxLimit}<span class="ctx-k">of {kTokens(ctxLimit)}</span>{/if}
         {/if}
         <span class="spacer"></span>
