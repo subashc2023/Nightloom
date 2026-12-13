@@ -19,9 +19,12 @@ import { diagramBlock } from "./diagramBlock";
 import { evidenceBlock } from "./evidenceBlock";
 import { openRefAt, refTag } from "./refTag";
 import { localLinks } from "./localLink";
+import { texCommas } from "./texCommas";
 
 marked.use(math);
 marked.use(tilde);
+// Item 1258: `$19{,}017.67` in prose reads $19,017.67.
+marked.use(texCommas);
 // Item 1155: a local path with spaces is still a link or an image (`![Exam](/x/Exam 4.pdf)` drew as raw text).
 marked.use(localLinks);
 // Item 821: a ```mermaid or ```svg block is a diagram placeholder in every markdown surface (diagrams.ts draws it).
@@ -188,6 +191,7 @@ export function paragraphFileTargets(src: string): { written: string; path: stri
 const phoneMarked = new Marked();
 phoneMarked.use(math);
 phoneMarked.use(tilde);
+phoneMarked.use(texCommas);
 phoneMarked.use(localLinks);
 phoneMarked.use(localImageAsText);
 // Item 770: a ```html page block is a page, drawn where it stands (replyPages.ts mounts it).
@@ -223,6 +227,7 @@ export function renderMarkdown(src: string, opts: { breaks?: boolean; localImage
 const replyMarked = new Marked();
 replyMarked.use(math);
 replyMarked.use(tilde);
+replyMarked.use(texCommas);
 // Item 1155: a local path with spaces is still a link or an image.
 replyMarked.use(localLinks);
 // Item 670: in a reply, bold, italics and strikethrough stay on one line.
