@@ -3060,6 +3060,32 @@
   $effect(() => {
     if (busy) sending = false;
   });
+  /*
+   * Item 1262 (his report, 2:06 PM Dec 14): Send ringed ~10 s with the box
+   * already cleared and no bubble — the turn's reconnect waited on a
+   * just-updated CLI's first run. A send that has not started its turn
+   * after a second says so in words above the box, with the seconds, until
+   * the turn starts or the send gives up; never a silent ring.
+   */
+  let sendWaitSecs = $state(0);
+  $effect(() => {
+    if (!sending || busy) {
+      sendWaitSecs = 0;
+      return;
+    }
+    const t0 = Date.now();
+    const id = setInterval(() => (sendWaitSecs = Math.floor((Date.now() - t0) / 1000)), 250);
+    return () => clearInterval(id);
+  });
+  const sendWaitLine = $derived(
+    !sending || busy || sendWaitSecs < 1
+      ? null
+      : waitingForConversion
+        ? `Your message waits for its files to convert — ${sendWaitSecs} s. It sends when they are ready.`
+        : app.connecting
+          ? `Reconnecting before your message goes — ${sendWaitSecs} s (a just-updated CLI or a newer instructions file is read first). It sends the moment that is done.`
+          : `Getting the chat ready before your message goes — ${sendWaitSecs} s. It sends the moment that is done.`,
+  );
   /** Send's hover plus, at fold 2+, the token estimate. sendTip returns
    *  { text, keys }; adding a string to it showed "[object Object]" (his
    *  report, 2026-11-11). */
@@ -4855,6 +4881,10 @@
       <span class="lost-paste-text">{lostPaste.text}</span>
       <button type="button" class="lost-paste-x" aria-label="Close this note" onclick={() => (lostPaste = null)}>×</button>
     </div>
+  {/if}
+  {#if sendWaitLine}
+    <!-- Item 1262: why Send is still waiting, in words. -->
+    <div class="lost-paste send-wait" role="status"><span class="lost-paste-text">{sendWaitLine}</span></div>
   {/if}
   {#if handedNext}
     <div class="handoff handoff-min" role="status" aria-label="This chat was handed off">

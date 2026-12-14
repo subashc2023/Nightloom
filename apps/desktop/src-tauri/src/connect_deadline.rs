@@ -327,6 +327,70 @@ where
     }
 }
 
+/// Item 1262: how often [`rewarm_on_change`] looks at the binary's file.
+pub const REWARM_EVERY: Duration = Duration::from_secs(30);
+
+/// Item 1262: the binary a connect last probed (the record's own name for
+/// it, else `fallback`) and the identity of the file it runs now, when no
+/// probe on disk answers for that file and it is not the file last tried
+/// (`tried`) — the CLI was updated while the app ran. `None`: nothing to do.
+fn changed_since_probe(
+    cache: &Path,
+    fallback: &str,
+    tried: Option<&(String, u64, u128)>,
+) -> Option<(String, (String, u64, u128))> {
+    let record = read_record(cache);
+    let binary = record
+        .as_ref()
+        .map_or_else(|| fallback.to_string(), |r| r.binary.clone());
+    let resolved = nightloom_service::resolve_binary(&binary);
+    let now = identity(&resolved)?;
+    if tried == Some(&now) || recalled(record.as_ref(), &binary, &resolved).is_some() {
+        return None;
+    }
+    Some((binary, now))
+}
+
+/// Item 1262 (his report, 2:06 PM Dec 14): the CLI updated itself at
+/// 2:04 PM while the app ran, and the next Send's connect found a new file
+/// — not the one the launch's [`warm`] probed — so it waited 10.3 s on the
+/// first `--version` of the fresh copy (macOS's first-run cost, item 231)
+/// with Send ringed and no bubble. So while the app runs, the file the
+/// binary resolves to is looked at every [`REWARM_EVERY`]; a new one is
+/// probed in the background and remembered under the name connects use,
+/// and the next connect answers from that record at once. A file whose
+/// probe failed is not retried until it changes again (a broken binary
+/// still fails at connect).
+pub async fn rewarm_on_change<F, Fut>(cache: Option<PathBuf>, fallback: String, run: F)
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Probed, String>>,
+{
+    let Some(cache) = cache else { return };
+    let mut tried: Option<(String, u64, u128)> = None;
+    loop {
+        tokio::time::sleep(REWARM_EVERY).await;
+        let Some((binary, now)) = changed_since_probe(&cache, &fallback, tried.as_ref()) else {
+            continue;
+        };
+        tried = Some(now);
+        let started = Instant::now();
+        let outcome = run(binary.clone()).await;
+        if let Ok(p) = &outcome {
+            remember(&cache, &binary, p);
+        }
+        if let Some(log) = log_path() {
+            let line = format!(
+                "{} rewarm_probe: {} total {} ms (the binary's file changed)",
+                chrono::Utc::now().to_rfc3339(),
+                if outcome.is_ok() { "ok" } else { "error" },
+                started.elapsed().as_millis()
+            );
+            append(&log, &line);
+        }
+    }
+}
+
 /// At launch (nightshift item 256): run the binary Nightloom hands the CLI
 /// as its MCP server and hooks — this app's own executable — once, the
 /// way the CLI will, so a first-run cost the OS charges a new executable
@@ -477,6 +541,35 @@ mod tests {
         drop(held);
         // Released by its holder, the chat is lockable at once.
         assert!(chats.try_lock_focused().is_ok());
+    }
+
+    /// Item 1262: the watcher sees a binary whose file changed since the
+    /// probe on disk (a CLI update), under the record's own name for it;
+    /// nothing once that file is remembered or was already tried.
+    #[test]
+    fn a_changed_binary_is_seen_once_until_it_is_remembered() {
+        let dir = scratch("rewarm");
+        let bin = dir.join("claude");
+        std::fs::write(&bin, "v1").unwrap();
+        let bin_s = bin.to_string_lossy().into_owned();
+        let cache = dir.join("logs").join("claude-probe.json");
+        // No record: the fallback name, its file.
+        let (name, first) = changed_since_probe(&cache, &bin_s, None).unwrap();
+        assert_eq!(name, bin_s);
+        // Already tried (a probe that failed): not again.
+        assert!(changed_since_probe(&cache, &bin_s, Some(&first)).is_none());
+        // Remembered under a name connects use: nothing to do, whatever the fallback.
+        remember(&cache, &bin_s, &(bin_s.clone(), Some("1.0".into())));
+        assert!(changed_since_probe(&cache, "claude-not-on-path", None).is_none());
+        // The CLI updates itself: a new file under the record's name.
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&bin, "v2, longer").unwrap();
+        let (name, second) =
+            changed_since_probe(&cache, "claude-not-on-path", Some(&first)).unwrap();
+        assert_eq!(name, bin_s);
+        assert_ne!(second, first);
+        remember(&cache, &bin_s, &(bin_s.clone(), Some("2.0".into())));
+        assert!(changed_since_probe(&cache, &bin_s, None).is_none());
     }
 
     /// Item 231: the first probe of a file is waited for and remembered;

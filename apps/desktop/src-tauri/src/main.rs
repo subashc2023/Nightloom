@@ -1561,6 +1561,13 @@ fn main() {
                 AGENT_BINARY.to_string(),
                 |b: String| async move { agent_version(&b).await },
             ));
+            // Item 1262: and again whenever the CLI updates itself while
+            // the app runs, so the next Send's connect never pays it.
+            tauri::async_runtime::spawn(connect_deadline::rewarm_on_change(
+                connect_deadline::probe_cache_path(),
+                AGENT_BINARY.to_string(),
+                |b: String| async move { agent_version(&b).await },
+            ));
             // Item 256: and the binary it hands the CLI as its MCP server
             // and hooks — this one — run once the way the CLI runs it.
             if let Ok(exe) = std::env::current_exe() {
