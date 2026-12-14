@@ -1456,6 +1456,58 @@ function pushSent(message: SessionEvent & { event: "user_message" }): void {
   }
   app.events = [...app.events, message];
 }
+/** `sendAgent`'s optimistic entry for what he sent. */
+function sentMessage(text: string, images: ImageInput[], documents: DocumentInput[], files: FileInput[]): SessionEvent & { event: "user_message" } {
+  return {
+    event: "user_message",
+    text,
+    // Same omission as `send`: the backend logs no key for an empty list,
+    // and the optimistic entry should project as the re-synced one will.
+    ...(images.length > 0 ? { images } : {}),
+    ...(documents.length > 0 ? { documents } : {}),
+    at: new Date().toISOString(),
+    // Item 515: the files' names, so a file-only send is not an empty pill.
+    ...(files.length > 0 ? { sending_files: files.map((f) => f.name) } : {}),
+  };
+}
+
+/**
+ * Item 1262: his message drawn before `sendAgent`'s reconnect, or null when
+ * it is not drawn early: a send for a chat not on screen or one already
+ * running (535f decides those after the reconnect), and an edit's resend,
+ * whose echo `pushSent` puts in place of the edited message.
+ */
+function pushEarly(
+  text: string,
+  images: ImageInput[],
+  documents: DocumentInput[],
+  files: FileInput[],
+  target: { chat: string; project: string | null } | null,
+): SessionEvent | null {
+  if (editEcho !== null || app.busy) return null;
+  if (target && (app.activeSessionId !== target.chat || (app.project?.id ?? null) !== target.project)) return null;
+  const msg = sentMessage(text, images, documents, files);
+  app.events = [...app.events, msg]; // raw (1186): a new array
+  return msg;
+}
+
+/** Item 1262: the early entry off the log — the turn did not start here. */
+function dropEarly(early: SessionEvent | null): void {
+  if (early && app.events.includes(early)) app.events = app.events.filter((e) => e !== early);
+}
+
+/** Item 1262: the sent message in the early entry's place (it may carry
+ *  the asides' or a dismissal's note now), or pushed as before when none
+ *  was drawn or a re-read of the log during the reconnect replaced it. */
+function settleEarly(early: SessionEvent | null, message: SessionEvent & { event: "user_message" }): void {
+  const at = early ? app.events.indexOf(early) : -1;
+  if (at < 0) {
+    pushSent(message);
+    return;
+  }
+  app.events = app.events.map((e, i) => (i === at ? message : e)); // raw (1186): a new array
+}
+
 /** The chats a turn is starting in on screen (535f, 535-1): from the top
  *  of `sendAgent` — which `sendInChat`'s on-screen path reaches with no
  *  await between — until the turn is the window's (`app.busy`) or has
@@ -2791,10 +2843,16 @@ async function sendAgent(
   const started = () => {
     if (startChat && startingIn.get(startChat) === mine) startingIn.delete(startChat);
   };
+  // Item 1262: his message is on screen at once — the reconnect below took
+  // 10 s on 2026-12-14 with the box already cleared and nothing drawn.
+  // Replaced by the sent message after it (`settleEarly`), or taken off if
+  // the turn never starts here (his words go back to the box as before).
+  const early = pushEarly(text, images, documents, files, target);
   // A changed layer is taken at the first cold turn (backlog 174).
   try {
     await layersBeforeTurn();
   } catch (e) {
+    dropEarly(early);
     started();
     throw e;
   }
@@ -2806,6 +2864,7 @@ async function sendAgent(
   if (target) {
     const onScreen = app.activeSessionId === target.chat && (app.project?.id ?? null) === target.project;
     if (!onScreen || app.busy || !app.connection) {
+      dropEarly(early);
       started();
       await elsewhere?.(onScreen);
       return;
@@ -2830,17 +2889,7 @@ async function sendAgent(
   // Item 1260: what the turn resumes, for judging its first round the
   // moment it arrives — before his message joins the log.
   const missAtSend = { base: turnBase(app.events), keyChosen: keyChangeAtSend(), chat: missChat, done: false };
-  pushSent({
-    event: "user_message",
-    text,
-    // Same omission as `send`: the backend logs no key for an empty list,
-    // and the optimistic entry should project as the re-synced one will.
-    ...(images.length > 0 ? { images } : {}),
-    ...(documents.length > 0 ? { documents } : {}),
-    at: new Date().toISOString(),
-    // Item 515: the files' names, so a file-only send is not an empty pill.
-    ...(files.length > 0 ? { sending_files: files.map((f) => f.name) } : {}),
-  });
+  settleEarly(early, sentMessage(text, images, documents, files));
   // A council turn (nightshift backlog 149): the seats run first, each a
   // row in Running tasks (their `subagent_status` rows arrive on the
   // ordinary `turn-event`), and the chair's reply streams as the turn's
