@@ -69,6 +69,22 @@ function handOffUndone(events: SessionEvent[], at: number): boolean {
   return false;
 }
 
+/** The markers between the reply at `prev` and index `at`: a rewind, or a
+ *  change he chose (item 699's set, 1253's hand-off). */
+function markersBetween(events: SessionEvent[], live: boolean[], prev: number, at: number): { rewound: boolean; chosen: boolean } {
+  let rewound = false;
+  let chosen = false;
+  for (let i = prev + 1; i < at; i++) {
+    const e = events[i];
+    if (e.event === "rewind") rewound = true;
+    else if (live[i] && CHOSEN.has(e.event)) chosen = true;
+    // Item 1253: a hand-off or compaction between the two replies gave the chat a new prefix by his
+    // choice (its first send writes the seed) — unless an Undo resumed the session it left.
+    else if (live[i] && e.event === "hand_off" && !handOffUndone(events, i)) chosen = true;
+  }
+  return { rewound, chosen };
+}
+
 /**
  * The turn's first round, read off the log: `before` is how many
  * assistant messages the log held when the turn was sent, so the turn's
@@ -103,16 +119,9 @@ export function turnRead(events: SessionEvent[], before: number): RoundRead | nu
   if (prev < 0) return null;
   const was = events[prev] as Reply;
   if (!was.usage) return null;
-  let rewound = false;
-  let chosen = false;
-  for (let i = prev + 1; i < at; i++) {
-    const e = events[i];
-    if (e.event === "rewind") rewound = true;
-    else if (live[i] && CHOSEN.has(e.event)) chosen = true;
-    // Item 1253: a hand-off or compaction between the two replies gave the chat a new prefix by his
-    // choice (its first send writes the seed) — unless an Undo resumed the session it left.
-    else if (live[i] && e.event === "hand_off" && !handOffUndone(events, i)) chosen = true;
-  }
+  const marks = markersBetween(events, live, prev, at);
+  const rewound = marks.rewound;
+  let chosen = marks.chosen;
   if (was.cache_key && first.cache_key) {
     const a = was.cache_key as unknown as Record<string, unknown>;
     const b = first.cache_key as unknown as Record<string, unknown>;
@@ -125,6 +134,62 @@ export function turnRead(events: SessionEvent[], before: number): RoundRead | nu
     rewound,
     chosen,
   };
+}
+
+/** Item 1260: what a turn about to be sent resumes — the newest live
+ *  reply's prompt, and the markers since it — taken at the send, so the
+ *  first round's read is judged the moment it arrives (seconds after Send),
+ *  not off the log at the run's end. */
+export interface TurnBase {
+  context: number;
+  rewound: boolean;
+  chosen: boolean;
+}
+
+/** Null on a chat's first turn (nothing to resume) or a reply with no usage. */
+export function turnBase(events: SessionEvent[]): TurnBase | null {
+  const live = liveFlags(events);
+  let prev = -1;
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (live[i] && events[i].event === "assistant_message") {
+      prev = i;
+      break;
+    }
+  }
+  if (prev < 0) return null;
+  const was = events[prev] as Reply;
+  if (!was.usage) return null;
+  return { context: was.usage.input_tokens, ...markersBetween(events, live, prev, events.length) };
+}
+
+/** A miss's facts before its price: what missed, what it read and wrote. */
+export type MissShape = Pick<MissFacts, "what" | "read" | "context" | "written">;
+
+/** Item 1260: the toast's facts for a turn's first round as it arrives
+ *  (`first_round`, else the round's `usage`), or null: it hit, he chose
+ *  the miss (a marker since the reply, or a pending setting that loses the
+ *  cache — `keyChosen`, the composer's `cacheLoss` at the send), nothing
+ *  to judge, or a host that reports no cache read. */
+export function firstRoundMiss(base: TurnBase | null, usage: Usage, keyChosen: boolean): MissShape | null {
+  if (!base || keyChosen || base.chosen || usage.cache_read_tokens == null) return null;
+  const read = usage.cache_read_tokens;
+  if (!isMiss(read, base.context)) return null;
+  return { what: base.rewound ? "rewind" : "turn", read, context: base.context, written: usage.cache_write_tokens ?? 0 };
+}
+
+/** Item 1260: the run-end fallback (a first round that never streamed —
+ *  the API engine, a whole round): `turnRead`'s miss, unpriced. */
+export function turnMiss(events: SessionEvent[], before: number): MissShape | null {
+  const r = turnRead(events, before);
+  if (!r || r.chosen || !isMiss(r.read, r.context)) return null;
+  return { what: r.rewound ? "rewind" : "turn", read: r.read, context: r.context, written: r.write };
+}
+
+/** Item 1260: what a first round's re-write cost, USD — the read at the
+ *  read rate plus the write at the write rate, the chip's rates (Rust's
+ *  `usage::rewrite_usd`, for `cache-miss.jsonl`, is the same rule). */
+export function rewriteUsd(read: number, written: number, rates: ChipRates): number {
+  return (read * rates.read + written * rates.write) / 1_000_000;
 }
 
 /** The context an aside resumes: the newest live reply's prompt (an aside
@@ -182,9 +247,12 @@ function whatWords(f: MissFacts): string {
 
 /**
  * The toast: `Cache missed on this turn (read 5%) — re-wrote 270k ·
- * ≈ $4.32 API · ≈ 6.5% of 5 h`. The cost is the one Claude Code reported
- * for the run (an API-price figure, not a bill); the plan share is
- * Nightloom's estimate from it at the rates fitted over lone replies.
+ * ≈ $4.32 API · ≈ 6.5% of 5 h`. ~~The cost is the one Claude Code reported
+ * for the run~~ (2026-12-14, item 1260: the run's cost was ~7× the miss)
+ * The cost is the miss's own re-write at the model's cache rates
+ * (`rewriteUsd`; a ping's is its one request's reported cost); an
+ * API-price figure, not a bill. The plan share is Nightloom's estimate
+ * from that cost at the rates fitted over lone replies.
  */
 export function missToast(f: MissFacts): string {
   const pct = f.context > 0 ? Math.round((f.read / f.context) * 100) : 0;

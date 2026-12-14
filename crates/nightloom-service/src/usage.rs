@@ -337,6 +337,15 @@ pub struct CacheRates {
     pub ratio_from: Option<String>,
 }
 
+/// What a first round's cache re-write cost at `r` (item 1260), USD: what
+/// it read back at the read rate plus what it wrote at the 1-hour write
+/// rate — the cache-miss toast's and `cache-miss.jsonl`'s price, one rule
+/// with the composer's chip (`cachePrice.ts`). The miss alone, never the
+/// whole run's cost, which counts every later round and its output.
+pub fn rewrite_usd(r: &CacheRates, read: u64, write: u64) -> f64 {
+    (read as f64 * r.read + write as f64 * r.write_1h) / 1_000_000.0
+}
+
 /// The model id as the rates table spells it: lower case, without a
 /// context-size suffix the CLI may append (`claude-opus-5-5[1m]`).
 pub fn rate_model(model: &str) -> String {
@@ -835,6 +844,23 @@ pub fn refresh() -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    /// Item 1260: 61k written and 3k read at $8 / $0.50 per MTok is
+    /// ≈ $0.49 — the miss, not the run.
+    #[test]
+    fn a_rewrite_is_priced_at_the_read_and_write_rates() {
+        let r = super::CacheRates {
+            model: "claude-opus-5-5".into(),
+            read: 0.5,
+            write_1h: 8.0,
+            write_5m: 6.25,
+            source: "rates",
+            pings: 0,
+            ratio_from: None,
+        };
+        let usd = super::rewrite_usd(&r, 3_000, 61_000);
+        assert!((usd - 0.4895).abs() < 1e-9, "{usd}");
+    }
+
     // ---- item 699: the next send's cache price ----
 
     fn ping(read: u64, write: u64, cost: f64, model: &str) -> crate::keep_warm::PingLine {

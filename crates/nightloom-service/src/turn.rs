@@ -73,6 +73,15 @@ pub enum TurnEvent {
     Usage {
         usage: Usage,
     },
+    /// The turn's first request, as soon as its `message_start` names what
+    /// it read and wrote of the prompt cache (item 1260; Claude Code engine
+    /// only): seconds after the send, where [`TurnEvent::Usage`] waits for
+    /// the round's end. Sent once per run, for the main thread's first
+    /// round; `output_tokens` is 0. The shell's cache-miss toast prices the
+    /// miss from it — the re-write, not the run.
+    FirstRound {
+        usage: Usage,
+    },
     /// The context a reply has built so far, live (nightshift backlog 590;
     /// Claude Code engine only). `exact_tokens` is the last exact figure —
     /// a round's `message_start` prompt, or its `message_delta` prompt plus

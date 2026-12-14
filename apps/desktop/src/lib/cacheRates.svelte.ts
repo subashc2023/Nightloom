@@ -6,13 +6,15 @@
  * read is no figure, never a guess.
  */
 import * as api from "./api";
-import { cacheEstimate, lastReply, ratesFromPrice, ratesFromWire, type ChipRates } from "./cacheCost";
+import { cacheEstimate, lastReply, ratesFromPrice, ratesFromWire, rewriteUsd, type ChipRates, type PlanEst } from "./cacheCost";
 import type { SessionEvent } from "./types";
 import { nextSendModel } from "./changeCost";
 import type { SeenModels } from "./modelSeen";
 
 const byModel = $state<Record<string, ChipRates | null>>({});
 const readAt: Record<string, number> = {};
+/** Item 1260: the read in flight per model, for a caller that must wait. */
+const reading: Record<string, Promise<void>> = {};
 const AGAIN_MS = 10 * 60_000;
 
 export function cacheRatesOf(model: string | null | undefined): ChipRates | null {
@@ -22,13 +24,45 @@ export function cacheRatesOf(model: string | null | undefined): ChipRates | null
 export async function loadCacheRates(model: string | null | undefined): Promise<void> {
   if (!model) return;
   const now = Date.now();
-  if (readAt[model] && now - readAt[model] < AGAIN_MS) return;
+  if (readAt[model] && now - readAt[model] < AGAIN_MS) return reading[model];
   readAt[model] = now;
+  reading[model] = (async () => {
+    try {
+      byModel[model] = ratesFromWire(await api.cacheRates(model));
+    } catch {
+      // Not in the app (a harness), or the read failed: no figure.
+    }
+  })();
+  return reading[model];
+}
+
+/**
+ * Item 1260: what a cache miss cost — its first round's re-write at the
+ * model's cache rates (one rule with the chip, `ratesForChat`), and that
+ * cost's share of the plan (`plan_estimate`, the fit the run's estimate
+ * uses). Either is null without rates or a fit: no figure, never the
+ * run's cost in its place.
+ */
+export async function missPrice(
+  model: string | null | undefined,
+  connection: Parameters<typeof ratesForChat>[1],
+  read: number,
+  written: number,
+): Promise<{ costUsd: number | null; est: PlanEst | null }> {
+  let rates: ChipRates | null;
+  if (connection?.engine === "claude-code") {
+    await loadCacheRates(model);
+    rates = cacheRatesOf(model);
+  } else rates = ratesFromPrice(connection?.price);
+  if (!rates) return { costUsd: null, est: null };
+  const costUsd = rewriteUsd(read, written, rates);
+  let est: PlanEst | null = null;
   try {
-    byModel[model] = ratesFromWire(await api.cacheRates(model));
+    est = await api.planEstimate(costUsd, model ?? null);
   } catch {
-    // Not in the app (a harness), or the read failed: no figure.
+    // Not in the app, or no fit yet: the dollars alone.
   }
+  return { costUsd, est };
 }
 
 /**

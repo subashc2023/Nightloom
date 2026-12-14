@@ -198,7 +198,9 @@ import { nextModel } from "./nextChatModel.svelte";
 import { runMenuCommand, menuInterceptors, providerPills, switchProvider, toggleEngine, pickerModels, switchModel, switchModelAt, loadContextLimits } from "./state/menu.svelte";
 import { rewindTo, rewindChoice, answerRewindConfirm, setAsideRewound, keepRewound, restoreRewound, keepRewindFiles, undoRestore, untrashRewound, askBeforeRewindingFiles } from "./state/rewind.svelte";
 import { addToast, TOAST_MS, ACTION_TOAST_MS, IMPORTANT_TOAST_MS, dismissToast, runToastAction, holdToast, releaseToast, copyToast, progressToast, updateToast, settleToast } from "./state/toasts.svelte";
-import { turnMissToast } from "./cacheCost";
+import { firstRoundMiss, lastReply, missToast, turnBase, turnMiss, type MissShape, type TurnBase } from "./cacheCost";
+import { missPrice } from "./cacheRates.svelte";
+import { cacheBuiltWith, cacheLoss, kindAtCache } from "./cache";
 import { inViewLane } from "./viewLane";
 import { pickDocuments } from "./pick";
 import { withNote } from "./asideNotes";
@@ -1917,6 +1919,11 @@ export interface TurnCtx {
    *  2026-09-30): its end off screen fills the wrap-up against this, not
    *  against whatever connection is on screen by then. */
   contextLimit?: number | null;
+  /** Item 1260: the cache-miss check of its first round — what it resumes
+   *  and whether a pending setting loses the cache, taken at the send; the
+   *  chat it was sent in; `done` once judged (at the first round, else at
+   *  the run's end), so one turn toasts once. */
+  miss?: { base: TurnBase | null; keyChosen: boolean; chat: string | null; done: boolean };
 }
 
 let turnKeys = 0;
@@ -2820,6 +2827,9 @@ async function sendAgent(
   // the next one, whose read the cache-miss toast tests at the turn's end.
   const repliesBefore = app.events.reduce((n, e) => n + (e.event === "assistant_message" ? 1 : 0), 0);
   const missChat = app.activeSessionId;
+  // Item 1260: what the turn resumes, for judging its first round the
+  // moment it arrives — before his message joins the log.
+  const missAtSend = { base: turnBase(app.events), keyChosen: keyChangeAtSend(), chat: missChat, done: false };
   pushSent({
     event: "user_message",
     text,
@@ -2860,6 +2870,7 @@ async function sendAgent(
     choice: choiceOf(app.draft),
     contextLimit: app.connection?.contextLimit ?? null,
     pendingKey,
+    miss: missAtSend,
   };
   fg = turn;
   firstTurnChat.chat = null; // item 615: a new turn, no stand-in yet
@@ -2988,9 +2999,12 @@ async function sendAgent(
     // Item 699: the turn's first round read under 80% of the context it
     // resumed — say what the miss cost. Only with the turn's own chat in
     // view (its log is the one read), never on a chat's first turn.
-    if (limitRes && !browsed && missChat && app.activeSessionId === missChat) {
-      const miss = turnMissToast(app.events, repliesBefore, limitRes.cost_usd, limitRes.plan_est);
-      if (miss) addToast(miss);
+    // Item 1260: judged at the first round as it arrived (`firstRoundArrived`);
+    // here only when none streamed, priced the same way — never twice.
+    if (limitRes && !browsed && missChat && app.activeSessionId === missChat && !turn.miss?.done) {
+      if (turn.miss) turn.miss.done = true;
+      const miss = turnMiss(app.events, repliesBefore);
+      if (miss) void toastMiss(miss, limitRes.model ?? lastReply(app.events)?.model ?? null);
     }
     // The meter's final figure, now that the chat exists and the hook's
     // last write is in (backlog 165, pass 2).
@@ -3392,7 +3406,45 @@ export function applyTurnEvent(ev: TurnEvent & { chat?: string }): void {
   }
   // Item 536: a row the turn could not take yet is tried again now-ish.
   if (fg) nudgeInjects(fg.key);
+  // Item 1260: the turn's first request — its cache read judged as it arrives.
+  if (fg && (ev.type === "first_round" || ev.type === "usage")) firstRoundArrived(fg, ev.usage);
   applyTurnEventTo(screenHost(), ev);
+}
+
+/**
+ * Item 1260: the cache-miss toast within seconds of Send, priced at the
+ * miss's re-write (his 2026-12-13 measurement: a toast 10 min late at the
+ * run's $3.41 for a $0.49 miss). The first of the turn's `first_round`
+ * (its `message_start`) or round `usage` judges it, once; shown only with
+ * the turn's chat in view, as at the run's end before.
+ */
+export function firstRoundArrived(turn: TurnCtx, usage: Usage): void {
+  const m = turn.miss;
+  if (!m || m.done) return;
+  m.done = true;
+  const f = firstRoundMiss(m.base, usage, m.keyChosen);
+  if (!f || app.parked || !m.chat || app.activeSessionId !== m.chat) return;
+  void toastMiss(f, app.turnModel ?? lastReply(app.events)?.model ?? null);
+}
+
+/** The miss's toast at its re-write price (`missPrice`). */
+async function toastMiss(f: MissShape, model: string | null): Promise<void> {
+  const price = await missPrice(model, app.connection, f.read, f.written);
+  addToast(missToast({ ...f, ...price }));
+}
+
+/** Item 1260: a pending setting that loses the cache, as the composer's
+ *  chip reads it (`cacheLoss`, backlog 408) — the miss it brings is his. */
+function keyChangeAtSend(): boolean {
+  const built = cacheBuiltWith(app.events);
+  if (!built) return false;
+  return (
+    cacheLoss(built.key, app.draft, {
+      kind: declaredKind(app.events),
+      builtKind: kindAtCache(app.events),
+      apiModel: app.connection && app.connection.engine !== "claude-code" ? app.connection.model : undefined,
+    }).length > 0
+  );
 }
 
 /**
@@ -3409,6 +3461,8 @@ export function applyTurnEventTo(host: TurnHost, ev: TurnEvent & { chat?: string
     s.liveUsage = ev.usage;
     return;
   }
+  // Item 1260: read by the router (`firstRoundArrived`); nothing to draw.
+  if (ev.type === "first_round") return;
   // Item 590: the live context reading, per chat, for the column's dial.
   if (ev.type === "context_live") {
     noteContextLive(host.chat, ev);

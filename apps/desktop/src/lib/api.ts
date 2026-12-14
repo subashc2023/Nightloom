@@ -1733,6 +1733,12 @@ export function cacheRates(model: string): Promise<import("./cacheCost").CacheRa
   return invoke("cache_rates", { model });
 }
 
+/** Item 1260: a cost's share of the plan at the fitted rates
+ *  (`plan_estimate`), for the cache-miss toast's re-write; null with no fit. */
+export function planEstimate(costUsd: number, model: string | null): Promise<import("./cacheCost").PlanEst | null> {
+  return invoke("plan_estimate", { costUsd, model });
+}
+
 /** Item 1236: what a compaction has cost here (`compact_telemetry::price_facts`),
  *  for the cache-cold bar's "Compact (≈ $X)". */
 export function compactPrice(): Promise<import("./compactPrice").PriceFacts> {

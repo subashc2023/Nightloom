@@ -637,6 +637,8 @@ pub(crate) async fn ask_aside(
     // Item 727: the aside's prefix print and the cache-miss check, against
     // the chat's newest reply. Its log is read without waiting: busy (a
     // turn took the chat meanwhile) skips the check, never the answer.
+    // Item 1260: built under the chat's lock, priced and checked after it.
+    let mut miss_req = None;
     if !outcome.is_error
         && !cancel.is_cancelled()
         && let Some(first) = outcome.first_round
@@ -651,7 +653,7 @@ pub(crate) async fn ask_aside(
         }
         let spec = agent.spec();
         let other = fork.model != spec.model || fork.effort != spec.effort;
-        if let Some(req) = cache_miss::aside_request(
+        miss_req = cache_miss::aside_request(
             session,
             dir.as_deref(),
             &spec.workspace,
@@ -660,9 +662,22 @@ pub(crate) async fn ask_aside(
             first.cache_read_tokens.unwrap_or(0),
             outcome.cost_usd,
             other,
-        ) {
-            crate::commands::cli::check_request(&app, req);
+        )
+        .map(|req| (req, first.cache_write_tokens.unwrap_or(0)));
+    }
+    if let Some((mut req, write)) = miss_req {
+        // Item 1260: a miss's line is priced as its toast is — the first
+        // round's re-write at the aside model's cache rates, not the run.
+        if (req.read as f64) < nightloom_service::cache_miss::HIT_SHARE * req.context as f64 {
+            req.cost_usd = crate::commands::usage::rewrite_usd(
+                &state,
+                outcome.model.as_deref(),
+                req.read,
+                write,
+            )
+            .await;
         }
+        crate::commands::cli::check_request(&app, req);
     }
     // Item 1057 (his "saving more data in general seems preferred"): every
     // aside request's record, on disk beside the chat — its tokens, the

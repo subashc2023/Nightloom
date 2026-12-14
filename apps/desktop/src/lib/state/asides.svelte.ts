@@ -20,7 +20,8 @@ import { type Segment, app, closeThinking, applyToSegments } from "../state.svel
 import { findCall } from "./segments.svelte";
 import { limitPauseFrom, type LimitPause } from "../limit";
 import { addToast } from "./toasts.svelte";
-import { lastPrompt, missToastFor } from "../cacheCost";
+import { isMiss, lastPrompt, missToastFor } from "../cacheCost";
+import { missPrice } from "../cacheRates.svelte";
 import { cleanChanges, type AsideChange } from "../asideNotes";
 import { addAsideNote } from "../asideNotes.svelte";
 import { pickDocuments } from "../pick";
@@ -644,16 +645,15 @@ async function runAsideInner(
     // chat's own push, named as its aside (the backend sends nothing while he is at the Mac).
     if (!t.error && chat && extractAsk(res.answer)) pushAsideQuestion(chat);
     // Item 699: its first round read under 80% of that — what the miss cost.
-    if (!res.is_error && res.first_read != null) {
-      const miss = missToastFor({
-        what: "aside",
-        read: res.first_read,
-        context: resumed,
-        written: res.first_write ?? 0,
-        costUsd: res.cost_usd,
-        est: res.plan_est,
+    // Item 1260: priced at its first round's re-write (the aside model's
+    // cache rates), not the aside's whole run.
+    if (!res.is_error && res.first_read != null && isMiss(res.first_read, resumed)) {
+      const read = res.first_read;
+      const written = res.first_write ?? 0;
+      void missPrice(res.model ?? t.model ?? null, app.connection, read, written).then((p) => {
+        const miss = missToastFor({ what: "aside", read, context: resumed, written, ...p });
+        if (miss) addToast(miss);
       });
-      if (miss) addToast(miss);
     }
   } catch (e) {
     const t = live();

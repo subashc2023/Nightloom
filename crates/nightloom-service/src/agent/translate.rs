@@ -245,6 +245,8 @@ pub struct Translator {
     /// its request read and wrote, so [`Self::finish`] gives it to the
     /// rounds when nothing else did.
     open_start: Option<Usage>,
+    /// Item 1260: the run's first round was sent as [`TurnEvent::FirstRound`].
+    first_round_sent: bool,
     /// `stream_event` lines since the last main-thread `assistant` or
     /// `user` line (item 723), where the rounds have no ids to go by.
     events_since_line: u32,
@@ -896,11 +898,18 @@ impl Translator {
                 match message.usage {
                     Some(raw) => {
                         let usage = raw.to_usage();
-                        self.open_start = Some(Usage {
+                        let start = Usage {
                             output_tokens: 0,
                             ..usage
-                        });
-                        vec![self.live.exact(usage.input_tokens)]
+                        };
+                        self.open_start = Some(start);
+                        let live = self.live.exact(usage.input_tokens);
+                        // Item 1260: the first round's cache read, seconds after the send.
+                        if std::mem::replace(&mut self.first_round_sent, true) {
+                            vec![live]
+                        } else {
+                            vec![TurnEvent::FirstRound { usage: start }, live]
+                        }
                     }
                     None => Vec::new(),
                 }
@@ -2005,6 +2014,35 @@ mod tests {
             .filter(|e| matches!(e, TurnEvent::TextDelta { .. }))
             .count();
         assert_eq!(text, 40);
+    }
+
+    /// Item 1260: the first round's `message_start` goes out as
+    /// `FirstRound` — its cache read and write, before any text — and a
+    /// later round's start does not.
+    #[test]
+    fn the_first_round_is_sent_once_at_its_start() {
+        let (events, _) = drive(&[
+            MSG_START,
+            &text_delta("hi"),
+            MSG_DELTA,
+            MSG_START,
+            MSG_DELTA,
+        ]);
+        let firsts: Vec<(usize, Usage)> = events
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| match e {
+                TurnEvent::FirstRound { usage } => Some((i, *usage)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(firsts.len(), 1);
+        let (at, usage) = firsts[0];
+        assert_eq!(at, 0);
+        assert_eq!(usage.cache_read_tokens, Some(20000));
+        assert_eq!(usage.cache_write_tokens, Some(500));
+        assert_eq!(usage.input_tokens, 20503);
+        assert_eq!(usage.output_tokens, 0);
     }
 
     /// Thinking marks the estimate rough; tool arguments and a main-thread

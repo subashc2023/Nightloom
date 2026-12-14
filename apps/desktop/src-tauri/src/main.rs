@@ -1914,6 +1914,7 @@ fn main() {
             commands::usage::set_turn_cap,
             commands::usage::turn_usage,
             commands::usage::cache_rates,
+            commands::usage::plan_estimate,
             commands::usage::compact_price,
             commands::usage::note_presence,
             commands::usage::budget_override,

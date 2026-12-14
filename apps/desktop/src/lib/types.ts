@@ -1553,6 +1553,9 @@ export type TurnEvent =
   /** The model compacted the context itself, mid-turn, via `compact_context`. */
   | { type: "compacted"; summary: string }
   | { type: "usage"; usage: Usage }
+  /** Item 1260: the turn's first request at its `message_start` — what it
+   *  read and wrote of the cache, seconds after the send (Claude Code). */
+  | { type: "first_round"; usage: Usage }
   /** The context the reply has built so far (nightshift backlog 590; Claude
    *  Code engine): the last exact figure plus an estimate of what has streamed
    *  since, by characters; `rough` when thinking is in the estimate. */

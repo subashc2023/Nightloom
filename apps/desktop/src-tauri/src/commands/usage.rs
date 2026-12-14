@@ -460,6 +460,35 @@ pub(crate) async fn cache_rates(
     cache_rates_for(&state, model).await
 }
 
+/// Item 1260: a first round's re-write at `model`'s cache rates (the
+/// chip's, `cache_rates_for`), USD — what `cache-miss.jsonl` records for a
+/// turn's or an aside's miss, as the toast prices it. `None` without a
+/// model or rates: no figure, never the run's cost in its place.
+pub(crate) async fn rewrite_usd(
+    state: &AppState,
+    model: Option<&str>,
+    read: u64,
+    write: u64,
+) -> Option<f64> {
+    let rates = cache_rates_for(state, model?.to_string()).await.ok()??;
+    Some(nightloom_service::usage::rewrite_usd(&rates, read, write))
+}
+
+/// Item 1260: `cost_usd`'s share of the plan at the fitted rates
+/// (`turn_usage::estimate_cost`, linear in the cost) — the cache-miss
+/// toast's `≈ N% of 5 h` for the re-write alone, priced in the window.
+#[tauri::command]
+pub(crate) async fn plan_estimate(
+    cost_usd: f64,
+    model: Option<String>,
+) -> Result<Option<nightloom_service::turn_usage::Estimate>, String> {
+    tokio::task::spawn_blocking(move || {
+        nightloom_service::turn_usage::estimate_cost(Some(cost_usd), model.as_deref())
+    })
+    .await
+    .map_err(|e| format!("reading the plan estimate failed: {e}"))
+}
+
 /// The command's read, for the phone's `GET /api/cache-rates` too (wave O,
 /// 2026-11-17): every project's `ask/` directory, then
 /// `usage::cache_rates_in` on the blocking pool.

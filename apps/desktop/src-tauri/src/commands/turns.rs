@@ -530,7 +530,7 @@ pub(crate) async fn send_agent(
     // off the turn's path (it reads the CLI's session file).
     if !outcome.is_error
         && !cancel.is_cancelled()
-        && let Some(req) = nightloom_service::cache_miss::turn_request(
+        && let Some(mut req) = nightloom_service::cache_miss::turn_request(
             session,
             miss_before,
             ask_dir.as_deref(),
@@ -539,6 +539,19 @@ pub(crate) async fn send_agent(
             outcome.cost_usd,
         )
     {
+        // Item 1260: a miss's line is priced as its toast is — the first
+        // round's re-write at the model's cache rates, not the whole run.
+        if let Some(t) = nightloom_service::cache_miss::turn_read(session, miss_before)
+            && (t.read as f64) < nightloom_service::cache_miss::HIT_SHARE * t.context as f64
+        {
+            req.cost_usd = crate::commands::usage::rewrite_usd(
+                &state,
+                outcome.model.as_deref(),
+                t.read,
+                t.write,
+            )
+            .await;
+        }
         crate::commands::cli::check_request(&app, req);
     }
     // The reads the CLI refused outside the trees (backlog 143, pass 2):
