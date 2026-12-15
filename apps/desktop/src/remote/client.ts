@@ -43,6 +43,7 @@ import { applyRetry, type RetrySegment } from "../lib/retryLine";
 // Pure over the log (only a type import inside): the desktop's per-reply
 // sizes, so the phone's line under a reply says the Mac's number.
 import { fmtTokens, turnSizes, type TurnSize } from "../lib/tokens";
+import { helperSum, helpersAfter, withHelpers } from "../lib/helperSpend";
 
 export const TOKEN_KEY = "nightloom.remote.token";
 export const QUEUE_KEY = "nightloom.remote.queue";
@@ -2783,10 +2784,15 @@ export function replyLine(events: SessionEvent[], row: Row, sizes: (TurnSize | n
     out += e.usage?.output_tokens ?? 0;
     if (typeof e.cost === "number") cost = (cost ?? 0) + e.cost;
   }
+  // Blocker 2694: the turn's helpers — their dollars in the cost, their count after it.
+  const helpers = helpersAfter(events, Math.max(...row.indexes));
+  const all = withHelpers(cost, helpers);
   const parts = [shortModel(row.model)];
   if (sized) parts.push(`${fmtTokens(tokens)} tokens`);
   else if (out > 0) parts.push(`${out.toLocaleString("en-US")} out`);
-  if (cost != null) parts.push(cost > 0 && cost < 0.01 ? `$${cost.toFixed(4)}` : `$${cost.toFixed(2)}`);
+  if (all != null) parts.push(all > 0 && all < 0.01 ? `$${all.toFixed(4)}` : `$${all.toFixed(2)}`);
+  const n = helperSum(helpers)?.runs ?? 0;
+  if (n > 0) parts.push(`${n} helper${n === 1 ? "" : "s"}`);
   return parts.filter(Boolean).join(" · ");
 }
 

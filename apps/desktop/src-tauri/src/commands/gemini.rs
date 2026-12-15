@@ -346,6 +346,14 @@ pub(crate) async fn send_gemini(
     let _helper_cards = spec.ask_engine.as_ref().map(|a| {
         super::helper_cards::HelperCards::arm(&app, &chat_id, a.serve.dir.clone(), &cancel)
     });
+    // Blocker 2694: the helpers that end from here on are this reply's;
+    // folded onto the log at the turn's end, before Away relays it.
+    let helper_fold = spec.ask_engine.as_ref().map(|a| {
+        let now = chrono::Utc::now().timestamp_millis();
+        let since =
+            nightloom_service::agent::cross::fold_since_in(&a.serve.dir, session.events(), now);
+        (a.serve.dir.clone(), since)
+    });
     let engine = engine_for(&state, &chat_id, spec);
     let approver = commands::codex::CodexApprover {
         pending: &state.gate.pending,
@@ -373,6 +381,9 @@ pub(crate) async fn send_gemini(
                 .await
         }
     };
+    if let Some((dir, since)) = &helper_fold {
+        nightloom_service::agent::cross::fold_into(session, dir, *since, &[]);
+    }
     crate::away::after_turn(&app, away_project.as_deref());
     if !sealed_before && let Some(failure) = session.write_failure() {
         let _ = app.emit("turn-notice", failure.summary());

@@ -80,6 +80,11 @@ pub(crate) struct AsideResult {
     /// unpinned (legacy) aside, a ChatGPT or Gemini one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pin: Option<nightloom_service::agent::aside_pin::PinOut>,
+    /// Blocker 2694: what the helpers this answer called spent — its
+    /// footer's cost chip adds the dollars and names the rest, as a chat
+    /// reply's does. Empty when none ran.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    helpers: Vec<nightloom_core::HelperRun>,
 }
 
 /// A piece of an aside's answer as it streams (nightshift backlog 128):
@@ -522,6 +527,14 @@ pub(crate) async fn ask_aside(
         .map(|(d, s)| super::helper_cards::HelperCards::arm_in(&app, chat, d, s, &cancel)),
         _ => None,
     };
+    // Blocker 2694: where its helpers' spend lands — its seat when pinned.
+    // A holding aside asked while the chat's turn runs finds no `record_dir`
+    // (the chat is locked): its agent's own settings name the folder.
+    let helpers_dir = seat
+        .as_ref()
+        .map(|s| s.dir.clone())
+        .or(record_dir.clone())
+        .or_else(|| chat_dir_of(agent.spec()));
     let _seated = seat.as_ref().map(|s| {
         Seated::register(
             seq,
@@ -981,7 +994,17 @@ pub(crate) async fn ask_aside(
         };
         tokio::task::spawn_blocking(move || aside_store::append_request_quiet(&dir, &rec));
     }
+    // Blocker 2694: its helpers' spend — from its own folder (a pinned
+    // aside's seat) or the chat's (a holding aside), its own session's only.
+    let helpers = match helpers_dir {
+        Some(dir) => {
+            let me = outcome.session_id.as_deref().unwrap_or("\u{0}");
+            nightloom_service::agent::cross::fold_runs(&dir, sent_ms, &[me])
+        }
+        None => Vec::new(),
+    };
     Ok(AsideResult {
+        helpers,
         answer: if answer.trim().is_empty() {
             outcome.text
         } else {
@@ -1822,7 +1845,17 @@ async fn ask_codex(
             .map(|r| r.strip_prefix("error: ").unwrap_or(r).to_string())
             .unwrap_or_else(|| "The aside failed without saying why.".into());
     }
+    // Blocker 2694: its helpers' spend; the chat's next turn starts after.
+    let helpers = match engine.spec().ask_engine.as_ref() {
+        Some(a) => {
+            let runs = nightloom_service::agent::cross::fold_runs(&a.serve.dir, sent_ms, &[]);
+            nightloom_service::agent::cross::mark_folded(&a.serve.dir, keep_warm::now());
+            runs
+        }
+        None => Vec::new(),
+    };
     Ok(AsideResult {
+        helpers,
         answer,
         cost_usd: None,
         cache_read: 0,
@@ -1974,7 +2007,17 @@ async fn ask_gemini(
             })
             .unwrap_or_else(|| "The aside failed without saying why.".into());
     }
+    // Blocker 2694: its helpers' spend; the chat's next turn starts after.
+    let helpers = match engine.spec().ask_engine.as_ref() {
+        Some(a) => {
+            let runs = nightloom_service::agent::cross::fold_runs(&a.serve.dir, sent_ms, &[]);
+            nightloom_service::agent::cross::mark_folded(&a.serve.dir, keep_warm::now());
+            runs
+        }
+        None => Vec::new(),
+    };
     Ok(AsideResult {
+        helpers,
         answer,
         cost_usd: None,
         cache_read: 0,

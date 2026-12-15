@@ -77,6 +77,7 @@ import { touchedUntil } from "../keepWarm";
 import { keepWarm } from "../keepWarm.svelte";
 import { ASK_ANSWER_EVENT, ASK_DISMISS_EVENT, ASK_DISMISSED_QUERY, ASK_REOPEN_EVENT, ASK_STAGE_EVENT, ASK_STAGE_QUERY, type AskAnswerDetail, type AskDismissDetail, type AskStageDetail, type AskStageQuery } from "../askSettled";
 import { stageIntoBox, type BoxStage } from "../boxStage";
+import { joinLastReply } from "../helperSpend";
 // Item 1116: a reply's open question box has the card's X — the same dismissal store (1032; blocker 2379).
 import { dismissAsk, isDismissed, reopenAsk } from "../askDismiss.svelte";
 import { pendingAsk } from "../askTag";
@@ -431,6 +432,9 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
         );
       } else if (e.event === "compaction") {
         push({ kind: "compaction", summary: e.summary });
+      } else if (e.event === "helper_spend") {
+        // Blocker 2694: the turn's helpers join its last reply's cost chip.
+        joinLastReply(out as Parameters<typeof joinLastReply>[0], e.runs);
       }
       // session_created / tool_result / unknown events: not rendered.
     }

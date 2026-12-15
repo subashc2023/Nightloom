@@ -306,6 +306,27 @@ pub struct CacheKey {
     pub browser: Option<bool>,
 }
 
+/// One helper run inside a [`SessionEvent::HelperSpend`]: its engine
+/// (`claude`, `chatgpt`, `gemini`, `openrouter`), model, OpenRouter's
+/// bill-scale dollars (`None` on a plan-quota helper, which costs no
+/// money), and its tokens (`input` includes `cached`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HelperRun {
+    pub engine: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usd: Option<f64>,
+    #[serde(default)]
+    pub input: u64,
+    #[serde(default)]
+    pub cached: u64,
+    #[serde(default)]
+    pub output: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub write: bool,
+}
+
 /// One entry in a session's append-only event log.
 ///
 /// The log is the source of truth; the message list sent to a provider and
@@ -769,6 +790,16 @@ pub enum SessionEvent {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         removed: bool,
+        at: DateTime<Utc>,
+    },
+    /// What the helpers this turn called spent (nightshift item 1216,
+    /// blocker 2694): each helper run (`ask_engine`, a cross-engine
+    /// subagent) that ended since the previous turn ended, recorded once at
+    /// the turn's end, after its last reply — the reply's cost chip adds
+    /// the dollars and names the rest. Recorded only when a helper ran.
+    /// Metadata, never sent to a model.
+    HelperSpend {
+        runs: Vec<HelperRun>,
         at: DateTime<Utc>,
     },
     /// A log entry this build cannot read: an event written by a newer

@@ -59,6 +59,7 @@ import { cleanMoved } from "./asideMove";
 import { cleanChanges, type AsideChange } from "./asideNotes";
 import { plainOneLine } from "./plainMd";
 import { deliveredNotice } from "./midTurn";
+import type { HelperRun } from "./helperSpend";
 
 export const ASIDES_KEY = "nightloom.asides";
 let loadedSeq = 0;
@@ -214,6 +215,8 @@ interface StoredTurn {
   context?: number;
   /** Item 674: the answer's plan-share estimate. */
   plan?: { five_hour: number | null; seven_day: number | null; replies: number };
+  /** Blocker 2694: the helpers the answer called. */
+  helpers?: HelperRun[];
   /** Item 639: when the answer ended (ISO) and how long it took, so the
    *  column's This turn keeps its clock after a relaunch. */
   at?: string;
@@ -331,6 +334,7 @@ function storeTurn(t: AsideTurn): StoredTurn | null {
   if (typeof t.added === "number") out.added = t.added;
   if (typeof t.context === "number") out.context = t.context;
   if (t.planEst) out.plan = { ...t.planEst };
+  if (t.helpers && t.helpers.length > 0) out.helpers = t.helpers.map((r) => ({ ...r }));
   if (t.at) out.at = t.at;
   if (typeof t.readAt === "number" && typeof t.roundRead === "number") {
     out.readAt = t.readAt;
@@ -572,6 +576,25 @@ function loadTurn(t: unknown): AsideTurn | null {
     }
   }
   if (typeof m.cost === "number" && Number.isFinite(m.cost)) turn.cost = m.cost;
+  // Blocker 2694: the helpers' runs, each with an engine and its numbers.
+  if (Array.isArray(m.helpers)) {
+    const runs = (m.helpers as unknown[]).flatMap((r): HelperRun[] => {
+      if (r === null || typeof r !== "object") return [];
+      const x = r as Record<string, unknown>;
+      if (typeof x.engine !== "string") return [];
+      const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+      return [{
+        engine: x.engine,
+        ...(typeof x.model === "string" ? { model: x.model } : {}),
+        ...(typeof x.usd === "number" && Number.isFinite(x.usd) ? { usd: x.usd } : {}),
+        input: n(x.input),
+        cached: n(x.cached),
+        output: n(x.output),
+        ...(x.write === true ? { write: true } : {}),
+      }];
+    });
+    if (runs.length > 0) turn.helpers = runs;
+  }
   // Item 675: the answer's own cost and the context it left.
   if (typeof m.added === "number" && Number.isFinite(m.added) && m.added >= 0) turn.added = m.added;
   if (typeof m.context === "number" && Number.isFinite(m.context) && m.context >= 0) turn.context = m.context;

@@ -724,7 +724,7 @@
       {#if !T.footer.bare && (T.size || hasUsage(T.footer.usage))}
         <!-- No figure without usage (backlog 332): a reply cut off before
              its result has none, and "0 out" under its words was wrong. -->
-        <span class="meta" use:tip={T.footerTitle(T.footer, T.size)}>{T.fmtFigure(T.footer.usage, T.size)}{T.fmtCost(T.footer.cost)}</span>
+        <span class="meta" use:tip={T.footerTitle(T.footer, T.size)}>{T.fmtFigure(T.footer.usage, T.size)}{T.fmtCost(T.footer.cost, T.footer.helpers)}</span>
       {/if}
       {#if T.planUsage}
         <!-- The turn's share of the plan (item 323): the five-hour window

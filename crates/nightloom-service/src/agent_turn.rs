@@ -412,6 +412,9 @@ async fn turn_body(
     // `rate_limit_event` and the next reading after it (`turn_usage`).
     // Dropped on any other way out, it records nothing.
     let usage_turn = ask_dir.as_deref().map(crate::turn_usage::begin);
+    // Blocker 2694: the helpers that end from here on are this reply's.
+    let helpers_since =
+        crate::agent::cross::fold_since(session.events(), chrono::Utc::now().timestamp_millis());
     let _reply_end = ask_dir.as_deref().map(ReplyEnd::begin);
     // Sampled before the first append of the turn: a log that seals during
     // it says so once, as a notice.
@@ -1540,6 +1543,19 @@ async fn turn_body(
                 list.append(&mut granted_to_chat);
                 session.record_folders(list);
             }
+            // Blocker 2694: its helpers' spend, after its last reply — only
+            // this session's (an aside forked from it shares the folder).
+            let helper_usd = ask_dir.as_deref().and_then(|dir| {
+                let by: Vec<&str> = [
+                    outcome.session_id.as_deref(),
+                    agent.spec().resume.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                let runs = crate::agent::cross::fold_into(session, dir, helpers_since, &by);
+                crate::agent::cross::runs_usd(&runs)
+            });
             if !sealed_before && let Some(failure) = session.write_failure() {
                 env.notice(failure.summary());
             }
@@ -1583,9 +1599,10 @@ async fn turn_body(
                 }
             }
             if let Some(u) = usage_turn {
-                u.end(
+                u.end_with(
                     crate::turn_usage::last_reply(session.events()),
                     outcome.cost_usd,
+                    helper_usd,
                     outcome.model.clone(),
                 );
             }
@@ -1619,6 +1636,11 @@ async fn turn_body(
                 record_signed_out(session, seed_model, &why);
             } else {
                 record_unanswered(session, seed_model, Some(&why));
+            }
+            // Blocker 2694: helpers that ran before the failure still spent.
+            if let Some(dir) = ask_dir.as_deref() {
+                let by: Vec<&str> = agent.spec().resume.as_deref().into_iter().collect();
+                crate::agent::cross::fold_into(session, dir, helpers_since, &by);
             }
             Err(why)
         }

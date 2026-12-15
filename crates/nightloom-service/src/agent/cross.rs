@@ -1338,10 +1338,21 @@ pub struct Spend {
     pub cached: u64,
     pub output: u64,
     pub write: bool,
+    /// The calling Claude Code session (its hook's `session_id`), so a turn
+    /// folds only its own helpers when an aside forked from it shares the
+    /// folder (blocker 2694). `None` from `ask_engine`, whose server does
+    /// not know its caller's thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 /// Append `o`'s spend to the chat's [`SPEND_FILE`].
 pub fn record_spend(dir: &Path, o: &CrossOutcome) {
+    record_spend_by(dir, o, None)
+}
+
+/// [`record_spend`] naming the calling session.
+pub fn record_spend_by(dir: &Path, o: &CrossOutcome, by: Option<&str>) {
     let s = Spend {
         at_ms: chrono::Utc::now().timestamp_millis(),
         engine: o.engine.agent_type().into(),
@@ -1354,6 +1365,7 @@ pub fn record_spend(dir: &Path, o: &CrossOutcome) {
         cached: o.tally.cached,
         output: o.tally.output,
         write: o.write,
+        by: by.filter(|b| !b.is_empty()).map(str::to_string),
     };
     if let Ok(line) = serde_json::to_string(&s) {
         use std::io::Write as _;
@@ -1376,6 +1388,106 @@ pub fn spend_since(dir: &Path, since_ms: i64) -> Vec<Spend> {
         .filter_map(|l| serde_json::from_str::<Spend>(l).ok())
         .filter(|s| s.at_ms >= since_ms)
         .collect()
+}
+
+/// Where the next fold starts (blocker 2694): the end of the chat's
+/// previous turn — its newest reply, tool result or fold — so a helper that
+/// ended between two turns (a Gemini chat's ticket, item 1251) counts
+/// toward the next reply rather than none; `now_ms` on a chat with none.
+/// Read before the turn records anything.
+pub fn fold_since(events: &[nightloom_core::SessionEvent], now_ms: i64) -> i64 {
+    use nightloom_core::SessionEvent as E;
+    events
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            E::AssistantMessage { at, .. }
+            | E::ToolResult { at, .. }
+            | E::HelperSpend { at, .. } => Some(at.timestamp_millis() + 1),
+            _ => None,
+        })
+        .map_or(now_ms, |t| t.min(now_ms))
+}
+
+/// An aside's fold mark (blocker 2694): a ChatGPT or Gemini aside shares
+/// its chat's `ask_engine` folder and its runs carry no caller, so the
+/// aside marks how far it took them and the chat's next turn starts after.
+pub const FOLDED_FILE: &str = "helper-folded";
+
+/// Mark the runs in `dir` up to `upto_ms` as taken by an aside.
+pub fn mark_folded(dir: &Path, upto_ms: i64) {
+    let _ = std::fs::write(dir.join(FOLDED_FILE), upto_ms.to_string());
+}
+
+/// [`fold_since`], past what an aside in `dir` already took.
+pub fn fold_since_in(dir: &Path, events: &[nightloom_core::SessionEvent], now_ms: i64) -> i64 {
+    let taken = std::fs::read_to_string(dir.join(FOLDED_FILE))
+        .ok()
+        .and_then(|t| t.trim().parse::<i64>().ok())
+        .map_or(i64::MIN, |t| t.saturating_add(1).min(now_ms));
+    fold_since(events, now_ms).max(taken)
+}
+
+/// The runs a turn folds: those in `dir` that ended at or after `since_ms`
+/// and name no caller or one of `by`. An empty `by` (a turn that has no
+/// session id yet) takes the untagged runs only — never an aside's.
+pub fn fold_runs(dir: &Path, since_ms: i64, by: &[&str]) -> Vec<nightloom_core::HelperRun> {
+    spend_since(dir, since_ms)
+        .into_iter()
+        .filter(|s| s.by.as_deref().is_none_or(|b| by.contains(&b)))
+        .map(|s| nightloom_core::HelperRun {
+            engine: s.engine,
+            model: s.model,
+            usd: s.usd,
+            input: s.input,
+            cached: s.cached,
+            output: s.output,
+            write: s.write,
+        })
+        .collect()
+}
+
+/// At a turn's end, on every engine (blocker 2694): record what its helpers
+/// spent ([`fold_runs`]) on the chat's log after its last reply, where the
+/// reply's cost chip reads it on the Mac and the phone. Nothing is recorded
+/// when no helper ran, nor when the turn drew no reply (its last message is
+/// his): no chip would show it, and the runs stay for the next turn's fold,
+/// which starts at the last reply. Returns the runs recorded.
+pub fn fold_into(
+    session: &mut nightloom_core::Session,
+    dir: &Path,
+    since_ms: i64,
+    by: &[&str],
+) -> Vec<nightloom_core::HelperRun> {
+    use nightloom_core::SessionEvent as E;
+    let replied = session
+        .events()
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            E::AssistantMessage { .. } => Some(true),
+            E::UserMessage { .. } => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false);
+    if !replied {
+        return Vec::new();
+    }
+    let runs = fold_runs(dir, since_ms, by);
+    if !runs.is_empty() {
+        session.record(nightloom_core::SessionEvent::HelperSpend {
+            runs: runs.clone(),
+            at: chrono::Utc::now(),
+        });
+    }
+    runs
+}
+
+/// The paid part of `runs`: OpenRouter's dollars, `None` when none was paid.
+pub fn runs_usd(runs: &[nightloom_core::HelperRun]) -> Option<f64> {
+    runs.iter()
+        .filter_map(|r| r.usd)
+        .fold(None, |a, u| Some(a.unwrap_or(0.0) + u))
 }
 
 /// The answer when the helper could not start at all.
@@ -1432,6 +1544,26 @@ pub fn answer_mode(
     wall_ms: u64,
     write: Option<&Path>,
 ) -> String {
+    answer_mode_by(
+        dir, engine, task, cwd, claude, key, stop, wall_ms, write, None,
+    )
+}
+
+/// [`answer_mode`] naming the calling Claude Code session on its spend line
+/// (blocker 2694: an aside forked from the chat shares its folder).
+#[allow(clippy::too_many_arguments)]
+pub fn answer_mode_by(
+    dir: &Path,
+    engine: CrossEngine,
+    task: &str,
+    cwd: &Path,
+    claude: &str,
+    key: Option<&str>,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+    wall_ms: u64,
+    write: Option<&Path>,
+    by: Option<&str>,
+) -> String {
     let brief = std::fs::read_to_string(dir.join(super::brief::BRIEF_FILE)).ok();
     let mode = if write.is_some() {
         Mode::Write
@@ -1452,7 +1584,7 @@ pub fn answer_mode(
             l.key = Some(task_key(task));
             match run_until(dir, &l, wall_ms, stop) {
                 Ok(o) => {
-                    record_spend(dir, &o);
+                    record_spend_by(dir, &o, by);
                     report(&o)
                 }
                 Err(e) => refusal(engine, &format!("its CLI would not start ({e})")),
@@ -1544,6 +1676,81 @@ mod tests {
         assert!((s[0].usd.unwrap() - 0.1).abs() < 1e-9, "bill scale");
         assert!(s[0].write && s[1].usd.is_none());
         assert!(spend_since(&dir, i64::MAX).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Blocker 2694: a turn folds its own helpers onto the log after its
+    /// reply — once, only when one ran, never an aside's.
+    #[test]
+    fn a_turn_folds_its_own_helpers_onto_the_log_after_its_reply() {
+        use nightloom_core::{Session, SessionEvent, Usage};
+        let dir = scratch("fold");
+        let mut o = CrossOutcome {
+            engine: CrossEngine::OpenRouter,
+            model: Some("z-ai/glm-5.3".into()),
+            tally: tally(
+                CrossEngine::OpenRouter,
+                r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.5,"result":"ok","usage":{"input_tokens":10,"output_tokens":2}}"#,
+            ),
+            duration_ms: 1,
+            end: CrossEnd::Done,
+            stream_path: PathBuf::new(),
+            stderr_tail: String::new(),
+            write: false,
+        };
+        let mut s = Session::new();
+        // A first turn: the fold starts at the turn's start.
+        let now = chrono::Utc::now().timestamp_millis();
+        let since = fold_since(s.events(), now);
+        assert_eq!(since, now);
+        s.record_user("go");
+        record_spend_by(&dir, &o, Some("main"));
+        o.engine = CrossEngine::Gemini;
+        record_spend_by(&dir, &o, Some("aside"));
+        o.engine = CrossEngine::ChatGpt;
+        record_spend_by(&dir, &o, None);
+        // His message with no reply yet: nothing is recorded, the runs wait.
+        assert!(fold_into(&mut s, &dir, since, &["main"]).is_empty());
+        assert!(
+            !s.events()
+                .iter()
+                .any(|e| matches!(e, SessionEvent::HelperSpend { .. }))
+        );
+        // No session id yet: the untagged run only, never the aside's.
+        assert_eq!(
+            fold_runs(&dir, since, &[])
+                .iter()
+                .map(|r| r.engine.as_str())
+                .collect::<Vec<_>>(),
+            ["chatgpt"]
+        );
+        s.record_assistant("m", Vec::new(), None, Usage::default());
+        let runs = fold_into(&mut s, &dir, since, &["main"]);
+        // Its own and the untagged one; never the aside's.
+        assert_eq!(
+            runs.iter().map(|r| r.engine.as_str()).collect::<Vec<_>>(),
+            ["openrouter", "chatgpt"]
+        );
+        assert!((runs_usd(&runs).unwrap() - 0.1).abs() < 1e-9);
+        // A plan helper adds no dollars.
+        assert_eq!(runs_usd(&runs[1..]), None);
+        let Some(SessionEvent::HelperSpend { runs: logged, .. }) = s.events().last() else {
+            panic!("no helper_spend after the reply: {:?}", s.events().last());
+        };
+        assert_eq!(logged, &runs);
+        // The next turn starts after the last one ended: nothing again, and
+        // no event when no helper ran.
+        let next = fold_since(s.events(), i64::MAX);
+        assert!(next > since && next < i64::MAX);
+        let n = s.events().len();
+        assert!(fold_into(&mut s, &dir, next, &[]).is_empty());
+        assert_eq!(s.events().len(), n);
+        // An aside's mark: the chat's next turn starts after what it took,
+        // never later than now.
+        assert_eq!(fold_since_in(&dir, s.events(), i64::MAX), next);
+        mark_folded(&dir, next + 1000);
+        assert_eq!(fold_since_in(&dir, s.events(), i64::MAX), next + 1001);
+        assert_eq!(fold_since_in(&dir, s.events(), next + 10), next + 10);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

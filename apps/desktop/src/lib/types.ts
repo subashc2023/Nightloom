@@ -1523,6 +1523,9 @@ export type SessionEvent =
   // edit — no title is the code's name — and the latest line per key wins,
   // over the whole log (a rewind does not undo a name). Never drawn.
   | { event: "chapter_edit"; key: string; title?: string | null; removed?: boolean; at: string }
+  // Blocker 2694: what the turn's helpers spent, after its last reply; the
+  // reply's cost chip reads it (`helperSpend.ts`). Never drawn on its own.
+  | { event: "helper_spend"; runs: import("./helperSpend").HelperRun[]; at: string }
   // A log entry the backend could not read: an event from a newer build, or a
   // line the disk damaged. It holds its index so that `rewind` and `elide`,
   // which address events by position, still point where they were aimed. There
@@ -1697,6 +1700,8 @@ export interface AsideResult {
    *  at the rates fitted over lone chat replies; null before the fit has
    *  enough replies. Absent from an older backend. */
   plan_est?: { five_hour: number | null; seven_day: number | null; replies: number } | null;
+  /** Blocker 2694: the helpers this answer called; absent when none ran. */
+  helpers?: import("./helperSpend").HelperRun[];
   /** Item 674: the plan's usage limit stopped the answer — the shape a
    *  turn's result carries (`AgentTurnResult.limit`). */
   limit?: AgentTurnResult["limit"];

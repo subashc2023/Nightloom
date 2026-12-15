@@ -3673,7 +3673,9 @@ fn decide_holding_unheld(
             super::cross::Mode::Write => std::env::current_exe().ok(),
             super::cross::Mode::Read => None,
         };
-        let answer = super::cross::answer_mode(
+        // Blocker 2694: the calling session on the spend line, so the
+        // chat's turn and an aside forked from it each fold their own.
+        let answer = super::cross::answer_mode_by(
             dir,
             engine,
             task,
@@ -3683,6 +3685,7 @@ fn decide_holding_unheld(
             None,
             super::cross::CROSS_WALL_MS,
             write.as_deref(),
+            input.session_id.as_deref(),
         );
         release(held);
         return HookReply::deny(answer);
