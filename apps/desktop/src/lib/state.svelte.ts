@@ -2562,7 +2562,9 @@ export function sendInChat(
 // leaves (535f, 535-4): the resume may go off screen on it.
 // ~~`app.limitResumeAt !== null && app.limitPause?.session === key`~~ — one
 // slot; since 543 any chat with an entry that has a time.
-wantSpec((key) => resumes[key] !== undefined && resumes[key].at !== null);
+// Item 1287: an aside's waiting continuation (`aside.chat === key`) keeps its chat's spec too — the aside may send
+// off screen, from another project, on it.
+wantSpec((key) => Object.values(resumes).some((r) => r.at !== null && (r.chat === key || r.aside?.chat === key)));
 
 // The card follows the chat on screen; the entries read at launch are
 // armed once the window is up.

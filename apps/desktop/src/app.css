@@ -714,6 +714,27 @@ button {
   overflow-wrap: anywhere;
 }
 
+/* Item 1287: a reply's `<continue-later>` line (continueTag.ts) — the
+   model's note to its own later run, set apart and quieter than the reply
+   so it does not read as said to him. */
+.markdown .continue-note {
+  margin: 0.8em 0;
+  border-left: 3px solid var(--line2);
+  padding: 0.2em 0.7em;
+  color: var(--dim);
+  font-size: 0.85rem;
+}
+.markdown .continue-note-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.markdown .continue-note-text {
+  margin-top: 0.2em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Item 756: the card minimizes to one line (handoffButton.ts `syncMinimize`):
    a – button at the head's right, and, minimized, the line alone — a
    "Hand-off" tag, the goal, an *open* cue. The card's parts are hidden, not

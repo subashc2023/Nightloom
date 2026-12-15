@@ -37,6 +37,8 @@ import { takeDismissNote } from "../askDismiss.svelte";
 import { extractAsk } from "../askTag";
 import { asideAskKey } from "../askDismiss";
 import { phoneAsideEnd, phoneAsideStart, tellPhoneAside } from "../asidePhone";
+// Item 1287: an aside's turn end schedules its `<continue-later>` and its limit pause as a chat's does.
+import { noteAsideTurnEnd } from "./resumes.svelte";
 
 /** Item 1121: asides run on a Claude chat and a ChatGPT chat (`engineCaps`' `asides`), on the same
  *  `ask_aside` command; the API engine still has none. */
@@ -775,7 +777,11 @@ async function runAsideInner(
     const noteId = changes.length > 0 ? `${thread?.uid ?? "aside"}:${turn.seq}:${Date.now()}` : null;
     if (chat && noteId) addAsideNote(chat, noteId, turn.question || "(attachments)", changes);
     const t = live();
-    if (!t) return; // dismissed or replaced meanwhile
+    if (!t) {
+      // Dismissed or replaced meanwhile. Item 1287: a waiting continuation of the thread ends with it.
+      if (thread) noteAsideTurnEnd(thread, host, null);
+      return;
+    }
     if (pin && res.pin && !res.is_error) t.pinRead = turn.pinRead;
     if (t.cancelled) {
       // Item 1272: a stopped answer is drawn under the model that wrote it, never "aside".
@@ -784,6 +790,8 @@ async function runAsideInner(
       // read of the chat's cache (reported on the CLI's way out, measured
       // on 2.1.326) restarts the chat's countdown as an answer's does.
       stoppedRead(t, res);
+      // Item 1287: his stop ends a waiting continuation, as a turn that ran in a chat does.
+      if (thread) noteAsideTurnEnd(thread, host, null);
       return;
     }
     settleAsideSegments(t, res.answer);
@@ -829,6 +837,8 @@ async function runAsideInner(
     // Item 1056 (blocker 2392): the aside's own next-prompt prediction, for its box's ghost line.
     if (thread && !t.error && typeof res.suggestion === "string" && res.suggestion.trim()) thread.suggestion = res.suggestion;
     noteAsideReply(turn.seq);
+    // Item 1287: its `<continue-later>` or its limit pause gets the thread's own entry, sent by the chat's clock.
+    if (thread) noteAsideTurnEnd(thread, host, res);
     // Item 1055 (1054's leftover): an answer that ends on a question for him is a question on the phone too — the
     // chat's own push, named as its aside (the backend sends nothing while he is at the Mac).
     if (!t.error && chat && extractAsk(res.answer)) pushAsideQuestion(chat);
@@ -849,6 +859,7 @@ async function runAsideInner(
       t.error = String(e);
       noteAsideReply(turn.seq);
     }
+    if (thread) noteAsideTurnEnd(thread, host, null);
   }
 }
 

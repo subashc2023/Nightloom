@@ -8,6 +8,7 @@ import { emphasisLines } from "./emphasisLines";
 import { cite } from "./cite";
 import { proseBlocks } from "./proseBlock";
 import { handoffTag } from "./handoffTag";
+import { continueTag } from "./continueTag";
 import { draftEmailTag } from "./draftEmail";
 import { isRunFence, markRunFence } from "./shellRun";
 import "katex/dist/katex.min.css";
@@ -240,6 +241,8 @@ replyMarked.use(cite);
 replyMarked.use(proseBlocks);
 // Item 464: a `<handoff>` block shows as the next chat's prompt card.
 replyMarked.use(handoffTag);
+// Item 1287: a `<continue-later>` line shows as a labelled note to the model's own later run, never bare words.
+replyMarked.use(continueTag);
 // Item 753: an `<ask>` block shows as the turn's question box.
 replyMarked.use(askTag);
 // Item 1259: a `<draft-email>` block is an email draft card (draftEmails.svelte.ts mounts it).
