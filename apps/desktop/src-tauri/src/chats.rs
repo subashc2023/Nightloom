@@ -34,7 +34,7 @@
 //! second chat's *send* still waits for the first chat's turn.~~ (done in A2,
 //! `agents.rs`.)
 
-use nightloom_core::{ChatKind, ChatMode, Session};
+use nightloom_core::{ChatKind, ChatMode, Published, Session, SessionEvent};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -60,6 +60,25 @@ struct Inner {
     /// next moves (backlog 159, A3): a second command aimed at that same
     /// New chat finds it here instead of making another.
     made_from_new: Option<String>,
+    /// Item 1283: each held chat's events, readable without its lock
+    /// ([`Published`]) — same keys as `held`, pruned with it.
+    published: HashMap<String, Published>,
+}
+
+impl Inner {
+    /// A chat loaded or made here, held from now on: its events published
+    /// for lock-free reads (item 1283), and wrapped in its own lock. A copy
+    /// already held wins (one writer per log); the new one is dropped.
+    fn hold(&mut self, mut session: Session) -> Log {
+        let id = session.id.clone();
+        if let Some(log) = self.held.get(&id) {
+            return log.clone();
+        }
+        self.published.insert(id.clone(), session.publish());
+        let log = Arc::new(AsyncMutex::new(session));
+        self.held.insert(id, log.clone());
+        log
+    }
 }
 
 /// The chat a command is about, read **once** (backlog 159, A3; A2 review
@@ -105,7 +124,35 @@ impl Target {
 #[derive(Default)]
 pub struct Chats {
     inner: Mutex<Inner>,
+    /// Item 1283: the chats a turn runs in now (a count: two marks may
+    /// overlap for a moment), each mark held by the turn for its length
+    /// ([`TurnMark`]). A transcript read is refused only for these — never
+    /// because something else holds the chat's lock for a moment.
+    turns: Arc<Mutex<HashMap<String, usize>>>,
 }
+
+/// Item 1283: a turn runs in this chat until it drops (see `Chats::turns`).
+pub struct TurnMark {
+    turns: Arc<Mutex<HashMap<String, usize>>>,
+    id: String,
+}
+
+impl Drop for TurnMark {
+    fn drop(&mut self) {
+        let mut turns = self.turns.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(n) = turns.get_mut(&self.id) {
+            *n -= 1;
+            if *n == 0 {
+                turns.remove(&self.id);
+            }
+        }
+    }
+}
+
+/// Item 1283: why a transcript read was refused — a turn is running in the
+/// chat (its record is what the window streams; the turn's end reads it).
+#[derive(Debug, PartialEq, Eq)]
+pub struct TurnRunning;
 
 /// The open chat, locked, or nothing when New chat is open — the shape the
 /// commands had with `Mutex<Option<Session>>`, so `as_ref` / `as_mut` read
@@ -218,11 +265,7 @@ impl Chats {
     pub fn open(&self, session: Session) -> Log {
         let mut inner = self.inner();
         let id = session.id.clone();
-        let log = inner
-            .held
-            .entry(id.clone())
-            .or_insert_with(|| Arc::new(AsyncMutex::new(session)))
-            .clone();
+        let log = inner.hold(session);
         inner.focus = Some(id);
         inner.made_from_new = None;
         prune(&mut inner);
@@ -234,13 +277,7 @@ impl Chats {
     /// already held wins, as in [`open`](Self::open). Nothing is pruned
     /// here; the next focus change drops it again once nothing uses it.
     pub fn hold(&self, session: Session) -> Log {
-        let mut inner = self.inner();
-        let id = session.id.clone();
-        inner
-            .held
-            .entry(id)
-            .or_insert_with(|| Arc::new(AsyncMutex::new(session)))
-            .clone()
+        self.inner().hold(session)
     }
 
     /// New chat: nothing open, the next chat made at its first message.
@@ -267,8 +304,7 @@ impl Chats {
         }
         let session = crate::start_session(mode, kind, log_dir).map_err(|e| e.to_string())?;
         let id = session.id.clone();
-        let log = Arc::new(AsyncMutex::new(session));
-        inner.held.insert(id.clone(), log.clone());
+        let log = inner.hold(session);
         inner.focus = Some(id.clone());
         inner.made_from_new = Some(id);
         Ok((log, true))
@@ -313,8 +349,7 @@ impl Chats {
                     let session =
                         crate::start_session(mode, kind, log_dir).map_err(|e| e.to_string())?;
                     let id = session.id.clone();
-                    let log = Arc::new(AsyncMutex::new(session));
-                    inner.held.insert(id.clone(), log.clone());
+                    let log = inner.hold(session);
                     inner.focus = Some(id.clone());
                     inner.made_from_new = Some(id);
                     (log, true)
@@ -328,9 +363,7 @@ impl Chats {
                 Some(_) => {
                     let session =
                         crate::start_session(mode, kind, log_dir).map_err(|e| e.to_string())?;
-                    let id = session.id.clone();
-                    let log = Arc::new(AsyncMutex::new(session));
-                    inner.held.insert(id, log.clone());
+                    let log = inner.hold(session);
                     (log, true)
                 }
             }
@@ -349,6 +382,7 @@ impl Chats {
             return Err(Busy);
         }
         inner.held.remove(id);
+        inner.published.remove(id);
         let was_open = inner.focus.as_deref() == Some(id);
         if was_open {
             inner.focus = None;
@@ -359,6 +393,66 @@ impl Chats {
     /// Record that a turn runs in `id`.
     pub fn mark_turn(&self, id: &str) {
         self.inner().last_turn = Some(id.to_string());
+    }
+
+    /// Item 1283: a turn runs in `id` until the mark drops — taken by each
+    /// turn right after it locks its chat, held to its end.
+    pub fn begin_turn(&self, id: &str) -> TurnMark {
+        *self
+            .turns
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entry(id.to_string())
+            .or_default() += 1;
+        TurnMark {
+            turns: self.turns.clone(),
+            id: id.to_string(),
+        }
+    }
+
+    /// Item 1283: whether a turn runs in `id` now.
+    pub fn turn_runs(&self, id: &str) -> bool {
+        self.turns
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains_key(id)
+    }
+
+    /// Item 1283: a held chat's events by id or unique prefix, read without
+    /// its lock — `None` when it is not held (read the disk), `Err` only
+    /// while a turn runs in it. Whatever else holds the lock (keep-warm at a
+    /// turn's end, a layer switch, a rename, a connect), the read answers at
+    /// once with every event recorded so far.
+    pub fn read(&self, id: &str) -> Option<Result<Vec<SessionEvent>, TurnRunning>> {
+        let (full, _) = self.find(id)?;
+        Some(self.read_held(&full))
+    }
+
+    /// Item 1283: the open chat's events, as [`read`](Self::read); empty on
+    /// New chat.
+    pub fn read_focused(&self) -> Result<Vec<SessionEvent>, TurnRunning> {
+        match self.focus() {
+            Some(id) => self.read_held(&id),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Item 1283: the chat the latest turn ran in, as [`read`](Self::read);
+    /// `None` when it is not held.
+    pub fn read_last_turn(&self) -> Option<Result<Vec<SessionEvent>, TurnRunning>> {
+        let id = self.last_turn()?;
+        if !self.inner().held.contains_key(&id) {
+            return None;
+        }
+        Some(self.read_held(&id))
+    }
+
+    fn read_held(&self, id: &str) -> Result<Vec<SessionEvent>, TurnRunning> {
+        if self.turn_runs(id) {
+            return Err(TurnRunning);
+        }
+        let published = self.inner().published.get(id).cloned();
+        Ok(published.map(|p| p.events()).unwrap_or_default())
     }
 
     /// The chat the latest turn ran in.
@@ -408,6 +502,8 @@ fn prune(inner: &mut Inner) {
                 .map(|s| s.mode() == ChatMode::Ephemeral)
                 .unwrap_or(true)
     });
+    let held = &inner.held;
+    inner.published.retain(|id, _| held.contains_key(id));
 }
 
 #[cfg(test)]
@@ -421,6 +517,72 @@ mod tests {
 
     fn chat() -> Session {
         Session::new()
+    }
+
+    /// Item 1283 (1282's race): a transcript read answers at once while
+    /// something other than a turn holds the chat's lock — keep-warm at a
+    /// turn's end, a rename — with every event recorded so far, the ones
+    /// recorded under that lock included.
+    #[tokio::test]
+    async fn a_read_answers_while_the_lock_is_held_by_anything_but_a_turn() {
+        let chats = Chats::default();
+        let mut a = chat();
+        a.record_user("first");
+        let id = a.id.clone();
+        let log = chats.open(a);
+        let mut guard = log.clone().try_lock_owned().unwrap();
+        guard.record_user("second");
+        let read = tokio::time::timeout(AT_ONCE, async { chats.read(&id) })
+            .await
+            .expect("answers at once")
+            .expect("held")
+            .expect("not refused: no turn runs");
+        assert_eq!(read.len(), 3, "created + first + second");
+        assert_eq!(chats.read_focused().unwrap().len(), 3);
+        chats.mark_turn(&id);
+        assert_eq!(chats.read_last_turn().unwrap().unwrap().len(), 3);
+        // By a unique prefix, as the sidebar's short ids are.
+        assert_eq!(chats.read(&id[..8]).unwrap().unwrap().len(), 3);
+        drop(guard);
+        assert_eq!(chats.read(&id).unwrap().unwrap(), log.lock().await.events());
+    }
+
+    /// Item 1283: a read is refused only while a turn runs in the chat (the
+    /// window streams it; the turn's end reads it), and answers once the
+    /// turn's mark drops. Two marks overlapping hold it until both drop.
+    #[test]
+    fn a_read_is_refused_only_while_a_turn_runs_in_the_chat() {
+        let chats = Chats::default();
+        let a = chat();
+        let id = a.id.clone();
+        chats.open(a);
+        let first = chats.begin_turn(&id);
+        let second = chats.begin_turn(&id);
+        assert_eq!(chats.read(&id), Some(Err(TurnRunning)));
+        assert_eq!(chats.read_focused(), Err(TurnRunning));
+        drop(first);
+        assert_eq!(chats.read(&id), Some(Err(TurnRunning)));
+        drop(second);
+        assert_eq!(chats.read(&id).unwrap().unwrap().len(), 1);
+        // Another chat's turn refuses nothing here.
+        let _other = chats.begin_turn("another-chat");
+        assert!(chats.read(&id).unwrap().is_ok());
+    }
+
+    /// Item 1283: a chat not held is not read here (the command reads its
+    /// log on disk), and a chat let go takes its published events with it.
+    #[test]
+    fn a_chat_not_held_is_not_read_from_memory() {
+        let chats = Chats::default();
+        assert!(chats.read("no-such-chat").is_none());
+        assert!(chats.read_last_turn().is_none());
+        assert_eq!(chats.read_focused(), Ok(Vec::new()), "New chat: empty");
+        let a = chat();
+        let a_id = a.id.clone();
+        chats.open(a);
+        chats.open(chat());
+        assert!(chats.read(&a_id).is_none(), "A was idle: let go");
+        assert!(!chats.inner().published.contains_key(&a_id));
     }
 
     /// Backlog 535: a chat loaded for a send off screen is held without

@@ -307,6 +307,8 @@ pub(crate) async fn send_gemini(
         spec.approval = held;
     }
     state.chats.mark_turn(&session.id);
+    // Item 1283: transcript reads of this chat are refused until the turn ends.
+    let _running = state.chats.begin_turn(&session.id);
     let chat_id = session.id.clone();
     if session.log_path().is_some() {
         let _ = app.emit("turn-chat", session.id.clone());

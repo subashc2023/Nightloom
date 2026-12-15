@@ -689,7 +689,8 @@ impl pull::ReplaceHook for WindowSwap {
             return Err(RUNNING.into());
         };
         let path = write()?;
-        *session = nightloom_core::Session::load(&path).map_err(|e| e.to_string())?;
+        // Item 1283: in place, keeping the chat's lock-free readers on it.
+        session.replace_with(nightloom_core::Session::load(&path).map_err(|e| e.to_string())?);
         Ok(())
     }
 }
