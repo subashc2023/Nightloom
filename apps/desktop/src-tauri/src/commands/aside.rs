@@ -373,6 +373,23 @@ pub(crate) async fn ask_aside(
     if side.is_none() {
         *state.cancel.lock().unwrap() = cancel.clone();
     }
+    // Item 1216d: a write helper the aside calls gets its cards in the
+    // chat — a pinned aside's own helpers only (the chat's turn watches its
+    // own), a holding aside's wherever they run.
+    let _helper_cards = match (record_dir.clone(), target.id()) {
+        (Some(dir), Some(chat)) => Some(super::helper_cards::HelperCards::arm_in(
+            &app,
+            chat,
+            dir,
+            if side.is_some() {
+                nightloom_service::agent::cross_gate::Scope::ASIDES
+            } else {
+                nightloom_service::agent::cross_gate::Scope::ALL
+            },
+            &cancel,
+        )),
+        _ => None,
+    };
     let mut answer = String::new();
     let marks = timing.clone();
     // Item 775: what it changes on disk — its edit calls from the stream,
@@ -1699,6 +1716,16 @@ async fn ask_codex(
         cancel,
         show: |request: ApprovalRequest<'_>| app.emit("tool-approval", request).is_ok(),
     };
+    // Item 1216d: a write helper the aside calls gets its cards in the chat.
+    let _helper_cards = engine.spec().ask_engine.as_ref().map(|a| {
+        super::helper_cards::HelperCards::arm_in(
+            app,
+            &chat,
+            a.serve.dir.clone(),
+            nightloom_service::agent::cross_gate::Scope::ALL,
+            cancel,
+        )
+    });
     let mut answer = String::new();
     let mut on_event = |e: TurnEvent| {
         if let TurnEvent::TextDelta { text } = &e {
@@ -1841,6 +1868,16 @@ async fn ask_gemini(
         cancel,
         show: |request: ApprovalRequest<'_>| app.emit("tool-approval", request).is_ok(),
     };
+    // Item 1216d: a write helper the aside calls gets its cards in the chat.
+    let _helper_cards = engine.spec().ask_engine.as_ref().map(|a| {
+        super::helper_cards::HelperCards::arm_in(
+            app,
+            &chat,
+            a.serve.dir.clone(),
+            nightloom_service::agent::cross_gate::Scope::ALL,
+            cancel,
+        )
+    });
     let mut answer = String::new();
     let mut on_event = |e: TurnEvent| {
         if let TurnEvent::TextDelta { text } = &e {

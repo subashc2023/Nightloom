@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { WITHDRAWN, withdrawnWords, withoutCard } from "../lib/helperCards";
   import { actToast } from "./uncutNote";
   import { isImeKey } from "../lib/imeKey";
   import { viewable } from "../lib/pictureOpen";
@@ -1280,8 +1281,14 @@
         // 783: nobody answered. A set-aside takes the card down and is
         // remembered, so the card that returns says so.
         try {
-          const n: { id: string; name?: string; stage: "remind" | "set_aside" | "unattended" } = JSON.parse(data);
-          if (n.stage === "unattended") {
+          const n: { id: string; name?: string; stage: "remind" | "set_aside" | "unattended" | "withdrawn" } = JSON.parse(data);
+          if (n.stage === WITHDRAWN) {
+            // Item 1216d: a helper's card whose helper stopped waiting.
+            if (remote.pending.some((p) => p.id === n.id)) {
+              remote = { ...remote, pending: withoutCard(remote.pending, n.id) };
+              note(withdrawnWords(n.name ?? ""));
+            }
+          } else if (n.stage === "unattended") {
             // 783's finish: a read-only chat's card in a run nobody was
             // there for — never shown; the reply's end lists it.
             remote = { ...remote, pending: remote.pending.filter((p) => p.id !== n.id) };

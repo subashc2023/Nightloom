@@ -197,13 +197,73 @@ fn alive(_pid: u32) -> bool {
     true
 }
 
+/// Which of a chat's helpers a watch covers (item 1216d): the chat's own
+/// turns' (`<chat dir>/forks`), its asides' (`<chat dir>/asides/*/forks`,
+/// a Claude aside's own folder), or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scope {
+    pub chat: bool,
+    pub asides: bool,
+}
+
+impl Scope {
+    /// A chat's turn: its own helpers.
+    pub const CHAT: Self = Self {
+        chat: true,
+        asides: false,
+    };
+    /// An aside that runs beside the chat's turn (a pinned one): only the
+    /// asides' folders, never the turn's.
+    pub const ASIDES: Self = Self {
+        chat: false,
+        asides: true,
+    };
+    /// An aside that holds the chat (no turn runs beside it): both.
+    pub const ALL: Self = Self {
+        chat: true,
+        asides: true,
+    };
+
+    /// The `forks/` folders it covers under `chat_dir`, as they are now.
+    fn runs(self, chat_dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        if self.chat {
+            out.push(chat_dir.join(super::cross::CROSS_DIR));
+        }
+        if self.asides
+            && let Ok(asides) = std::fs::read_dir(chat_dir.join("asides"))
+        {
+            out.extend(
+                asides
+                    .flatten()
+                    .map(|e| e.path().join(super::cross::CROSS_DIR)),
+            );
+        }
+        out
+    }
+}
+
 /// The app's side: every call a helper of the chat whose directory is
 /// `chat_dir` waits on, unanswered, whose waiter is alive. Oldest first.
 pub fn pending(chat_dir: &Path) -> Vec<Pending> {
-    let Ok(runs) = std::fs::read_dir(chat_dir.join(super::cross::CROSS_DIR)) else {
-        return Vec::new();
-    };
+    pending_in(chat_dir, Scope::CHAT)
+}
+
+/// [`pending`] over `scope`'s folders.
+pub fn pending_in(chat_dir: &Path, scope: Scope) -> Vec<Pending> {
     let mut out: Vec<(std::time::SystemTime, Pending)> = Vec::new();
+    for runs in scope.runs(chat_dir) {
+        let Ok(runs) = std::fs::read_dir(runs) else {
+            continue;
+        };
+        collect(runs, &mut out);
+    }
+    out.sort_by_key(|(w, _)| *w);
+    out.into_iter().map(|(_, p)| p).collect()
+}
+
+/// The waiting calls of one `forks/` folder's gates into `out`.
+fn collect(runs: std::fs::ReadDir, out: &mut Vec<(std::time::SystemTime, Pending)>) {
     for gate in runs.flatten().map(|e| e.path()) {
         if gate.extension().and_then(|x| x.to_str()) != Some(GATE_EXT) || !gate.is_dir() {
             continue;
@@ -241,8 +301,6 @@ pub fn pending(chat_dir: &Path) -> Vec<Pending> {
             ));
         }
     }
-    out.sort_by_key(|(w, _)| *w);
-    out.into_iter().map(|(_, p)| p).collect()
 }
 
 /// Whether `p` still waits (its file is there, unanswered, its waiter alive).
@@ -505,6 +563,33 @@ mod tests {
         answer(one, true, None).unwrap();
         assert_eq!(a.join().unwrap(), Verdict::Allow);
         assert_eq!(b.join().unwrap(), Verdict::Deny("no".into()));
+        let _ = std::fs::remove_dir_all(&chat);
+    }
+
+    /// Item 1216d: an aside's helpers (a Claude aside's own folder,
+    /// `asides/<key>/forks`) are found by an aside's watch, never by the
+    /// chat turn's — and the turn's by both of a holding aside's.
+    #[test]
+    fn a_scope_finds_the_chats_or_the_asides_helpers() {
+        let chat = scratch("scope");
+        let turn = gate_for(&chat.join("forks/r-claude.jsonl"));
+        let aside = gate_for(&chat.join("asides/u1/forks/r-openrouter.jsonl"));
+        for (g, id) in [(&turn, "t"), (&aside, "a")] {
+            std::fs::create_dir_all(g).unwrap();
+            std::fs::write(ask_path(g, id), serde_json::to_vec(&call(id)).unwrap()).unwrap();
+        }
+        let ids = |s: Scope| -> Vec<String> {
+            let mut v: Vec<String> = pending_in(&chat, s)
+                .into_iter()
+                .map(|p| p.call.id)
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(ids(Scope::CHAT), ["t"]);
+        assert_eq!(ids(Scope::ASIDES), ["a"]);
+        assert_eq!(ids(Scope::ALL), ["a", "t"]);
+        assert_eq!(pending(&chat).len(), 1);
         let _ = std::fs::remove_dir_all(&chat);
     }
 

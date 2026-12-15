@@ -5,32 +5,79 @@
 //! or the `--ask-engine` server a ChatGPT or Gemini chat spawns); each edit
 //! or command it wants waits as a file in its gate folder under the chat's
 //! `forks/` (`nightloom_service::agent::cross_gate`). For the length of the
-//! chat's turn this watches those folders and puts each waiting call on the
-//! chat's ordinary approval card — the `tool-approval` event and the
-//! `approve_call` gate every Codex and Gemini card uses, which the phone
-//! (Away) receives too — then writes his answer back for the helper.
+//! chat's turn — or an aside's (item 1216d) — this watches those folders
+//! and puts each waiting call on the chat's ordinary approval card — the
+//! `tool-approval` event and the `approve_call` gate every Codex and Gemini
+//! card uses, which the phone (Away) receives too — then writes his answer
+//! back for the helper.
 //!
 //! "Always" on a helper's card is taken as once: a standing grant would let
 //! later helper calls run without his click, which slice 3 never does.
+//!
+//! A card whose helper stopped waiting (it ended, timed out, was killed, or
+//! its turn let go of it) is withdrawn from the window and the phone by an
+//! `approval-nudge` of stage `withdrawn` (item 1216d) — never left up for a
+//! click that does nothing.
 
 use crate::*;
-use nightloom_service::agent::cross_gate::{self, Pending};
+use nightloom_service::agent::cross_gate::{self, Pending, Scope};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 /// How often the chat's helpers' gate folders are looked at.
 const TICK: std::time::Duration = std::time::Duration::from_millis(300);
 
-/// Watch `dir`'s helpers for the turn whose Stop is `cancel`, showing each
-/// waiting call on `chat`'s card. Aborted when the turn ends.
-pub(crate) fn watch(
+/// Every helper card up now, app-wide: a chat's turn and its aside may
+/// both watch one folder (a holding aside covers the chat's `forks/`), and
+/// one call gets one card.
+static UP: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// Claim `id` for one card; `false` when another watch already shows it.
+fn claim(id: &str) -> bool {
+    UP.lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get_or_insert_with(HashSet::new)
+        .insert(id.to_string())
+}
+
+fn release(id: &str) {
+    if let Some(up) = UP.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+        up.remove(id);
+    }
+}
+
+fn is_up(id: &str) -> bool {
+    UP.lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .is_some_and(|up| up.contains(id))
+}
+
+/// What the window and the phone are told when a helper's card goes
+/// without his answer (item 1216d): its card comes down.
+#[derive(Clone, serde::Serialize)]
+struct Withdrawn<'a> {
+    id: &'a str,
+    name: &'a str,
+    chat: &'a str,
+    stage: &'static str,
+}
+
+/// The `approval-nudge` stage of a withdrawn helper card.
+pub(crate) const WITHDRAWN: &str = "withdrawn";
+
+/// Watch `dir`'s helpers in `scope` for the turn whose Stop is `cancel`,
+/// showing each waiting call on `chat`'s card. Aborted when the turn ends.
+fn watch(
     app: AppHandle,
     chat: String,
     dir: PathBuf,
+    scope: Scope,
     cancel: CancellationToken,
+    shown: Arc<Mutex<HashSet<String>>>,
 ) -> tauri::async_runtime::JoinHandle<()> {
     tauri::async_runtime::spawn(async move {
-        let mut shown: HashSet<String> = HashSet::new();
         loop {
             tokio::select! {
                 _ = cancel.cancelled() => break,
@@ -38,14 +85,22 @@ pub(crate) fn watch(
             }
             let found = {
                 let d = dir.clone();
-                tauri::async_runtime::spawn_blocking(move || cross_gate::pending(&d))
+                tauri::async_runtime::spawn_blocking(move || cross_gate::pending_in(&d, scope))
                     .await
                     .unwrap_or_default()
             };
             for p in found {
-                if shown.insert(p.card_id()) {
-                    tauri::async_runtime::spawn(card(app.clone(), chat.clone(), p, cancel.clone()));
+                let id = p.card_id();
+                if shown
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(&id)
+                    || !claim(&id)
+                {
+                    continue;
                 }
+                shown.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
+                tauri::async_runtime::spawn(card(app.clone(), chat.clone(), p, cancel.clone()));
             }
         }
     })
@@ -94,19 +149,32 @@ async fn card(app: AppHandle, chat: String, p: Pending, cancel: CancellationToke
         _ = gone => None,
     };
     let Some(decision) = decision else {
-        // The helper stopped waiting (it ended, timed out or was killed):
-        // the card can do nothing now.
-        state
-            .gate
-            .pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&id);
-        state
-            .codex_calls
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&id);
+        // The helper stopped waiting (it ended, timed out, was killed, or
+        // its turn refused it): the card can do nothing now — taken down
+        // here, in the window and on the phone.
+        for key in [id.clone(), format!("{id}@{chat}")] {
+            state
+                .gate
+                .pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&key);
+            state
+                .codex_calls
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&key);
+        }
+        let _ = app.emit(
+            "approval-nudge",
+            Withdrawn {
+                id: &id,
+                name: &p.call.name,
+                chat: &chat,
+                stage: WITHDRAWN,
+            },
+        );
+        release(&id);
         return;
     };
     let (allow, reason) = match decision {
@@ -124,25 +192,54 @@ async fn card(app: AppHandle, chat: String, p: Pending, cancel: CancellationToke
     };
     let _ =
         tauri::async_runtime::spawn_blocking(move || cross_gate::answer(&p, allow, reason)).await;
+    release(&id);
 }
 
-/// A turn's helper cards: the watch, aborted when the turn ends; every
-/// helper call still waiting then is refused (its helper is being stopped).
+/// A turn's (or an aside's) helper cards: the watch, aborted when it ends;
+/// every helper call in its scope still waiting then is refused (its
+/// helper is being stopped, and the window clears a turn's cards at its
+/// end) — but never one another live watch shows.
 pub(crate) struct HelperCards {
     dir: PathBuf,
+    scope: Scope,
+    shown: Arc<Mutex<HashSet<String>>>,
     watch: tauri::async_runtime::JoinHandle<()>,
 }
 
 impl HelperCards {
+    /// A chat turn's helpers (`<dir>/forks`).
     pub(crate) fn arm(
         app: &AppHandle,
         chat: &str,
         dir: PathBuf,
         cancel: &CancellationToken,
     ) -> Self {
+        Self::arm_in(app, chat, dir, Scope::CHAT, cancel)
+    }
+
+    /// An aside's (item 1216d): `scope` [`Scope::ALL`] for an aside that
+    /// holds the chat, [`Scope::ASIDES`] for a pinned one that runs beside
+    /// the chat's turn.
+    pub(crate) fn arm_in(
+        app: &AppHandle,
+        chat: &str,
+        dir: PathBuf,
+        scope: Scope,
+        cancel: &CancellationToken,
+    ) -> Self {
+        let shown = Arc::new(Mutex::new(HashSet::new()));
         Self {
-            watch: watch(app.clone(), chat.to_string(), dir.clone(), cancel.clone()),
+            watch: watch(
+                app.clone(),
+                chat.to_string(),
+                dir.clone(),
+                scope,
+                cancel.clone(),
+                shown.clone(),
+            ),
             dir,
+            scope,
+            shown,
         }
     }
 }
@@ -150,8 +247,31 @@ impl HelperCards {
 impl Drop for HelperCards {
     fn drop(&mut self) {
         self.watch.abort();
-        for p in cross_gate::pending(&self.dir) {
-            let _ = cross_gate::answer(&p, false, Some(cross_gate::STOPPED.into()));
+        let mine = self.shown.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for p in cross_gate::pending_in(&self.dir, self.scope) {
+            let id = p.card_id();
+            // Its own cards, and any not shown yet; another watch's stays.
+            if mine.contains(&id) || !is_up(&id) {
+                let _ = cross_gate::answer(&p, false, Some(cross_gate::STOPPED.into()));
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Item 1216d: a chat's turn and its aside watching one folder show a
+    /// call once; the card's end frees it for nobody else to re-show.
+    #[test]
+    fn one_call_gets_one_card_across_watches() {
+        let id = format!("helper:test-{}:t1", std::process::id());
+        assert!(!is_up(&id));
+        assert!(claim(&id), "the first watch shows it");
+        assert!(!claim(&id), "the second does not");
+        assert!(is_up(&id));
+        release(&id);
+        assert!(!is_up(&id));
     }
 }
