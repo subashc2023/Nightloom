@@ -361,6 +361,20 @@ async function postNeedsYou(chat: string, req: ApprovalRequest): Promise<void> {
   }
 }
 
+/** Item 1278b: a batch a chat started has ended — the turn-end banner's
+ *  path (its Settings switch, never for a focused window) and the phone's
+ *  push, as a finished background step's turn ends. */
+export async function notifyBatchEnd(args: { title: string; body: string; failed: boolean; chat: string; name: string; project: string | null; prefs?: NotifyPrefs }): Promise<void> {
+  pushToPhone(args.failed ? "failed" : "done", args.chat, args.name, args.project);
+  const prefs = args.prefs ?? loadNotifyPrefs();
+  if (!prefs.turnEnd || windowFocused()) return;
+  try {
+    await api.notify(args.title, args.body);
+  } catch {
+    // See above.
+  }
+}
+
 /** Item 783: an unanswered card's second push (2:30) and its set-aside
  *  (3:30), to the phone — whether he is at the Mac is the backend's to judge. */
 export function notifyNudge(chat: string, n: { chat?: string; stage: "remind" | "set_aside" | "unattended" }): void {

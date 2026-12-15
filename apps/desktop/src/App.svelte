@@ -141,6 +141,7 @@
   import { launch } from "./lib/launch.svelte";
   import { startScheduleRuntime } from "./lib/scheduleRuntime";
   import { startAutoCompactNotices, watchAutoCompactQueued } from "./lib/autoCompact.svelte";
+  import { startBatchWatch } from "./lib/batchRuns.svelte";
 
   onMount(() => {
     // The pickers' models from `model-list.json` (item 272); the built-in
@@ -166,6 +167,8 @@
     watchAutoCompactQueued();
     // Item 1113: every compaction puts its chat's hand-off card away, rail drawn or not.
     startAutoCompactNotices();
+    // Item 1278b: the batches chats started — their rows, and their ends told.
+    startBatchWatch();
     // The stored zoom back on the window, and the View menu's zoom items
     // (nightshift backlog 108).
     void initZoom();

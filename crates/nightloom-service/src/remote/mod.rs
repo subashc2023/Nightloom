@@ -30,6 +30,8 @@
 //! headers yet (they need `tailscale serve` in front of the port; later).
 
 pub mod api;
+// Item 1278b: the batches a chat started, for the phone.
+mod batch_routes;
 mod feedback_routes;
 mod home_routes;
 mod ref_routes;
@@ -1064,6 +1066,8 @@ fn router(shared: Arc<Shared>) -> Router {
         .merge(shortcut_routes::router())
         // Item 1075: the phone page's toasts, into the Mac's toast log.
         .merge(toast_routes::router())
+        // Item 1278b: the batches a chat started, and their Stop.
+        .merge(batch_routes::router())
         // Item 763 H8: the phone's Home screen and `GET /shortcut/needs`.
         .merge(home_phone_routes::router())
         .merge(sync_routes::router(shared.host.sync()))

@@ -68,6 +68,10 @@ export interface TranscriptSource {
   foldTurn?: (turn: number | "live") => string | null;
   /** Whose Run button a reply's shell block is. */
   runFrom: { chat: string | null; aside?: number };
+  /** Item 1278b: an aside's batches — its chat and its key (the aside's
+   *  `uid`, its folder's name). Absent: none shown (the chat's own come by
+   *  `chat`). */
+  batchPlace?: { chat: string | null; aside: string };
   /** The send motion's channel (`sendMotion.ts`). */
   channel: "chat" | "aside";
   /** The Reply pill quotes into this draft; undefined: the chat's box. */

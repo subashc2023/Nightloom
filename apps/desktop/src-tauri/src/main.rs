@@ -2027,6 +2027,10 @@ fn main() {
             latex::render_latex,
             commands::system::open_url,
             commands::system::notify,
+            // Item 1278b: the batches a chat started.
+            commands::batch::batch_runs,
+            commands::batch::batch_stop,
+            commands::batch::batch_notified,
             commands::system::notify_usage_refreshed,
             commands::system::notify_approval,
             commands::system::set_power_prefs,

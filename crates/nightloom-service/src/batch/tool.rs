@@ -16,11 +16,22 @@ pub const TOOL_NAME: &str = "batch_llm";
 
 pub struct BatchLlm {
     config: Option<PathBuf>,
+    /// The chat this server serves (item 1278b): the run's row goes there
+    /// when the environment does not say.
+    chat: Option<String>,
 }
 
 impl BatchLlm {
     pub fn new(config: Option<PathBuf>) -> Self {
-        Self { config }
+        Self { config, chat: None }
+    }
+
+    /// The tool for a named chat (item 1278b).
+    pub fn for_chat(config: Option<PathBuf>, chat: Option<&str>) -> Self {
+        Self {
+            config,
+            chat: chat.map(str::to_string),
+        }
     }
 }
 
@@ -136,6 +147,7 @@ impl Tool for BatchLlm {
                 let st = settings_of(&input, &root)?;
                 let home = std::env::var_os("HOME").map(PathBuf::from);
                 let config = self.config.clone();
+                let chat = self.chat.clone();
                 let start = action == "start";
                 // Reading the file and the prices is blocking work.
                 tokio::task::spawn_blocking(move || {
@@ -148,7 +160,7 @@ impl Tool for BatchLlm {
                             p.settings.out.display()
                         ));
                     }
-                    let pid = cli::spawn_detached(&p)?;
+                    let pid = cli::spawn_detached_from(&p, chat.as_deref())?;
                     Ok(cli::started_text(&p, pid))
                 })
                 .await

@@ -567,9 +567,10 @@ pub fn tools_in_chat(
     // keep their places; a warm chat's hold leaves it out until its cache
     // would have died anyway (`tool_hold`).
     if remember {
-        tools.push(Box::new(crate::batch::tool::BatchLlm::new(Some(
-            config.to_path_buf(),
-        ))));
+        tools.push(Box::new(crate::batch::tool::BatchLlm::for_chat(
+            Some(config.to_path_buf()),
+            current,
+        )));
     }
     Ok(tools)
 }

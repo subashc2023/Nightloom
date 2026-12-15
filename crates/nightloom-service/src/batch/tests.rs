@@ -79,6 +79,8 @@ fn runner(e: Arc<Fake>, rate: Option<Rate>) -> Runner {
         engine: e,
         rate,
         print_every: 0,
+        registry: None,
+        place: super::runs::Place::default(),
     }
 }
 
@@ -627,4 +629,121 @@ fn a_ceiling_over_his_cap_is_refused_naming_it_and_his_setting_raises_it() {
     assert!(cli::prepare(s.clone(), Some(&config), None).is_ok());
     s.max_usd = 10.5;
     assert!(cli::prepare(s, Some(&config), None).is_err());
+}
+
+// ---- item 1278b: the runs the app shows -------------------------------------
+
+#[test]
+fn a_chat_folder_and_an_aside_folder_name_their_place() {
+    use super::runs::Place;
+    let chat = Path::new("/c/ask/5eb30ca1-0d5f-4c1e-9c7a-0a1b2c3d4e5f");
+    assert_eq!(
+        Place::of_dir(chat),
+        Place {
+            chat: Some("5eb30ca1-0d5f-4c1e-9c7a-0a1b2c3d4e5f".into()),
+            aside: None
+        }
+    );
+    assert_eq!(
+        Place::of_dir(&chat.join("asides").join("u1")),
+        Place {
+            chat: Some("5eb30ca1-0d5f-4c1e-9c7a-0a1b2c3d4e5f".into()),
+            aside: Some("u1".into())
+        }
+    );
+    // No chat, no aside: an aside is only ever an aside of a chat.
+    assert_eq!(Place::of(None, Some("u1")), Place::default());
+    assert_eq!(Place::of(Some("../x"), None), Place::default());
+}
+
+#[tokio::test]
+async fn a_run_from_a_chat_is_listed_for_it_and_its_end_is_told_once() {
+    use super::runs;
+    let d = dir();
+    let reg = d.join("batches");
+    let s = settings(rows_file(&d, 3), "plan:fake");
+    let mut r = runner(Fake::new(|_| ok("yes", 0.0)), None);
+    r.registry = Some(reg.clone());
+    r.place = runs::Place::of(Some("chat-1"), Some("u1"));
+    run(&s, &r).await.unwrap();
+    let rows = runs::list(&reg);
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.id, runs::id_of(&s.out));
+    assert_eq!(
+        (row.chat.as_str(), row.aside.as_deref()),
+        ("chat-1", Some("u1"))
+    );
+    assert_eq!((row.state.as_str(), row.asked, row.to_ask), ("done", 3, 3));
+    assert!(row.ended() && !row.failed() && !row.notified && !row.paid);
+    runs::mark_notified(&reg, &row.id).unwrap();
+    assert!(runs::list(&reg)[0].notified);
+    // A re-run on the same output is the same row, its end owed again.
+    let s2 = Settings {
+        retry: true,
+        ..s.clone()
+    };
+    let _ = run(&s2, &r).await;
+    let rows = runs::list(&reg);
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].notified);
+}
+
+#[tokio::test]
+async fn a_run_with_no_chat_is_not_registered() {
+    let d = dir();
+    let reg = d.join("batches");
+    let s = settings(rows_file(&d, 2), "plan:fake");
+    let mut r = runner(Fake::new(|_| ok("yes", 0.0)), None);
+    r.registry = Some(reg.clone());
+    run(&s, &r).await.unwrap();
+    assert!(super::runs::list(&reg).is_empty());
+}
+
+#[test]
+fn a_running_run_whose_process_is_gone_reads_as_died_and_an_old_end_is_dropped() {
+    use super::runs;
+    let d = dir();
+    let reg = d.join("batches");
+    let out = d.join("rows.fake.jsonl");
+    runs::register(&reg, &out, &runs::Place::of(Some("chat-1"), None)).unwrap();
+    let prog = |state: &str, updated: &str| Progress {
+        state: state.into(),
+        pid: 999_999,
+        out: out.clone(),
+        model: "google/x".into(),
+        rows: 4,
+        to_ask: 4,
+        asked: 2,
+        answered: 2,
+        errors: 0,
+        not_asked: 0,
+        spent_usd: 0.01,
+        file_spent_usd: 0.01,
+        estimate_usd: Some(0.02),
+        max_usd: 1.0,
+        started: "2026-12-15T03:00:00-08:00".into(),
+        updated: updated.into(),
+        stop_reason: None,
+        last_error: None,
+    };
+    let write = |p: &Progress| {
+        std::fs::write(
+            side_file(&out, "progress.json"),
+            serde_json::to_vec(p).unwrap(),
+        )
+        .unwrap()
+    };
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-15T04:00:00-08:00").unwrap();
+    write(&prog("running", "2026-12-15T03:59:00-08:00"));
+    let rows = runs::list_with(&reg, now, |_| false);
+    assert_eq!(rows[0].state, "died");
+    assert!(rows[0].failed() && rows[0].paid);
+    let rows = runs::list_with(&reg, now, |_| true);
+    assert_eq!(rows[0].state, "running");
+    // Ended eight days ago: gone from the registry, its files kept.
+    write(&prog("done", "2026-12-07T03:59:00-08:00"));
+    assert!(runs::list_with(&reg, now, |_| true).is_empty());
+    assert!(side_file(&out, "progress.json").exists());
+    assert!(runs::stop(&reg, &runs::id_of(&out)).is_err());
 }

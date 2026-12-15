@@ -304,6 +304,13 @@ pub fn self_prefix(exe: &Path) -> &'static str {
 
 /// Start the run in its own session, its output in `<out>.log`; its pid.
 pub fn spawn_detached(p: &Prepared) -> Result<u32, String> {
+    spawn_detached_from(p, None)
+}
+
+/// [`spawn_detached`] for a chat's tool (item 1278b): `chat` is the chat
+/// the server serves, given to the child when the environment names none
+/// (the place in the environment wins: it also knows an aside).
+pub fn spawn_detached_from(p: &Prepared, chat: Option<&str>) -> Result<u32, String> {
     let s = &p.settings;
     // The lock first: a second start while a run holds it is refused here,
     // before it writes or removes anything (the first run's stop file
@@ -329,6 +336,11 @@ pub fn spawn_detached(p: &Prepared) -> Result<u32, String> {
         .stdin(std::process::Stdio::null())
         .stdout(log)
         .stderr(err);
+    if let Some(chat) = chat
+        && super::runs::Place::from_env().chat.is_none()
+    {
+        cmd.env(super::runs::CHAT_ENV, chat);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -425,6 +437,11 @@ pub async fn run(config: Option<&Path>, args: &[String]) -> (i32, String) {
                 engine: engine_for(&p),
                 rate: p.rate,
                 print_every: p.settings.concurrency.max(10),
+                // Item 1278b: a run from a chat (its shell, or its tool's
+                // detached child, which inherits the tool's place) is shown
+                // in that chat.
+                registry: config.map(|c| c.join(super::runs::DIR)),
+                place: super::runs::Place::from_env(),
             };
             match super::run(&p.settings, &runner).await {
                 Ok(o) if parsed.json => (

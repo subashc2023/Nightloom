@@ -55,6 +55,7 @@
 
 pub mod cli;
 pub mod engine;
+pub mod runs;
 pub mod tool;
 
 #[cfg(test)]
@@ -1013,6 +1014,11 @@ pub struct Runner {
     pub rate: Option<Rate>,
     /// Rows per progress line on stderr (0: none).
     pub print_every: usize,
+    /// The app's registry folder (`<config>/batches`, item 1278b), where a
+    /// run started from a chat says so; `None` registers nothing.
+    pub registry: Option<PathBuf>,
+    /// The chat (and aside) it was started from.
+    pub place: runs::Place,
 }
 
 /// Ask every row to ask; append each record to `out`; keep the progress
@@ -1072,6 +1078,10 @@ pub async fn run(s: &Settings, r: &Runner) -> Result<Outcome, String> {
         return Err(why);
     }
     save_progress(s, &mut prog);
+    // Item 1278b: the chat that started it shows it, and hears its end.
+    if let Some(dir) = &r.registry {
+        let _ = runs::register(dir, &s.out, &r.place);
+    }
 
     // Each row's question, its worst-case cost, and its attempt number.
     let money = kind == EngineKind::OpenRouter;

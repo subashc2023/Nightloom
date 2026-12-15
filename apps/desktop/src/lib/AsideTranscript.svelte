@@ -372,6 +372,8 @@
       return seq === undefined ? null : String(seq);
     },
     runFrom: { chat: owner, aside: aside.id },
+    // Item 1278b: the batches this aside started (its seat's key is its uid).
+    batchPlace: aside.uid ? { chat: owner, aside: aside.uid } : undefined,
     channel: "aside",
     draftKey: asideDraftKey(aside),
     // Item 1192: a picture or file in a question opens in the viewer, read from its exchange.
