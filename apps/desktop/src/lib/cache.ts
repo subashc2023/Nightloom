@@ -301,6 +301,18 @@ export function ownModelCache(turns: readonly { readAt?: number }[], now: number
 }
 
 /**
+ * Item 1265 follow-up: a pinned aside's own entry — its newest answer's hour (`ownModelCache`), carried on by its own
+ * keep-warm pings (`touchedUntil` of the aside's run, `keepWarm.ts`): a ping that read it restarts the hour. The
+ * chat's moving on does not touch it (the thread is its own session).
+ */
+export function pinnedOwnCache(turns: readonly { readAt?: number }[], now: number, touchedUntil: number | null | undefined): CacheState {
+  const own = ownModelCache(turns, now);
+  if (touchedUntil == null || touchedUntil <= own.warmUntil) return own;
+  const remainingMs = touchedUntil - now;
+  return { ...own, warmUntil: touchedUntil, remainingMs, warm: remainingMs > 0 };
+}
+
+/**
  * Item 1266: an aside on another model, its own answers' entry
  * (`ownModelCache`) — but cold once the chat has a reply sent after the
  * aside's newest answer. Every aside question forks the chat at its newest

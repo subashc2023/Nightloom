@@ -496,6 +496,19 @@ pub(crate) async fn ask_aside(
     let seat = aside
         .as_deref()
         .and_then(|key| seat_for(&app, agent.spec(), target.id(), key));
+    // Item 1265 follow-up: a pinned thread's own keep-warm run, in its own
+    // folder beside its seat. Its question is going out: a ping of its
+    // session in flight stops, as his send in a chat stops the chat's.
+    let warm_run = match (&pin, target.id(), aside.as_deref(), &record_dir) {
+        (Some(_), Some(chat), Some(key), Some(dir)) => Some((
+            keep_warm::aside_key_of(chat, key),
+            nightloom_service::agent::AsideSeat::dir_for(dir, key),
+        )),
+        _ => None,
+    };
+    if let Some((key, dir)) = &warm_run {
+        keep_warm::aside_sent(&app, key, dir);
+    }
     // Item 1216e: a pinned aside's helper cards — its own folder only.
     let _pinned_helper_cards = match (&record_dir, target.id(), side.is_some()) {
         (Some(dir), Some(chat), true) => nightloom_service::agent::cross_gate::aside_watch(
@@ -842,6 +855,30 @@ pub(crate) async fn ask_aside(
         }
         crate::commands::cli::check_request(&app, req);
     }
+    // Item 1265 follow-up: the thread's answer starts its own keep-warm
+    // schedule, on the spec its next follow-up sends (its own session,
+    // unforked; a ping forks it), timed from this answer's newest round.
+    if let (Some((key, dir)), Some(session), Some(last)) =
+        (&warm_run, outcome.session_id.as_deref(), outcome.last_round)
+        && !outcome.is_error
+        && !cancel.is_cancelled()
+        && let Some(follow) = nightloom_service::agent::aside_pin::followup_spec(
+            agent.spec(),
+            model.as_deref(),
+            effort.as_deref(),
+            session,
+        )
+    {
+        let reply = nightloom_service::keep_warm::aside_reply(sent_ms, &last);
+        // Its prefix print, the baseline its pings are gated on (item 1093).
+        nightloom_service::cache_miss::record_print_quiet(
+            dir,
+            nightloom_service::cache_miss::Kind::Aside,
+            sent_ms,
+            &follow,
+        );
+        keep_warm::aside_replied(&app, key, dir, &follow, reply);
+    }
     // Items 1265 + 1266 (his ask 2026-12-14): the mode, and for a pinned
     // request what the legacy fork would have paid for the same question.
     let pin_mode = match (&resolved, &pin) {
@@ -1161,6 +1198,7 @@ pub(crate) async fn prewarm_aside(
 /// never deleted. `false` when there was no file.
 #[tauri::command]
 pub(crate) async fn trash_aside_session(
+    app: AppHandle,
     state: State<'_, AppState>,
     session: String,
     chat: Option<String>,
@@ -1175,6 +1213,8 @@ pub(crate) async fn trash_aside_session(
         .and_then(|p| p.spec())
         .map(|s| s.workspace)
         .unwrap_or_default();
+    // Item 1265 follow-up: nothing keeps a deleted thread's session warm.
+    crate::keep_warm::stop_session(&app, &session);
     tokio::task::spawn_blocking(move || {
         aside_pin::trash_session(&projects, &cwd, &session, &aside_pin::trash_dir(&log_dir))
             .map(|m| m.is_some())

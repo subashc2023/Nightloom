@@ -443,6 +443,46 @@ pub fn aside_refreshes(reply: &Reply, sent_ms: i64, cache_read: u64) -> bool {
     sent_ms > reply.sent_ms && cache_read.saturating_mul(2) >= reply.context
 }
 
+/// Item 1265 follow-up (2026-12-15): a pinned aside is its own Claude Code
+/// session with its own cache, so it gets a keep-warm run of its own, in
+/// this registry under `<chat>__<thread key>` ([`aside_key`]) and in its
+/// own folder (`<chat's ask dir>/asides/<key>/`, the aside's seat) — the
+/// switch, its pings and its hold kept there, his Settings default
+/// followed as a chat follows it. The spec held is the thread's follow-up
+/// ([`crate::agent::aside_pin::followup_spec`]), so a ping forks the
+/// thread's own session on its prefix.
+pub const ASIDE_KEY_SEP: &str = "__";
+
+/// The registry key of a pinned aside's own run: the chat's id, then the
+/// thread key kept as its seat folder keeps it (letters, digits, `-`, `_`).
+pub fn aside_key(chat: &str, thread: &str) -> String {
+    let clean: String = thread
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect();
+    format!("{chat}{ASIDE_KEY_SEP}{clean}")
+}
+
+/// `(chat, thread key)` of an [`aside_key`]; `None` for a chat's own id
+/// (chat ids carry no `__`).
+pub fn aside_of(key: &str) -> Option<(&str, &str)> {
+    let (chat, thread) = key.split_once(ASIDE_KEY_SEP)?;
+    (!chat.is_empty() && !thread.is_empty()).then_some((chat, thread))
+}
+
+/// A pinned aside's answer as the schedule needs it: sent at `sent_ms`, its
+/// newest round's prompt and output the context the next request sends.
+/// `None` for a round that touched no cache (nothing to keep).
+pub fn aside_reply(sent_ms: i64, last_round: &nightloom_core::Usage) -> Option<Reply> {
+    let ttl = last_round.cache_ttl(Some(CacheTtl::OneHour))?;
+    Some(Reply {
+        sent_ms,
+        context: last_round.input_tokens + last_round.output_tokens,
+        one_hour: ttl == CacheTtl::OneHour,
+    })
+}
+
 /// Item 1270: `reply` as the cap and the sleep rule count it. A run an
 /// aside restarted (item 1196: the aside read the chat's cache after the
 /// reply) counts its "up to 8 h awake" from the aside — his latest use —
@@ -1489,6 +1529,27 @@ impl Registry {
         was_on
     }
 
+    /// Item 1265 follow-up: every run whose ping resumes `session` ends —
+    /// a past aside deleted (its session went to the trash), so nothing
+    /// pings a file that is gone. The keys stopped.
+    pub fn stop_session(&self, session: &str, now: i64) -> Vec<String> {
+        let keys: Vec<String> = self
+            .inner()
+            .iter()
+            .filter(|(_, e)| {
+                e.spec
+                    .as_ref()
+                    .and_then(|s| s.resume.as_deref())
+                    .is_some_and(|r| r == session)
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in &keys {
+            self.stop(k, now);
+        }
+        keys
+    }
+
     /// Item 913 (blocker 2282): Stop from Settings' "Chats kept warm now".
     /// The run ends as at [`Self::stop`] (a ping in flight is cancelled,
     /// the reply forgotten, "until I'm back" ends), and the chat is held
@@ -2031,6 +2092,85 @@ mod tests {
         let mut s = AgentSpec::new(PathBuf::from("/tmp"));
         s.resume = Some("sess-1".into());
         s
+    }
+
+    /// Item 1265 follow-up: a pinned aside's run is its own — keyed apart
+    /// from its chat, kept in its own folder, pinged on the thread's own
+    /// session at 55 minutes after its answer, cancelled by a send in the
+    /// aside, untouched by the chat's own send, and ended when its session
+    /// goes to the trash.
+    #[test]
+    fn a_pinned_aside_keeps_its_own_session_warm() {
+        let key = aside_key("chat-1", "t/1 x");
+        assert_eq!(key, "chat-1__t1x");
+        assert_eq!(aside_of(&key), Some(("chat-1", "t1x")));
+        assert_eq!(aside_of("chat-1"), None);
+        let chat_dir = scratch("aside-chat");
+        let dir = chat_dir.join("asides").join("t1x");
+        std::fs::create_dir_all(&dir).unwrap();
+        let reg = Registry::default();
+        let mut follow = spec();
+        follow.resume = Some("aside-sess".into());
+        let usage = nightloom_core::Usage {
+            input_tokens: 90_000,
+            output_tokens: 500,
+            cache_read_tokens: Some(80_000),
+            cache_write_tokens: Some(9_000),
+            cache_write_1h_tokens: Some(9_000),
+            ..Default::default()
+        };
+        let r = aside_reply(10 * MIN, &usage).unwrap();
+        assert_eq!(r.context, 90_500);
+        assert!(r.one_hour);
+        // The chat has a run of its own on its session.
+        reg.replied("chat-1", &chat_dir, &spec(), Some(reply(120_000)));
+        reg.replied(&key, &dir, &follow, Some(r));
+        assert!(
+            dir.join(OWN_PROMPT_FILE).exists() || !chat_dir.join("asides").as_os_str().is_empty()
+        );
+        let p = Policy::default();
+        let jobs = reg.due(&p, 65 * MIN, |_| false);
+        let aside_job = jobs
+            .iter()
+            .find(|j| j.chat == key)
+            .expect("the aside's ping is due");
+        assert_eq!(aside_job.spec.resume.as_deref(), Some("aside-sess"));
+        assert_eq!(aside_job.dir, dir);
+        assert_eq!(aside_job.context, 90_500);
+        // The chat's own send leaves the aside's run alone…
+        for j in &jobs {
+            reg.done(
+                j,
+                65 * MIN,
+                Ok(PingResult {
+                    cache_read: j.context,
+                    ..PingResult::default()
+                }),
+            );
+        }
+        reg.sent("chat-1", Some(&chat_dir), 70 * MIN);
+        assert!(reg.status(&key, Some(&dir), &p, 70 * MIN).scheduled);
+        // …a send in the aside stops it until its answer.
+        reg.sent(&key, Some(&dir), 71 * MIN);
+        assert!(!reg.status(&key, Some(&dir), &p, 71 * MIN).scheduled);
+        reg.replied(&key, &dir, &follow, aside_reply(72 * MIN, &usage));
+        assert!(reg.status(&key, Some(&dir), &p, 73 * MIN).scheduled);
+        // The thread deleted: its session went to the trash, its run ends.
+        assert_eq!(reg.stop_session("aside-sess", 80 * MIN), vec![key.clone()]);
+        assert!(!reg.known().contains(&key));
+        assert!(reg.known().contains(&"chat-1".to_string()));
+        let _ = std::fs::remove_dir_all(&chat_dir);
+    }
+
+    /// A round that neither read nor wrote the cache leaves nothing to keep.
+    #[test]
+    fn an_aside_round_without_cache_is_no_reply() {
+        let u = nightloom_core::Usage {
+            input_tokens: 10,
+            output_tokens: 1,
+            ..Default::default()
+        };
+        assert_eq!(aside_reply(0, &u), None);
     }
 
     /// The whole run at the shipped numbers: a ping at 55 min and every

@@ -425,6 +425,16 @@ export function rowToggle(row: NoticeRow): "on" | "off" {
 
 /** When the next ping-kept reading of the cache ends: a ping's read
  *  restarts the hour. Null without one. */
+/** Item 1265 follow-up: the keep-warm key of a pinned aside's own run — the backend's `keep_warm::aside_key`
+ *  (`<chat>__<thread uid>`, the uid kept to letters, digits, `-` and `_`, 64 at most). */
+export function asideWarmKey(chat: string, uid: string): string {
+  const clean = Array.from(uid)
+    .filter((c) => /[A-Za-z0-9_-]/.test(c))
+    .slice(0, 64)
+    .join("");
+  return `${chat}__${clean}`;
+}
+
 export function touchedUntil(s: KeepWarmStatus | null | undefined): number | null {
   return s && s.mode !== "off" && s.touched_ms != null ? s.touched_ms + 3_600_000 : null;
 }

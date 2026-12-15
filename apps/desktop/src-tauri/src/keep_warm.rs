@@ -221,11 +221,16 @@ fn tick(app: &AppHandle) {
                     cli_file: cache_miss::cli_file(&job.spec.workspace, job.spec.resume.as_deref()),
                     ask_dir: Some(job.dir.clone()),
                 };
-                crate::commands::cli::check_request(&app, req);
+                // Item 1265 follow-up: a pinned aside's run is checked
+                // against its own folder only by its gate above; the
+                // miss check reads a chat's project from the folder.
+                if keep_warm::aside_of(&job.chat).is_none() {
+                    crate::commands::cli::check_request(&app, req);
+                }
             }
             let read = result.as_ref().is_ok_and(|r| r.error.is_none());
             holder.0.done(&job, sent, result);
-            if read && !job.cancel.is_cancelled() {
+            if read && !job.cancel.is_cancelled() && keep_warm::aside_of(&job.chat).is_none() {
                 crate::fly_warm::mac_pinged(&app, &job.chat, sent);
             }
             tell(&app, &holder, &job.chat);
@@ -286,6 +291,51 @@ pub fn aside_read(app: &AppHandle, chat: &str, sent_ms: i64, cache_read: u64) {
     }
 }
 
+/// Item 1265 follow-up: a pinned aside's own run (`keep_warm::aside_key`).
+pub fn aside_key_of(chat: &str, thread: &str) -> String {
+    keep_warm::aside_key(chat, thread)
+}
+
+/// A pinned aside's question is going out: a ping of its session in
+/// flight stops and its schedule waits for the answer (the chat's own run
+/// is not touched — a different cache).
+pub fn aside_sent(app: &AppHandle, key: &str, dir: &Path) {
+    let Some(holder) = app.try_state::<Holder>() else {
+        return;
+    };
+    let now = now_ms();
+    holder.0.sent(key, Some(dir), now);
+    emit(app, &holder.0.status(key, Some(dir), &policy(), now));
+}
+
+/// A pinned aside answered: its schedule starts from the answer, on the
+/// spec its next follow-up sends (`follow`), when its switch is on (his
+/// Settings default, or his own choice for that aside).
+pub fn aside_replied(
+    app: &AppHandle,
+    key: &str,
+    dir: &Path,
+    follow: &AgentSpec,
+    reply: Option<keep_warm::Reply>,
+) {
+    let Some(holder) = app.try_state::<Holder>() else {
+        return;
+    };
+    holder.0.replied(key, dir, follow, reply);
+    emit(app, &holder.0.status(key, Some(dir), &policy(), now_ms()));
+}
+
+/// A past aside's session went to the trash: every run pinging it ends.
+pub fn stop_session(app: &AppHandle, session: &str) {
+    let Some(holder) = app.try_state::<Holder>() else {
+        return;
+    };
+    let now = now_ms();
+    for key in holder.0.stop_session(session, now) {
+        emit(app, &holder.0.status(&key, None, &policy(), now));
+    }
+}
+
 /// Item 728: chat `chat` was handed off — a next chat now continues it.
 /// The first time only, its keep-warm switches off (a scheduled ping is
 /// cancelled) and the chip says why; a later hand-off of the same chat,
@@ -317,7 +367,11 @@ pub fn now() -> i64 {
 }
 
 fn chat_id_ok(chat: &str) -> bool {
-    !chat.is_empty() && chat.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    // Item 1265 follow-up: `_` for a pinned aside's key (`<chat>__<thread>`).
+    !chat.is_empty()
+        && chat
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// Set a held chat's switch: `off`, `on` (after every reply), or `once`
@@ -332,7 +386,7 @@ pub async fn keep_warm_set(
     chat: String,
     mode: Mode,
 ) -> Result<Status, String> {
-    let (full, dir, facts) = held_chat(&state, &chat).await?;
+    let (full, dir, facts) = held_chat(&state, &holder, &chat).await?;
     let now = now_ms();
     holder.0.set_mode(&full, &dir, mode, facts, now);
     let status = holder.0.status(&full, Some(&dir), &policy(), now);
@@ -352,7 +406,7 @@ pub async fn keep_warm_hold(
     chat: String,
     hours: u32,
 ) -> Result<Status, String> {
-    let (full, dir, facts) = held_chat(&state, &chat).await?;
+    let (full, dir, facts) = held_chat(&state, &holder, &chat).await?;
     let now = now_ms();
     holder.0.set_hold(&full, &dir, hours, facts, now);
     let status = holder.0.status(&full, Some(&dir), &policy(), now);
@@ -369,7 +423,12 @@ type HeldChat = (
 
 /// A held chat's full id, its keep-warm folder, and — when its log is
 /// free and its agent known — the facts that start a schedule now.
-async fn held_chat(state: &AppState, chat: &str) -> Result<HeldChat, String> {
+async fn held_chat(state: &AppState, holder: &Holder, chat: &str) -> Result<HeldChat, String> {
+    // Item 1265 follow-up: a pinned aside's own run — its folder beside its
+    // seat; its facts are the ones its last answer left in the registry.
+    if let Some(dir) = aside_dir(state, holder, chat).await {
+        return Ok((chat.to_string(), dir, None));
+    }
     let (full, log) = state
         .chats
         .find(chat)
@@ -413,6 +472,9 @@ pub async fn keep_warm_status(
     if !chat_id_ok(&chat) {
         return Err("not a chat id".into());
     }
+    if let Some(dir) = aside_dir(&state, &holder, &chat).await {
+        return Ok(holder.0.status(&chat, Some(&dir), &policy(), now_ms()));
+    }
     let dir = match state.chats.find(&chat) {
         Some((full, log)) => log.try_lock().ok().and_then(|s| {
             let dir = s
@@ -443,6 +505,29 @@ pub async fn keep_warm_status(
         None => state.log_dir().await.join("ask").join(&chat),
     };
     Ok(holder.0.status(&chat, Some(&dir), &policy(), now_ms()))
+}
+
+/// Item 1265 follow-up: a pinned aside's keep-warm folder,
+/// `<chat's ask dir>/asides/<thread>` (its seat's), for an
+/// [`keep_warm::aside_key`]; `None` for a chat's own id.
+async fn aside_dir(state: &AppState, holder: &Holder, key: &str) -> Option<std::path::PathBuf> {
+    let (chat, thread) = keep_warm::aside_of(key)?;
+    if let Some(dir) = holder.0.dir_of(key) {
+        return Some(dir);
+    }
+    let ask = match state.chats.find(chat) {
+        Some((full, log)) => log.try_lock().ok().and_then(|s| {
+            s.log_path()
+                .and_then(|p| p.parent())
+                .map(|d| d.join("ask").join(&full))
+        }),
+        None => None,
+    };
+    let ask = match ask {
+        Some(d) => d,
+        None => state.log_dir().await.join("ask").join(chat),
+    };
+    Some(nightloom_service::agent::AsideSeat::dir_for(&ask, thread))
 }
 
 /// What a restored chat's log gives keep-warm (item 972), owned so no lock
@@ -652,7 +737,11 @@ fn homes(chats: &[String], folders: &[Folder]) -> std::collections::HashMap<Stri
     let mut lists: std::collections::HashMap<std::path::PathBuf, Vec<store::SessionSummary>> =
         std::collections::HashMap::new();
     let mut out = std::collections::HashMap::new();
-    for chat in chats {
+    for key in chats {
+        // Item 1265 follow-up: a pinned aside's run is listed under its
+        // chat's project, titled as an aside of that chat.
+        let aside = keep_warm::aside_of(key).is_some();
+        let chat = keep_warm::aside_of(key).map_or(key.as_str(), |(c, _)| c);
         if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             continue;
         }
@@ -666,11 +755,19 @@ fn homes(chats: &[String], folders: &[Folder]) -> std::collections::HashMap<Stri
             .or_insert_with(|| store::list(dir).unwrap_or_default());
         let title = list
             .iter()
-            .find(|s| s.id == *chat)
+            .find(|s| s.id == chat)
             .map(|s| s.label(120))
             .filter(|t| !t.is_empty());
+        let title = if aside {
+            Some(format!(
+                "Aside · {}",
+                title.as_deref().unwrap_or("untitled chat")
+            ))
+        } else {
+            title
+        };
         out.insert(
-            chat.clone(),
+            key.clone(),
             Home {
                 title,
                 project: project.clone(),
@@ -1043,6 +1140,14 @@ mod tests {
         assert_eq!(got[&bare].project, None);
         assert!(!got.contains_key("gone-chat"));
         assert!(!got.contains_key("../x"));
+        // Item 1265 follow-up: a pinned aside's run sits under its chat.
+        let aside = keep_warm::aside_key(&poc, "thread-1");
+        let got = homes(std::slice::from_ref(&aside), &folders);
+        assert_eq!(
+            got[&aside].title.as_deref(),
+            Some("Aside · Nightloom PoC 7")
+        );
+        assert_eq!(got[&aside].project.as_deref(), Some("nl"));
         for d in [course, other, loose] {
             let _ = std::fs::remove_dir_all(d);
         }

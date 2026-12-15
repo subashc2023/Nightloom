@@ -55,7 +55,7 @@
     coldEitherWay,
     chipFace,
     asideOwnCache,
-    ownModelCache,
+    pinnedOwnCache,
     newestReplySentAt,
     sideCacheFor,
     stoppedUnsure,
@@ -68,7 +68,7 @@
   import { lossTipText } from "./shortTip";
   import { cacheRatesOf, loadCacheRates } from "./cacheRates.svelte";
   import { layerChangeSinceCache, modelIdFor, modelSwitchPending, nextSendModel, pendingChangeCost, switchDetail } from "./changeCost";
-  import { handedOffOff, holdPress, holdTail, isKeeping, isOn, switchLabel, switchTitle, touchedUntil } from "./keepWarm";
+  import { asideWarmKey, handedOffOff, holdPress, holdTail, isKeeping, isOn, switchLabel, switchTitle, touchedUntil } from "./keepWarm";
   import { holdKeepWarm, keepWarm, loadKeepWarm, setKeepWarm } from "./keepWarm.svelte";
   import KeepWarmHold from "./KeepWarmHold.svelte";
   import { thinkingToggleDead } from "./activity";
@@ -4381,7 +4381,14 @@
   // Item 786: an aside's box keeps its chat's cache — the same switch and
   // chip, read off the chat it forks — while that chat is the open one
   // (an aside of another chat cannot send, and its log is not loaded).
-  const kwChat = $derived(floating ? null : aside ? (asideOpen ? asideOwner : null) : app.activeSessionId);
+  /** Item 1265: a pinned aside with its own saved session: its cache is its own thread's, timed from its own newest
+   *  answer — the chat's moving on does not touch it. */
+  const asidePinnedOwn = $derived(!!aside?.cli?.session);
+  // Item 1265 follow-up: a pinned thread's switch is its own run (`asideWarmKey`), pinging its own session — the
+  // chat's switch keeps the chat's cache, which that thread no longer reads.
+  const kwChat = $derived(
+    floating ? null : aside ? (asideOpen ? (asidePinnedOwn && asideOwner && aside.uid ? asideWarmKey(asideOwner, aside.uid) : asideOwner) : null) : app.activeSessionId,
+  );
   const kw = $derived(kwChat ? (keepWarm.byChat[kwChat] ?? null) : null);
   $effect(() => {
     if (kwChat) void loadKeepWarm(kwChat);
@@ -4403,14 +4410,11 @@
   /** Item 786: an aside on another model than the chat's reads none of the
    *  chat's cache; its own answers write and read that model's. */
   const asideOwnModel = $derived(!!aside?.model && displayName(aside.model) !== chatModelName);
-  /** Item 1265: a pinned aside with its own saved session: its cache is its own thread's, timed from its own newest
-   *  answer — the chat's moving on does not touch it. */
-  const asidePinnedOwn = $derived(!!aside?.cli?.session);
   const chatCache = $derived(
     floating || (aside && !kwChat)
       ? null
       : aside && asidePinnedOwn
-        ? ownModelCache(aside.turns, now)
+        ? pinnedOwnCache(aside.turns, now, touchedUntil(kw))
       : aside && asideOwnModel
         ? asideOwnCache(aside.turns, now, newestReplySentAt(app.events))
         : cacheState(app.events, now, touchedUntil(kw), asideReads(kwChat, lastReply(app.events)?.model)),
@@ -4563,7 +4567,11 @@
   }
   $effect(() => {
     if (floating) return;
-    const chatUntil = cacheState(app.events, Date.now(), touchedUntil(kw), asideReads(kwChat, lastReply(app.events)?.model))?.warmUntil ?? null;
+    // Item 1265 follow-up: a pinned thread's chip ticks on its own entry (its answers, its own pings).
+    const chatUntil =
+      aside && asidePinnedOwn
+        ? pinnedOwnCache(aside.turns, Date.now(), touchedUntil(kw)).warmUntil
+        : (cacheState(app.events, Date.now(), touchedUntil(kw), asideReads(kwChat, lastReply(app.events)?.model))?.warmUntil ?? null);
     // Item 959: an aside's entry on the picked model ticks the chip too (not through `now`, which this sets).
     const sideUntil =
       !aside && kwChat && app.connection?.engine === "claude-code" && modelSwitchPending(app.events, app.draft.agentModel, modelSeen.byAlias)
@@ -5870,7 +5878,7 @@
        its box shows the same chip, timed by the same reads. -->
   {#snippet cacheChips()}
     <!-- Item 728: a chat whose hand-off switched it off says so, cache or not. -->
-    {#if kwChat && !(aside && asideOwnModel) && ((isOn(kw) && kw?.chosen !== false) || cache?.ttl === "1h" || handedOffOff(kw))}
+    {#if kwChat && !(aside && asideOwnModel && !asidePinnedOwn) && ((isOn(kw) && kw?.chosen !== false) || cache?.ttl === "1h" || handedOffOff(kw))}
       <button
         class="ns-chip bottom-toggle keep-warm"
         class:on={isOn(kw)}

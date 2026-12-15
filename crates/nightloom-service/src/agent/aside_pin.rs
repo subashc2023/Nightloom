@@ -388,6 +388,25 @@ impl super::AgentSpec {
     }
 }
 
+/// Item 1265 follow-up (keep-warm for a pinned aside): the spec the
+/// thread's next follow-up sends — the chat's aside spec on the thread's
+/// model and effort, resuming the thread's own session unforked. Unseated:
+/// a seat changes hooks and the browser argument only, never what the model
+/// is shown ([`super::AgentSpec::seat_aside`]), so a keep-warm ping built
+/// from it ([`super::AgentSpec::keep_warm_ping`]) sends the thread's prefix.
+pub fn followup_spec(
+    chat: &super::AgentSpec,
+    model: Option<&str>,
+    effort: Option<&str>,
+    session: &str,
+) -> Option<super::AgentSpec> {
+    let mut spec = chat.aside_with(model, effort)?;
+    spec.pin_aside(&AsidePin::Continue {
+        session: session.to_string(),
+    });
+    Some(spec)
+}
+
 /// Where a deleted aside's session goes: `<chat's sessions folder>/trash/aside-sessions/`.
 pub fn trash_dir(log_dir: &Path) -> PathBuf {
     log_dir.join("trash").join("aside-sessions")
@@ -458,6 +477,41 @@ mod tests {
         let pb = crate::cache_miss::print_of(&crate::cache_miss::parts_of(&start));
         assert_eq!(pa, pb);
         assert_eq!(legacy.env_set(), start.env_set());
+    }
+
+    /// Item 1265 follow-up: a keep-warm ping of a pinned thread forks the
+    /// thread's own session (so it leaves no file and no turn behind) and
+    /// sends the same cached prefix its next follow-up sends — on every
+    /// permission mode and on another model, the thread's own.
+    #[test]
+    fn a_pinned_threads_ping_sends_its_follow_ups_prefix() {
+        for mode in [
+            None,
+            Some("auto"),
+            Some("plan"),
+            Some("bypassPermissions"),
+            Some("dontAsk"),
+        ] {
+            for model in [None, Some("haiku"), Some("sonnet")] {
+                let mut c = chat();
+                c.permission_mode = mode.map(String::from);
+                let follow = followup_spec(&c, model, None, "aside-9").unwrap();
+                let ping = follow.keep_warm_ping().unwrap();
+                let args = ping.args("ok");
+                let at = args.iter().position(|a| a == "--resume").unwrap();
+                assert_eq!(args[at + 1], "aside-9", "{mode:?} {model:?}");
+                assert!(args.iter().any(|a| a == "--fork-session"));
+                assert!(args.iter().any(|a| a == "--no-session-persistence"));
+                assert!(!args.iter().any(|a| a == "--resume-session-at"));
+                let pf = crate::cache_miss::print_of(&crate::cache_miss::parts_of(&follow));
+                let pp = crate::cache_miss::print_of(&crate::cache_miss::parts_of(&ping));
+                assert!(
+                    crate::cache_miss::changed(&pf, &pp, Some(&crate::cache_miss::CACHE_PARTS))
+                        .is_empty(),
+                    "{mode:?} {model:?}"
+                );
+            }
+        }
     }
 
     /// A follow-up resumes the thread's own session: no fork, no later
