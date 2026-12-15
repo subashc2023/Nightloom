@@ -112,6 +112,10 @@ const FIELDS: &[(&str, &str)] = &[
     ("chat_policy", "same"),
     ("born_chat", "same"),
     ("fork_mode", "same"),
+    (
+        "agents_held",
+        "same: the chat's held roster rides into its aside and ping (1257)",
+    ),
     ("claude_ai_connectors", "same"),
     ("home_gated_writes", "same"),
     ("home_chat", "same"),

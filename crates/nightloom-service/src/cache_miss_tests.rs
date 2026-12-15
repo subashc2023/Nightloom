@@ -1003,3 +1003,60 @@ fn a_flipped_browser_switch_is_his_choice_not_an_unexplained_miss() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&ws);
 }
+
+/// Item 1257: chat d2b1b57f's aside of 2:25 PM 2026-12-14 — 9,395 min after
+/// its last request, sent with the roster a build had changed since
+/// (`checkpoint` alone → the cross-engine helpers too). The roster is held
+/// while warm (`fork::held_agents`) and taken at the cold moment by design,
+/// so an expired roster change is quiet; on a warm chat it is still a line.
+#[test]
+fn an_expired_roster_change_is_the_cold_moment_not_a_miss() {
+    let (ws, notes) = project("1257");
+    let dir = scratch("1257-ask");
+    let mut turn = spec_for(&ws, &notes, None);
+    turn.fork_mode = true;
+    turn.agents_held = Some(r#"{"checkpoint":{"description":"old","prompt":"old"}}"#.into());
+    let new_build = {
+        let mut s = turn.aside().unwrap();
+        s.agents_held = None;
+        s
+    };
+    let t0 = 1_796_729_000_000_i64;
+    let req = |at: i64| {
+        std::fs::remove_file(dir.join(PRINTS_FILE)).ok();
+        record_print(&dir, Kind::Turn, t0, &parts_of(&turn)).unwrap();
+        record_print(&dir, Kind::Aside, at, &parts_of(&new_build)).unwrap();
+        Request {
+            kind: Kind::Aside,
+            chat: "d2b1b57f".into(),
+            project: None,
+            at_ms: at,
+            read: 14_747,
+            context: 132_936,
+            last_ms: Some(t0),
+            one_hour: true,
+            cost_usd: Some(1.49),
+            chosen: None,
+            cli_file: None,
+            ask_dir: Some(dir.clone()),
+        }
+    };
+    let r = req(t0 + 9_395 * 60_000);
+    assert_eq!(
+        changed(
+            &read_prints(&dir)[0].print,
+            &read_prints(&dir)[1].print,
+            Some(&CACHE_PARTS)
+        ),
+        vec!["agents".to_string()]
+    );
+    assert!(
+        examine(&r).is_none(),
+        "an expiry with a new roster is quiet"
+    );
+    // Warm (10 min), the same change is an unexplained miss, named.
+    let rec = examine(&req(t0 + 10 * 60_000)).expect("a warm roster change is a line");
+    assert_eq!(rec.part, "agents");
+    assert!(!rec.expired);
+    let _ = std::fs::remove_dir_all(&dir);
+}

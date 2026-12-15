@@ -446,11 +446,9 @@ pub(crate) async fn connect_agent_body(
             held.as_ref(),
             has_cli,
             &prompt_hold::Ask {
-                // The window's timer reads the events it has, which during a
-                // switch may not be this chat's (item 725: a 13-minute-old
-                // 1-hour cache taken as cold); the chat's own log wins
-                // when it says warm.
-                cold: cold.unwrap_or(true) && !open.log_warm,
+                // The window's timer, unless the chat's own log says warm
+                // (item 725; `connect_cold`).
+                cold: connect_cold(cold, open.log_warm),
                 auto: auto_layers.unwrap_or(true),
                 // A layer he switched off or gave its own text is his
                 // click already: taken now, like *Update now*.
@@ -858,6 +856,20 @@ pub(crate) async fn connect_agent_body(
             })
             .collect(),
     };
+    // Item 1257: the helper roster (`--agents`) waits for the prompt hold's
+    // cold moment — a warm chat keeps the roster its newest request sent, so
+    // an update that edits a helper's description never breaks its cache —
+    // unless this connect's system prompt differs from that request's
+    // (*Update now*, a layer switched or edited): then the prefix is
+    // rewritten anyway and the fresh roster goes in the same rewrite.
+    // Decided on the finished spec, every note appended.
+    spec.agents_held = open.ask_dir.as_deref().and_then(|d| {
+        nightloom_service::agent::fork::held_agents_for(
+            d,
+            !connect_cold(cold, open.log_warm),
+            &spec,
+        )
+    });
     let spec_model = spec.model.clone();
     // Built with the open chat's resume (above): the open chat's agent
     // now, and the spec every other chat's next agent is made from
@@ -1156,6 +1168,15 @@ pub(crate) async fn agent_version(binary: &str) -> Result<(String, Option<String
         })?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     Ok((resolved, (!text.is_empty()).then_some(text)))
+}
+
+/// Whether a connect treats the chat's cache as cold — the prompt hold's
+/// decision, shared by the roster hold (item 1257). The window's timer reads
+/// the events it has, which during a switch may not be this chat's (item
+/// 725: a 13-minute-old 1-hour cache taken as cold); the chat's own log wins
+/// when it says warm.
+fn connect_cold(window_cold: Option<bool>, log_warm: bool) -> bool {
+    window_cold.unwrap_or(true) && !log_warm
 }
 
 #[cfg(test)]

@@ -540,6 +540,14 @@ pub struct AgentSpec {
     /// the switch on a running chat re-writes its cached prefix once; on
     /// from the first turn it costs nothing more.
     pub fork_mode: bool,
+    /// The `--agents` roster this chat's cache holds (nightshift item 1257):
+    /// set at connect, while the chat's cache is warm, to the roster its
+    /// newest request sent when that differs from this build's
+    /// ([`fork::held_agents`]) — so an update that edits a helper's
+    /// description never breaks a warm cache; the fresh roster goes out at
+    /// the chat's cold moment, with the prompt layers'. `None` sends this
+    /// build's ([`fork::agents_json`]). Read only with [`Self::fork_mode`] on.
+    pub agents_held: Option<String>,
     /// His claude.ai connectors (Google Drive, Claude Docs, …) as tools —
     /// nightshift backlog 235, blocker 490. **Off by default**, on every
     /// path that builds a spec: off sends `ENABLE_CLAUDEAI_MCP_SERVERS=false`
