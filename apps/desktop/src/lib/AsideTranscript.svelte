@@ -22,6 +22,7 @@
   // Item 1056 (blocker 2392): Fork helpers from here, on an aside.
   import { asideHost, asideVersions, draftAsideIn, forgetAsideSession, forkAsideAt, keepAsideVersion, showAsideVersion } from "./state/asides.svelte";
   import { asideDraftKey } from "./asides";
+  import { asidePillOffer } from "./asidePill";
   import { ASIDE_HELD_NOTE, asideWait, quietLabel } from "./asideWait";
   import { commandLine, commandTip, commandWait } from "./commandWait";
   import { rewindAsideWithUndo } from "./asideRewind.svelte";
@@ -105,6 +106,7 @@
   // Item 1274: the thread's own chat's engine, whatever chat is open.
   const hostEngine = $derived(asideHost(aside, owner).engine);
   const onClaudeCode = $derived(offReason(hostEngine, "asides") === null);
+  const pill = $derived(asidePillOffer({ draft: aside.draft, onClaudeCode, owner }));
   const helpersOn = $derived(hostEngine === "claude-code");
   // The asking exchange's events read only its question, so a streamed
   // delta rebuilds the live turn alone, never the thread's items.
@@ -336,11 +338,11 @@
     // Item 1284 (his "If I highlight some text, it doesn't give me an option to click reply, comment"): ~~`open &&`~~ —
     // the selection pill (Reply into this aside's box, Comment, Ask aside) whether or not its chat is the open one,
     // as its Send is since 1274.
-    reply: !aside.draft,
+    reply: pill.reply,
     // Item 1220: Ask aside on a passage of this aside's reply — a new aside about it that starts from this aside's
     // context (the chat, then this aside), shown beside it (a tab when this one is in a tab, else a card).
     // Item 1284: in this aside's own chat, open or not (`draftAsideIn`).
-    ...(onClaudeCode && !aside.draft && owner
+    ...(pill.canAskFrom && owner
       ? {
           askFrom: (quote: AsideQuote) => {
             const child = owner === app.activeSessionId ? draftAside(quote, null, aside) : draftAsideIn(owner, quote, aside);
