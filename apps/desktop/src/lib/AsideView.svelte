@@ -5,7 +5,9 @@
   import { tip } from "./tip";
   import { asideFitRows } from "./asideFit";
   import { renderReply } from "./markdown";
-  import { app, asideAsking, asideOf, asideTabThread } from "./state.svelte";
+  import { app, asideAsking, asideOf, asideTabThread, type Aside } from "./state.svelte";
+  import { holdKey, shownAside, type Held } from "./asideHold";
+  import { redrawOnError } from "./errorWatch.svelte";
   import { quoteLabel } from "./asideQuote";
   import Icon from "./Icon.svelte";
   import { untrack } from "svelte";
@@ -54,7 +56,33 @@
    */
   let { session, thread = null }: { session: string; thread?: number | null } = $props();
 
-  const aside = $derived(asideOf(session, thread));
+  // Item 1279: the store's thread may read null for a tick (a list swapped mid-flush); the view keeps the last
+  // thread it showed until the null outlasts a frame, so a running aside never blanks. Only a null that lasts is
+  // the thread gone (704's refill, the hint below).
+  const live = $derived(asideOf(session, thread));
+  const keptKey = $derived(holdKey(session, thread));
+  let kept = $state<Held<Aside>>(null);
+  let gone = $state(false);
+  $effect(() => {
+    const a = live;
+    const k = keptKey;
+    if (a) {
+      untrack(() => {
+        kept = { key: k, value: a };
+        gone = false;
+      });
+      return;
+    }
+    const s = session;
+    const t = thread;
+    const id = requestAnimationFrame(() => {
+      if (!asideOf(s, t)) gone = true;
+    });
+    return () => cancelAnimationFrame(id);
+  });
+  const aside = $derived(shownAside(live, kept, keptKey, gone));
+  const redrawBody = redrawOnError("aside tab thread");
+  const redrawFoot = redrawOnError("aside tab box");
   const open = $derived(session === app.activeSessionId);
   const asking = $derived(asideAsking(aside));
   const last = $derived(aside?.turns[aside.turns.length - 1] ?? null);
@@ -418,9 +446,14 @@
       <!-- Item 673 C1: the quoted passage is in the header card now, so the
            transcript gets no quote as its `lead` (Classic still leads with
            it); since item 685 its lead is the card's room. -->
-      {#key aside.uid ?? aside.id}
-        <AsideTranscript {aside} {open} owner={session} frame="full" scrollKey={asideScrollKey(session, aside.id)} lead={classic() ? quoted : room} />
-      {/key}
+      <!-- Item 1279: an error in the thread is logged and the thread drawn again next frame, never left blank. -->
+      <svelte:boundary onerror={redrawBody}>
+        {#key aside?.uid ?? aside?.id}
+          {#if aside}
+            <AsideTranscript {aside} {open} owner={session} frame="full" scrollKey={asideScrollKey(session, aside.id)} lead={classic() ? quoted : room} />
+          {/if}
+        {/key}
+      </svelte:boundary>
     </div>
   {/if}
   {#if aside}
@@ -447,7 +480,10 @@
         <!-- Since backlog 283 the chat's composer, in the aside's frame. -->
         <!-- Item 763 H5 (asides mirror the main chat): Home's Start cards over the aside tab's box. -->
         {#if isHome(app.project)}<div class="aside-start-cards"><StartCards /></div>{/if}
-        <Composer {aside} asideChat={session} takeFocus fitRows={asideFitRows({ width: viewW, height: viewH })} />
+        <!-- Item 1279: as the thread's — the box is drawn again next frame; its text is the thread's own `unsent`. -->
+        <svelte:boundary onerror={redrawFoot}>
+          <Composer {aside} asideChat={session} takeFocus fitRows={asideFitRows({ width: viewW, height: viewH })} />
+        </svelte:boundary>
       </div>
     </div>
   {/if}

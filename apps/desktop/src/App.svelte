@@ -4,7 +4,7 @@
   import { pruneDraftCopies, restoreStashed } from "./lib/attachFiles.svelte";
   import { tip } from "./lib/tip";
   import { onMount, untrack } from "svelte";
-  import { probeWatch } from "./lib/errorWatch.svelte";
+  import { probeWatch, redrawOnError } from "./lib/errorWatch.svelte";
   import {
     activateTab,
     turnsRunning,
@@ -378,6 +378,14 @@
     }
     return null;
   });
+  // Item 1279: null-safe — the column's props are getters a stale `{#if railAsideTab}` branch may still read.
+  const railAsideChat = $derived(railAsideTab?.session ?? null);
+  const railAside = $derived(railAsideTab ? asideOf(railAsideTab.session, asideTabThread(railAsideTab) ?? null) : null);
+  const redrawRail = redrawOnError("aside rail column");
+  const redrawPanel = redrawOnError("aside side panel");
+  const redrawChat = redrawOnError("chat transcript");
+  const redrawChatBox = redrawOnError("chat box");
+  const redrawPaneChat = redrawOnError("pane chat transcript");
   const railColumn = $derived(chatColumn || railAsideTab !== null);
   /**
    * Item 605: the panes whose front tab is an aside get the top bar, read
@@ -983,6 +991,8 @@
               </div>
             {:else if liveDraw?.id === t.id}
               <div class="content">
+                <!-- Item 1279 (class rule): the chat's view, as an aside's — an error is logged and it is drawn again next frame. -->
+                <svelte:boundary onerror={redrawChat}>
                 {#if isHome(app.project)}
                   <!-- Item 845: Home opens on its stage — its own new-chat page (Watch) and its own
                        chat screen (the transcript inside the stage's Chat tab), in both layouts. -->
@@ -1004,6 +1014,7 @@
                 {:else}
                   <Transcript />
                 {/if}
+                </svelte:boundary>
                 <!-- ⌘F's find bar (nightshift backlog 106), over whichever
                      view is showing: it searches and lights its parent's
                      text from outside, so it sits here beside the views
@@ -1025,7 +1036,7 @@
                 {/if}
                 <!-- Item 763 H5: Home's Start cards sit over its box. -->
                 {#if isHome(app.project)}<div class="start-cards-dock"><StartCards /></div>{/if}
-                <Composer />
+                <svelte:boundary onerror={redrawChatBox}><Composer /></svelte:boundary>
               {/if}
             {:else if t.content.kind === "chat" && t.content.session !== null}
               <!-- A chat that is not the open one, live (backlog 159,
@@ -1040,7 +1051,9 @@
               <div class="content">
                 {#if tabOpening.chat !== session}
                   {#key session}
-                    {#if classic()}<TranscriptClassic chat={session} />{:else}<Transcript chat={session} />{/if}
+                    <svelte:boundary onerror={redrawPaneChat}>
+                      {#if classic()}<TranscriptClassic chat={session} />{:else}<Transcript chat={session} />{/if}
+                    </svelte:boundary>
                   {/key}
                 {/if}
                 {#if focused}<FindBar bind:this={findBar} />{/if}
@@ -1107,16 +1120,23 @@
                 }}>back</button
               >
             </div>
-            <AsideCard aside={panelAside} placement={null} panel session={app.asidePanel} />
+            <!-- Item 1279: as the aside tab's body — an error is logged and the panel drawn again next frame. -->
+            <svelte:boundary onerror={redrawPanel}>
+              <AsideCard aside={panelAside} placement={null} panel session={app.asidePanel} />
+            </svelte:boundary>
           </aside>
         {:else if railColumn}
           {#if railAsideTab}
             <!-- Item 605: the column beside an aside tab, reading the aside. -->
-            {#if classic()}
-              <RightRailClassic column aside={asideOf(railAsideTab.session, asideTabThread(railAsideTab) ?? null)} asideChat={railAsideTab.session} />
-            {:else}
-              <RightRail column aside={asideOf(railAsideTab.session, asideTabThread(railAsideTab) ?? null)} asideChat={railAsideTab.session} />
-            {/if}
+            <!-- Item 1279: read null-safe (a stale branch read `railAsideTab.session` of a null at 10:33 PM) and inside a
+                 boundary that logs and draws the column again next frame. -->
+            <svelte:boundary onerror={redrawRail}>
+              {#if classic()}
+                <RightRailClassic column aside={railAside} asideChat={railAsideChat} />
+              {:else}
+                <RightRail column aside={railAside} asideChat={railAsideChat} />
+              {/if}
+            </svelte:boundary>
           {:else}
             <RightRail column />
           {/if}

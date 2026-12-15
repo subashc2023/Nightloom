@@ -1132,9 +1132,9 @@
       <div class="pv" role="radiogroup" aria-label="This aside's model">
         <button
           class="p"
-          class:on={aside.model == null}
+          class:on={aside?.model == null}
           role="radio"
-          aria-checked={aside.model == null}
+          aria-checked={aside?.model == null}
           use:tip={`The chat's model (${app.draft.agentModel.trim() || "default"}) — reads the chat's prompt cache`}
           onclick={() => pickAside("model", null)}
         >
@@ -1143,9 +1143,9 @@
         {#each asideRailRows as r (r.key)}
           <button
             class="p"
-            class:on={aside.model != null && r.on}
+            class:on={aside?.model != null && r.on}
             role="radio"
-            aria-checked={aside.model != null && r.on}
+            aria-checked={aside?.model != null && r.on}
             use:tip={`${r.title} — its own model: no cache from the chat, so its first answer reads the whole context fresh`}
             onclick={() => pickAside("model", r.pick)}
           >
@@ -1408,9 +1408,9 @@
       </div>
       <div class="segs eff" role="radiogroup" aria-label="This aside's effort">
         <button
-          class:on={aside.effort == null}
+          class:on={aside?.effort == null}
           role="radio"
-          aria-checked={aside.effort == null}
+          aria-checked={aside?.effort == null}
           use:tip={`The chat's effort (${app.draft.agentEffort || "default"})`}
           onclick={() => pickAside("effort", null)}
         >
@@ -1418,10 +1418,10 @@
         </button>
         {#each EFFORTS as e (e)}
           <button
-            class:on={aside.effort === e}
+            class:on={aside?.effort === e}
             class:d={!e}
             role="radio"
-            aria-checked={aside.effort === e}
+            aria-checked={aside?.effort === e}
             use:tip={e ? `--effort ${e}` : "no --effort flag; the model's own default"}
             onclick={() => pickAside("effort", e)}
           >

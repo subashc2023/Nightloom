@@ -87,6 +87,25 @@ async function after(kind: string, e: unknown) {
 }
 
 /**
+ * Item 1279: the `onerror` of a `<svelte:boundary>` around a view's body. An error inside (a store null for a
+ * tick, read by a stale branch) is logged and the body drawn again on the next frame — never left blank, and the
+ * failed flush stops at the boundary instead of leaving the rest of the window undrawn. A body that fails again
+ * at once is retried with a growing pause (up to 5 s), so a lasting fault logs a few lines, not one per frame.
+ */
+export function redrawOnError(where: string, schedule: (fn: () => void, ms: number) => unknown = setTimeout) {
+  let fails = 0;
+  let lastAt = 0;
+  return (e: unknown, reset: () => void): void => {
+    const now = Date.now();
+    fails = now - lastAt < 10_000 ? fails + 1 : 1;
+    lastAt = now;
+    if (fails <= 3 || fails % 10 === 0) log(errorLine(`boundary ${where}`, e));
+    const ms = fails <= 1 ? 16 : Math.min(5000, 100 * 2 ** (fails - 2));
+    schedule(reset, ms);
+  };
+}
+
+/**
  * Call from an effect of the App itself (`App.svelte`): the probe must live in the tree that can die. A separate
  * effect root keeps running after the App's tree has stopped (measured on the 874 freeze in the harness).
  */
