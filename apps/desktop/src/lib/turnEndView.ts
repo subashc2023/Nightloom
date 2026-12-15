@@ -36,7 +36,13 @@ const LOG_META = new Set([
  * or compaction: the log moved on, and the ghost is no longer what it shows).
  */
 export function ghostLanded(events: readonly { event: string }[], base: number): boolean {
-  for (let i = Math.max(0, base); i < events.length; i++) if (!LOG_META.has(events[i].event)) return true;
+  // Item 1282: ~~his message counted~~ — the message of his next Send is drawn
+  // past the base at once (1262's early entry), before any read: it is not the
+  // ghost's record, and taking it for one dropped the ghost unread.
+  for (let i = Math.max(0, base); i < events.length; i++) {
+    const kind = events[i].event;
+    if (!LOG_META.has(kind) && kind !== "user_message") return true;
+  }
   return false;
 }
 

@@ -2143,6 +2143,13 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   const shown = $derived<Shown | null>(
     liveNow ? { segments: liveNow.segments, since: liveSince } : ghost,
   );
+  // Item 1282: ghosts a new turn in the same chat started over before their
+  // record landed (the turn's-end read refused under load) — kept, drawn above
+  // the reply that is live now, each until a read holds its record. ~~A new
+  // turn dropped the ghost~~: that is how the stopped reply, his mid-reply
+  // message and its answer left the screen on 2026-12-14.
+  let heldReplies = $state<{ shown: Shown; base: number }[]>([]);
+  let heldKey: string | null = null;
 
   function dropGhost(anchored: boolean): void {
     if (!ghost) return;
@@ -2162,6 +2169,14 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     const since = liveSince;
     untrack(() => {
       if (live) {
+        // Item 1282: a new turn in the ghost's own chat keeps it (`held`) —
+        // its record is not on screen yet; another chat's ghost goes.
+        if (ghost && ghostKey === sessionKey) {
+          if (heldKey !== sessionKey) heldReplies = [];
+          heldKey = sessionKey;
+          heldReplies = [...heldReplies, { shown: ghost, base: ghostBase }];
+          ghost = null;
+        }
         lastLive = { segments: live.segments, since };
         liveBase = evs.length;
         ghostKey = sessionKey;
@@ -2195,6 +2210,11 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     const key = sessionKey;
     untrack(() => {
       if (liveNow) liveBase = evs.length;
+      // Item 1282: a held ghost goes when its record lands, or with its chat.
+      if (heldReplies.length > 0) {
+        if (key !== heldKey) heldReplies = [];
+        else if (heldReplies.some((h) => ghostLanded(evs, h.base))) heldReplies = heldReplies.filter((h) => !ghostLanded(evs, h.base));
+      }
       if (!ghost) return;
       if (key !== ghostKey) dropGhost(false);
       else if (ghostLanded(evs, ghostBase)) dropGhost(true);
@@ -3234,6 +3254,9 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     },
     get shown() {
       return shown;
+    },
+    get heldReplies() {
+      return heldReplies;
     },
     get sizes() {
       return sizes;

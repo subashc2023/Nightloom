@@ -215,37 +215,92 @@ export async function settleTurnView(
     // Item 1184: never a read with fewer entries than are shown — the view
     // stays, and one more read a little later takes over when it is whole.
     const whole = adoptsRead(app.events, events);
-    if (plan.adopt && whole) app.events = events;
+    if (plan.adopt && whole) {
+      app.events = events;
+      landed(chat ?? made);
+    }
     if (plan.activeSessionId !== undefined) app.activeSessionId = plan.activeSessionId;
     if (plan.adopt && !whole) void rereadLater(chat ?? made, viewMark());
     if (plan.realign?.kind === "open") app.events = await api.openSession(plan.realign.id);
     else if (plan.realign?.kind === "new") await api.newSession(app.pendingMode, app.pendingKind);
   } catch {
-    // keep the locally-built view if re-sync fails
+    // keep the locally-built view if re-sync fails — ~~and nothing more~~:
+    // item 1282 (2026-12-14, load ~200): the read was refused ("the chat is
+    // running a turn", the log's lock held) and never asked again, so the
+    // turn's record never reached the screen; his next Send dropped its ghost
+    // and the stopped reply, his mid-reply message and its answer vanished.
+    // Asked again until it lands, as a short read is (1184).
+    if (!parked && sameView(mark)) void rereadLater(chat, mark);
   } finally {
     // Item 615: the open chat now names it (or he left); the stand-in goes.
     firstTurnChat.chat = null;
   }
 }
 
+/**
+ * Item 1282: the chats whose last turn's record has not reached the screen yet
+ * (the turn's-end read was refused or short), each with the token of the
+ * re-read that owns it — a newer turn's end takes the chat over. Keyed "" for
+ * a New chat's first turn (no id on this side yet).
+ */
+const unlanded = new Map<string, symbol>();
+const unlandedKey = (chat: string | null): string => chat ?? "";
+
+/** Item 1282: the record of `chat`'s last turn is on screen (or another read took over). */
+function landed(chat: string | null): void {
+  unlanded.delete(unlandedKey(chat));
+}
+
+/** Item 1282: whether `chat`'s last turn ended without its record reaching the screen. */
+export function recordPending(chat: string | null): boolean {
+  return unlanded.has(unlandedKey(chat));
+}
+
+/** Item 1282: the re-read's waits — quick first (a lock held a moment after the turn), then every 30 s. */
+export const REREAD_WAITS = [500, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
+/** Item 1282: past this the loop stops; the chat's next open or turn end reads the log whole anyway. */
+export const REREAD_FOR_MS = 15 * 60_000;
+
 /** Item 1184: the turn's-end read came back shorter than the screen (read
  *  before the log was flushed): read again, a few times, and adopt the first
- *  read that is whole — only while the same chat is on screen and idle. */
+ *  read that is whole — only while the same chat is on screen and idle.
+ *  ~~A few times: at 1, 3 and 10 s, and never while a turn runs~~ — item 1282:
+ *  also after a refused read, and until it lands (`REREAD_FOR_MS`); a turn
+ *  running in the chat meanwhile only pauses it (its read is refused until
+ *  that turn ends, whose own end re-reads and takes the chat over). */
 async function rereadLater(chat: string | null, mark: { chat: string | null; project: string | null }): Promise<void> {
-  for (const wait of [1_000, 3_000, 10_000]) {
+  const key = unlandedKey(chat);
+  const mine = Symbol("reread");
+  unlanded.set(key, mine);
+  const ours = () => unlanded.get(key) === mine;
+  let waited = 0;
+  for (let n = 0; waited < REREAD_FOR_MS; n++) {
+    const wait = REREAD_WAITS[Math.min(n, REREAD_WAITS.length - 1)];
     await new Promise((r) => setTimeout(r, wait));
-    if (app.busy || !sameView(mark)) return;
+    waited += wait;
+    if (!ours()) return;
+    // Another chat on screen: its open read its log whole; this one's is on disk.
+    if (!sameView(mark)) return landed(chat);
+    if (app.busy) continue;
     try {
       const events = chat ? await api.transcript(false, chat) : await api.transcript(true);
-      if (app.busy || !sameView(mark)) return;
+      if (!ours()) return;
+      if (!sameView(mark)) return landed(chat);
+      if (app.busy) continue;
       if (adoptsRead(app.events, events)) {
         app.events = events;
-        return;
+        return landed(chat);
       }
     } catch {
       // the view stays; the next try may read it
     }
   }
+  if (ours()) landed(chat);
+}
+
+/** For the tests: forget every pending re-read. */
+export function forgetUnlanded(): void {
+  unlanded.clear();
 }
 
 export async function openSession(id: string): Promise<void> {
