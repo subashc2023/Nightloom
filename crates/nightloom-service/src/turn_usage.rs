@@ -203,6 +203,11 @@ pub struct TurnUsageLine {
     pub own: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub est: Option<Estimate>,
+    /// Blocker 2694: the OpenRouter dollars the turn's helpers spent (real
+    /// money, kept apart from `cost_usd` and the plan fit); absent when
+    /// none was paid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper_usd: Option<f64>,
     /// When the start and end readings were taken.
     pub start_at_ms: i64,
     pub end_at_ms: i64,
@@ -305,6 +310,7 @@ pub fn line_of(
         cost_usd,
         own: true,
         est: fit.estimate(cost_usd),
+        helper_usd: None,
         start_at_ms: start.at_ms,
         end_at_ms: end.at_ms,
     }
@@ -325,6 +331,7 @@ struct Pending {
     started_at_ms: i64,
     ended_at_ms: i64,
     cost_usd: Option<f64>,
+    helper_usd: Option<f64>,
     model: Option<String>,
     concurrent: bool,
     /// Turns that began after this one ended, before its end reading.
@@ -378,6 +385,7 @@ impl Tracker {
         id: u64,
         target: Option<usize>,
         cost_usd: Option<f64>,
+        helper_usd: Option<f64>,
         model: Option<String>,
         at_ms: i64,
     ) {
@@ -393,6 +401,7 @@ impl Tracker {
                 started_at_ms: a.started_at_ms,
                 ended_at_ms: at_ms,
                 cost_usd,
+                helper_usd,
                 model,
                 concurrent: a.concurrent,
                 later: Vec::new(),
@@ -444,6 +453,7 @@ impl Tracker {
             if let Some(e) = windows.estimate(p.cost_usd, p.model.as_deref()) {
                 line.est = Some(e);
             }
+            line.helper_usd = p.helper_usd;
             append_line(&p.dir, &line);
             fit_changed |= fit.add(&line);
         }
@@ -472,7 +482,19 @@ impl TurnGuard {
     /// model it ran on. It waits for the next reading; a turn with no start
     /// reading or no reply records nothing.
     pub fn end(self, target: Option<usize>, cost_usd: Option<f64>, model: Option<String>) {
-        tracker().end(self.id, target, cost_usd, model, now_ms());
+        self.end_with(target, cost_usd, None, model)
+    }
+
+    /// [`Self::end`] with the dollars its helpers spent (blocker 2694),
+    /// written on the line as `helper_usd`.
+    pub fn end_with(
+        self,
+        target: Option<usize>,
+        cost_usd: Option<f64>,
+        helper_usd: Option<f64>,
+        model: Option<String>,
+    ) {
+        tracker().end(self.id, target, cost_usd, helper_usd, model, now_ms());
         std::mem::forget(self);
     }
 }
@@ -783,7 +805,7 @@ mod tests {
         // is its end, and A is not shared (B's own spend comes after it).
         let a1 = t.begin(&a, 0);
         t.reading(Some(a.as_path()), r(40.0, 10.0, 10), fit.clone());
-        t.end(a1, Some(3), Some(0.2), None, 20);
+        t.end(a1, Some(3), Some(0.2), None, None, 20);
         assert!(read_lines(&a).is_empty(), "waits for the end reading");
         let b1 = t.begin(&b, 30);
         t.reading(Some(b.as_path()), r(42.0, 11.0, 40), fit.clone());
@@ -796,8 +818,8 @@ mod tests {
         // A turn in A while B's is still going: both shared.
         let a2 = t.begin(&a, 50);
         t.reading(Some(a.as_path()), r(42.0, 11.0, 60), fit.clone());
-        t.end(a2, Some(9), Some(0.1), None, 70);
-        t.end(b1, Some(5), Some(0.3), None, 80);
+        t.end(a2, Some(9), Some(0.1), None, None, 70);
+        t.end(b1, Some(5), Some(0.3), None, None, 80);
         // The plan chip's refresh closes both.
         t.reading(None, r(45.0, 11.0, 90), fit.clone());
         let a_lines = read_lines(&a);
@@ -810,7 +832,7 @@ mod tests {
         // A reading taken before a turn ended does not close it.
         let a3 = t.begin(&a, 100);
         t.reading(Some(a.as_path()), r(45.0, 11.0, 110), fit.clone());
-        t.end(a3, Some(12), None, None, 120);
+        t.end(a3, Some(12), None, None, None, 120);
         t.reading(None, r(46.0, 11.0, 115), fit.clone());
         assert_eq!(read_lines(&a).len(), 2);
 
@@ -831,7 +853,7 @@ mod tests {
         // A turn dropped without `end` (an error, a Stop) records nothing.
         t.reading(Some(b.as_path()), r(46.0, 11.0, 141), fit.clone());
         t.drop_turn(b2);
-        t.end(c1, None, None, None, 150);
+        t.end(c1, None, None, None, None, 150);
         t.reading(None, r(47.0, 11.0, 160), fit.clone());
         assert_eq!(read_lines(&b).len(), 1);
 

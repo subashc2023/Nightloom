@@ -216,6 +216,8 @@ export function asideEvents(
       const plan = estimateView(t.planEst, t.added);
       if (plan) planUse.set(last, plan);
       for (const r of results) put(r);
+      // Blocker 2694: its helpers' spend, after the answer, as a chat turn records it.
+      if (t.helpers && t.helpers.length > 0) put({ event: "helper_spend", runs: t.helpers, at: t.at ?? "" });
     }
     const ns: AsideNote[] = [];
     if (t.cancelled) ns.push({ kind: "stopped", text: "stopped here" });

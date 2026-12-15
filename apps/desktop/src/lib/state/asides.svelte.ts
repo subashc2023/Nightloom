@@ -96,6 +96,8 @@ export interface AsideTurn {
   /** Item 674: the answer's share of the plan, estimated from `added` at
    *  the fitted rates (`ask_aside`'s `plan_est`); kept by the store. */
   planEst?: { five_hour: number | null; seven_day: number | null; replies: number };
+  /** Blocker 2694: the helpers this answer called — its footer's cost chip. */
+  helpers?: import("../helperSpend").HelperRun[];
   /** Item 674: the plan's usage limit stopped this answer — the shared
    *  transcript's limit card stands under it, with Ask again. In memory
    *  only: after a relaunch the error text stands. */
@@ -812,6 +814,7 @@ async function runAsideInner(
     if (typeof res.context_tokens === "number") t.context = res.context_tokens;
     // Item 674: the plan share the shared footer shows, and the limit card.
     if (res.plan_est) t.planEst = { ...res.plan_est };
+    if (res.helpers && res.helpers.length > 0) t.helpers = res.helpers.map((r) => ({ ...r }));
     if (res.limit) t.limit = limitPauseFrom({ limit: res.limit }, null) ?? undefined;
     // Item 1192c: the ChatGPT plan's limit stopped it — the chat's plan-limit line, under this exchange (in memory,
     // as the chat keeps its own until its next message).

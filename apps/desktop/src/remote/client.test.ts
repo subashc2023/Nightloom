@@ -840,6 +840,26 @@ describe("wave 3 B2: the missing buttons, the limit card, speak the reply", () =
     const bare = [{ event: "assistant_message", model: "haiku", at, usage: usage(0, 0), stop_reason: null, blocks: [{ type: "text", text: "x" }] }] as unknown as SessionEvent[];
     expect(replyLine(bare, transcriptRows(bare)[0], replySizes(bare))).toBe("haiku");
   });
+
+  it("2694: the phone's reply line adds the turn's helpers — their dollars in the cost, their count after", async () => {
+    const { replyLine, replySizes } = await import("./client");
+    const paid = { engine: "openrouter", usd: 0.03, input: 900, cached: 0, output: 50 };
+    const plan = { engine: "gemini", input: 4000, cached: 0, output: 100 };
+    const ev = [
+      { event: "user_message", text: "hi", at },
+      { event: "assistant_message", model: "claude-opus-5-5", at, usage: usage(200, 12000), stop_reason: null, cost: 0.0412, blocks: [{ type: "text", text: "Hello." }] },
+      { event: "helper_spend", runs: [paid, plan], at },
+      { event: "user_message", text: "more", at },
+      { event: "assistant_message", model: "gpt-5.5", at, usage: usage(300, 12500), stop_reason: null, blocks: [{ type: "text", text: "More." }] },
+      { event: "helper_spend", runs: [plan], at },
+    ] as unknown as SessionEvent[];
+    const rows = transcriptRows(ev);
+    const sizes = replySizes(ev);
+    const reply = (i: number) => rows.find((r) => r.kind === "assistant" && r.indexes.includes(i))!;
+    expect(replyLine(ev, reply(1), sizes)).toBe("opus 5.5 · 200 tokens · $0.07 · 2 helpers");
+    // A plan helper costs no money: no dollar figure is made up, the count stands.
+    expect(replyLine(ev, reply(4), sizes)).toBe("gpt-5.5 · 300 tokens · 1 helper");
+  });
 });
 
 // Backlog 343: a `send_file` result becomes the reply's chip, on either

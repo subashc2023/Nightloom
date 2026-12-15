@@ -52,6 +52,7 @@ import { SpeedMeter, barOf, fmtSecs, sparkPoints, stepKeys, stepsSpan, traceBook
 // Item 495 part 2: the folds kept past a chat switch.
 import { decodeOverride, encodeOverride, foldKey, keptGet, keptSet, type FoldScope } from "../keptFolds.svelte";
 import "../replyMediaMac";
+import { helperCount, helperTip, withHelpers, type HelperRun } from "../helperSpend";
 
 export type AssistantMessageLogicProps = {
     segs: Segment[];
@@ -137,6 +138,8 @@ export interface Footer {
   usage: Usage;
   stop_reason: string | null;
   cost?: number;
+  /** Blocker 2694: the helpers this reply's turn called (`helperSpend.ts`). */
+  helpers?: HelperRun[];
   /** When the reply was recorded — its completion (backlog 123). */
   at?: string;
   /** No figure to show (backlog 283: an aside's answer read back from
@@ -229,11 +232,17 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
   }
   function footerTitle(f: Footer, size: TurnSize | null): string {
     const base = `${f.usage.input_tokens.toLocaleString()} in (the whole prompt, cached or not) / ${f.usage.output_tokens.toLocaleString()} out${f.stop_reason ? ` · ${f.stop_reason}` : ""}`;
-    return size ? `${sizeTitle(size, "assistant", limit)}. ${base}` : base;
+    const title = size ? `${sizeTitle(size, "assistant", limit)}. ${base}` : base;
+    // Blocker 2694: the helpers' part of the chip, numbers first.
+    const helpers = helperTip(f.helpers);
+    return helpers ? `${helpers}\n${title}` : title;
   }
-  function fmtCost(c: number | undefined): string {
-    if (c == null) return "";
-    return c > 0 && c < 0.01 ? ` · $${c.toFixed(4)}` : ` · $${c.toFixed(2)}`;
+  /** The chip's cost, with the reply's helpers' dollars and count (blocker 2694). */
+  function fmtCost(c: number | undefined, helpers?: HelperRun[]): string {
+    const all = withHelpers(c, helpers);
+    const count = helperCount(helpers);
+    if (all == null) return count;
+    return (all > 0 && all < 0.01 ? ` · $${all.toFixed(4)}` : ` · $${all.toFixed(2)}`) + count;
   }
   /**
    * The footer's figure (the design's board 1, 2026-09-16): what the turn
