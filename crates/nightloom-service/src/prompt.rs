@@ -1043,6 +1043,9 @@ fn engine_note_segment(knowledge: Option<&KnowledgeContext>, connectors: bool) -
     // Item 1070b: where a file it points him to goes.
     text.push(' ');
     text.push_str(FILE_NOTE);
+    // Item 1261: a new email he asks for is the 1259 card's block.
+    text.push(' ');
+    text.push_str(DRAFT_EMAIL_NOTE);
     // Item 583: the tag rule rode only in Nightloom's own wrap-up message,
     // so a hand-off he asked for in words came back as a fenced block.
     text.push(' ');
@@ -1095,13 +1098,13 @@ pub const RUN_BLOCK_NOTE: &str = "A command for the user to run themselves goes 
 /// block's sentence is. ~135 words in every chat (blocker note in the
 /// 770 report: his call whether that is worth its tokens): the kit is
 /// useless to a model that has not been told its names.
-pub const PAGE_NOTE: &str = "A page inside a reply: a fenced block opened with ```html page is drawn in the reply as a live, sandboxed page with no network at all. Use one when a figure or something to click beats prose — a chart, a diagram, a sortable table, a small simulation; use a saved picture file for a photo or a plot a script made, and plain text when a sentence does. Four libraries ship in the app and load by name, nothing else loads: <script src=\"kit:vega-lite\"></script> (then nightloom.chart(element, spec)), kit:mermaid (diagram in <pre class=\"mermaid\">), kit:katex ($…$ in the page is typeset), kit:three (THREE, with OrbitControls). The app's colours are CSS variables (--ink light text, --dim grey, --line faint grey, --accent amber, and --series-1 to --series-8 = amber, sky blue, green, coral red, lavender, gold, orange, grey) on a transparent ground: set no background or text colour. When your reply names a colour, name the one the page draws. Inline script and style only. A plain ```html block stays code.";
+pub const PAGE_NOTE: &str = "Pages — use one unasked whenever the answer is numbers to compare or a trend (a chart), options set against several attributes (a sortable table), a timeline, steps to walk through, or something to try (a calculator, a slider, a small simulation): write a fenced block opened with ```html page, drawn in the reply as a live, sandboxed page with no network at all. Use a saved picture file for a photo or a plot a script made, and plain text when a sentence does. Four libraries ship in the app and load by name, nothing else loads: <script src=\"kit:vega-lite\"></script> (then nightloom.chart(element, spec)), kit:mermaid (diagram in <pre class=\"mermaid\">), kit:katex ($…$ in the page is typeset), kit:three (THREE, with OrbitControls). The app's colours are CSS variables (--ink light text, --dim grey, --line faint grey, --accent amber, and --series-1 to --series-8 = amber, sky blue, green, coral red, lavender, gold, orange, grey) on a transparent ground: set no background or text colour. When your reply names a colour, name the one the page draws. Inline script and style only. A plain ```html block stays code.";
 
 /// Diagram blocks (nightshift item 821, 2026-11-18): the two fences every
 /// markdown surface draws (`apps/desktop/src/lib/diagramBlock.ts`) — Mermaid
 /// from 770's kit, SVG as a sanitised picture. One sentence beside
 /// [`PAGE_NOTE`], in the same places.
-pub const DIAGRAM_NOTE: &str = "Diagram blocks: a fenced ```mermaid block is drawn as its diagram in any reply or note (with a Source toggle), and a fenced ```svg block holding one <svg> element is drawn as a picture (scripts, handlers and outside links in it are stripped); for a static diagram prefer either to an ```html page. In an svg, draw lines and text in currentColor, never black, so it reads on dark themes.";
+pub const DIAGRAM_NOTE: &str = "Diagrams — draw one unasked whenever you explain how parts connect or what happens in what order (an architecture, a data or control flow, a state machine, a call sequence, a dependency tree): a fenced ```mermaid block is drawn as its diagram in any reply or note, and a fenced ```svg block holding one <svg> element as a picture (scripts, handlers and outside links in it are stripped); for a static diagram prefer either to an ```html page. In an svg, draw lines and text in currentColor, never black, so it reads on dark themes.";
 
 /// The drawing toolchain on his Mac (nightshift item 822, 2026-11-18):
 /// Graphviz from Homebrew and the uv env `~/.nightloom/draw-env` (checked by
@@ -1112,7 +1115,7 @@ pub const DIAGRAM_NOTE: &str = "Diagram blocks: a fenced ```mermaid block is dra
 /// installed: the prompt stays byte-stable for the cache, and a missing
 /// tool fails loudly in the shell. In every chat's engine note and the API
 /// engine's identity, beside [`DIAGRAM_NOTE`].
-pub const DRAW_NOTE: &str = "Drawing tools on this Mac: Graphviz dot (dot -Tpng g.dot -o g.png), and ~/.nightloom/draw-env/bin/python with matplotlib, seaborn, pandas, sympy, networkx and manim (~/.nightloom/draw-env/bin/manim -ql scene.py Name writes media/videos/scene/480p15/Name.mp4). Write ![caption](absolute path) where a saved picture or video should appear in the reply.";
+pub const DRAW_NOTE: &str = "Drawing tools on this Mac — use them unasked when a plot of real data, a rendered graph or a short animation shows the answer better than words: Graphviz dot (dot -Tpng g.dot -o g.png), and ~/.nightloom/draw-env/bin/python with matplotlib, seaborn, pandas, sympy, networkx and manim (~/.nightloom/draw-env/bin/manim -ql scene.py Name writes media/videos/scene/480p15/Name.mp4). Write ![caption](absolute path) where a saved picture or video should appear in the reply.";
 
 /// Files placed in a reply (nightshift item 1070b, 2026-12-03; his words: "show notes n shit in the middle of
 /// responses instead of just at the bottom"): the `![name](path)` marker for a file was one clause at the end of
@@ -1120,6 +1123,14 @@ pub const DRAW_NOTE: &str = "Drawing tools on this Mac: Graphviz dot (dot -Tpng 
 /// The desktop draws the marker as the file's card (`apps/desktop/src/lib/replyFileInline.ts`). In every chat's
 /// engine note and the API engine's identity, after [`DRAW_NOTE`].
 pub const FILE_NOTE: &str = "Files in a reply: when you point the user to a file (a note, plan, report or document you wrote, or one to open), write ![short name](absolute path) on its own line right under the sentence about it, e.g. ![plan](/Users/me/work/plan.md). It shows there as the file's card with Open. Never gather files in a list at the end.";
+
+/// A new email drafted for him (nightshift item 1259's card, its note from item 1261): the `<draft-email>` block
+/// `apps/desktop/src/lib/draftEmail.ts` reads (to, cc, subject, from; `<version label>` inside), drawn as the G3
+/// card on the Mac, in asides, on Home's strip and on the phone. The card sends nothing by itself: Save and Send
+/// are his clicks, Send after its 5 s hold. Led by its trigger (item 1261: models used no widget unasked). In
+/// every non-incognito chat's engine note, after [`FILE_NOTE`] and away from the line before [`ASK_NOTE`] (993b:
+/// the sentence just before it was ignored); not in the API engine's identity, which has no hold yet (blocker 2698).
+pub const DRAFT_EMAIL_NOTE: &str = "Email drafts: whenever the user asks you to write or draft an email, or your answer is a new email for them to send, write it as this block instead of prose, each tag on a line of its own: <draft-email to=\"…\" cc=\"…\" subject=\"…\">, then each version between <version label=\"…\"> and </version> (one version, or two or three when the tone is the choice), then </draft-email>. Plain text inside, no markdown. Nightloom draws it as a card the user edits and sends themselves; writing it sends nothing.";
 
 /// How a turn-end question is written (nightshift item 753, 2026-11-16): one
 /// tagged block, last in the reply, which the desktop and the phone draw as
@@ -3469,7 +3480,13 @@ As of now — the front.
         }
         assert!(PAGE_NOTE.contains("no network"));
         assert!(PAGE_NOTE.contains("picture file"));
-        assert!(DEFAULT_IDENTITY.contains(PAGE_NOTE), "{DEFAULT_IDENTITY}");
+        // Item 1261: the API engine's identity keeps the pre-1261 wording (no
+        // hold there yet, blocker 2698): the fence and the kit, not the trigger.
+        assert!(
+            DEFAULT_IDENTITY.contains("```html page"),
+            "{DEFAULT_IDENTITY}"
+        );
+        assert!(DEFAULT_IDENTITY.contains("kit:three"), "{DEFAULT_IDENTITY}");
         for seg in [
             engine_note_segment(None, false),
             engine_note_segment(
@@ -3483,7 +3500,7 @@ As of now — the front.
             assert!(seg.text.contains(PAGE_NOTE), "{}", seg.text);
         }
         // Its size shows on the new-chat dial.
-        assert!(PAGE_NOTE.split_whitespace().count() <= 180);
+        assert!(PAGE_NOTE.split_whitespace().count() <= 190);
         // Item 1248: the note names the colours, so the reply's prose matches the page.
         assert!(PAGE_NOTE.contains("--accent amber") && PAGE_NOTE.contains("sky blue"));
     }
@@ -3495,8 +3512,9 @@ As of now — the front.
         assert!(DIAGRAM_NOTE.contains("```svg"));
         // Item 879: svg drawn in the theme's colour, not black on a dark card.
         assert!(DIAGRAM_NOTE.contains("currentColor"));
+        // Item 1261: the identity keeps the pre-1261 wording (blocker 2698).
         assert!(
-            DEFAULT_IDENTITY.contains(DIAGRAM_NOTE),
+            DEFAULT_IDENTITY.contains("```mermaid") && DEFAULT_IDENTITY.contains("currentColor"),
             "{DEFAULT_IDENTITY}"
         );
         for seg in [
@@ -3511,7 +3529,7 @@ As of now — the front.
         ] {
             assert!(seg.text.contains(DIAGRAM_NOTE), "{}", seg.text);
         }
-        assert!(DIAGRAM_NOTE.split_whitespace().count() <= 70);
+        assert!(DIAGRAM_NOTE.split_whitespace().count() <= 100);
     }
 
     /// Item 822: every chat is told the drawing toolchain and that an
@@ -3526,7 +3544,8 @@ As of now — the front.
         ] {
             assert!(DRAW_NOTE.contains(name), "{name}");
         }
-        assert!(DEFAULT_IDENTITY.contains(DRAW_NOTE), "{DEFAULT_IDENTITY}");
+        // Item 1261: the identity keeps the pre-1261 wording (blocker 2698).
+        assert!(DEFAULT_IDENTITY.contains("dot -Tpng"), "{DEFAULT_IDENTITY}");
         for seg in [
             engine_note_segment(None, false),
             engine_note_segment(
@@ -3539,7 +3558,7 @@ As of now — the front.
         ] {
             assert!(seg.text.contains(DRAW_NOTE), "{}", seg.text);
         }
-        assert!(DRAW_NOTE.split_whitespace().count() <= 60);
+        assert!(DRAW_NOTE.split_whitespace().count() <= 70);
     }
 
     /// Item 1070b: every chat is told, in its own note, to place a file it points
@@ -3569,6 +3588,48 @@ As of now — the front.
             assert!(seg.text.contains(FILE_NOTE), "{}", seg.text);
         }
         assert!(FILE_NOTE.split_whitespace().count() <= 60);
+    }
+
+    /// Item 1261: each widget note leads with when to use it, unasked, and
+    /// a new email he asks for is the 1259 card's block — in every
+    /// non-incognito engine note, away from the line just before the ask
+    /// rule (993b), and never in the identity, which has no hold (2698).
+    #[test]
+    fn every_widget_note_leads_with_when_to_use_it() {
+        for (name, note) in [
+            ("page", PAGE_NOTE),
+            ("diagram", DIAGRAM_NOTE),
+            ("draw", DRAW_NOTE),
+            ("email", DRAFT_EMAIL_NOTE),
+        ] {
+            let head: String = note.chars().take(70).collect();
+            assert!(
+                head.contains("unasked") || head.contains("whenever"),
+                "{name}: {head}"
+            );
+        }
+        for name in [
+            "<draft-email to=",
+            "<version label=",
+            "</draft-email>",
+            "no markdown",
+            "sends nothing",
+        ] {
+            assert!(DRAFT_EMAIL_NOTE.contains(name), "{name}");
+        }
+        for connectors in [false, true] {
+            let text = engine_note_segment(None, connectors).text;
+            let email = text.find(DRAFT_EMAIL_NOTE).expect("the email note");
+            assert!(email > text.find(FILE_NOTE).unwrap());
+            assert!(email < text.find(HANDOFF_NOTE).unwrap());
+            assert!(text.find(ASK_NOTE).unwrap() > email);
+        }
+        assert!(
+            !incognito_engine_note_segment()
+                .text
+                .contains("<draft-email")
+        );
+        assert!(!DEFAULT_IDENTITY.contains("<draft-email"));
     }
 
     /// Item 583: the <handoff> rule stands in every chat's prompt — the
