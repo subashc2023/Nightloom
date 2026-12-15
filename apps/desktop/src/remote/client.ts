@@ -1349,6 +1349,22 @@ export class Client {
     return (await this.call("/running")).json();
   }
 
+  /** Item 1278b: the batches chats on this host started (`GET /api/batches`);
+   *  an older host without the route has none. */
+  async batches(): Promise<import("../lib/batchRun").BatchRun[]> {
+    try {
+      return await (await this.call("/batches")).json();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return [];
+      throw e;
+    }
+  }
+
+  /** Item 1278b: ask a batch to send no more rows (rows in flight finish). */
+  async batchStop(id: string): Promise<void> {
+    await this.call(`/batches/${encodeURIComponent(id)}/stop`, { method: "POST" });
+  }
+
   async usage(): Promise<Usage> {
     return (await this.call("/usage")).json();
   }

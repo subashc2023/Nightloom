@@ -32,6 +32,8 @@
   import { answerBlock } from "../lib/stagedAnswers.svelte";
   import { MID_TURN_TIP } from "./asideUpdates";
   import { startingNote } from "../lib/startingNote";
+  import BatchRows from "./BatchRows.svelte";
+  import type { BatchRun } from "../lib/batchRun";
 
   interface Props {
     chat: string;
@@ -59,6 +61,9 @@
     /** Resolves true when the Mac took the question. `addUpdates`: his tick on this message (item 1265). */
     onask: (text: string, addUpdates: boolean) => Promise<boolean>;
     onstop: () => void;
+    /** Item 1278b: the batches this chat's asides started, and their Stop. */
+    batches?: BatchRun[];
+    onbatchstop?: (id: string) => Promise<void>;
     oncopy: (text: string) => void;
     /** Item 1201: the main chat's own tool box (Remote.svelte's `toolBox` snippet): a run of calls, folded past
      *  three, the chat menu's tool-call view, a subagent's steps under its Agent row. */
@@ -66,7 +71,7 @@
     /** Item 1217: the card this aside waits on (a secret it asks for), drawn while it answers. */
     waitCard?: Snippet;
   }
-  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, updates = null, onask, onstop, oncopy, toolBox = undefined, waitCard = undefined }: Props = $props();
+  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, updates = null, onask, onstop, batches = [], onbatchstop = async () => {}, oncopy, toolBox = undefined, waitCard = undefined }: Props = $props();
 
 
   /** Item 1201: an answer's words and calls in the order they happened (the chat's `liveSegments`). Item 1273: and
@@ -257,6 +262,7 @@
       {#if !asking && menuFor === "now"}{@render menu("now", aside.question)}{/if}
     </div>
   {/if}
+  {#if batches.length > 0}<BatchRows runs={batches} onstop={onbatchstop} />{/if}
   <textarea
     class="as-box"
     bind:this={asBox}

@@ -797,7 +797,37 @@ impl AgentSpec {
             MCP_TIMEOUT_ENV,
             mcp_timeout_value(std::env::var(MCP_TIMEOUT_ENV).ok().as_deref()),
         ));
+        // Item 1278b: the chat (and aside) this process runs for, from its
+        // own folder, so a batch its tool or its shell starts is shown in
+        // that chat. Inherited by the MCP server and the shell.
+        let place = self.batch_place();
+        if let Some(chat) = place.chat {
+            env.push((crate::batch::runs::CHAT_ENV, chat));
+        }
+        if let Some(aside) = place.aside {
+            env.push((crate::batch::runs::ASIDE_ENV, aside));
+        }
         env
+    }
+
+    /// The chat (and aside) this process runs for (item 1278b): the
+    /// subagent brief's folder, else the Ask folder — `<ask>/<chat>`, or a
+    /// seated aside's `<ask>/<chat>/asides/<key>`. Empty for a process with
+    /// neither (an unseated aside, a pass).
+    pub fn batch_place(&self) -> crate::batch::runs::Place {
+        let dir = self
+            .brief
+            .as_ref()
+            .map(|b| b.dir.as_path())
+            .filter(|d| !d.as_os_str().is_empty())
+            .or_else(|| {
+                self.ask
+                    .as_ref()
+                    .map(|a| a.dir.as_path())
+                    .filter(|d| !d.as_os_str().is_empty())
+            });
+        dir.map(crate::batch::runs::Place::of_dir)
+            .unwrap_or_default()
     }
 
     /// Whether this process sends the reminders inside the user's message

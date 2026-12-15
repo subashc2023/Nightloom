@@ -194,6 +194,8 @@
   import NightshiftSheet from "./NightshiftSheet.svelte";
   import FeedbackSheet from "./FeedbackSheet.svelte";
   import AsideSheet from "./AsideSheet.svelte";
+  import BatchRows from "./BatchRows.svelte";
+  import { asideRunsOf, runsFor, type BatchRun } from "../lib/batchRun";
   import CouncilSheet from "./CouncilSheet.svelte";
   import ChangesSheet from "./ChangesSheet.svelte";
   import { changesLine, turnChanges } from "./turnChanges";
@@ -776,6 +778,49 @@
   /** The other host's turn may be waiting on an approval in a chat this
    *  page is not showing it for (132 g, "at the least" line). */
   const otherWaiting = $derived(!sameHost && otherState !== null && otherState.pending.length > 0 && pendingHere.length === 0);
+  // Item 1278b: the batches chats on the chat's host started — read while a chat is open and the page is seen,
+  // faster while one runs. The chat shows its own; the aside sheet its asides'.
+  let batchAll = $state<BatchRun[]>([]);
+  let batchNow = $state(Date.now());
+  const batchVia = $derived((sameHost ? client : chatClient) ?? client);
+  $effect(() => {
+    const via = batchVia;
+    const id = chatId;
+    if (!via || !id || !pageVisible) return;
+    let alive = true;
+    let t: ReturnType<typeof setTimeout> | null = null;
+    const read = async (): Promise<void> => {
+      let fast = false;
+      try {
+        const rows = await via.batches();
+        if (!alive) return;
+        batchAll = rows;
+        batchNow = Date.now();
+        fast = rows.some((r) => r.state === "running");
+      } catch {
+        // Offline or refused: the rows as they were.
+      }
+      if (alive) t = setTimeout(() => void read(), fast ? 5000 : 20000);
+    };
+    void read();
+    return () => {
+      alive = false;
+      if (t) clearTimeout(t);
+    };
+  });
+  const batchHere = $derived(runsFor(batchAll, chatId, null, batchNow));
+  const batchAsides = $derived(asideRunsOf(batchAll, chatId, batchNow));
+  async function stopBatchHere(id: string): Promise<void> {
+    const via = batchVia;
+    if (!via) return;
+    await via.batchStop(id);
+    try {
+      batchAll = await via.batches();
+      batchNow = Date.now();
+    } catch {
+      // The next read has it.
+    }
+  }
   /** 300 A27: the chat on this host whose turn waits on his answer while
    *  he reads another — a bar names it and opens it. */
   const waitingIn = $derived.by(() => {
@@ -5094,6 +5139,7 @@
           </div>
         </section>
       {/if}
+      {#if batchHere.length > 0}<BatchRows runs={batchHere} onstop={stopBatchHere} />{/if}
       {#if otherWaiting}
         <div class="turn note">{chatRole === "away" ? "The away server" : "The Mac"} may be waiting for you in another chat — open it from the drawer.</div>
       {/if}
@@ -5566,6 +5612,8 @@
             updates={asideUpdates}
             onask={askAside}
             onstop={stopAside}
+            batches={batchAsides}
+            onbatchstop={stopBatchHere}
             oncopy={copy}
             {toolBox}
             waitCard={asideCard}

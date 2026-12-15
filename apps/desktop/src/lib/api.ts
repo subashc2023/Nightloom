@@ -2277,6 +2277,19 @@ export function toastHistory(limit = 300): Promise<ToastLogEntry[]> {
   return invoke("toast_history", { limit });
 }
 
+/** Item 1278b: the batches chats started (the backend's registry). */
+export function batchRuns(): Promise<import("./batchRun").BatchRun[]> {
+  return invoke("batch_runs");
+}
+/** Item 1278b: ask a batch to send no more rows. */
+export function batchStop(id: string): Promise<string> {
+  return invoke("batch_stop", { id });
+}
+/** Item 1278b: a batch's end was told — never again for this run. */
+export function batchNotified(id: string): Promise<null> {
+  return invoke("batch_notified", { id });
+}
+
 /** Post a banner through the OS notification centre (nightshift backlog
  *  079). Whether to — the window's focus, the setting — is decided here in
  *  `notify.ts`; the backend only posts. */

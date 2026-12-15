@@ -50,6 +50,7 @@
   import ApprovalPrompt from "./ApprovalPrompt.svelte";
   import TurnAskHost from "./TurnAskHost.svelte";
   import AskHandBack from "./AskHandBack.svelte";
+  import BatchRunLine from "./BatchRunLine.svelte";
   import BudgetStopCard from "./BudgetStopCard.svelte";
   import AsidesList from "./AsidesList.svelte";
   import Icon from "./Icon.svelte";
@@ -853,6 +854,8 @@
     <!-- Item 522: between his answer to a prompt and the turn showing
          it, a line says the answer was taken (and, past 20 s, how long). -->
     {#if T.isChat}<AskHandBack />{/if}
+    <!-- Item 1278b: the batches this chat (or this aside) started, one live line each. -->
+    {#if T.isChat}<BatchRunLine chat={T.chatId ?? null} />{:else if T.src.batchPlace}<BatchRunLine chat={T.src.batchPlace.chat} aside={T.src.batchPlace.aside} />{/if}
     <!-- Item 465: messages he sent while this turn runs, not yet taken —
          greyed bubbles with Send now / Let it arrive / Edit / Cancel. -->
     {#if T.src.queue}<PendingBubbles of={T.src.queue} />{/if}
