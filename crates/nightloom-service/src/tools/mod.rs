@@ -38,7 +38,9 @@ mod todo;
 mod web;
 
 pub use add_folder::AddFolder;
-pub use chats::{ChatDir, ChatDirs, ReadChat, SearchChats, handoff_note};
+pub use chats::{
+    ChatDir, ChatDirs, READ_ASIDES_WORDS, ReadChat, SEARCH_ASIDES_WORDS, SearchChats, handoff_note,
+};
 pub use compact::{CompactContext, CompactSignal};
 pub use mark_file::MarkFile;
 pub use remember::Remember;

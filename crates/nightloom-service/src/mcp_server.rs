@@ -1388,7 +1388,40 @@ pub async fn serve(
             root.clone(),
         )));
     }
-    serve_tools_noted(tools, note, reader, writer).await;
+    // A warm chat keeps the tool definitions and instructions its cache
+    // holds until its cold moment (item 1267's follow-up, `tool_hold`):
+    // the chat's log is beside its `ask/<chat>` folder, or in its
+    // project's sessions folder.
+    let instructions = format!("{}{}", instructions_for(&tools), note.unwrap_or_default());
+    let log = match (&args.dream, args.current_chat()) {
+        (None, Some(chat)) => {
+            let logs = args
+                .budget_dir
+                .as_deref()
+                .and_then(Path::parent)
+                .and_then(Path::parent)
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| match args.project.as_deref() {
+                    Some(id) => config.join(PROJECTS_DIR).join(id).join(SESSIONS_DIR),
+                    None => config.join(capture::UNFILED).join(SESSIONS_DIR),
+                });
+            Some(logs.join(format!("{chat}.jsonl")))
+        }
+        _ => None,
+    };
+    let (tools, instructions) = match log {
+        Some(log) => {
+            let (tools, i) = crate::tool_hold::hold(
+                tools,
+                Some(instructions),
+                &log,
+                chrono::Utc::now().timestamp_millis(),
+            );
+            (tools, i.unwrap_or_default())
+        }
+        None => (tools, instructions),
+    };
+    serve_tools_instructed(tools, instructions, reader, writer).await;
     Ok(())
 }
 
@@ -1575,7 +1608,19 @@ pub async fn serve_tools_noted(
     reader: impl AsyncRead + Send + Unpin + 'static,
     writer: impl AsyncWrite + Send + Unpin + 'static,
 ) {
-    let note: Arc<str> = note.unwrap_or_default().into();
+    let instructions = format!("{}{}", instructions_for(&tools), note.unwrap_or_default());
+    serve_tools_instructed(tools, instructions, reader, writer).await;
+}
+
+/// [`serve_tools`] with `initialize`'s instructions given whole — a warm
+/// chat's held text (`tool_hold`).
+pub async fn serve_tools_instructed(
+    tools: Vec<Box<dyn Tool>>,
+    instructions: String,
+    reader: impl AsyncRead + Send + Unpin + 'static,
+    writer: impl AsyncWrite + Send + Unpin + 'static,
+) {
+    let note: Arc<str> = instructions.into();
     let tools: Arc<Vec<Box<dyn Tool>>> = Arc::new(tools);
     let writer: SharedWriter = Arc::new(tokio::sync::Mutex::new(Box::new(writer)));
     // One token for the life of the server, cancelled when the client goes
@@ -1672,7 +1717,7 @@ pub async fn serve_tools_noted(
 /// could not serve at all, as distinct from a tool that ran and failed.
 async fn handle(
     tools: &[Box<dyn Tool>],
-    note: &str,
+    instructions: &str,
     method: &str,
     params: Value,
     cancel: &CancellationToken,
@@ -1692,7 +1737,7 @@ async fn handle(
                 "protocolVersion": version,
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
-                "instructions": format!("{}{note}", instructions_for(tools)),
+                "instructions": instructions,
             }))
         }
         // Answerable by every peer regardless of capabilities, and a host
@@ -2267,6 +2312,85 @@ mod tests {
             .unwrap()
             .expect("a reply before EOF");
         serde_json::from_str(&line).unwrap()
+    }
+
+    /// Item 1267's follow-up: a warm chat's server lists the definitions
+    /// and instructions its hold has (`tool_hold`), not today's — the
+    /// change reaches it at the cold moment, never by breaking its cache.
+    #[tokio::test]
+    async fn a_warm_chats_server_lists_its_held_tools_and_instructions() {
+        let config = crate::tools::test_dir("mcp-server-held");
+        let sessions = config.join(capture::UNFILED).join(SESSIONS_DIR);
+        let mut s = Session::with_log(&sessions).unwrap();
+        s.record_user("hi");
+        s.record_assistant_timed(
+            "m",
+            vec![ContentBlock::Text {
+                text: "hello".into(),
+            }],
+            Some("end_turn".into()),
+            Usage {
+                input_tokens: 1000,
+                output_tokens: 10,
+                cache_read_tokens: Some(900),
+                ..Usage::default()
+            },
+            None,
+            chrono::Utc::now() - chrono::Duration::minutes(5),
+            Some(nightloom_core::CacheTtl::OneHour),
+        );
+        let id = s.id.clone();
+        let mut held = crate::tool_hold::HeldTools::default();
+        for t in tools_in(&config, None, true).unwrap() {
+            let mut d = t.def();
+            d.description = format!("HELD {}", d.name);
+            held.defs.insert(d.name.clone(), d);
+        }
+        held.taken_ms = chrono::Utc::now().timestamp_millis() - 600_000;
+        let file = crate::tool_hold::file_for(&sessions, &id);
+        crate::tool_hold::save(&file, &held).unwrap();
+        // The instructions held for exactly the set this server serves.
+        let mut args = ServeArgs::for_project(None);
+        args.preview_chat = Some(id.clone());
+
+        let (client_side, server_side) = tokio::io::duplex(1 << 16);
+        let (sr, sw) = tokio::io::split(server_side);
+        let cfg = config.clone();
+        let serve_args = args.clone();
+        tokio::spawn(async move { serve(cfg, serve_args, sr, sw).await.unwrap() });
+        let (r, mut w) = tokio::io::split(client_side);
+        let mut lines = BufReader::new(r).lines();
+        send(&mut w, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await;
+        let list = recv(&mut lines).await;
+        let tools = list["result"]["tools"].as_array().unwrap();
+        let search = tools.iter().find(|t| t["name"] == "search_chats").unwrap();
+        assert_eq!(search["description"], "HELD search_chats");
+        assert!(
+            tools
+                .iter()
+                .all(|t| t["description"].as_str().unwrap().starts_with("HELD "))
+        );
+        // The served set's instructions were recorded on the way, and a
+        // second server for the chat answers with them.
+        let after = crate::tool_hold::load(&file).unwrap();
+        assert_eq!(after.instructions.len(), 1);
+        let mut edited = after.clone();
+        for v in edited.instructions.values_mut() {
+            *v = "HELD INSTRUCTIONS".into();
+        }
+        crate::tool_hold::save(&file, &edited).unwrap();
+        let (client_side, server_side) = tokio::io::duplex(1 << 16);
+        let (sr, sw) = tokio::io::split(server_side);
+        tokio::spawn(async move { serve(config, args, sr, sw).await.unwrap() });
+        let (r, mut w) = tokio::io::split(client_side);
+        let mut lines = BufReader::new(r).lines();
+        send(
+            &mut w,
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#,
+        )
+        .await;
+        let init = recv(&mut lines).await;
+        assert_eq!(init["result"]["instructions"], "HELD INSTRUCTIONS");
     }
 
     #[tokio::test]

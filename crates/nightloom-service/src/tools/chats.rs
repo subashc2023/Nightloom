@@ -151,6 +151,14 @@ const READ_DESC: &str = "Read part of one of the user's other chats, found with 
      quote or rely on what you read. aside N (from an aside line, or this tool's header) reads \
      that aside of the chat instead, with turn counting its exchanges.";
 
+/// The words item 1267 added to each description, kept apart so a warm
+/// chat's hold can serve the descriptions it was cached with
+/// (`tool_hold::legacy_def`).
+pub const SEARCH_ASIDES_WORDS: &str = " The chats' asides (side threads the user opened inside a \
+     chat) are searched too and listed after the chats; read_chat's aside reads one.";
+pub const READ_ASIDES_WORDS: &str = " aside N (from an aside line, or this tool's header) reads \
+     that aside of the chat instead, with turn counting its exchanges.";
+
 /// The `search_chats` tool.
 pub struct SearchChats {
     dirs: ChatDirs,
@@ -2265,6 +2273,12 @@ mod tests {
     }
 
     // ---- Item 1267: asides ----
+
+    #[test]
+    fn the_1267_words_are_in_the_descriptions() {
+        assert!(SEARCH_DESC.contains(SEARCH_ASIDES_WORDS));
+        assert!(READ_DESC.contains(READ_ASIDES_WORDS));
+    }
 
     /// Write a chat's Mac aside store, as the window writes it.
     fn mac_asides(dir: &Path, id: &str, doc: Value) {

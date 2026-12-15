@@ -115,6 +115,7 @@ pub mod thread_handoff;
 pub mod tidy;
 pub mod tls;
 pub mod toast_log;
+pub mod tool_hold;
 pub mod tools;
 pub mod tuning;
 pub mod turn;

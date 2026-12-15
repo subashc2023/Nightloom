@@ -153,6 +153,10 @@ pub(crate) struct ChatSpec {
     /// The focused chat's id at connect time, for the image tool's count
     /// (item 823); `None` before the chat has a log.
     chat_id: Option<String>,
+    /// That chat's log, whose `prompt-held/<id>.tools.json` holds the tool
+    /// definitions its cache was built with (item 1267's follow-up,
+    /// `tool_hold`); `None` before the chat has a log.
+    log_path: Option<PathBuf>,
 }
 
 impl ChatSpec {
@@ -460,6 +464,18 @@ pub(crate) fn build_chat(
     if !spec.sidecar {
         chat.sidecar = Vec::new();
     }
+    // Last: a warm chat keeps the definitions its cache holds until its
+    // cold moment (item 1267's follow-up, `tool_hold`).
+    if let Some(log) = &spec.log_path {
+        let tools = std::mem::take(&mut chat.tools);
+        chat.tools = nightloom_service::tool_hold::hold(
+            tools,
+            None,
+            log,
+            chrono::Utc::now().timestamp_millis(),
+        )
+        .0;
+    }
     Ok(chat)
 }
 
@@ -765,6 +781,12 @@ pub(crate) async fn connect(
             .await
             .as_ref()
             .map(|s| s.id.clone()),
+        log_path: state
+            .chats
+            .lock_focused()
+            .await
+            .as_ref()
+            .and_then(|s| s.log_path().map(Path::to_path_buf)),
     };
     let mcp = ensure_mcp(&state, &spec.workspace, spec.tools).await;
     let mcp_tools = state
