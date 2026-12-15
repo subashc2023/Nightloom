@@ -369,9 +369,7 @@ impl TabLog {
         let take = lines.min(kept);
         let state = if let Some(e) = &self.ended {
             TabState::Ended(e.clone())
-        } else if self.block.is_some() {
-            TabState::Running(self.title.clone())
-        } else if self.title != self.shell {
+        } else if self.block.is_some() || self.title != self.shell {
             TabState::Running(self.title.clone())
         } else {
             TabState::Idle
