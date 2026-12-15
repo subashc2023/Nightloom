@@ -697,7 +697,7 @@ impl Plan {
 
 pub fn usd(x: f64) -> String {
     if x < 0.01 && x > 0.0 {
-        format!("${x:.4}")
+        format!("${x:.6}").trim_end_matches('0').to_string()
     } else {
         format!("${x:.2}")
     }
@@ -1099,7 +1099,7 @@ pub async fn run(s: &Settings, r: &Runner) -> Result<Outcome, String> {
                 ));
             }
         }
-        if r.print_every > 0 && prog.asked % r.print_every == 0 {
+        if r.print_every > 0 && prog.asked.is_multiple_of(r.print_every) {
             eprintln!("{}", prog.summary());
         }
         save_progress(s, &mut prog);
