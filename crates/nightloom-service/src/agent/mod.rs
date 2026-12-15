@@ -40,6 +40,8 @@ pub mod cli_session;
 pub mod connector_writes;
 pub mod connectors;
 pub mod cross;
+pub mod cross_drive;
+pub mod cross_gate;
 pub mod cross_tail;
 pub mod dev_guard;
 pub mod flat;

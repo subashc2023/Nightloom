@@ -1,0 +1,470 @@
+//! The approval gate of a write-mode helper on another engine (nightshift
+//! item 1216, slice 3, 2026-12-14).
+//!
+//! His words (item 1216; "Yes bro do it" to "helpers that can edit, with
+//! approvals", 2026-12-14): a cross-engine helper may edit files and run
+//! commands in the calling chat's folder, but **each** write or command
+//! waits for his click on Nightloom's own approval card, in the calling
+//! chat — never auto-approved.
+//!
+//! A helper runs in a process the app does not own (the Claude chat's brief
+//! hook, or the `--ask-engine` MCP server a ChatGPT or Gemini chat spawns),
+//! so its questions travel as files, one folder per helper run beside its
+//! stream: `<chat dir>/forks/<stamp>-<engine>[-<key>].gate/`.
+//!
+//! - The helper's side ([`ask`]) writes `ask-<id>.json` (the call, the
+//!   engine, its own pid) and waits for `answer-<id>.json`; it removes both
+//!   when it has read the answer, or when it gives up. One file per call:
+//!   a helper that asks twice at once (two parallel tool calls) has two.
+//! - The app's side ([`pending`], [`answer`]) — the calling chat's turn
+//!   puts each waiting call on the chat's card and writes his answer.
+//!
+//! No answer within [`CARD_WAIT`] (he is away), the chat stopped, or the
+//! helper's run ended: the call is refused, in words the helper's model
+//! reads, and nothing ran.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// A gate folder's extension, beside the stream `<stamp>-<tag>.jsonl`.
+pub const GATE_EXT: &str = "gate";
+/// How long a helper's call waits on his card before it is refused: long
+/// enough to walk back to the Mac or open the phone, short enough that a
+/// helper he forgot does not hold the chat's turn for the helper's whole
+/// wall clock (blocker 2692, default applied).
+pub const CARD_WAIT: Duration = Duration::from_secs(15 * 60);
+/// How often the helper's side looks for his answer.
+pub const POLL: Duration = Duration::from_millis(250);
+
+/// The helper's model reads this when he declined.
+pub const DECLINED: &str = "The user declined this action on Nightloom's approval card, so it did not run. Do not try it another way; carry on without it, or report what you would have done.";
+/// … when nobody answered in time.
+pub const UNANSWERED: &str = "Nobody answered this action's approval card in time (the user may be away), so it did not run. Do not try it another way; finish what you can without it and report what you would have done.";
+/// … when the chat's turn was stopped or ended under it.
+pub const STOPPED: &str =
+    "The chat that called this helper stopped before the user answered, so this did not run.";
+
+/// The gate folder of the run whose stream is `stream` (`….jsonl`).
+pub fn gate_for(stream: &Path) -> PathBuf {
+    stream.with_extension(GATE_EXT)
+}
+
+/// One call waiting on his card, as the helper wrote it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Asked {
+    /// The engine's own id for the call (`tool_use_id`, Codex's item id, the
+    /// ACP `toolCallId`).
+    pub id: String,
+    /// The tool, as the card names it (`Bash`, `Edit`, `Write`; Codex's
+    /// `command_execution` / `file_change` become `Bash` / `Edit`).
+    pub name: String,
+    #[serde(default)]
+    pub input: Value,
+    /// `chatgpt`, `gemini`, `openrouter` or `claude`.
+    pub engine: String,
+    /// The helper-side process waiting (the hook, or the driver): the app
+    /// withdraws a card whose waiter is gone.
+    pub pid: u32,
+}
+
+/// His answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Said {
+    /// `allow` or `deny`.
+    pub decision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// What the helper does with its call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    Allow,
+    Deny(String),
+}
+
+/// A file-name-safe form of a call id.
+fn safe(id: &str) -> String {
+    let s: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(80)
+        .collect();
+    if s.is_empty() { "call".into() } else { s }
+}
+
+fn ask_path(gate: &Path, id: &str) -> PathBuf {
+    gate.join(format!("ask-{}.json", safe(id)))
+}
+
+fn answer_path(gate: &Path, id: &str) -> PathBuf {
+    gate.join(format!("answer-{}.json", safe(id)))
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// The helper's side: put `call` on his card and wait — polling every
+/// `poll` — for his answer, `give_up`, `alive` turning false (the process
+/// that runs the helper is gone) or `stop` being set. Every way out but his
+/// Allow is a refusal.
+pub fn ask(
+    gate: &Path,
+    call: &Asked,
+    poll: Duration,
+    give_up: Duration,
+    alive: &dyn Fn() -> bool,
+    stop: Option<&AtomicBool>,
+) -> Verdict {
+    let asked = ask_path(gate, &call.id);
+    let answered = answer_path(gate, &call.id);
+    let written = std::fs::create_dir_all(gate).is_ok()
+        && serde_json::to_vec(call)
+            .ok()
+            .is_some_and(|b| write_atomic(&asked, &b).is_ok());
+    if !written {
+        return Verdict::Deny(UNANSWERED.into());
+    }
+    let started = Instant::now();
+    let verdict = loop {
+        if let Some(said) = std::fs::read(&answered)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Said>(&b).ok())
+        {
+            break if said.decision == "allow" {
+                Verdict::Allow
+            } else {
+                Verdict::Deny(
+                    said.reason
+                        .filter(|r| !r.trim().is_empty())
+                        .unwrap_or_else(|| DECLINED.into()),
+                )
+            };
+        }
+        if stop.is_some_and(|s| s.load(Ordering::Relaxed)) || !alive() {
+            break Verdict::Deny(STOPPED.into());
+        }
+        if started.elapsed() >= give_up {
+            break Verdict::Deny(UNANSWERED.into());
+        }
+        std::thread::sleep(poll);
+    };
+    let _ = std::fs::remove_file(&asked);
+    let _ = std::fs::remove_file(&answered);
+    verdict
+}
+
+/// One call waiting on his card, found by the app.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pending {
+    pub gate: PathBuf,
+    pub call: Asked,
+}
+
+impl Pending {
+    /// The card's id: unique across helpers and chats (the gate folder's
+    /// name carries the run's stamp, pid and counter).
+    pub fn card_id(&self) -> String {
+        let run = self
+            .gate
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        format!("helper:{run}:{}", self.call.id)
+    }
+}
+
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    // SAFETY: signal 0 only probes.
+    pid > 1 && unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+}
+
+#[cfg(not(unix))]
+fn alive(_pid: u32) -> bool {
+    true
+}
+
+/// The app's side: every call a helper of the chat whose directory is
+/// `chat_dir` waits on, unanswered, whose waiter is alive. Oldest first.
+pub fn pending(chat_dir: &Path) -> Vec<Pending> {
+    let Ok(runs) = std::fs::read_dir(chat_dir.join(super::cross::CROSS_DIR)) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(std::time::SystemTime, Pending)> = Vec::new();
+    for gate in runs.flatten().map(|e| e.path()) {
+        if gate.extension().and_then(|x| x.to_str()) != Some(GATE_EXT) || !gate.is_dir() {
+            continue;
+        }
+        let Ok(files) = std::fs::read_dir(&gate) else {
+            continue;
+        };
+        for f in files.flatten().map(|e| e.path()) {
+            let name = f.file_name().map(|n| n.to_string_lossy().into_owned());
+            if !name
+                .as_deref()
+                .is_some_and(|n| n.starts_with("ask-") && n.ends_with(".json"))
+            {
+                continue;
+            }
+            let Some(call) = std::fs::read(&f)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Asked>(&b).ok())
+            else {
+                continue;
+            };
+            if answer_path(&gate, &call.id).exists() || !alive(call.pid) {
+                continue;
+            }
+            let when = f
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            out.push((
+                when,
+                Pending {
+                    gate: gate.clone(),
+                    call,
+                },
+            ));
+        }
+    }
+    out.sort_by_key(|(w, _)| *w);
+    out.into_iter().map(|(_, p)| p).collect()
+}
+
+/// Whether `p` still waits (its file is there, unanswered, its waiter alive).
+pub fn still_waiting(p: &Pending) -> bool {
+    ask_path(&p.gate, &p.call.id).exists()
+        && !answer_path(&p.gate, &p.call.id).exists()
+        && alive(p.call.pid)
+}
+
+/// The app's side: his answer for `p`. `reason` is what the helper's model
+/// reads on a refusal (default [`DECLINED`]).
+pub fn answer(p: &Pending, allow: bool, reason: Option<String>) -> std::io::Result<()> {
+    let said = Said {
+        decision: if allow { "allow" } else { "deny" }.into(),
+        reason: if allow { None } else { reason },
+    };
+    write_atomic(
+        &answer_path(&p.gate, &p.call.id),
+        &serde_json::to_vec(&said).map_err(std::io::Error::other)?,
+    )
+}
+
+/// The flag after `--permission-hook <gate>` that makes the hook a write
+/// helper's gate (a Claude-shaped helper: OpenRouter's or Claude's own).
+pub const HOOK_ARG: &str = "--helper-gate";
+
+/// The engine name after [`HOOK_ARG`] (`--helper-gate openrouter`).
+fn hook_engine(args: &[String]) -> String {
+    args.iter()
+        .position(|a| a == HOOK_ARG)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+        .unwrap_or_else(|| "claude".into())
+}
+
+/// The `PreToolUse` hook of a Claude-shaped write helper: every call it is
+/// registered for ([`HOOK_MATCHER`]) waits on his card, then is allowed or
+/// denied. Measured 2026-12-14 (CLI 2.1.347): a `--settings` hook fires
+/// under `--setting-sources ""`, its `allow` runs a `Write` in `-p`'s
+/// default mode, and its `deny` stops it.
+pub fn decide_hook(gate: &Path, args: &[String], stdin_json: &str) -> super::ask::HookReply {
+    let v: Value = serde_json::from_str(stdin_json).unwrap_or(Value::Null);
+    let id = v
+        .get("tool_use_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let name = v
+        .get("tool_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if id.is_empty() || name.is_empty() {
+        return super::ask::HookReply::deny(UNANSWERED.into());
+    }
+    #[cfg(unix)]
+    let parent = unsafe { libc::getppid() };
+    #[cfg(unix)]
+    let alive = move || unsafe { libc::getppid() } == parent;
+    #[cfg(not(unix))]
+    let alive = || true;
+    let call = Asked {
+        id,
+        name,
+        input: v.get("tool_input").cloned().unwrap_or(Value::Null),
+        engine: hook_engine(args),
+        pid: std::process::id(),
+    };
+    match ask(gate, &call, POLL, CARD_WAIT, &alive, None) {
+        Verdict::Allow => super::ask::HookReply::allow(None),
+        Verdict::Deny(why) => super::ask::HookReply::deny(why),
+    }
+}
+
+/// What the write helper's hook is registered for: every tool that can
+/// change something (its reading tools pass without asking).
+pub const HOOK_MATCHER: &str = "Bash|Write|Edit|MultiEdit|NotebookEdit";
+
+/// The `--settings` JSON that registers the gate's hook on a Claude-shaped
+/// helper: `exe` is Nightloom's own binary, `gate` the run's gate folder.
+/// The hook's timeout is past [`CARD_WAIT`] so the CLI never cancels it
+/// first (a cancelled hook would let the call through as an error).
+pub fn hook_settings(exe: &Path, gate: &Path, engine: &str) -> String {
+    let q = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    let command = format!(
+        "{} --permission-hook {} {HOOK_ARG} {} {}",
+        q(&exe.to_string_lossy()),
+        q(&gate.to_string_lossy()),
+        q(engine),
+        super::ask::FAIL_CLOSED
+    );
+    serde_json::json!({
+        "hooks": {
+            "PreToolUse": [{
+                "matcher": HOOK_MATCHER,
+                "hooks": [{
+                    "type": "command",
+                    "command": command,
+                    "timeout": CARD_WAIT.as_secs() + 120,
+                }]
+            }]
+        }
+    })
+    .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "nightloom-gate-test-{tag}-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        std::fs::create_dir_all(d.join("forks")).unwrap();
+        d
+    }
+
+    fn call(id: &str) -> Asked {
+        Asked {
+            id: id.into(),
+            name: "Write".into(),
+            input: serde_json::json!({"file_path": "a.txt", "content": "hi"}),
+            engine: "openrouter".into(),
+            pid: std::process::id(),
+        }
+    }
+
+    /// Answer the first pending call of `chat` with `allow` once it shows.
+    fn answer_when_shown(chat: PathBuf, allow: bool) -> std::thread::JoinHandle<Pending> {
+        std::thread::spawn(move || {
+            for _ in 0..200 {
+                if let Some(p) = pending(&chat).into_iter().next() {
+                    answer(&p, allow, None).unwrap();
+                    return p;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("no card shown");
+        })
+    }
+
+    #[test]
+    fn a_call_waits_for_his_allow_or_deny_and_leaves_no_files() {
+        let chat = scratch("ad");
+        let gate = gate_for(&chat.join("forks/20261214T220000-1-0-openrouter-abc.jsonl"));
+        for (allow, want) in [(true, Verdict::Allow), (false, Verdict::Deny(DECLINED.into()))] {
+            let h = answer_when_shown(chat.clone(), allow);
+            let v = ask(&gate, &call("t1"), Duration::from_millis(10), Duration::from_secs(10), &|| true, None);
+            let shown = h.join().unwrap();
+            assert_eq!(v, want);
+            assert_eq!(shown.call.name, "Write");
+            assert!(shown.card_id().starts_with("helper:20261214T220000-1-0-openrouter-abc:"));
+            assert!(pending(&chat).is_empty());
+            assert_eq!(std::fs::read_dir(&gate).unwrap().count(), 0, "both files gone");
+        }
+        let _ = std::fs::remove_dir_all(&chat);
+    }
+
+    #[test]
+    fn no_answer_stop_or_a_dead_waiter_refuse_and_nothing_runs() {
+        let chat = scratch("none");
+        let gate = gate_for(&chat.join("forks/r-claude.jsonl"));
+        let v = ask(&gate, &call("t2"), Duration::from_millis(5), Duration::from_millis(60), &|| true, None);
+        assert_eq!(v, Verdict::Deny(UNANSWERED.into()));
+        let stop = AtomicBool::new(true);
+        let v = ask(&gate, &call("t3"), Duration::from_millis(5), Duration::from_secs(5), &|| true, Some(&stop));
+        assert_eq!(v, Verdict::Deny(STOPPED.into()));
+        let v = ask(&gate, &call("t4"), Duration::from_millis(5), Duration::from_secs(5), &|| false, None);
+        assert_eq!(v, Verdict::Deny(STOPPED.into()));
+        // A file whose waiter is gone is not shown.
+        std::fs::create_dir_all(&gate).unwrap();
+        let mut dead = call("t5");
+        dead.pid = 999_999;
+        std::fs::write(ask_path(&gate, "t5"), serde_json::to_vec(&dead).unwrap()).unwrap();
+        assert!(pending(&chat).is_empty());
+        let _ = std::fs::remove_dir_all(&chat);
+    }
+
+    #[test]
+    fn two_calls_at_once_get_two_cards_answered_apart() {
+        let chat = scratch("two");
+        let gate = gate_for(&chat.join("forks/r-chatgpt.jsonl"));
+        let g2 = gate.clone();
+        let a = std::thread::spawn(move || {
+            ask(&g2, &call("x/1"), Duration::from_millis(10), Duration::from_secs(10), &|| true, None)
+        });
+        let g3 = gate.clone();
+        let b = std::thread::spawn(move || {
+            ask(&g3, &call("x/2"), Duration::from_millis(10), Duration::from_secs(10), &|| true, None)
+        });
+        let mut seen = Vec::new();
+        for _ in 0..200 {
+            seen = pending(&chat);
+            if seen.len() == 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(seen.len(), 2);
+        let one = seen.iter().find(|p| p.call.id == "x/1").unwrap();
+        let two = seen.iter().find(|p| p.call.id == "x/2").unwrap();
+        assert_ne!(one.card_id(), two.card_id());
+        answer(two, false, Some("no".into())).unwrap();
+        answer(one, true, None).unwrap();
+        assert_eq!(a.join().unwrap(), Verdict::Allow);
+        assert_eq!(b.join().unwrap(), Verdict::Deny("no".into()));
+        let _ = std::fs::remove_dir_all(&chat);
+    }
+
+    #[test]
+    fn the_hook_settings_register_the_gate_on_the_writing_tools() {
+        let s = hook_settings(Path::new("/A pp/nl"), Path::new("/g/r.gate"), "openrouter");
+        let v: Value = serde_json::from_str(&s).unwrap();
+        let h = &v["hooks"]["PreToolUse"][0];
+        assert_eq!(h["matcher"], HOOK_MATCHER);
+        let cmd = h["hooks"][0]["command"].as_str().unwrap();
+        assert!(cmd.starts_with("'/A pp/nl' --permission-hook '/g/r.gate' --helper-gate 'openrouter'"));
+        assert!(cmd.contains("exit 2"), "fails closed");
+        assert!(h["hooks"][0]["timeout"].as_u64().unwrap() > CARD_WAIT.as_secs());
+        assert_eq!(hook_engine(&["/g".into(), HOOK_ARG.into(), "claude".into()]), "claude");
+    }
+}
