@@ -631,10 +631,12 @@ describe("both panes live (backlog 159, piece 5)", () => {
   });
 
   it("reads an idle pane's log once, and keeps what it drew when the re-read is empty", async () => {
-    vi.mocked(api.transcript).mockResolvedValueOnce([{ event: "user_message", at: "2026-01-01T00:00:00Z", text: "from disk" }]);
     await twoPanes();
     app.paneLogs = {};
     expect(paneChat("a")).toBeNull();
+    // Set after the panes open (item 1283): an open or tab switch may re-read a chat whose last turn's record is
+    // pending (`rereadIfPending`, the 1282 loop) — an earlier test's chat "a" is — and that read took the one value.
+    vi.mocked(api.transcript).mockResolvedValueOnce([{ event: "user_message", at: "2026-01-01T00:00:00Z", text: "from disk" }]);
     await loadPaneLog("a");
     expect(paneChat("a")?.events.map((e) => (e as { text?: string }).text)).toEqual(["from disk"]);
     // An ephemeral chat let go reads back empty: the pane keeps its log.
