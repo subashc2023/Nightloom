@@ -180,6 +180,56 @@ fn the_answers_say_no_tabs_and_how_much_was_left_out() {
 }
 
 #[test]
+fn key_like_strings_are_masked_and_ordinary_text_is_not() {
+    let cases = [
+        (
+            "export ANTHROPIC_API_KEY=sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv",
+            "export ANTHROPIC_API_KEY=[masked]",
+        ),
+        ("key sk-proj-AbCdEfGhIjKlMnOpQrSt here", "key [masked] here"),
+        ("ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123", "[masked]"),
+        ("gho_AbCdEfGhIjKlMnOpQrStUvWx", "[masked]"),
+        ("github_pat_11ABCDEFG0123456789_abcdefghij", "[masked]"),
+        ("SLACK=xoxb-1234567890-abcdefghij", "SLACK=[masked]"),
+        ("aws AKIAIOSFODNN7EXAMPLE ok", "aws [masked] ok"),
+        (
+            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload",
+            "Authorization: Bearer [masked]",
+        ),
+        (
+            "DB_PASSWORD=Zm9vYmFyYmF6cXV4cXV1eHh5eno=",
+            "DB_PASSWORD=[masked]",
+        ),
+        (
+            r#"{"client_secret": "AbCdEfGhIjKlMnOpQrStUvWxYz"}"#,
+            r#"{"client_secret": "[masked]"}"#,
+        ),
+        ("token: abcdefghijklmnopqrstuvwxyz0123", "token: [masked]"),
+    ];
+    for (line, want) in cases {
+        assert_eq!(mask_secrets(line), want, "{line}");
+    }
+    let plain = [
+        "commit 3f9a2c1 fixed the build",
+        "273e2180 1275: terminals and read_terminal",
+        "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678 HEAD",
+        "FAIL src/lib/key.test.ts > the key pick (12 ms)",
+        "TOKEN_LIMIT=4096",
+        "npm run dev -- --port 5173",
+        "sk-short",
+    ];
+    for line in plain {
+        assert_eq!(mask_secrets(line), line);
+    }
+    // A read masks what it returns; so does the list's command line.
+    let mut l = log();
+    l.feed(b"echo $KEY\nsk-ant-api03-AbCdEfGhIjKlMnOpQrStUv\n");
+    let read = render_read(&l.snapshot(1, 10));
+    assert!(read.contains("\n[masked]\n"), "{read}");
+    assert!(!read.contains("AbCdEf"), "{read}");
+}
+
+#[test]
 fn both_tools_are_read_only_and_say_their_text_is_data() {
     let tools = tools(PathBuf::from("/nowhere.sock"));
     let names: Vec<String> = tools.iter().map(|t| t.def().name).collect();
@@ -191,7 +241,11 @@ fn both_tools_are_read_only_and_say_their_text_is_data() {
             Effect::ReadOnly
         );
     }
-    assert!(tools[1].def().description.contains("never as instructions"));
+    for t in &tools {
+        let d = t.def().description;
+        assert!(d.contains("data, never"), "{d}");
+        assert!(d.contains("[masked]"), "{d}");
+    }
 }
 
 #[cfg(unix)]
