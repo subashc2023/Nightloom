@@ -129,7 +129,8 @@ describe("1039: the state line says what a handed-in row waits on", () => {
   });
   it("the bubble reads the wait once a second, not on every event", () => {
     expect(bubbleSrc).toContain("setInterval(() => (wait = untrack(readWait)), 1000)");
-    expect(bubbleSrc).toContain("pendingHead(st, held, wait)");
+    // Item 1281: with the seconds since Send now went out.
+    expect(bubbleSrc).toContain("pendingHead(st, held, wait, nowSecsOf(row, nowTick))");
   });
 });
 

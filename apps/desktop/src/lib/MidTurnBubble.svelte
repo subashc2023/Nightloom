@@ -37,6 +37,7 @@
     sendAsReply,
     sendNow,
     sentAtOf,
+    nowHead,
   } from "./pendingBubble.svelte";
   import type { QueuedMessage } from "./drafts.svelte";
   import { brighten, noteLeft, peekLeft, takeLeft } from "./midBrighten";
@@ -68,10 +69,25 @@
      *  answer (what arrived stays) and asks this next. */
     aside?: { busy: boolean; blocked: "engine" | null; joins?: boolean } | null;
   } = $props();
+  /** Item 1281: ticks once a second while Send now is out for this row, for the line's seconds. */
+  let nowTick = $state(0);
+  $effect(() => {
+    if (!row?.inject?.now) return;
+    const t = setInterval(() => nowTick++, 1000);
+    return () => clearInterval(t);
+  });
+  /** Item 1281: whole seconds since Send now went out for this row (`_tick`: read so the line re-reads each second). */
+  function nowSecsOf(r: QueuedMessage | null, _tick: unknown): number | null {
+    const at = r?.inject?.nowAt;
+    return at === undefined ? null : Math.max(0, Math.floor((Date.now() - at) / 1000));
+  }
   /** An aside row's state line and its tip (the aside box's own words). */
   const asideHead = $derived(
     !aside
       ? null
+      : aside.busy && aside.joins && row?.inject?.now
+        ? // Item 1281: Send now went out — the step is being cut; the seconds tick (with `wait`, once a second).
+          { line: nowHead(null, nowSecsOf(row, nowTick)), tip: "Send now went out: Claude Code cuts the step it is in and reads this.\nA long tool step can take a few seconds to stop" }
       : aside.busy && aside.joins
         ? // Item 1273: a pinned aside's answer takes it as it runs, as the chat's turn does.
           { line: "goes into this answer at its next step", tip: "Sent into the running answer — Claude reads it at its next step; Send now cuts the step it is in and it reads this at once" }
@@ -244,7 +260,7 @@
       {#if asideHead}
         <span class="mt-state" data-state={held ? `held-${held}` : st} data-aside use:tip={asideHead.tip}>{asideHead.line}</span>
       {:else}
-        <span class="mt-state" data-state={held ? `held-${held}` : st} use:tip={held ? heldTip(held) : plan ? waitTip(st, wait, plan.plan, plan.why, agents) : pendingLabel(st, wait)}>{pendingHead(st, held, wait)}</span>
+        <span class="mt-state" data-state={held ? `held-${held}` : st} use:tip={held ? heldTip(held) : plan ? waitTip(st, wait, plan.plan, plan.why, agents) : pendingLabel(st, wait)}>{pendingHead(st, held, wait, nowSecsOf(row, nowTick))}</span>
       {/if}
       {#if wrapUp}
         <span class="ns-chip mono" data-wrapup use:tip={"Put here by Nightloom: the window crossed this chat's hand-off mark while you were away. Cancel takes it back."}

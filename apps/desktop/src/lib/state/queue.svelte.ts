@@ -1,6 +1,7 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
 import * as api from "../api";
-import { draftKey, clearInjected, queueAfterTurn, ranKey, shiftQueue, requeueFront, type QueuedMessage, markInjected, markSendNow, readDraft, dropQueued } from "../drafts.svelte";
+import { draftKey, clearInjected, queueAfterTurn, ranKey, shiftQueue, requeueFront, type QueuedMessage, markInjected, markSendNow, readDraft, dropQueued, setHurriedTakenHook } from "../drafts.svelte";
+import { invoke } from "@tauri-apps/api/core";
 import { midTurnWire, sendNowToast, type SendNowResult } from "../midTurn";
 import { carriesAlone, FOLLOWS, pendingFor, type ReplyResult } from "../askReply";
 import type { Attachment } from "../types";
@@ -227,17 +228,33 @@ export function retryInjects(turnKey: string): void {
  * on (measured on CLI 2.1.296). Without it the row goes at the next step,
  * as before. Returns what he is told.
  */
+/**
+ * Item 1281 (his "it just waits for ten more seconds"): each Send now's parts, one line in `logs/tab-timing.log` —
+ * the CLI's answer to the cancel (Nightloom waits up to 5 s for it), then, once Claude takes the row, click to taken.
+ * Measured so the next slow one says where the seconds went.
+ */
+function timingLine(text: string): void {
+  try {
+    void invoke("tab_timing", { text: `send-now ${text}` }).catch(() => {});
+  } catch {
+    // no backend (tests, a harness page)
+  }
+}
+setHurriedTakenHook((key, nowAt) => timingLine(`${key.slice(0, 12)}: taken ${Date.now() - nowAt} ms after the CLI accepted Send now`));
+
 export async function sendNowRow(key: string, qid: number, sayNotRunning = true): Promise<SendNowResult> {
   const inj = readDraft(key).queue.find((r) => r.id === qid)?.inject;
   if (!inj) return "not_running";
   if (inj.after !== undefined) return "delivered";
   if (inj.now) return "sent";
   let r: SendNowResult = "not_running";
+  const t0 = performance.now();
   try {
     r = await api.sendNowInjected(inj.turn, inj.id);
   } catch {
     r = "not_running";
   }
+  timingLine(`${key.slice(0, 12)}: CLI answered "${r}" in ${Math.round(performance.now() - t0)} ms`);
   if (r === "sent") markSendNow(key, qid);
   // Item 536: a caller that falls back to Stop + send says so itself.
   const toast = r === "not_running" && !sayNotRunning ? null : sendNowToast(r);
