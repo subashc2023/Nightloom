@@ -3,7 +3,7 @@ import * as api from "../api";
 import { clearAwaySent, extractStartPrompt, handoff, markUnattended, noteSystemIdle, setHandedOffReader } from "../handoff.svelte";
 import { handoffChildren } from "../chatList";
 import { chatName, notifyTurnEnd } from "../notify";
-import { limitPauseFrom, resumeDelayMs, resumeMessage } from "../limit";
+import { limitPauseFrom, resumeDelayMs, resumeMessage, type LimitPause } from "../limit";
 import { askedResume, asideResumeKey, dueResumes, extractContinue, limitResumeTime, nextResumeAt, readResumes, RESUMES_KEY, writeResumes, type ChatResume } from "../chatResume";
 import { liveHost } from "../browse";
 import type { AgentTurnResult, AsideResult, SessionEvent, Usage } from "../types";
@@ -432,6 +432,23 @@ export function dropAsideResume(a: Pick<Aside, "uid"> | null): void {
   resumeLog(`dropped ${r.chat.slice(0, 14)} his click`);
   armResumes();
   releaseAsideSpec(r);
+}
+
+/**
+ * Item 1290 (his words, 2026-12-15: "i clicked ask again and this shit deleted my entire history … and resent a message
+ * i sent last night"): the button on an aside's limit card. ~~Ask again = the exchange asked again in place (a
+ * rewind, the session let go, the thread re-forked from the chat with his last typed question)~~ — it sends the pause's
+ * continue message as the thread's next message, into its own session at its newest point, as the chat's limit card
+ * and the thread's own entry (1287) do. Nothing is rewound or re-sent. False when nothing was sent.
+ */
+export async function continueAsideAfterLimit(a: Aside, p: LimitPause): Promise<boolean> {
+  dropAsideResume(a);
+  if (asideAsking(a) || a.draft) return false;
+  const last = a.turns[a.turns.length - 1];
+  if (last) last.limitAskAt = null;
+  const n = a.turns.length;
+  await followUpAside(resumeMessage(p), a);
+  return a.turns.length > n;
 }
 
 /** Send an aside's entry now: its words as the thread's next message, in its own chat, whatever is open. */

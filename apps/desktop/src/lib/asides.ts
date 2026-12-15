@@ -60,6 +60,7 @@ import { cleanChanges, type AsideChange } from "./asideNotes";
 import { plainOneLine } from "./plainMd";
 import { deliveredNotice } from "./midTurn";
 import type { HelperRun } from "./helperSpend";
+import type { LimitPause } from "./limit";
 
 export const ASIDES_KEY = "nightloom.asides";
 let loadedSeq = 0;
@@ -242,6 +243,10 @@ interface StoredTurn {
   /** Item 1265: what a pinned answer read (`AsideTurn.pinRead`) and the main-chat updates sent with it. */
   pinRead?: "chat" | "own";
   updates?: string;
+  /** Item 1290: the usage limit that stopped this exchange (`AsideTurn.limit`), so its card outlives a relaunch. */
+  limit?: LimitPause;
+  /** Item 1290: a kept version's session (`AsideTurn.pinSession`). */
+  pinSession?: string;
 }
 
 // ---- Backlog 283 (2026-10-02): the aside's composer is the chat's ----
@@ -366,7 +371,43 @@ function storeTurn(t: AsideTurn): StoredTurn | null {
   // Item 1265: a pinned answer's read, and the main-chat updates he added to it.
   if (t.pinRead === "chat" || t.pinRead === "own") out.pinRead = t.pinRead;
   if (typeof t.updates === "string" && t.updates) out.updates = t.updates;
+  // Item 1290: the limit that stopped it, and a kept version's session.
+  if (t.limit) out.limit = { ...t.limit, subagents: [...t.limit.subagents], agents: t.limit.agents.map((x) => ({ ...x })) };
+  const own = cleanSession(t.pinSession);
+  if (own) out.pinSession = own;
   return out;
+}
+
+/** Item 1290: a CLI session id as stored — a non-empty string under 200 characters, else null. */
+function cleanSession(v: unknown): string | null {
+  return typeof v === "string" && v.trim() && v.length <= 200 ? v.trim() : null;
+}
+
+/** Item 1290: a stored limit pause read back; null when malformed. Exported for the suite. */
+export function cleanLimit(v: unknown): LimitPause | null {
+  if (v === null || typeof v !== "object") return null;
+  const m = v as Record<string, unknown>;
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+  if (typeof m.text !== "string") return null;
+  const agents = Array.isArray(m.agents)
+    ? m.agents
+        .filter((x): x is Record<string, unknown> => x !== null && typeof x === "object")
+        .map((x) => ({
+          tool_use_id: String(x.tool_use_id ?? ""),
+          agent_id: String(x.agent_id ?? ""),
+          description: String(x.description ?? ""),
+          status: String(x.status ?? ""),
+        }))
+    : [];
+  return {
+    session: typeof m.session === "string" ? m.session : null,
+    resetsAtMs: num(m.resetsAtMs),
+    window: typeof m.window === "string" ? m.window : null,
+    text: m.text,
+    subagents: Array.isArray(m.subagents) ? m.subagents.filter((x): x is string => typeof x === "string") : [],
+    agents,
+    hitAtMs: num(m.hitAtMs) ?? 0,
+  };
 }
 
 /** Item 1265: a stored `cli` read back (or written): only well-formed fields; null when none. Exported for the suite. */
@@ -647,6 +688,11 @@ function loadTurn(t: unknown): AsideTurn | null {
   // Item 1265: a pinned answer's read, and the updates sent with it.
   if (m.pinRead === "chat" || m.pinRead === "own") turn.pinRead = m.pinRead;
   if (typeof m.updates === "string" && m.updates) turn.updates = m.updates;
+  // Item 1290: the limit that stopped it (its card, not a bare error, after a relaunch), and a kept version's session.
+  const limit = cleanLimit(m.limit);
+  if (limit) turn.limit = limit;
+  const own = cleanSession(m.pinSession);
+  if (own) turn.pinSession = own;
   return turn;
 }
 
