@@ -407,6 +407,25 @@ pub fn followup_spec(
     Some(spec)
 }
 
+/// Item 1265 follow-up (review): the spec a pinned aside's request was
+/// actually sent on — the chat's aside spec on its model and effort,
+/// seated (when the window gave a seat), then pinned. Its prefix print is
+/// the baseline the thread's keep-warm pings are gated on (item 1093).
+pub fn sent_spec(
+    chat: &super::AgentSpec,
+    model: Option<&str>,
+    effort: Option<&str>,
+    seat: Option<&super::AsideSeat>,
+    pin: &AsidePin,
+) -> Option<super::AgentSpec> {
+    let mut spec = chat.aside_with(model, effort)?;
+    if let Some(seat) = seat {
+        spec.seat_aside(seat);
+    }
+    spec.pin_aside(pin);
+    Some(spec)
+}
+
 /// Where a deleted aside's session goes: `<chat's sessions folder>/trash/aside-sessions/`.
 pub fn trash_dir(log_dir: &Path) -> PathBuf {
     log_dir.join("trash").join("aside-sessions")

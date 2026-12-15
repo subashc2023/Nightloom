@@ -843,3 +843,56 @@ fn an_aside_secret_request_waits_for_its_card() {
     );
     assert!(ask::aside_pending(&d).is_none());
 }
+
+/// Item 1265 follow-up (review): the keep-warm gate's baseline is the
+/// SEATED request a pinned thread sent (its first question, then a
+/// follow-up); its unseated ping passes the gate against either, and
+/// one seated request matches the next on the cached parts.
+#[test]
+fn a_pinned_threads_ping_passes_the_gate_on_its_seated_baseline() {
+    use crate::agent::aside_pin::{AsidePin, followup_spec, sent_spec};
+    use crate::cache_miss::{self, ForkGate, Kind};
+    let chat = full_chat();
+    let seat = AsideSeat {
+        dir: AsideSeat::dir_for(std::path::Path::new(CHAT_DIR), "u1"),
+        endpoint: Some(PathBuf::from(ASIDE_SOCKET)),
+    };
+    let start = sent_spec(
+        &chat,
+        None,
+        None,
+        Some(&seat),
+        &AsidePin::Start {
+            from: None,
+            at: Some("m-9".into()),
+        },
+    )
+    .unwrap();
+    let cont = sent_spec(
+        &chat,
+        None,
+        None,
+        Some(&seat),
+        &AsidePin::Continue {
+            session: "aside-1".into(),
+        },
+    )
+    .unwrap();
+    let ping = followup_spec(&chat, None, None, "aside-1")
+        .unwrap()
+        .keep_warm_ping()
+        .unwrap();
+    // Seated against seated: the cached parts are one.
+    let ps = cache_miss::print_of(&cache_miss::parts_of(&start));
+    let pc = cache_miss::print_of(&cache_miss::parts_of(&cont));
+    assert!(cache_miss::changed(&ps, &pc, Some(&cache_miss::CACHE_PARTS)).is_empty());
+    for (i, baseline) in [start, cont].iter().enumerate() {
+        let dir =
+            std::env::temp_dir().join(format!("nightloom-1265f-gate-{i}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        cache_miss::record_print_quiet(&dir, Kind::Aside, 1, baseline);
+        let gate = cache_miss::gate_fork(&dir, &ping);
+        assert!(matches!(gate, ForkGate::Same), "baseline {i}: {gate:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

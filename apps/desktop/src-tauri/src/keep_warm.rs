@@ -45,7 +45,10 @@ impl Holder {
     /// The chat was deleted or moved: its keep-warm run ends (the switch
     /// stays as he set it; item 608).
     pub fn stop(&self, chat: &str) -> bool {
-        let was_on = self.0.stop(chat, now_ms());
+        let now = now_ms();
+        // Item 1265 follow-up (review): its pinned asides' runs end with it.
+        self.0.stop_asides_of(chat, now);
+        let was_on = self.0.stop(chat, now);
         // Item 1063b: the away server, if it holds the chat, lets it go.
         crate::fly_warm::release_later(chat);
         was_on
@@ -323,6 +326,18 @@ pub fn aside_replied(
     };
     holder.0.replied(key, dir, follow, reply);
     emit(app, &holder.0.status(key, Some(dir), &policy(), now_ms()));
+}
+
+/// Item 1265 follow-up (review): the aside `thread` was closed (its ×) —
+/// its run ends; reopened and asked again, its next answer starts one.
+pub fn stop_thread(app: &AppHandle, thread: &str) {
+    let Some(holder) = app.try_state::<Holder>() else {
+        return;
+    };
+    let now = now_ms();
+    for key in holder.0.stop_thread(thread, now) {
+        emit(app, &holder.0.status(&key, None, &policy(), now));
+    }
 }
 
 /// A past aside's session went to the trash: every run pinging it ends.
@@ -740,7 +755,6 @@ fn homes(chats: &[String], folders: &[Folder]) -> std::collections::HashMap<Stri
     for key in chats {
         // Item 1265 follow-up: a pinned aside's run is listed under its
         // chat's project, titled as an aside of that chat.
-        let aside = keep_warm::aside_of(key).is_some();
         let chat = keep_warm::aside_of(key).map_or(key.as_str(), |(c, _)| c);
         if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             continue;
@@ -758,11 +772,15 @@ fn homes(chats: &[String], folders: &[Folder]) -> std::collections::HashMap<Stri
             .find(|s| s.id == chat)
             .map(|s| s.label(120))
             .filter(|t| !t.is_empty());
-        let title = if aside {
-            Some(format!(
-                "Aside · {}",
-                title.as_deref().unwrap_or("untitled chat")
-            ))
+        let title = if let Some((_, thread)) = keep_warm::aside_of(key) {
+            let words = keep_warm::read_aside_title(
+                &dir.join("ask").join(chat).join("asides").join(thread),
+            );
+            let chat_title = title.as_deref().unwrap_or("untitled chat");
+            Some(match words {
+                Some(w) => format!("Aside · {chat_title} · {w}"),
+                None => format!("Aside · {chat_title}"),
+            })
         } else {
             title
         };
@@ -1146,6 +1164,16 @@ mod tests {
         assert_eq!(
             got[&aside].title.as_deref(),
             Some("Aside · Nightloom PoC 7")
+        );
+        // Item 1265 follow-up (review): with its first words once it answered.
+        keep_warm::save_aside_title(
+            &other.join("ask").join(&poc).join("asides").join("thread-1"),
+            "why is the cache cold here?",
+        );
+        let got = homes(std::slice::from_ref(&aside), &folders);
+        assert_eq!(
+            got[&aside].title.as_deref(),
+            Some("Aside · Nightloom PoC 7 · why is the cache cold here?")
         );
         assert_eq!(got[&aside].project.as_deref(), Some("nl"));
         for d in [course, other, loose] {

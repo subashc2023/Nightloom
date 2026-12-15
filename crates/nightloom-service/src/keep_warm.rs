@@ -483,6 +483,44 @@ pub fn aside_reply(sent_ms: i64, last_round: &nightloom_core::Usage) -> Option<R
     })
 }
 
+/// Item 1265 follow-up (review): an aside's first words, kept in its
+/// keep-warm folder so Settings' list can name it ("Aside · <chat> · <words>").
+pub const ASIDE_TITLE_FILE: &str = "keep-warm-aside-title.txt";
+
+/// The first words of `text` for a list row: one line, at most 48 characters
+/// (cut at a word, with "…").
+pub fn aside_title_words(text: &str) -> String {
+    let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= 48 {
+        return line;
+    }
+    let cut: String = line.chars().take(48).collect();
+    let cut = match cut.rfind(' ') {
+        Some(i) if i > 16 => cut[..i].to_string(),
+        _ => cut,
+    };
+    format!("{cut}…")
+}
+
+/// Keep the aside's first words in `dir`, once: a later question leaves them.
+pub fn save_aside_title(dir: &Path, text: &str) {
+    let file = dir.join(ASIDE_TITLE_FILE);
+    let words = aside_title_words(text);
+    if file.exists() || words.is_empty() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(file, words);
+}
+
+/// The aside's first words, as [`save_aside_title`] kept them.
+pub fn read_aside_title(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(dir.join(ASIDE_TITLE_FILE))
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
 /// Item 1270: `reply` as the cap and the sleep rule count it. A run an
 /// aside restarted (item 1196: the aside read the chat's cache after the
 /// reply) counts its "up to 8 h awake" from the aside — his latest use —
@@ -1550,6 +1588,38 @@ impl Registry {
         keys
     }
 
+    /// Item 1265 follow-up (review): the chat was deleted or moved, or its
+    /// tab closed — its pinned asides' runs end with its own. The keys stopped.
+    pub fn stop_asides_of(&self, chat: &str, now: i64) -> Vec<String> {
+        let keys: Vec<String> = self
+            .inner()
+            .keys()
+            .filter(|k| aside_of(k).is_some_and(|(c, _)| c == chat))
+            .cloned()
+            .collect();
+        for k in &keys {
+            self.stop(k, now);
+        }
+        keys
+    }
+
+    /// Item 1265 follow-up (review): the aside `thread` was closed (its ×):
+    /// its run ends, in whichever chat. The keys stopped.
+    pub fn stop_thread(&self, thread: &str, now: i64) -> Vec<String> {
+        let want = aside_key("", thread);
+        let want = want.trim_start_matches(ASIDE_KEY_SEP);
+        let keys: Vec<String> = self
+            .inner()
+            .keys()
+            .filter(|k| aside_of(k).is_some_and(|(_, t)| !t.is_empty() && t == want))
+            .cloned()
+            .collect();
+        for k in &keys {
+            self.stop(k, now);
+        }
+        keys
+    }
+
     /// Item 913 (blocker 2282): Stop from Settings' "Chats kept warm now".
     /// The run ends as at [`Self::stop`] (a ping in flight is cancelled,
     /// the reply forgotten, "until I'm back" ends), and the chat is held
@@ -2160,6 +2230,55 @@ mod tests {
         assert!(!reg.known().contains(&key));
         assert!(reg.known().contains(&"chat-1".to_string()));
         let _ = std::fs::remove_dir_all(&chat_dir);
+    }
+
+    /// Item 1265 follow-up (review): deleting, moving or closing a chat ends
+    /// its asides' runs; closing one aside ends only that one's; another
+    /// chat's asides and the chat itself (for a thread close) are left.
+    #[test]
+    fn a_chat_or_thread_closed_stops_its_aside_runs() {
+        let root = scratch("aside-stop");
+        let reg = Registry::default();
+        let mut follow = spec();
+        follow.resume = Some("aside-sess".into());
+        let r = Some(reply(120_000));
+        let a1 = aside_key("chat-1", "t1");
+        let a2 = aside_key("chat-1", "t2");
+        let b1 = aside_key("chat-10", "t3");
+        for k in ["chat-1", a1.as_str(), a2.as_str(), "chat-10", b1.as_str()] {
+            reg.replied(k, &root.join(k), &follow, r);
+        }
+        assert_eq!(reg.stop_thread("t2", 1), vec![a2.clone()]);
+        assert!(reg.known().contains(&"chat-1".to_string()));
+        assert!(reg.known().contains(&a1));
+        let mut gone = reg.stop_asides_of("chat-1", 2);
+        gone.sort();
+        assert_eq!(gone, vec![a1.clone()]);
+        // "chat-10" shares a prefix with "chat-1" but is its own chat.
+        assert!(reg.known().contains(&b1));
+        assert!(reg.known().contains(&"chat-10".to_string()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The aside's first words for Settings' list, kept once.
+    #[test]
+    fn an_asides_first_words_are_kept_once() {
+        let dir = scratch("aside-title");
+        assert_eq!(
+            aside_title_words("  why is\nthe   cache cold? "),
+            "why is the cache cold?"
+        );
+        let long = aside_title_words(
+            "what does the keep warm ping actually read when the thread was rewound twice",
+        );
+        assert!(long.ends_with('…') && long.chars().count() <= 49, "{long}");
+        save_aside_title(&dir, "first question here");
+        save_aside_title(&dir, "a later question");
+        assert_eq!(
+            read_aside_title(&dir).as_deref(),
+            Some("first question here")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A round that neither read nor wrote the cache leaves nothing to keep.

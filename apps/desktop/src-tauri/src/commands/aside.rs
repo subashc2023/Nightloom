@@ -222,6 +222,9 @@ pub(crate) async fn ask_aside(
     if let Some(chat) = target.id() {
         timing.set_chat(chat);
     }
+    // Item 1265 follow-up (review): his words as typed, for a pinned
+    // thread's row in Settings' keep-warm list.
+    let first_words = text.clone();
     let _ended = timing.end_guard();
     // A ChatGPT chat (item 1121): the aside is a fork of the chat's Codex
     // thread, streamed by the same events ([`ask_codex`]).
@@ -870,13 +873,24 @@ pub(crate) async fn ask_aside(
         )
     {
         let reply = nightloom_service::keep_warm::aside_reply(sent_ms, &last);
-        // Its prefix print, the baseline its pings are gated on (item 1093).
-        nightloom_service::cache_miss::record_print_quiet(
-            dir,
-            nightloom_service::cache_miss::Kind::Aside,
-            sent_ms,
-            &follow,
-        );
+        // Its prefix print, the baseline its pings are gated on (item 1093):
+        // the request as sent — seated, pinned (review of 1265f).
+        if let Some(sent) = nightloom_service::agent::aside_pin::sent_spec(
+            agent.spec(),
+            model.as_deref(),
+            effort.as_deref(),
+            seat.as_ref(),
+            &pinned,
+        ) {
+            nightloom_service::cache_miss::record_print_quiet(
+                dir,
+                nightloom_service::cache_miss::Kind::Aside,
+                sent_ms,
+                &sent,
+            );
+        }
+        // Its first words, for Settings' list (kept once).
+        nightloom_service::keep_warm::save_aside_title(dir, &first_words);
         keep_warm::aside_replied(&app, key, dir, &follow, reply);
     }
     // Items 1265 + 1266 (his ask 2026-12-14): the mode, and for a pinned
