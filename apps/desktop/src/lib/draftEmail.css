@@ -1,0 +1,11 @@
+/* Item 1259: an email draft's placeholder in a reply (draftEmail.ts). The plain mail shows wherever no card is
+   mounted (a quote, a surface without the installer); once `draftEmails.svelte.ts` mounts the card, it hides. */
+.md-draft-email {
+  margin: 0.9em 0;
+}
+.md-draft-email.md-draft-drawn > .md-draft-plain {
+  display: none;
+}
+.md-draft-email > .md-draft-plain {
+  white-space: pre-wrap;
+}

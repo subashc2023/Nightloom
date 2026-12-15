@@ -36,6 +36,8 @@ import { installSumGhost } from "./lib/sumGhostField";
 import { installSelectScope } from "./lib/selectScope";
 import { installDiagrams } from "./lib/diagrams";
 import { installEvidence } from "./lib/evidenceTables";
+import { installDraftEmails } from "./lib/draftEmails.svelte";
+import { draftEmailDeps } from "./lib/draftEmailApp";
 import { copyText } from "./lib/clipRing.svelte";
 import { installErrorWatch } from "./lib/errorWatch.svelte";
 
@@ -58,6 +60,8 @@ installSumGhost();
 installDiagrams({ copy: (t) => void copyText(t) });
 // Item 798: evidence tables in replies, notes and file tabs.
 installEvidence();
+// Item 1259: an email the model drafted (`<draft-email>`) is a card in the reply, an aside, Home's strip.
+installDraftEmails(draftEmailDeps);
 
 // Item 646: ⌘A outside a text box selects the pane he is in, never the whole app.
 installSelectScope();

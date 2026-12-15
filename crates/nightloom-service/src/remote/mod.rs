@@ -2919,6 +2919,8 @@ mod tests {
                 crate::ref_action::Act::Send { body, .. } => format!("send:{body}"),
                 crate::ref_action::Act::Rsvp { answer, .. } => format!("rsvp:{answer}"),
                 crate::ref_action::Act::SaveDraft { .. } => "draft".into(),
+                crate::ref_action::Act::NewSend { body, .. } => format!("new:{body}"),
+                crate::ref_action::Act::NewDraft { .. } => "new-draft".into(),
             };
             self.ran.lock().unwrap().push((item.id.clone(), what));
             Ok(crate::ref_action::Receipt {

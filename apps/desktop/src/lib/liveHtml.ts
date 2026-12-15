@@ -45,6 +45,8 @@ function extra(n: Node): boolean {
   // Item 798: the table mounted inside an evidence block's placeholder (evidenceTables.ts), and its error line.
   if (n.tagName === "DIV" && n.classList.contains("md-evidence-mount")) return true;
   if (n.tagName === "P" && n.classList.contains("ev-error")) return true;
+  // Item 1259: an email draft's card mounted inside its placeholder (draftEmails.svelte.ts).
+  if (n.tagName === "DIV" && n.classList.contains("md-draft-mount")) return true;
   return n.tagName === "BUTTON" && (n.classList.contains("code-copy") || n.classList.contains("code-run"));
 }
 

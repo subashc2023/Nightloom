@@ -139,7 +139,35 @@ pub enum Act {
         #[serde(default)]
         recipients: Option<Recipients>,
     },
+    /// Item 1259: a new mail from an email draft card (`<draft-email>`),
+    /// saved to the account's Gmail Drafts. Nothing is sent.
+    NewDraft {
+        #[serde(default)]
+        to: Vec<String>,
+        #[serde(default)]
+        cc: Vec<String>,
+        #[serde(default)]
+        subject: String,
+        body: String,
+    },
+    /// Item 1259: that new mail, sent — only after his click on the card's
+    /// confirm and its 5 s hold. To exactly the addresses the confirm
+    /// showed: pinned in the pass like a reply's.
+    NewSend {
+        #[serde(default)]
+        to: Vec<String>,
+        #[serde(default)]
+        cc: Vec<String>,
+        #[serde(default)]
+        subject: String,
+        body: String,
+    },
 }
+
+/// The kind of [`Item`] a new mail is opened on (item 1259): no message
+/// behind it; `id` is the draft's own key (`draftKey`), `src` the Gmail
+/// account it goes from, `name` its subject.
+pub const COMPOSE: &str = "compose";
 
 /// A mail's addressees: plain addresses, as the message's own headers gave them.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
@@ -201,6 +229,71 @@ pub fn address(to: &str) -> Result<String, String> {
     } else {
         Err("a forward needs one full address (name@example.com)".into())
     }
+}
+
+/// A new mail's addresses (item 1259): each one plain address, as he left
+/// them on the card.
+fn new_addresses(list: &[String]) -> Result<Vec<String>, String> {
+    list.iter()
+        .map(|a| a.trim())
+        .filter(|a| !a.is_empty())
+        .map(|a| address(a).map_err(|_| format!("{a} is not one full address (name@example.com)")))
+        .collect()
+}
+
+/// A new mail's subject: one line, bounded.
+fn new_subject(subject: &str) -> Result<String, String> {
+    let s = subject.trim();
+    if s.chars().any(char::is_control) || s.chars().count() > 600 {
+        return Err("the subject must be one line of at most 600 characters".into());
+    }
+    Ok(s.to_string())
+}
+
+/// The call for a new mail (item 1259): `create_draft` or `send_message`
+/// with `to`, `cc`, `subject`, `body` (the connectors' own argument names,
+/// `external`: the Gmail tool schemas a Claude Code session lists, read
+/// 2026-12-14, not called).
+fn new_mail_call(
+    item: &Item,
+    to: &[String],
+    cc: &[String],
+    subject: &str,
+    body: &str,
+    send: bool,
+) -> Result<Call, String> {
+    if item.kind != COMPOSE {
+        return Err("only an email draft card makes a new mail".into());
+    }
+    clean_id("draft key", &item.id)?;
+    let to = new_addresses(to)?;
+    let cc = new_addresses(cc)?;
+    if send && to.is_empty() {
+        return Err("say who it goes to first".into());
+    }
+    let subject = new_subject(subject)?;
+    let body = words(body)?;
+    if body.trim().is_empty() {
+        return Err("nothing is written yet".into());
+    }
+    let mut input = Map::new();
+    if !to.is_empty() {
+        input.insert("to".into(), json!(to));
+    }
+    if !cc.is_empty() {
+        input.insert("cc".into(), json!(cc));
+    }
+    input.insert("subject".into(), subject.into());
+    input.insert("body".into(), body.into());
+    Ok(Call {
+        tool: tool_on(
+            &item.src,
+            if send { "send_message" } else { "create_draft" },
+        )?,
+        input: Value::Object(input),
+        words_key: Some("body"),
+        sends: send,
+    })
 }
 
 /// The tool on `src`'s server, as the CLI names it. `src` must be one of
@@ -364,6 +457,18 @@ pub fn call_for(item: &Item, act: &Act) -> Result<Call, String> {
                 sends: true,
             })
         }
+        Act::NewDraft {
+            to,
+            cc,
+            subject,
+            body,
+        } => new_mail_call(item, to, cc, subject, body, false),
+        Act::NewSend {
+            to,
+            cc,
+            subject,
+            body,
+        } => new_mail_call(item, to, cc, subject, body, true),
     }
 }
 
@@ -832,7 +937,7 @@ pub fn receipt(act: &Act, seen: &[Seen], spent: bool) -> Receipt {
     // A mail let through whose answer is not a success may still have gone
     // (a timeout after Gmail took it): said as unknown, and the card holds
     // Send for that item until he has checked (993e review, finding 4).
-    if matches!(act, Act::Send { .. }) && spent && r.outcome == "error" {
+    if matches!(act, Act::Send { .. } | Act::NewSend { .. }) && spent && r.outcome == "error" {
         return Receipt {
             outcome: "unknown",
             text: format!("{MAYBE_SENT} ({})", r.text),
@@ -858,7 +963,20 @@ fn receipt_of(act: &Act, seen: &[Seen], spent: bool) -> Receipt {
                 Act::SaveDraft { mode, .. } if mode == "forward" => {
                     "Note saved as a draft · message not attached".into()
                 }
-                Act::SaveDraft { .. } => "Draft saved in Gmail".into(),
+                Act::SaveDraft { .. } | Act::NewDraft { .. } => "Draft saved in Gmail".into(),
+                // Item 1259: the addresses the call carried, as on the confirm.
+                Act::NewSend { to, cc, .. } => {
+                    let who: Vec<String> = new_addresses(to)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .chain(new_addresses(cc).unwrap_or_default())
+                        .collect();
+                    if who.is_empty() {
+                        "Sent".into()
+                    } else {
+                        format!("Sent to {}", one_line(&who.join(", "), 160))
+                    }
+                }
                 // Who it went to: the addresses the call carried (read from
                 // the message, or his typed forward address) — never the
                 // reply's tag (993e review, finding 2).
@@ -970,8 +1088,24 @@ pub fn going_words(act: &Act) -> (String, bool) {
                 )
             }
         }
+        Act::NewSend { to, cc, .. } => {
+            let who: Vec<String> = to
+                .iter()
+                .chain(cc.iter())
+                .map(|a| a.trim().to_string())
+                .filter(|a| !a.is_empty())
+                .collect();
+            (
+                if who.is_empty() {
+                    "a new mail".into()
+                } else {
+                    format!("a mail to {}", one_line(&who.join(", "), 160))
+                },
+                true,
+            )
+        }
         Act::Rsvp { .. } => ("your answer to the invitation".into(), false),
-        Act::SaveDraft { .. } => ("a Gmail draft".into(), false),
+        Act::SaveDraft { .. } | Act::NewDraft { .. } => ("a Gmail draft".into(), false),
     }
 }
 

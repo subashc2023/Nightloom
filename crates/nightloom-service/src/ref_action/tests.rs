@@ -1272,3 +1272,130 @@ fn the_nested_claude_tripwire_stands_where_sends_are_refused() {
         .is_some_and(|i| a[i + 1].contains(send_guard::SHELL_MATCHER));
     assert!(!hooked, "connectors off: no entry");
 }
+
+// ---- item 1259: a new mail from an email draft card ----
+
+fn compose() -> Item {
+    Item {
+        kind: COMPOSE.into(),
+        id: "de-1x2y3z".into(),
+        src: GMAIL.into(),
+        cal: None,
+        name: "Harness results for Thursday".into(),
+    }
+}
+
+fn new_mail(send: bool, to: &[&str], cc: &[&str], body: &str) -> Act {
+    let to = to.iter().map(|s| s.to_string()).collect();
+    let cc = cc.iter().map(|s| s.to_string()).collect();
+    if send {
+        Act::NewSend {
+            to,
+            cc,
+            subject: "Harness results for Thursday".into(),
+            body: body.into(),
+        }
+    } else {
+        Act::NewDraft {
+            to,
+            cc,
+            subject: "Harness results for Thursday".into(),
+            body: body.into(),
+        }
+    }
+}
+
+#[test]
+fn a_new_mail_is_one_send_message_to_exactly_the_confirms_addresses() {
+    let call = call_for(
+        &compose(),
+        &new_mail(
+            true,
+            &[" stuart.r@uw.edu "],
+            &["priya.s@uw.edu"],
+            "Hi Stuart,\nnumbers below.",
+        ),
+    )
+    .unwrap();
+    assert_eq!(call.tool, "mcp__claude_ai_Gmail_2117773e__send_message");
+    assert_eq!(
+        call.input,
+        json!({ "to": ["stuart.r@uw.edu"], "cc": ["priya.s@uw.edu"], "subject": "Harness results for Thursday", "body": "Hi Stuart,\nnumbers below." })
+    );
+    assert_eq!(call.words_key, Some("body"));
+    assert!(call.sends && send_guard::sends(&call.tool));
+    assert!(
+        crate::ref_gate::is_mail(&call),
+        "a new mail waits for the phone's hold like a reply"
+    );
+
+    let draft = call_for(&compose(), &new_mail(false, &[], &[], "Hi")).unwrap();
+    assert_eq!(draft.tool, "mcp__claude_ai_Gmail_2117773e__create_draft");
+    assert_eq!(
+        draft.input,
+        json!({ "subject": "Harness results for Thursday", "body": "Hi" })
+    );
+    assert!(!draft.sends && !crate::ref_gate::is_mail(&draft));
+}
+
+#[test]
+fn a_new_mail_is_refused_without_a_card_an_address_or_words() {
+    // Not a draft card's item: no new mail rides an email's link.
+    assert!(call_for(&email(), &new_mail(true, &["a@b.co"], &[], "x")).is_err());
+    // No one to send to.
+    assert!(call_for(&compose(), &new_mail(true, &[], &[], "x")).is_err());
+    // A name, not an address.
+    assert!(call_for(&compose(), &new_mail(true, &["Stuart R."], &[], "x")).is_err());
+    assert!(
+        call_for(
+            &compose(),
+            &new_mail(false, &["a@b.co"], &["two@b.co, three@b.co"], "x")
+        )
+        .is_err()
+    );
+    // Nothing written.
+    assert!(call_for(&compose(), &new_mail(true, &["a@b.co"], &[], "  \n")).is_err());
+    // A subject on two lines.
+    let two = Act::NewSend {
+        to: vec!["a@b.co".into()],
+        cc: vec![],
+        subject: "one\ntwo".into(),
+        body: "x".into(),
+    };
+    assert!(call_for(&compose(), &two).is_err());
+}
+
+#[test]
+fn a_new_mails_receipt_names_who_it_went_to_and_an_unknown_end_may_have_gone() {
+    let act = new_mail(true, &["stuart.r@uw.edu"], &["priya.s@uw.edu"], "Hi");
+    let ok = receipt(&act, &[Seen::of_result("{\"id\":\"m1\"}", false)], true);
+    assert_eq!(ok.outcome, "done");
+    assert_eq!(ok.text, "Sent to stuart.r@uw.edu, priya.s@uw.edu");
+    let lost = receipt(&act, &[Seen::of_result("timeout", true)], true);
+    assert_eq!(lost.outcome, "unknown");
+    assert!(lost.text.starts_with(MAYBE_SENT));
+    let (what, mail) = going_words(&act);
+    assert_eq!(what, "a mail to stuart.r@uw.edu, priya.s@uw.edu");
+    assert!(mail);
+    let saved = receipt(
+        &new_mail(false, &[], &[], "Hi"),
+        &[Seen::of_result("{}", false)],
+        true,
+    );
+    assert_eq!(
+        (saved.outcome, saved.text.as_str()),
+        ("done", "Draft saved in Gmail")
+    );
+}
+
+#[test]
+fn a_new_mail_reads_from_the_cards_json() {
+    let act: Act = serde_json::from_value(
+        json!({ "type": "newSend", "to": ["a@b.co"], "cc": [], "subject": "S", "body": "B" }),
+    )
+    .unwrap();
+    assert!(matches!(act, Act::NewSend { .. }));
+    let act: Act =
+        serde_json::from_value(json!({ "type": "newDraft", "subject": "S", "body": "B" })).unwrap();
+    assert!(matches!(act, Act::NewDraft { .. }));
+}

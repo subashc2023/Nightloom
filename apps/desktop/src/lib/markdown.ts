@@ -8,6 +8,7 @@ import { emphasisLines } from "./emphasisLines";
 import { cite } from "./cite";
 import { proseBlocks } from "./proseBlock";
 import { handoffTag } from "./handoffTag";
+import { draftEmailTag } from "./draftEmail";
 import { isRunFence, markRunFence } from "./shellRun";
 import "katex/dist/katex.min.css";
 // Item 837: a formula keeps its case and spacing under any parent (desktop and phone both load this file).
@@ -205,6 +206,8 @@ phoneMarked.use(evidenceBlock);
 phoneMarked.use(askTag);
 // Item 993a: an `<event>`, `<email>` or `<doc>` tag is a typed link; the phone's sheet opens it (993f, PhoneRefCards).
 phoneMarked.use(refTag);
+// Item 1259: the email draft card on the phone too (remote/phoneDraftEmails.ts mounts it).
+phoneMarked.use(draftEmailTag);
 
 /** Render assistant markdown to sanitized HTML. `breaks` keeps a single
  *  newline as a line break (the phone's replies, nightshift 300 A32: a
@@ -239,6 +242,8 @@ replyMarked.use(proseBlocks);
 replyMarked.use(handoffTag);
 // Item 753: an `<ask>` block shows as the turn's question box.
 replyMarked.use(askTag);
+// Item 1259: a `<draft-email>` block is an email draft card (draftEmails.svelte.ts mounts it).
+replyMarked.use(draftEmailTag);
 // Item 820: a local image is its alt text; the picture is drawn under the reply.
 replyMarked.use(localImageAsText);
 // Item 503: a real shell fence is told apart from raw HTML shaped like one.

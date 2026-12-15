@@ -76,7 +76,11 @@ pub fn fingerprint(call: &Call) -> String {
 
 /// A mail that goes (a reply or a forward): what waits for the hold.
 pub fn is_mail(call: &Call) -> bool {
-    call.sends && (call.tool.ends_with("__reply") || call.tool.ends_with("__forward"))
+    call.sends
+        && (call.tool.ends_with("__reply")
+            || call.tool.ends_with("__forward")
+            // Item 1259: a new mail from an email draft card.
+            || call.tool.ends_with("__send_message"))
 }
 
 #[derive(Debug, Clone)]

@@ -106,6 +106,8 @@
   } from "./client";
   import { renderMarkdown } from "../lib/markdown";
   import PhoneRefCards from "./PhoneRefCards.svelte";
+  import { installDraftEmails } from "../lib/draftEmails.svelte"; // Item 1259: the email draft card
+  import { phoneDraftDeps } from "./phoneDraftEmails";
   import { plainHit } from "../lib/plainMd"; // Items 999 + 1014: a search hit's passage without Markdown marks or raw LaTeX
   import { scopeWhere } from "../lib/search"; // Item 1004: the scope's place, named
   import { renderStreamingMarkdown } from "../lib/streamBlocks";
@@ -301,6 +303,9 @@
     for (const r of paired) out[r] = new Client(hosts[r]!.token, hosts[r]!.base === origin ? "" : hosts[r]!.base);
     return out;
   });
+  // Item 1259: an email the model drafted is the Mac's card in the phone's replies and asides; its Save and Send run
+  // on the Mac through the listener, signed by this phone (`phoneDraftEmails.ts`).
+  if (typeof document !== "undefined") installDraftEmails(phoneDraftDeps(() => clients.mac ?? null));
   /** Item 739: every paired host's push routes (`push.ts`). */
   const pushHosts = $derived(paired.map((r) => pushHost(r, { token: hosts[r]!.token, base: hosts[r]!.base === origin ? "" : hosts[r]!.base })));
   /** Item 739, at the page's open and each time it is shown again: hand
