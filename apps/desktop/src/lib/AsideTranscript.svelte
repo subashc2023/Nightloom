@@ -71,14 +71,14 @@
    * `AsideThread` (blocker 1989).
    */
   let {
-    aside,
+    aside: asideIn,
     open,
     owner,
     frame,
     scrollKey,
     lead,
   }: {
-    aside: Aside;
+    aside: Aside | null;
     /** The thread's chat is the open one: it takes follow-ups. */
     open: boolean;
     /** The chat the thread belongs to, which need not be the open one. */
@@ -88,6 +88,15 @@
     scrollKey: string;
     lead?: Snippet;
   } = $props();
+
+  // Item 1279b: every read below is of the last thread this view was given — a parent's store may read null for a
+  // tick (its `{#if aside}` not yet torn down), and a stale read of `null.model` blanked the running aside tab.
+  // The view is only ever mounted with a thread, so this is never null.
+  let lastAside: Aside | null = null;
+  const aside = $derived.by((): Aside => {
+    if (asideIn) lastAside = asideIn;
+    return (asideIn ?? lastAside) as Aside;
+  });
 
   const asking = $derived(asideAsking(aside));
   const waiting = $derived(asideWaiting(aside));

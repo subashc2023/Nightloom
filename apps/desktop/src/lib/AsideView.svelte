@@ -453,6 +453,10 @@
             <AsideTranscript {aside} {open} owner={session} frame="full" scrollKey={asideScrollKey(session, aside.id)} lead={classic() ? quoted : room} />
           {/if}
         {/key}
+        <!-- Item 1279b: between a fault and the redraw the body is never blank — one line, plain markup that cannot throw. -->
+        {#snippet failed()}
+          <p class="aside-view-reloading">Reloading the thread…</p>
+        {/snippet}
       </svelte:boundary>
     </div>
   {/if}
@@ -483,6 +487,9 @@
         <!-- Item 1279: as the thread's — the box is drawn again next frame; its text is the thread's own `unsent`. -->
         <svelte:boundary onerror={redrawFoot}>
           <Composer {aside} asideChat={session} takeFocus fitRows={asideFitRows({ width: viewW, height: viewH })} />
+          {#snippet failed()}
+            <p class="aside-view-reloading">Reloading the box…</p>
+          {/snippet}
         </svelte:boundary>
       </div>
     </div>
@@ -490,6 +497,13 @@
 </div>
 
 <style>
+  /* Item 1279b: the line a faulted thread or box shows until it is drawn again (next frame, else with back-off). */
+  .aside-view-reloading {
+    margin: 0;
+    padding: 12px 16px;
+    color: var(--dim);
+    font-size: 13px;
+  }
   /* The tab: the thread scrolls, the composer stays at the foot (238). */
   .aside-view {
     /* The aside's face (backlog 283), as the card's: the page tinted
