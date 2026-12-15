@@ -24,6 +24,15 @@ pub const WINDOW_WEEKS: usize = 4;
 /// An overtake needs at least this many weeks, and a win in each of the
 /// last this many (his "over the last 2+ weeks").
 pub const OVERTAKE_WEEKS: usize = 2;
+/// Bootstrap draws over days for an overtake's confidence interval (item 1276).
+pub const BOOT_DRAWS: usize = 10_000;
+/// Daily boards an overtake looks back over to see its lead growing: the
+/// lead must have risen at each step across the last this many boards
+/// (so on 3 boards, today's lead is above yesterday's and yesterday's
+/// above the one before; fewer boards on file means silence).
+pub const GROW_BOARDS: usize = 3;
+/// Daily boards of lead history kept.
+const HIST_DAYS: usize = 8;
 
 /// Pings a flat cap of `h` hours allows: floor(h · 60 / 55).
 pub fn cap_k(h: u32) -> u32 {
@@ -360,6 +369,25 @@ pub struct Line {
     pub weeks: Vec<Score>,
     /// The last [`WINDOW_WEEKS`] weeks added up.
     pub window: Score,
+    /// Net list $ (reads at 0.5) per day with moments, oldest first, over
+    /// the window: what the overtake's bootstrap resamples (item 1276).
+    #[serde(default)]
+    pub days: Vec<DayScore>,
+}
+
+/// One day's headline score (local date, as days from the Common Era).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct DayScore {
+    pub day: i32,
+    pub half: f64,
+}
+
+fn day_of(t_s: i64) -> i32 {
+    use chrono::{Datelike, TimeZone};
+    chrono::Local
+        .timestamp_opt(t_s, 0)
+        .single()
+        .map_or(0, |t| t.date_naive().num_days_from_ce())
 }
 
 /// The walk-forward over the `n` weeks ending at `now_s` (oldest first),
@@ -380,6 +408,7 @@ pub fn walk_forward(
             selectable: selectable(id),
             weeks: Vec::new(),
             window: Score::default(),
+            days: Vec::new(),
         })
         .collect();
     for i in (0..n).rev() {
@@ -409,6 +438,14 @@ pub fn walk_forward(
                     .collect()
             };
             line.weeks.push(score(&test, &ks));
+            for (g, k) in test.iter().zip(&ks) {
+                let h = score(&[*g], &[*k]).half;
+                let d = day_of(g.t0);
+                match line.days.last_mut() {
+                    Some(last) if last.day == d => last.half += h,
+                    _ => line.days.push(DayScore { day: d, half: h }),
+                }
+            }
         }
     }
     for line in lines.iter_mut() {
@@ -418,6 +455,10 @@ pub fn walk_forward(
             w.add(s);
         }
         line.window = w;
+        if let Some(first) = weeks.get(from) {
+            let d0 = day_of(first.start_ms / 1000);
+            line.days.retain(|d| d.day >= d0);
+        }
     }
     (weeks, lines)
 }
@@ -433,6 +474,24 @@ pub struct Overtake {
     pub active_usd: f64,
     pub challenger_usd: f64,
     pub weeks: usize,
+    /// The lead over the window and its 95% bootstrap CI over days
+    /// (item 1276); absent on lines written before then.
+    #[serde(default)]
+    pub lead: f64,
+    #[serde(default)]
+    pub ci_lo: f64,
+    #[serde(default)]
+    pub ci_hi: f64,
+}
+
+/// A challenger's lead over the active rule (window net $) on one
+/// daily board; the history that shows a lead growing.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LeadPoint {
+    pub day: i32,
+    pub active: String,
+    pub challenger: String,
+    pub lead: f64,
 }
 
 /// The scoreboard's whole result, as [`super::SCOREBOARD_FILE`] holds it.
@@ -454,6 +513,10 @@ pub struct Scoreboard {
     pub overtake: Option<Overtake>,
     /// The overtake was not in the previous run (a line was written).
     pub overtake_new: bool,
+    /// Every selectable rule's lead over the active one, one entry per
+    /// daily board (the last [`HIST_DAYS`]); what "growing" is read from.
+    #[serde(default)]
+    pub leads: Vec<LeadPoint>,
 }
 
 fn date_of(ms: i64) -> String {
@@ -487,7 +550,8 @@ pub fn scoreboard(
             .map(|l| l.id.clone())
     };
     let leader = pick(&|l| l.selectable).unwrap_or_else(|| active.to_string());
-    let overtake = overtake(&table, active, weeks.len(), now_ms);
+    let leads = lead_history(&table, active, now_ms, prev);
+    let overtake = overtake(&table, active, weeks.len(), now_ms, &leads);
     let overtake_new = overtake.as_ref().is_some_and(|o| {
         prev.and_then(|p| p.overtake.as_ref())
             .is_none_or(|p| p.active != o.active || p.challenger != o.challenger)
@@ -503,24 +567,129 @@ pub fn scoreboard(
         learned,
         overtake,
         overtake_new,
+        leads,
     }
 }
 
+fn local_day(ms: i64) -> i32 {
+    day_of(ms.div_euclid(1000))
+}
+
+/// Today's leads of every selectable rule over the active one, added to
+/// the previous board's history (today's own earlier entry replaced; a
+/// different active rule starts the history over).
+fn lead_history(
+    table: &[Line],
+    active: &str,
+    now_ms: i64,
+    prev: Option<&Scoreboard>,
+) -> Vec<LeadPoint> {
+    let today = local_day(now_ms);
+    let mut out: Vec<LeadPoint> = prev
+        .map(|p| p.leads.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.active == active && p.day < today)
+        .collect();
+    if let Some(a) = table.iter().find(|l| l.id == active) {
+        for l in table.iter().filter(|l| l.selectable && l.id != active) {
+            out.push(LeadPoint {
+                day: today,
+                active: active.to_string(),
+                challenger: l.id.clone(),
+                lead: l.window.half - a.window.half,
+            });
+        }
+    }
+    let mut days: Vec<i32> = out.iter().map(|p| p.day).collect();
+    days.sort_unstable();
+    days.dedup();
+    if days.len() > HIST_DAYS {
+        let from = days[days.len() - HIST_DAYS];
+        out.retain(|p| p.day >= from);
+    }
+    out
+}
+
+/// True when `challenger`'s lead rose at every step across its last
+/// [`GROW_BOARDS`] daily boards (the last being today's).
+fn lead_grown(leads: &[LeadPoint], active: &str, challenger: &str) -> bool {
+    let mut mine: Vec<&LeadPoint> = leads
+        .iter()
+        .filter(|p| p.active == active && p.challenger == challenger)
+        .collect();
+    mine.sort_by_key(|p| p.day);
+    if mine.len() < GROW_BOARDS {
+        return false;
+    }
+    mine[mine.len() - GROW_BOARDS..]
+        .windows(2)
+        .all(|w| w[1].lead > w[0].lead)
+}
+
+/// The 95% bootstrap CI of the sum of `days` resampled with replacement
+/// ([`BOOT_DRAWS`] draws, fixed seed so the same board reads the same).
+pub fn bootstrap_ci(days: &[f64]) -> Option<(f64, f64)> {
+    if days.is_empty() {
+        return None;
+    }
+    let mut state: u64 = 1276;
+    let mut next = || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    let n = days.len();
+    let mut sums: Vec<f64> = (0..BOOT_DRAWS)
+        .map(|_| (0..n).map(|_| days[(next() % n as u64) as usize]).sum())
+        .collect();
+    sums.sort_by(f64::total_cmp);
+    Some((sums[BOOT_DRAWS / 40], sums[BOOT_DRAWS * 39 / 40]))
+}
+
+/// The per-day lead of `l` over `a` (days both have; they score the same moments).
+fn daily_lead(l: &Line, a: &Line) -> Vec<f64> {
+    l.days
+        .iter()
+        .map(|d| {
+            d.half
+                - a.days
+                    .iter()
+                    .find(|x| x.day == d.day)
+                    .map_or(0.0, |x| x.half)
+        })
+        .collect()
+}
+
 /// The best selectable rule beating `active` over the window, if one
-/// does: higher summed over the window and higher in each of the last
-/// [`OVERTAKE_WEEKS`] weeks. Needs [`OVERTAKE_WEEKS`] weeks or more.
-pub fn overtake(table: &[Line], active: &str, n_weeks: usize, now_ms: i64) -> Option<Overtake> {
+/// does and the lead is real (item 1276): higher summed over the window
+/// and in each of the last [`OVERTAKE_WEEKS`] weeks, its 95% bootstrap CI
+/// over days excluding 0, and its lead grown across successive daily
+/// boards ([`lead_grown`]). Within the noise it stays silent and keeps
+/// scoring. Needs [`OVERTAKE_WEEKS`] weeks or more.
+pub fn overtake(
+    table: &[Line],
+    active: &str,
+    n_weeks: usize,
+    now_ms: i64,
+    leads: &[LeadPoint],
+) -> Option<Overtake> {
     if n_weeks < OVERTAKE_WEEKS {
         return None;
     }
     let a = table.iter().find(|l| l.id == active)?;
     let last = |l: &Line, i: usize| l.weeks[l.weeks.len() - 1 - i].half;
-    let best = table
+    let (best, (lo, hi)) = table
         .iter()
         .filter(|l| l.selectable && l.id != active)
         .filter(|l| l.window.half > a.window.half)
         .filter(|l| (0..OVERTAKE_WEEKS).all(|i| last(l, i) > last(a, i)))
-        .max_by(|x, y| x.window.half.total_cmp(&y.window.half))?;
+        .filter(|l| lead_grown(leads, active, &l.id))
+        .filter_map(|l| bootstrap_ci(&daily_lead(l, a)).map(|ci| (l, ci)))
+        .filter(|(_, (lo, _))| *lo > 0.0)
+        .max_by(|(x, _), (y, _)| x.window.half.total_cmp(&y.window.half))?;
     Some(Overtake {
         id: format!("{}-{}", date_of(now_ms), best.id),
         active: active.to_string(),
@@ -528,5 +697,8 @@ pub fn overtake(table: &[Line], active: &str, n_weeks: usize, now_ms: i64) -> Op
         active_usd: a.window.half,
         challenger_usd: best.window.half,
         weeks: n_weeks.min(WINDOW_WEEKS),
+        lead: best.window.half - a.window.half,
+        ci_lo: lo,
+        ci_hi: hi,
     })
 }

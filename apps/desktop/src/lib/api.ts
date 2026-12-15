@@ -1260,6 +1260,10 @@ export interface HoldOvertake {
   active_usd: number;
   challenger_usd: number;
   weeks: number;
+  /** Item 1276: the lead and its 95% bootstrap CI over days (absent on older lines). */
+  lead?: number;
+  ci_lo?: number;
+  ci_hi?: number;
 }
 export interface HoldBoard {
   computed_ms: number;

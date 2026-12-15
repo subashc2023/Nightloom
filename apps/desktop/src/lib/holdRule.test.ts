@@ -75,6 +75,15 @@ describe("item 878: the hold rule's words", () => {
     expect(liveOvertake(view({ active: "flat-6" }))).toBeNull();
   });
 
+  it("an overtake with its interval leads with the numbers, in two lines (item 1276)", () => {
+    const o = { id: "x", active: "sleep-cut-8h", challenger: "flat-6", active_usd: 70, challenger_usd: 80, weeks: 4, lead: 10, ci_lo: 2.5, ci_hi: 17.25 };
+    const v = view();
+    expect(overtakeToast(o, nameIn(v))).toBe(
+      "Keep-warm: +$10.00 over 4 weeks (95% CI +$2.50 to +$17.25)\n“flat-6” beats “stop at your sleep, up to 8 h awake”. Switch in Settings → Keeping caches warm.",
+    );
+    expect(overtakeWords(o, nameIn(v))).toBe("“flat-6” now beats it: +$10.00 over 4 weeks (95% CI +$2.50 to +$17.25).");
+  });
+
   it("the chip, the notice and the hold menu say when the run stops for his sleep", () => {
     const now = Date.parse("2026-11-23T23:30:00");
     const s = status(now);

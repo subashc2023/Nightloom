@@ -398,6 +398,9 @@ pub fn score_now(
             "new_name": sim::name_of(&o.challenger),
             "new_usd": o.challenger_usd,
             "weeks": o.weeks,
+            "lead_usd": o.lead,
+            "ci_lo": o.ci_lo,
+            "ci_hi": o.ci_hi,
             "metric": "net list $, reads at 0.5 (item 580)",
             "table": path,
         });

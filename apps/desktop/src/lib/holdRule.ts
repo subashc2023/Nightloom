@@ -9,6 +9,13 @@ import type { HoldOvertake, HoldView } from "./api";
 import { sleepWords } from "./keepWarm";
 
 const usd = (n: number): string => `$${n.toFixed(2)}`;
+const signed = (n: number): string => `${n < 0 ? "−" : "+"}$${Math.abs(n).toFixed(2)}`;
+
+/** "+$0.87 over 4 weeks (95% CI +$0.10 to +$1.60)", when the board gave the interval. */
+function leadWords(o: HoldOvertake): string | null {
+  if (o.lead === undefined || o.ci_lo === undefined || o.ci_hi === undefined) return null;
+  return `${signed(o.lead)} over ${o.weeks} weeks (95% CI ${signed(o.ci_lo)} to ${signed(o.ci_hi)})`;
+}
 
 function cap(s: string): string {
   return s ? s[0].toUpperCase() + s.slice(1) : s;
@@ -53,11 +60,15 @@ export function liveOvertake(v: HoldView): HoldOvertake | null {
 
 /** "“flat 8 h” now beats it: $80.10 vs $77.35 over your last 4 weeks." */
 export function overtakeWords(o: HoldOvertake, nameOf: (id: string) => string): string {
+  const lead = leadWords(o);
+  if (lead) return `“${nameOf(o.challenger)}” now beats it: ${lead}.`;
   return `“${nameOf(o.challenger)}” now beats it: ${usd(o.challenger_usd)} vs ${usd(o.active_usd)} over your last ${o.weeks} weeks.`;
 }
 
-/** The notice when the scoreboard finds a new overtake. */
+/** The notice when the scoreboard finds a new overtake: numbers first, two short lines (item 1276). */
 export function overtakeToast(o: HoldOvertake, nameOf: (id: string) => string): string {
+  const lead = leadWords(o);
+  if (lead) return `Keep-warm: ${lead}\n“${nameOf(o.challenger)}” beats “${nameOf(o.active)}”. Switch in Settings → Keeping caches warm.`;
   return `Keep-warm: “${nameOf(o.challenger)}” now beats “${nameOf(o.active)}” on your last ${o.weeks} weeks (${usd(o.challenger_usd)} vs ${usd(o.active_usd)}). Switch in Settings → Keeping caches warm.`;
 }
 

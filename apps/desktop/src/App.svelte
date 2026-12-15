@@ -1637,6 +1637,8 @@
     flex: 1;
     min-width: 0;
     cursor: copy;
+    /* Item 1276: the keep-warm overtake notice is two short lines. */
+    white-space: pre-line;
   }
   /* The X (backlog 410) is lib/ToastX.svelte, its style with it. */
   /* The action is the toast's own text with the accent — a word, not a
