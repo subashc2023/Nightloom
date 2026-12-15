@@ -46,7 +46,7 @@ import { turnSizes } from "../tokens";
 import { loadReplyUsage, replyUsageOf } from "../replyUsage.svelte";
 import { cacheState } from "../cache";
 import { lastReply } from "../cacheCost";
-import { holdWhileDrawing, leaveScroll, moveScroll, recallScroll, rememberScroll, NEW_SCROLL_KEY } from "../scroll.svelte";
+import { holdScroll, holdWhileDrawing, leaveScroll, moveScroll, recallScroll, rememberScroll, NEW_SCROLL_KEY } from "../scroll.svelte";
 import { noteFoot, noteLeft as noteLeftChat, noteOpened, peekReplyJump, takeReplyJump } from "../leftBehind.svelte";
 import { BUFFER_SCREENS, FILL_SCREENS, FIRST_ITEMS, firstWindow, grown, wantsMore, windowFor, windowWants } from "../transcriptWindow.svelte";
 import { presence, watchPresence } from "../away.svelte";
@@ -1887,6 +1887,8 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     scrollFrame = requestAnimationFrame(() => {
       scrollFrame = 0;
       if (viewport) rememberScroll(sessionKey, viewport.scrollTop, pinned, drawFrom);
+      // Item 1269: and the lines in view once the scroll settles.
+      settleSoon();
       // Item 771: the foot in view is the chat read to the end.
       if (viewport && atBottom()) noteFoot(sessionKey);
       measureNav();
@@ -1990,6 +1992,9 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     // Item 771: he leaves it now — at its foot or not, and where he stopped.
     noteLeftChat(key, !!place && atBottom(), place ? { top: place.scrollTop, holds: place.holds } : last ? { top: last.top, holds: last.holds } : null);
     if (place) leaveScroll(key, place.scrollTop, drawnFrom ?? last?.from, place.holds);
+    // Item 1269: unmounted while the place put back was still being held (he came back and left within the
+    // span, without touching it): the lines being held, not a top measured while they drew.
+    else if (keeping && held) leaveScroll(key, held.scrollTop, last?.from ?? drawnFrom, held.holds);
     else if (last) leaveScroll(key, last.top, last.from, last.holds);
   }
   $effect.pre(() => {
@@ -2250,19 +2255,75 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   // it draws (`holdWhileDrawing`) — until he scrolls, clicks or types, a
   // reply here takes him to the foot, or 1.5 s has gone.
   let keeping: (() => void) | null = null;
+  /** Item 1269: the place `keeping` holds. */
+  let held: Place | null = null;
   function holdReturnPlace(place: Place): void {
     stopKeeping();
     const vp = viewport;
     if (!vp) return;
-    keeping = holdWhileDrawing(vp, () => {
-      if (viewport === vp && vp.isConnected && !pinned) holdPlace(place);
-    });
+    held = place;
+    const stop = holdWhileDrawing(
+      vp,
+      () => {
+        if (viewport === vp && vp.isConnected && !pinned) holdPlace(place);
+      },
+      undefined,
+      // Item 1269: once the place is no longer being held, the lines it settled on are the ones to keep.
+      () => {
+        if (keeping === stop) keeping = null;
+        settleSoon();
+      },
+    );
+    keeping = stop;
   }
   function stopKeeping(): void {
     keeping?.();
     keeping = null;
   }
   onDestroy(stopKeeping);
+
+  // ---- The lines he is reading, kept while he sits still (item 1269) ----
+  //
+  // A switch that keeps this transcript (chat to chat) reads the lines in view as it leaves (`noteLeft`). One that
+  // unmounts it — an aside's tab put in front of the chat in its pane, then the chat's tab again — cannot: Svelte
+  // removes the DOM before the teardown runs, so the entry kept only a raw `scrollTop`. Measured (1269 harness, the
+  // real App in WebKit): WebKit anchors scrolling now, so a block above his line that draws after the view is put
+  // back (a picture, a diagram, a formula) moves `scrollTop` down by its height, that number is recorded, and the
+  // next mount puts it back into a layout where the block is again not drawn yet — 81 px lower per round trip for
+  // an 81 px block, round after round, to the foot. So the lines in view are kept on the entry when a scroll
+  // settles, when the place put back stops being held, and just before a click or a ⌘/⌃ shortcut outside the view
+  // (a tab, the sidebar), and the mount holds them as a chat switch does (`holdPlace`, `holdReturnPlace`).
+  const SETTLE_MS = 150;
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  function notePlace(): void {
+    const vp = viewport;
+    if (keeping) {
+      // Still putting the place back: the lines being held are the place, not what is half drawn.
+      if (held && drawnKey === sessionKey) holdScroll(sessionKey, held.scrollTop, held.holds);
+      return;
+    }
+    if (!vp || !vp.isConnected || vp.clientHeight <= 0 || pinned || drawnKey !== sessionKey) return;
+    const p = readingPlace();
+    if (p && p.holds.length > 0) holdScroll(sessionKey, p.scrollTop, p.holds, drawFrom);
+  }
+  function settleSoon(): void {
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(notePlace, SETTLE_MS);
+  }
+  onDestroy(() => clearTimeout(settleTimer));
+  const beforeLeave = (e: Event) => {
+    if (e instanceof KeyboardEvent && !e.metaKey && !e.ctrlKey) return;
+    if (viewport && e.target instanceof Node && viewport.contains(e.target)) return;
+    notePlace();
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("pointerdown", beforeLeave, true);
+    window.addEventListener("keydown", beforeLeave, true);
+    onDestroy(() => {
+      window.removeEventListener("pointerdown", beforeLeave, true);
+      window.removeEventListener("keydown", beforeLeave, true);
+    });
+  }
 
   // ---- The message navigator (nightshift backlog 065) ----
   //

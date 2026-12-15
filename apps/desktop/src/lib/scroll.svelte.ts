@@ -64,6 +64,19 @@ export function leaveScroll(key: string, top: number, from: number | undefined, 
   positions.set(key, { top: Math.max(0, top), pinned: false, from, holds });
 }
 
+/**
+ * Item 1269: the lines in view, kept on the entry while he sits still (`transcript/logic.svelte.ts` reads them when
+ * a scroll settles and before a click or shortcut elsewhere), so a view that is unmounted rather than switched — an
+ * aside's tab put in front of the chat in its pane, the chat's tab dragged to the other pane — comes back on the line
+ * he left and not on a raw `top`. Svelte removes a view's DOM before its teardown runs, so the transcript cannot read
+ * them on its way out. `top` is the `scrollTop` they were measured at. A chat held at its foot keeps no lines.
+ */
+export function holdScroll(key: string, top: number, holds: Hold[], from?: number): void {
+  const e = positions.get(key);
+  if (!e || e.pinned || holds.length === 0) return;
+  positions.set(key, { ...e, top: Math.max(0, top), from: from ?? e.from, holds });
+}
+
 /** The entry, or null for a chat never scrolled in this launch. */
 export function recallScroll(key: string): ScrollEntry | null {
   return positions.get(key) ?? null;
@@ -171,7 +184,7 @@ export function putBack(el: HTMLElement, entry: ScrollEntry | null): { busy: () 
  * clicks, touches or types anywhere, or `PUT_BACK_MS` has gone. Returns the
  * stop.
  */
-export function holdWhileDrawing(el: HTMLElement, again: () => void, ms = PUT_BACK_MS): () => void {
+export function holdWhileDrawing(el: HTMLElement, again: () => void, ms = PUT_BACK_MS, onEnd?: () => void): () => void {
   let live = true;
   const run = () => {
     if (live) again();
@@ -201,6 +214,8 @@ export function holdWhileDrawing(el: HTMLElement, again: () => void, ms = PUT_BA
     el.removeEventListener("load", run, true);
     for (const t of timers) clearTimeout(t);
     for (const ev of input) window.removeEventListener(ev, stop, true);
+    // Item 1269: whatever ended it — his input, the span, a switch.
+    onEnd?.();
   }
   for (const ev of input) window.addEventListener(ev, stop, true);
   return stop;
