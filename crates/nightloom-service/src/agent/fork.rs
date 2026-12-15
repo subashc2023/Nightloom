@@ -189,6 +189,28 @@ pub fn agents_json() -> String {
     roster.to_string()
 }
 
+/// The roster a warm chat keeps sending (nightshift item 1257): the
+/// `--agents` text of the chat's newest request (its prefix print in
+/// `ask_dir`, [`crate::cache_miss::last_part_text`]) when the chat's cache
+/// is `warm` and that text is not this build's — `None` sends this
+/// build's. The roster is a pure function of the build (sorted keys,
+/// constant text: [`agents_json`]), so it changes only at an install; all
+/// three "agents changed" misses on record (Dec 9, 11, 14) were a chat's
+/// first request after a build that edited it. `warm` is the caller's
+/// cold-moment decision — on the Mac the prompt hold's, so the layers and
+/// the roster change together and the chat writes its prefix once.
+///
+/// A held text that is not a JSON object (a damaged parts file) is never
+/// sent; the fresh roster goes instead.
+pub fn held_agents(ask_dir: &Path, warm: bool) -> Option<String> {
+    if !warm {
+        return None;
+    }
+    let held = crate::cache_miss::last_part_text(ask_dir, "agents")?;
+    serde_json::from_str::<serde_json::Map<String, Value>>(&held).ok()?;
+    (held != agents_json()).then_some(held)
+}
+
 /// Whether a spawn's input asks for a checkpoint fork.
 pub fn is_checkpoint_spawn(fields: &serde_json::Map<String, Value>) -> bool {
     fields.get("subagent_type").and_then(Value::as_str) == Some(CHECKPOINT_AGENT)
@@ -438,6 +460,99 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Item 1257: the `--agents` value of a spec's argv.
+    fn agents_arg(spec: &crate::agent::AgentSpec) -> Option<String> {
+        let a = spec.args("q");
+        let i = a.iter().position(|x| x == "--agents")?;
+        a.get(i + 1).cloned()
+    }
+
+    /// Item 1257: two consecutive builds of the roster, and of a chat's
+    /// spec (and its aside, ping and checkpoint fork), carry a
+    /// byte-identical agents block — sorted names, no per-request field.
+    #[test]
+    fn consecutive_spec_builds_send_a_byte_identical_agents_block() {
+        let a = agents_json();
+        let b = agents_json();
+        assert_eq!(a, b);
+        let v: serde_json::Map<String, Value> = serde_json::from_str(&a).unwrap();
+        let names: Vec<&String> = v.keys().collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted, "the roster's names go out sorted");
+        assert_eq!(
+            names,
+            ["chatgpt", "checkpoint", "gemini", "openrouter"]
+                .iter()
+                .collect::<Vec<_>>()
+        );
+        let mut chat = crate::agent::AgentSpec::new("/w");
+        chat.fork_mode = true;
+        chat.resume = Some("sess-1".into());
+        let first = agents_arg(&chat).unwrap();
+        assert_eq!(first, a);
+        assert_eq!(agents_arg(&chat), Some(first.clone()));
+        assert_eq!(agents_arg(&chat.clone()), Some(first.clone()));
+        for side in [
+            chat.aside().unwrap(),
+            chat.keep_warm_ping().unwrap(),
+            chat.checkpoint_fork().unwrap(),
+        ] {
+            assert_eq!(agents_arg(&side), Some(first.clone()));
+        }
+    }
+
+    /// Item 1257: a warm chat keeps the roster its newest request sent;
+    /// cold, or with nothing on record, it takes this build's.
+    #[test]
+    fn a_warm_chat_keeps_its_roster_until_the_cold_moment() {
+        use crate::cache_miss::{Kind, parts_of, record_print};
+        let dir = scratch("1257");
+        let old = r#"{"checkpoint":{"description":"before the helpers","prompt":"p"}}"#;
+        // Nothing on record: this build's.
+        assert_eq!(held_agents(&dir, true), None);
+        let mut chat = crate::agent::AgentSpec::new("/w");
+        chat.fork_mode = true;
+        chat.resume = Some("sess-1".into());
+        chat.agents_held = Some(old.into());
+        record_print(&dir, Kind::Turn, 1_000, &parts_of(&chat)).unwrap();
+        // Warm: the old roster, byte for byte, on the turn and its sides.
+        let held = held_agents(&dir, true);
+        assert_eq!(held.as_deref(), Some(old));
+        let mut next = chat.clone();
+        next.agents_held = held;
+        assert_eq!(agents_arg(&next).as_deref(), Some(old));
+        assert_eq!(agents_arg(&next.aside().unwrap()).as_deref(), Some(old));
+        assert_eq!(
+            agents_arg(&next.keep_warm_ping().unwrap()).as_deref(),
+            Some(old)
+        );
+        assert_eq!(
+            agents_arg(&next.checkpoint_fork().unwrap()).as_deref(),
+            Some(old)
+        );
+        // Cold: this build's.
+        assert_eq!(held_agents(&dir, false), None);
+        // The newest request already sent this build's: nothing to hold.
+        let mut fresh = chat.clone();
+        fresh.agents_held = None;
+        record_print(&dir, Kind::Aside, 2_000, &parts_of(&fresh)).unwrap();
+        assert_eq!(held_agents(&dir, true), None);
+        // The newest request (by send time, not line order) sent no roster
+        // (fork mode off): nothing to hold either.
+        let mut off = chat.clone();
+        off.fork_mode = false;
+        record_print(&dir, Kind::Turn, 3_000, &parts_of(&off)).unwrap();
+        record_print(&dir, Kind::Ping, 500, &parts_of(&chat)).unwrap();
+        assert_eq!(held_agents(&dir, true), None);
+        // A damaged parts file is never sent.
+        let mut bad = chat.clone();
+        bad.agents_held = Some("not json".into());
+        record_print(&dir, Kind::Turn, 4_000, &parts_of(&bad)).unwrap();
+        assert_eq!(held_agents(&dir, true), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

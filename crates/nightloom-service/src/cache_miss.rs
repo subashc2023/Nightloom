@@ -319,6 +319,16 @@ fn part_text(dir: &Path, hash: &str) -> Option<String> {
     std::fs::read_to_string(dir.join(PARTS_DIR).join(format!("{hash}.txt"))).ok()
 }
 
+/// The text of part `name` as the chat's newest request sent it (item
+/// 1257): the newest line of [`PRINTS_FILE`] by send time, whatever its
+/// kind (a turn, an aside, a ping — each sends the chat's prefix). `None`
+/// when there is no print, or the newest one has no such part (a request
+/// without it is what the cache holds).
+pub fn last_part_text(dir: &Path, name: &str) -> Option<String> {
+    let newest = read_prints(dir).into_iter().max_by_key(|p| p.at_ms)?;
+    part_text(dir, newest.print.get(name)?)
+}
+
 // ---- what a turn read, off the chat's log ----
 
 /// A turn's first round against the reply before it (item 699's
@@ -997,8 +1007,13 @@ pub fn cli_update_words(was: &str, now: &str) -> Option<String> {
 /// may not know of (1215: an aside went out with `--chrome` against a
 /// chat's `--no-chrome`, 29 h after its reply). `append`/`system` are left
 /// out: the notes list there moves every day, so a line per expired
-/// request would drown the real ones (1076).
-const EXPIRED_PARTS: [&str; 4] = ["tools", "mcp_servers", "agents", "model"];
+/// request would drown the real ones (1076). ~~`agents` was in the list~~
+/// (2026-12-15, item 1257): the roster changes only with a build, is held
+/// while the chat is warm (`agent::fork::held_agents`) and taken at the
+/// cold moment by design — the three lines it wrote (Dec 9, 11, 14, ≈ $6.08)
+/// were all expiries priced as roster changes. A roster change on a warm
+/// chat is still logged by the unexplained path.
+const EXPIRED_PARTS: [&str; 3] = ["tools", "mcp_servers", "model"];
 
 /// Item 1215: an expired miss is explained, but if the request's own
 /// prefix also differs from the chat's last turn in a part in

@@ -111,6 +111,7 @@ impl AgentSpec {
             chat_policy: false,
             born_chat: false,
             fork_mode: true,
+            agents_held: None,
             claude_ai_connectors: false,
             home_gated_writes: false,
             home_chat: false,
@@ -1436,7 +1437,9 @@ impl AgentSpec {
             // not a settings source, so it stands under safe mode's empty
             // `--setting-sources` too (measured in the pass-3 report).
             a.push("--agents".into());
-            a.push(fork::agents_json());
+            // Item 1257: the roster the chat's warm cache holds, else this
+            // build's.
+            a.push(self.agents_held.clone().unwrap_or_else(fork::agents_json));
         }
         if self.safe_mode || self.incognito {
             // Not `--safe-mode`: see the field doc's table — that flag

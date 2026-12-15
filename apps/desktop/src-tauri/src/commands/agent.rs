@@ -475,6 +475,14 @@ pub(crate) async fn connect_agent_body(
             eprintln!("prompt hold not saved at {}: {e}", f.display());
         }
         spec.system_prompt_snapshot_off = r.hold.snapshot_off;
+        // Item 1257: the helper roster (`--agents`) waits for the same cold
+        // moment — a warm chat keeps the roster its newest request sent, so
+        // an update that edits a helper's description never breaks its cache.
+        let warm = !(cold.unwrap_or(true) && !open.log_warm);
+        spec.agents_held = open
+            .ask_dir
+            .as_deref()
+            .and_then(|d| nightloom_service::agent::fork::held_agents(d, warm));
         // New chat: the first turn creates the chat and writes this hold
         // under its id (`Pending::bind_new_chat`, from `send_agent`).
         stage.set("the prompt-hold view (the prompt-hold locks)");
