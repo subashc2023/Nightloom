@@ -711,9 +711,12 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
   const moonInBlock = $derived(streaming && !!lastGroup);
   // A block whose first row is a live thinking is that thinking's arrival
   // (backlog 389): the whole block — its box, fold line and row — comes in.
+  // Item 1286b: ~~`live: streaming && !s.done`~~ — a thinking that arrived and closed before its block was
+  // drawn (its words and the next step in one burst: a loaded Mac, a reply taking his follow-up at once) mounted
+  // done and popped in. Whether it is arriving is its own clock's to say (`decide`: under FRESH_MS old, once).
   function blockArrival(rows: readonly { seg: Segment }[]): ArrivalParams {
     const s = rows[0]?.seg;
-    return s?.kind === "thinking" ? { at: s.at, live: streaming && !s.done } : { live: false };
+    return s?.kind === "thinking" ? { at: s.at, live: streaming } : { live: false };
   }
   const moonAlone = $derived(streaming && segs.length > 0 && !moonInBlock);
   const roots = $derived(

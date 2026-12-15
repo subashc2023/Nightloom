@@ -267,7 +267,7 @@
                      097): a fact in the dim style, no pointer, nothing to
                      open — a button here did nothing, which is what he
                      saw. -->
-                <div class="arow static thinking hidden" use:tip={HIDDEN_THINKING_TITLE}>
+                <div class="arow static thinking hidden" use:tip={HIDDEN_THINKING_TITLE} use:thinkingArrival={{ at: seg.at, live: T.streaming && g.rows[0].i !== i }}>
                   {@render stepHead(i, "done")}
                   <span class="name">Thought</span>
                   <span class="arg">hidden by the model</span>
@@ -299,7 +299,7 @@
                      the thread retracts and the icon turns once. -->
                 <div class="row-wrap" class:rm-live={T.streaming && !seg.done} class:rm-thought={bornT && seg.done}
                   class:mo-run={T.streaming && !seg.done} data-kind="think"
-                  use:thinkingArrival={{ at: seg.at, live: T.streaming && !seg.done && g.rows[0].i !== i }}
+                  use:thinkingArrival={{ at: seg.at, live: T.streaming && g.rows[0].i !== i }}
                   use:stepRamp={T.rampThink(i, seg.at, T.streaming && !seg.done)}>
                   {#if T.streaming && !seg.done}{@render stepLive("think", true)}{/if}
                   <button
