@@ -269,7 +269,7 @@
   } from "./pastedText.svelte";
   import { pasteSteps, textPastePlan } from "./textPaste";
   import { attachPastedImages, fetchPasteImage, htmlImagePaste, lostImagesNote, preparePaste, rasterize, type ImagePaste } from "./pasteImages";
-  import { launch, QUEUED_CHANNEL } from "./sendMotion";
+  import { forgoHandOff, launch, QUEUED_CHANNEL } from "./sendMotion";
   import { composerConnectHint, launch as launchState } from "./launch.svelte";
   import { insertQuote, replyRequest, takeReply } from "./replyQuote.svelte";
   // Item 694: the passage highlighted before he came to the box.
@@ -2899,7 +2899,10 @@
   }
 
   async function takeBack(id?: number): Promise<void> {
+    // Item 1286b: taken back, not delivered — its flight (if mid-way) is not handed on.
+    const back = id === undefined ? queue[queue.length - 1] : queue.find((r) => r.id === id);
     if (!(await unsend(id))) return;
+    if (back) forgoHandOff(back.text);
     takeBackQueued(key, id);
     requestAnimationFrame(autogrow);
     ta?.focus();
@@ -2909,6 +2912,8 @@
    *  the box's history, and an Undo in the toast (before, the × dropped it
    *  with neither). */
   async function dropRow(id: number): Promise<void> {
+    const row = queue.find((r) => r.id === id);
+    if (row) forgoHandOff(row.text);
     await cancelPending(key, id);
   }
 

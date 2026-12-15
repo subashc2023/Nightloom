@@ -411,14 +411,38 @@ interface HandOff {
   start: number | null;
   left: number;
 }
-let handed: HandOff | null = null;
+// Item 1286b (review nit): ~~one slot (`let handed: HandOff | null`)~~ — two messages taken mid-flight within one
+// flight overwrote each other's hand-off; each has its own now, matched by its words.
+let handed: HandOff[] = [];
+/** Item 1286b (review nit): words he cancelled or took back to edit mid-flight, and when — their bubble left
+ *  without being delivered, so its flight is never handed on (a delivered bubble with the same words a moment
+ *  later would replay it from the old box spot). */
+let forgone: { text: string; at: number }[] = [];
 const normText = (t: string) => t.replace(/\s+/g, " ").trim();
+const fresh = (at: number) => <T extends { left?: number; at?: number }>(x: T) => at - (x.left ?? x.at ?? 0) <= HANDOFF_TTL_MS;
 
 /** Item 1286: a waiting bubble left with its flight not landed — hand the flight on. */
 export function noteHandOff(text: string, l: Launch, start: number | null, at: number = now()): void {
-  if (!normText(text)) return;
+  const t = normText(text);
+  if (!t) return;
   if (start !== null && at - start >= FLIGHT_MS) return;
-  handed = { text: normText(text), launch: l, start, left: at };
+  forgone = forgone.filter(fresh(at));
+  const k = forgone.findIndex((f) => f.text === t);
+  if (k >= 0) {
+    forgone.splice(k, 1);
+    return;
+  }
+  handed = handed.filter(fresh(at));
+  handed.push({ text: t, launch: l, start, left: at });
+}
+
+/** Item 1286b: his Cancel or Edit on a waiting bubble — its flight, if it leaves mid-way, is not handed on. */
+export function forgoHandOff(text: string, at: number = now()): void {
+  const t = normText(text);
+  if (!t) return;
+  const k = handed.findIndex((h) => h.text === t);
+  if (k >= 0) handed.splice(k, 1);
+  else forgone.push({ text: t, at });
 }
 
 /**
@@ -427,14 +451,11 @@ export function noteHandOff(text: string, l: Launch, start: number | null, at: n
  * landed by now (the waiting bubble was seen landed; its brighten is the motion then).
  */
 export function takeHandOff(text: string, at: number = now()): { launch: Launch; elapsed: number } | null {
-  const h = handed;
-  if (!h) return null;
-  if (at - h.left > HANDOFF_TTL_MS) {
-    handed = null;
-    return null;
-  }
-  if (h.text !== normText(text)) return null;
-  handed = null;
+  handed = handed.filter(fresh(at));
+  forgone = forgone.filter(fresh(at));
+  const k = handed.findIndex((h) => h.text === normText(text));
+  if (k < 0) return null;
+  const [h] = handed.splice(k, 1);
   const elapsed = h.start === null ? 0 : at - h.start;
   return elapsed >= FLIGHT_MS ? null : { launch: h.launch, elapsed };
 }
