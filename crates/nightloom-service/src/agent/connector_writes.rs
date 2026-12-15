@@ -556,6 +556,8 @@ pub const TABLE: &[(&str, &str, Class)] = {
         ("Nightloom", "mcp__nightloom__send_feedback", R),
         ("Nightloom", "mcp__nightloom__generate_image", R),
         ("Nightloom", "mcp__nightloom__ask", R),
+        ("Nightloom", "mcp__nightloom__terminals", R),
+        ("Nightloom", "mcp__nightloom__read_terminal", R),
         // Their own entries, not this one's
         ("Own entries", "mcp__nightloom__preview", R),
         ("Own entries", "mcp__nightloom__add_folder", R),

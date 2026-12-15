@@ -271,6 +271,9 @@ const OWN_EFFECTS: &[(&str, Effect)] = &[
     (crate::home::drive::TOOL, Effect::Mutating),
     // Runs a command of the model's (nightshift item 430): what Bash is.
     ("preview", Effect::Mutating),
+    // His terminal tabs, read (item 1275): nothing typed into them.
+    (crate::terminal_read::LIST_TOOL, Effect::ReadOnly),
+    (crate::terminal_read::READ_TOOL, Effect::ReadOnly),
     // The note organisers (item 472), served with `--notes`.
     (crate::tools::notes::LIST_NAME, Effect::ReadOnly),
     (crate::tools::notes::FOLDER_NAME, Effect::Mutating),
@@ -404,6 +407,13 @@ fn instructions_for(tools: &[Box<dyn Tool>]) -> String {
             .any(|t| t.def().name == crate::home::tasks::TOOL)
     {
         out.push_str(crate::home::drive::INSTRUCTION);
+    }
+    // Item 1275: present only when the terminal readers are served.
+    if tools
+        .iter()
+        .any(|t| t.def().name == crate::terminal_read::LIST_TOOL)
+    {
+        out.push_str(crate::terminal_read::INSTRUCTION);
     }
     // Item 472: present only when the organisers are served.
     if tools
@@ -1387,6 +1397,16 @@ pub async fn serve(
             chat.clone(),
             root.clone(),
         )));
+    }
+    // `terminals` and `read_terminal` (item 1275): his tabs in the app,
+    // over the same socket — every chat that names it, but never a dream
+    // or a chat that writes nothing (incognito, ephemeral), which promised
+    // to know nothing of his. Last, so the tools above keep their places;
+    // a warm chat meets them at its cold moment (`tool_hold`).
+    if let (Some(sock), None, false, true) =
+        (&args.preview, &args.dream, args.incognito, args.remember)
+    {
+        tools.extend(crate::terminal_read::tools(sock.clone()));
     }
     // A warm chat keeps the tool definitions and instructions its cache
     // holds until its cold moment (item 1267's follow-up, `tool_hold`):
@@ -2391,6 +2411,64 @@ mod tests {
         .await;
         let init = recv(&mut lines).await;
         assert_eq!(init["result"]["instructions"], "HELD INSTRUCTIONS");
+    }
+
+    /// Item 1275: the terminal readers come with the app's socket, last,
+    /// with their sentence — never to an incognito chat or without it.
+    #[tokio::test]
+    async fn the_terminal_readers_are_served_with_the_socket_and_not_incognito() {
+        async fn listed(config: PathBuf, args: ServeArgs) -> (Vec<String>, String) {
+            let (client_side, server_side) = tokio::io::duplex(1 << 16);
+            let (sr, sw) = tokio::io::split(server_side);
+            tokio::spawn(async move { serve(config, args, sr, sw).await.unwrap() });
+            let (r, mut w) = tokio::io::split(client_side);
+            let mut lines = BufReader::new(r).lines();
+            send(
+                &mut w,
+                r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#,
+            )
+            .await;
+            let init = recv(&mut lines).await;
+            send(&mut w, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).await;
+            let list = recv(&mut lines).await;
+            let names = list["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect();
+            (
+                names,
+                init["result"]["instructions"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        }
+        let (config, id) = fixture("terminals");
+        let mut args = ServeArgs::for_project(Some(id.clone()));
+        args.preview = Some(config.join("s.sock"));
+        let (names, instructions) = listed(config.clone(), args.clone()).await;
+        let n = names.len();
+        assert_eq!(
+            &names[n - 2..],
+            [
+                crate::terminal_read::LIST_TOOL,
+                crate::terminal_read::READ_TOOL
+            ]
+        );
+        assert!(instructions.contains(crate::terminal_read::INSTRUCTION));
+
+        let mut incognito = args.clone();
+        incognito.incognito = true;
+        incognito.remember = false;
+        let (names, instructions) = listed(config.clone(), incognito).await;
+        assert!(!names.iter().any(|n| n == crate::terminal_read::LIST_TOOL));
+        assert!(!instructions.contains("terminal"));
+
+        let (names, _) = listed(config.clone(), ServeArgs::for_project(Some(id))).await;
+        assert!(!names.iter().any(|n| n.contains("terminal")));
+        let _ = fs::remove_dir_all(&config);
     }
 
     #[tokio::test]
@@ -3442,6 +3520,7 @@ mod tests {
         served.push(Box::new(crate::home::drive::AskUserToDrive::new(
             config.clone(),
         )));
+        served.extend(crate::terminal_read::tools(config.join("s.sock")));
         for tool in &served {
             let name = tool.def().name;
             assert_eq!(

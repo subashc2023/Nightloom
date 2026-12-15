@@ -111,6 +111,7 @@ pub mod sidecar;
 pub mod start_context;
 pub mod store;
 pub mod sync;
+pub mod terminal_read;
 pub mod thread;
 pub mod thread_handoff;
 pub mod tidy;
