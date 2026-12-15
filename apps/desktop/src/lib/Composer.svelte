@@ -138,7 +138,7 @@
   import { composerRow } from "./composerRow.svelte";
   // Item 644: the box takes the chat's model family (Opus Copper, Fable Lilac glass, others today's).
   import { composerModelId, modelFamily } from "./modelFamily";
-  import { CODEX_ASIDE_COUNCIL, COMPANY_LABEL, GEMINI_ASIDE_COUNCIL, handsOffOn, isCodex, isGemini, isOtherCli, offReason } from "./engineCaps";
+  import { CODEX_ASIDE_COUNCIL, COMPANY_LABEL, GEMINI_ASIDE_COUNCIL, handsOffOn, isCodex, isGemini, isOtherCli, offReason, unpinnedAsideNote } from "./engineCaps";
   import { enginePlan, planResetFor } from "./codexPlan";
   import { ACCOUNTS_HINT, chatgptGroup, claudeRowFrom, codexEffortLabel, codexEffortRows, codexModelLabel, codexStateLine, codexStateOf, geminiEffortLabel, geminiEffortRows, geminiGroup, GEMINI_LIST_LATER, GEMINI_NOT_INSTALLED } from "./pickerGroups";
   import { gemini, geminiModelLabel, refreshGemini } from "./geminiState.svelte";
@@ -593,6 +593,8 @@
   /** What blocks an aside's Send, if anything; the text stays. ~~"not-open"~~ — item 1274: never whether its chat
    *  is the open one; only an engine with no asides. */
   const asideBlock = $derived<"engine" | null>(!aside ? null : !asideOnEngine ? "engine" : null);
+  /** Item 1265 follow-up: a ChatGPT or Gemini aside says in its box that it is not pinned, and why (`engineCaps`). */
+  const asideUnpinned = $derived(aside && !aside.draft ? unpinnedAsideNote(asideEngine) : null);
   /** The chat's turn or this thread's answer: what Queue / Stop are about. */
   const busy = $derived(aside ? asideBusy : app.busy);
   // Item 466: the chat's Stop, pressed, until its turn has ended. `stopNow`
@@ -5783,7 +5785,7 @@
            (keep warm, the cache line; hidden when there is neither). The token estimate is the menu's foot. -->
       {#if asideBlock}<div class="more-line" role="status">{@render asideLine()}</div>{/if}
       <!-- Item 1265: a small aside's "add main chat updates" (no bottom row at fit 0). -->
-      {#if fit === 0 && asideUpdates.length > 0}<div class="more-line">{@render updatesChip()}</div>{/if}
+      {#if fit === 0 && (asideUpdates.length > 0 || asideUnpinned)}<div class="more-line">{@render updatesChip()}</div>{/if}
       {#if menuPicks.length > 0}
       <section class="more-sec more-model" aria-label="Model">
         <div class="more-k" aria-hidden="true">model</div>
@@ -5950,6 +5952,8 @@
       >
         <span class="bottom-mark" aria-hidden="true">+</span>{updatesLabel(asideUpdates.length, asideUpdateTokens, targetRates).replace(/^\+ /, "")}
       </button>
+    {:else if asideUnpinned}
+      <span class="aside-line aside-unpinned" data-aside-unpinned role="note" use:tip={asideUnpinned.tip}>{asideUnpinned.line}</span>
     {/if}
   {/snippet}
   {#snippet formatChip()}
