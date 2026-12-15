@@ -8,6 +8,7 @@ import type { NoteScope } from "../types";
 import { asidesOf, type Aside } from "./asides.svelte";
 import { showNightshift } from "./nightshift.svelte";
 import { showNote, showGraph, leaveNote } from "./notes.svelte";
+import { rereadIfPending } from "./sessions.svelte";
 import { app, showNewProject, activating, activateTab, tabsOwner, newSession, chatMode, backToNewChat, canLeaveRunning, openSession, addToast } from "../state.svelte";
 
 // ---- tabs and panes (nightshift backlog 099) ----
@@ -122,6 +123,8 @@ export async function showContentOf(c: TabContent): Promise<void> {
     case "chat":
       if (c.session === app.activeSessionId) {
         if (app.view !== "chat") leaveNote();
+        // Item 1283: a stale view (its turn's record not on screen yet) is read again now.
+        void rereadIfPending(c.session);
         return;
       }
       if (c.session === null) await backToNewChat();

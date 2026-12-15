@@ -299,6 +299,27 @@ async function rereadLater(chat: string | null, mark: { chat: string | null; pro
 }
 
 /**
+ * Item 1283: a switch to the tab of the chat already open (from a note, a page, a split pane) while its last turn's
+ * record has not reached the screen (`recordPending`: its turn's-end read was refused or short) re-reads it now
+ * rather than waiting for the 1282 loop's next try — ~~a tab switch never refreshed a stale view~~. Adopted only while
+ * the same chat is on screen and idle, and only when whole (`adoptsRead`).
+ */
+export async function rereadIfPending(chat: string | null): Promise<void> {
+  if (!recordPending(chat) || app.busy) return;
+  const mark = viewMark();
+  try {
+    const events = chat ? await api.transcript(false, chat) : await api.transcript(true);
+    if (!sameView(mark) || app.busy || !recordPending(chat)) return;
+    if (adoptsRead(app.events, events)) {
+      app.events = events;
+      landed(chat);
+    }
+  } catch {
+    // the view stays; the 1282 loop asks again
+  }
+}
+
+/**
  * Item 1283: `chat`'s log re-read after a change to it — a compaction, its Undo — and adopted only while `chat` is
  * still on screen when the read comes back (534-1's class: checked after the await, not before). A refused read (a
  * turn runs in the chat) or a failed one never throws to the caller — ~~it threw, and `compactNow` said "Compact did
