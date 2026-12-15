@@ -26,11 +26,19 @@
 //!   he kept on the Mac (*Keep this version*) is never taken.
 //!
 //! A chat with a Claude Code session and no hold yet (begun before this, or
-//! a Mac chat copied here) keeps the CLI's own record — what `serve` always
-//! did — and the fresh text becomes the hold, so the next change waits for
-//! a cold moment like any other. A chat with no session records whatever
-//! its first turn sends. A log the Mac owns (the mirror) is read, never
-//! written.
+//! a Mac chat copied here — the sync's mirror carries no `prompt-held`
+//! file, and a fork starts without one) keeps the CLI's own record while
+//! warm, ~~and the fresh text becomes the hold, so the next change waits
+//! for a cold moment like any other~~ (2026-12-14 review: that left the
+//! record on for good when the text did not change again) and is marked
+//! as on the CLI's record (`cli_record`), so its first cold moment takes
+//! the fresh text whole and turns the record off; cold with no hold, it is
+//! taken at once (the Mac's rule). Warm is the Mac's rule too: the newest
+//! reply with a send time, lifetime and usage — a turn cancelled or failed
+//! before its reply was logged is passed over for the one before it
+//! (`prompt_hold::cached_reply`), plus pings and asides. A chat with no
+//! session records whatever its first turn sends. A log the Mac owns (the
+//! mirror) is read, never written.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -48,6 +56,14 @@ pub struct AwayHold {
     pub kept: BTreeSet<SegmentKind>,
     #[serde(default)]
     pub snapshot_off: bool,
+    /// The chat's CLI replays its own record of the prompt, whose text is
+    /// not known here (a conversation that reached this host with no hold:
+    /// the sync's mirror carries none, nor does a fork of it). `segments`
+    /// is only what this host last put on the flag, which the record
+    /// overrides; the first cold moment takes the fresh text whole and
+    /// turns the record off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cli_record: bool,
     #[serde(flatten)]
     pub rest: serde_json::Map<String, serde_json::Value>,
 }
@@ -141,16 +157,19 @@ pub fn resolve(
         .cloned()
         .collect();
     let (Some(hold), true) = (hold, has_cli) else {
-        // No conversation: nothing is cached, the first turn records this.
-        // A conversation with no hold: the CLI keeps its own record, as
-        // `serve` always left it; this text is the hold from now on.
+        // No conversation: nothing is cached; the first turn records this.
+        // A conversation with no hold (a Mac chat continued here — the
+        // mirror carries no `prompt-held` file, and the fork starts
+        // without one — or one from before item 1261): what its CLI
+        // recorded is unknown. Warm, the CLI's own record stays on, so no
+        // text of ours reaches the cache ([`AwayHold::cli_record`]); cold,
+        // the fresh text is taken and the record goes off — the Mac's rule
+        // for a conversation with no hold.
         let next = AwayHold {
             segments: layers,
+            snapshot_off: has_cli && !warm,
+            cli_record: has_cli && warm,
             ..hold.cloned().unwrap_or_default()
-        };
-        let next = AwayHold {
-            snapshot_off: has_cli && hold.is_some_and(|h| h.snapshot_off),
-            ..next
         };
         return (
             Held {
@@ -160,6 +179,36 @@ pub fn resolve(
             next,
         );
     };
+    if hold.cli_record {
+        let next = if warm {
+            hold.clone()
+        } else {
+            AwayHold {
+                segments: layers,
+                snapshot_off: true,
+                cli_record: false,
+                ..hold.clone()
+            }
+        };
+        let mut prompt = SystemPrompt::new();
+        for s in next.segments.iter().cloned() {
+            prompt.push(s);
+        }
+        for s in fresh
+            .segments()
+            .iter()
+            .filter(|s| s.kind == SegmentKind::Custom)
+        {
+            prompt.push(s.clone());
+        }
+        return (
+            Held {
+                prompt,
+                snapshot_off: next.snapshot_off,
+            },
+            next,
+        );
+    }
 
     let mut kinds: Vec<SegmentKind> = Vec::new();
     for s in &layers {
@@ -337,6 +386,41 @@ mod tests {
         let after = hold(prompt("new note"), &s, true, now + 2 * 3_600_000 + 1);
         assert_eq!(note_of(&after.prompt), "new note");
         assert!(after.snapshot_off);
+    }
+
+    /// Item 1261 review: a chat that reaches this host with no hold (a
+    /// Mac chat continued here) keeps the CLI's own record while warm, even
+    /// when the fresh text never changes, and takes the fresh text with
+    /// the record off at its first cold moment — never stuck on the record.
+    #[test]
+    fn a_chat_with_no_hold_keeps_the_clis_record_while_warm_then_takes_at_cold() {
+        let dir = scratch("cli-record");
+        let now = 1_800_000_000_000;
+        let s = chat(&dir, now, 10 * 60_000);
+        let first = hold(prompt("note"), &s, true, now);
+        assert!(!first.snapshot_off, "warm: the CLI's record stays on");
+        assert!(load(&file_for(&dir, &s.id)).unwrap().cli_record);
+        let warm = hold(prompt("newer note"), &s, true, now + 1);
+        assert!(!warm.snapshot_off);
+        assert_eq!(note_of(&warm.prompt), "note");
+        // Cold, with the same text as the hold: still taken, record off.
+        let cold = hold(prompt("note"), &s, true, now + 2 * 3_600_000);
+        assert!(cold.snapshot_off);
+        assert_eq!(note_of(&cold.prompt), "note");
+        let kept = load(&file_for(&dir, &s.id)).unwrap();
+        assert!(!kept.cli_record && kept.snapshot_off);
+    }
+
+    /// No hold and cold: nothing to protect, the fresh text is taken at
+    /// once with the record off (the Mac's rule).
+    #[test]
+    fn a_cold_chat_with_no_hold_takes_the_fresh_text_at_once() {
+        let dir = scratch("cold-first");
+        let now = 1_800_000_000_000;
+        let s = chat(&dir, now, 3 * 3_600_000);
+        let out = hold(prompt("note"), &s, true, now);
+        assert!(out.snapshot_off);
+        assert!(!load(&file_for(&dir, &s.id)).unwrap().cli_record);
     }
 
     /// A keep-warm ping that hit holds the cache past the reply's lifetime.
