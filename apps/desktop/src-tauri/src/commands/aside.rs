@@ -1187,11 +1187,72 @@ pub(crate) async fn aside_target(
     project: Option<&str>,
 ) -> Result<crate::chats::Target, String> {
     match chat {
-        Some(id) => commands::chat::chat_target(state, id, project)
-            .await
-            .map_err(|_| "Not sent — this aside's chat could not be read from disk (deleted, or never saved). Your words stay in the box.".to_string()),
+        Some(id) => aside_chat_target(state, id, project).await,
         None => Ok(state.chats.target()),
     }
+}
+
+/// Item 1284 (regression, 11:33 PM: "Not sent — this aside's chat could not be read from disk" on a chat that
+/// exists): the aside's chat, found wherever its log is. The window may name no project, or the wrong one (its
+/// note of a chat's project is empty after a relaunch), so after the named place it looks again once (a read
+/// refused under load), then in every project's folder and the default one. Each failure's real error goes to
+/// `logs/frontend-errors.log` (`aside_target: …`); only a chat with no log anywhere is refused.
+async fn aside_chat_target(
+    state: &AppState,
+    id: &str,
+    project: Option<&str>,
+) -> Result<crate::chats::Target, String> {
+    let first = match commands::chat::chat_target(state, id, project).await {
+        Ok(t) => return Ok(t),
+        Err(e) => e,
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    if let Ok(t) = commands::chat::chat_target(state, id, project).await {
+        return Ok(t);
+    }
+    let projects: Vec<String> = state
+        .workspaces
+        .lock()
+        .await
+        .registry
+        .projects()
+        .into_iter()
+        .map(|p| p.id.clone())
+        .collect();
+    let mut tried = vec![format!(
+        "{}: {first}",
+        project.unwrap_or("(default folder)")
+    )];
+    for p in projects
+        .iter()
+        .map(|p| Some(p.as_str()))
+        .chain(std::iter::once(None))
+    {
+        if p == project {
+            continue;
+        }
+        match commands::chat::chat_target(state, id, p).await {
+            Ok(t) => {
+                aside_target_log(&format!(
+                    "aside_target: chat {id} found in {} after {} (named: {:?})",
+                    p.unwrap_or("(default folder)"),
+                    tried.join("; "),
+                    project
+                ));
+                return Ok(t);
+            }
+            Err(e) => tried.push(format!("{}: {e}", p.unwrap_or("(default folder)"))),
+        }
+    }
+    aside_target_log(&format!(
+        "aside_target: chat {id} not found — {}",
+        tried.join("; ")
+    ));
+    Err("Not sent — this aside's chat could not be read from disk (deleted, or never saved). Your words stay in the box.".to_string())
+}
+
+fn aside_target_log(line: &str) {
+    crate::commands::system::frontend_error_log(line.to_string());
 }
 
 /// A pinned aside's agent (items 1265 + 1266): a side agent on the chat's
