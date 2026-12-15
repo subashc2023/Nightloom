@@ -428,9 +428,12 @@ export function nextStage(
   // rewind uses the exact mark now.
   if ((stage === "due" || stage === "wrapped") && fill < threshold - (exact ? 0 : UNDER_MARGIN)) return "idle";
   if (stage === "due" || stage === "wrapped") return stage;
-  if (fill < threshold) return "idle";
-  if (dismissedAt > 0 && (fill < RE_ASK || fill <= dismissedAt)) return "idle";
-  return "due";
+  // ~~`if (fill < threshold) return "idle"; if (dismissedAt > 0 && (fill < RE_ASK || fill <= dismissedAt))
+  // return "idle"; return "due";`~~ — item 1277 (2026-12-14, his "we're already done with handoff"): no reading
+  // arms the hand-off notice any more; Nightloom compacts (1063, blocker 2441). Only his own Hand off (the rail's,
+  // the cold chip's, `/handoff`) starts one. `dismissedAt` stays in the signature for the callers.
+  void dismissedAt;
+  return "idle";
 }
 
 /**

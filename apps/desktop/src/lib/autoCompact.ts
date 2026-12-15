@@ -154,6 +154,23 @@ export function neverTip(never: boolean | null, floor?: ChatFloor, on: boolean |
   return `Follows Settings (${overWords(floor)})\nCompacted just before its cache goes cold`;
 }
 
+/**
+ * Item 1277 (his "we're already done with handoff"): the context dial's row where "Hand-off line" stood — the
+ * chat's compaction state, the words `neverTip` says at length. An aside has none (`null`): it never hands off.
+ */
+export function compactLine(never: boolean | null, floor?: ChatFloor, on: boolean | null = true): string {
+  if (never === true) return "never (this chat)";
+  if (on === false) return "off in Settings";
+  if (floor === "never") return "on Compact only";
+  return `${overWords(floor)}, when cold`;
+}
+
+/** Item 1277: the dial's tick — the chat's compaction floor over the window; null when none applies. */
+export function compactMark(never: boolean | null, floor: ChatFloor | undefined, on: boolean | null, limit: number | null): number | null {
+  if (never === true || on === false || !limit || typeof floor !== "number" || floor <= 0) return null;
+  return Math.min(floor / limit, 1);
+}
+
 /** The phone row's sub-line for "Never auto-compact this chat"; `on` is the Mac's Settings switch. */
 export function neverSub(never: boolean | null | undefined, floor?: ChatFloor, on: boolean | null = true): string {
   if (never == null) return "Reading this chat's choice…";

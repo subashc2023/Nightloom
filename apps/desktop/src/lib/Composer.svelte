@@ -130,7 +130,7 @@
   import HudSelect from "./HudSelect.svelte";
   import { nextModelLabel, nextModelMenu, nextModelRows, setNextModel } from "./nextChatModel.svelte";
   // Item 768: wrap up while warm; one chip on return to a cold big chat.
-  import { chipCosts, coldButtons, coldChipShows, coldTip, coldTitle, contextOf, sentToast, warmDetail, warmTitle, warmWrapAct } from "./warmWrap";
+  import { chipCosts, coldButtons, coldChipShows, coldTip, coldTitle, contextOf, sentToast, warmDetail, warmTitle, warmWrapAct, WARM_WRAP_RETIRED } from "./warmWrap";
   import { compactPrice, compactPriceLabel, compactPriceTip } from "./compactPrice";
   import { compactFacts, loadCompactFacts } from "./compactPrice.svelte";
   import { actedOn, keepCold, keptCold, markActed, warmWrap } from "./warmWrap.svelte";
@@ -4479,8 +4479,12 @@
   const wwHandingOff = $derived(!!handedNext || (handoffHere && (handoff.stage === "wrapping" || handoff.stage === "wrapped")));
   const wwBusy = $derived(busy || queue.length > 0);
   /** The warm moment: `offer`, `do` or null; `now` ticks each minute while warm. */
+  // Item 1277 (2026-12-14, his "we're already done with handoff"): ~~the warm wrap-up — an offer, or in "do" mode a
+  // sent wrap-up, as a big idle chat's cache was about to lapse~~ — retired: Nightloom compacts such a chat before
+  // its cache goes cold (1063), so nothing offers or sends a hand-off by itself. His own Hand off (the cold chip's,
+  // the rail's, `/handoff`) stays. `WARM_WRAP_RETIRED` keeps the rule below readable should he want it back.
   const warmAct = $derived(
-    wwChat && cache && !actedOn(wwChat, cache.warmUntil)
+    !WARM_WRAP_RETIRED && wwChat && cache && !actedOn(wwChat, cache.warmUntil)
       ? warmWrapAct({
           mode: warmWrap.mode,
           minTokens: warmWrap.minTokens,

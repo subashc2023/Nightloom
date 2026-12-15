@@ -417,6 +417,15 @@ pub(crate) async fn send_agent(
     // The chat's preview ended since the model last heard (item 445): it
     // is told now, on the wire, rather than by failing tool calls.
     let wire_note = preview::with_ended_note(&app, ask_dir.as_deref(), wire_note);
+    // Item 1277: a chat past the old hand-off mark (practices' ~300k, held in
+    // a warm chat's prefix until it goes cold) is told it compacts and never
+    // hands off — on the wire, after the cached prefix, so no rewrite.
+    let wire_note = nightloom_service::hand_off::chat_wire_note(
+        wire_note,
+        session
+            .context_usage()
+            .map_or(0, |u| u.input_tokens + u.output_tokens),
+    );
     // Item 845 (846 §2, §7 steps 2–3): a message to Home carries the view
     // he typed from and what he did on the stage since Home last looked,
     // on the wire only (the transcript shows his words as he typed them).

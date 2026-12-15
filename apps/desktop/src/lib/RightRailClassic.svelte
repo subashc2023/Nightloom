@@ -104,13 +104,10 @@
             <i class="e"></i><span>Live</span><b>{liveLegend(T.liveCtx, shortTokens)}</b>
           </div>
         {/if}
-        {#if T.handoffLine}
-          <div
-            class="dk"
-            class:past={T.handoffLine === "past hand-off"}
-            use:tip={`The hand-off line: ${T.markTokens?.toLocaleString()} tokens (${T.pct(T.markShare ?? 0)} of the window). Set in Settings → Subscription, or for this chat in its hand-off card.`}
-          >
-            <i class="n"></i><span>Hand-off line</span><b>{T.handoffLine}</b>
+        {#if T.compactRow}
+          <!-- Item 1277: ~~"Hand-off line"~~ — the chat's compaction state; an aside has none (it never hands off). -->
+          <div class="dk" use:tip={T.ccNeverTip}>
+            <i class="n"></i><span>Compaction</span><b>{T.compactRow}</b>
           </div>
         {/if}
         {#if !T.aside && app.activeSessionId}

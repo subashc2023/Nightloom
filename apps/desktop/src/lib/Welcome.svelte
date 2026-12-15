@@ -31,7 +31,7 @@
   import WelcomeClassic from "./WelcomeClassic.svelte";
   import { classic } from "./layout.svelte";
   import { isMac } from "./platform";
-  import { mark as handoffMark } from "./handoff.svelte";
+  import { autoCompactDefaults, loadAutoCompactDefault } from "./autoCompact.svelte";
   import { shortTokens, tickCounts } from "./contextDial";
   import { threadList } from "./threadPanel.svelte";
   import { departs } from "./sendMotion";
@@ -181,13 +181,20 @@
   const limit = $derived(app.connection?.contextLimit ?? null);
   const used = $derived(contextUsed() ?? 0);
   const share = $derived(limit ? Math.min(used / limit, 1) : 0);
-  const markShare = $derived(limit ? handoffMark(null, limit) : null);
+  // ~~`handoffMark(null, limit)`, labelled "hand-off 300k"~~ — item 1277 (his "we're already done with handoff"):
+  // the new chat's dial marks where it compacts (the Settings floor), labelled so; nothing when compaction is off.
+  $effect(() => {
+    if (autoCompactDefaults.floor === null) void loadAutoCompactDefault();
+  });
+  const markShare = $derived(
+    limit && autoCompactDefaults.on !== false && autoCompactDefaults.floor ? Math.min(autoCompactDefaults.floor / limit, 1) : null,
+  );
   const ticks = $derived(tickCounts(limit));
   const quarters = $derived(quarterLabels(limit));
   const handoffAt = $derived.by(() => {
     if (markShare == null || !limit || size === 0) return null;
     const p = aroundAt(markShare, size / 2 + 16, mid);
-    return { ...p, left: markShare > 0.5, text: `hand-off ${shortTokens(markShare * limit)}` };
+    return { ...p, left: markShare > 0.5, text: `compacts ${shortTokens(markShare * limit)}` };
   });
   // ---- what the new chat already holds (item 574): Claude Code's own
   // prompt and tools, Nightloom's layers, the instruction files and the
