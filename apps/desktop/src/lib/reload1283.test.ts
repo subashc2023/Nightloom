@@ -14,7 +14,7 @@ vi.mock("./api", async (importOriginal) => ({
 }));
 
 const { app } = await import("./state.svelte");
-const { reloadOpen, forgetUnlanded } = await import("./state/sessions.svelte");
+const { reloadOpen, forgetUnlanded, RELOAD_FOR_MS } = await import("./state/sessions.svelte");
 const { compactNow } = await import("./compactCc.svelte");
 
 const ev = (event: string, i: number) => ({ event, at: `t${i}` }) as unknown as SessionEvent;
@@ -85,5 +85,45 @@ describe("1283 fix 2: a compaction's reload goes through one adopt-style helper"
     expect(toasts.some((t) => t.startsWith("Compact did not happen"))).toBe(false);
     await vi.advanceTimersByTimeAsync(500);
     expect(app.events).toBe(AFTER);
+  });
+});
+
+describe("1283 review C: a reload never hides his just-sent message", () => {
+  it("not adopted while a send runs (before or during the read); the retries stop then", async () => {
+    vi.useFakeTimers();
+    onScreen(BEFORE);
+    const mine = [...BEFORE, ev("user_message", 9)];
+    // He sends while the read is out: the read comes back, the view keeps his message.
+    reads.push(() => new Promise((r) => setTimeout(() => r(AFTER), 1_000)));
+    const done = reloadOpen(CHAT);
+    app.events = mine;
+    app.busy = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await done).toBe(false);
+    expect(app.events).toBe(mine);
+    // Nor later: the background tries end while the send runs.
+    reads.push(async () => AFTER);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(app.events).toBe(mine);
+    expect(reads.length).toBe(1);
+  });
+
+  it("a compaction's own busy still adopts; the retries end after RELOAD_FOR_MS", async () => {
+    vi.useFakeTimers();
+    onScreen(BEFORE);
+    app.busy = true;
+    reads.push(async () => AFTER);
+    expect(await reloadOpen(CHAT, { busy: true })).toBe(true);
+    expect(app.events).toBe(AFTER);
+    app.busy = false;
+    onScreen(BEFORE);
+    let asked = 0;
+    for (let i = 0; i < 100; i++) reads.push(() => (asked++, refused()));
+    await reloadOpen(CHAT);
+    await vi.advanceTimersByTimeAsync(RELOAD_FOR_MS + 60_000);
+    const atBound = asked;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(asked).toBe(atBound);
+    expect(atBound).toBeLessThan(12);
   });
 });

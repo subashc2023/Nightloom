@@ -326,19 +326,28 @@ export async function rereadIfPending(chat: string | null): Promise<void> {
  * not happen" after a compaction that had happened~~ — and is asked again in the background at `REREAD_WAITS`, up to
  * `REREAD_FOR_MS`, until it lands or another chat is on screen. Resolves with whether the first read was adopted.
  */
-export async function reloadOpen(chat: string): Promise<boolean> {
-  if (await reloadOnce(chat)) return true;
+export async function reloadOpen(chat: string, own: { busy?: boolean } = {}): Promise<boolean> {
+  if (await reloadOnce(chat, own.busy === true)) return true;
   if (app.activeSessionId === chat) void reloadLater(chat);
   return false;
 }
 
-/** One read of `chat` for `reloadOpen`: adopted when the chat is still on screen; `false` when refused or left. */
-async function reloadOnce(chat: string): Promise<boolean> {
+/** Review 2026-12-15 (should-fix C): how long `reloadOpen` keeps asking — ~~15 min, as the turn's-end loop~~: a
+ *  compaction's reload that is still refused after 2 min is left to the chat's next open or turn end. */
+export const RELOAD_FOR_MS = 2 * 60_000;
+
+/** One read of `chat` for `reloadOpen`: adopted when the chat is still on screen; `false` when refused or left.
+ *  Review 2026-12-15 (should-fix C): never while a send or turn runs on screen (`app.busy` — set at his Send, before
+ *  the backend's turn takes its mark), checked before and after the read: adopting then hid his just-sent message.
+ *  `ownBusy`: the caller's own busy (the provider `compactSession`), which is no send. */
+async function reloadOnce(chat: string, ownBusy = false): Promise<boolean> {
   if (app.activeSessionId !== chat) return false;
+  if (app.busy && !ownBusy) return false;
   const mark = viewMark();
   try {
     const events = await api.transcript(false, chat);
     if (!sameView(mark)) return false;
+    if (app.busy && !ownBusy) return false;
     app.events = events;
     landed(chat);
     return true;
@@ -347,14 +356,15 @@ async function reloadOnce(chat: string): Promise<boolean> {
   }
 }
 
-/** `reloadOpen`'s background re-reads: the 1282 loop's waits; another chat on screen ends it (its open read its log). */
+/** `reloadOpen`'s background re-reads: the 1282 loop's waits, up to `RELOAD_FOR_MS`; another chat on screen ends it
+ *  (its open read its log), and so does a send there (that turn's end reads the log whole). */
 async function reloadLater(chat: string): Promise<void> {
   let waited = 0;
-  for (let n = 0; waited < REREAD_FOR_MS; n++) {
+  for (let n = 0; waited < RELOAD_FOR_MS; n++) {
     const wait = REREAD_WAITS[Math.min(n, REREAD_WAITS.length - 1)];
     await new Promise((r) => setTimeout(r, wait));
     waited += wait;
-    if (app.activeSessionId !== chat) return;
+    if (app.activeSessionId !== chat || app.busy) return;
     if (await reloadOnce(chat)) return;
   }
 }
@@ -453,7 +463,7 @@ export async function compactSession(): Promise<void> {
       addToast("compaction cancelled — session unchanged");
     } else {
       addToast("session compacted");
-      if (compacted) await reloadOpen(compacted);
+      if (compacted) await reloadOpen(compacted, { busy: true }); // its own busy, no send
       else app.events = await api.transcript();
       void maybeAutoDream();
     }
