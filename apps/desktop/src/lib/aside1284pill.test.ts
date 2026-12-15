@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { app, asideStash, switchAside, type Aside } from "./state.svelte";
 import { draftAsideIn } from "./state/asides.svelte";
-import transcriptSrc from "./AsideTranscript.svelte?raw";
+import { asidePillOffer } from "./asidePill";
 import logicSrc from "./transcript/logic.svelte.ts?raw";
 
 const parent = (): Aside => ({ id: 1, uid: "uid-1284", quote: null, draft: false, anchor: null, turns: [{ seq: 1, question: "q", partial: "a", answer: "a", error: null, cancelled: false, cacheRead: 0 }] }) as Aside;
@@ -19,9 +19,11 @@ describe("1284: an aside's selection pill off the open chat", () => {
     asideStash.clear();
   });
   it("Reply and Ask aside are not gated on the chat being open", () => {
-    expect(transcriptSrc).toContain("reply: !aside.draft,");
-    expect(transcriptSrc).not.toMatch(/reply: open && !aside\.draft/);
-    expect(transcriptSrc).toMatch(/\.\.\.\(onClaudeCode && !aside\.draft && owner/);
+    // The decision takes no "is the chat open" input at all: only the aside's own draft flag, engine and owner.
+    expect(asidePillOffer({ draft: false, onClaudeCode: true, owner: "other-chat" })).toEqual({ reply: true, canAskFrom: true });
+    expect(asidePillOffer({ draft: false, onClaudeCode: false, owner: "other-chat" })).toEqual({ reply: true, canAskFrom: false });
+    expect(asidePillOffer({ draft: false, onClaudeCode: true, owner: null })).toEqual({ reply: true, canAskFrom: false });
+    expect(asidePillOffer({ draft: true, onClaudeCode: true, owner: "other-chat" })).toEqual({ reply: false, canAskFrom: false });
     // The aside's own chat's engine decides Ask aside (askFrom is set only there), never the open chat's.
     expect(logicSrc).toContain('const canAsk = $derived(isChat ? offReason(app.connection?.engine, "asides") === null : inAside && !!src.askFrom && !!src.draftKey);');
   });

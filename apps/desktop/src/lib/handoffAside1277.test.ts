@@ -3,11 +3,8 @@ import { Marked } from "marked";
 import { handoffTag, plainHandoffs } from "./handoffTag";
 import logicSource from "./assistantMessage/logic.svelte.ts?raw";
 import railSource from "./rightRail/logic.svelte.ts?raw";
-import railView from "./RightRail.svelte?raw";
-import railClassic from "./RightRailClassic.svelte?raw";
-import composerSource from "./Composer.svelte?raw";
 import { compactLine, compactMark } from "./autoCompact";
-import { WARM_WRAP_RETIRED } from "./warmWrap";
+import { WARM_WRAP_RETIRED, warmWrapActLive } from "./warmWrap";
 
 // Item 1277: an aside never hands off — a `<handoff>` block a model writes
 // in an aside is drawn as plain text, never the "Next chat's prompt" card.
@@ -45,10 +42,7 @@ describe("plainHandoffs (item 1277)", () => {
 // automatic notice or wrap-up, and its dial row is the compaction state.
 describe("no hand-off by itself, past 300k (item 1277)", () => {
   it("draws no Hand-off line row in either rail look; the row is Compaction, none in an aside", () => {
-    for (const v of [railView, railClassic]) {
-      expect(v).not.toContain("<span>Hand-off line</span>");
-      expect(v).toContain("<span>Compaction</span>");
-    }
+    // The rail views' markup is not read as text (item 980); the row's value is the logic's, below.
     expect(railSource).toMatch(/compactRow = \$derived\(!aside && ccShown \?/);
     expect(railSource).toMatch(/compactTick = \$derived\(!aside && ccShown \?/);
     expect(railSource).not.toContain("handoffMark(");
@@ -64,6 +58,10 @@ describe("no hand-off by itself, past 300k (item 1277)", () => {
   });
   it("sends and offers no warm wrap-up", () => {
     expect(WARM_WRAP_RETIRED).toBe(true);
-    expect(composerSource).toMatch(/const warmAct = \$derived\(\s*!WARM_WRAP_RETIRED &&/);
+    // A big, idle chat inside the lead of its cache's end: the old rule offered; retired, it is null.
+    const facts = { mode: "offer" as const, minTokens: 150_000, context: 300_000, warmUntil: 1_000_000, now: 1_000_000 - 60_000, keeping: false, busy: false, handingOff: false, never: false, away: false };
+    expect(warmWrapActLive(facts, false)).toBe("offer");
+    expect(warmWrapActLive(facts)).toBeNull();
+    expect(warmWrapActLive({ ...facts, mode: "do", away: true })).toBeNull();
   });
 });

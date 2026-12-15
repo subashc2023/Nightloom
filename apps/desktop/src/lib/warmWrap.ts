@@ -52,6 +52,14 @@ export function bigEnough(context: number, minTokens: number): boolean {
   return minTokens > 0 && context >= minTokens;
 }
 
+/**
+ * Item 1277: the warm moment as the composer reads it — null whenever the wrap-up is retired
+ * (`WARM_WRAP_RETIRED`), else `warmWrapAct`. `retired` is a parameter so a test can ask the old rule.
+ */
+export function warmWrapActLive(f: WarmFacts, retired: boolean = WARM_WRAP_RETIRED): "offer" | "do" | null {
+  return retired ? null : warmWrapAct(f);
+}
+
 export interface WarmFacts {
   mode: WarmWrapMode;
   minTokens: number;
