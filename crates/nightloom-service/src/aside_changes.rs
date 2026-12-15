@@ -21,12 +21,76 @@
 //!   the chat's turn, `ask_aside`), so nothing of the chat's own runs in
 //!   between and what moved is the aside's — or something outside
 //!   Nightloom, which is why such a file is "seen changed", not "changed".
+//!
+//! **Item 1291 (2026-12-15):** "between" was the whole aside — a 2h43m
+//! exchange credited a file his other chat wrote in that folder meanwhile
+//! ("Changed bluedot-hackathon-budget.xlsx"). A file the look sees moved
+//! is now the aside's only when its mtime falls inside one of the aside's
+//! own `Bash` calls (call to result, ±[`SLACK`]); a call that ran past
+//! [`LONG_CALL`] (or in the background) is credited only with files its
+//! command names; a deleted file (no mtime) only when a command names it.
+//! Nothing a shell did outside the aside's own calls reaches the note.
 use crate::turn::TurnEvent;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Slack around a shell call's window, for clock and mtime rounding (ns).
+pub const SLACK: u128 = 2_000_000_000;
+/// A shell call longer than this (ns) is credited only with files it names.
+pub const LONG_CALL: u128 = 10 * 60 * 1_000_000_000;
+
+fn now_ns() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+}
+
+/// One of the aside's own shell calls: when it ran and what it said.
+#[derive(Debug, Clone)]
+struct ShellRun {
+    start: u128,
+    /// `None` while it runs (or when it never came back).
+    end: Option<u128>,
+    command: String,
+    background: bool,
+}
+
+impl ShellRun {
+    /// Whether the command's text names the file (its name, or a folder
+    /// it sits in, as seen from the workspace).
+    fn names(&self, workspace: &Path, abs: &Path) -> bool {
+        let cmd = &self.command;
+        if abs
+            .file_name()
+            .is_some_and(|n| cmd.contains(n.to_string_lossy().as_ref()))
+        {
+            return true;
+        }
+        let rel = abs.strip_prefix(workspace).unwrap_or(abs);
+        rel.ancestors()
+            .filter(|a| !a.as_os_str().is_empty() && *a != rel)
+            .any(|a| cmd.contains(a.to_string_lossy().as_ref()))
+    }
+
+    /// Whether this call plausibly wrote `abs`, last changed at `mtime`.
+    fn wrote(&self, workspace: &Path, abs: &Path, mtime: Option<u128>, finish: u128) -> bool {
+        let Some(m) = mtime else {
+            return self.names(workspace, abs);
+        };
+        // A background call's writes land after it returns: up to the end.
+        let end = if self.background {
+            finish
+        } else {
+            self.end.unwrap_or(finish)
+        };
+        let inside = m + SLACK >= self.start && m <= end + SLACK;
+        let long = self.background || end.saturating_sub(self.start) > LONG_CALL;
+        inside && (!long || self.names(workspace, abs))
+    }
+}
 
 /// How a file came to be listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -70,6 +134,8 @@ pub struct Collector {
     calls: HashMap<String, (String, serde_json::Value)>,
     edits: BTreeMap<String, (u64, u64, How)>,
     shell: bool,
+    /// Item 1291: the aside's own shell calls, by call id.
+    runs: Vec<(String, ShellRun)>,
 }
 
 impl Collector {
@@ -84,10 +150,30 @@ impl Collector {
 
     /// One event of the aside's stream.
     pub fn on_event(&mut self, e: &TurnEvent) {
+        self.on_event_at(e, now_ns());
+    }
+
+    /// One event, at `now` (ns since the epoch).
+    pub fn on_event_at(&mut self, e: &TurnEvent, now: u128) {
         match e {
             TurnEvent::ToolCall { id, name, input } => {
                 if name == "Bash" {
                     self.shell = true;
+                    let s = |k: &str| input.get(k);
+                    self.runs.push((
+                        id.clone(),
+                        ShellRun {
+                            start: now,
+                            end: None,
+                            command: s("command")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            background: s("run_in_background")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
+                        },
+                    ));
                 }
                 if EDIT_TOOLS.contains(&name.as_str()) {
                     self.calls.insert(id.clone(), (name.clone(), input.clone()));
@@ -98,6 +184,11 @@ impl Collector {
                 is_error,
                 ..
             } => {
+                // A failed shell command may still have written: its
+                // window closes either way.
+                if let Some((_, r)) = self.runs.iter_mut().find(|(i, _)| i == tool_use_id) {
+                    r.end.get_or_insert(now);
+                }
                 let Some((name, input)) = self.calls.remove(tool_use_id) else {
                     return;
                 };
@@ -150,6 +241,16 @@ impl Collector {
     /// Everything that changed: the edit calls, then what the shell moved
     /// (`before` and `after` both present) that no call names.
     pub fn finish(self, workspace: &Path, shell: Option<(&Snapshot, &Snapshot)>) -> Vec<Change> {
+        self.finish_at(workspace, shell, now_ns())
+    }
+
+    /// [`Collector::finish`] at `now` (ns): a shell call still open ends there.
+    pub fn finish_at(
+        self,
+        workspace: &Path,
+        shell: Option<(&Snapshot, &Snapshot)>,
+        now: u128,
+    ) -> Vec<Change> {
         let mut out: Vec<Change> = Vec::new();
         let mut seen: Vec<PathBuf> = Vec::new();
         for (path, (added, removed, how)) in self.edits {
@@ -170,6 +271,18 @@ impl Collector {
             for c in before.diff(after) {
                 let abs = absolute(workspace, &c.path);
                 if seen.contains(&abs) {
+                    continue;
+                }
+                // Item 1291: only what one of its own shell calls wrote.
+                let mtime = match c.how {
+                    How::Deleted => None,
+                    _ => stat(&abs).map(|(_, m)| m),
+                };
+                if !self
+                    .runs
+                    .iter()
+                    .any(|(_, r)| r.wrote(workspace, &abs, mtime, now))
+                {
                     continue;
                 }
                 out.push(Change {
@@ -427,6 +540,24 @@ mod tests {
         });
     }
 
+    /// A shell call opened now; `close` ends it.
+    fn bash_open(c: &mut Collector, id: &str, input: serde_json::Value) {
+        c.on_event(&TurnEvent::ToolCall {
+            id: id.into(),
+            name: "Bash".into(),
+            input,
+        });
+    }
+
+    fn bash_close(c: &mut Collector, id: &str) {
+        c.on_event(&TurnEvent::ToolResult {
+            tool_use_id: id.into(),
+            name: "Bash".into(),
+            content: String::new(),
+            is_error: false,
+        });
+    }
+
     #[test]
     fn edit_calls_are_listed_with_their_lines_and_a_failed_one_is_not() {
         let ws = Path::new("/w");
@@ -514,13 +645,14 @@ mod tests {
         std::fs::create_dir_all(ws.join("node_modules")).unwrap();
         let before = Snapshot::take(&ws).expect("a small folder is walked");
         assert!(!before.git);
+        let mut c = Collector::new();
+        bash_open(&mut c, "1", json!({"command": "rm gone.txt; ./update"}));
         std::fs::remove_file(ws.join("gone.txt")).unwrap();
         std::fs::write(ws.join("moved.txt"), "one\ntwo\nthree").unwrap();
         std::fs::write(ws.join("made.txt"), "a\nb").unwrap();
         std::fs::write(ws.join("node_modules/skip.js"), "x").unwrap();
+        bash_close(&mut c, "1");
         let after = Snapshot::take(&ws).unwrap();
-        let mut c = Collector::new();
-        call(&mut c, "1", "Bash", json!({"command": "…"}), true);
         assert!(c.ran_shell());
         let mut out = c.finish(&ws, Some((&before, &after)));
         out.sort_by(|a, b| a.path.cmp(&b.path));
@@ -564,13 +696,14 @@ mod tests {
         std::fs::write(ws.join("dirty.txt"), "d\ne\n").unwrap();
         let before = Snapshot::take(&ws).unwrap();
         assert!(before.git);
+        let mut c = Collector::new();
+        bash_open(&mut c, "1", json!({"command": "…"}));
         // The shell: a.txt +1 −1, b.txt edited by a call too, a new file.
         std::fs::write(ws.join("a.txt"), "1\n2\nthree\n").unwrap();
         std::fs::write(ws.join("b.txt"), "y\n").unwrap();
         std::fs::write(ws.join("new.txt"), "n1\nn2\n").unwrap();
+        bash_close(&mut c, "1");
         let after = Snapshot::take(&ws).unwrap();
-        let mut c = Collector::new();
-        call(&mut c, "1", "Bash", json!({"command": "…"}), true);
         let b = ws.join("b.txt").display().to_string();
         call(
             &mut c,
@@ -592,6 +725,92 @@ mod tests {
                 ("b.txt", How::Edited, Some(1), Some(1)),
                 ("new.txt", How::Shell, Some(2), Some(0)),
             ]
+        );
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    /// Item 1291: a file another chat wrote while the aside ran — but not
+    /// inside any of the aside's own shell calls — is never the aside's.
+    #[test]
+    fn a_file_changed_outside_the_asides_own_shell_calls_is_not_credited() {
+        let ws = scratch("other-chat");
+        std::fs::write(ws.join("budget.xlsx"), "v1").unwrap();
+        std::fs::write(ws.join("mine.txt"), "a").unwrap();
+        let before = Snapshot::take(&ws).unwrap();
+        let mut c = Collector::new();
+        // His other chat writes in the same folder before the aside's call…
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(ws.join("budget.xlsx"), "v2, longer").unwrap();
+        let other_at = stat(&ws.join("budget.xlsx")).unwrap().1;
+        // …the aside's own call runs well after (past the slack)…
+        let t0 = other_at + SLACK + 1_000_000_000;
+        c.on_event_at(
+            &TurnEvent::ToolCall {
+                id: "1".into(),
+                name: "Bash".into(),
+                input: json!({"command": "./tool"}),
+            },
+            t0,
+        );
+        c.on_event_at(
+            &TurnEvent::ToolResult {
+                tool_use_id: "1".into(),
+                name: "Bash".into(),
+                content: String::new(),
+                is_error: false,
+            },
+            t0 + 5_000_000_000,
+        );
+        let after = Snapshot::take(&ws).unwrap();
+        let out = c.finish_at(&ws, Some((&before, &after)), t0 + 6_000_000_000);
+        assert!(
+            out.iter().all(|x| x.path != "budget.xlsx"),
+            "another chat's file was credited: {out:?}"
+        );
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    /// A long call credits only files its command names; a deleted file
+    /// (no mtime) only when some command names it.
+    #[test]
+    fn a_long_call_and_a_deletion_need_the_command_to_name_the_file() {
+        let ws = scratch("long");
+        std::fs::write(ws.join("named.txt"), "a").unwrap();
+        std::fs::write(ws.join("stranger.txt"), "a").unwrap();
+        std::fs::write(ws.join("gone.txt"), "a").unwrap();
+        std::fs::write(ws.join("vanished.txt"), "a").unwrap();
+        let before = Snapshot::take(&ws).unwrap();
+        std::fs::write(ws.join("named.txt"), "ab").unwrap();
+        std::fs::write(ws.join("stranger.txt"), "ab").unwrap();
+        std::fs::remove_file(ws.join("gone.txt")).unwrap();
+        std::fs::remove_file(ws.join("vanished.txt")).unwrap();
+        let after = Snapshot::take(&ws).unwrap();
+        let at = stat(&ws.join("named.txt")).unwrap().1;
+        let mut c = Collector::new();
+        let start = at - LONG_CALL;
+        c.on_event_at(
+            &TurnEvent::ToolCall {
+                id: "1".into(),
+                name: "Bash".into(),
+                input: json!({"command": "make && sed -i '' x named.txt && rm gone.txt"}),
+            },
+            start,
+        );
+        c.on_event_at(
+            &TurnEvent::ToolResult {
+                tool_use_id: "1".into(),
+                name: "Bash".into(),
+                content: String::new(),
+                is_error: true,
+            },
+            at + 1_000_000_000,
+        );
+        let mut out = c.finish_at(&ws, Some((&before, &after)), at + 2_000_000_000);
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+        let got: Vec<(&str, How)> = out.iter().map(|x| (x.path.as_str(), x.how)).collect();
+        assert_eq!(
+            got,
+            vec![("gone.txt", How::Deleted), ("named.txt", How::Shell)]
         );
         let _ = std::fs::remove_dir_all(&ws);
     }
