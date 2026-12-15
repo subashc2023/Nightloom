@@ -35,6 +35,8 @@
   });
   $effect(() => viewSet(untrack(() => allKey), all, false));
   const view = $derived(foldDiff(diff.lines, all));
+  // 1268: lines past the folded view fade in when opened (the aside card's open motion).
+  const foldedCount = $derived(foldDiff(diff.lines, false).shown.length);
   const where = $derived(shortPath(diff.path));
 </script>
 
@@ -60,7 +62,7 @@
         {#if line.sep}
           <div class="ed-line sep" aria-hidden="true">⋯</div>
         {:else}
-          <div class="ed-line {line.kind}" role="row">
+          <div class="ed-line {line.kind}" class:rev={all && k >= foldedCount} role="row">
             <span class="ed-mark" aria-hidden="true">{line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}</span
             ><span class="ed-text">{line.text}</span>
           </div>
@@ -69,10 +71,10 @@
     </div>
     {#if view.hidden > 0}
       <button class="ed-more" onclick={() => (all = true)}>
-        Show all {diff.lines.length} lines ({view.hidden} more)
+        <span>Show all {diff.lines.length} lines <span class="ed-more-n">· {view.hidden} more</span></span><span class="ed-caret">▾</span>
       </button>
     {:else if all}
-      <button class="ed-more" onclick={() => (all = false)}>Show fewer</button>
+      <button class="ed-more" onclick={() => (all = false)}><span>Show fewer</span><span class="ed-caret">▴</span></button>
     {/if}
   {/if}
 </div>
@@ -141,14 +143,16 @@
     font-family: var(--mono);
     font-size: 0.75rem;
     line-height: 1.45;
-    overflow-x: auto;
+    overflow-x: hidden;
     max-height: 32rem;
     overflow-y: auto;
   }
   .ed-line {
     display: flex;
-    white-space: pre;
-    min-width: max-content;
+    /* 1268: long lines wrap at the container (indent kept), never scroll sideways */
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    min-width: 0;
     width: 100%;
     color: var(--ink2, var(--ink));
   }
@@ -174,6 +178,8 @@
     opacity: 0.8;
   }
   .ed-text {
+    flex: 1 1 auto;
+    min-width: 0;
     padding-right: 12px;
   }
   .ed-empty {
@@ -181,19 +187,53 @@
     font-size: 0.75rem;
     color: var(--dim);
   }
+  /* 1268: the trace foot's Expand/Collapse affordance (mono, dim, caret; text lifts on hover). */
   .ed-more {
-    display: block;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
     width: 100%;
     text-align: left;
-    padding: 5px 10px;
-    font-size: 0.75rem;
-    color: var(--accent);
+    padding: 6px 10px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--dim);
     background: transparent;
     border: 0;
     border-top: 1px solid var(--line, var(--border));
     cursor: pointer;
+    transition: color 0.12s, background 0.12s;
   }
-  .ed-more:hover {
+  .ed-more-n {
+    opacity: 0.8;
+  }
+  .ed-caret {
+    flex: none;
+  }
+  .ed-more:hover,
+  .ed-more:focus-visible {
+    color: var(--text);
     background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+  .ed-more:active {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+  .ed-line.rev {
+    animation: ed-line-in 0.18s ease-out;
+  }
+  @keyframes ed-line-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ed-line.rev {
+      animation: none;
+    }
+    .ed-more {
+      transition: none;
+    }
   }
 </style>
