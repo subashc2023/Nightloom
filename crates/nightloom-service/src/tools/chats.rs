@@ -39,6 +39,8 @@ use super::blocking;
 use crate::store::index::{self, ChatIndex, Filter, Speaker};
 use crate::store::{self, SessionMatch, StoreError};
 
+mod asides;
+
 /// Where the chats live, for the two tools to look through.
 ///
 /// Passed in rather than discovered, the way `Remember` takes its config
@@ -133,8 +135,9 @@ const SEARCH_DESC: &str = "Find which of the user's other chats are about someth
      it continues from (each started from the one before when it filled up) and any that \
      continue it, which are one long conversation cut into pieces — with no recency discount, \
      each line labelled by how many hand-offs back it is; give session to search the chain of \
-     another chat instead. When you use something you found, cite the chat by its title and \
-     date.";
+     another chat instead. The chats' asides (side threads the user opened inside a chat) are \
+     searched too and listed after the chats; read_chat's aside reads one. When you use \
+     something you found, cite the chat by its title and date.";
 
 const READ_DESC: &str = "Read part of one of the user's other chats, found with search_chats. \
      session is the short id from a result line. With query, returns a window of the \
@@ -145,7 +148,8 @@ const READ_DESC: &str = "Read part of one of the user's other chats, found with 
      never included. max_chars bounds the window (default 6000, at most 20000) — ask for more \
      only when the passage is long, and call again with a different query rather than paging \
      through a whole chat. The first line names the chat's title and date: cite both when you \
-     quote or rely on what you read.";
+     quote or rely on what you read. aside N (from an aside line, or this tool's header) reads \
+     that aside of the chat instead, with turn counting its exchanges.";
 
 /// The `search_chats` tool.
 pub struct SearchChats {
@@ -472,9 +476,20 @@ fn search(
             .then_with(|| b.modified.cmp(&a.modified))
     });
     hits.truncate(limit);
+    let aside_lines = asides::section(
+        &covered,
+        asides::Match::Words(&words),
+        query,
+        opts,
+        None,
+        limit,
+    );
 
     if hits.is_empty() {
-        return Ok(nothing(&format!("{where_}{}", opts.said()), query, scope));
+        return Ok(match aside_lines {
+            Some(a) => only_asides(&format!("{where_}{}", opts.said()), query, &a),
+            None => nothing(&format!("{where_}{}", opts.said()), query, scope),
+        });
     }
     let shown = hits.len();
     let mut out = format!(
@@ -492,7 +507,16 @@ fn search(
     for hit in &hits {
         hit.line(&mut out, &words, opts);
     }
+    out.push_str(&aside_lines.unwrap_or_default());
     Ok(out)
+}
+
+/// A search whose words no chat's own conversation says but an aside does
+/// (item 1267).
+fn only_asides(where_: &str, query: &str, asides: &str) -> String {
+    format!(
+        "no chat in {where_} mentions {query:?} in its own conversation, but asides do.\n{asides}"
+    )
 }
 
 /// Each chain chat's label by file name (item 737).
@@ -698,7 +722,18 @@ fn search_chain(
         );
     }
     let (ranked, total) = index.rank_among(query, limit, Utc::now(), opts.filter(Some(&only)));
+    let aside_lines = asides::section(
+        &[(dir, None)],
+        asides::Match::Words(&words),
+        query,
+        opts,
+        Some((&only, &places)),
+        limit,
+    );
     if ranked.is_empty() {
+        if let Some(a) = aside_lines {
+            return Ok(only_asides(&format!("{where_}{}", opts.said()), query, &a));
+        }
         return Ok(format!(
             "no chat in {where_}{} mentions {query:?}. Try different or fewer words, or scope: \
              project for the other chats.",
@@ -722,6 +757,7 @@ fn search_chain(
         let place = file_name(&r.path).and_then(|f| places.get(&f).cloned());
         Hit::of(r, None, place).line(&mut out, &words, opts);
     }
+    out.push_str(&aside_lines.unwrap_or_default());
     Ok(out)
 }
 
@@ -912,9 +948,21 @@ fn substring(
     // Each directory came back newest first; across several they have to be
     // merged, and the sort is stable so ties keep their order.
     hits.sort_by_key(|(m, _)| std::cmp::Reverse(m.summary.modified));
+    let folded = query.to_lowercase();
+    let aside_lines = asides::section(
+        covered,
+        asides::Match::Text(&folded),
+        query,
+        Opts::default(),
+        None,
+        limit,
+    );
 
     if hits.is_empty() {
-        return Ok(nothing(where_, query, scope));
+        return Ok(match aside_lines {
+            Some(a) => only_asides(where_, query, &a),
+            None => nothing(where_, query, scope),
+        });
     }
     let total = hits.len();
     let shown = total.min(limit);
@@ -948,6 +996,7 @@ fn substring(
             relabel(&found.excerpt),
         ));
     }
+    out.push_str(&aside_lines.unwrap_or_default());
     Ok(out)
 }
 
@@ -1050,6 +1099,10 @@ impl Tool for ReadChat {
                     "neighbours": {
                         "type": "integer",
                         "description": "With turn: how many turns before and after it to include. Default 1, at most 5."
+                    },
+                    "aside": {
+                        "type": "integer",
+                        "description": "An aside's number (from an aside line of search_chats): read that aside of the chat instead of the chat."
                     }
                 },
                 "required": ["session"]
@@ -1085,8 +1138,9 @@ impl Tool for ReadChat {
                 .min(MAX_NEIGHBOURS);
             (at.saturating_sub(n), at + n)
         });
+        let aside = input["aside"].as_u64().map(|n| n as usize);
         let dirs = self.dirs.clone();
-        blocking(move || read(&dirs, &session, query.as_deref(), max_chars, turns)).await
+        blocking(move || read(&dirs, &session, query.as_deref(), max_chars, turns, aside)).await
     }
 }
 
@@ -1140,6 +1194,7 @@ fn read(
     query: Option<&str>,
     max_chars: usize,
     turns: Option<(usize, usize)>,
+    aside: Option<usize>,
 ) -> Result<String, String> {
     let path = resolve(dirs, prefix)?;
     // Refused by id as well as hidden from search: a model that has the id
@@ -1157,6 +1212,14 @@ fn read(
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?
         .into();
     let (summary, events) = store::scan(&path, modified).map_err(|e| e.to_string())?;
+    let title = match summary.label(TITLE_WIDTH) {
+        t if t.is_empty() => "(untitled)".to_string(),
+        t => t,
+    };
+    let threads = asides::threads_of(&path);
+    if let Some(n) = aside {
+        return read_aside(&summary.id, &title, &threads, n, query, max_chars, turns);
+    }
 
     // The same filter as the search, minus the title, which goes in the
     // header. A reply that was nothing but tool calls has no text and is
@@ -1174,12 +1237,8 @@ fn read(
         })
         .collect();
 
-    let title = match summary.label(TITLE_WIDTH) {
-        t if t.is_empty() => "(untitled)".to_string(),
-        t => t,
-    };
     let mut out = format!(
-        "chat {} · {title} · last active {} · {} messages{}\n\n",
+        "chat {} · {title} · last active {} · {} messages{}{}\n\n",
         short_id(&summary.id),
         modified.format("%Y-%m-%d"),
         messages.len(),
@@ -1191,6 +1250,11 @@ fn read(
             ),
             None => String::new(),
         },
+        match threads.len() {
+            0 => String::new(),
+            1 => " · 1 aside (read it with aside 1)".to_string(),
+            n => format!(" · {n} asides (read one with aside 1–{n})"),
+        },
     );
     if messages.is_empty() {
         out.push_str(if turns.is_some() {
@@ -1200,12 +1264,88 @@ fn read(
         });
         return Ok(out);
     }
+    window(&mut out, &messages, query, max_chars, "this chat")?;
+    Ok(out)
+}
 
+/// `read_chat` with `aside` (item 1267): that aside of the chat, its
+/// exchanges in order as user and assistant messages.
+fn read_aside(
+    chat: &str,
+    title: &str,
+    threads: &[asides::Thread],
+    n: usize,
+    query: Option<&str>,
+    max_chars: usize,
+    turns: Option<(usize, usize)>,
+) -> Result<String, String> {
+    let Some(th) = threads.iter().find(|t| t.number == n) else {
+        return Err(match threads.len() {
+            0 => format!("chat {} has no asides", short_id(chat)),
+            k => format!(
+                "chat {} has {k} aside{}, numbered 1–{k}; there is no aside {n}",
+                short_id(chat),
+                if k == 1 { "" } else { "s" }
+            ),
+        });
+    };
+    let total = th.exchanges.len();
+    let head = |who: &str, at: Option<DateTime<Utc>>| match at {
+        Some(at) => format!("{who} ({})", at.format("%Y-%m-%d %H:%M")),
+        None => who.to_string(),
+    };
+    let mut messages = Vec::new();
+    for (i, ex) in th.exchanges.iter().enumerate() {
+        if turns.is_some_and(|(a, b)| !(a..=b).contains(&i)) {
+            continue;
+        }
+        for (who, text) in [("user", &ex.question), ("assistant", &ex.answer)] {
+            if !text.trim().is_empty() {
+                messages.push(Message {
+                    head: head(who, ex.at),
+                    text: text.trim().to_string(),
+                });
+            }
+        }
+    }
+    let mut out = format!(
+        "aside {n} of {} in chat {} · \"{title}\" · {} · {} · {}\n\n",
+        threads.len(),
+        short_id(chat),
+        th.label,
+        match (th.open, th.closed_at) {
+            (true, _) => "open".to_string(),
+            (false, Some(at)) => format!("closed {}", at.format("%Y-%m-%d")),
+            (false, None) => "closed".to_string(),
+        },
+        match turns {
+            Some((a, b)) => format!("turns {}–{} of {total}", a + 1, (b + 1).min(total.max(1))),
+            None => format!("{total} turn{}", if total == 1 { "" } else { "s" }),
+        },
+    );
+    if messages.is_empty() {
+        out.push_str("(nothing was said in those turns)\n");
+        return Ok(out);
+    }
+    window(&mut out, &messages, query, max_chars, "this aside")?;
+    Ok(out)
+}
+
+/// The window of `messages` a read returns, appended to `out`: from the
+/// start, or centred on the first message with `query`; `what` names the
+/// conversation in the error for a query it does not hold.
+fn window(
+    out: &mut String,
+    messages: &[Message],
+    query: Option<&str>,
+    max_chars: usize,
+    what: &str,
+) -> Result<(), String> {
     // One string, with where each message starts in it, so the window can
     // be cut anywhere and still say whose words it opens in the middle of.
     let mut transcript = String::new();
     let mut starts = Vec::with_capacity(messages.len());
-    for m in &messages {
+    for m in messages {
         starts.push(transcript.len());
         transcript.push_str(&m.head);
         transcript.push_str(": ");
@@ -1220,7 +1360,7 @@ fn read(
         Some(q) => {
             let at = store::find_fold(&transcript, &q.to_lowercase()).ok_or_else(|| {
                 format!(
-                    "no message in this chat contains {q:?}; call read_chat without query to \
+                    "no message in {what} contains {q:?}; call read_chat without query to \
                      read from the start, or search_chats to find the chat that has it"
                 )
             })?;
@@ -1250,7 +1390,7 @@ fn read(
              need, or a larger max_chars, for more)\n"
         ));
     }
-    Ok(out)
+    Ok(())
 }
 
 /// The byte offset `n` characters before `at`, or the start of the text.
@@ -2122,5 +2262,219 @@ mod tests {
                 );
             }
         }
+    }
+
+    // ---- Item 1267: asides ----
+
+    /// Write a chat's Mac aside store, as the window writes it.
+    fn mac_asides(dir: &Path, id: &str, doc: Value) {
+        let ask = dir.join("ask").join(id);
+        crate::aside_store::write_asides(&ask, &doc).unwrap();
+    }
+
+    /// A phrase said only in an aside is found by search — on an aside
+    /// line naming the chat and the aside — and read_chat with that aside
+    /// returns its exchanges in order; the chat's own read names its asides.
+    #[tokio::test]
+    async fn an_aside_only_phrase_is_found_and_read_in_order() {
+        let (dirs, _) = dirs_for("chats-aside-found");
+        let id = logged(&dirs.active, "Garden plans", "what to plant", "beans", "");
+        mac_asides(
+            &dirs.active,
+            &id,
+            json!({
+                "v": 1,
+                "open": [{
+                    "uid": "u1", "quote": null,
+                    "turns": [{"question": "and the shed?", "answer": "paint it teal",
+                               "error": null, "cancelled": false}]
+                }],
+                "past": [{
+                    "key": "k1", "closedAt": 1_764_000_000_000_i64,
+                    "thread": {"quote": null, "turns": [
+                        {"question": "do quokkas eat beans?", "answer": "No, leaves.",
+                         "error": null, "cancelled": false, "at": "2026-11-24T10:00:00Z"},
+                        {"question": "and wombats?", "answer": "Grass, mostly.",
+                         "error": null, "cancelled": false, "at": "2026-11-24T10:05:00Z"}
+                    ]}
+                }]
+            }),
+        );
+
+        let search = SearchChats::new(dirs.clone());
+        let out = call(&search, json!({"query": "quokkas"})).await.unwrap();
+        assert!(
+            out.contains("in its own conversation, but asides do"),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!(
+                "{} aside 1 · aside in \"Garden plans\"",
+                short_id(&id)
+            )),
+            "{out}"
+        );
+        assert!(out.contains("user: do quokkas eat beans?"), "{out}");
+        // The open thread is aside 2; a chat hit and an aside hit together.
+        let out = call(&search, json!({"query": "teal beans"})).await.unwrap();
+        assert!(out.contains("Garden plans · "), "chat line: {out}");
+        assert!(out.contains(&format!("{} aside 2", short_id(&id))), "{out}");
+
+        let read = ReadChat::new(dirs.clone());
+        let out = call(&read, json!({"session": short_id(&id), "aside": 1}))
+            .await
+            .unwrap();
+        assert!(
+            out.starts_with(&format!("aside 1 of 2 in chat {}", short_id(&id))),
+            "{out}"
+        );
+        let q1 = out.find("user (2026-11-24").unwrap();
+        let a1 = out.find("No, leaves.").unwrap();
+        let q2 = out.find("and wombats?").unwrap();
+        let a2 = out.find("Grass, mostly.").unwrap();
+        assert!(q1 < a1 && a1 < q2 && q2 < a2, "{out}");
+        let out = call(
+            &read,
+            json!({"session": short_id(&id), "aside": 1, "turn": 2, "neighbours": 0}),
+        )
+        .await
+        .unwrap();
+        let body = out.split_once("\n\n").unwrap().1;
+        assert!(
+            !body.contains("quokkas") && body.contains("wombats"),
+            "{out}"
+        );
+        let out = call(&read, json!({"session": short_id(&id)}))
+            .await
+            .unwrap();
+        assert!(out.contains("2 asides (read one with aside 1–2)"), "{out}");
+        assert!(!out.contains("quokkas"), "the chat read is the chat: {out}");
+        let err = call(&read, json!({"session": short_id(&id), "aside": 3}))
+            .await
+            .unwrap_err();
+        assert!(err.contains("there is no aside 3"), "{err}");
+    }
+
+    /// An incognito chat's asides are as hidden as the chat; another
+    /// project's asides are out of the default scope and in scope all.
+    #[tokio::test]
+    async fn an_incognito_or_out_of_scope_chats_aside_is_not_found() {
+        let (dirs, other) = dirs_for("chats-aside-hidden");
+        let mut inc = Session::incognito(&dirs.active).unwrap();
+        inc.record_user("hello");
+        let elsewhere = logged(&other, "Elsewhere", "hi", "hello", "");
+        let doc = |word: &str| {
+            json!({"v": 1, "open": [{"uid": "u1", "quote": null, "turns": [
+                {"question": format!("tell me about {word}"), "answer": "ok",
+                 "error": null, "cancelled": false}]}], "past": []})
+        };
+        mac_asides(&dirs.active, &inc.id, doc("xylophones"));
+        mac_asides(&other, &elsewhere, doc("marimbas"));
+
+        let search = SearchChats::new(dirs.clone());
+        for scope in ["project", "all"] {
+            let out = call(&search, json!({"query": "xylophones", "scope": scope}))
+                .await
+                .unwrap();
+            assert!(!out.contains(&short_id(&inc.id)), "{scope}: {out}");
+            assert!(!out.contains("Asides"), "{scope}: {out}");
+        }
+        let out = call(&search, json!({"query": "marimbas"})).await.unwrap();
+        assert!(!out.contains(&short_id(&elsewhere)), "project scope: {out}");
+        let out = call(&search, json!({"query": "marimbas", "scope": "all"}))
+            .await
+            .unwrap();
+        assert!(
+            out.contains(&format!(
+                "{} aside 1 · [Other] aside in",
+                short_id(&elsewhere)
+            )),
+            "{out}"
+        );
+        let err = call(
+            &ReadChat::new(dirs),
+            json!({"session": short_id(&inc.id), "aside": 1}),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("that chat is incognito"), "{err}");
+    }
+
+    /// The Mac window's store, the phone exchanges the pull brought down
+    /// and this host's own away store are all searched, and an exchange two
+    /// of them hold is told once: by the Mac when its doc names the id, by
+    /// exchange id between the two away copies. One still answering is not
+    /// read.
+    #[tokio::test]
+    async fn mac_and_away_aside_stores_are_both_covered_without_duplicates() {
+        let base = super::super::test_dir("chats-aside-merge");
+        let active = base.join("projects").join("p1").join("sessions");
+        fs::create_dir_all(&active).unwrap();
+        let dirs = ChatDirs {
+            active: active.clone(),
+            all: vec![ChatDir {
+                name: "P1".into(),
+                dir: active.clone(),
+            }],
+        };
+        let id = logged(&active, "Merged", "hi", "hello", "");
+        mac_asides(
+            &active,
+            &id,
+            json!({"v": 1, "awaySeen": ["x1"], "past": [], "open": [{
+                "uid": "u1", "quote": null, "turns": [
+                    {"question": "first about narwhals", "answer": "tusks",
+                     "error": null, "cancelled": false, "awayId": "x1"}]}]}),
+        );
+        let turn = |id: &str, q: &str| json!({"id": id, "question": q, "answer": "an answer"});
+        fs::write(
+            active.join("ask").join(&id).join(crate::aside_store::AWAY_FILE),
+            json!({"v": 1, "chat": id, "threads": [{"key": "t1", "continues": "u1",
+                "turns": [turn("x1", "first about narwhals"), turn("x2", "then about pangolins")]}]})
+                .to_string(),
+        )
+        .unwrap();
+        let host = crate::aside_store::away_path(&base.join(crate::sync::STATE_DIR), &id);
+        let mut running = turn("x4", "still asking about axolotls");
+        running["asking"] = json!("another-process");
+        crate::aside_store::write_away(
+            &host,
+            &serde_json::from_value(json!({"v": 1, "chat": id, "threads": [{"key": "t9",
+                "turns": [turn("x2", "then about pangolins"), turn("x3", "lastly about okapis"),
+                          running]}]}))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let search = SearchChats::new(dirs.clone());
+        for (word, aside) in [("narwhals", 1), ("pangolins", 1), ("okapis", 2)] {
+            let out = call(&search, json!({"query": word})).await.unwrap();
+            let lines = out
+                .lines()
+                .filter(|l| l.starts_with(&format!("{} aside", short_id(&id))));
+            assert_eq!(lines.count(), 1, "{word}: {out}");
+            assert!(out.contains("1 mention"), "{word}: {out}");
+            assert!(
+                out.contains(&format!("{} aside {aside} ·", short_id(&id))),
+                "{word}: {out}"
+            );
+        }
+        let out = call(&search, json!({"query": "axolotls"})).await.unwrap();
+        assert!(!out.contains("Asides"), "{out}");
+
+        let read = ReadChat::new(dirs);
+        let out = call(&read, json!({"session": short_id(&id), "aside": 1}))
+            .await
+            .unwrap();
+        assert_eq!(out.matches("narwhals").count(), 2, "label + once: {out}");
+        assert_eq!(out.matches("pangolins").count(), 1, "{out}");
+        assert!(!out.contains("okapis"), "{out}");
+        let out = call(&read, json!({"session": short_id(&id), "aside": 2}))
+            .await
+            .unwrap();
+        assert!(
+            out.contains("lastly about okapis") && !out.contains("pangolins"),
+            "{out}"
+        );
     }
 }
