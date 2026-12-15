@@ -14,7 +14,8 @@ import { autoCompactDefaults, autoCompactNever, loadAutoCompactDefault, loadNeve
 import { NEVER_LABEL, floorForModel, neverTip, undoGoesTo, undoLabel, undoTip } from "../autoCompact";
 import { touchedUntil } from "../keepWarm";
 import { keepWarm } from "../keepWarm.svelte";
-import { cacheState, chipFace, newestReplySentAt, nextTickMs, ownModelCache, remainingText, sideCacheFor, stoppedUnsure } from "../cache";
+import { asideOwnCache, cacheState, chipFace, newestReplySentAt, nextTickMs, remainingText, sideCacheFor, stoppedUnsure } from "../cache";
+import { asideCarryTokens, carryNote } from "../asideCarry";
 import { cacheEstimate, lastReply, ratesFromPrice } from "../cacheCost";
 import { cacheRatesOf, loadCacheRates } from "../cacheRates.svelte";
 import { boxDraftTokens } from "../draftCost.svelte";
@@ -135,7 +136,7 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
     !column || (aside && !railChat)
       ? null
       : aside && railOwnModel
-        ? ownModelCache(aside.turns, now)
+        ? asideOwnCache(aside.turns, now, newestReplySentAt(app.events))
         : cacheState(app.events, now, railChat ? touchedUntil(keepWarm.byChat[railChat]) : null, asideReads(railChat, lastReply(app.events)?.model)),
   );
   // Item 959: as the composer's chip — a switch pending onto a model an
@@ -193,7 +194,10 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
   );
   const nextEst = $derived.by(() => {
     if (!cache) return null;
-    const est = cacheEstimate(app.events, app.connection?.engine === "claude-code" ? cacheRatesOf(nextModel) : ratesFromPrice(app.connection?.price), cache.warm, railDraft);
+    // Item 1266: an aside's own thread, re-sent and written again every question, as the composer's chip counts it.
+    const carry = aside ? asideCarryTokens(aside) : 0;
+    const raw = cacheEstimate(app.events, app.connection?.engine === "claude-code" ? cacheRatesOf(nextModel) : ratesFromPrice(app.connection?.price), cache.warm, railDraft + carry);
+    const est = raw && carry > 0 ? { ...raw, title: `${raw.title.split("\n")[0]}\n${carryNote(carry)}${railDraft > 0 ? " · and the draft" : ""}` } : raw;
     const p = pendingCost?.price.with;
     // 777's with-change price; 776's *Once cold* row still needs the cold figure.
     if (p != null) return { usd: p, title: `With the pending change · ${pendingCost!.title}`, cold: est?.cold ?? null };

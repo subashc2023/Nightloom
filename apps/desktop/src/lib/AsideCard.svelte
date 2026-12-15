@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { asideCarryTokens, carryNote } from "./asideCarry";
   import { chatLabel } from "./chatLabel";
   import { tip } from "./tip";
   import { renderReply } from "./markdown";
@@ -167,6 +168,11 @@
   }
   const miniLabel = $derived(asideLabel(aside, 40));
   const last = $derived(aside.turns[aside.turns.length - 1] ?? null);
+  /** Item 1266: its own exchanges, re-sent and written again with every question (the composer's chip prices them). */
+  const carryTip = $derived.by(() => {
+    const n = asideCarryTokens(aside ?? null);
+    return n > 0 ? `\n${carryNote(n).replace("Includes this aside's own", "The next question re-sends its own")}` : "";
+  });
   /** The chat the thread belongs to: the panel's, else the open one. */
   const owner = $derived(panel ? session : app.activeSessionId);
   const readOnly = $derived(panel && session !== app.activeSessionId);
@@ -654,7 +660,7 @@
     {#if last && last.answer !== null && last.cacheRead > 0}
       <!-- Short (backlog 358): the long "188,342 read from cache" lost the
            head's room and drew as "1…"; the full count is its tip. -->
-      <span class="ns-chip mono aside-cache" use:tip={`${last.cacheRead.toLocaleString()} tokens read from cache`}
+      <span class="ns-chip mono aside-cache" use:tip={`${last.cacheRead.toLocaleString()} tokens read from cache${carryTip}`}
         >{fmtTokens(last.cacheRead)}<span class="head-word">{" "}cached</span></span
       >
     {/if}

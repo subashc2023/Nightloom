@@ -103,12 +103,13 @@ describe("item 904 — every next-send figure carries the draft", () => {
     expect(chip.tip).toContain("Includes this draft's ~4.5k tokens");
   });
   it("is wired at every surface: the composer (chat and aside), the rail, the toast, the phone", () => {
-    expect(composer).toContain("cacheEstimate(app.events, targetRates, cache.warm && !modelSwitch, draftTokens)");
+    // Item 1266: an aside's own re-sent thread rides with the draft.
+    expect(composer).toContain("cacheEstimate(app.events, targetRates, cache.warm && !modelSwitch, draftTokens + asideCarry)");
     expect(composer).toContain("chipCosts(wwUsage, targetRates, modelSwitch, draftTokens)");
     expect(composer).toMatch(/sideWarm: !!sideCache,\s+draftTokens,/);
     expect(composer).toContain("chatCache.warm, !!side, draftTokens)");
     expect(rail).toContain("boxDraftTokens(aside ? asideDraftKey(aside) : draftKey(");
-    expect(rail).toContain("cache.warm, railDraft)");
+    expect(rail).toContain("cache.warm, railDraft + carry)");
     expect(rail).toContain("draftTokens: railDraft");
     expect(topBar).toContain("boxDraftTokens(app.activeSessionId, app.connection?.engine)");
     expect(remote).toContain('phoneCache(lastReplyHere, warmUntil, now, chipRates, photoTokens + draftSendTokens(draft, [], "claude-code"))');

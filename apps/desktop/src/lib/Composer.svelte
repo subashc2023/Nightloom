@@ -54,12 +54,13 @@
     asideSinceCold,
     coldEitherWay,
     chipFace,
-    ownModelCache,
+    asideOwnCache,
     newestReplySentAt,
     sideCacheFor,
     stoppedUnsure,
   } from "./cache";
   import { asideFigures } from "./asideFigures";
+  import { asideCarryTokens, carryNote } from "./asideCarry";
   import { cacheEstimate, lastReply, ratesFromPrice } from "./cacheCost";
   import { lossTipText } from "./shortTip";
   import { cacheRatesOf, loadCacheRates } from "./cacheRates.svelte";
@@ -4362,9 +4363,12 @@
     floating || (aside && !kwChat)
       ? null
       : aside && asideOwnModel
-        ? ownModelCache(aside.turns, now)
+        ? asideOwnCache(aside.turns, now, newestReplySentAt(app.events))
         : cacheState(app.events, now, touchedUntil(kw), asideReads(kwChat, lastReply(app.events)?.model)),
   );
+  /** Item 1266: what the aside's next question re-sends of its own (its earlier exchanges, as text), written again
+   *  every question: priced into the chip's next-send figure. */
+  const asideCarry = $derived(aside ? asideCarryTokens(aside) : 0);
   /** Item 959: the chat's own composer with a switch to another model
    *  pending, where an aside on that model wrote the chat's prefix there
    *  (`sideCacheFor`): the next send reads it, so the chip shows that
@@ -4402,7 +4406,9 @@
   const nextEst = $derived.by(() => {
     if (!cache) return null;
     // Item 902: a pending model switch writes everything, warm or not.
-    const est = cacheEstimate(app.events, targetRates, cache.warm && !modelSwitch, draftTokens);
+    const raw = cacheEstimate(app.events, targetRates, cache.warm && !modelSwitch, draftTokens + asideCarry);
+    // Item 1266: an aside's own thread rides in that figure; its line says so (the draft's after it).
+    const est = raw && asideCarry > 0 ? { ...raw, title: `${raw.title.split("\n")[0]}\n${carryNote(asideCarry)}${draftTokens > 0 ? " · and the draft" : ""}` } : raw;
     if (!est || cache.warm || !coldPending) return est;
     // Item 933: cold already, so nothing is lost — `cold either way ≈ $X`.
     return { ...est, line: coldEitherWay(est.line) };
@@ -4640,7 +4646,7 @@
     if (!cache) return `${share ?? "Cache"} · no timer: this chat's last turn predates cache timing`;
     // Item 786: what a stop or an aside left, in the chip's two lines.
     if (face === "unknown") return `Unknown until the next send (a stopped turn)\n${nextEst?.title ?? "Cold, the next send writes it again"}`;
-    if (!cache.warm && aside && asideOwnModel) return `Own model · no cache from the chat\n${nextEst?.title ?? "The next answer writes it"}`;
+    if (!cache.warm && aside && asideOwnModel) return `Own model · ${"chatMoved" in cache && cache.chatMoved ? "cold: the chat moved on since its last answer" : "no cache from the chat"}\n${nextEst?.title ?? "The next answer writes it"}`;
     // Item 933: every aside's reads (no chat model) — one on another model kept its own copy.
     if (!cache.warm && !aside && asideSinceCold(cache, asideReads(kwChat))) return `${ASIDE_COLD_TIP}\n${nextEst?.title ?? "The next send writes it again"}`;
     if (!cache.warm) return nextEst?.title ?? "Cache cold · the next send writes it again";

@@ -49,6 +49,8 @@
     cache?: string | null;
     /** Wave O: the chat chip's price (`next ≈ $0.37 · cold ≈ $4.32`), or null. */
     price?: string | null;
+    /** Item 1266: the tokens the next ask re-sends of its own thread (in `price` already); 0 or none for a new one. */
+    carry?: number | null;
     /** Resolves true when the Mac took the question. */
     onask: (text: string) => Promise<boolean>;
     onstop: () => void;
@@ -59,7 +61,7 @@
     /** Item 1217: the card this aside waits on (a secret it asks for), drawn while it answers. */
     waitCard?: Snippet;
   }
-  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, onask, onstop, oncopy, toolBox = undefined, waitCard = undefined }: Props = $props();
+  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, onask, onstop, oncopy, toolBox = undefined, waitCard = undefined }: Props = $props();
 
   /** Item 1201: an answer's words and calls in the order they happened (the chat's `liveSegments`). */
   const segsOf = (answer: string, tools: ToolRow[] | undefined) => liveSegments({ text: answer, tools: tools ?? [], compacted: false });
@@ -176,7 +178,7 @@
 <div class="as-title">Ask aside</div>
 <div class="as-sub">Beside “{title}” — the answer stays out of the chat.</div>
 <!-- Item 786: the chat's cache, as its header line reads it — the aside reads the same. -->
-{#if available && cache}<div class="as-cache" class:cold={cache === "cold"}>cache <b>{cache === "cold" ? "cold" : cache}</b>{cache === "cold" ? " · the ask writes it again" : " left"}{#if price}<span class="as-price">{" · "}{price}</span>{/if}</div>{/if}
+{#if available && cache}<div class="as-cache" class:cold={cache === "cold"}>cache <b>{cache === "cold" ? "cold" : cache}</b>{cache === "cold" ? " · the ask writes it again" : " left"}{#if price}<span class="as-price">{" · "}{price}</span>{/if}{#if carry && carry > 0}<span class="as-price">{" · incl. this aside's own ~"}{carry >= 1000 ? `${(carry / 1000).toFixed(carry >= 10_000 ? 0 : 1)}k` : carry}{", re-sent each ask"}</span>{/if}</div>{/if}
 {#if !available}
   <p class="as-note">{missingSentence(host, "This Mac's Nightloom is older than the phone page: update it to ask asides from here.")}</p>
 {:else}

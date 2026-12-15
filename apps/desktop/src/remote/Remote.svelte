@@ -69,6 +69,8 @@
     type CouncilSend,
     type NoteScope,
     type PastAside,
+    type AsideThread,
+    type AsideRow,
     type SearchResult,
     type SearchScope,
     type ChatAction,
@@ -221,6 +223,7 @@
   import { applyLook, cacheLeft, contextLine, hostLook, kTokens, loadLook, saveLook, type Look } from "./look";
   // Wave O: the cache chip's price and tooltip, as the Mac's.
   import { newestReply, phoneCache } from "./cacheChip";
+  import { phoneCarryTokens } from "../lib/asideCarry";
   import { draftSendTokens } from "../lib/draftCost";
   import type { CacheRatesWire } from "../lib/cachePrice";
   import ContextDial from "../lib/ContextDial.svelte";
@@ -531,6 +534,8 @@
   /** Item 1217: the card each aside waits on, by its exchange's number (the Mac's `aside-ask`, relayed). */
   let asideCards = $state<Record<number, ApprovalRequest>>({});
   let asidePast = $state<PastAside[] | null>(null);
+  /** Item 1266: the sheet's thread list as the host sent it, for what the next ask re-sends. */
+  let asideList = $state<(AsideThread | AsideRow)[] | null>(null);
   /** Deltas whose exchange this page has not been told the number of yet
    *  (one can arrive a moment before the 202 does; 2A's note): kept a few
    *  seconds, then dropped — the end's whole answer heals any gap. */
@@ -833,8 +838,10 @@
     ),
   );
   const chip = $derived(phoneCache(lastReplyHere, warmUntil, now, chipRates, photoTokens + draftSendTokens(draft, [], "claude-code")));
-  /** The aside sheet's price: the chat box's draft does not go with an ask. */
-  const asideChip = $derived(phoneCache(lastReplyHere, warmUntil, now, chipRates));
+  /** Item 1266: what the sheet's next ask re-sends of its own thread (written again every question). */
+  const asideCarry = $derived(phoneCarryTokens(asideList));
+  /** The aside sheet's price: the chat box's draft does not go with an ask; the thread it continues does (1266). */
+  const asideChip = $derived(phoneCache(lastReplyHere, warmUntil, now, chipRates, asideCarry));
   /** The chip's tooltip, shown by a tap on it (a phone has no hover). */
   let chipTip = $state(false);
   let chipTipTimer: ReturnType<typeof setTimeout> | undefined;
@@ -3460,6 +3467,7 @@
     if (!chatId) return;
     asideProblem = null;
     asidePast = null;
+    asideList = null;
     sheet = "aside";
     await readAsidePast(chatId);
   }
@@ -3475,7 +3483,10 @@
         const live = askingFromList(chat, list);
         if (live && live.seq !== cur?.seq) asides = { ...asides, [chat]: live };
       }
-      if (chatId === chat) asidePast = pastAsides(list, asides[chat]?.seq ?? null);
+      if (chatId === chat) {
+        asidePast = pastAsides(list, asides[chat]?.seq ?? null);
+        asideList = list;
+      }
     } catch {
       // A host without the list: the sheet leaves "Earlier asides" out.
     }
@@ -5458,6 +5469,7 @@
             problem={asideProblem}
             cache={warmUntil == null ? null : (cacheText ?? "cold")}
             price={asideChip?.price ?? null}
+            carry={asideCarry}
             onask={askAside}
             onstop={stopAside}
             oncopy={copy}

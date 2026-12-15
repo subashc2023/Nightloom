@@ -124,7 +124,9 @@
               : T.railFace === "unknown"
                 ? "Unknown until the next send (a stopped turn)"
                 : T.aside && T.railOwnModel
-                  ? "Own model · no cache from the chat"
+                  ? T.cache && "chatMoved" in T.cache && T.cache.chatMoved
+                    ? "Own model · cold: the chat moved on since its last answer"
+                    : "Own model · no cache from the chat"
                   : "Cache cold · the next send writes it again"}
           >
             <i class="s"></i><span>Cache {T.cacheLeft ? "warm" : T.railFace === "unknown" ? "unknown" : "cold"}</span><b class:sig={!!T.cacheLeft}>{T.cacheLeft ? `${T.cacheLeft} left` : "—"}</b>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { asideCarryTokens, carryNote } from "./asideCarry";
   import { chatLabel } from "./chatLabel";
   import { tip } from "./tip";
   import { asideFitRows } from "./asideFit";
@@ -56,6 +57,11 @@
   const open = $derived(session === app.activeSessionId);
   const asking = $derived(asideAsking(aside));
   const last = $derived(aside?.turns[aside.turns.length - 1] ?? null);
+  /** Item 1266: its own exchanges, re-sent and written again with every question (the composer's chip prices them). */
+  const carryTip = $derived.by(() => {
+    const n = asideCarryTokens(aside ?? null);
+    return n > 0 ? `\n${carryNote(n).replace("Includes this aside's own", "The next question re-sends its own")}` : "";
+  });
   // The tab this view is drawn in, for the Close's way back (item 266).
   const myTab = $derived(
     tabs
@@ -200,7 +206,7 @@
             <span class="aside-about"><Icon name="reply" size={11} />about {quoteLabel(aside.quote, "card")}</span>
           {/if}
           {#if last && last.answer !== null && last.cacheRead > 0}
-            <span class="aside-cache" use:tip={`${last.cacheRead.toLocaleString()} tokens read from cache`}
+            <span class="aside-cache" use:tip={`${last.cacheRead.toLocaleString()} tokens read from cache${carryTip}`}
               >{fmtTokens(last.cacheRead)} cached</span
             >
           {/if}
@@ -275,7 +281,7 @@
           {/if}
           <span class="aside-rule" aria-hidden="true"></span>
           {#if last && last.answer !== null && last.cacheRead > 0}
-            <span class="aside-cache" use:tip={`${last.cacheRead.toLocaleString()} tokens read from cache`}
+            <span class="aside-cache" use:tip={`${last.cacheRead.toLocaleString()} tokens read from cache${carryTip}`}
               >{fmtTokens(last.cacheRead)} cached</span
             >
           {/if}

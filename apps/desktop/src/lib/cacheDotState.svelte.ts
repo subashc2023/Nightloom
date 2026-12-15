@@ -1,4 +1,4 @@
-import { cacheFrom, cacheState, ownModelCache } from "./cache";
+import { asideOwnCache, cacheFrom, cacheState, newestReplySentAt } from "./cache";
 import { cacheDot, type CacheDot } from "./cacheDot";
 import { lastReply } from "./cacheCost";
 import { touchedUntil } from "./keepWarm";
@@ -83,5 +83,7 @@ export function asideDot(session: string, thread: number | null | undefined, now
   const own = !!aside.model && chatModel !== null && displayName(aside.model) !== chatModel;
   if (!own) return chatDot(session, now);
   if (!aside.turns.some((t) => t.readAt != null)) return null;
-  return cacheDot(ownModelCache(aside.turns, now), null, now, null, displayName(aside.model as string));
+  // Item 1266: cold once the chat has a reply after the aside's newest answer (its next question sends those turns).
+  const sent = session === app.activeSessionId ? newestReplySentAt(app.events) : Date.parse(app.sessions.find((s) => s.id === session)?.cache_sent_at ?? "");
+  return cacheDot(asideOwnCache(aside.turns, now, Number.isFinite(sent) ? sent : null), null, now, null, displayName(aside.model as string));
 }

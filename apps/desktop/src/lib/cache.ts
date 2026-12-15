@@ -296,6 +296,24 @@ export function ownModelCache(turns: readonly { readAt?: number }[], now: number
 }
 
 /**
+ * Item 1266: an aside on another model, its own answers' entry
+ * (`ownModelCache`) — but cold once the chat has a reply sent after the
+ * aside's newest answer. Every aside question forks the chat at its newest
+ * message, so the next one sends the chat's newer turns on the aside's
+ * model, where no entry holds them: the hour its last answer started does
+ * not cover them. `chatReplySentAt` is the chat's newest live reply's send
+ * time (ms), null when unknown (then the hour stands).
+ */
+export function asideOwnCache(turns: readonly { readAt?: number }[], now: number, chatReplySentAt: number | null | undefined): CacheState & { chatMoved?: boolean } {
+  const own = ownModelCache(turns, now);
+  let last: number | null = null;
+  for (const t of turns) if (t.readAt != null && (last === null || t.readAt > last)) last = t.readAt;
+  if (!own.warm || chatReplySentAt == null || last === null || chatReplySentAt <= last) return own;
+  const warmUntil = Math.min(own.warmUntil, chatReplySentAt);
+  return { ...own, warmUntil, remainingMs: Math.min(0, warmUntil - now), warm: false, chatMoved: true };
+}
+
+/**
  * Item 959 (933b's finding): an aside on model X of a chat, with the
  * tether off, writes the chat's prefix on X (`marksChat`, the backend's
  * fingerprint match: model plus the permission mode's tool text). A switch
