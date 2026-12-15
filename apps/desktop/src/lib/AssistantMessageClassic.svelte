@@ -206,7 +206,7 @@
                      097): a fact in the dim style, no pointer, nothing to
                      open — a button here did nothing, which is what he
                      saw. -->
-                <div class="arow static thinking hidden wide" use:tip={HIDDEN_THINKING_TITLE}>
+                <div class="arow static thinking hidden wide" use:tip={HIDDEN_THINKING_TITLE} use:thinkingArrival={{ at: seg.at, live: T.streaming && g.rows[0].i !== i }}>
                   <span class="ico"><Icon name="think" size={13} /></span>
                   <span class="name">thought · hidden by the model</span>
                   <span class="size">{T.thinkSize(i, seg)}</span>
@@ -229,7 +229,7 @@
                      accent with a glowing needle at its newest line; on done
                      the thread retracts and the icon turns once. -->
                 <div class="row-wrap" class:rm-live={T.streaming && !seg.done} class:rm-thought={bornT && seg.done}
-                  use:thinkingArrival={{ at: seg.at, live: T.streaming && !seg.done && g.rows[0].i !== i }}>
+                  use:thinkingArrival={{ at: seg.at, live: T.streaming && g.rows[0].i !== i }}>
                   <button
                     class="arow thinking"
                     class:wide={!summary}

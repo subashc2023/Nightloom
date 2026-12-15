@@ -9,7 +9,7 @@
   import type { Attachment } from "./types";
   import WaitAct from "./WaitAct.svelte";
   import FoldText from "./FoldText.svelte";
-  import { arrive as arriveFrom, fly, launchAt, QUEUED_CHANNEL, reducedMotion, takeHandOff, takeLaunch } from "./sendMotion";
+  import { arrive as arriveFrom, fly, forgoHandOff, launchAt, QUEUED_CHANNEL, reducedMotion, takeHandOff, takeLaunch } from "./sendMotion";
   import { handoff } from "./handoff.svelte";
   import { app } from "./state.svelte";
   import { agentsBeside, asideSendNow } from "./state.svelte";
@@ -364,8 +364,8 @@
           />
         {/if}
         {#if st !== "replying"}
-          <WaitAct icon="pencil" label="Edit" hint="take it back into the message box to change it" data-mt="edit" disabled={working} onclick={() => void run(() => editPending(chatKey, row!.id))} />
-          <WaitAct icon="x" label="Cancel" hint="do not send it (Undo in the toast brings it back)" data-mt="cancel" disabled={working} onclick={() => void run(() => cancelPending(chatKey, row!.id))} />
+          <WaitAct icon="pencil" label="Edit" hint="take it back into the message box to change it" data-mt="edit" disabled={working} onclick={() => void run(() => (forgoHandOff(row!.text), editPending(chatKey, row!.id)))} />
+          <WaitAct icon="x" label="Cancel" hint="do not send it (Undo in the toast brings it back)" data-mt="cancel" disabled={working} onclick={() => void run(() => (forgoHandOff(row!.text), cancelPending(chatKey, row!.id)))} />
         {/if}
     </div>
   {/if}
@@ -419,8 +419,8 @@
           >
         {/if}
         {#if st !== "replying"}
-        <button class="ns-btn ghost small" data-mt="edit" disabled={working} use:tip={"Take it back into the message box to change it"} onclick={() => void run(() => editPending(chatKey, row!.id))}>Edit</button>
-        <button class="ns-btn ghost small" data-mt="cancel" disabled={working} use:tip={"Do not send it (Undo in the toast brings it back)"} onclick={() => void run(() => cancelPending(chatKey, row!.id))}>Cancel</button>
+        <button class="ns-btn ghost small" data-mt="edit" disabled={working} use:tip={"Take it back into the message box to change it"} onclick={() => void run(() => (forgoHandOff(row!.text), editPending(chatKey, row!.id)))}>Edit</button>
+        <button class="ns-btn ghost small" data-mt="cancel" disabled={working} use:tip={"Do not send it (Undo in the toast brings it back)"} onclick={() => void run(() => (forgoHandOff(row!.text), cancelPending(chatKey, row!.id)))}>Cancel</button>
         {/if}
     </div>
   {/if}
