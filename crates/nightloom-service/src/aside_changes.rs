@@ -42,7 +42,7 @@ pub const SLACK: u128 = 2_000_000_000;
 /// A shell call longer than this (ns) is credited only with files it names.
 pub const LONG_CALL: u128 = 10 * 60 * 1_000_000_000;
 
-fn now_ns() -> u128 {
+pub fn now_ns() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos())
@@ -76,7 +76,17 @@ impl ShellRun {
     }
 
     /// Whether this call plausibly wrote `abs`, last changed at `mtime`.
-    fn wrote(&self, workspace: &Path, abs: &Path, mtime: Option<u128>, finish: u128) -> bool {
+    /// `busy`: other chats' turns in the same workspace (start, end ns) —
+    /// a call that overlapped one is credited only with files it names
+    /// (item 1292 review: B's file written during A's call is not A's).
+    fn wrote(
+        &self,
+        workspace: &Path,
+        abs: &Path,
+        mtime: Option<u128>,
+        finish: u128,
+        busy: &[(u128, u128)],
+    ) -> bool {
         let Some(m) = mtime else {
             return self.names(workspace, abs);
         };
@@ -87,7 +97,10 @@ impl ShellRun {
             self.end.unwrap_or(finish)
         };
         let inside = m + SLACK >= self.start && m <= end + SLACK;
-        let long = self.background || end.saturating_sub(self.start) > LONG_CALL;
+        let shared = busy
+            .iter()
+            .any(|&(s, e)| s <= end + SLACK && e + SLACK >= self.start);
+        let long = self.background || end.saturating_sub(self.start) > LONG_CALL || shared;
         inside && (!long || self.names(workspace, abs))
     }
 }
@@ -322,6 +335,20 @@ impl Collector {
         shell: Option<(&Snapshot, &Snapshot)>,
         now: u128,
     ) -> Vec<Change> {
+        self.finish_beside(workspace, shell, now, &[])
+    }
+
+    /// [`Collector::finish_at`], with `busy` the spans (start, end ns) of
+    /// other chats' turns in the same workspace ([`TurnSpans`]): a shell
+    /// call that overlapped one is credited only with files its command
+    /// names, as a long call is (item 1291's rule, for chat turns).
+    pub fn finish_beside(
+        self,
+        workspace: &Path,
+        shell: Option<(&Snapshot, &Snapshot)>,
+        now: u128,
+        busy: &[(u128, u128)],
+    ) -> Vec<Change> {
         let mut out: Vec<Change> = Vec::new();
         let mut seen: Vec<PathBuf> = Vec::new();
         for (path, (added, removed, how)) in self.edits {
@@ -352,7 +379,7 @@ impl Collector {
                 if !self
                     .runs
                     .iter()
-                    .any(|(_, r)| r.wrote(workspace, &abs, mtime, now))
+                    .any(|(_, r)| r.wrote(workspace, &abs, mtime, now, busy))
                 {
                     continue;
                 }
@@ -363,6 +390,53 @@ impl Collector {
             }
         }
         out
+    }
+}
+
+/// Item 1292 review: the chat turns running (or lately ended), by
+/// workspace — so a turn's shell look can tell when another chat's turn
+/// was writing in the same folder meanwhile.
+#[derive(Debug, Default)]
+pub struct TurnSpans {
+    next: u64,
+    spans: Vec<(u64, PathBuf, u128, Option<u128>)>,
+}
+
+/// An ended span is kept this long (ns) for turns that overlapped it.
+const SPAN_KEEP: u128 = 24 * 3600 * 1_000_000_000;
+
+impl TurnSpans {
+    pub const fn new() -> Self {
+        Self {
+            next: 0,
+            spans: Vec::new(),
+        }
+    }
+
+    /// A turn in `workspace` begins at `now`; its id for [`TurnSpans::end`].
+    pub fn begin(&mut self, workspace: &Path, now: u128) -> u64 {
+        self.next += 1;
+        self.spans
+            .retain(|s| s.3.is_none_or(|e| now.saturating_sub(e) <= SPAN_KEEP));
+        self.spans
+            .push((self.next, workspace.to_path_buf(), now, None));
+        self.next
+    }
+
+    /// Turn `id` ends at `now`: the other turns in its workspace that
+    /// overlapped it, as (start, end) — one still running ends at `now`.
+    pub fn end(&mut self, id: u64, now: u128) -> Vec<(u128, u128)> {
+        let Some(mine) = self.spans.iter_mut().find(|s| s.0 == id) else {
+            return Vec::new();
+        };
+        mine.3 = Some(now);
+        let (ws, start) = (mine.1.clone(), mine.2);
+        self.spans
+            .iter()
+            .filter(|s| s.0 != id && s.1 == ws)
+            .map(|s| (s.2, s.3.unwrap_or(now)))
+            .filter(|&(s, e)| s <= now && e >= start)
+            .collect()
     }
 }
 
@@ -839,6 +913,78 @@ mod tests {
             "another chat's file was credited: {out:?}"
         );
         let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    /// Item 1292 review: another chat's turn writing in the same folder
+    /// during this turn's own shell call — the call is credited only with
+    /// files its command names; without the other turn, both are its.
+    #[test]
+    fn a_call_beside_another_chats_turn_credits_only_files_it_names() {
+        let ws = scratch("beside");
+        std::fs::write(ws.join("named.txt"), "a").unwrap();
+        std::fs::write(ws.join("budget.xlsx"), "v1").unwrap();
+        let before = Snapshot::take(&ws).unwrap();
+        std::fs::write(ws.join("named.txt"), "ab").unwrap();
+        std::fs::write(ws.join("budget.xlsx"), "v2, longer").unwrap();
+        let after = Snapshot::take(&ws).unwrap();
+        let at = stat(&ws.join("budget.xlsx")).unwrap().1;
+        let run = || {
+            let mut c = Collector::new();
+            c.on_event_at(
+                &TurnEvent::ToolCall {
+                    id: "1".into(),
+                    name: "Bash".into(),
+                    input: json!({"command": "sed -i '' x named.txt"}),
+                },
+                at - 1_000_000_000,
+            );
+            c.on_event_at(
+                &TurnEvent::ToolResult {
+                    tool_use_id: "1".into(),
+                    name: "Bash".into(),
+                    content: String::new(),
+                    is_error: false,
+                },
+                at + 1_000_000_000,
+            );
+            c
+        };
+        let paths = |out: Vec<Change>| {
+            let mut p: Vec<String> = out.into_iter().map(|c| c.path).collect();
+            p.sort();
+            p
+        };
+        let alone = run().finish_beside(&ws, Some((&before, &after)), at + 2_000_000_000, &[]);
+        assert_eq!(paths(alone), vec!["budget.xlsx", "named.txt"]);
+        let other = [(at - 3_000_000_000, at + 3_000_000_000)];
+        let beside = run().finish_beside(&ws, Some((&before, &after)), at + 2_000_000_000, &other);
+        assert_eq!(paths(beside), vec!["named.txt"]);
+        // A turn that ended well before the call does not count.
+        let earlier = [(at - 60_000_000_000, at - 30_000_000_000)];
+        let after_it =
+            run().finish_beside(&ws, Some((&before, &after)), at + 2_000_000_000, &earlier);
+        assert_eq!(paths(after_it), vec!["budget.xlsx", "named.txt"]);
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    /// Item 1292 review: the spans a turn sees at its end — other turns in
+    /// its workspace that overlapped it, a running one up to now.
+    #[test]
+    fn turn_spans_name_the_other_turns_beside_one() {
+        let mut t = TurnSpans::new();
+        let a = Path::new("/w/a");
+        let b = Path::new("/w/b");
+        let early = t.begin(a, 10);
+        assert_eq!(t.end(early, 20), Vec::<(u128, u128)>::new());
+        let mine = t.begin(a, 30);
+        let running = t.begin(a, 40);
+        let elsewhere = t.begin(b, 45);
+        let done = t.begin(a, 50);
+        assert_eq!(t.end(done, 60), vec![(30, 60), (40, 60)]);
+        let _ = elsewhere;
+        assert_eq!(t.end(mine, 100), vec![(40, 100), (50, 60)]);
+        let _ = running;
+        assert_eq!(t.end(999, 100), Vec::<(u128, u128)>::new());
     }
 
     /// A long call credits only files its command names; a deleted file

@@ -22,6 +22,7 @@
  * toast's words are the phone's sentence.
  */
 import { dropPendingChange, hearsOthers, pendingRows, type PendingRow } from "./asideNotes.svelte";
+import { asideRecipient } from "./sharedChanges";
 import { activeCompact, compactBlock, compactNow, compactShown, compacting, hasAgentSession, undoCompact } from "./compactCc.svelte";
 import { contextOf as usageContext } from "./warmWrap";
 import { invoke } from "@tauri-apps/api/core";
@@ -1095,13 +1096,29 @@ export interface PendingReq {
 /** The rows, and whether the chat hears other chats' changes at all. For
  *  "next" with no thread to continue: none (a new thread's first question
  *  carries what the chat itself has not heard; its strip is the chat's). */
-export function phonePending(chat: string, req: PendingReq | null): { rows: PendingRow[]; sharing: boolean } {
-  const project = req?.project ?? (chat === app.activeSessionId ? (app.project?.id ?? null) : null);
+/** `project` is the chat's own, looked up by the host from where the chat
+ *  lives (review should-fix, 2026-12-15) — never the phone's `req.project`. */
+export function phonePending(chat: string, req: PendingReq | null, project: string | null): { rows: PendingRow[]; sharing: boolean } {
   const sharing = hearsOthers(chat);
   if (req?.aside !== "next") return { rows: pendingRows(chat, project), sharing };
   const on = [...asidesOf(chat)].reverse().find((a) => a.quote === null && !a.draft && a.turns.some((t) => t.partial.trim())) ?? null;
   if (!on?.uid) return { rows: [], sharing };
   return { rows: pendingRows(chat, project, { uid: on.uid, since: on.turns[0]?.startedAt ?? 0 }), sharing };
+}
+
+/** Item 1292 review: his × from the phone. The recipient must be the URL's
+ *  chat or one of its own aside threads (`aside:<uid>`), never another
+ *  chat's; a 775 note ("own") is keyed by the chat itself. */
+export function phoneDrop(chat: string, req: { recipient?: unknown; kind?: unknown; note?: unknown; path?: unknown } | null): void {
+  const r = req ?? {};
+  if (typeof r.recipient !== "string" || typeof r.note !== "string" || typeof r.path !== "string") throw new Error("no change named");
+  const kind = r.kind === "own" ? "own" : "shared";
+  const recipient = r.recipient;
+  const ok =
+    recipient === chat ||
+    (kind === "shared" && asidesOf(chat).some((a) => !!a.uid && asideRecipient(a.uid) === recipient));
+  if (!ok) throw new Error("that change is not this chat's");
+  dropPendingChange(recipient, kind, r.note, r.path);
 }
 
 export async function runSend(p: RemoteSendPayload): Promise<"sent" | "queued"> {
@@ -1285,18 +1302,16 @@ export async function installRemoteHandlers(): Promise<void> {
   });
   // Item 1292: the phone's strip — what the chat's next message (or a thread's next question) tells it changed beside
   // it, and his × on one of them. The rows and the store are this window's (the Mac app closed, the phone has none).
-  await listen<{ id: number; chat: string; req: PendingReq | null }>("remote-pending-changes", (e) => {
-    const { id, chat, req } = e.payload;
-    void answer(id, async () => phonePending(chat, req));
+  await listen<{ id: number; chat: string; req: PendingReq | null; project?: string | null }>("remote-pending-changes", (e) => {
+    const { id, chat, req, project } = e.payload;
+    void answer(id, async () => phonePending(chat, req, project ?? null));
   });
   await listen<{ id: number; chat: string; req: { recipient?: unknown; kind?: unknown; note?: unknown; path?: unknown } | null }>(
     "remote-drop-change",
     (e) => {
-      const { id, req } = e.payload;
+      const { id, chat, req } = e.payload;
       void answer(id, async () => {
-        const r = req ?? {};
-        if (typeof r.recipient !== "string" || typeof r.note !== "string" || typeof r.path !== "string") throw new Error("no change named");
-        dropPendingChange(r.recipient, r.kind === "own" ? "own" : "shared", r.note, r.path);
+        phoneDrop(chat, req);
         return {};
       });
     },

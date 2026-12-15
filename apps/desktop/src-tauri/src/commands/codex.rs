@@ -686,6 +686,14 @@ pub(crate) async fn send_codex(
     let _awake = power.acquire();
 
     let away_project = state.active().await.map(|p| p.id);
+    // Item 1292 review: a chat's changes are labelled with the chat's own
+    // project (a job's or background send's, as `send_agent`'s turn_project),
+    // not the window's active one.
+    let changes_project = if chat.is_some() {
+        project.clone()
+    } else {
+        away_project.clone()
+    };
     let log_dir = state.log_dir().await;
     let pending = *state.pending_mode.lock().await;
     let pending_kind = *state.pending_kind.lock().await;
@@ -761,6 +769,7 @@ pub(crate) async fn send_codex(
         let at = changes_workspace.clone();
         tokio::task::spawn_blocking(move || nightloom_service::aside_changes::Snapshot::take(&at))
     };
+    let span = super::turns::TurnSpan::begin(&changes_workspace);
     let engine = engine_for(&state, &chat_id, spec, Some(auto_compact));
     let approver = CodexApprover {
         pending: &state.gate.pending,
@@ -798,10 +807,11 @@ pub(crate) async fn send_codex(
     super::turns::emit_chat_changes(
         app.clone(),
         chat_id.clone(),
-        away_project.clone(),
+        changes_project,
         changes_workspace,
         Some(before_look),
         collector,
+        span,
     );
     if !sealed_before && let Some(failure) = session.write_failure() {
         let _ = app.emit("turn-notice", failure.summary());

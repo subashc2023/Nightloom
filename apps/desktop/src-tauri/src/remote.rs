@@ -517,6 +517,35 @@ impl DesktopHost {
         .flatten()
     }
 
+    /// Item 1292 review: the project `chat` itself lives in — the open one
+    /// when its log is in the open folder, else the project whose folder
+    /// holds it; `None` with no project, or found nowhere. Unlike
+    /// `project_of`, the open project is named too.
+    async fn own_project(&self, chat: &str) -> Option<String> {
+        let state = self.state_of();
+        let (active, projects) = {
+            let ws = state.workspaces.lock().await;
+            (
+                ws.active.as_ref().map(|p| p.id.clone()),
+                ws.registry.projects(),
+            )
+        };
+        let open_dir = state.log_dir().await;
+        let chat = chat.to_string();
+        crate::blocking(move || -> Result<Option<String>, String> {
+            if store::find_by_prefix(&open_dir, &chat).is_ok() {
+                return Ok(active);
+            }
+            Ok(projects
+                .into_iter()
+                .find(|p| store::find_by_prefix(&p.session_dir(), &chat).is_ok())
+                .map(|p| p.id))
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
     /// A window call addressed to one chat: `chat` and its project (when
     /// not the open one) go with `body`.
     async fn call_chat(
@@ -1047,9 +1076,12 @@ impl Host for DesktopHost {
         chat: &str,
         req: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
+        // Review should-fix: the rows are the chat's own project's, looked up
+        // here — never the phone's `req.project`.
+        let project = self.own_project(chat).await;
         self.call(
             "remote-pending-changes",
-            serde_json::json!({ "chat": chat, "req": req }),
+            serde_json::json!({ "chat": chat, "req": req, "project": project }),
             READ_WAIT,
         )
         .await

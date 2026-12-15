@@ -95,6 +95,7 @@ pub(crate) async fn send(
     let before_look = changes_workspace.clone().map(|at| {
         tokio::task::spawn_blocking(move || nightloom_service::aside_changes::Snapshot::take(&at))
     });
+    let span = changes_workspace.as_deref().map(TurnSpan::begin);
     let mut collector = nightloom_service::aside_changes::Collector::new();
     let mut on_event = |e: TurnEvent| {
         collector.on_event(&e);
@@ -116,7 +117,7 @@ pub(crate) async fn send(
     // agent turn's does.
     crate::away::after_turn(&app, away_project.as_deref());
     // Item 1292: its changed files, for the project's other chats.
-    if let Some(ws) = changes_workspace {
+    if let (Some(ws), Some(span)) = (changes_workspace, span) {
         emit_chat_changes(
             app.clone(),
             chat_id.clone(),
@@ -124,6 +125,7 @@ pub(crate) async fn send(
             ws,
             before_look,
             collector,
+            span,
         );
     }
     // On the transition only, which needs no flag to remember: a log seals
@@ -482,6 +484,7 @@ pub(crate) async fn send_agent(
         let at = changes_workspace.clone();
         tokio::task::spawn_blocking(move || nightloom_service::aside_changes::Snapshot::take(&at))
     };
+    let span = TurnSpan::begin(&changes_workspace);
     let env = DesktopTurnEnv {
         app: &app,
         state: &state,
@@ -518,6 +521,7 @@ pub(crate) async fn send_agent(
         changes_workspace,
         Some(before_look),
         collector,
+        span,
     );
     // Item 872 (845 review finding 11): his stage clicks this message
     // carried are given back for Home's next look when the model never
@@ -778,9 +782,48 @@ struct ChatChanges {
     changes: Vec<nightloom_service::aside_changes::Change>,
 }
 
+/// Item 1292 review: every chat turn's span in its workspace, so one
+/// turn's shell look knows when another chat's turn wrote there meanwhile.
+static TURN_SPANS: std::sync::Mutex<nightloom_service::aside_changes::TurnSpans> =
+    std::sync::Mutex::new(nightloom_service::aside_changes::TurnSpans::new());
+
+/// One chat turn's span, begun beside its before-look; ended by
+/// [`emit_chat_changes`], or on drop when the turn left early.
+pub(crate) struct TurnSpan(Option<u64>);
+
+impl TurnSpan {
+    pub(crate) fn begin(workspace: &Path) -> Self {
+        let now = nightloom_service::aside_changes::now_ns();
+        let mut t = TURN_SPANS.lock().unwrap_or_else(|p| p.into_inner());
+        Self(Some(t.begin(workspace, now)))
+    }
+
+    /// Ends it now: the other chats' turns that ran beside it.
+    fn finish(mut self) -> Vec<(u128, u128)> {
+        let Some(id) = self.0.take() else {
+            return Vec::new();
+        };
+        let now = nightloom_service::aside_changes::now_ns();
+        let mut t = TURN_SPANS.lock().unwrap_or_else(|p| p.into_inner());
+        t.end(id, now)
+    }
+}
+
+impl Drop for TurnSpan {
+    fn drop(&mut self) {
+        if let Some(id) = self.0.take() {
+            let now = nightloom_service::aside_changes::now_ns();
+            let mut t = TURN_SPANS.lock().unwrap_or_else(|p| p.into_inner());
+            let _ = t.end(id, now);
+        }
+    }
+}
+
 /// The look after (only when the turn ran a shell command), the list, and
 /// the event — spawned, so the turn returns as it would without it.
 /// Every engine's turn ends here (Claude Code, the API engine, Codex, Gemini).
+/// A shell call that overlapped another chat's turn in the same workspace
+/// is credited only with files its command names (review nit, 1291's rule).
 pub(crate) fn emit_chat_changes(
     app: AppHandle,
     chat: String,
@@ -788,8 +831,10 @@ pub(crate) fn emit_chat_changes(
     workspace: std::path::PathBuf,
     before: Option<tokio::task::JoinHandle<Option<nightloom_service::aside_changes::Snapshot>>>,
     collector: nightloom_service::aside_changes::Collector,
+    span: TurnSpan,
 ) {
     use nightloom_service::aside_changes::Snapshot;
+    let busy = span.finish();
     tauri::async_runtime::spawn(async move {
         let before = match before {
             Some(b) => b.await.ok().flatten(),
@@ -805,7 +850,12 @@ pub(crate) fn emit_chat_changes(
             }
             _ => None,
         };
-        let changes = collector.finish(&workspace, before.as_ref().zip(after.as_ref()));
+        let changes = collector.finish_beside(
+            &workspace,
+            before.as_ref().zip(after.as_ref()),
+            nightloom_service::aside_changes::now_ns(),
+            &busy,
+        );
         if !changes.is_empty() {
             let _ = app.emit(
                 "chat-changes",
