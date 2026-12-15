@@ -98,6 +98,7 @@ impl AgentSpec {
             prompt_suggestions: false,
             resume: None,
             fork_session: false,
+            resume_at: None,
             max_budget_usd: None,
             subagent_limits: None,
             max_turns: None,
@@ -1460,6 +1461,11 @@ impl AgentSpec {
             // Meaningless without a session to fork, so never sent alone.
             if self.fork_session {
                 a.push("--fork-session".into());
+                // Item 1265: a pinned aside re-forked where it branched.
+                if let Some(at) = self.resume_at.as_deref().filter(|u| !u.trim().is_empty()) {
+                    a.push("--resume-session-at".into());
+                    a.push(at.to_string());
+                }
             }
         }
         if let Some(budget) = self.max_budget_usd {

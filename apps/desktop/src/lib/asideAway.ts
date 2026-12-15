@@ -122,6 +122,9 @@ export function foldAway(open: Aside[], past: readonly PastAside[], seen: Set<st
       const at = stillAsking(target.turns[target.turns.length - 1]) ? target.turns.length - 1 : target.turns.length;
       target.turns.splice(at, 0, ...turns);
       target.away ??= thread.key;
+      // Item 1265: the Mac's saved session of this thread lacks the phone's exchanges — let go (the base stays), so
+      // its next question here re-forks where it branched and carries the whole thread as text once.
+      if (target.cli?.session) delete target.cli.session;
       if (target.minimized) target.newReply = true;
       for (const t of turns) if (t.awayId) seen.add(t.awayId);
       out.added += turns.length;

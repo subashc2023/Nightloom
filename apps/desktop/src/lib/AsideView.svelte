@@ -1,5 +1,6 @@
 <script lang="ts">
   import { asideCarryTokens, carryNote } from "./asideCarry";
+  import { asideMidTurnTip } from "./asideUpdates";
   import { chatLabel } from "./chatLabel";
   import { tip } from "./tip";
   import { asideFitRows } from "./asideFit";
@@ -193,7 +194,7 @@
           <span class="aside-kick">Aside</span>
           <!-- One line (358): an untitled chat is named by its whole first
                prompt; the tip carries all of it. -->
-          <span class="aside-view-of" use:tip={`An aside of “${chatName}”: answered from that chat's context, never part of it`}
+          <span class="aside-view-of" use:tip={`An aside of “${chatName}”: answered from that chat's context, never part of it${asideMidTurnTip(aside)}`}
             >of <em>{chatName}</em></span
           >
           {#if aside?.parent}
@@ -270,7 +271,7 @@
         <div class="aside-head-full" bind:this={fullEl} inert={showFolded} aria-hidden={showFolded}>
         <div class="aside-head-row">
           <span class="aside-kick">Aside</span>
-          <span class="aside-view-of" use:tip={`An aside of “${chatName}”: answered from that chat's context, never part of it`}
+          <span class="aside-view-of" use:tip={`An aside of “${chatName}”: answered from that chat's context, never part of it${asideMidTurnTip(aside)}`}
             >of <em>{chatName}</em></span
           >
           {#if aside?.parent}

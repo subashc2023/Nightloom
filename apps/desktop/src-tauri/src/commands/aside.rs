@@ -75,6 +75,11 @@ pub(crate) struct AsideResult {
     #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
     tool_images:
         std::collections::HashMap<String, nightloom_service::agent::cli_session::ToolResultImages>,
+    /// Items 1265 + 1266: a pinned thread's own session, where it branched,
+    /// its mode, and a notice when it lost its place. `None` for an
+    /// unpinned (legacy) aside, a ChatGPT or Gemini one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pin: Option<nightloom_service::agent::aside_pin::PinOut>,
 }
 
 /// A piece of an aside's answer as it streams (nightshift backlog 128):
@@ -188,6 +193,7 @@ pub(crate) async fn ask_aside(
     aside: Option<String>,
     council: Option<nightloom_service::council::CouncilRequest>,
     fork: Option<String>,
+    pin: Option<nightloom_service::agent::aside_pin::AsidePinRequest>,
 ) -> Result<AsideResult, String> {
     // Its own token, by `seq` (backlog 176): the entry goes when this ends.
     let registered = state.aside_cancel.begin(seq);
@@ -259,24 +265,37 @@ pub(crate) async fn ask_aside(
     // The chat's own running turn holds its agent and the aside waits for
     // it (item 404): past a beat, the window is told, so the moon's row
     // can say what it waits for.
-    let lock = lock_agent_at(&state, &target);
-    tokio::pin!(lock);
-    let agent_guard = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => {
-            ended("stopped");
-            return Err("the aside was cancelled".to_string());
-        }
-        guard = &mut lock => guard,
-        _ = tokio::time::sleep(ASIDE_QUEUED_AFTER) => {
-            let _ = app.emit("aside-phase", AsidePhase { seq, phase: "queued" });
-            tokio::select! {
-                biased;
-                _ = cancel.cancelled() => {
-                    ended("stopped");
-                    return Err("the aside was cancelled".to_string());
+    // Items 1265 + 1266 (his rule 2026-12-14): a pinned aside depends only
+    // on its own thread. It runs on the chat's published settings — never
+    // its agent's lock — so it neither waits for a running turn nor reads
+    // its state; a new thread branches at the chat's last finished reply,
+    // read from the session file (`aside_pin::finished_leaf`).
+    let side = match &pin {
+        Some(_) => Some(pinned_agent(&state, &target)?),
+        None => None,
+    };
+    let agent_guard = if side.is_some() {
+        agents::Guard::none()
+    } else {
+        let lock = lock_agent_at(&state, &target);
+        tokio::pin!(lock);
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                ended("stopped");
+                return Err("the aside was cancelled".to_string());
+            }
+            guard = &mut lock => guard,
+            _ = tokio::time::sleep(ASIDE_QUEUED_AFTER) => {
+                let _ = app.emit("aside-phase", AsidePhase { seq, phase: "queued" });
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => {
+                        ended("stopped");
+                        return Err("the aside was cancelled".to_string());
+                    }
+                    guard = &mut lock => guard,
                 }
-                guard = &mut lock => guard,
             }
         }
     };
@@ -287,10 +306,14 @@ pub(crate) async fn ask_aside(
     let sent_ms = keep_warm::now();
     // Item 1057: the chat's folder, where this request's record goes —
     // found now, while the chat is quiet, in case a turn holds it at the end.
-    let record_dir = target.try_lock().ok().and_then(|open| {
-        open.as_ref()
-            .and_then(nightloom_service::cache_miss::ask_dir_of)
-    });
+    // A pinned aside takes it from the chat's settings, never the chat's log.
+    let record_dir = match &side {
+        Some(a) => chat_dir_of(a.spec()),
+        None => target.try_lock().ok().and_then(|open| {
+            open.as_ref()
+                .and_then(nightloom_service::cache_miss::ask_dir_of)
+        }),
+    };
     let _ = app.emit(
         "aside-phase",
         AsidePhase {
@@ -298,9 +321,12 @@ pub(crate) async fn ask_aside(
             phase: "running",
         },
     );
-    let agent = agent_guard
-        .as_ref()
-        .ok_or_else(|| "not connected".to_string())?;
+    let agent = match &side {
+        Some(a) => a,
+        None => agent_guard
+            .as_ref()
+            .ok_or_else(|| "not connected".to_string())?,
+    };
     // Item 766 (merge round T review): the secrets he typed for this chat
     // are scrubbed from the aside too, even before the chat's first turn
     // since launch has loaded them.
@@ -309,7 +335,12 @@ pub(crate) async fn ask_aside(
     }
     // Awake while the aside runs (nightshift backlog 101).
     let _awake = power.acquire();
-    *state.cancel.lock().unwrap() = cancel.clone();
+    // The chat's Stop token: only an aside that holds the chat's agent takes
+    // it. A pinned aside runs beside a turn and keeps its own (`aside_cancel`,
+    // by seq) — taking the chat's would leave the turn's Stop dead.
+    if side.is_none() {
+        *state.cancel.lock().unwrap() = cancel.clone();
+    }
     let mut answer = String::new();
     let marks = timing.clone();
     // Item 775: what it changes on disk — its edit calls from the stream,
@@ -345,7 +376,41 @@ pub(crate) async fn ask_aside(
             let _ = app.emit("aside-turn-event", AsideTurnEvent { seq, event: e });
         }
     };
-    let mut text = text;
+    // Items 1265 + 1266: the thread's own saved session, or a saved fork
+    // where it branched; its earlier exchanges go as text only when that
+    // session is gone and it is re-made (`aside_pin::resolve`).
+    let resolved = pin.as_ref().map(|req| {
+        let projects = nightloom_service::agent::cli_session::projects_dir();
+        nightloom_service::agent::aside_pin::resolve(
+            req,
+            agent.spec().resume.as_deref(),
+            projects.as_deref(),
+            &workspace,
+        )
+    });
+    // No finished reply to branch from (the chat's first turn still runs):
+    // the one wait left, said in words rather than waited out.
+    if let Some(r) = &resolved
+        && r.base_at.is_none()
+        && matches!(
+            r.pin,
+            nightloom_service::agent::aside_pin::AsidePin::Start { from: None, .. }
+        )
+        && let (Some(projects), Some(chat_session)) = (
+            nightloom_service::agent::cli_session::projects_dir(),
+            agent.spec().resume.as_deref(),
+        )
+        && nightloom_service::agent::aside_pin::session_exists(&projects, &workspace, chat_session)
+    {
+        ended("error");
+        return Err(nightloom_service::agent::aside_pin::NO_FINISHED_TURN.to_string());
+    }
+    // Council seats fork the chat itself: they get the thread as text.
+    let seat_words = pin.as_ref().and_then(|p| p.carry.clone());
+    let mut text = match (&resolved, pin.as_ref().and_then(|p| p.carry.as_ref())) {
+        (Some(r), Some(carry)) if r.use_carry => carry.clone(),
+        _ => text,
+    };
     let files = files.unwrap_or_default();
     if !files.is_empty() {
         let paths =
@@ -431,6 +496,7 @@ pub(crate) async fn ask_aside(
         let mut seat_chat = agent.spec().clone();
         seat_chat.brief = None;
         let typed = input.text.clone();
+        let seat_typed = seat_words.clone().unwrap_or_else(|| typed.clone());
         let seats_app = app.clone();
         let mut on_seat = |i: usize, e: TurnEvent| {
             let e = if matches!(e, TurnEvent::SubagentStatus { .. }) {
@@ -448,7 +514,7 @@ pub(crate) async fn ask_aside(
             &seat_chat,
             None,
             &request,
-            &typed,
+            &seat_typed,
             seed,
             &cancel,
             &mut on_seat,
@@ -507,12 +573,14 @@ pub(crate) async fn ask_aside(
             input.text = format!("{}\n\n{note}", input.text);
         }
     }
+    let pinned = resolved.as_ref().map(|r| r.pin.clone()).unwrap_or_default();
     let outcome = agent
-        .ask_aside_at(
+        .ask_aside_pinned(
             input,
             model.as_deref(),
             effort.as_deref(),
             seat.as_ref(),
+            &pinned,
             Some(timing.clone()),
             &cancel,
             &mut on_event,
@@ -618,8 +686,17 @@ pub(crate) async fn ask_aside(
     // Item 949: an aside on another model reads its own copy, never the
     // chat's, so it moves neither keep-warm's schedule nor the hand-off's
     // cache edge.
+    // Item 1266: a pinned follow-up reads its own session, never the chat's
+    // cache: it moves neither the chat's keep-warm nor its hand-off edge,
+    // and its first round is not checked against the chat's newest reply.
+    let reads_chat = !matches!(
+        resolved.as_ref().map(|r| &r.pin),
+        Some(nightloom_service::agent::aside_pin::AsidePin::Continue { .. })
+            | Some(nightloom_service::agent::aside_pin::AsidePin::Start { from: Some(_), .. })
+    );
     if !outcome.is_error
         && same_model
+        && reads_chat
         && outcome.last_round.is_some()
         && let Some(chat) = target.id()
     {
@@ -640,6 +717,7 @@ pub(crate) async fn ask_aside(
     // Item 1260: built under the chat's lock, priced and checked after it.
     let mut miss_req = None;
     if !outcome.is_error
+        && reads_chat
         && !cancel.is_cancelled()
         && let Some(first) = outcome.first_round
         && let Ok(open) = target.try_lock()
@@ -679,6 +757,43 @@ pub(crate) async fn ask_aside(
         }
         crate::commands::cli::check_request(&app, req);
     }
+    // Items 1265 + 1266 (his ask 2026-12-14): the mode, and for a pinned
+    // request what the legacy fork would have paid for the same question.
+    let pin_mode = match (&resolved, &pin) {
+        (Some(r), Some(req)) => r.mode(req),
+        _ => nightloom_service::agent::aside_pin::MODE_LEGACY,
+    };
+    let legacy_est_usd = match (&resolved, &pin, outcome.first_round) {
+        (Some(_), Some(req), Some(first)) if !outcome.is_error => {
+            let rates = match outcome.model.clone() {
+                Some(m) => crate::commands::usage::cache_rates_for(&state, m)
+                    .await
+                    .ok()
+                    .flatten(),
+                None => None,
+            };
+            nightloom_service::agent::aside_pin::legacy_estimate(
+                outcome.cost_usd,
+                rates.as_ref(),
+                first.cache_read_tokens.unwrap_or(0),
+                first.cache_write_tokens.unwrap_or(0),
+                outcome.rounds.unwrap_or(1),
+                req.main_tokens.unwrap_or(0),
+                req.base_tokens.unwrap_or(0),
+            )
+        }
+        _ => None,
+    };
+    let pin_out = resolved
+        .as_ref()
+        .map(|r| nightloom_service::agent::aside_pin::PinOut {
+            session: outcome.session_id.clone(),
+            base_session: r.base_session.clone(),
+            base_at: r.base_at.clone(),
+            mode: pin_mode.to_string(),
+            notice: r.notice.clone(),
+            mid_turn: r.mid_turn,
+        });
     // Item 1057 (his "saving more data in general seems preferred"): every
     // aside request's record, on disk beside the chat — its tokens, the
     // first round's read and write, the thinking the API dropped, and a
@@ -722,6 +837,11 @@ pub(crate) async fn ask_aside(
             cost_usd: outcome.cost_usd,
             is_error: outcome.is_error,
             cancelled: cancel.is_cancelled(),
+            mode: Some(pin_mode.to_string()),
+            legacy_est_usd,
+            main_tokens: pin.as_ref().and_then(|p| p.main_tokens),
+            base_tokens: pin.as_ref().and_then(|p| p.base_tokens),
+            updates: pin.as_ref().and_then(|p| p.updates),
         };
         tokio::task::spawn_blocking(move || aside_store::append_request_quiet(&dir, &rec));
     }
@@ -758,6 +878,7 @@ pub(crate) async fn ask_aside(
         council_blocks,
         codex_limit: None,
         tool_images: outcome.tool_images,
+        pin: pin_out,
     })
 }
 
@@ -905,6 +1026,7 @@ pub(crate) async fn prewarm_aside(
     model: Option<String>,
     effort: Option<String>,
     aside: Option<String>,
+    session: Option<String>,
 ) -> Result<bool, String> {
     let target = state.chats.target();
     if commands::codex::is_codex_target(&state, &target)
@@ -912,18 +1034,99 @@ pub(crate) async fn prewarm_aside(
     {
         return Ok(false);
     }
-    let agents::Found::Ready(slot) = state.agents.slot(target.id()) else {
-        return Ok(false);
-    };
-    let Ok(agent) = slot.try_lock() else {
+    // Item 1265: on the chat's published settings, as the pinned aside runs —
+    // never the chat's agent, so a running turn no longer skips it. The side
+    // agent shares the chat's aside slot, where the ask takes the process.
+    let Some(agent) = target
+        .id()
+        .and_then(|c| state.agents.published(c))
+        .and_then(|p| p.side_agent())
+    else {
         return Ok(false);
     };
     let seat = aside
         .as_deref()
         .and_then(|key| seat_for(&app, agent.spec(), target.id(), key));
+    // Item 1265: a pinned thread's follow-up resumes its own session; its
+    // first question is a saved fork of the chat's tip.
+    use nightloom_service::agent::aside_pin::AsidePin;
+    let pin = match session.filter(|s| !s.trim().is_empty()) {
+        Some(session) => AsidePin::Continue { session },
+        None => AsidePin::Start {
+            from: None,
+            at: None,
+        },
+    };
     agent
-        .prewarm_aside(model.as_deref(), effort.as_deref(), seat.as_ref())
+        .prewarm_aside_pinned(model.as_deref(), effort.as_deref(), seat.as_ref(), &pin)
         .map_err(|e| e.to_string())
+}
+
+/// Delete of a past aside (item 1265): its saved Claude Code session goes to
+/// Nightloom's trash (`<chat's sessions folder>/trash/aside-sessions/`),
+/// never deleted. `false` when there was no file.
+#[tauri::command]
+pub(crate) async fn trash_aside_session(
+    state: State<'_, AppState>,
+    session: String,
+) -> Result<bool, String> {
+    use nightloom_service::agent::{aside_pin, cli_session};
+    let projects = cli_session::projects_dir().ok_or("no home folder")?;
+    let log_dir = state.log_dir().await;
+    let cwd = state
+        .chats
+        .target()
+        .id()
+        .and_then(|c| state.agents.published(c))
+        .and_then(|p| p.spec())
+        .map(|s| s.workspace)
+        .unwrap_or_default();
+    tokio::task::spawn_blocking(move || {
+        aside_pin::trash_session(&projects, &cwd, &session, &aside_pin::trash_dir(&log_dir))
+            .map(|m| m.is_some())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The chat's ask directory from its settings (item 1265): where a pinned
+/// aside's record and seat go, found without the chat's log.
+fn chat_dir_of(spec: &nightloom_service::agent::AgentSpec) -> Option<std::path::PathBuf> {
+    spec.ask
+        .as_ref()
+        .map(|a| a.dir.clone())
+        .or_else(|| spec.playwright.as_ref().map(|p| p.dir.clone()))
+        .or_else(|| spec.brief.as_ref().map(|b| b.dir.clone()))
+        .filter(|d| !d.as_os_str().is_empty())
+}
+
+/// A pinned aside's agent (items 1265 + 1266): a side agent on the chat's
+/// published settings ([`agents::Agents::published`]). Never the chat's
+/// agent lock, never its turn: a chat with no agent yet (none made since
+/// launch, so no turn runs) gets one made from its log, read without
+/// waiting. Refused in words when there is nothing to branch from.
+pub(crate) fn pinned_agent(
+    state: &AppState,
+    target: &crate::chats::Target,
+) -> Result<nightloom_service::agent::ClaudeCodeAgent, String> {
+    let none = || {
+        "this chat has no Claude Code session to ask beside yet — send a message first".to_string()
+    };
+    let chat = target.id().ok_or_else(none)?;
+    let published = match state.agents.published(chat) {
+        Some(p) => p,
+        None => {
+            let resume = target
+                .try_lock()
+                .ok()
+                .and_then(|open| open.as_ref().and_then(crate::commands::sessions::resume_of));
+            state.agents.make(Some(chat), resume).ok_or_else(none)?;
+            state.agents.published(chat).ok_or_else(none)?
+        }
+    };
+    let agent = published.side_agent().ok_or_else(none)?;
+    agent.spec().resume.as_ref().ok_or_else(none)?;
+    Ok(agent)
 }
 
 /// The aside's seat (item 919): its own directory under the chat's ask
@@ -1388,6 +1591,7 @@ async fn ask_codex(
         council_blocks: Vec::new(),
         codex_limit: out.limit,
         tool_images: Default::default(),
+        pin: None,
     })
 }
 
@@ -1529,5 +1733,6 @@ async fn ask_gemini(
         council_blocks: Vec::new(),
         codex_limit: None,
         tool_images: Default::default(),
+        pin: None,
     })
 }

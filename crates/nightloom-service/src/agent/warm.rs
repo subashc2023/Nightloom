@@ -199,6 +199,12 @@ struct Inner {
 pub struct WarmSlot(Arc<Mutex<Inner>>);
 
 impl WarmSlot {
+    /// The same slot, shared (item 1265): a pinned aside's side agent
+    /// ([`super::Published::side_agent`]) takes the process its box started.
+    pub(super) fn share(&self) -> Self {
+        WarmSlot(self.0.clone())
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.0.lock().unwrap_or_else(|p| p.into_inner())
     }

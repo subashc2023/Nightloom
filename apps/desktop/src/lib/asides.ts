@@ -53,7 +53,7 @@ import type { AsideCarry, AsideParent, AsideQuote } from "./asideQuote";
 import type { AsideAnchor } from "./asideCard";
 import { loadFold, loadFoldRecords, storedFold, type AsideFold, type FoldRecord } from "./asideFold";
 import type { Attachment } from "./types";
-import type { AsideMoved } from "./state/asides.svelte";
+import type { AsideCli, AsideMoved } from "./state/asides.svelte";
 import { cleanSize, type AsideSize } from "./asideFit";
 import { cleanMoved } from "./asideMove";
 import { cleanChanges, type AsideChange } from "./asideNotes";
@@ -228,6 +228,9 @@ interface StoredTurn {
   awayId?: string;
   /** Item 1192c: the earlier versions of this exchange (`AsideTurn.versions`). */
   versions?: { tails: StoredTurn[][]; n: number };
+  /** Item 1265: what a pinned answer read (`AsideTurn.pinRead`) and the main-chat updates sent with it. */
+  pinRead?: "chat" | "own";
+  updates?: string;
 }
 
 // ---- Backlog 283 (2026-10-02): the aside's composer is the chat's ----
@@ -303,6 +306,8 @@ interface StoredAside {
   away?: string;
   /** Item 1220: the asides it branches from (`Aside.parent`). */
   parent?: AsideParent;
+  /** Item 1265: a pinned aside's own session, where it branched, its main-chat mark (`Aside.cli`). */
+  cli?: AsideCli;
 }
 
 function storeTurn(t: AsideTurn): StoredTurn | null {
@@ -346,7 +351,31 @@ function storeTurn(t: AsideTurn): StoredTurn | null {
     const tails = t.versions.tails.map((tail) => tail.map(storeTurn).filter((x): x is StoredTurn => x !== null)).filter((tail) => tail.length > 0);
     if (tails.length > 0) out.versions = { tails, n: Math.min(t.versions.n, tails.length + 1) };
   }
+  // Item 1265: a pinned answer's read, and the main-chat updates he added to it.
+  if (t.pinRead === "chat" || t.pinRead === "own") out.pinRead = t.pinRead;
+  if (typeof t.updates === "string" && t.updates) out.updates = t.updates;
   return out;
+}
+
+/** Item 1265: a stored `cli` read back (or written): only well-formed fields; null when none. Exported for the suite. */
+export function cleanCli(v: unknown): AsideCli | null {
+  if (v === null || typeof v !== "object") return null;
+  const m = v as Record<string, unknown>;
+  const out: AsideCli = {};
+  const id = (x: unknown) => (typeof x === "string" && x.trim() && x.length <= 200 ? x.trim() : null);
+  const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? Math.floor(x) : null);
+  const session = id(m.session);
+  if (session) out.session = session;
+  const base = id(m.baseSession);
+  if (base) out.baseSession = base;
+  const at = id(m.baseAt);
+  if (at) out.baseAt = at;
+  const tokens = n(m.baseTokens);
+  if (tokens !== null) out.baseTokens = tokens;
+  const sync = n(m.sync);
+  if (sync !== null) out.sync = sync;
+  if (m.midTurn === true) out.midTurn = true;
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 /** Unsent text worth keeping: anything but whitespace, kept as typed. */
@@ -410,6 +439,9 @@ function storeAside(a: Aside): StoredAside | null {
   // Item 1220: an aside of an aside keeps what it branched from, so a relaunch asks with the same context.
   const parent = cleanParent(a.parent);
   if (parent) out.parent = parent;
+  // Item 1265: the thread's own session and branch point, so a relaunch continues it.
+  const cli = cleanCli(a.cli);
+  if (cli) out.cli = cli;
   return out;
 }
 
@@ -581,6 +613,9 @@ function loadTurn(t: unknown): AsideTurn | null {
       .filter((tail) => tail.length > 0);
     if (tails.length > 0) turn.versions = { tails, n: Math.min(Math.max(1, Math.round(v.n)), tails.length + 1) };
   }
+  // Item 1265: a pinned answer's read, and the updates sent with it.
+  if (m.pinRead === "chat" || m.pinRead === "own") turn.pinRead = m.pinRead;
+  if (typeof m.updates === "string" && m.updates) turn.updates = m.updates;
   return turn;
 }
 
@@ -624,6 +659,9 @@ function loadAside(v: unknown): Aside | null {
     // Item 1220: what an aside of an aside branched from.
     const parent = cleanParent(a.parent);
     if (parent) x.parent = parent;
+    // Item 1265: the pinned thread's own session and branch point.
+    const cli = cleanCli(a.cli);
+    if (cli) x.cli = cli;
     return x;
   };
   if (a.draft === true) {

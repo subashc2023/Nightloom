@@ -19,10 +19,10 @@
  *  nothing is not a slow answer. */
 export const ASIDE_STALL_MS = 90_000;
 
-export type AsideWaitKind = "queued" | "running" | "stalled";
+export type AsideWaitKind = "queued" | "running" | "stalled" | "held";
 
 export interface AsideWaitTurn {
-  phase?: "queued" | "running";
+  phase?: "queued" | "running" | "held";
   heardAt?: number;
   startedAt?: number;
 }
@@ -44,10 +44,15 @@ export function asideWait(t: AsideWaitTurn, now: number, stallMs = ASIDE_STALL_M
   const from = t.heardAt ?? t.startedAt ?? now;
   const quietMs = Math.max(0, now - from);
   if (t.phase === "queued") return { kind: "queued", quietMs };
+  // Item 1265: a pinned aside of a chat with no finished turn yet waits for the chat's first reply; never stalled.
+  if (t.phase === "held") return { kind: "held", quietMs };
   return { kind: quietMs >= stallMs ? "stalled" : "running", quietMs };
 }
 
 /** "1 min 30 s", "45 s": the silence, in the stalled notice's words. */
+/** Item 1265: the wait's words for a held pinned aside (`aside-phase` "held"). */
+export const ASIDE_HELD_NOTE = "waiting — this chat has no finished turn to branch from yet; it starts after the chat's first reply";
+
 export function quietLabel(ms: number): string {
   const s = Math.floor(ms / 1000);
   if (s < 60) return `${s} s`;

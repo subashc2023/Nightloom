@@ -26,8 +26,50 @@ pub const SILENT_RESUME: Duration = Duration::from_secs(30);
 /// once and resumes it at the reset.
 pub const LIMIT_GRACE: Duration = Duration::from_secs(20);
 
+/// The chat's settings as its last turn left them (items 1265 + 1266, his
+/// rule 2026-12-14): what a pinned aside builds its process from. Kept
+/// beside the agent, outside its lock, so a pinned aside's send path never
+/// takes, reads or awaits the chat's agent or its turn — it depends only
+/// on its own thread. Written by the agent when its settings change
+/// ([`ClaudeCodeAgent::publish`]): made, a turn landed, re-pointed.
+#[derive(Clone, Default)]
+pub struct Published(std::sync::Arc<std::sync::Mutex<Option<PublishedState>>>);
+
+struct PublishedState {
+    spec: AgentSpec,
+    resolved: Option<String>,
+    scrub: crate::secret::Scrub,
+    aside_warm: warm::WarmSlot,
+}
+
+impl Published {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<PublishedState>> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// A side agent on the published settings: the chat's spec, its
+    /// resolved model, its scrub list and its aside's waiting process.
+    /// `None` before the agent published anything.
+    pub fn side_agent(&self) -> Option<ClaudeCodeAgent> {
+        let held = self.lock();
+        let p = held.as_ref()?;
+        let mut agent = ClaudeCodeAgent::new(p.spec.clone());
+        agent.resolved = p.resolved.clone();
+        agent.scrub = p.scrub.clone();
+        agent.aside_warm = p.aside_warm.share();
+        Some(agent)
+    }
+
+    /// The published spec alone.
+    pub fn spec(&self) -> Option<AgentSpec> {
+        self.lock().as_ref().map(|p| p.spec.clone())
+    }
+}
+
 pub struct ClaudeCodeAgent {
     pub(super) spec: AgentSpec,
+    /// Item 1265: [`Published`], shared with the window's index.
+    published: Published,
     /// The model id the CLI last resolved [`AgentSpec::model`] to.
     ///
     /// Kept beside the spec rather than written into it, because the two are
@@ -80,7 +122,8 @@ pub struct ClaudeCodeAgent {
 
 impl ClaudeCodeAgent {
     pub fn new(spec: AgentSpec) -> Self {
-        Self {
+        let agent = Self {
+            published: Published::default(),
             spec,
             resolved: None,
             refused: None,
@@ -92,7 +135,24 @@ impl ClaudeCodeAgent {
             aside_warm: warm::WarmSlot::default(),
             inbox: inbox::Inbox::default(),
             scrub: crate::secret::Scrub::default(),
-        }
+        };
+        agent.publish();
+        agent
+    }
+
+    /// Item 1265: the handle a pinned aside reads the chat's settings from.
+    pub fn published(&self) -> Published {
+        self.published.clone()
+    }
+
+    /// Publish the settings as they stand ([`Published`]).
+    pub fn publish(&self) {
+        *self.published.lock() = Some(PublishedState {
+            spec: self.spec.clone(),
+            resolved: self.resolved.clone(),
+            scrub: self.scrub.clone(),
+            aside_warm: self.aside_warm.share(),
+        });
     }
 
     /// The chat's inbox (backlog 328): what he sends while a turn runs
@@ -133,9 +193,22 @@ impl ClaudeCodeAgent {
         effort: Option<&str>,
         seat: Option<&AsideSeat>,
     ) -> std::io::Result<bool> {
-        let Some(spec) = self.aside_spec(model, effort, seat) else {
+        self.prewarm_aside_pinned(model, effort, seat, &super::aside_pin::AsidePin::Legacy)
+    }
+
+    /// [`Self::prewarm_aside`] for a pinned thread (item 1265): the command
+    /// [`Self::ask_aside_pinned`] would spawn under the same pin.
+    pub fn prewarm_aside_pinned(
+        &self,
+        model: Option<&str>,
+        effort: Option<&str>,
+        seat: Option<&AsideSeat>,
+        pin: &super::aside_pin::AsidePin,
+    ) -> std::io::Result<bool> {
+        let Some(mut spec) = self.aside_spec(model, effort, seat) else {
             return Ok(false);
         };
+        spec.pin_aside(pin);
         if spec
             .resume
             .as_deref()
@@ -247,6 +320,7 @@ impl ClaudeCodeAgent {
         }
         // A turn has landed: the refusal it opened with, if any, is delivered.
         self.refused = None;
+        self.publish();
     }
 
     /// Remember a deferred call the shell refused on disk without running
@@ -266,6 +340,7 @@ impl ClaudeCodeAgent {
     /// forward.
     pub fn set_resume(&mut self, id: Option<String>) {
         self.spec.resume = id.filter(|s| !s.is_empty());
+        self.publish();
     }
 
     /// Let every later process of this connection read `dir` — the card's
@@ -280,6 +355,7 @@ impl ClaudeCodeAgent {
     /// turn's own, shared with its recorder.
     pub fn set_scrub(&mut self, scrub: crate::secret::Scrub) {
         self.scrub = scrub;
+        self.publish();
     }
 
     /// The scrub list itself (a clone is the same list): an aside's secret
@@ -578,7 +654,36 @@ impl ClaudeCodeAgent {
         cancel: &CancellationToken,
         on_event: &mut (dyn FnMut(TurnEvent) + Send),
     ) -> Option<Result<AgentOutcome, AgentError>> {
-        let spec = self.aside_spec(model, effort, seat)?;
+        self.ask_aside_pinned(
+            input,
+            model,
+            effort,
+            seat,
+            &super::aside_pin::AsidePin::Legacy,
+            timing,
+            cancel,
+            on_event,
+        )
+        .await
+    }
+
+    /// [`Self::ask_aside_at`] on a pinned thread (items 1265 + 1266): the
+    /// thread's own saved session, or a saved fork where it branched
+    /// ([`super::aside_pin`]). The outcome's `session_id` is the thread's.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn ask_aside_pinned(
+        &self,
+        input: TurnInput,
+        model: Option<&str>,
+        effort: Option<&str>,
+        seat: Option<&AsideSeat>,
+        pin: &super::aside_pin::AsidePin,
+        timing: Option<std::sync::Arc<crate::turn_timing::TurnTiming>>,
+        cancel: &CancellationToken,
+        on_event: &mut (dyn FnMut(TurnEvent) + Send),
+    ) -> Option<Result<AgentOutcome, AgentError>> {
+        let mut spec = self.aside_spec(model, effort, seat)?;
+        spec.pin_aside(pin);
         // Item 766 (merge round T review, 2026-11-17): the aside's card is
         // a live view like the window's — its deltas are held and scrubbed
         // as the turn's are, and its final text too. Before, the caller
@@ -756,7 +861,7 @@ impl ClaudeCodeAgent {
                 Ok(t) => (Some(t), None),
                 Err(why) => (None, Some(why.to_string())),
             }
-        } else if piped && input.is_some() && spec.fork_session && spec.no_session_persistence {
+        } else if piped && input.is_some() && spec.side_cache_mark {
             // Item 1192c: an aside's process, started while he typed in its
             // box — taken only when it is exactly this command.
             (self.aside_warm.take_if_same(&key), None)

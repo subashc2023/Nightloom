@@ -14,7 +14,8 @@ import { autoCompactDefaults, autoCompactNever, loadAutoCompactDefault, loadNeve
 import { NEVER_LABEL, floorForModel, neverTip, undoGoesTo, undoLabel, undoTip } from "../autoCompact";
 import { touchedUntil } from "../keepWarm";
 import { keepWarm } from "../keepWarm.svelte";
-import { asideOwnCache, cacheState, chipFace, newestReplySentAt, nextTickMs, remainingText, sideCacheFor, stoppedUnsure } from "../cache";
+import { asideOwnCache, cacheState, chipFace, newestReplySentAt, nextTickMs, ownModelCache, remainingText, sideCacheFor, stoppedUnsure } from "../cache";
+import { pinnedEstimate } from "../asideUpdates";
 import { asideCarryTokens, carryNote } from "../asideCarry";
 import { cacheEstimate, lastReply, ratesFromPrice } from "../cacheCost";
 import { cacheRatesOf, loadCacheRates } from "../cacheRates.svelte";
@@ -135,6 +136,9 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
   const chatCache = $derived(
     !column || (aside && !railChat)
       ? null
+      : // Item 1265: a pinned aside's own session is its cache, timed from its own newest answer.
+        aside?.cli?.session
+        ? ownModelCache(aside.turns, now)
       : aside && railOwnModel
         ? asideOwnCache(aside.turns, now, newestReplySentAt(app.events))
         : cacheState(app.events, now, railChat ? touchedUntil(keepWarm.byChat[railChat]) : null, asideReads(railChat, lastReply(app.events)?.model)),
@@ -196,7 +200,9 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
     if (!cache) return null;
     // Item 1266: an aside's own thread, re-sent and written again every question, as the composer's chip counts it.
     const carry = aside ? asideCarryTokens(aside) : 0;
-    const raw = cacheEstimate(app.events, app.connection?.engine === "claude-code" ? cacheRatesOf(nextModel) : ratesFromPrice(app.connection?.price), cache.warm, railDraft + carry);
+    const rates = app.connection?.engine === "claude-code" ? cacheRatesOf(nextModel) : ratesFromPrice(app.connection?.price);
+    // Item 1265: a pinned aside's next send reads its own session, not the chat's.
+    const raw = aside?.cli?.session ? pinnedEstimate(aside.turns, rates, cache.warm, railDraft) : cacheEstimate(app.events, rates, cache.warm, railDraft + carry);
     const est = raw && carry > 0 ? { ...raw, title: `${raw.title.split("\n")[0]}\n${carryNote(carry)}${railDraft > 0 ? " · and the draft" : ""}` } : raw;
     const p = pendingCost?.price.with;
     // 777's with-change price; 776's *Once cold* row still needs the cold figure.

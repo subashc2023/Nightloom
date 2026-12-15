@@ -1137,7 +1137,7 @@ export async function init(): Promise<void> {
     followToolMoves(e.payload.event);
   });
   // Queued behind the chat's own turn, or running (item 404).
-  await listen<{ seq: number; phase: "queued" | "running" }>("aside-phase", (e) => {
+  await listen<{ seq: number; phase: "queued" | "running" | "held" }>("aside-phase", (e) => {
     const t = findAsideTurn(e.payload.seq);
     if (t) asidePhase(t, e.payload.phase);
   });

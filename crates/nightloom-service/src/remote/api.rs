@@ -660,6 +660,11 @@ pub struct AsideRequest {
     pub text: String,
     #[serde(default)]
     pub thread: Option<u64>,
+    /// Item 1265 (his decision 2026-12-14): the phone's "add main chat
+    /// updates" tick on this message — the main chat's replies since the
+    /// thread's last sync go in before his words, labelled. Off by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub add_updates: bool,
 }
 
 impl AsideRequest {

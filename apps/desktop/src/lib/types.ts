@@ -1710,6 +1710,32 @@ export interface AsideResult {
   codex_limit?: { resets_at: number | null };
   /** Item 1192d: the images its tool calls returned, by call id (the fork writes no session file). */
   tool_images?: Record<string, { images: { media_type: string; data: string }[]; skipped: number }>;
+  /** Item 1265: a pinned (Claude Code) aside's own saved session, where it branched, how it ran, a notice when it
+   *  lost its place (shown as a toast), and whether it branched while a main turn ran. Absent on other engines. */
+  pin?: AsidePinOut | null;
+}
+
+/** Item 1265: `ask_aside`'s `pin` result (`aside_pin::PinOut`). */
+export interface AsidePinOut {
+  session?: string | null;
+  base_session?: string | null;
+  base_at?: string | null;
+  /** `pinned`, `pinned_updates`, `refork` (or `legacy`). */
+  mode?: string;
+  notice?: string | null;
+  /** Opened while a main turn ran: it branched at the main chat's last finished reply. */
+  mid_turn?: boolean;
+}
+
+/** Item 1265: what a pinned aside question sends (`aside_pin::AsidePinRequest`). Sent (even empty) = pinned mode. */
+export interface AsidePinRequest {
+  session?: string;
+  base_session?: string;
+  base_at?: string;
+  carry?: string;
+  updates?: number;
+  main_tokens?: number;
+  base_tokens?: number;
 }
 
 /** What an aside's question carries besides its words (backlog 283): the
@@ -1730,6 +1756,8 @@ export interface AsideSendOptions {
   /** Item 1056 (blocker 2392): "Fork helpers from here" in this aside — the thread's exchanges up to the point he
    *  picked, framed; a checkpoint helper this answer starts forks from the chat with these in front of its task. */
   fork?: string;
+  /** Item 1265: pinned mode (a Claude Code aside): its own session, where it branched, the carry text. */
+  pin?: AsidePinRequest;
 }
 
 /** A council seat as it crosses to the backend (`council.ts` `Seat`). */

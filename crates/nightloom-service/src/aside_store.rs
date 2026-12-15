@@ -106,6 +106,86 @@ pub struct RequestRecord {
     pub is_error: bool,
     #[serde(default)]
     pub cancelled: bool,
+    /// Items 1265 + 1266 (his ask 2026-12-14, "actual numbers on … one
+    /// version versus the other"): how the request ran — `legacy` (an
+    /// unsaved fork of the chat's newest point, the thread as text),
+    /// `pinned` (the thread's own session, or its first question forked
+    /// where it branched), `pinned_updates` (pinned, main-chat updates
+    /// added to this message), `refork` (its session was gone: re-made
+    /// where it branched). Absent on records before 1265: legacy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// A pinned request's counterfactual: what the legacy fork would have
+    /// paid for the same question ([`crate::agent::aside_pin::legacy_estimate`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_est_usd: Option<f64>,
+    /// The figures that estimate rests on: the main chat's newest context
+    /// at the time, the stem the thread branched from, and how many main
+    /// replies he added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updates: Option<u32>,
+}
+
+impl RequestRecord {
+    /// The record's mode, `legacy` when it predates 1265.
+    pub fn mode(&self) -> &str {
+        self.mode.as_deref().unwrap_or("legacy")
+    }
+}
+
+/// One mode's totals in [`CostSummary`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModeTotals {
+    pub requests: u64,
+    pub cost_usd: f64,
+    /// Summed over the pinned requests that carry an estimate.
+    pub legacy_est_usd: f64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+}
+
+/// Pinned against legacy (his ask 2026-12-14): totals per mode over every
+/// record, and over the newest `last` pinned requests what they cost
+/// against what the legacy fork would have.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CostSummary {
+    pub modes: BTreeMap<String, ModeTotals>,
+    pub last: usize,
+    pub last_pinned_cost_usd: f64,
+    pub last_legacy_est_usd: f64,
+    /// How many of the last `last` pinned requests had an estimate.
+    pub last_estimated: usize,
+}
+
+/// [`CostSummary`] over `records` (oldest first); errors and cancels count.
+pub fn cost_summary(records: &[RequestRecord], last: usize) -> CostSummary {
+    let mut out = CostSummary {
+        last,
+        ..CostSummary::default()
+    };
+    for r in records {
+        let m = out.modes.entry(r.mode().to_string()).or_default();
+        m.requests += 1;
+        m.cost_usd += r.cost_usd.unwrap_or(0.0);
+        m.legacy_est_usd += r.legacy_est_usd.unwrap_or(0.0);
+        m.cache_read += r.cache_read;
+        m.cache_write += r.cache_write;
+    }
+    for r in records
+        .iter()
+        .rev()
+        .filter(|r| r.mode() != "legacy" && r.legacy_est_usd.is_some())
+        .take(last)
+    {
+        out.last_pinned_cost_usd += r.cost_usd.unwrap_or(0.0);
+        out.last_legacy_est_usd += r.legacy_est_usd.unwrap_or(0.0);
+        out.last_estimated += 1;
+    }
+    out
 }
 
 /// One hash over a whole print, stable across builds: `name=hash` lines in
@@ -317,6 +397,179 @@ pub struct AwayThread {
     pub created_ms: i64,
     #[serde(default)]
     pub turns: Vec<AwayTurn>,
+    /// Item 1265: the thread's own Claude Code session on this host and
+    /// where it branched (the Mac's `Aside.cli`, in its names). Absent on
+    /// a thread from before 1265, or one not answered yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<AwayCli>,
+}
+
+/// Item 1265 (his decision 2026-12-14): a pinned thread's session on the
+/// away server — its own, saved by the CLI there; the session and message
+/// it branched at (for a re-fork when its own is gone); the main chat's
+/// context at the branch; and `sync`, how many finished main-chat replies
+/// it holds (at the branch, or the last "add main chat updates").
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AwayCli {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync: Option<u64>,
+}
+
+impl AwayCli {
+    /// The Mac's `cli` on one of its stored threads (`asides.ts`), read
+    /// leniently: `None` when it has none or names nothing.
+    pub fn of_mac(thread: Option<&serde_json::Value>) -> Option<AwayCli> {
+        let cli = thread?.get("cli")?;
+        let c: AwayCli = serde_json::from_value(cli.clone()).ok()?;
+        (c != AwayCli::default()).then_some(c)
+    }
+}
+
+/// Item 1265: one finished main-chat turn, as an update reads it — his
+/// message and the reply's final words (no calls, no thinking).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MainTurn {
+    pub user: String,
+    pub reply: String,
+}
+
+/// The chat's finished turns, oldest first, as they read now (rewound
+/// ones out): each live message he sent that a reply followed, with the
+/// last of that turn's replies that has words. A turn still running (his
+/// message, no reply yet) is not counted.
+pub fn main_turns(session: &nightloom_core::Session) -> Vec<MainTurn> {
+    use nightloom_core::SessionEvent;
+    let mut out = Vec::new();
+    let mut open: Option<(String, Option<String>, bool)> = None;
+    let mut close = |open: &mut Option<(String, Option<String>, bool)>| {
+        if let Some((user, reply, replied)) = open.take()
+            && replied
+        {
+            out.push(MainTurn {
+                user,
+                reply: reply.unwrap_or_default(),
+            });
+        }
+    };
+    for (i, e) in session.live_events() {
+        match e {
+            SessionEvent::UserMessage {
+                text,
+                images,
+                documents,
+                ..
+            } => {
+                close(&mut open);
+                // His words, or what the message carried (`asideUpdates.ts` `userWords`).
+                let n = images.len() + documents.len();
+                let words = if !text.trim().is_empty() || n == 0 {
+                    text.clone()
+                } else {
+                    format!(
+                        "(sent {n} attachment{}, no text)",
+                        if n == 1 { "" } else { "s" }
+                    )
+                };
+                open = Some((words, None, false));
+            }
+            SessionEvent::AssistantMessage { .. } => {
+                if let Some((_, reply, replied)) = open.as_mut() {
+                    *replied = true;
+                    if let Some(t) = session.reply_text(i).filter(|t| !t.trim().is_empty()) {
+                        *reply = Some(t);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    close(&mut open);
+    out
+}
+
+/// The main chat's newest prompt context (the window's `lastPrompt`): the
+/// newest live reply's input tokens; 0 with none.
+pub fn main_prompt_tokens(session: &nightloom_core::Session) -> u64 {
+    use nightloom_core::SessionEvent;
+    session
+        .live_events()
+        .into_iter()
+        .rev()
+        .find_map(|(_, e)| match e {
+            SessionEvent::AssistantMessage { usage, .. } => Some(usage.input_tokens),
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
+/// Item 1265: the labelled block of main-chat replies after `sync` (the
+/// thread's count), inserted before his words when he ticks "add main
+/// chat updates" — the window's `asideUpdates.ts` `updatesBlock`, line for
+/// line: `Meanwhile in the main chat — replies 11–15:`, then each turn in
+/// order (`[Main chat, reply 11]`, his message, the reply), then the
+/// closing line. `None` when there is nothing new (a rewound main reads as
+/// nothing new). The count is how many replies it carries.
+pub fn updates_block(turns: &[MainTurn], sync: u64) -> Option<(String, u32)> {
+    let from = usize::try_from(sync).unwrap_or(usize::MAX);
+    let new = turns.get(from..).filter(|n| !n.is_empty())?;
+    let first = from + 1;
+    let last = from + new.len();
+    let label = if new.len() == 1 {
+        format!("reply {first}")
+    } else {
+        format!("replies {first}–{last}")
+    };
+    let body: Vec<String> = new
+        .iter()
+        .enumerate()
+        .map(|(k, t)| {
+            let user = t.user.trim();
+            let reply = t.reply.trim();
+            format!(
+                "[Main chat, reply {}]\nThe user wrote:\n{}\n\nThe reply:\n{}",
+                first + k,
+                if user.is_empty() {
+                    "(empty message)"
+                } else {
+                    user
+                },
+                if reply.is_empty() {
+                    "(no text — tool calls only)"
+                } else {
+                    reply
+                },
+            )
+        })
+        .collect();
+    Some((
+        format!(
+            "Meanwhile in the main chat — {label}:\n\n{}\n\n(End of the main chat's updates. The user's message in this aside follows.)",
+            body.join("\n\n")
+        ),
+        new.len() as u32,
+    ))
+}
+
+/// The tokens an updates block adds, roughly (four characters a token).
+pub fn rough_tokens(text: &str) -> u64 {
+    (text.chars().count() as u64).div_ceil(4)
+}
+
+/// His words with the updates block before them (item 1265).
+pub fn with_updates(block: Option<&str>, words: &str) -> String {
+    match block {
+        Some(b) => format!("{b}\n\n{words}"),
+        None => words.to_string(),
+    }
 }
 
 /// One exchange. The field names are the window's stored turn's
@@ -534,6 +787,8 @@ pub struct ViewThread {
     /// the asides it branches from (`asides.ts` `parent`), carried first
     /// by every question asked in it ([`thread_question_text`]).
     pub parent: Option<serde_json::Value>,
+    /// Item 1265: the Mac's pin of it (`cli`), when the Mac pinned it.
+    pub mac_cli: Option<AwayCli>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -691,6 +946,7 @@ pub fn open_view(mac: Option<&serde_json::Value>, away: &AwayDoc) -> Vec<ViewThr
             name: str_of(thread.get("name")),
             turns,
             parent: thread.get("parent").filter(|p| !p.is_null()).cloned(),
+            mac_cli: AwayCli::of_mac(Some(thread)),
         });
     }
     let mut number = open.len() as u64;
@@ -716,6 +972,7 @@ pub fn open_view(mac: Option<&serde_json::Value>, away: &AwayDoc) -> Vec<ViewThr
             name: t.name.clone(),
             turns,
             parent: None,
+            mac_cli: None,
         });
     }
     out
@@ -1649,5 +1906,183 @@ mod tests {
             })
             .is_none()
         );
+    }
+}
+
+#[cfg(test)]
+mod cost_summary_tests {
+    use super::*;
+
+    fn rec(mode: Option<&str>, cost: f64, est: Option<f64>) -> RequestRecord {
+        RequestRecord {
+            mode: mode.map(str::to_string),
+            cost_usd: Some(cost),
+            legacy_est_usd: est,
+            cache_read: 100,
+            cache_write: 10,
+            ..RequestRecord::default()
+        }
+    }
+
+    /// Per mode, and pinned against legacy over the newest N (his ask
+    /// 2026-12-14); a record from before 1265 counts as legacy.
+    #[test]
+    fn totals_per_mode_and_the_last_pinned_against_legacy() {
+        let recs = vec![
+            rec(None, 0.30, None),
+            rec(Some("pinned"), 0.05, Some(0.25)),
+            rec(Some("pinned_updates"), 0.08, Some(0.20)),
+            rec(Some("pinned"), 0.04, Some(0.30)),
+        ];
+        let s = cost_summary(&recs, 2);
+        assert_eq!(s.modes["legacy"].requests, 1);
+        assert_eq!(s.modes["pinned"].requests, 2);
+        assert!((s.modes["pinned"].legacy_est_usd - 0.55).abs() < 1e-9);
+        assert_eq!(s.last_estimated, 2);
+        assert!((s.last_pinned_cost_usd - 0.12).abs() < 1e-9);
+        assert!((s.last_legacy_est_usd - 0.50).abs() < 1e-9);
+        // A legacy line round-trips without the new fields.
+        let line = serde_json::to_string(&rec(None, 0.1, None)).unwrap();
+        assert!(!line.contains("legacy_est_usd") && !line.contains("\"mode\""));
+    }
+}
+
+#[cfg(test)]
+mod away_pin_tests {
+    use super::*;
+    use nightloom_core::{ChatKind, ChatMode, ContentBlock, Session, SessionEvent, Usage};
+
+    fn reply(s: &mut Session, text: &str, input: u64) {
+        s.record(SessionEvent::AssistantMessage {
+            model: "claude-opus-5-5".into(),
+            blocks: vec![ContentBlock::Text { text: text.into() }],
+            stop_reason: Some("end_turn".into()),
+            usage: Usage {
+                input_tokens: input,
+                ..Usage::default()
+            },
+            cost: None,
+            sent_at: None,
+            cache_ttl: None,
+            cache_key: None,
+            at: chrono::Utc::now(),
+        });
+    }
+
+    fn chat(dir: &Path) -> Session {
+        Session::start(dir, ChatMode::Normal, ChatKind::Build).unwrap()
+    }
+
+    /// Item 1265: the finished turns are his messages and each turn's last
+    /// worded reply; a turn still running is not one; a rewind takes its
+    /// turns out.
+    #[test]
+    fn main_turns_are_finished_turns_as_they_read_now() {
+        let dir = std::env::temp_dir().join(format!("nl-1265-{}", uuid::Uuid::new_v4()));
+        let mut s = chat(&dir);
+        s.record_user("one");
+        reply(&mut s, "", 10); // a call round, no words
+        reply(&mut s, "first answer", 20);
+        s.record_user("two");
+        reply(&mut s, "second answer", 30);
+        s.record_user("three, running");
+        let turns = main_turns(&s);
+        assert_eq!(
+            turns,
+            [
+                MainTurn {
+                    user: "one".into(),
+                    reply: "first answer".into()
+                },
+                MainTurn {
+                    user: "two".into(),
+                    reply: "second answer".into()
+                },
+            ]
+        );
+        assert_eq!(main_prompt_tokens(&s), 30);
+        // Rewound to before "two": one turn left.
+        let two = s
+            .live_events()
+            .into_iter()
+            .find(|(_, e)| matches!(e, SessionEvent::UserMessage { text, .. } if text == "two"))
+            .map(|(i, _)| i)
+            .unwrap();
+        s.rewind(two).unwrap();
+        assert_eq!(main_turns(&s).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The updates block: labelled with the reply numbers, each turn in
+    /// order (his message, then the reply), nothing when nothing is new.
+    #[test]
+    fn the_updates_block_is_labelled_and_in_order() {
+        let turns: Vec<MainTurn> = (1..=15)
+            .map(|i| MainTurn {
+                user: format!("main {i}"),
+                reply: format!("reply {i}"),
+            })
+            .collect();
+        let (block, n) = updates_block(&turns, 10).unwrap();
+        assert_eq!(n, 5);
+        assert!(block.starts_with(
+            "Meanwhile in the main chat — replies 11–15:\n\n[Main chat, reply 11]\nThe user wrote:\nmain 11\n\nThe reply:\nreply 11\n\n[Main chat, reply 12]"
+        ));
+        let at = |s: &str| block.find(s).unwrap();
+        assert!(at("main 14") < at("[Main chat, reply 15]"));
+        assert!(block.ends_with(
+            "reply 15\n\n(End of the main chat's updates. The user's message in this aside follows.)"
+        ));
+        assert!(!block.contains("main 10"));
+        let (one, n) = updates_block(&turns, 14).unwrap();
+        assert_eq!(n, 1);
+        assert!(one.starts_with("Meanwhile in the main chat — reply 15:"));
+        let bare = [MainTurn {
+            user: " ".into(),
+            reply: String::new(),
+        }];
+        let (b, _) = updates_block(&bare, 0).unwrap();
+        assert!(b.contains("(empty message)") && b.contains("(no text — tool calls only)"));
+        assert_eq!(updates_block(&turns, 15), None);
+        // A main chat rewound below the thread's point: nothing new.
+        assert_eq!(updates_block(&turns, 20), None);
+        assert_eq!(
+            with_updates(Some("B"), "why?"),
+            "B\n\nwhy?",
+            "the block goes before his words"
+        );
+        assert_eq!(with_updates(None, "why?"), "why?");
+        assert!(rough_tokens(&block) > 0);
+    }
+
+    /// The thread's pin round-trips in the Mac's names; the Mac's `cli` on
+    /// its stored thread is read, an empty one is none.
+    #[test]
+    fn the_pin_is_kept_in_the_macs_names() {
+        let t = AwayThread {
+            key: "k".into(),
+            cli: Some(AwayCli {
+                session: Some("s".into()),
+                base_session: Some("b".into()),
+                base_at: Some("u".into()),
+                base_tokens: Some(9),
+                sync: Some(3),
+            }),
+            ..AwayThread::default()
+        };
+        let v = serde_json::to_value(&t).unwrap();
+        assert_eq!(v["cli"]["baseSession"], "b");
+        assert_eq!(v["cli"]["sync"], 3);
+        assert_eq!(serde_json::from_value::<AwayThread>(v).unwrap(), t);
+        let old = serde_json::to_value(AwayThread::default()).unwrap();
+        assert!(
+            old.get("cli").is_none(),
+            "a thread before 1265 keeps its shape"
+        );
+        let mac = serde_json::json!({"uid": "x", "cli": {"baseAt": "u-7", "sync": 4}});
+        let c = AwayCli::of_mac(Some(&mac)).unwrap();
+        assert_eq!((c.base_at.as_deref(), c.sync), (Some("u-7"), Some(4)));
+        assert_eq!(AwayCli::of_mac(Some(&serde_json::json!({"cli": {}}))), None);
+        assert_eq!(AwayCli::of_mac(Some(&serde_json::json!({}))), None);
     }
 }

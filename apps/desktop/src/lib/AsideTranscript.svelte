@@ -19,9 +19,9 @@
   import type { AsideQuote } from "./asideQuote";
   import { scheduleAsideSave } from "./asides.svelte";
   // Item 1056 (blocker 2392): Fork helpers from here, on an aside.
-  import { asideVersions, forkAsideAt, keepAsideVersion, showAsideVersion } from "./state/asides.svelte";
+  import { asideVersions, forgetAsideSession, forkAsideAt, keepAsideVersion, showAsideVersion } from "./state/asides.svelte";
   import { asideDraftKey } from "./asides";
-  import { asideWait, quietLabel } from "./asideWait";
+  import { ASIDE_HELD_NOTE, asideWait, quietLabel } from "./asideWait";
   import { commandLine, commandTip, commandWait } from "./commandWait";
   import { rewindAsideWithUndo } from "./asideRewind.svelte";
   import { RESUME_MARGIN_MS, pauseLabel, resetLabel, resumeDelayMs } from "./limit";
@@ -113,12 +113,16 @@
   // Item 1218: a quiet exchange that is waiting on a command (a call still
   // running, or a background Bash) is not stuck — the line names the command.
   const cmd = $derived(asking && wait?.kind === "stalled" ? commandWait(asking.segments ?? [], now) : null);
+  // Item 1265: a pinned (Claude Code) aside waits on neither the chat's turn nor another aside — those two lines stay
+  // for the engines that still queue (ChatGPT, Gemini); a pinned one is only ever held before the chat's first reply.
   const waitNote = $derived(
     waiting
       ? "waiting — one aside answers at a time"
-      : wait?.kind === "queued"
-        ? "waiting for the chat's turn to end — the aside runs after it"
-        : null,
+      : wait?.kind === "held"
+        ? ASIDE_HELD_NOTE
+        : wait?.kind === "queued" && !asking?.pinned
+          ? "waiting for the chat's turn to end — the aside runs after it"
+          : null,
   );
 
   /** Rewind: exchange `i` and the later ones leave; its question goes back
@@ -143,6 +147,9 @@
     const newest = i === aside.turns.length - 1;
     const [gone] = aside.turns.splice(i, 1);
     if (!gone) return false;
+    // Item 1265: its saved session still holds the removed exchange — let go; the next question re-forks and carries
+    // the rest as text once.
+    forgetAsideSession(aside);
     // Item 1205: the newest exchange removed — the question the one before ended on is not asked again as live.
     if (newest) aside.rewoundAt = aside.turns.length;
     // Item 1056: the fork point follows its exchange; removed itself, it falls to the one before (none: the newest).

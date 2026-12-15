@@ -1,5 +1,6 @@
 <script lang="ts">
   import { asideCarryTokens, carryNote } from "./asideCarry";
+  import { asideMidTurnTip } from "./asideUpdates";
   import { chatLabel } from "./chatLabel";
   import { tip } from "./tip";
   import { renderReply } from "./markdown";
@@ -636,7 +637,7 @@
       <!-- Its name (item 265), where he gave it one. -->
       <span class="ns-chip aside-card-name" use:tip={"This aside's name — rename it from the sidebar, the asides list or its tab"}>{aside.name}</span>
     {/if}
-    <span class="aside-card-of" use:tip={"An aside: answered from this chat's context, never part of it"}
+    <span class="aside-card-of" use:tip={`An aside: answered from this chat's context, never part of it${asideMidTurnTip(aside)}`}
       >Aside of <em>{chatName}</em></span
     >
     {#if aside.parent}

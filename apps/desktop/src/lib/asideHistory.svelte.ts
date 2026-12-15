@@ -11,6 +11,7 @@ import type { Aside } from "./state.svelte";
 import { cleanAsideName, isPrivateChat } from "./asides";
 import { deletePast, loadPast, recordPast, savePast, takePast, type PastAside, type PastMap } from "./asideHistory";
 import { scheduleAsideDiskSave, setPastHooks } from "./asideServer.svelte";
+import * as api from "./api";
 
 export const pastAsides = $state({
   byChat: (typeof localStorage === "undefined" ? {} : loadPast(localStorage)) as PastMap,
@@ -68,8 +69,11 @@ export function reopenPast(key: string): Aside | null {
 
 /** Delete one for good, after `confirm` says yes (practices §7). */
 export function deletePastAside(chat: string, key: string, confirm: () => boolean): boolean {
+  // Item 1265: a pinned thread's own CLI session goes with it — to Nightloom's trash, not erased.
+  const session = (pastAsides.byChat[chat] ?? []).find((p) => p.key === key)?.thread.cli?.session ?? null;
   const done = deletePast(pastAsides.byChat, chat, key, confirm);
   if (done) schedule();
+  if (done && session) void api.trashAsideSession(session).catch(() => {});
   return done;
 }
 

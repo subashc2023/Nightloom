@@ -240,6 +240,8 @@ export interface AsideTurnRead {
   readAt?: number;
   roundRead?: number;
   model?: string | null;
+  /** Item 1265: a pinned answer that read its thread's own session (`own`) did not touch the chat's cache. */
+  pinRead?: "chat" | "own";
 }
 
 export function chatAsideReads(
@@ -251,6 +253,9 @@ export function chatAsideReads(
   for (const a of asides)
     for (const t of a.turns) {
       if (t.error || t.readAt == null || t.roundRead == null) continue;
+      // Item 1265: a pinned thread's own session is its own cache entry; only its first question, forked from the
+      // chat's newest reply, read (and so refreshed) the chat's.
+      if (t.pinRead === "own") continue;
       const m = t.model?.trim() || a.model?.trim() || "";
       if (chat && m && displayName(m) !== chat) continue;
       out.push({ at: t.readAt, read: t.roundRead });

@@ -106,7 +106,7 @@ describe("1201: the sheet draws them with the chat's tool box, and the chat's ro
     more().click();
     flushSync();
     item("Ask again").click();
-    await vi.waitFor(() => expect(onask).toHaveBeenCalledWith("why is the sky blue?"));
+    await vi.waitFor(() => expect(onask).toHaveBeenCalledWith("why is the sky blue?", false));
     await vi.waitFor(() => expect(box.value).toBe("my draft"));
   });
 });

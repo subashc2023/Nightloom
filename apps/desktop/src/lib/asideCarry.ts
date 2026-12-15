@@ -25,6 +25,8 @@ const CHIPS_ONLY = "(The user sent only the attachments above.)";
 export interface CarryThread {
   quote: AsideQuote | null;
   parent?: AsideParent | null;
+  /** Item 1265: a pinned thread with its own saved session re-sends none of its own (its session holds it). */
+  cli?: { session?: string } | null;
   turns: readonly { question: string; partial: string; attachments?: readonly { data?: string }[] }[];
 }
 
@@ -36,7 +38,7 @@ export interface CarryThread {
  * `estimateTokens` on the text, `fileTokens` on the files.
  */
 export function asideCarryTokens(a: CarryThread | null | undefined): number {
-  if (!a) return 0;
+  if (!a || a.cli?.session) return 0;
   const prior: AsidePrior[] = a.turns.filter((t) => t.partial.trim()).map((t) => ({ question: t.question || CHIPS_ONLY, answer: t.partial }));
   const chain = a.parent?.chain.length ?? 0;
   if (prior.length === 0 && chain === 0 && !a.quote) return 0;

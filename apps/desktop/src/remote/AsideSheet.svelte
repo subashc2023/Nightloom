@@ -30,6 +30,7 @@
   import { loadPhoneDismissed, phoneAskX, savePhoneDismissed, toggled } from "./askDismissPhone";
   import { phoneStaged, type PhoneCardActs } from "./phoneAskCard";
   import { answerBlock } from "../lib/stagedAnswers.svelte";
+  import { MID_TURN_TIP } from "./asideUpdates";
 
   interface Props {
     chat: string;
@@ -51,8 +52,11 @@
     price?: string | null;
     /** Item 1266: the tokens the next ask re-sends of its own thread (in `price` already); 0 or none for a new one. */
     carry?: number | null;
-    /** Resolves true when the Mac took the question. */
-    onask: (text: string) => Promise<boolean>;
+    /** Item 1265: the tick's label when the thread the next question continues could add main-chat replies
+     *  (`+ main chat updates · 5 replies · ≈ $0.04`, `asideUpdates.ts`); null hides the tick. */
+    updates?: string | null;
+    /** Resolves true when the Mac took the question. `addUpdates`: his tick on this message (item 1265). */
+    onask: (text: string, addUpdates: boolean) => Promise<boolean>;
     onstop: () => void;
     oncopy: (text: string) => void;
     /** Item 1201: the main chat's own tool box (Remote.svelte's `toolBox` snippet): a run of calls, folded past
@@ -61,7 +65,7 @@
     /** Item 1217: the card this aside waits on (a secret it asks for), drawn while it answers. */
     waitCard?: Snippet;
   }
-  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, onask, onstop, oncopy, toolBox = undefined, waitCard = undefined }: Props = $props();
+  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, updates = null, onask, onstop, oncopy, toolBox = undefined, waitCard = undefined }: Props = $props();
 
   /** Item 1201: an answer's words and calls in the order they happened (the chat's `liveSegments`). */
   const segsOf = (answer: string, tools: ToolRow[] | undefined) => liveSegments({ text: answer, tools: tools ?? [], compacted: false });
@@ -99,6 +103,8 @@
   const key = $derived(`aside:${chat}`);
   let text = $state("");
   let sending = $state(false);
+  // Item 1265: "add main chat updates" — per message, off by default, off again after each send.
+  let addUpdates = $state(false);
   // Copy is the copy icon (item 402), a check for COPIED_MS after a tap.
   let answerCopied = $state(false);
   function copyAnswer(answer: string): void {
@@ -116,9 +122,10 @@
     if (!q || sending) return;
     sending = true;
     try {
-      if (await onask(q)) {
+      if (await onask(q, addUpdates && !!updates)) {
         text = "";
         saveDraft(key, "");
+        addUpdates = false;
       }
     } finally {
       sending = false;
@@ -207,6 +214,9 @@
       {/if}
       {#if asking && waitCard}{@render waitCard()}{/if}
       {#if aside.state === "failed"}<p class="as-problem">{aside.error ?? "The aside failed."}</p>{/if}
+      <!-- Item 1265: where a pinned aside branched, when it matters. -->
+      {#if aside.midTurn}<p class="as-tip" data-aside-tip="mid-turn">{MID_TURN_TIP}</p>{/if}
+      {#if aside.notice}<p class="as-tip" data-aside-tip="notice">{aside.notice}</p>{/if}
       <div class="as-actions">
         {#if asking}
           <span class="as-live">answering…</span>
@@ -241,6 +251,10 @@
   ></textarea>
   {#if problem}<p class="as-problem">{problem}</p>{/if}
   <div class="as-actions">
+    <!-- Item 1265: the main chat's replies since this aside's point go in only when he ticks it, per message. -->
+    {#if updates && !asking}
+      <button class="as-btn as-upd" class:on={addUpdates} role="switch" aria-checked={addUpdates} data-aside-updates onclick={() => (addUpdates = !addUpdates)}>{updates}</button>
+    {/if}
     <span class="as-grow"></span>
     <button class="as-btn accent" disabled={!text.trim() || sending || asking} onclick={ask}>Ask</button>
   </div>
@@ -302,6 +316,25 @@
   .as-note {
     margin: 0;
     white-space: normal;
+  }
+  .as-tip {
+    font-size: 12px;
+    color: var(--dim);
+    margin: 0;
+  }
+  .as-btn.as-upd {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.75;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .as-btn.as-upd.on {
+    opacity: 1;
+    color: var(--accent);
+    border-color: var(--accent);
   }
   .as-problem {
     font-size: 14px;

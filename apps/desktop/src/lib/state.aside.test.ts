@@ -124,8 +124,9 @@ describe("several aside cards at once (backlog 176)", () => {
     const b = draftAside(quote(5), anchor(9))!;
     void askAside("how?", quote(5), b);
     const [first, second] = app.asides;
-    // The second waits for the first (blocker 317: one asks at a time).
-    expect(asideWaiting(second!)).toBe(true);
+    // ~~The second waits for the first (blocker 317: one asks at a time).~~ Item 1265 (2026-12-14): a Claude Code
+    // aside is pinned on its own session — neither waits (the one-at-a-time rule stays for ChatGPT and Gemini).
+    expect(asideWaiting(second!)).toBe(false);
     expect(asideWaiting(first!)).toBe(false);
     const seqOfSecond = second!.turns[0]!.seq;
     dismissAside(second!);

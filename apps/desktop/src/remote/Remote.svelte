@@ -224,6 +224,7 @@
   // Wave O: the cache chip's price and tooltip, as the Mac's.
   import { newestReply, phoneCache } from "./cacheChip";
   import { phoneCarryTokens } from "../lib/asideCarry";
+  import { nextIsPinned, nextUpdates, updatesLabel } from "./asideUpdates";
   import { draftSendTokens } from "../lib/draftCost";
   import type { CacheRatesWire } from "../lib/cachePrice";
   import ContextDial from "../lib/ContextDial.svelte";
@@ -839,7 +840,13 @@
   );
   const chip = $derived(phoneCache(lastReplyHere, warmUntil, now, chipRates, photoTokens + draftSendTokens(draft, [], "claude-code")));
   /** Item 1266: what the sheet's next ask re-sends of its own thread (written again every question). */
-  const asideCarry = $derived(phoneCarryTokens(asideList));
+  // Item 1265: a thread the host pinned holds itself in its own session — nothing of it is re-sent.
+  const asideCarry = $derived(nextIsPinned(asideList) ? 0 : phoneCarryTokens(asideList));
+  /** Item 1265: the sheet's "add main chat updates" tick — what the next question could add, priced. */
+  const asideUpdates = $derived.by(() => {
+    const u = nextUpdates(asideList);
+    return u ? updatesLabel(u, chipRates) : null;
+  });
   /** The aside sheet's price: the chat box's draft does not go with an ask; the thread it continues does (1266). */
   const asideChip = $derived(phoneCache(lastReplyHere, warmUntil, now, chipRates, asideCarry));
   /** The chip's tooltip, shown by a tap on it (a phone has no hover). */
@@ -1371,6 +1378,16 @@
         asides = next;
         // Item 1228: only for one asked here — his asides at the Mac say nothing on the phone.
         if (ended && !ended.mac && sheet !== "aside") note(ended.state === "done" ? "The aside answered — open it from the chat's ⋯" : "The aside stopped");
+        // Item 1265: the thread's sync point moved (updates added, or a new pin) — re-read what the tick offers.
+        if (ended && sheet === "aside" && chatId === ended.chat && chatClient) {
+          const was = ended.chat;
+          void chatClient
+            .asides(was)
+            .then((l) => {
+              if (chatId === was) asideList = l;
+            })
+            .catch(() => {});
+        }
         break;
       }
       default:
@@ -3493,7 +3510,7 @@
   }
 
   /** Ask an aside on the chat on screen; true when the Mac took it. */
-  async function askAside(text: string): Promise<boolean> {
+  async function askAside(text: string, addUpdates = false): Promise<boolean> {
     if (!chatClient || !chatId) return false;
     if (link !== "online") {
       asideProblem = `${HostWord} is unreachable — your question stays here.`;
@@ -3502,7 +3519,7 @@
     const chat = chatId;
     asideProblem = null;
     try {
-      const started = await chatClient.aside(chat, text, sendProject);
+      const started = await chatClient.aside(chat, text, sendProject, null, addUpdates);
       if (started.seq === null) {
         asideProblem = `${HostWord} took the question but did not say which answer is its — look on ${hostWord}.`;
         return true;
@@ -5470,6 +5487,7 @@
             cache={warmUntil == null ? null : (cacheText ?? "cold")}
             price={asideChip?.price ?? null}
             carry={asideCarry}
+            updates={asideUpdates}
             onask={askAside}
             onstop={stopAside}
             oncopy={copy}

@@ -55,11 +55,14 @@
     coldEitherWay,
     chipFace,
     asideOwnCache,
+    ownModelCache,
     newestReplySentAt,
     sideCacheFor,
     stoppedUnsure,
   } from "./cache";
   import { asideFigures } from "./asideFigures";
+  // Item 1265: "add main chat updates" on a pinned aside's message, and its own-session price.
+  import { mainReplies, pinnedEstimate, updatesBlock, updatesLabel, updatesSince, updatesTokens, repliesLabel } from "./asideUpdates";
   import { asideCarryTokens, carryNote } from "./asideCarry";
   import { cacheEstimate, lastReply, ratesFromPrice } from "./cacheCost";
   import { lossTipText } from "./shortTip";
@@ -544,6 +547,16 @@
   const asideOnEngine = $derived(offReason(app.connection?.engine, "asides") === null);
   /** An answer is coming in this thread: Send queues, Stop stops it. */
   const asideBusy = $derived(!!aside && asideAsking(aside) !== null);
+  /**
+   * Item 1265 (his decision, 2026-12-14): the main chat's replies since this pinned aside's mark (`cli.sync`) —
+   * what "add main chat updates" would put before his words, labelled. Only on the open chat's Claude Code aside
+   * that has a mark; nothing new (or the main chat rewound below the mark) hides the control.
+   */
+  const asideUpdates = $derived.by(() => {
+    if (!aside || !asideOpen || aside.draft || app.connection?.engine !== "claude-code" || aside.cli?.sync == null) return [];
+    return updatesSince(mainReplies(app.events, app.busy), aside.cli.sync);
+  });
+  const asideUpdateTokens = $derived(asideUpdates.length > 0 ? updatesTokens(updatesBlock(asideUpdates)) : 0);
   /** What blocks an aside's Send, if anything; the text stays. */
   const asideBlock = $derived<"not-open" | "engine" | null>(
     !aside ? null : !asideOnEngine ? "engine" : !asideOpen ? "not-open" : null,
@@ -580,7 +593,8 @@
     const t = aside;
     if (!t || !wantsWarm({ engine: app.connection?.engine, busy: app.busy || asideBusy, aside: false, text })) return;
     const w = asideWire(t, []);
-    prewarmAside({ model: w.model, effort: w.effort, aside: w.aside });
+    // Item 1265: a pinned thread's process resumes its own session.
+    prewarmAside({ model: w.model, effort: w.effort, aside: w.aside, session: t.cli?.session });
   });
   // Blocker 1240: and the moment the open chat's turn ends, so a message
   // pasted or dictated and sent at once still finds it started.
@@ -4359,9 +4373,14 @@
   /** Item 786: an aside on another model than the chat's reads none of the
    *  chat's cache; its own answers write and read that model's. */
   const asideOwnModel = $derived(!!aside?.model && displayName(aside.model) !== chatModelName);
+  /** Item 1265: a pinned aside with its own saved session: its cache is its own thread's, timed from its own newest
+   *  answer — the chat's moving on does not touch it. */
+  const asidePinnedOwn = $derived(!!aside?.cli?.session);
   const chatCache = $derived(
     floating || (aside && !kwChat)
       ? null
+      : aside && asidePinnedOwn
+        ? ownModelCache(aside.turns, now)
       : aside && asideOwnModel
         ? asideOwnCache(aside.turns, now, newestReplySentAt(app.events))
         : cacheState(app.events, now, touchedUntil(kw), asideReads(kwChat, lastReply(app.events)?.model)),
@@ -4406,7 +4425,12 @@
   const nextEst = $derived.by(() => {
     if (!cache) return null;
     // Item 902: a pending model switch writes everything, warm or not.
-    const raw = cacheEstimate(app.events, targetRates, cache.warm && !modelSwitch, draftTokens + asideCarry);
+    // Item 1265: a pinned thread's next send reads its own session (its newest answer's context), plus the main
+    // chat's updates when he ticked them for this message.
+    const raw =
+      aside && asidePinnedOwn
+        ? pinnedEstimate(aside.turns, targetRates, cache.warm, draftTokens + (aside.addUpdates ? asideUpdateTokens : 0))
+        : cacheEstimate(app.events, targetRates, cache.warm && !modelSwitch, draftTokens + asideCarry);
     // Item 1266: an aside's own thread rides in that figure; its line says so (the draft's after it).
     const est = raw && asideCarry > 0 ? { ...raw, title: `${raw.title.split("\n")[0]}\n${carryNote(asideCarry)}${draftTokens > 0 ? " · and the draft" : ""}` } : raw;
     if (!est || cache.warm || !coldPending) return est;
@@ -4564,7 +4588,7 @@
   /** Item 902: the next send goes to another model than built the cache. */
   const modelSwitch = $derived(
     // An aside on its own model prices its own cache (item 786), not the chat's.
-    !!cache && !floating && onClaudeCode && !(aside && asideOwnModel) && !sideCache && modelSwitchPending(app.events, aside?.model || app.draft.agentModel, modelSeen.byAlias),
+    !!cache && !floating && onClaudeCode && !(aside && (asideOwnModel || asidePinnedOwn)) && !sideCache && modelSwitchPending(app.events, aside?.model || app.draft.agentModel, modelSeen.byAlias),
   );
   /** Item 902: the banner's "<model> has no cache of it". */
   const switchName = $derived(modelSwitch ? displayName(aside?.model || app.draft.agentModel) || "the new model" : null);
@@ -5717,6 +5741,8 @@
            shows (three equal switches), the actions (attach, Queue, Ask aside, Council, Hand off), and the cache
            (keep warm, the cache line; hidden when there is neither). The token estimate is the menu's foot. -->
       {#if asideBlock}<div class="more-line" role="status">{@render asideLine()}</div>{/if}
+      <!-- Item 1265: a small aside's "add main chat updates" (no bottom row at fit 0). -->
+      {#if fit === 0 && asideUpdates.length > 0}<div class="more-line">{@render updatesChip()}</div>{/if}
       {#if menuPicks.length > 0}
       <section class="more-sec more-model" aria-label="Model">
         <div class="more-k" aria-hidden="true">model</div>
@@ -5875,6 +5901,25 @@
       {offReason(app.connection?.engine, "asides") ?? "Asides run on the Claude Code engine"} The box keeps what is typed.
     {/if}
   {/snippet}
+  <!-- Item 1265 (his decision, 2026-12-14: "I should have the choice to decide whether this happens"): a pinned
+       aside stays where it branched; this adds the main chat's replies since then to the message being sent — off by
+       default, cleared by each send, shown only when the main chat has replies the aside has not seen. -->
+  {#snippet updatesChip()}
+    {#if asideUpdates.length > 0 && aside}
+      <button
+        class="ns-chip bottom-toggle aside-updates"
+        class:on={aside.addUpdates === true}
+        aria-pressed={aside.addUpdates === true}
+        data-aside-updates
+        use:tip={`~${asideUpdateTokens.toLocaleString()} tokens · ${repliesLabel(asideUpdates)} of the main chat\nGo before your words in this message only, labelled; off after the send`}
+        onclick={() => {
+          if (aside) aside.addUpdates = !aside.addUpdates;
+        }}
+      >
+        <span class="bottom-mark" aria-hidden="true">+</span>{updatesLabel(asideUpdates.length, asideUpdateTokens, targetRates).replace(/^\+ /, "")}
+      </button>
+    {/if}
+  {/snippet}
   {#snippet formatChip()}
     <button
       class="ns-chip bottom-toggle"
@@ -5894,6 +5939,7 @@
          chip that is about the box rather than the chat's transcript. -->
     <div class="bottom-row aside-row">
       {#if asideBlock}<span class="aside-line" role="status">{@render asideLine()}</span>{/if}
+      {@render updatesChip()}
       <span class="spacer"></span>
       <!-- Item 605: the transcript toggles, before the format chip as in the
            chat's row — Filament only: Classic keeps 1d4ca17's aside row. -->
@@ -5907,6 +5953,7 @@
          240 px~~ — ⋯ and Send stay in the box's line at fit 1 and 0 alike, so a resize never moves them; fit 1 adds
          this one line of the transcript switches (they leave the ⋯ menu while it shows). -->
     <div class="bottom-row aside-strip">
+      {@render updatesChip()}
       {#if !classic()}{@render transcriptToggles()}{/if}
       {@render formatChip()}
     </div>

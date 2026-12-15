@@ -487,6 +487,10 @@ export interface Aside {
   tools?: ToolRow[];
   /** Item 1228: asked on the Mac, not from this page (no "it answered" note here). */
   mac?: boolean;
+  /** Item 1265: said under the answer when its thread lost its place (re-made where it branched). */
+  notice?: string | null;
+  /** Item 1265: a new aside opened while a main turn ran — it branched at the last finished reply. */
+  midTurn?: boolean;
 }
 
 /** `POST /api/chats/{id}/aside`'s 202. */
@@ -504,7 +508,7 @@ export type AsideEvent =
   | { kind: "delta"; seq: number; text: string }
   /** Item 1201: a call, its result or a subagent's call, as the chat's turn events. */
   | { kind: "turn"; seq: number; event: TurnEvent }
-  | { kind: "done"; seq: number; answer: string | null; error: string | null; cancelled: boolean; segs?: unknown };
+  | { kind: "done"; seq: number; answer: string | null; error: string | null; cancelled: boolean; segs?: unknown; notice?: string | null; midTurn?: boolean };
 // (An `error` event — `{kind: "error", seq, error, answer, cancelled}` — is
 // read as a `done` with its `error` set.)
 
@@ -641,6 +645,9 @@ export function parseAsideEvent(data: string): AsideEvent | null {
       error: typeof v.error === "string" && v.error.trim() ? v.error : kind === "error" ? "The aside failed." : null,
       cancelled: v.cancelled === true,
       ...(Array.isArray(v.segs) ? { segs: v.segs } : {}),
+      // Item 1265: the pinned aside's tip lines.
+      ...(typeof v.notice === "string" && v.notice.trim() ? { notice: v.notice } : {}),
+      ...(v.mid_turn === true ? { midTurn: true } : {}),
     };
   return null;
 }
@@ -661,7 +668,11 @@ export function foldAside(a: Aside, ev: AsideEvent): Aside {
   // The calls as kept: when none came live (a host that sends only its end), or the end's whole text replaced the deltas.
   const kept = segsTools(ev.segs, answer);
   const tools = (a.tools?.length ?? 0) > 0 && answer === a.answer ? a.tools : kept.length > 0 ? kept : a.tools;
-  const t = tools && tools.length > 0 ? { tools } : {};
+  const t = {
+    ...(tools && tools.length > 0 ? { tools } : {}),
+    ...(ev.notice ? { notice: ev.notice } : {}),
+    ...(ev.midTurn ? { midTurn: true } : {}),
+  };
   if (ev.cancelled) return { ...a, ...t, answer, state: "failed", error: "Stopped — what had arrived is kept." };
   if (ev.error) return { ...a, ...t, answer, state: "failed", error: ev.error };
   return { ...a, ...t, answer, state: "done" };
@@ -742,6 +753,11 @@ export interface AsideRow {
   asking?: boolean;
   /** Item 1201: the answer's thinking and calls (the stored shape). */
   segs?: unknown;
+  /** Item 1265 (the away server): a row of the thread the next question continues, the main-chat replies it
+   *  could add, and their rough size in tokens (`asideUpdates.ts`). */
+  next?: boolean;
+  updates?: number;
+  updates_tokens?: number;
 }
 
 /** The exchanges, newest first, without `skip` (the one on the sheet's
@@ -1502,10 +1518,12 @@ export class Client {
   /** Ask an aside on `chat` (no `thread`: as the Mac's composer does, the
    *  newest answered card continues, else a new one opens). 202 with the
    *  exchange's number; the answer streams as `aside-event`s. */
-  async aside(chat: string, text: string, project: string | null = null, thread: number | null = null): Promise<AsideStarted> {
+  async aside(chat: string, text: string, project: string | null = null, thread: number | null = null, addUpdates = false): Promise<AsideStarted> {
     const q = project ? `?project=${encodeURIComponent(project)}` : "";
     const body: Record<string, unknown> = { text };
     if (thread !== null) body.thread = thread;
+    // Item 1265: his "add main chat updates" tick on this message (sent only when on).
+    if (addUpdates) body.add_updates = true;
     const r = await this.call(`/chats/${encodeURIComponent(chat)}/aside${q}`, { method: "POST", body: JSON.stringify(body) });
     const v = (await r.json()) as Partial<AsideStarted>;
     return { chat: typeof v.chat === "string" ? v.chat : chat, thread: typeof v.thread === "number" ? v.thread : null, seq: typeof v.seq === "number" ? v.seq : null };

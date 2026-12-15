@@ -27,7 +27,7 @@
 //! every other lock, like `chats::Chats`. The lock order is unchanged:
 //! a chat's agent, then that chat's log.
 
-use nightloom_service::agent::{AgentSpec, ClaudeCodeAgent};
+use nightloom_service::agent::{AgentSpec, ClaudeCodeAgent, Published};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
@@ -39,6 +39,8 @@ struct Entry {
     /// The connection generation it was built from.
     generation: u64,
     slot: Slot,
+    /// Item 1265: the agent's published settings, readable without its lock.
+    published: Published,
 }
 
 #[derive(Default)]
@@ -137,6 +139,7 @@ impl Agents {
         inner.spec_chat = focus.map(str::to_string);
         let entry = Entry {
             generation,
+            published: agent.published(),
             slot: Arc::new(AsyncMutex::new(agent)),
         };
         let place = match focus {
@@ -252,6 +255,14 @@ impl Agents {
             .spec
             .clone()
             .filter(|s| workspace.is_none_or(|w| s.workspace == w))
+    }
+
+    /// The chat's published settings (item 1265): what a pinned aside runs
+    /// on. Read from the index alone — never the agent's lock, so a running
+    /// turn neither delays nor is read by it. `None` when the chat has no
+    /// agent yet.
+    pub fn published(&self, chat: &str) -> Option<Published> {
+        self.inner().per_chat.get(chat).map(|e| e.published.clone())
     }
 
     /// Whether `chat`'s agent is held now: its turn or an aside runs
@@ -498,6 +509,7 @@ impl Agents {
         }
         let mut agent = ClaudeCodeAgent::new(inner.reserved.get(chat)?.clone());
         agent.set_resume(resume);
+        let published = agent.published();
         let slot: Slot = Arc::new(AsyncMutex::new(agent));
         let generation = inner.generation;
         inner.per_chat.insert(
@@ -505,6 +517,7 @@ impl Agents {
             Entry {
                 generation,
                 slot: slot.clone(),
+                published,
             },
         );
         Some(slot)
@@ -527,10 +540,12 @@ impl Agents {
         }
         let mut agent = ClaudeCodeAgent::new(inner.spec.clone()?);
         agent.set_resume(resume);
+        let published = agent.published();
         let slot: Slot = Arc::new(AsyncMutex::new(agent));
         let entry = Entry {
             generation,
             slot: slot.clone(),
+            published,
         };
         match chat {
             Some(id) => {
@@ -545,11 +560,14 @@ impl Agents {
     /// chat's now, and the next New chat gets a fresh one.
     pub fn adopt_new(&self, id: &str, slot: &Slot) {
         let mut inner = self.inner();
-        let generation = match inner.pending.take() {
-            Some(e) if Arc::ptr_eq(&e.slot, slot) => e.generation,
+        let (generation, published) = match inner.pending.take() {
+            Some(e) if Arc::ptr_eq(&e.slot, slot) => (e.generation, e.published),
             other => {
                 inner.pending = other;
-                inner.generation
+                // Never reached by the window's own paths (its New chat
+                // agent is the pending one); a held slot publishes next
+                // time its settings change.
+                (inner.generation, Published::default())
             }
         };
         inner.per_chat.insert(
@@ -557,6 +575,7 @@ impl Agents {
             Entry {
                 generation,
                 slot: slot.clone(),
+                published,
             },
         );
     }
@@ -829,6 +848,67 @@ mod tests {
             .expect("B's agent must not wait on A's turn");
         assert_eq!(turn_b.spec().resume.as_deref(), Some("resume-b"));
         assert_eq!(agents.running(), vec!["a".to_string(), "b".to_string()]);
+    }
+
+    /// Items 1265 + 1266 (his rule 2026-12-14): a pinned aside sends while
+    /// the chat's turn holds its agent. Its send path reads only the
+    /// published settings — no lock taken, nothing awaited — and they are
+    /// the last finished turn's, not the running one's.
+    #[tokio::test]
+    async fn a_pinned_aside_sends_while_the_chats_turn_runs() {
+        use nightloom_service::agent::aside_pin::AsidePin;
+        let agents = Agents::default();
+        agents.connect(agent("opus"), Some("a"));
+        {
+            let slot = ready(agents.slot(Some("a")));
+            let mut idle = slot.lock().await;
+            idle.set_resume(Some("finished-1".into()));
+        }
+        // The turn starts and holds the agent.
+        let slot = ready(agents.slot(Some("a")));
+        let mut turn = slot.clone().lock_owned().await;
+        // A plain, synchronous read: had it touched the agent's lock it
+        // could not return while the turn holds it.
+        let side = agents
+            .published("a")
+            .expect("published without the lock")
+            .side_agent()
+            .expect("a side agent");
+        assert_eq!(side.spec().resume.as_deref(), Some("finished-1"));
+        assert!(slot.try_lock().is_err(), "the turn still holds its agent");
+        // Its process: its own thread's session, nothing of the turn's.
+        let mut spec = side.spec().aside().unwrap();
+        spec.pin_aside(&AsidePin::Continue {
+            session: "aside-1".into(),
+        });
+        assert_eq!(spec.resume.as_deref(), Some("aside-1"));
+        assert!(!spec.fork_session && !spec.no_session_persistence);
+        // The turn lands: the next aside reads its settings.
+        turn.set_resume(Some("finished-2".into()));
+        drop(turn);
+        let next = agents.published("a").unwrap().spec().unwrap();
+        assert_eq!(next.resume.as_deref(), Some("finished-2"));
+    }
+
+    /// The pinned path's source never reaches for the chat's agent lock or
+    /// its busy state (his correctness check, 2026-12-14).
+    #[test]
+    fn the_pinned_send_path_never_names_the_chats_turn() {
+        let src = include_str!("commands/aside.rs");
+        let start = src
+            .find("pub(crate) fn pinned_agent(")
+            .expect("pinned_agent");
+        let body = &src[start..];
+        let body = &body[..body.find("\n}\n").expect("its end")];
+        for coupling in [
+            "lock_agent_at",
+            "lock_owned",
+            ".lock().await",
+            "busy(",
+            "slot(",
+        ] {
+            assert!(!body.contains(coupling), "pinned_agent reaches {coupling}");
+        }
     }
 
     #[tokio::test]

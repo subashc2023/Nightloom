@@ -426,7 +426,14 @@ export function askAside(text: string, seq: number, opts: AsideSendOptions = {})
   // Item 1056 (blocker 2392): Council and Fork helpers from here, in an aside.
   if (opts.council) extra.council = opts.council;
   if (opts.fork) extra.fork = opts.fork;
+  // Item 1265: a Claude Code aside is pinned — its own session, where it branched.
+  if (opts.pin) extra.pin = opts.pin;
   return invoke("ask_aside", { text, seq, ...extra });
+}
+
+/** Item 1265: a past aside deleted for good — its own CLI session file goes to Nightloom's trash. */
+export function trashAsideSession(session: string): Promise<void> {
+  return invoke("trash_aside_session", { session });
 }
 
 /** His answer on an aside's approval card (item 919): written to that

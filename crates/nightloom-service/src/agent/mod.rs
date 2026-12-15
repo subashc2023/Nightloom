@@ -30,6 +30,7 @@
 
 #[cfg(test)]
 mod aside_parity;
+pub mod aside_pin;
 pub mod ask;
 pub mod ask_engine;
 mod bash_tail;
@@ -420,6 +421,13 @@ pub struct AgentSpec {
     /// the desktop makes today, edit-and-send truncating before the edited
     /// turn — still needs [`cli_session`]'s copy.
     pub fork_session: bool,
+    /// `--resume-session-at <uuid>` after `--fork-session` (item 1265): the
+    /// fork keeps the resumed session through that message and nothing
+    /// after — the checkpoint fork's measured shape (`fork.rs`, M3: read
+    /// 35,034 / wrote 231, the later turn absent). A pinned aside whose own
+    /// session is gone re-forks the chat where it branched with it. Never
+    /// sent without `fork_session`.
+    pub resume_at: Option<String>,
     /// Hard ceiling on what one turn may spend.
     pub max_budget_usd: Option<f64>,
     /// The subagent limits (nightshift backlog 165): the CLI's own two go

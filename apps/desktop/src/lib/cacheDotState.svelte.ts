@@ -1,4 +1,4 @@
-import { asideOwnCache, cacheFrom, cacheState, newestReplySentAt } from "./cache";
+import { asideOwnCache, cacheFrom, cacheState, newestReplySentAt, ownModelCache } from "./cache";
 import { cacheDot, type CacheDot } from "./cacheDot";
 import { lastReply } from "./cacheCost";
 import { touchedUntil } from "./keepWarm";
@@ -71,6 +71,12 @@ export function chatDot(session: string, now: number): CacheDot | null {
 export function asideDot(session: string, thread: number | null | undefined, now: number): CacheDot | null {
   const aside = asideOf(session, thread);
   if (!aside) return null;
+  // Item 1265: a pinned thread reads its own session — its dot times its own newest answer (1 h, what Claude Code
+  // writes with), not the chat's; the chat moving on does not touch it.
+  if (aside.cli?.session && aside.turns.some((t) => t.readAt != null)) {
+    const ctx = [...aside.turns].reverse().find((t) => typeof t.context === "number")?.context ?? null;
+    return cacheDot(ownModelCache(aside.turns, now), null, now, ctx, "this aside's thread");
+  }
   const chatModel =
     session === app.activeSessionId
       ? app.draft.agentModel.trim()

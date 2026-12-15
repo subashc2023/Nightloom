@@ -58,6 +58,10 @@ const EXEMPT_FLAGS: &[(&str, &str)] = &[
         "--no-session-persistence",
         "aside only: the fork keeps no session file (081)",
     ),
+    (
+        "--resume-session-at",
+        "pinned aside only (1265): a re-fork where the thread branched",
+    ),
 ];
 
 /// MCP server flags that may differ between the chat and an aside, and why.
@@ -137,6 +141,10 @@ const FIELDS: &[(&str, &str)] = &[
     (
         "aside_fork",
         "aside only: its fork point's file when he picked one (1056), an env var",
+    ),
+    (
+        "resume_at",
+        "pinned aside only (1265): where a re-forked thread branched",
     ),
     ("incognito", "same"),
     ("denied_reads", "same"),

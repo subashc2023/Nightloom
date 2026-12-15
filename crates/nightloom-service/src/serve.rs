@@ -517,7 +517,9 @@ struct Asides {
     live: Mutex<HashMap<u64, LiveAside>>,
     /// Held across each read-change-write of a thread file.
     file: Mutex<()>,
-    /// One aside answers at a time (the Mac's rule, blocker 317).
+    /// Item 1265: held only while a mirrored chat's session copy is made
+    /// (before 1265, one aside answered at a time, the Mac's rule, blocker
+    /// 317; a pinned aside runs beside any other).
     run: tokio::sync::Mutex<()>,
     /// A private chat's threads: memory only, as on the Mac (blocker 217).
     private: Mutex<HashMap<String, crate::aside_store::AwayDoc>>,
@@ -533,6 +535,189 @@ struct AsideEnd {
     outcome: Option<crate::agent::AgentOutcome>,
     /// Item 1201: the answer's thinking and calls, as the exchange keeps them.
     segs: Option<Vec<serde_json::Value>>,
+    /// Item 1265: how it was pinned, and the thread's pin after it.
+    pinned: Option<AsidePinned>,
+}
+
+/// Item 1265: a pinned exchange's outcome for its thread, its record and
+/// the phone.
+#[derive(Default)]
+struct AsidePinned {
+    mode: String,
+    notice: Option<String>,
+    mid_turn: bool,
+    /// The thread's pin after it (`session` is the CLI's for this run).
+    cli: crate::aside_store::AwayCli,
+    main_tokens: Option<u64>,
+    base_tokens: Option<u64>,
+    updates: Option<u32>,
+    legacy_est_usd: Option<f64>,
+}
+
+/// Item 1265: what one phone question needs to be pinned, read under the
+/// thread file's lock (the thread, its pin, the Mac's pin of the thread it
+/// continues) and from the chat's log as loaded (its finished replies and
+/// newest context).
+struct AsideAsk {
+    question: String,
+    quote: Option<serde_json::Value>,
+    parent: Option<serde_json::Value>,
+    prior: Vec<(String, String)>,
+    /// The thread's pin on this host.
+    own: Option<crate::aside_store::AwayCli>,
+    /// The Mac's pin of the thread it continues, when the Mac pinned it.
+    mac: Option<crate::aside_store::AwayCli>,
+    turns: Vec<crate::aside_store::MainTurn>,
+    main_tokens: u64,
+    /// The phone's "add main chat updates" tick.
+    add_updates: bool,
+}
+
+/// The pin request, the words, and the thread's sync point after a run.
+#[derive(Debug, Clone, PartialEq)]
+struct AsidePlan {
+    req: crate::agent::aside_pin::AsidePinRequest,
+    /// What is sent when the pin does not ask for `req.carry`.
+    text: String,
+    sync: u64,
+    base_tokens: Option<u64>,
+    /// Said under the answer, beside the pin's own notice.
+    notice: Option<String>,
+}
+
+/// Said when a thread the Mac pinned is asked here and its branch point is
+/// not in the chat's history here.
+const ON_AWAY: &str = "This aside was branched on the Mac, and that point is not in the chat's history here, so on Away it starts from the main chat as it stands — its earlier exchanges went along as text this once.";
+
+/// Item 1265 (his decision 2026-12-14): how one phone question is pinned.
+/// A thread with its own session here continues it — his words alone, the
+/// updates block first when he ticked it. A new thread forks the chat
+/// where it stands (nothing to add). A thread the Mac pinned forks the
+/// chat here at the Mac's branch point when that message is in the chat's
+/// history here (`base_known`), the thread so far as text once; else it
+/// starts from the chat as it stands, the thread as text. `chat_session`
+/// is the chat's CLI session here (a mirrored chat's copy).
+fn plan_aside(
+    ask: &AsideAsk,
+    chat_session: Option<&str>,
+    base_known: &dyn Fn(&str) -> bool,
+) -> AsidePlan {
+    use crate::agent::aside_pin::AsidePinRequest;
+    use crate::aside_store::{question_text, thread_question_text, updates_block, with_updates};
+    let replies = ask.turns.len() as u64;
+    // A main chat rewound below the thread's point has nothing new.
+    let clamp = |s: Option<u64>| s.unwrap_or(replies).min(replies);
+    let block_after = |sync: u64| {
+        if ask.add_updates {
+            updates_block(&ask.turns, sync)
+        } else {
+            None
+        }
+    };
+    let framed = |block: Option<&str>| {
+        thread_question_text(
+            ask.parent.as_ref(),
+            ask.quote.as_ref(),
+            &ask.prior,
+            &with_updates(block, &ask.question),
+        )
+    };
+    let main_tokens = Some(ask.main_tokens);
+    if let Some(own) = ask.own.as_ref().filter(|c| c.session.is_some()) {
+        let sync = clamp(own.sync);
+        let block = block_after(sync);
+        let words = block.as_ref().map(|b| b.0.as_str());
+        return AsidePlan {
+            req: AsidePinRequest {
+                session: own.session.clone(),
+                base_session: own.base_session.clone(),
+                base_at: own.base_at.clone(),
+                carry: Some(framed(words)),
+                updates: block.as_ref().map(|b| b.1),
+                main_tokens,
+                base_tokens: own.base_tokens,
+            },
+            text: with_updates(words, &ask.question),
+            sync: if block.is_some() { replies } else { sync },
+            base_tokens: own.base_tokens,
+            notice: None,
+        };
+    }
+    if ask.prior.is_empty() && ask.parent.is_none() {
+        return AsidePlan {
+            req: AsidePinRequest {
+                main_tokens,
+                base_tokens: main_tokens,
+                ..AsidePinRequest::default()
+            },
+            text: question_text(ask.quote.as_ref(), &[], &ask.question),
+            sync: replies,
+            base_tokens: main_tokens,
+            notice: None,
+        };
+    }
+    if let (Some(mac), Some(chat)) = (ask.mac.as_ref(), chat_session)
+        && let Some(at) = mac.base_at.as_deref().filter(|a| base_known(a))
+    {
+        let sync = clamp(mac.sync);
+        let block = block_after(sync);
+        let carry = framed(block.as_ref().map(|b| b.0.as_str()));
+        return AsidePlan {
+            req: AsidePinRequest {
+                session: None,
+                base_session: Some(chat.to_string()),
+                base_at: Some(at.to_string()),
+                carry: Some(carry.clone()),
+                updates: block.as_ref().map(|b| b.1),
+                main_tokens,
+                base_tokens: mac.base_tokens,
+            },
+            // The fork holds none of the thread: it goes as text, once.
+            text: carry,
+            sync: if block.is_some() { replies } else { sync },
+            base_tokens: mac.base_tokens,
+            notice: None,
+        };
+    }
+    // From the chat as it stands: every main reply is in it already.
+    let carry = framed(None);
+    AsidePlan {
+        req: AsidePinRequest {
+            carry: Some(carry.clone()),
+            main_tokens,
+            base_tokens: main_tokens,
+            ..AsidePinRequest::default()
+        },
+        text: carry,
+        sync: replies,
+        base_tokens: main_tokens,
+        notice: ask.mac.is_some().then(|| ON_AWAY.to_string()),
+    }
+}
+
+/// Item 1265: mark the rows of open thread `number` — the one the phone's
+/// next question continues — with the main-chat replies it could add
+/// (`updates`) and their rough size (`updates_tokens`).
+fn mark_next_thread(rows: &mut [serde_json::Value], number: u64, count: u32, tokens: u64) {
+    for row in rows.iter_mut() {
+        if row.get("thread").and_then(serde_json::Value::as_u64) == Some(number)
+            && let Some(o) = row.as_object_mut()
+        {
+            o.insert("next".into(), true.into());
+            o.insert("updates".into(), count.into());
+            o.insert("updates_tokens".into(), tokens.into());
+        }
+    }
+}
+
+/// Whether the CLI's session `sid` (under `projects`, for `cwd`) holds the
+/// message `at` — a branch point the Mac recorded, looked for in this
+/// host's copy of the chat's history.
+fn session_names(projects: &Path, cwd: &Path, sid: &str, at: &str) -> bool {
+    crate::agent::cli_session::find(projects, cwd, sid)
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .is_some_and(|text| text.contains(&format!("\"{at}\"")))
 }
 
 /// The windowless host.
@@ -574,6 +759,10 @@ pub struct ServeHost {
     jobs: Arc<crate::jobs::Jobs>,
     /// The asides asked here (item 1044, phase 2).
     asides: Asides,
+    /// The CLI's projects folder here (`~/.claude/projects`, or a test's
+    /// scratch one): where a pinned aside's own session is looked for
+    /// (item 1265).
+    claude_projects: PathBuf,
 }
 
 /// How long the voice programs stay up with no one talking.
@@ -610,32 +799,32 @@ impl ServeHost {
         claude_projects: Option<PathBuf>,
     ) -> Arc<Self> {
         let (tx, _) = broadcast::channel(1024);
+        let claude_projects = claude_projects
+            .or_else(crate::agent::cli_session::projects_dir)
+            .unwrap_or_else(|| cfg.home.join("claude"));
         Arc::new_cyclic(|me| {
             let weak: Weak<ServeHost> = me.clone();
             let told: Weak<ServeHost> = me.clone();
             let sync = Arc::new(
-                crate::sync::SyncServer::new(
-                    cfg.home.clone(),
-                    claude_projects
-                        .or_else(crate::agent::cli_session::projects_dir)
-                        .unwrap_or_else(|| cfg.home.join("claude")),
-                )
-                .with_busy(Arc::new(move |chat: &str| {
-                    weak.upgrade()
-                        .is_some_and(|h| lock(&h.turn).as_ref().is_some_and(|t| t.chat == chat))
-                }))
-                // Item 1043: the Mac's push landed a file — the phones
-                // here re-read the open chat and the lists (`synced`).
-                .with_landed(Arc::new(move |rel: &str| {
-                    if let Some(h) = told.upgrade() {
-                        h.emit("synced", serde_json::json!({ "path": rel }).to_string());
-                    }
-                }))
-                // Item 1174b: a claim's fork of an unfiled chat runs where
-                // a send's fork would.
-                .with_unfiled_workspace(cfg.unfiled_workspace.clone())
-                // Item 1179: Home's pages are read from the config folder.
-                .with_home_config(crate::project::config_dir().unwrap_or_else(|| cfg.home.clone())),
+                crate::sync::SyncServer::new(cfg.home.clone(), claude_projects.clone())
+                    .with_busy(Arc::new(move |chat: &str| {
+                        weak.upgrade()
+                            .is_some_and(|h| lock(&h.turn).as_ref().is_some_and(|t| t.chat == chat))
+                    }))
+                    // Item 1043: the Mac's push landed a file — the phones
+                    // here re-read the open chat and the lists (`synced`).
+                    .with_landed(Arc::new(move |rel: &str| {
+                        if let Some(h) = told.upgrade() {
+                            h.emit("synced", serde_json::json!({ "path": rel }).to_string());
+                        }
+                    }))
+                    // Item 1174b: a claim's fork of an unfiled chat runs where
+                    // a send's fork would.
+                    .with_unfiled_workspace(cfg.unfiled_workspace.clone())
+                    // Item 1179: Home's pages are read from the config folder.
+                    .with_home_config(
+                        crate::project::config_dir().unwrap_or_else(|| cfg.home.clone()),
+                    ),
             );
             Self {
                 me: me.clone(),
@@ -666,6 +855,7 @@ impl ServeHost {
                 },
                 mac_runner,
                 asides: Asides::default(),
+                claude_projects,
                 cfg,
             }
         })
@@ -1275,13 +1465,19 @@ impl ServeHost {
         let persist = session.mode() == ChatMode::Normal;
         let mac = self.mac_asides(project.as_ref(), &chat_id, &path);
         let question = req.text.trim().to_string();
+        // Item 1265: the main chat as it stands now, read from its log (a
+        // snapshot — never the chat's agent or its turn): its finished
+        // replies, for the updates block and the thread's sync point, and
+        // its newest context, for the request's record.
+        let turns = aside_store::main_turns(&session);
+        let main_tokens = aside_store::main_prompt_tokens(&session);
         let seq = self
             .asides
             .next
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
         let cancel = CancellationToken::new();
-        let (text, turn_id, thread) = {
+        let (ask, turn_id, thread) = {
             let _file = lock(&self.asides.file);
             let mut doc = self.aside_doc(&chat_id, persist);
             let view = aside_store::open_view(mac.as_ref(), &doc);
@@ -1300,12 +1496,21 @@ impl ServeHost {
             let quote = target.and_then(|t| t.quote.clone());
             // Item 1220: a thread branched from an aside on the Mac carries that aside first.
             let parent = target.and_then(|t| t.parent.clone());
-            let text = aside_store::thread_question_text(
-                parent.as_ref(),
-                quote.as_ref(),
-                &prior,
-                &question,
-            );
+            let own = target
+                .and_then(|t| t.away_key.as_deref())
+                .and_then(|k| doc.threads.iter().find(|t| t.key == k))
+                .and_then(|t| t.cli.clone());
+            let ask = AsideAsk {
+                question: question.clone(),
+                quote: quote.clone(),
+                parent,
+                prior,
+                own,
+                mac: target.and_then(|t| t.mac_cli.clone()),
+                turns,
+                main_tokens,
+                add_updates: req.add_updates,
+            };
             let key = match target.and_then(|t| t.away_key.clone()) {
                 Some(key) => key,
                 None => {
@@ -1317,6 +1522,7 @@ impl ServeHost {
                         name: target.and_then(|t| t.name.clone()),
                         created_ms: chrono::Utc::now().timestamp_millis(),
                         turns: Vec::new(),
+                        cli: None,
                     });
                     key
                 }
@@ -1339,7 +1545,7 @@ impl ServeHost {
                 .iter()
                 .find(|t| t.away_key.as_deref() == Some(key.as_str()))
                 .map_or(0, |t| t.number);
-            (text, turn_id, thread)
+            (ask, turn_id, thread)
         };
         lock(&self.asides.live).insert(
             seq,
@@ -1359,7 +1565,7 @@ impl ServeHost {
         tokio::spawn(async move {
             let began = std::time::Instant::now();
             let mut end = me
-                .run_aside(project.as_ref(), &session, &path, text, seq, &cancel)
+                .run_aside(project.as_ref(), &session, &path, ask, seq, &cancel)
                 .await;
             end.ms = began.elapsed().as_millis() as i64;
             me.end_aside(&chat_id, persist, seq, thread, &turn_id, end);
@@ -1367,19 +1573,21 @@ impl ServeHost {
         Ok(started)
     }
 
-    /// Run one aside: wait out a turn in its chat (the Mac's agent lock:
-    /// an aside never races the turn that is writing the session it
-    /// forks) and any aside before it, then fork the chat's CLI session
-    /// with no session of its own ([`ClaudeCodeAgent::ask_aside_at`]). A
-    /// mirrored chat's session is the Mac's, under the Mac's folder: the
-    /// fork resumes a copy rewritten for this server
-    /// ([`crate::sync::SyncServer::aside_session`]).
+    /// Run one aside, pinned (items 1265 + 1266, his decision 2026-12-14):
+    /// the thread's own saved session, or — its first question here — a
+    /// saved fork of the chat ([`crate::agent::aside_pin`]). It never waits
+    /// on the chat's turn or on another aside: the spec is built from the
+    /// chat's log as loaded ([`Self::spec_for`]), and the chat's agent is
+    /// never touched. A mirrored chat's session is the Mac's, under the
+    /// Mac's folder: the fork resumes a copy rewritten for this server
+    /// ([`crate::sync::SyncServer::aside_session`]); making that copy is the
+    /// one step two asides take in turn.
     async fn run_aside(
         &self,
         project: Option<&Project>,
         session: &Session,
         log: &Path,
-        text: String,
+        ask: AsideAsk,
         seq: u64,
         cancel: &CancellationToken,
     ) -> AsideEnd {
@@ -1393,23 +1601,9 @@ impl ServeHost {
             ..AsideEnd::default()
         };
         let chat = session.id.clone();
-        loop {
-            if cancel.is_cancelled() {
-                return stopped();
-            }
-            if !lock(&self.turn).as_ref().is_some_and(|t| t.chat == chat) {
-                break;
-            }
-            tokio::select! {
-                _ = cancel.cancelled() => return stopped(),
-                _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
-            }
+        if cancel.is_cancelled() {
+            return stopped();
         }
-        let _one = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return stopped(),
-            guard = self.asides.run.lock() => guard,
-        };
         let mut spec = self.spec_for(project, session);
         if log.starts_with(self.sync.layout().root()) {
             let Some(sid) = spec.resume.clone() else {
@@ -1429,6 +1623,13 @@ impl ServeHost {
                     .unwrap_or_else(|| self.cfg.unfiled_workspace.clone())
             };
             let _ = std::fs::create_dir_all(&cwd);
+            // Two asides never make the chat's copy at once (one could
+            // remove the other's older copy as it is resumed).
+            let _copying = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return stopped(),
+                guard = self.asides.run.lock() => guard,
+            };
             let sync = self.sync.clone();
             let (c, w) = (chat.clone(), cwd.clone());
             let copy = tokio::task::spawn_blocking(move || sync.aside_session(&c, &sid, &w)).await;
@@ -1446,6 +1647,39 @@ impl ServeHost {
                 Err(e) => return failed(e.to_string()),
             }
         }
+        // Item 1265: the pin, read against the CLI's files here.
+        let projects = self.claude_projects.clone();
+        let cwd = spec.workspace.clone();
+        let chat_session = spec.resume.clone();
+        let planned = tokio::task::spawn_blocking(move || {
+            let known = |at: &str| {
+                chat_session
+                    .as_deref()
+                    .is_some_and(|sid| session_names(&projects, &cwd, sid, at))
+            };
+            let plan = plan_aside(&ask, chat_session.as_deref(), &known);
+            let resolved = crate::agent::aside_pin::resolve(
+                &plan.req,
+                chat_session.as_deref(),
+                Some(&projects),
+                &cwd,
+            );
+            (plan, resolved, ask.turns.len() as u64)
+        })
+        .await;
+        let Ok((plan, resolved, replies)) = planned else {
+            return failed("the aside could not be set up".into());
+        };
+        let text = match (&plan.req.carry, resolved.use_carry) {
+            (Some(carry), true) => carry.clone(),
+            _ => plan.text.clone(),
+        };
+        // From the chat as it stands, every main reply is in its context.
+        let sync = if resolved.notice.as_deref() == Some(crate::agent::aside_pin::REBASED) {
+            replies
+        } else {
+            plan.sync
+        };
         let mut agent = ClaudeCodeAgent::new(spec);
         if let Some(stem) = log.file_stem() {
             agent.set_ask_dir(self.log_dir(project).join("ask").join(stem));
@@ -1473,7 +1707,7 @@ impl ServeHost {
             }
         };
         let outcome = agent
-            .ask_aside_at(
+            .ask_aside_pinned(
                 TurnInput {
                     text,
                     images: Vec::new(),
@@ -1482,11 +1716,29 @@ impl ServeHost {
                 None,
                 None,
                 None,
+                &resolved.pin,
                 None,
                 cancel,
                 &mut on_event,
             )
             .await;
+        let mode = resolved.mode(&plan.req).to_string();
+        let mut pinned = AsidePinned {
+            mode: mode.clone(),
+            notice: resolved.notice.clone().or(plan.notice.clone()),
+            mid_turn: false,
+            cli: crate::aside_store::AwayCli {
+                session: None,
+                base_session: resolved.base_session.clone(),
+                base_at: resolved.base_at.clone(),
+                base_tokens: plan.base_tokens,
+                sync: Some(sync),
+            },
+            main_tokens: plan.req.main_tokens,
+            base_tokens: plan.req.base_tokens,
+            updates: plan.req.updates,
+            legacy_est_usd: None,
+        };
         match outcome {
             None => failed(
                 "this chat has no Claude Code session to ask beside yet — send a message first"
@@ -1497,6 +1749,7 @@ impl ServeHost {
                 answer,
                 cancelled: cancel.is_cancelled(),
                 error: Some(e.to_string()),
+                pinned: Some(pinned),
                 ..AsideEnd::default()
             },
             Some(Ok(outcome)) => {
@@ -1517,6 +1770,23 @@ impl ServeHost {
                 } else {
                     None
                 };
+                pinned.cli.session = outcome.session_id.clone();
+                // Items 1265 + 1266 (his ask 2026-12-14): what the legacy
+                // fork would have paid for the same question.
+                if !outcome.is_error
+                    && let (Some(first), Some(model)) = (outcome.first_round, outcome.model.clone())
+                {
+                    let rates = self.cache_rates(&model).await.ok().flatten();
+                    pinned.legacy_est_usd = crate::agent::aside_pin::legacy_estimate(
+                        outcome.cost_usd,
+                        rates.as_ref(),
+                        first.cache_read_tokens.unwrap_or(0),
+                        first.cache_write_tokens.unwrap_or(0),
+                        outcome.rounds.unwrap_or(1),
+                        plan.req.main_tokens.unwrap_or(0),
+                        plan.req.base_tokens.unwrap_or(0),
+                    );
+                }
                 AsideEnd {
                     segs: segs.finish(&answer),
                     answer,
@@ -1524,14 +1794,16 @@ impl ServeHost {
                     cancelled,
                     ms: 0,
                     outcome: Some(outcome),
+                    pinned: Some(pinned),
                 }
             }
         }
     }
 
     /// An aside ended: its exchange gets its answer in the thread file,
-    /// its request a record beside it (item 1057's, kept on the server),
-    /// and the phone its `done` or `error` event.
+    /// its thread its pin (item 1265), its request a record beside it
+    /// (item 1057's, kept on the server), and the phone its `done` or
+    /// `error` event.
     fn end_aside(
         &self,
         chat: &str,
@@ -1546,31 +1818,41 @@ impl ServeHost {
         {
             let _file = lock(&self.asides.file);
             let mut doc = self.aside_doc(chat, persist);
-            if let Some(t) = doc
+            if let Some(th) = doc
                 .threads
                 .iter_mut()
-                .flat_map(|t| t.turns.iter_mut())
-                .find(|t| t.id == turn_id)
+                .find(|th| th.turns.iter().any(|t| t.id == turn_id))
             {
-                t.answer = end.answer.clone();
-                t.segs = end.segs.clone();
-                // A stop is its own mark; the card shows what had arrived.
-                t.error = end.error.clone().filter(|_| !end.cancelled);
-                t.cancelled = end.cancelled;
-                t.asking = None;
-                t.at = Some(now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
-                t.ms = Some(end.ms);
-                if let Some(o) = &end.outcome {
-                    t.model = o.model.clone();
-                    t.usage = Some(aside_store::AwayUsage {
-                        input_tokens: o.usage.input_tokens,
-                        output_tokens: o.usage.output_tokens,
-                        cache_read_tokens: o.usage.cache_read_tokens,
-                    });
-                    t.added = o.cost_usd;
-                    t.context = o.last_round.map(|u| u.input_tokens + u.output_tokens);
-                    t.first_read = o.first_round.map(|u| u.cache_read_tokens.unwrap_or(0));
-                    t.first_write = o.first_round.map(|u| u.cache_write_tokens.unwrap_or(0));
+                // Item 1265: the thread keeps the session the CLI saved for
+                // it, and where it branched. A run that saved none (it
+                // failed before the CLI started) leaves the thread's pin
+                // as it was.
+                if let Some(p) = &end.pinned
+                    && p.cli.session.is_some()
+                {
+                    th.cli = Some(p.cli.clone());
+                }
+                if let Some(t) = th.turns.iter_mut().find(|t| t.id == turn_id) {
+                    t.answer = end.answer.clone();
+                    t.segs = end.segs.clone();
+                    // A stop is its own mark; the card shows what had arrived.
+                    t.error = end.error.clone().filter(|_| !end.cancelled);
+                    t.cancelled = end.cancelled;
+                    t.asking = None;
+                    t.at = Some(now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+                    t.ms = Some(end.ms);
+                    if let Some(o) = &end.outcome {
+                        t.model = o.model.clone();
+                        t.usage = Some(aside_store::AwayUsage {
+                            input_tokens: o.usage.input_tokens,
+                            output_tokens: o.usage.output_tokens,
+                            cache_read_tokens: o.usage.cache_read_tokens,
+                        });
+                        t.added = o.cost_usd;
+                        t.context = o.last_round.map(|u| u.input_tokens + u.output_tokens);
+                        t.first_read = o.first_round.map(|u| u.cache_read_tokens.unwrap_or(0));
+                        t.first_write = o.first_round.map(|u| u.cache_write_tokens.unwrap_or(0));
+                    }
                 }
             }
             if let Err(e) = self.keep_aside_doc(chat, persist, &doc) {
@@ -1579,6 +1861,7 @@ impl ServeHost {
         }
         if persist && let Some(o) = &end.outcome {
             let dir = aside_store::away_dir(&self.sync.layout().state()).join(chat);
+            let p = end.pinned.as_ref();
             aside_store::append_request_quiet(
                 &dir,
                 &aside_store::RequestRecord {
@@ -1600,21 +1883,30 @@ impl ServeHost {
                     cost_usd: o.cost_usd,
                     is_error: o.is_error,
                     cancelled: end.cancelled,
+                    mode: p.map(|p| p.mode.clone()),
+                    legacy_est_usd: p.and_then(|p| p.legacy_est_usd),
+                    main_tokens: p.and_then(|p| p.main_tokens),
+                    base_tokens: p.and_then(|p| p.base_tokens),
+                    updates: p.and_then(|p| p.updates),
                     ..aside_store::RequestRecord::default()
                 },
             );
         }
         lock(&self.asides.live).remove(&seq);
+        // Item 1265: the phone's tip lines — a notice when the thread lost
+        // its place, and the branch point of a thread opened mid-turn.
+        let notice = end.pinned.as_ref().and_then(|p| p.notice.clone());
+        let mid_turn = end.pinned.as_ref().is_some_and(|p| p.mid_turn);
         let event = match &end.error {
             None => serde_json::json!({
                 "kind": "done", "chat": chat, "thread": thread, "seq": seq,
                 "answer": end.answer, "is_error": false, "cost_usd": null,
-                "segs": end.segs,
+                "segs": end.segs, "notice": notice, "mid_turn": mid_turn,
             }),
             Some(e) => serde_json::json!({
                 "kind": "error", "chat": chat, "thread": thread, "seq": seq,
                 "error": e, "answer": end.answer, "cancelled": end.cancelled,
-                "segs": end.segs,
+                "segs": end.segs, "notice": notice, "mid_turn": mid_turn,
             }),
         };
         self.emit("aside-event", event.to_string());
@@ -2931,11 +3223,32 @@ impl Host for ServeHost {
             .iter()
             .map(|(seq, a)| (a.turn.clone(), *seq))
             .collect();
-        Ok(crate::aside_store::rows_with_away(
-            mac.as_ref(),
-            &away,
-            &live,
-        ))
+        let mut rows = crate::aside_store::rows_with_away(mac.as_ref(), &away, &live);
+        // Item 1265: the thread the phone's next question continues (the
+        // composer's), and the main-chat replies it could add — the
+        // sheet's "add main chat updates" tick shows only when there are.
+        let view = crate::aside_store::open_view(mac.as_ref(), &away);
+        if let Some(next) = crate::aside_store::composer_thread(&view) {
+            let sync = next
+                .away_key
+                .as_deref()
+                .and_then(|k| away.threads.iter().find(|t| t.key == k))
+                .and_then(|t| t.cli.clone())
+                .filter(|c| c.session.is_some())
+                .or_else(|| next.mac_cli.clone())
+                .and_then(|c| c.sync);
+            let load = path.clone();
+            let loaded = tokio::task::spawn_blocking(move || Session::load(load)).await;
+            if let (Some(sync), Ok(Ok(session))) = (sync, loaded) {
+                let turns = crate::aside_store::main_turns(&session);
+                let sync = sync.min(turns.len() as u64);
+                let (count, tokens) = crate::aside_store::updates_block(&turns, sync)
+                    .map(|(b, n)| (n, crate::aside_store::rough_tokens(&b)))
+                    .unwrap_or((0, 0));
+                mark_next_thread(&mut rows, next.number, count, tokens);
+            }
+        }
+        Ok(rows)
     }
 
     /// Item 1044, phase 2: an aside asked on this server.
@@ -5889,6 +6202,7 @@ mod aside_away_tests {
                 AsideRequest {
                     text: "and on the server?".into(),
                     thread: None,
+                    ..Default::default()
                 },
             )
             .await
@@ -5902,8 +6216,8 @@ mod aside_away_tests {
         assert_eq!(deltas, "hi from the stand-in");
 
         // It forked a copy of the Mac's session, rewritten for this
-        // server's folder, with no session of its own; the Mac's files
-        // are byte for byte what they were.
+        // server's folder — saved now, the thread's own session (item
+        // 1265); the Mac's files are byte for byte what they were.
         let args = std::fs::read_to_string(root.join("last-args")).unwrap();
         let state = layout.state();
         let copy: crate::sync::fork::AsideCopy = serde_json::from_slice(
@@ -5912,14 +6226,27 @@ mod aside_away_tests {
         .unwrap();
         assert!(copy.file.starts_with(&claude), "{}", copy.file.display());
         assert_ne!(copy.session, sid);
-        for word in [
-            "--resume",
-            copy.session.as_str(),
-            "--fork-session",
-            "--no-session-persistence",
-        ] {
+        for word in ["--resume", copy.session.as_str(), "--fork-session"] {
             assert!(args.lines().any(|l| l == word), "{word} in {args}");
         }
+        assert!(
+            !args.lines().any(|l| l == "--no-session-persistence"),
+            "a pinned aside keeps its session: {args}"
+        );
+        // (The words go on stdin, not argv: `plan_aside`'s tests pin
+        // them — the Mac's unpinned thread as text once, then his words.)
+        assert!(end["notice"].is_null() && end["mid_turn"] == false, "{end}");
+        // The thread keeps the session the CLI saved, and where it branched.
+        let pin = aside_store::read_away(&aside_store::away_path(&layout.state(), &chat), &chat)
+            .threads[0]
+            .cli
+            .clone()
+            .expect("the thread's pin");
+        assert_eq!(pin.session.as_deref(), Some("s-1"));
+        assert_eq!(pin.base_session.as_deref(), Some(copy.session.as_str()));
+        assert_eq!(pin.sync, Some(0), "the main chat has no finished reply");
+        let rec = aside_store::read_requests(&aside_store::away_dir(&layout.state()).join(&chat));
+        assert_eq!(rec.last().and_then(|r| r.mode.as_deref()), Some("pinned"));
         let copied = std::fs::read_to_string(&copy.file).unwrap();
         assert!(copied.contains(&workspace.to_string_lossy().into_owned()));
         assert!(!copied.contains(mac_cwd) && !copied.contains(&sid));
@@ -5996,14 +6323,21 @@ mod aside_away_tests {
         assert_eq!(std::fs::read(&away_file).unwrap(), bytes);
         assert_eq!(std::fs::read(&mac_log).unwrap(), log_before);
 
-        // A follow-up from the phone continues the same thread, reusing
-        // the copy; the next pull brings just that exchange.
+        // A follow-up from the phone continues the same thread on its own
+        // saved session — no fork, no later chat turns, his words alone
+        // (item 1265); the next pull brings just that exchange.
+        let own = claude
+            .join(crate::agent::cli_session::project_folder(&workspace))
+            .join("s-1.jsonl");
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, "{}\n").unwrap();
         let again = host
             .aside(
                 &chat,
                 AsideRequest {
                     text: "one more".into(),
                     thread: Some(1),
+                    ..Default::default()
                 },
             )
             .await
@@ -6012,10 +6346,12 @@ mod aside_away_tests {
         let (end, _) = ended(&mut rx, again.seq.unwrap()).await;
         assert_eq!(end["kind"], "done", "{end}");
         let args = std::fs::read_to_string(root.join("last-args")).unwrap();
-        assert!(
-            args.lines().any(|l| l == copy.session),
-            "the copy is reused"
-        );
+        let at = args
+            .lines()
+            .position(|l| l == "--resume")
+            .expect("--resume");
+        assert_eq!(args.lines().nth(at + 1), Some("s-1"), "{args}");
+        assert!(!args.lines().any(|l| l == "--fork-session"), "{args}");
         assert_eq!(host.asides(&chat).await.unwrap().len(), 3);
         let third = pull::asides(&client, &mac).await.unwrap();
         assert_eq!(mine(&third), 1);
@@ -6053,6 +6389,7 @@ mod aside_away_tests {
                 AsideRequest {
                     text: "anything".into(),
                     thread: None,
+                    ..Default::default()
                 },
             )
             .await
@@ -6180,6 +6517,7 @@ mod job_hold_tests {
                 AsideRequest {
                     text: "why?".into(),
                     thread: None,
+                    ..Default::default()
                 },
             )
             .await
@@ -6207,6 +6545,7 @@ mod job_hold_tests {
                 AsideRequest {
                     text: "why?".into(),
                     thread: None,
+                    ..Default::default()
                 },
             )
             .await
@@ -6333,5 +6672,145 @@ mod job_hold_tests {
         let s = Session::load(log_of(&root, &chat)).unwrap();
         assert!(!denies(&h.spec_for(None, &s)), "approved: the writers");
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// Item 1265: how a phone question in a thread is pinned on the away server.
+#[cfg(test)]
+mod aside_pin_plan_tests {
+    use super::*;
+    use crate::aside_store::{AwayCli, MainTurn};
+
+    fn turns(n: usize) -> Vec<MainTurn> {
+        (1..=n)
+            .map(|i| MainTurn {
+                user: format!("main {i}"),
+                reply: format!("reply {i}"),
+            })
+            .collect()
+    }
+
+    fn ask(own: Option<AwayCli>, prior: usize, add: bool) -> AsideAsk {
+        AsideAsk {
+            question: "and then?".into(),
+            quote: None,
+            parent: None,
+            prior: (0..prior)
+                .map(|i| (format!("q{i}"), format!("a{i}")))
+                .collect(),
+            own,
+            mac: None,
+            turns: turns(15),
+            main_tokens: 149_000,
+            add_updates: add,
+        }
+    }
+
+    fn pinned(sync: u64) -> AwayCli {
+        AwayCli {
+            session: Some("aside-1".into()),
+            base_session: Some("chat-1".into()),
+            base_at: Some("r10".into()),
+            base_tokens: Some(133_000),
+            sync: Some(sync),
+        }
+    }
+
+    const NEVER: &dyn Fn(&str) -> bool = &|_| false;
+
+    /// A follow-up on the thread's own session sends his words alone — no
+    /// main turns, no carried thread — unless he ticked the updates.
+    #[test]
+    fn a_follow_up_sends_his_words_alone_unless_he_adds_updates() {
+        let p = plan_aside(&ask(Some(pinned(10)), 2, false), Some("chat-2"), NEVER);
+        assert_eq!(p.text, "and then?");
+        assert_eq!(p.req.session.as_deref(), Some("aside-1"));
+        assert_eq!(p.req.base_at.as_deref(), Some("r10"));
+        assert_eq!(p.req.updates, None);
+        assert_eq!(p.sync, 10, "nothing added: the thread stays where it was");
+        assert!(
+            p.req.carry.as_deref().unwrap().contains("q1"),
+            "the re-fork text carries the thread"
+        );
+        assert_eq!(
+            (p.req.main_tokens, p.req.base_tokens),
+            (Some(149_000), Some(133_000))
+        );
+
+        let p = plan_aside(&ask(Some(pinned(10)), 2, true), Some("chat-2"), NEVER);
+        assert!(
+            p.text
+                .starts_with("Meanwhile in the main chat — replies 11–15:")
+        );
+        assert!(p.text.ends_with("\n\nand then?"));
+        assert!(!p.text.contains("main 10"));
+        assert_eq!(p.req.updates, Some(5));
+        assert_eq!(p.sync, 15, "after updates the thread holds every reply");
+        let carry = p.req.carry.unwrap();
+        assert!(carry.find("q1").unwrap() < carry.find("replies 11–15").unwrap());
+    }
+
+    /// Ticked with nothing new, or with the main chat rewound below the
+    /// thread's point: nothing is added, and the point is clamped.
+    #[test]
+    fn nothing_new_adds_nothing() {
+        let p = plan_aside(&ask(Some(pinned(15)), 1, true), None, NEVER);
+        assert_eq!(
+            (p.text.as_str(), p.req.updates, p.sync),
+            ("and then?", None, 15)
+        );
+        let p = plan_aside(&ask(Some(pinned(20)), 1, true), None, NEVER);
+        assert_eq!(
+            (p.text.as_str(), p.req.updates, p.sync),
+            ("and then?", None, 15)
+        );
+    }
+
+    /// A new thread forks the chat where it stands: his words, its point
+    /// the main chat's replies now, its stem the main context now.
+    #[test]
+    fn a_new_thread_branches_where_the_chat_stands() {
+        let p = plan_aside(&ask(None, 0, true), Some("chat-2"), NEVER);
+        assert_eq!(p.text, "and then?");
+        assert_eq!(p.req.session, None);
+        assert_eq!(p.req.base_session, None);
+        assert_eq!(p.req.updates, None, "a new thread has every reply already");
+        assert_eq!(p.sync, 15);
+        assert_eq!(p.base_tokens, Some(149_000));
+    }
+
+    /// A thread the Mac pinned forks the chat here at the Mac's branch
+    /// point when this host's history holds it (the thread as text once);
+    /// else it starts from the chat as it stands, and says so.
+    #[test]
+    fn a_thread_the_mac_pinned_keeps_its_branch_point_here() {
+        let mut a = ask(None, 2, false);
+        a.mac = Some(AwayCli {
+            session: Some("mac-aside".into()),
+            base_session: Some("mac-chat".into()),
+            base_at: Some("r10".into()),
+            base_tokens: Some(133_000),
+            sync: Some(10),
+        });
+        let known: &dyn Fn(&str) -> bool = &|at| at == "r10";
+        let p = plan_aside(&a, Some("copy-1"), known);
+        assert_eq!(p.req.base_session.as_deref(), Some("copy-1"));
+        assert_eq!(p.req.base_at.as_deref(), Some("r10"));
+        assert_eq!(p.req.session, None);
+        assert!(p.text.contains("q1") && p.text.ends_with("and then?"));
+        assert_eq!(p.sync, 10);
+        assert!(p.notice.is_none());
+
+        let p = plan_aside(&a, Some("copy-1"), NEVER);
+        assert_eq!(p.req.base_session, None);
+        assert_eq!(p.sync, 15);
+        assert_eq!(p.notice.as_deref(), Some(ON_AWAY));
+        assert!(p.text.contains("q1"));
+
+        // A thread from before 1265 (the Mac never pinned it): from the
+        // chat as it stands, the thread as text, and no notice.
+        a.mac = None;
+        let p = plan_aside(&a, Some("copy-1"), known);
+        assert!(p.notice.is_none() && p.text.contains("q1"));
     }
 }
