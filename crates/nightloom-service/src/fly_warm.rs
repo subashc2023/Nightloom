@@ -197,7 +197,7 @@ pub struct KitCompact {
     /// the chat not marked "never", and the Mac's own rule allows it.
     #[serde(default)]
     pub on: bool,
-    /// The floor in tokens (175k for Opus and unknown models; his tuned
+    /// The floor in tokens (150k for Opus and unknown models; his tuned
     /// Opus floor since item 1246).
     #[serde(default)]
     pub floor: u64,
