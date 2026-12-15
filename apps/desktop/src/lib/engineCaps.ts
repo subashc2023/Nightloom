@@ -198,6 +198,28 @@ export function isCodex(engine: Engine | string | null | undefined): boolean {
 }
 
 /** Item 1125: whether `engine` is the Gemini one (routing only; gates read `engineCaps`). */
+/**
+ * Item 1265 follow-up (2026-12-15): a ChatGPT or Gemini aside is not pinned where it branched — said in its box, so
+ * he knows its questions read the main chat as it stands now (its newer replies included), and why. A Claude Code
+ * aside is pinned (its own saved session); null for it and for any other engine.
+ * - ChatGPT: its fork lives only while the chat's app-server runs, and a fork is cut at the chat's newest point, so a
+ *   later question (or one after a restart) re-forks the chat where it stands.
+ * - Gemini: Antigravity has no fork; each aside session is seeded with the chat as text, re-seeded once the chat moves.
+ */
+export function unpinnedAsideNote(engine: Engine | string | null | undefined): { line: string; tip: string } | null {
+  if (engine === "codex")
+    return {
+      line: "not pinned · reads the main chat as it is now",
+      tip: "ChatGPT asides can't stay where they branched: a fork lasts only while the chat's app-server runs\nEach later question re-forks the main chat as it stands, its newer replies included",
+    };
+  if (engine === "gemini")
+    return {
+      line: "not pinned · reads the main chat as it is now",
+      tip: "Gemini has no fork: an aside is seeded with the main chat as text\nOnce the main chat moves, the next question re-seeds it as it stands, its newer replies included",
+    };
+  return null;
+}
+
 export function isGemini(engine: Engine | string | null | undefined): boolean {
   return engine === "gemini";
 }

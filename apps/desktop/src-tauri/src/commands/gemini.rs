@@ -436,7 +436,9 @@ pub(crate) async fn steer_gemini(
 /// `ask_aside` took. A no-op for any other chat's aside, so the window may
 /// call it on every close.
 #[tauri::command]
-pub(crate) fn close_aside(state: State<'_, AppState>, aside: String) {
+pub(crate) fn close_aside(app: tauri::AppHandle, state: State<'_, AppState>, aside: String) {
+    // Item 1265 follow-up (review): a closed pinned aside is no longer kept warm.
+    crate::keep_warm::stop_thread(&app, &aside);
     let engines: Vec<Arc<GeminiEngine>> = state
         .gemini
         .lock()
