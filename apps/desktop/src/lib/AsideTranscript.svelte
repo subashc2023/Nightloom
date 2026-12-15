@@ -372,7 +372,7 @@
     dropKey: asideDraftKey(aside),
     queue: {
       key: asideDraftKey(aside),
-      aside: { busy: asking !== null, blocked: !onClaudeCode ? ("engine" as const) : !open ? ("not-open" as const) : null },
+      aside: { busy: asking !== null, joins: !!asking?.pinned, blocked: !onClaudeCode ? ("engine" as const) : !open ? ("not-open" as const) : null },
     },
     waitNote,
     turnAsk,

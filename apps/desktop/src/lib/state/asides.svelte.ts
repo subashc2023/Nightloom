@@ -5,7 +5,7 @@ import * as api from "../api";
 import { offReason } from "../engineCaps";
 import { noteChatProject } from "../handoff.svelte";
 import type { AsideFold, FoldRecord } from "../asideFold";
-import { bumpDraft, nextAttachmentId, readDraft, setDraftAttachments, setDraftText, hasDraft, discardDraft } from "../drafts.svelte";
+import { bumpDraft, nextAttachmentId, readDraft, setDraftAttachments, setDraftText, hasDraft, discardDraft, markDelivered } from "../drafts.svelte";
 import { keepsBox, offerRewound } from "../rewindDraft.svelte";
 import { asideCarryText, asideQuestion, type AsideParent, type AsideQuote } from "../asideQuote";
 import { type AsideAnchor, MAX_OPEN_ASIDES, foldTheOldest } from "../asideCard";
@@ -18,6 +18,7 @@ import { pdfFileName, pdfRoute } from "../attachKinds";
 import type { Attachment, AsidePinOut, AsidePinRequest, AsideResult, AsideSendOptions, TurnEvent } from "../types";
 import { mainReplies, updatesBlock, updatesSince, withUpdates } from "../asideUpdates";
 import { carriedExchanges, endedEmpty, possiblyUnheard } from "../asideStopped";
+import { deliveredNotice } from "../midTurn";
 import { type Segment, app, closeThinking, applyToSegments } from "../state.svelte";
 import { findCall } from "./segments.svelte";
 import { limitPauseFrom, type LimitPause } from "../limit";
@@ -1319,6 +1320,12 @@ export function asideTurnEvent(t: AsideTurn, ev: TurnEvent, now = Date.now()): v
   if (ev.type === "subagent") {
     const parent = findCall(t.segments, ev.parent_tool_use_id);
     if (parent) applyToSegments((parent.children ??= []), ev.event);
+  } else if (ev.type === "message_delivered") {
+    // Item 1273: his message joined the running answer (a pinned aside's own session, as the chat's turn takes
+    // one): its queue row leaves, and the reply shows it in place — where the model read it.
+    markDelivered(ev.id);
+    closeThinking(t.segments);
+    t.segments.push({ kind: "notice", text: deliveredNotice(ev.after, ev.text), delivered: { text: ev.text, after: ev.after } });
   } else applyToSegments(t.segments, ev);
   if (ev.type === "text_delta") t.partial += ev.text;
   t.heardAt = now;

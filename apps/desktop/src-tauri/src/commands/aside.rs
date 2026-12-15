@@ -120,6 +120,12 @@ pub(crate) struct AsidePhase {
 pub(crate) const ASIDE_QUEUED_AFTER: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// The part of an aside's turn the window draws besides its text.
+/// Item 1273: the turn key a pinned aside's running answer takes mid-answer
+/// messages under (`AppState::inboxes`), as the chat's turn's key does.
+pub(crate) fn aside_turn_key(seq: u64) -> String {
+    format!("aside-{seq}")
+}
+
 pub(crate) fn aside_drawn(e: &TurnEvent) -> bool {
     matches!(
         e,
@@ -136,6 +142,8 @@ pub(crate) fn aside_drawn(e: &TurnEvent) -> bool {
             // panel and their calls under the spawning call — as the chat's.
             | TurnEvent::Subagent { .. }
             | TurnEvent::SubagentStatus { .. }
+            // Item 1273: his message joined the running answer.
+            | TurnEvent::MessageDelivered { .. }
     )
 }
 
@@ -590,6 +598,17 @@ pub(crate) async fn ask_aside(
         }
     }
     let pinned = resolved.as_ref().map(|r| r.pin.clone()).unwrap_or_default();
+    // Item 1273 (his "Can this not be fixed? Why did you stop it?"): a pinned
+    // aside is its own CLI session, so what he sends while its answer runs
+    // joins it on stdin as the chat's turn's messages do — the window's
+    // `inject_message` / `send_now_injected` under the turn key
+    // `aside-<seq>`. A legacy aside keeps its queue.
+    let own_inbox = pin
+        .is_some()
+        .then(nightloom_service::agent::inbox::Inbox::default);
+    let _inbox_reg = own_inbox
+        .as_ref()
+        .map(|i| crate::InboxReg::register(&state.inboxes, vec![aside_turn_key(seq)], i));
     let outcome = agent
         .ask_aside_pinned(
             input,
@@ -597,6 +616,7 @@ pub(crate) async fn ask_aside(
             effort.as_deref(),
             seat.as_ref(),
             &pinned,
+            own_inbox.clone(),
             Some(timing.clone()),
             &cancel,
             &mut on_event,

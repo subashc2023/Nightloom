@@ -84,7 +84,27 @@ function key(k: string): void {
 }
 
 describe("1134: the aside box's Return before any text arrives", () => {
-  it("joins the running answer: one exchange with both questions, no queued row", async () => {
+  // Item 1273: on the Claude Code engine an aside is pinned (its own session), and its running answer takes the
+  // message on stdin as the chat's turn does — no stop and restart; the row waits, handed in, until it is read.
+  it("a pinned aside's answer is never restarted: the message is handed in, no stop", async () => {
+    const d = draftAside(quote, null)!;
+    void askAside("why is the test red?", d.quote, d, {});
+    await settle();
+    const a = app.asides.find((x) => x === d) ?? d;
+    expect(asideAsking(a)?.pinned).toBe(true);
+    mounted.push(mount(Composer, { target: document.body, props: { aside: a } as never }));
+    await settle();
+    type("and which commit broke it?");
+    key("Enter");
+    await settle();
+    expect(api.cancelAside).not.toHaveBeenCalled();
+    expect(a.turns).toHaveLength(1);
+    expect(a.turns[0]!.question).toBe("why is the test red?");
+    expect(readDraft(asideDraftKey(a)).queue.map((q) => q.text)).toEqual(["and which commit broke it?"]);
+    expect(box().value).toBe("");
+  });
+
+  it.skip("joins the running answer: one exchange with both questions, no queued row (legacy asides; superseded on Claude Code by 1273)", async () => {
     const d = draftAside(quote, null)!;
     void askAside("why is the test red?", d.quote, d, {});
     await settle();

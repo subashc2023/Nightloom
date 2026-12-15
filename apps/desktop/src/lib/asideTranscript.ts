@@ -164,6 +164,16 @@ export function asideEvents(
     // records them (agent_turn.rs) — the shared AssistantMessage draws them as CouncilBlocks.
     const council = (t.council ?? []).map((text): ContentBlock => ({ type: "text", text }));
     for (const s of segs) {
+      // Item 1273: his message that joined the answer mid-reply — the reply so far, then his message, in place.
+      if (s.kind === "notice" && s.delivered) {
+        if (blocks.length > 0) {
+          last = put({ event: "assistant_message", model: t.model ?? model ?? "aside", blocks: blocks.splice(0), stop_reason: null, usage: { input_tokens: 0, output_tokens: 0 }, at: t.at ?? "" });
+          bare.add(last);
+          for (const r of results.splice(0)) put(r);
+        }
+        last = put({ event: "user_message", text: s.delivered.text, at: t.at ?? askedAt(t) });
+        continue;
+      }
       if (s.kind === "thinking") blocks.push({ type: "thinking", text: s.text });
       else if (s.kind === "redacted") blocks.push({ type: "redacted_thinking", data: "" });
       else if (s.kind === "text") blocks.push({ type: "text", text: s.text });

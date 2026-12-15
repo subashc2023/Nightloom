@@ -58,6 +58,7 @@ import { cleanSize, type AsideSize } from "./asideFit";
 import { cleanMoved } from "./asideMove";
 import { cleanChanges, type AsideChange } from "./asideNotes";
 import { plainOneLine } from "./plainMd";
+import { deliveredNotice } from "./midTurn";
 
 export const ASIDES_KEY = "nightloom.asides";
 let loadedSeq = 0;
@@ -107,7 +108,9 @@ type StoredSeg =
   | { k: "th"; text: string; ms?: number }
   | { k: "rd" }
   | { k: "tx"; n: number }
-  | { k: "tl"; id: string; name: string; input: unknown; result?: { content: string; is_error: boolean } };
+  | { k: "tl"; id: string; name: string; input: unknown; result?: { content: string; is_error: boolean } }
+  /** Item 1273: his message that joined the answer mid-reply, where it joined. */
+  | { k: "jn"; text: string; after?: string };
 /** The most of a thinking block, a call's input (as JSON) and a call's
  *  result the store keeps; `ASIDES_MAX_CHARS` still bounds the whole. */
 export const ASIDE_SEG_MAX = { thinking: 8000, input: 2000, result: 2000 } as const;
@@ -115,7 +118,7 @@ const cutTo = (s: string, max: number): string => (s.length > max ? `${s.slice(0
 
 /** A turn's segments for the store, or null when its text says it all. */
 export function storeSegs(segs: Segment[] | undefined, answer: string): StoredSeg[] | null {
-  if (!segs || !segs.some((x) => x.kind === "thinking" || x.kind === "tool" || x.kind === "redacted")) return null;
+  if (!segs || !segs.some((x) => x.kind === "thinking" || x.kind === "tool" || x.kind === "redacted" || (x.kind === "notice" && x.delivered))) return null;
   const out: StoredSeg[] = [];
   let said = "";
   for (const x of segs) {
@@ -123,6 +126,8 @@ export function storeSegs(segs: Segment[] | undefined, answer: string): StoredSe
       if (!x.text) continue;
       out.push({ k: "th", text: cutTo(x.text, ASIDE_SEG_MAX.thinking), ...(typeof x.ms === "number" ? { ms: x.ms } : {}) });
     } else if (x.kind === "redacted") out.push({ k: "rd" });
+    // Item 1273: a joined message is kept whole — it is his words, part of the thread.
+    else if (x.kind === "notice" && x.delivered) out.push({ k: "jn", text: x.delivered.text, ...(x.delivered.after ? { after: x.delivered.after } : {}) });
     else if (x.kind === "text") {
       said += x.text;
       out.push({ k: "tx", n: x.text.length });
@@ -161,7 +166,10 @@ function loadSegs(v: unknown, answer: string): Segment[] | null {
     if (x.k === "th" && typeof x.text === "string")
       out.push({ kind: "thinking", text: x.text, done: true, ...(typeof x.ms === "number" && Number.isFinite(x.ms) ? { ms: x.ms } : {}) });
     else if (x.k === "rd") out.push({ kind: "redacted" });
-    else if (x.k === "tx" && typeof x.n === "number" && Number.isInteger(x.n) && x.n >= 0) {
+    else if (x.k === "jn" && typeof x.text === "string") {
+      const after = typeof x.after === "string" ? x.after : "";
+      out.push({ kind: "notice", text: deliveredNotice(after, x.text), delivered: { text: x.text, after } });
+    } else if (x.k === "tx" && typeof x.n === "number" && Number.isInteger(x.n) && x.n >= 0) {
       texts++;
       out.push({ kind: "text", text: answer.slice(at, at + x.n) });
       at += x.n;

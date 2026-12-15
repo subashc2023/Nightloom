@@ -149,6 +149,7 @@
   import { cacheFrame, cacheLook } from "./cacheLook.svelte";
   import ThreadPicker from "./ThreadPicker.svelte";
   import HandoffGoal from "./HandoffGoal.svelte";
+  import { asideJoinNow, injectIntoAside } from "./state/queue.svelte";
   import { chatThread, refreshThreadFlags, injectIntoTurn, openChatKey, takeQueued, takeStopSend, frontQueued, stopSendFor, asideSendNow, registerAsideSendNow } from "./state.svelte";
   import { injectChip, queueHeadLabel } from "./midTurn";
   import { rowsOf } from "./subagentRows";
@@ -2827,6 +2828,9 @@
     clearDraft(key, true);
     if (aside) {
       afterSend(key);
+      // Item 1273: a pinned aside's running answer takes it as the chat's turn does — at its next step.
+      const live = aside;
+      void injectIntoAside(key, held, () => asideAsking(live));
       return;
     }
     // Into the running turn, at its next step (backlog 328); the row stays
@@ -2945,7 +2949,8 @@
       // Item 1134: before the answer has shown any text it takes this message too — it restarts with both
       // questions, in order (nothing queued, nothing lost). Once text has arrived: queued, with Send now, as before.
       // Only with nothing already queued, so the order he sent in holds.
-      if (queue.length === 0 && asideRestartable(asideAsking(a))) {
+      // Item 1273: a pinned aside's answer takes the message as it runs (below, `enqueue`) — no restart.
+      if (queue.length === 0 && !asideAsking(a)?.pinned && asideRestartable(asideAsking(a))) {
         const sendKey = key;
         if (!(await conversionsDone(sendKey))) return;
         // Review 2, finding 5: as the normal send — a switch of aside or chat during the wait sends nothing (the
@@ -3051,6 +3056,11 @@
     if (!a) return;
     return untrack(() =>
       registerAsideSendNow(k, async (qid) => {
+        // Item 1273: a pinned aside's running answer — Send now joins it (Claude Code's own send now), never a Stop.
+        if (asideAsking(a)?.pinned) {
+          await asideJoinNow(k, qid, () => asideAsking(a));
+          return;
+        }
         if (!frontQueued(k, qid)) return;
         if (asideAsking(a) !== null) stopAside(a);
         else await asideDrain();
@@ -4750,9 +4760,9 @@
           {#if q.inject}{@const chip = injectChip(q.inject)}<span class="ns-chip mono" data-inject={chip.state} use:tip={chip.tip}>{chip.label}</span>{/if}
           {#if q.inject && q.inject.after === undefined && !q.inject.now}
             <!-- Item 1039: the bubble's Send now, the same path (no confirm). -->
-            <button class="ns-btn small" data-send-now use:tip={"Send now: Claude Code's own send now — the step Claude is in is cut and it reads this at once; the reply so far stays and the turn goes on. Left alone, it is read at Claude's next step."} onclick={() => void sendNow(key, q.id)}>Send now</button>
+            <button class="ns-btn small" data-send-now use:tip={"Send now: Claude Code's own send now — the step Claude is in is cut and it reads this at once; the reply so far stays and the turn goes on. Left alone, it is read at Claude's next step."} onclick={() => void (aside ? asideSendNow(key, q.id) : sendNow(key, q.id))}>Send now</button>
           {:else if aside && asideBusy}
-            <button class="ns-btn small" data-send-now use:tip={"Send now: stop this answer (what arrived stays) and ask this next"} onclick={() => void asideSendNow(key, q.id)}>Send now</button>
+            <button class="ns-btn small" data-send-now use:tip={asideAsking(aside)?.pinned ? "Send now: into this answer at once — the step it is in is cut and it reads this; the answer goes on" : "Send now: stop this answer (what arrived stays) and ask this next"} onclick={() => void asideSendNow(key, q.id)}>Send now</button>
           {/if}
           {#if q.inject?.after === undefined}
             <button class="ns-btn ghost small" use:tip={"Back into the message box"} onclick={() => void takeBack(q.id)}>take back</button>
@@ -4780,9 +4790,9 @@
             <span class="queue-acts">
               {#if q.inject && q.inject.after === undefined && !q.inject.now}
                 <!-- Item 1039: the bubble's Send now, the same path (no confirm). -->
-                <WaitAct icon="send" accent label="Send now" hint="Claude Code's own send now: the step Claude is in is cut and it reads this at once; the reply so far stays" data-send-now="" onclick={() => void sendNow(key, q.id)} />
+                <WaitAct icon="send" accent label="Send now" hint="Claude Code's own send now: the step Claude is in is cut and it reads this at once; the reply so far stays" data-send-now="" onclick={() => void (aside ? asideSendNow(key, q.id) : sendNow(key, q.id))} />
               {:else if aside && asideBusy}
-                <WaitAct icon="send" accent label="Send now" hint="stop this answer (what arrived stays) and ask this next" data-send-now="" onclick={() => void asideSendNow(key, q.id)} />
+                <WaitAct icon="send" accent label="Send now" hint={asideAsking(aside)?.pinned ? "into this answer at once — the step it is in is cut and it reads this; the answer goes on" : "stop this answer (what arrived stays) and ask this next"} data-send-now="" onclick={() => void asideSendNow(key, q.id)} />
               {/if}
               {#if q.inject?.after === undefined}
                 <WaitAct icon="pencil" label="Take back" hint="back into the message box" onclick={() => void takeBack(q.id)} />

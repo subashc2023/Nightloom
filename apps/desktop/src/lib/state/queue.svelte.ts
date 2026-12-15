@@ -375,6 +375,71 @@ export function agentsBeside(): string[] {
   return runningAgents(rowsOf(app.subagents, fg?.chat ?? app.activeSessionId));
 }
 
+/** Item 1273: the turn key a pinned aside's running answer takes mid-answer messages under (`aside_turn_key`). */
+export function asideTurnKey(seq: number): string {
+  return `aside-${seq}`;
+}
+
+/**
+ * Item 1273 (his "Can this not be fixed? Why did you stop it?"): a message sent while a pinned aside answers joins
+ * that answer — its own CLI session, on stdin, as the chat's turn takes one (`injectIntoTurn`): read at the
+ * answer's next step, during a tool call or after text alike. The row stays queued, marked, until the answer takes
+ * it (`message_delivered` drops it); one the answer never took goes as the next question, as before. Retried while
+ * the answer runs when its process is not taking messages yet. `asking` reads the aside's live exchange now.
+ */
+export async function injectIntoAside(key: string, q: { id: number; text: string; attachments: Attachment[] }, asking: () => { seq: number; pinned?: boolean } | null): Promise<boolean> {
+  const t = asking();
+  if (!t?.pinned) return false;
+  const wire = midTurnWire(q.attachments);
+  if (!wire) {
+    noteHand(key, q.id, "files");
+    return false;
+  }
+  if (!q.text.trim() && wire.images.length + wire.documents.length === 0) {
+    noteHand(key, q.id, "empty");
+    return false;
+  }
+  const turn = asideTurnKey(t.seq);
+  const id = crypto.randomUUID();
+  // Marked first: a delivery event can come back before the call does.
+  markInjected(key, q.id, { id, turn });
+  let sent = false;
+  try {
+    sent = await api.injectMessage(turn, id, q.text, wire.images, wire.documents);
+  } catch {
+    sent = false;
+  }
+  if (sent) {
+    noteHand(key, q.id, null);
+    return true;
+  }
+  if (readDraft(key).queue.find((r) => r.id === q.id)?.inject?.id === id) clearInjected(key, q.id);
+  noteHand(key, q.id, "no-inbox");
+  // Not taking messages yet (its process starting): again shortly, while this same answer runs.
+  setTimeout(() => {
+    const now = asking();
+    const row = readDraft(key).queue.find((r) => r.id === q.id);
+    if (now && now.seq === t.seq && row && !row.inject) void injectIntoAside(key, row, asking);
+  }, RETRY_HAND_MS);
+  return false;
+}
+
+/**
+ * Item 1273: *Send now* on a pinned aside's held message is Claude Code's own send now — the step the answer is in
+ * is cut and it reads the message at once; the answer goes on (never a Stop). A row not handed in yet is handed in
+ * first. Returns false when the answer could not take it (the row stays queued; it goes when the answer ends).
+ */
+export async function asideJoinNow(key: string, qid: number, asking: () => { seq: number; pinned?: boolean } | null): Promise<boolean> {
+  const row = readDraft(key).queue.find((r) => r.id === qid);
+  if (!row) return true;
+  if (!row.inject && !(await injectIntoAside(key, row, asking))) {
+    addToast("The answer is not taking messages yet — this goes into it as soon as it can, or next when it ends.");
+    return false;
+  }
+  const r = await sendNowRow(key, qid);
+  return r !== "not_running";
+}
+
 /**
  * *Send now* on an aside's held message (item 1039; asides mirror the main
  * chat): an aside's answer takes nothing mid-way, so it is Stop + send —

@@ -506,6 +506,9 @@ struct LiveAside {
     thread: u64,
     question: String,
     cancel: CancellationToken,
+    /// Item 1273: its answer's own inbox — a pinned aside's running answer
+    /// takes what he sends from the phone on stdin, as the chat's turn does.
+    inbox: crate::agent::inbox::Inbox,
 }
 
 /// The asides asked on this host (item 1044, phase 2): the exchanges
@@ -1493,8 +1496,26 @@ impl ServeHost {
                 ),
                 None => aside_store::composer_thread(&view),
             };
-            if target.is_some_and(|t| t.asking()) {
-                return Err("that aside is still answering — wait for it, or stop it".into());
+            if let Some(t) = target.filter(|t| t.asking()) {
+                // Item 1273: into the running answer, as the chat's turn
+                // takes a message (its own session's stdin, at its next
+                // step); only when no process takes messages is it refused.
+                let running = lock(&self.asides.live)
+                    .iter()
+                    .find(|(_, l)| l.chat == chat_id && l.thread == t.number)
+                    .map(|(s, l)| (*s, l.inbox.clone()));
+                if let Some((live_seq, inbox)) = running
+                    && inbox
+                        .send(&uuid::Uuid::new_v4().to_string(), &question)
+                        .is_ok()
+                {
+                    return Ok(AsideStarted {
+                        chat: chat_id.clone(),
+                        thread: t.number,
+                        seq: Some(live_seq),
+                    });
+                }
+                return Err("that aside is still answering and is not taking messages yet — try again in a moment, or stop it".into());
             }
             let prior = target.map(|t| t.prior()).unwrap_or_default();
             let quote = target.and_then(|t| t.quote.clone());
@@ -1560,6 +1581,7 @@ impl ServeHost {
                 thread,
                 question,
                 cancel: cancel.clone(),
+                inbox: crate::agent::inbox::Inbox::default(),
             },
         );
         let started = AsideStarted {
@@ -1705,6 +1727,11 @@ impl ServeHost {
         // exchange, and each call sent to the phone as it happens (the
         // page folds it as the chat's turn events).
         let mut segs = crate::aside_store::SegsBuilder::default();
+        // Item 1273: the inbox the phone's mid-answer messages go into.
+        let own_inbox = lock(&self.asides.live)
+            .get(&seq)
+            .map(|l| l.inbox.clone())
+            .unwrap_or_default();
         let host = self;
         let mut on_event = |e: TurnEvent| {
             segs.push(&e);
@@ -1732,6 +1759,7 @@ impl ServeHost {
                 None,
                 None,
                 &resolved.pin,
+                Some(own_inbox.clone()),
                 None,
                 cancel,
                 &mut on_event,

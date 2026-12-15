@@ -66,14 +66,17 @@
      *  aside's answer ends; nothing reaches a running answer. Item 1039
      *  (asides mirror the main chat): its Send now stops the aside's
      *  answer (what arrived stays) and asks this next. */
-    aside?: { busy: boolean; blocked: "engine" | "not-open" | null } | null;
+    aside?: { busy: boolean; blocked: "engine" | "not-open" | null; joins?: boolean } | null;
   } = $props();
   /** An aside row's state line and its tip (the aside box's own words). */
   const asideHead = $derived(
     !aside
       ? null
-      : aside.busy
-        ? { line: "queued · sent when this answer ends", tip: "Not sent yet — it goes as the next question when this answer ends" }
+      : aside.busy && aside.joins
+        ? // Item 1273: a pinned aside's answer takes it as it runs, as the chat's turn does.
+          { line: "goes into this answer at its next step", tip: "Sent into the running answer — Claude reads it at its next step; Send now cuts the step it is in and it reads this at once" }
+        : aside.busy
+        ? { line: "queued · sent when this answer ends", tip: "Not sent yet — this aside is not a Claude Code session of its own (ChatGPT, Gemini), so its answer takes nothing mid-way; it goes as the next question when this answer ends" }
         : aside.blocked === "not-open"
           ? { line: "queued · waiting — open the chat to send", tip: "Not sent yet — an aside answers from its chat's context; open the chat and it goes" }
           : aside.blocked === "engine"
@@ -321,7 +324,7 @@
             icon="send"
             accent
             label="Send now"
-            hint={asideSend ?? "stop this answer (what arrived stays) and ask this next"}
+            hint={asideSend ?? (aside.joins ? "into this answer at once: the step it is in is cut and it reads this; the answer goes on" : "stop this answer (what arrived stays) and ask this next")}
             data-mt="send-now"
             data-aside=""
             disabled={working || asideSend !== null}
@@ -382,7 +385,7 @@
             data-mt="send-now"
             data-aside=""
             disabled={working || asideSend !== null}
-            use:tip={asideSend ?? "Stop this answer (what arrived stays) and ask this next"}
+            use:tip={asideSend ?? (aside.joins ? "Into this answer at once: the step it is in is cut and it reads this; the answer goes on" : "Stop this answer (what arrived stays) and ask this next")}
             onclick={() => void run(() => asideSendNow(chatKey, row!.id))}>Send now</button
           >
         {/if}

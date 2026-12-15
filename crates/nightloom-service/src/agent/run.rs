@@ -660,6 +660,7 @@ impl ClaudeCodeAgent {
             effort,
             seat,
             &super::aside_pin::AsidePin::Legacy,
+            None,
             timing,
             cancel,
             on_event,
@@ -678,6 +679,7 @@ impl ClaudeCodeAgent {
         effort: Option<&str>,
         seat: Option<&AsideSeat>,
         pin: &super::aside_pin::AsidePin,
+        own_inbox: Option<inbox::Inbox>,
         timing: Option<std::sync::Arc<crate::turn_timing::TurnTiming>>,
         cancel: &CancellationToken,
         on_event: &mut (dyn FnMut(TurnEvent) + Send),
@@ -699,11 +701,12 @@ impl ClaudeCodeAgent {
         let mut translator = Translator::new();
         translator.keep_images = true;
         let out = self
-            .drive_as(
+            .drive_with(
                 &spec,
                 Some(input),
                 translator,
                 false,
+                own_inbox,
                 timing,
                 cancel,
                 &mut held,
@@ -793,12 +796,35 @@ impl ClaudeCodeAgent {
     /// `timing` marks this process's stages on a line of its own (an
     /// aside's, item 404) in place of the chat turn's.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     async fn drive_as(
+        &self,
+        spec: &AgentSpec,
+        input: Option<TurnInput>,
+        translator: Translator,
+        chat: bool,
+        timing: Option<std::sync::Arc<crate::turn_timing::TurnTiming>>,
+        cancel: &CancellationToken,
+        on_event: &mut (dyn FnMut(TurnEvent) + Send),
+    ) -> Result<AgentOutcome, AgentError> {
+        self.drive_with(
+            spec, input, translator, chat, None, timing, cancel, on_event,
+        )
+        .await
+    }
+
+    /// [`Self::drive_as`] with `side_inbox` (item 1273): a pinned aside's own
+    /// inbox, so what he sends while its answer runs joins it on stdin as
+    /// the chat's own turn's messages do — at the next step, or at once on
+    /// Send now (`priority: "now"`). The chat's inbox is never this one.
+    #[allow(clippy::too_many_arguments)]
+    async fn drive_with(
         &self,
         spec: &AgentSpec,
         input: Option<TurnInput>,
         mut translator: Translator,
         chat: bool,
+        side_inbox: Option<inbox::Inbox>,
         timing: Option<std::sync::Arc<crate::turn_timing::TurnTiming>>,
         cancel: &CancellationToken,
         on_event: &mut (dyn FnMut(TurnEvent) + Send),
@@ -913,7 +939,10 @@ impl ClaudeCodeAgent {
         // first, then whatever he sends mid-turn through [`inbox`], and
         // the feed's end is the EOF — at a `result` with nothing of his
         // waiting, at a Stop, or when the process ends.
-        let inbox = (chat && piped).then(|| self.inbox.clone());
+        let inbox = match side_inbox {
+            Some(own) if piped => Some(own),
+            _ => (chat && piped).then(|| self.inbox.clone()),
+        };
         let mut held_stdin: Option<tokio::sync::mpsc::UnboundedSender<String>> = None;
         if piped && let Some(mut stdin) = child.stdin.take() {
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();

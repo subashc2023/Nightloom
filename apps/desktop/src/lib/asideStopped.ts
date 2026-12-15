@@ -16,6 +16,18 @@ export interface StoppedTurnView {
   answer: string | null;
   error: string | null;
   cancelled: boolean;
+  /** Item 1273: its reply's segments — a delivered notice is his message that joined the answer mid-reply. */
+  segments?: readonly { kind: string; delivered?: { text: string } }[];
+}
+
+/** Item 1273: the messages he sent that joined this exchange's answer mid-reply, in order. */
+export function joinedOf(t: Pick<StoppedTurnView, "segments">): string[] {
+  return (t.segments ?? []).filter((s) => s.kind === "notice" && s.delivered).map((s) => s.delivered!.text);
+}
+
+/** Item 1273: his question with what joined the answer after it, as one question of the carried thread. */
+export function withJoined(question: string, joined: readonly string[]): string {
+  return joined.reduce((q, j) => `${q}\n\n(While you were answering, the user added:)\n${j}`, question);
 }
 
 /** What a stopped exchange with no text carries as its answer. */
@@ -37,7 +49,8 @@ export function carriedExchanges(turns: readonly StoppedTurnView[], empty: strin
   return turns
     .filter((t) => t.partial.trim() || endedEmpty(t))
     .map((t) => ({
-      question: t.question || empty,
+      // Item 1273: what joined the answer mid-reply rides with its question.
+      question: withJoined(t.question || empty, joinedOf(t)),
       answer: t.partial.trim() ? t.partial : t.cancelled ? STOPPED_NO_REPLY : FAILED_NO_REPLY,
     }));
 }
