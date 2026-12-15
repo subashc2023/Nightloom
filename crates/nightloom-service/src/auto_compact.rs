@@ -8,15 +8,11 @@
 //! compacted [`LEAD_MS`] before its 1-hour cache runs out — by the same
 //! "ledger + record" compact his click runs ([`crate::compact_ledger`]).
 //! His next message then starts from the ledger instead of paying to write
-//! the whole context again. ~~**Never a chat already cold** (item 1099, his
+//! the whole context again. **Never a chat already cold** (item 1099, his
 //! rule 2026-12-02: "unless i approve it myself"): a Mac that slept through
 //! the moment, or a chat cold at launch, is left alone — a cold chat
-//! compacts only by his Compact click or his explicit yes.~~ (struck
-//! 2026-12-15, item 1293: on the Mac a chat that went cold uncompacted in
-//! the last [`COLD_CATCHUP_MS`] is compacted at its next safe moment; the
-//! away server still never compacts a cold chat — it lets its machine stop
-//! and drops the session copy once cold, and the Mac catches the chat up
-//! when it is shown again.)
+//! compacts only by his Compact click or his explicit yes. (Item 1293 kept
+//! a catch-up window, [`COLD_CATCHUP_MS`], off at 0; the rule above stands.)
 //!
 //! **Never a surprise** ([`decide`]): never while a turn or an aside runs,
 //! never with a message queued or scheduled for the chat, never a chat on
@@ -97,8 +93,11 @@ pub fn too_small(context: u64, floor: Option<u64>) -> bool {
 pub const LEAD_MS: i64 = 5 * 60_000;
 
 /// Item 1293: how long after its cache went cold a chat the clock missed
-/// is still compacted at its next safe moment ([`decide`]).
-pub const COLD_CATCHUP_MS: i64 = 24 * 3_600_000;
+/// is still compacted at its next safe moment ([`decide`]). **0: off** —
+/// his item-1099 rule stands (2026-12-15): a cold chat compacts only by
+/// his click on the cold card. Raise it to turn the catch-up on;
+/// [`decide_with`] keeps the path tested.
+pub const COLD_CATCHUP_MS: i64 = 0;
 
 /// His Settings switch, `<config dir>/auto-compact.json`; on with no file.
 pub const DEFAULT_FILE: &str = "auto-compact.json";
@@ -283,6 +282,11 @@ pub fn cold_at(reply: &Reply, touched_ms: Option<i64>) -> i64 {
 
 /// The rule, whole (the module docs give the why of each line).
 pub fn decide(f: &Facts, now: i64) -> Decision {
+    decide_with(f, now, COLD_CATCHUP_MS)
+}
+
+/// [`decide`] with the cold catch-up window `catchup_ms` (item 1293).
+pub fn decide_with(f: &Facts, now: i64, catchup_ms: i64) -> Decision {
     if !f.on {
         return Decision::No(Why::Off);
     }
@@ -318,13 +322,11 @@ pub fn decide(f: &Facts, now: i64) -> Decision {
     if now < at {
         return Decision::Wait(at);
     }
-    // Item 1099 said never once cold. Item 1293 (2026-12-15, his PoC 7
-    // chat left at 252k all night): a chat that went cold uncompacted in
-    // the last [`COLD_CATCHUP_MS`] is compacted at its next safe moment —
-    // the ledger pays the cold read once, instead of his next message
-    // paying it and every later one carrying the whole context. Older than
-    // that, it is left for his click.
-    if now >= cold + COLD_CATCHUP_MS {
+    // Item 1099: already cold (the Mac slept through it, or the app just
+    // launched) — never compacted automatically; his click on the cold
+    // card. Item 1293 keeps a catch-up window (`catchup_ms`), off (0) by
+    // default: within it a missed chat would compact at its next safe moment.
+    if now >= cold + catchup_ms {
         return Decision::No(Why::Cold);
     }
     if f.queued {
@@ -345,6 +347,11 @@ pub fn decide(f: &Facts, now: i64) -> Decision {
 /// cold) is `false`; what passes (busy, queued, kept warm, not yet time)
 /// is `true`.
 pub fn will_compact(f: &Facts, now: i64) -> bool {
+    will_compact_with(f, now, COLD_CATCHUP_MS)
+}
+
+/// [`will_compact`] with the cold catch-up window `catchup_ms` (item 1293).
+pub fn will_compact_with(f: &Facts, now: i64, catchup_ms: i64) -> bool {
     let Some(reply) = f.reply else {
         return false;
     };
@@ -355,7 +362,7 @@ pub fn will_compact(f: &Facts, now: i64) -> bool {
         && !too_small(reply.context, f.floor)
         && reply.one_hour
         && !f.tried
-        && now < cold_at(&reply, f.touched_ms) + COLD_CATCHUP_MS
+        && now < cold_at(&reply, f.touched_ms) + catchup_ms
 }
 
 /// Item 1293: whether `f`'s chat is past its mark, uncompacted for its
@@ -561,16 +568,12 @@ mod tests {
         assert_eq!(decide(&f, at - 1), Decision::Wait(at));
         assert_eq!(decide(&f, at), Decision::Compact);
         assert_eq!(decide(&f, TTL_MS - 1), Decision::Compact);
-        // Item 1293 (was 1099's never): a chat that went cold uncompacted
-        // is caught up at its next safe moment within a day; after that,
-        // only his click.
-        assert_eq!(decide(&f, TTL_MS), Decision::Compact);
-        assert_eq!(decide(&f, 9 * TTL_MS), Decision::Compact);
-        assert_eq!(decide(&f, TTL_MS + COLD_CATCHUP_MS - 1), Decision::Compact);
-        assert_eq!(
-            decide(&f, TTL_MS + COLD_CATCHUP_MS),
-            Decision::No(Why::Cold)
-        );
+        // Item 1099: a chat already cold (a Mac that slept through it, or
+        // one cold at launch) is never compacted automatically — item
+        // 1293's catch-up is off by default.
+        assert_eq!(COLD_CATCHUP_MS, 0, "catch-up off: his 1099 rule");
+        assert_eq!(decide(&f, TTL_MS), Decision::No(Why::Cold));
+        assert_eq!(decide(&f, 9 * TTL_MS), Decision::No(Why::Cold));
         // A ping or an aside that read the cache moves the hour.
         let touched = Facts {
             touched_ms: Some(30 * 60_000),
@@ -579,18 +582,26 @@ mod tests {
         assert_eq!(decide(&touched, at), Decision::Wait(at + 30 * 60_000));
     }
 
-    /// Item 1293: his PoC 7 chat — 252k, cold overnight, never tried —
-    /// is compacted at its next safe moment, and only then: busy, queued,
-    /// tried, never, small still hold it; the guard reports it as missed.
+    /// Item 1293: his PoC 7 chat — 252k, cold overnight, never tried — is
+    /// reported as missed and, with the catch-up off (the default, his 1099
+    /// rule), left for his click; with the window raised it compacts at its
+    /// next safe moment, and only then: busy, queued, tried, never, small
+    /// still hold it.
     #[test]
-    fn a_chat_that_went_cold_uncompacted_is_caught_up_and_reported() {
+    fn a_chat_that_went_cold_uncompacted_is_reported_and_caught_up_only_when_on() {
         let f = facts(252_000);
         let morning = 10 * TTL_MS;
         assert!(missed(&f, morning));
-        assert!(will_compact(&f, morning));
-        assert_eq!(decide(&f, morning), Decision::Compact);
+        // Off by default.
+        assert_eq!(decide(&f, morning), Decision::No(Why::Cold));
+        assert!(!will_compact(&f, morning));
+        // Raised: the path still works, and ends with its window.
+        let day = 24 * TTL_MS;
+        assert!(will_compact_with(&f, morning, day));
+        assert_eq!(decide_with(&f, morning, day), Decision::Compact);
+        assert_eq!(decide_with(&f, TTL_MS + day, day), Decision::No(Why::Cold));
         for held in [Facts { busy: true, ..f }, Facts { queued: true, ..f }] {
-            assert_ne!(decide(&held, morning), Decision::Compact);
+            assert_ne!(decide_with(&held, morning, day), Decision::Compact);
             assert!(missed(&held, morning));
         }
         for gone in [
@@ -598,7 +609,7 @@ mod tests {
             Facts { never: true, ..f },
             facts(100_000),
         ] {
-            assert_ne!(decide(&gone, morning), Decision::Compact);
+            assert_ne!(decide_with(&gone, morning, day), Decision::Compact);
             assert!(!missed(&gone, morning));
         }
         // A warm chat is not missed.
@@ -705,12 +716,7 @@ mod tests {
         assert!(will_compact(&Facts { queued: true, ..f }, 0));
         assert!(will_compact(&f, TTL_MS - 1));
         // What the rule refuses for good, the wrap-up does not wait on.
-        // Item 1293: cold within the catch-up day it still compacts.
-        assert!(will_compact(&f, TTL_MS));
-        assert!(
-            !will_compact(&f, TTL_MS + COLD_CATCHUP_MS),
-            "cold for a day"
-        );
+        assert!(!will_compact(&f, TTL_MS), "already cold");
         assert!(!will_compact(&Facts { on: false, ..f }, 0));
         assert!(!will_compact(&Facts { never: true, ..f }, 0));
         assert!(!will_compact(
