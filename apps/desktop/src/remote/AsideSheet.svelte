@@ -24,7 +24,7 @@
   // Item 770: a page an answer wrote, drawn where its block stands (asides mirror the chat).
   import { replyPages } from "../lib/replyPages";
   import { COPIED_MS, copyIconSvg } from "../lib/copyIcon";
-  import { liveSegments, loadDraft, saveDraft, type Aside, type PastAside, type ToolRow } from "./client";
+  import { asideSegments, loadDraft, saveDraft, type Aside, type JoinedRow, type PastAside, type ToolRow } from "./client";
   import { missingSentence } from "./hosts";
   // Item 1054: the X on the answer's question box, as on the chat's newest reply (1032's phone box).
   import { loadPhoneDismissed, phoneAskX, savePhoneDismissed, toggled } from "./askDismissPhone";
@@ -67,8 +67,9 @@
   }
   let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, updates = null, onask, onstop, oncopy, toolBox = undefined, waitCard = undefined }: Props = $props();
 
-  /** Item 1201: an answer's words and calls in the order they happened (the chat's `liveSegments`). */
-  const segsOf = (answer: string, tools: ToolRow[] | undefined) => liveSegments({ text: answer, tools: tools ?? [], compacted: false });
+  /** Item 1201: an answer's words and calls in the order they happened (the chat's `liveSegments`). Item 1273: and
+   *  his messages that joined it, where the model read them. */
+  const segsOf = (answer: string, tools: ToolRow[] | undefined, joined?: JoinedRow[]) => asideSegments(answer, tools, joined);
 
   // Item 1201: the main chat's row under a reply — Copy, and More for the rest. An aside's More: copy his question,
   // put it back in the box to change, or ask it again now. Which exchange's menu is open (`now` or a past index).
@@ -192,12 +193,15 @@
   {#if aside}
     <div class="as-card">
       <div class="as-q"><PhoneUserText text={aside.question} /></div>
-      {#if aside.answer || (aside.tools?.length ?? 0) > 0}
-        {@const parts = segsOf(aside.answer, aside.tools)}
+      {#if aside.answer || (aside.tools?.length ?? 0) > 0 || (aside.joined?.length ?? 0) > 0}
+        {@const parts = segsOf(aside.answer, aside.tools, aside.joined)}
         {@const lastText = parts.map((x) => x.kind).lastIndexOf("text")}
         {#each parts as s, k (k)}
           {#if s.kind === "tools"}
             {#if toolBox}{@render toolBox(s.tools, `aside${aside.seq}.${k}`, asking)}{/if}
+          {:else if s.kind === "joined"}
+            <!-- Item 1273: his message that joined the running answer, where the model read it (the Mac draws it so). -->
+            <div class="as-q as-joined" data-aside-joined><PhoneUserText text={s.text} /></div>
           {:else}
             <div
               class="as-md"
@@ -265,9 +269,11 @@
         <details>
           <summary><MathText text={p.question} /></summary>
           <small class="as-thread">{p.thread}</small>
-          {#each segsOf(p.answer, p.tools) as s, k (k)}
+          {#each segsOf(p.answer, p.tools, p.joined) as s, k (k)}
             {#if s.kind === "tools"}
               {#if toolBox}{@render toolBox(s.tools, `aside-past${i}.${k}`, false)}{/if}
+            {:else if s.kind === "joined"}
+              <div class="as-q as-joined" data-aside-joined><PhoneUserText text={s.text} /></div>
             {:else}
               <div class="as-md" use:codeBlocks={oncopy} use:replyPages={{ copy: oncopy }} use:replyMediaInline={{ chat, off: !media }}>{@html renderMarkdown(s.text, { localImagesAsText: true })}</div>
             {/if}

@@ -491,6 +491,16 @@ export interface Aside {
   notice?: string | null;
   /** Item 1265: a new aside opened while a main turn ran — it branched at the last finished reply. */
   midTurn?: boolean;
+  /** Item 1273: his messages that joined the running answer, each where the model read it. */
+  joined?: JoinedRow[];
+}
+
+/** Item 1273: a message he sent into a pinned aside's running answer — its words, and where it was read: after
+ *  `textAt` characters of the answer and its first `tools` calls. */
+export interface JoinedRow {
+  text: string;
+  textAt: number;
+  tools: number;
 }
 
 /** `POST /api/chats/{id}/aside`'s 202. */
@@ -661,6 +671,12 @@ export function foldAside(a: Aside, ev: AsideEvent): Aside {
   if (ev.kind === "turn") {
     // Item 1201: the chat's own fold, over the answer so far — each call keeps where it came.
     if (a.state !== "asking") return a;
+    // Item 1273: his message joined the answer — drawn where the model read it, as the Mac draws it.
+    const e = ev.event as { type: string; text?: unknown };
+    if (e.type === "message_delivered") {
+      if (typeof e.text !== "string" || !e.text.trim()) return a;
+      return { ...a, joined: [...(a.joined ?? []), { text: e.text, textAt: a.answer.length, tools: a.tools?.length ?? 0 }] };
+    }
     const live = foldTurnEvent({ text: a.answer, tools: a.tools ?? [], compacted: false }, ev.event);
     return { ...a, tools: live.tools };
   }
@@ -668,14 +684,92 @@ export function foldAside(a: Aside, ev: AsideEvent): Aside {
   // The calls as kept: when none came live (a host that sends only its end), or the end's whole text replaced the deltas.
   const kept = segsTools(ev.segs, answer);
   const tools = (a.tools?.length ?? 0) > 0 && answer === a.answer ? a.tools : kept.length > 0 ? kept : a.tools;
+  // Item 1273: the joined messages as they came live, else as kept with the exchange.
+  const keptJoined = segsJoined(ev.segs, answer);
+  const joined = (a.joined?.length ?? 0) > 0 && answer === a.answer ? a.joined : keptJoined.length > 0 ? keptJoined : a.joined;
   const t = {
     ...(tools && tools.length > 0 ? { tools } : {}),
+    ...(joined && joined.length > 0 ? { joined } : {}),
     ...(ev.notice ? { notice: ev.notice } : {}),
     ...(ev.midTurn ? { midTurn: true } : {}),
   };
   if (ev.cancelled) return { ...a, ...t, answer, state: "failed", error: "Stopped — what had arrived is kept." };
   if (ev.error) return { ...a, ...t, answer, state: "failed", error: ev.error };
   return { ...a, ...t, answer, state: "done" };
+}
+
+/**
+ * Item 1273: the messages that joined an answer, from its kept segments (`{k:"jn",text}`), each placed by the text
+ * runs and calls before it — at the answer's start when the runs do not add up to it (as `segsTools` places calls).
+ */
+export function segsJoined(segs: unknown, answer: string): JoinedRow[] {
+  if (!Array.isArray(segs)) return [];
+  const runs = segs.filter((x) => x && typeof x === "object" && (x as { k?: unknown }).k === "tx").map((x) => Number((x as { n?: unknown }).n));
+  const whole = runs.length > 0 && runs.every((n) => Number.isInteger(n) && n >= 0) && runs.reduce((p, n) => p + n, 0) === answer.length;
+  const out: JoinedRow[] = [];
+  let at = 0;
+  let tools = 0;
+  for (const raw of segs) {
+    if (!raw || typeof raw !== "object") continue;
+    const x = raw as Record<string, unknown>;
+    if (x.k === "tx" && whole) at += Number(x.n);
+    else if (x.k === "tl") tools += 1;
+    else if (x.k === "jn" && typeof x.text === "string" && x.text.trim()) out.push({ text: x.text, textAt: whole ? at : 0, tools });
+  }
+  return out;
+}
+
+/**
+ * Item 1273: an aside's answer in the order it happened — its words, its calls (`liveSegments`) and his messages that
+ * joined it, each where the model read it (after its text so far and its calls so far).
+ */
+export function asideSegments(
+  answer: string,
+  tools: ToolRow[] | undefined,
+  joined: JoinedRow[] | undefined,
+): ({ kind: "text"; text: string } | { kind: "tools"; tools: ToolRow[] } | { kind: "joined"; text: string })[] {
+  const base = liveSegments({ text: answer, tools: tools ?? [], compacted: false });
+  if (!joined || joined.length === 0) return base;
+  const q = [...joined];
+  const out: ({ kind: "text"; text: string } | { kind: "tools"; tools: ToolRow[] } | { kind: "joined"; text: string })[] = [];
+  let at = 0;
+  let n = 0;
+  const due = (pos: number) => q.length > 0 && q[0]!.tools <= n && q[0]!.textAt <= pos;
+  const flush = () => {
+    while (due(at)) out.push({ kind: "joined", text: q.shift()!.text });
+  };
+  flush();
+  for (const s of base) {
+    if (s.kind === "text") {
+      // Where this run sits in the answer (`liveSegments` skips blank runs, so it is searched from `at`).
+      const from = Math.max(at, answer.indexOf(s.text, at));
+      const end = from + s.text.length;
+      let start = from;
+      while (q.length > 0 && q[0]!.tools <= n && q[0]!.textAt < end) {
+        const cut = Math.max(q[0]!.textAt, start);
+        const words = answer.slice(start, cut);
+        if (words.trim()) out.push({ kind: "text", text: words });
+        start = cut;
+        out.push({ kind: "joined", text: q.shift()!.text });
+      }
+      const rest = answer.slice(start, end);
+      if (rest.trim()) out.push({ kind: "text", text: rest });
+      at = end;
+      flush();
+    } else {
+      for (const t of s.tools) {
+        at = Math.max(at, Math.min(t.textAt ?? at, answer.length));
+        flush();
+        const last = out[out.length - 1];
+        if (last?.kind === "tools") last.tools.push(t);
+        else out.push({ kind: "tools", tools: [t] });
+        n += 1;
+      }
+      flush();
+    }
+  }
+  for (const j of q) out.push({ kind: "joined", text: j.text });
+  return out;
 }
 
 /**
@@ -735,6 +829,8 @@ export interface PastAside {
   thread: string;
   /** Item 1201: its calls, from the row's kept segments. */
   tools?: ToolRow[];
+  /** Item 1273: his messages that joined its answer, from the row's kept segments. */
+  joined?: JoinedRow[];
 }
 
 /** One row of the flat list 2A serves (current version): Past threads
@@ -792,7 +888,8 @@ export function pastAsides(list: (AsideThread | AsideRow)[], skip: number | null
       if (turn.asking || (skip !== null && turn.seq === skip)) continue;
       const answer = turn.answer || turn.error || "";
       const tools = turn.answer ? segsTools(turn.segs, turn.answer) : [];
-      out.push({ seq: turn.seq, question: turn.question, answer, thread: label, ...(tools.length > 0 ? { tools } : {}) });
+      const joined = segsJoined(turn.segs, turn.answer ?? "");
+      out.push({ seq: turn.seq, question: turn.question, answer, thread: label, ...(tools.length > 0 ? { tools } : {}), ...(joined.length > 0 ? { joined } : {}) });
     }
   });
   return out.reverse();

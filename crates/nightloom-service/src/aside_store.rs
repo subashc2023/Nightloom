@@ -1329,6 +1329,8 @@ pub fn turn_prefix_changed(dir: &Path, now: &BTreeMap<String, String>) -> Vec<St
 pub const SEG_MAX_THINKING: usize = 8000;
 pub const SEG_MAX_INPUT: usize = 2000;
 pub const SEG_MAX_RESULT: usize = 2000;
+/// Item 1273: a joined message's words, kept whole up to this.
+pub const SEG_MAX_JOINED: usize = 20_000;
 
 fn cut_chars(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
@@ -1385,6 +1387,16 @@ impl SegsBuilder {
                     .push(json!({ "k": "th", "text": cut_chars(text, SEG_MAX_THINKING) }));
             }
             TurnEvent::RedactedThinking => self.segs.push(json!({ "k": "rd" })),
+            // Item 1273: his message joined the running answer — kept in
+            // place (`{k:"jn",text,after?}`, the window's stored shape), so
+            // the phone's list, its sheet and the Mac's pull draw it there.
+            TurnEvent::MessageDelivered { text, after, .. } => {
+                let mut seg = json!({ "k": "jn", "text": cut_chars(text, SEG_MAX_JOINED) });
+                if !after.is_empty() {
+                    seg["after"] = json!(after);
+                }
+                self.segs.push(seg);
+            }
             TurnEvent::ToolCall { id, name, input } => {
                 let fits =
                     serde_json::to_string(input).map_or(0, |s| s.chars().count()) <= SEG_MAX_INPUT;
@@ -1441,14 +1453,19 @@ impl SegsBuilder {
 
 /// The event a phone draws in an aside's answer as it streams (item
 /// 1201): a call, its result, a refusal, and a subagent's own calls under
-/// its `Agent` row — the main chat's `foldTurnEvent` reads them. A result's
+/// its `Agent` row — the main chat's `foldTurnEvent` reads them — and (item
+/// 1273) his message joining a pinned aside's running answer. A result's
 /// text is cut to [`SEG_MAX_RESULT`] (the phone reads it only for a sent
 /// file's chip). `None` for anything else: the words come as `delta`s.
 pub fn phone_event(e: &crate::turn::TurnEvent) -> Option<serde_json::Value> {
     use crate::turn::TurnEvent;
     use serde_json::json;
     match e {
-        TurnEvent::ToolCall { .. } | TurnEvent::ToolDenied { .. } => serde_json::to_value(e).ok(),
+        // Item 1273: his message joined the running answer — the phone
+        // draws it in place, as the Mac does (its files stay on the Mac).
+        TurnEvent::ToolCall { .. }
+        | TurnEvent::ToolDenied { .. }
+        | TurnEvent::MessageDelivered { .. } => serde_json::to_value(e).ok(),
         TurnEvent::ToolResult {
             tool_use_id,
             name,
@@ -1939,6 +1956,44 @@ mod tests {
         ]}], "past": []});
         let rows = rows_with_away(Some(&mac), &AwayDoc::default(), &Default::default());
         assert_eq!(rows[0]["segs"], json!([{"k": "rd"}]));
+    }
+
+    /// Item 1273: his message joining a pinned aside's running answer goes to
+    /// the phone (drawn in place) and is kept with the exchange as `jn`,
+    /// between the text before it and after it.
+    #[test]
+    fn a_joined_message_reaches_the_phone_and_is_kept_in_place() {
+        use crate::turn::TurnEvent;
+        let joined = TurnEvent::MessageDelivered {
+            id: "q-1".into(),
+            text: "also check the tests".into(),
+            after: "after Bash".into(),
+            images: Vec::new(),
+            documents: Vec::new(),
+        };
+        let ev = phone_event(&joined).unwrap();
+        assert_eq!(ev["type"], "message_delivered");
+        assert_eq!(ev["text"], "also check the tests");
+        assert_eq!(ev["after"], "after Bash");
+        let mut b = SegsBuilder::default();
+        b.push(&TurnEvent::TextDelta {
+            text: "First. ".into(),
+        });
+        b.push(&joined);
+        b.push(&TurnEvent::TextDelta {
+            text: "Then.".into(),
+        });
+        let segs = b
+            .finish("First. Then.")
+            .expect("kept: a joined message is more than text");
+        assert_eq!(
+            segs,
+            vec![
+                json!({"k": "tx", "n": 7}),
+                json!({"k": "jn", "text": "also check the tests", "after": "after Bash"}),
+                json!({"k": "tx", "n": 5}),
+            ]
+        );
     }
 
     #[test]
