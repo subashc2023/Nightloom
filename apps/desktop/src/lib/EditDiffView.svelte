@@ -141,14 +141,16 @@
     font-family: var(--mono);
     font-size: 0.75rem;
     line-height: 1.45;
-    overflow-x: auto;
+    overflow-x: hidden;
     max-height: 32rem;
     overflow-y: auto;
   }
   .ed-line {
     display: flex;
-    white-space: pre;
-    min-width: max-content;
+    /* 1268: long lines wrap at the container (indent kept), never scroll sideways */
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    min-width: 0;
     width: 100%;
     color: var(--ink2, var(--ink));
   }
@@ -174,6 +176,8 @@
     opacity: 0.8;
   }
   .ed-text {
+    flex: 1 1 auto;
+    min-width: 0;
     padding-right: 12px;
   }
   .ed-empty {
