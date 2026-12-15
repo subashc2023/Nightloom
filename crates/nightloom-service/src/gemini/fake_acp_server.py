@@ -330,6 +330,17 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == "models":
         print("gemini-4-neon\ngemini-4-carbon")
         return
+    # Item 1216e: the write driver's pre-checks. `agy_mcp.txt` is what
+    # `agy mcp list` prints (absent: none configured), `agy_plugins.json`
+    # what `agy plugin list --json` prints (absent: `[]`); the `extras_fail`
+    # flag makes both fail.
+    if sys.argv[1:3] in (["mcp", "list"], ["plugin", "list"]):
+        if os.path.exists(os.path.join(DIR, "extras_fail")):
+            sys.exit(1)
+        name, default = ("agy_mcp.txt", "No MCP servers configured.") if sys.argv[1] == "mcp" else ("agy_plugins.json", "[]")
+        path = os.path.join(DIR, name)
+        print(open(path).read() if os.path.exists(path) else default)
+        return
     log({"pid": os.getpid(), "argv": sys.argv[1:]})
     INPUT = lines()
     while True:

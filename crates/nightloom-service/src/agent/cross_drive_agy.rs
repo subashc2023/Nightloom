@@ -615,6 +615,11 @@ pub fn drive(
             "no approval gate was handed to the Gemini driver, so it may not edit anything",
         );
     };
+    // Item 1216e: tools from his Antigravity config would not be on the
+    // helper's card — refused unless none is on.
+    if let Err(why) = extras_off(&a.agy, &a.cwd) {
+        return out.fail("", &why);
+    }
     let mut rpc = match Rpc::spawn(a) {
         Ok(r) => r,
         Err(e) => return out.fail("", &format!("Antigravity's ACP server did not start: {e}")),
@@ -629,6 +634,108 @@ pub fn drive(
     let r = run_turn(a, &mut rpc, &mut turn);
     rpc.end();
     r
+}
+
+/// Item 1216e: write mode only when Antigravity has no MCP server and no
+/// plugin of his switched on, as `agy mcp list` and `agy plugin list --json`
+/// report them in the chat's folder. Measured 2026-12-15 (agy 1.5.31, his
+/// login): with none, a default-mode session's own tools are `run_command`,
+/// `write_file`, `edit_file`, `run_workflow`, sub-agents (`invoke_subagent`
+/// …), `swarm`, `schedule`, `search_web`, `read_file` and task/step tools;
+/// a command, a workflow script, and a sub-agent's command each sent
+/// `session/request_permission` (all three refused, nothing written), and
+/// `search_web` (kind `search`, a read) ran without one. Whether a tool of
+/// an MCP server or plugin asks was not measured, and `session/new`'s empty
+/// `mcpServers` does not cover the ones in his config, so one switched on
+/// refuses write mode; an unreadable list does too. The read-only helper
+/// is unchanged.
+fn extras_off(agy: &Path, cwd: &Path) -> Result<(), String> {
+    let mcp = quick(agy, &["mcp", "list"], cwd).ok_or_else(|| EXTRAS_UNREAD.to_string())?;
+    mcp_all_off(&mcp)?;
+    let plugins =
+        quick(agy, &["plugin", "list", "--json"], cwd).ok_or_else(|| EXTRAS_UNREAD.to_string())?;
+    plugins_all_off(&plugins)
+}
+
+/// Why write mode was refused when agy's lists could not be read.
+const EXTRAS_UNREAD: &str = "the Gemini helper could not list Antigravity's MCP servers and plugins to check they are off, so write mode was refused";
+
+/// `agy <args>`'s stdout in `cwd` within 30 s, or `None` (did not start,
+/// failed, timed out).
+fn quick(agy: &Path, args: &[&str], cwd: &Path) -> Option<String> {
+    let mut cmd = Command::new(agy);
+    cmd.args(args)
+        .env_remove(cross::GATE_ENV)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if cwd.is_dir() {
+        cmd.current_dir(cwd);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut out, &mut s)
+            .ok()
+            .map(|_| s)
+    });
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) if st.success() => return reader.join().ok().flatten(),
+            Ok(Some(_)) | Err(_) => return None,
+            Ok(None) if Instant::now() >= until => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+/// `agy mcp list`'s words: none configured, or a table whose every row's
+/// STATUS is `disabled` (measured format, agy 1.5.31:
+/// `NAME TYPE STATUS COMMAND/URL`).
+pub fn mcp_all_off(list: &str) -> Result<(), String> {
+    let t = list.trim();
+    if t == "No MCP servers configured." {
+        return Ok(());
+    }
+    let mut lines = t.lines();
+    let head: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
+    if head.get(..3) != Some(&["NAME", "TYPE", "STATUS"][..]) {
+        return Err(EXTRAS_UNREAD.into());
+    }
+    for l in lines.filter(|l| !l.trim().is_empty()) {
+        let cols: Vec<&str> = l.split_whitespace().collect();
+        if cols.get(2) != Some(&"disabled") {
+            let name = cols.first().copied().unwrap_or("?");
+            return Err(format!(
+                "Antigravity has the MCP server '{name}' switched on, and its tools might act \
+                 without asking you, so write mode was refused (`agy mcp disable {name}` turns it off)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `agy plugin list --json`'s words: an array whose every entry is
+/// `"enabled": false` (none installed measured as `[]`).
+pub fn plugins_all_off(list: &str) -> Result<(), String> {
+    let v: Value = serde_json::from_str(list.trim()).map_err(|_| EXTRAS_UNREAD.to_string())?;
+    let all = v.as_array().ok_or_else(|| EXTRAS_UNREAD.to_string())?;
+    for p in all {
+        if p.get("enabled").and_then(Value::as_bool) != Some(false) {
+            let name = p.get("name").and_then(Value::as_str).unwrap_or("?");
+            return Err(format!(
+                "Antigravity has the plugin '{name}' switched on, and its tools might act \
+                 without asking you, so write mode was refused (`agy plugin disable {name}` turns it off)"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn run_turn(a: &DriveArgs, rpc: &mut Rpc, turn: &mut Turn<'_, '_>) -> std::io::Result<()> {
@@ -832,6 +939,63 @@ mod tests {
             .into_iter()
             .filter_map(|c| c.get("decision").cloned())
             .collect()
+    }
+
+    /// Item 1216e: an MCP server or plugin of his switched on in
+    /// Antigravity, or lists that cannot be read, refuse write mode before
+    /// `agy acp` starts; switched off, the helper runs.
+    #[test]
+    fn his_agy_mcp_servers_and_plugins_must_be_off() {
+        let chat = chat("extras");
+        let gate = cross_gate::gate_for(&chat.join("forks/r-gemini.jsonl"));
+        for (file, body, refused) in [
+            (
+                "agy_mcp.txt",
+                "NAME   TYPE   STATUS   COMMAND/URL\nfiles  stdio  enabled  /bin/echo hi",
+                true,
+            ),
+            (
+                "agy_mcp.txt",
+                "NAME   TYPE   STATUS    COMMAND/URL\nfiles  stdio  disabled  /bin/echo hi",
+                false,
+            ),
+            ("agy_mcp.txt", "something new", true),
+            (
+                "agy_plugins.json",
+                r#"[{"name":"swarm2","enabled":true}]"#,
+                true,
+            ),
+            (
+                "agy_plugins.json",
+                r#"[{"name":"swarm2","enabled":false}]"#,
+                false,
+            ),
+            ("extras_fail", "", true),
+        ] {
+            let fake = Fake::new("approve");
+            std::fs::write(fake.dir.join(file), body).unwrap();
+            let h = answer(chat.clone(), true, if refused { 0 } else { 1 });
+            let s = run(&args(&fake, &chat), Some(&gate));
+            h.join().unwrap();
+            let t = tally(&s);
+            let started = fake.calls().iter().any(|c| c.get("pid").is_some());
+            if refused {
+                assert!(t.is_error, "{file} {body}: {s}");
+                assert!(
+                    t.error
+                        .unwrap_or_default()
+                        .contains("write mode was refused"),
+                    "{s}"
+                );
+                assert!(!started, "{file}: agy acp never started");
+            } else {
+                assert!(started && !t.is_error, "{file} {body}: {s}");
+            }
+        }
+        assert!(mcp_all_off("No MCP servers configured.\n").is_ok());
+        assert!(plugins_all_off("[]").is_ok());
+        assert!(plugins_all_off("not json").is_err());
+        let _ = std::fs::remove_dir_all(&chat);
     }
 
     #[test]

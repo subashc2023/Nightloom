@@ -1573,6 +1573,24 @@ mod tests {
                 .windows(2)
                 .any(|w| w == ["--permission-mode", "default"])
         );
+        // Item 1216e: every tool it is given that is not a read waits on his
+        // card (the hook's matcher), and no MCP server or settings file
+        // loads (measured: the CLI's init lists exactly these six tools and
+        // `mcp_servers: []`).
+        let hooked: Vec<&str> = crate::agent::cross_gate::HOOK_MATCHER.split('|').collect();
+        for tool in WRITE_TOOLS.split(',') {
+            assert!(
+                ["Read", "Grep", "Glob"].contains(&tool) || hooked.contains(&tool),
+                "{tool} reaches his card"
+            );
+        }
+        assert!(l.argv.iter().any(|a| a == "--strict-mcp-config"));
+        assert!(!l.argv.iter().any(|a| a == "--mcp-config"));
+        assert!(
+            l.argv
+                .windows(2)
+                .any(|w| w[0] == "--setting-sources" && w[1].is_empty())
+        );
         assert_eq!(l.write.as_deref(), Some(Path::new("/x/nl")));
         let r = launch(
             CrossEngine::Claude,
