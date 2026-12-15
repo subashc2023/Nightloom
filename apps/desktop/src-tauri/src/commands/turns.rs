@@ -525,6 +525,20 @@ pub(crate) async fn send_agent(
     if outcome.deferred.is_none() && outcome.limit.is_none() {
         keep_warm::replied(&app, session, agent.spec(), ask_dir.as_deref());
     }
+    // Item 1270: the keep-warm check — this turn's first round read, for a
+    // chat that was warm when the Mac last slept.
+    if !outcome.is_error
+        && !cancel.is_cancelled()
+        && let Some(t) = nightloom_service::cache_miss::turn_read(session, miss_before)
+    {
+        crate::warm_audit::replied(
+            &app,
+            &session.id,
+            session.title().unwrap_or("this chat"),
+            t.read,
+            t.context,
+        );
+    }
     // Item 727: a first round that read under 80% of the context it
     // resumed, neither expired nor chosen, is logged to cache-miss.jsonl —
     // off the turn's path (it reads the CLI's session file).

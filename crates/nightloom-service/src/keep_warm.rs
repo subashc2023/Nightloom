@@ -443,6 +443,26 @@ pub fn aside_refreshes(reply: &Reply, sent_ms: i64, cache_read: u64) -> bool {
     sent_ms > reply.sent_ms && cache_read.saturating_mul(2) >= reply.context
 }
 
+/// Item 1270: `reply` as the cap and the sleep rule count it. A run an
+/// aside restarted (item 1196: the aside read the chat's cache after the
+/// reply) counts its "up to 8 h awake" from the aside — his latest use —
+/// not from the reply. Before this, an aside in a chat whose reply was
+/// older than the cap restarted the run with its cap already spent: no
+/// ping on the Mac or on Away, and the chip went cold an hour after the
+/// aside (12-14: chat d2b1b57f, aside at 2:25 PM on a 6.5-day-old reply,
+/// cold at 3:25 PM). `run_from_ms` later than the reply moves only the
+/// count's start; the reply's identity (`sent_ms` for touches and the
+/// server's lines) stays with the caller's own copy.
+pub fn run_reply(reply: &Reply, run_from_ms: Option<i64>) -> Reply {
+    match run_from_ms {
+        Some(t) if t > reply.sent_ms => Reply {
+            sent_ms: t,
+            ..*reply
+        },
+        _ => *reply,
+    }
+}
+
 /// Why nothing is scheduled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -1032,6 +1052,9 @@ pub struct KitFacts {
     pub mode: Mode,
     pub hold: Option<Hold>,
     pub touched_ms: Option<i64>,
+    /// Item 1270: the aside that restarted the run, when one did after
+    /// the reply ([`run_reply`]).
+    pub run_from_ms: Option<i64>,
 }
 
 /// A ping to run: [`Registry::due`] hands these out, [`Registry::done`]
@@ -1157,13 +1180,23 @@ impl Entry {
     /// When the cache was last read since the held reply: by a ping or by
     /// an aside (item 677), the later. `None` before either.
     fn last_read(&self) -> Option<i64> {
-        let aside = self
-            .aside_ms
-            .filter(|&a| self.reply.is_some_and(|r| a > r.sent_ms));
+        let aside = self.run_from();
         match (self.touched_ms, aside) {
             (Some(t), Some(a)) => Some(t.max(a)),
             (t, a) => t.or(a),
         }
+    }
+
+    /// Item 1270: the aside that read the held reply's cache, when one did
+    /// after it — the run counts its cap from there ([`run_reply`]).
+    fn run_from(&self) -> Option<i64> {
+        self.aside_ms
+            .filter(|&a| self.reply.is_some_and(|r| a > r.sent_ms))
+    }
+
+    /// Item 1270: the held reply as the schedule counts it.
+    fn run_reply(&self) -> Option<Reply> {
+        self.reply.map(|r| run_reply(&r, self.run_from()))
     }
 
     /// The switch as it acts: his choice, else the default.
@@ -1659,7 +1692,7 @@ impl Registry {
             // Asked only when a ping is otherwise due: the answer takes a lock.
             if step(
                 mode,
-                Some(reply),
+                Some(&run_reply(reply, e.run_from())),
                 e.last_read(),
                 e.missed,
                 false,
@@ -1814,7 +1847,10 @@ impl Registry {
         let mode = e.mode(default);
         let flying = e.flying.is_some();
         let read = e.last_read();
-        let s = step(mode, e.reply.as_ref(), read, e.missed, false, &held, now);
+        // Item 1270: the cap and the sleep rule count from an aside that
+        // restarted the run.
+        let run = e.run_reply();
+        let s = step(mode, run.as_ref(), read, e.missed, false, &held, now);
         let scheduled = flying || matches!(s, Step::Ping | Step::Wait(_));
         let held = held.for_mode(mode);
         Status {
@@ -1823,10 +1859,7 @@ impl Registry {
             chosen: e.chosen.is_some(),
             default_on: default == Mode::On,
             scheduled,
-            warm_until_ms: e
-                .reply
-                .as_ref()
-                .map(|r| warm_until(r, read, scheduled, &held)),
+            warm_until_ms: run.as_ref().map(|r| warm_until(r, read, scheduled, &held)),
             touched_ms: read,
             next_ping_ms: match s {
                 Step::Wait(at) => Some(at),
@@ -1846,9 +1879,7 @@ impl Registry {
             hold_hours: e.hold.map(|h| h.hours),
             hold_until_ms: e.hold.map(|h| h.until_ms),
             sleep_cut: mode != Mode::Off
-                && e.reply
-                    .as_ref()
-                    .is_some_and(|r| cut_by_sleep(r, read, &held)),
+                && run.as_ref().is_some_and(|r| cut_by_sleep(r, read, &held)),
             sleep: held.sleep,
         }
     }
@@ -1872,6 +1903,7 @@ impl Registry {
             mode,
             hold: e.hold,
             touched_ms: e.last_read(),
+            run_from_ms: e.run_from(),
         })
     }
 
@@ -1899,6 +1931,7 @@ impl Registry {
             mode: Mode::Off,
             hold: None,
             touched_ms: e.last_read(),
+            run_from_ms: e.run_from(),
         })
     }
 
@@ -1952,6 +1985,14 @@ impl Registry {
     }
 
     /// The chats whose switch is on, sorted.
+    /// Item 1270: the keep-warm folder this run holds for `chat`.
+    pub fn dir_of(&self, chat: &str) -> Option<PathBuf> {
+        self.inner()
+            .get(chat)
+            .map(|e| e.dir.clone())
+            .filter(|d| !d.as_os_str().is_empty())
+    }
+
     pub fn on(&self) -> Vec<String> {
         let default = self.default_mode();
         let mut ids: Vec<String> = self
@@ -2937,6 +2978,56 @@ mod tests {
         // Nothing held (an off chat): nothing to move.
         assert!(!reg.aside_read("nobody", HOUR, 100_000));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 1270: an aside in a chat whose reply is past the cap restarts
+    /// a run that counts its cap from the aside — the Mac pings it, the
+    /// kit carries the aside for the away server, and the chip's warm-until
+    /// runs past the aside's hour. 12-14: chat d2b1b57f, a 6.5-day-old
+    /// reply, an aside at 2:25 PM, no ping anywhere, cold at 3:25 PM.
+    #[test]
+    fn an_aside_on_an_old_reply_restarts_a_run_with_its_own_cap() {
+        let p = Policy::default();
+        let dir = scratch("aside-old-reply");
+        let reg = Registry::default();
+        reg.replied("c", &dir, &spec(), Some(reply(100_000)));
+        let aside = 7 * 24 * HOUR;
+        let before = reg.status("c", Some(&dir), &p, aside - MIN);
+        assert!(!before.scheduled, "the old reply's run is long over");
+        assert!(reg.aside_read("c", aside, 90_000));
+        let st = reg.status("c", Some(&dir), &p, aside + MIN);
+        assert!(st.scheduled, "{:?}", st.why);
+        assert_eq!(st.next_ping_ms, Some(aside + 55 * MIN));
+        assert!(st.warm_until_ms.unwrap() > aside + HOUR);
+        let jobs = reg.due(&p, aside + 55 * MIN, |_| false);
+        assert_eq!(jobs.len(), 1, "the Mac pings it");
+        let facts = reg.kit_facts("c").unwrap();
+        assert_eq!(facts.run_from_ms, Some(aside));
+        assert_eq!(facts.reply.sent_ms, 0, "the reply's identity is kept");
+        // The next reply leaves the aside behind: its own cap again.
+        reg.replied(
+            "c",
+            &dir,
+            &spec(),
+            Some(Reply {
+                sent_ms: aside + 2 * HOUR,
+                ..reply(100_000)
+            }),
+        );
+        assert_eq!(reg.kit_facts("c").unwrap().run_from_ms, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_reply_moves_only_a_later_start() {
+        let r = reply(100_000);
+        assert_eq!(run_reply(&r, None), r);
+        assert_eq!(run_reply(&r, Some(r.sent_ms - 1)), r);
+        let moved = run_reply(&r, Some(r.sent_ms + HOUR));
+        assert_eq!(
+            (moved.sent_ms, moved.context),
+            (r.sent_ms + HOUR, r.context)
+        );
     }
 
     /// Item 677 with blocker 1954: an aside is him using the chat, not a

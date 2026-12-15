@@ -282,6 +282,11 @@ pub struct Kit {
     /// When the cache was last read on the Mac, if after the reply.
     #[serde(default)]
     pub touched_ms: Option<i64>,
+    /// Item 1270: an aside restarted the run after the reply: the cap and
+    /// the sleep rule count from it ([`crate::keep_warm::run_reply`]). A server
+    /// older than 1270 ignores it and counts from the reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_from_ms: Option<i64>,
     pub mode: Mode,
     #[serde(default)]
     pub hold: Option<Hold>,
@@ -394,6 +399,7 @@ pub fn build_kit(i: KitInput<'_>) -> Result<Kit, String> {
         model: i.facts.spec.model.clone(),
         reply: KitReply::of(&i.facts.reply),
         touched_ms: i.facts.touched_ms.filter(|t| *t > i.facts.reply.sent_ms),
+        run_from_ms: i.facts.run_from_ms.filter(|t| *t > i.facts.reply.sent_ms),
         mode: i.facts.mode,
         hold: i.facts.hold,
         policy: KitPolicy::of(i.policy),

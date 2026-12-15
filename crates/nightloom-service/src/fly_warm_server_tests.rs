@@ -207,6 +207,7 @@ fn kit_of(r: &Rig, chat: &str, sent: i64, files: &Files) -> Kit {
             one_hour: true,
         },
         touched_ms: None,
+        run_from_ms: None,
         mode: Mode::On,
         hold: None,
         policy: KitPolicy::of(&Policy::default()),
@@ -1642,4 +1643,36 @@ pub(crate) mod routes {
         client.warm_release(&["a".to_string()]).await.unwrap();
         server.stop().await;
     }
+}
+
+/// Item 1270: an aside restarted a run whose reply is older than the cap
+/// (12-14: a 6.5-day-old reply, an aside at 2:25 PM). The kit's
+/// `run_from_ms` moves the cap's start to the aside, so the server pings
+/// it; without it the run is over before it starts.
+#[test]
+fn a_run_an_aside_restarted_counts_its_cap_from_the_aside() {
+    let r = Rig::new("run-from");
+    let w = r.server();
+    let fs = files("a");
+    let aside = SENT + 7 * 24 * HOUR;
+    let mut kit = kit_of(&r, "a", SENT, &fs);
+    kit.touched_ms = Some(aside);
+    hold(&w, &kit, &fs);
+    let st = KitState {
+        touched_ms: Some(aside),
+        ..KitState::default()
+    };
+    assert_eq!(
+        w.step_of(&kit, &st, aside + MIN),
+        Step::Idle(Why::Cap),
+        "before 1270: the cap counted from the old reply"
+    );
+    kit.run_from_ms = Some(aside);
+    assert_eq!(
+        w.step_of(&kit, &st, aside + MIN),
+        Step::Wait(aside + 55 * MIN)
+    );
+    // A kit from an older Mac (no field) reads as before.
+    let json = serde_json::to_string(&kit_of(&r, "a", SENT, &fs)).unwrap();
+    assert!(!json.contains("run_from_ms"), "{json}");
 }

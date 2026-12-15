@@ -147,6 +147,7 @@ mod terminal;
 mod tuning;
 // The clock behind Send later and the limit resume (backlog 535).
 mod wake;
+mod warm_audit;
 /// Web tabs: a clicked link as a child webview in a pane (backlog 172).
 mod webtab;
 /// The page fills the window again after a wake (nightshift backlog 324).
@@ -1655,6 +1656,8 @@ fn main() {
             // Keep-warm (backlog 582): each switched-on chat's pings.
             app.manage(keep_warm::Holder::load());
             keep_warm::watch(app.handle().clone());
+            // Item 1270: the keep-warm check over lid closes.
+            warm_audit::watch(app.handle().clone());
             fly_warm::watch(app.handle().clone());
             app.manage(auto_compact::Auto::default());
             auto_compact::watch(app.handle().clone());

@@ -898,9 +898,10 @@ impl FlyWarm {
             .hold
             .filter(|h| now < h.until_ms)
             .map_or(policy, |h| h.apply(&policy));
+        // Item 1270: the cap counts from an aside that restarted the run.
         let step = keep_warm::step(
             kit.mode,
-            Some(&kit.reply.reply()),
+            Some(&keep_warm::run_reply(&kit.reply.reply(), kit.run_from_ms)),
             st.touched_ms,
             st.missed,
             false,

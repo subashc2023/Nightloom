@@ -124,6 +124,7 @@ pub mod turn_timing;
 pub mod turn_usage;
 pub mod usage;
 pub mod voice;
+pub mod warm_audit;
 
 pub use agent::{
     AgentError, AgentOutcome, AgentSpec, ClaudeCodeAgent, PassSpec, Recorder, carry_transcript,

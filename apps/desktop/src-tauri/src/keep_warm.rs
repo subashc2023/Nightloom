@@ -236,6 +236,9 @@ fn tick(app: &AppHandle) {
 /// His message is going out in `chat`: a ping in flight stops, and "until
 /// I'm back" has been answered.
 pub fn sent(app: &AppHandle, chat: &str, dir: Option<&Path>) {
+    // Item 1270: what the chip's status said as he sent, before the send
+    // moves it.
+    crate::warm_audit::sent(app, chat);
     let Some(holder) = app.try_state::<Holder>() else {
         return;
     };
