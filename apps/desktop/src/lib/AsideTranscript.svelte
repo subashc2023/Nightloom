@@ -21,6 +21,7 @@
   import { scheduleAsideSave } from "./asides.svelte";
   // Item 1056 (blocker 2392): Fork helpers from here, on an aside.
   import { asideHost, asideVersions, draftAsideIn, forgetAsideSession, forkAsideAt, keepAsideVersion, showAsideVersion } from "./state/asides.svelte";
+  import { asideResumeClick, asideResumeOf, dropAsideResume } from "./state/resumes.svelte";
   import { asideDraftKey } from "./asides";
   import { ASIDE_HELD_NOTE, asideWait, quietLabel } from "./asideWait";
   import { commandLine, commandTip, commandWait } from "./commandWait";
@@ -264,26 +265,55 @@
     const t = aside.turns[aside.turns.length - 1];
     return t && t.limit && !asking ? t : null;
   });
+  // Item 1287: the thread's waiting continuation (its `<continue-later>`, or its limit pause timed for the reset) —
+  // the same entry and clock as a chat's, so it goes on screen or not.
+  const waitingResume = $derived(asideResumeOf(aside));
   const limitCard = $derived.by((): LimitCard | null => {
     const t = stoppedBy;
-    if (!t?.limit) return null;
+    const r = waitingResume;
+    if (!t?.limit) {
+      // Item 1287: the aside asked to be continued later — the chat's "asked to be continued" card.
+      if (!r || r.why !== "asked" || !r.pause || asking) return null;
+      const ap = r.pause;
+      const go = resumeDelayMs(ap) === 0;
+      return {
+        pause: ap,
+        label: pauseLabel(ap),
+        scheduled: r.at !== null ? `will continue at ${resetLabel({ resetsAtMs: r.at })}` : null,
+        button: go ? "Continue" : `Continue at ${resetLabel({ resetsAtMs: (ap.resetsAtMs ?? Date.now()) + RESUME_MARGIN_MS })}`,
+        tip: go ? "Send this aside its continue message now" : "Send this aside its continue message at the time it asked for",
+        can: onClaudeCode,
+        go: () => asideResumeClick(aside),
+        cancel: () => asideResumeClick(aside),
+      };
+    }
     const p = t.limit;
     const now = resumeDelayMs(p) === 0;
     const i = aside.turns.length - 1;
+    // Item 1287: the limit pause's own entry continues the thread at the reset by itself; his Cancel stops that.
+    const auto = r && r.why === "limit" && r.at !== null ? r.at : null;
     return {
       pause: p,
       label: pauseLabel(p, Date.now(), "ask again"),
-      scheduled: t.limitAskAt != null ? `will ask again at ${resetLabel({ resetsAtMs: t.limitAskAt - RESUME_MARGIN_MS })}` : null,
+      scheduled:
+        auto !== null
+          ? `will continue at ${resetLabel({ resetsAtMs: auto })}`
+          : t.limitAskAt != null
+            ? `will ask again at ${resetLabel({ resetsAtMs: t.limitAskAt - RESUME_MARGIN_MS })}`
+            : null,
       button: now ? "Ask again" : `Ask again at ${resetLabel(p)}`,
       tip: now
         ? "Ask this question again now (Undo on the notice puts this exchange back)"
         : `Ask this question again when the window resets, at ${resetLabel(p)}`,
       can: onClaudeCode,
       go: () => {
+        // Item 1287: his Ask again takes over from the automatic continuation.
+        dropAsideResume(aside);
         if (resumeDelayMs(p) === 0) void askAgain(i);
         else t.limitAskAt = Date.now() + resumeDelayMs(p);
       },
       cancel: () => {
+        if (auto !== null) asideResumeClick(aside);
         t.limitAskAt = null;
       },
     };

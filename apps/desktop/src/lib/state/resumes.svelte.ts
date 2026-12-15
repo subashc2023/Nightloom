@@ -4,10 +4,12 @@ import { clearAwaySent, extractStartPrompt, handoff, markUnattended, noteSystemI
 import { handoffChildren } from "../chatList";
 import { chatName, notifyTurnEnd } from "../notify";
 import { limitPauseFrom, resumeDelayMs, resumeMessage } from "../limit";
-import { askedResume, dueResumes, extractContinue, limitResumeTime, nextResumeAt, readResumes, RESUMES_KEY, writeResumes, type ChatResume } from "../chatResume";
+import { askedResume, asideResumeKey, dueResumes, extractContinue, limitResumeTime, nextResumeAt, readResumes, RESUMES_KEY, writeResumes, type ChatResume } from "../chatResume";
 import { liveHost } from "../browse";
-import type { AgentTurnResult, SessionEvent, Usage } from "../types";
-import { chatHome } from "./asides.svelte";
+import type { AgentTurnResult, AsideResult, SessionEvent, Usage } from "../types";
+import { chatHome, asideAsking, asideHost, asideStash, followUpAside, type Aside, type AsideHost } from "./asides.svelte";
+import { ensureAsideUid } from "../asides";
+import { offReason } from "../engineCaps";
 import { chatHomeOf } from "../chatHomeOf";
 import { type Segment, app, sendUntyped, backgroundName, chatRuns, sendInChat, addToast, turnWasStopped } from "../state.svelte";
 
@@ -248,6 +250,8 @@ async function goResume(key: string, clicked: boolean): Promise<void> {
   if (!r || resuming.has(key)) return;
   // The resume's own moment, whichever clock ran it (item 535m).
   void api.scheduleLog(`limit go connected=${!!app.connection}`).catch(() => {});
+  // Item 1287: an aside's entry goes into that aside thread, by its own send.
+  if (r.aside) return goAsideResume(key, r, clicked);
   const id = key === NO_CHAT ? null : key;
   const { text, at } = r;
   const project = { id: r.project.id, name: r.project.name };
@@ -312,6 +316,152 @@ async function goResume(key: string, clicked: boolean): Promise<void> {
   if (!now || now.at !== at || now.text !== text || chatRuns(id)) return;
   sent();
   sendInChat(id, project, text, [], refused);
+}
+
+// ---- Item 1287: asides honour the same turn-end tags ----
+//
+// His PoC 7 labeling aside (2026-12-15, 12:20 AM) ended two replies with `<continue-later at="+80m">…`: drawn as bare
+// text and never scheduled, because only a main chat's turn end called `noteTurnLimit`. An aside's turn end now makes
+// the same entry — keyed by the thread's stable uid (`asideResumeKey`; its CLI session changes as it re-forks, and a
+// ChatGPT aside has none), with its chat and project — and the same clock sends it, into that thread, on screen or
+// not, pinned or not, through the aside's own send (`followUpAside`, which asks of its own chat since item 1274).
+// A hand-off block does not swallow the ask here as it does in a chat: an aside never hands off (item 1277), so its
+// `<handoff>` is plain text, not a next chat's prompt.
+
+/** The aside thread with stable id `uid`, in the open chat's cards or any stashed chat's (loaded at launch). */
+export function findAsideByUid(uid: string): Aside | null {
+  const a = app.asides.find((x) => x.uid === uid);
+  if (a) return a;
+  for (const list of asideStash.values()) {
+    const b = list.find((x) => x.uid === uid);
+    if (b) return b;
+  }
+  return null;
+}
+
+/** The thread's waiting entry, if any (its card reads it). */
+export function asideResumeOf(a: Pick<Aside, "uid"> | null): ChatResume | null {
+  return a?.uid ? (resumes[asideResumeKey(a.uid)] ?? null) : null;
+}
+
+/**
+ * An aside exchange ended (`runAsideInner`): on the usage limit the thread gets its entry, timed for the reset as a
+ * chat's is; a `<continue-later>` in its answer gets an `asked` entry; any other end — an answer, an error, his stop,
+ * a dismissal — ends a waiting entry (a message he sent into the aside before its time continued it, as in a chat).
+ * `ended`: null when the exchange was stopped, dismissed or threw (no result to read).
+ */
+export function noteAsideTurnEnd(
+  thread: Aside,
+  host: AsideHost | null,
+  ended: Pick<AsideResult, "is_error" | "answer" | "limit"> | null,
+): void {
+  const uid = ensureAsideUid(thread).uid as string;
+  const key = asideResumeKey(uid);
+  const chat = host ? host.chat : app.activeSessionId;
+  const known = homeFor(chat);
+  const home = host && host.project !== undefined && host.project !== known.id ? { id: host.project, name: null } : known;
+  const engine = host ? host.engine : app.connection?.engine;
+  const keepAgent = () => {
+    if (chat && engine === "claude-code") void api.reserveChatAgent(chat, true).catch(() => {});
+  };
+  const p = ended?.limit ? limitPauseFrom({ limit: ended.limit }, key) : null;
+  if (p) {
+    const at = limitResumeTime(p, Date.now(), resumeWent.get(key) ?? null);
+    resumes[key] = { chat: key, project: home, at, why: "limit", text: resumeMessage(p), pause: p, aside: { chat, uid } };
+    resumeLog(`paused ${key.slice(0, 14)} chat=${chat?.slice(0, 8) ?? "new"} project=${home.id ?? "unfiled"} at=${at === null ? "his click" : new Date(at).toISOString()}`);
+    if (at !== null) keepAgent();
+    armResumes();
+    return;
+  }
+  const ask = ended && !ended.is_error && ended.answer ? extractContinue(ended.answer) : null;
+  if (ask) {
+    const r = askedResume(key, home, ask, app.planUsage, Date.now());
+    if (r.pause) r.pause.text = ask.text ? `This aside asked Nightloom to continue it then: ${ask.text}` : "This aside asked Nightloom to continue it then.";
+    resumes[key] = { ...r, aside: { chat, uid } };
+    resumeLog(`asked ${key.slice(0, 14)} chat=${chat?.slice(0, 8) ?? "new"} at=${new Date(resumes[key].at as number).toISOString()} (${ask.at})`);
+    keepAgent();
+    armResumes();
+    return;
+  }
+  if (resumes[key]) {
+    delete resumes[key];
+    armResumes();
+  }
+}
+
+/** The thread's card button (Continue / Cancel), as a chat's Resume: while its time waits, Cancel (only another
+ *  press sends it then); pressed with no time, it sets the time again — or goes now when that time has come. */
+export function asideResumeClick(a: Pick<Aside, "uid"> | null): void {
+  const r = asideResumeOf(a);
+  if (!r) return;
+  const key = r.chat;
+  if (r.at !== null) {
+    r.at = null;
+    delete r.note;
+    armResumes();
+    return;
+  }
+  const delay = r.pause ? resumeDelayMs(r.pause) : 0;
+  if (delay === 0) {
+    void goResume(key, true);
+    return;
+  }
+  r.at = Date.now() + delay;
+  armResumes();
+}
+
+/** Drop the thread's entry (his Ask again on its limit card takes over). */
+export function dropAsideResume(a: Pick<Aside, "uid"> | null): void {
+  const r = asideResumeOf(a);
+  if (!r) return;
+  delete resumes[r.chat];
+  resumeLog(`dropped ${r.chat.slice(0, 14)} his click`);
+  armResumes();
+}
+
+/** Send an aside's entry now: its words as the thread's next message, in its own chat, whatever is open. */
+async function goAsideResume(key: string, r: ChatResume, clicked: boolean): Promise<void> {
+  const ref = r.aside as NonNullable<ChatResume["aside"]>;
+  const a = findAsideByUid(ref.uid);
+  if (!a) {
+    // Closed (dismissed) or gone with its chat: nothing to continue.
+    delete resumes[key];
+    resumeLog(`dropped ${key.slice(0, 14)} its aside is closed`);
+    armResumes();
+    if (clicked) addToast("The aside to continue is closed.");
+    return;
+  }
+  const wait = (why: string, toast: string) => {
+    if (resumes[key] && resumes[key].note !== why) {
+      resumes[key].note = why;
+      resumeLog(`kept ${key.slice(0, 14)} ${why}`);
+      saveResumes();
+    }
+    if (clicked) addToast(toast);
+  };
+  if (asideAsking(a)) return wait("its aside is answering", "The aside is answering — press Continue again when it ends.");
+  if (a.draft) return wait("its aside has no exchange yet", "The aside has nothing to continue yet.");
+  const host = asideHost(a);
+  if (offReason(host.engine, "asides") !== null) return wait("its chat's engine has no asides", "This aside's chat has no engine that runs asides.");
+  const n = a.turns.length;
+  delete resumes[key];
+  resumeWent.set(key, Date.now());
+  resumeLog(`sent ${key.slice(0, 14)} chat=${ref.chat?.slice(0, 8) ?? "new"} project=${r.project.id ?? "unfiled"}`);
+  armResumes();
+  await followUpAside(r.text, a);
+  // Not sent (its chat's project not open since launch, its log unreadable): the entry comes back for his click —
+  // never on the clock, which would add a failed exchange every 15 s.
+  const t = a.turns.length > n ? a.turns[a.turns.length - 1] : null;
+  if (!t) {
+    if (!resumes[key]) resumes[key] = { ...r, at: null, note: "its aside did not send" };
+    resumeLog(`refused ${key.slice(0, 14)} not sent`);
+    armResumes();
+    if (clicked) addToast("The aside could not be continued — open it and press Continue.");
+  } else if (t.error && /Not sent/.test(t.error)) {
+    if (!resumes[key]) resumes[key] = { ...r, at: null, note: t.error };
+    resumeLog(`refused ${key.slice(0, 14)} ${t.error.slice(0, 80)}`);
+    armResumes();
+  }
 }
 
 /**

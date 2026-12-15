@@ -48,6 +48,22 @@ export interface ChatResume {
   pause: LimitPause | null;
   /** Why the last try did not go, in a row's words. */
   note?: string;
+  /** Item 1287: the entry is an aside thread's, not a chat's — keyed by [`asideResumeKey`] of the thread's stable
+   *  `uid`, sent into that thread (its own follow-up) in its own chat (`chat`, null for New chat's). */
+  aside?: AsideResumeRef;
+}
+
+/** Item 1287: which aside thread an entry continues. */
+export interface AsideResumeRef {
+  /** The chat the aside belongs to. */
+  chat: string | null;
+  /** The thread's stable id (`Aside.uid`), which outlives a relaunch (its CLI session changes as it re-forks). */
+  uid: string;
+}
+
+/** Item 1287: an aside's entry key — never a chat id (those are UUIDs), so the two never collide. */
+export function asideResumeKey(uid: string): string {
+  return `aside:${uid}`;
 }
 
 /** When a limit pause entered at `nowMs` goes by itself: the reset plus the
@@ -131,6 +147,15 @@ export function readResumes(raw: string | null): Record<string, ChatResume> {
       pause: readPause(v.pause, chat),
       ...(typeof v.note === "string" ? { note: v.note } : {}),
     };
+    // Item 1287: an aside's entry keeps its thread across a relaunch; one whose thread cannot be read is left out.
+    if (chat.startsWith("aside:")) {
+      const a = isObject(v.aside) ? v.aside : null;
+      if (!a || typeof a.uid !== "string" || !a.uid || asideResumeKey(a.uid) !== chat) {
+        delete out[chat];
+        continue;
+      }
+      out[chat].aside = { chat: typeof a.chat === "string" ? a.chat : null, uid: a.uid };
+    }
   }
   return out;
 }
