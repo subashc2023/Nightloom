@@ -806,6 +806,13 @@
     {#if T.cutPlaces.tail.length > 0}<SessionCutNotice cuts={T.cutPlaces.tail} resumed={false} />{/if}
     {#if T.dividerPlaces.tail.length > 0}<ChatDividers dividers={T.dividerPlaces.tail} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} chat={T.chatId} codex={app.connection?.engine === "codex"} />{/if}
     {#if T.chapterPlaces.tail.length > 0}<ChapterRule chapters={T.chapterPlaces.tail} chat={T.chapterScope} classic />{/if}
+    <!-- Item 1282: replies a new turn started over before their record
+         landed — finished, above the live one, until a read holds them. -->
+    {#each T.heldReplies as h, k (k)}
+      <div data-held-reply>
+        <AssistantMessage segs={h.shown.segments} since={h.shown.since} cliSession={T.cliSession} />
+      </div>
+    {/each}
     {#if T.shown}
       <!-- Item 359: the live reply's anchor for its rib on the rail. One
            flex item, as the reply alone was; nothing styles it. -->
