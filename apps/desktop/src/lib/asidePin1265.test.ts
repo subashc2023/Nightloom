@@ -216,6 +216,28 @@ describe("a pinned aside's send (state)", () => {
     expect(a.cli?.session).toBeUndefined();
   });
 
+  // Item 1295 (2:19 PM, 2026-12-15): his limit card's Continue was refused before it ran ("Not sent — …"); asking it
+  // again rewound the refused exchange, which let the thread's session go, so the next send re-forked from the branch.
+  it("rewinding or removing an exchange refused before it ran keeps the thread's session", async () => {
+    await askAside("why?");
+    const a = app.asides[0]!;
+    await followUpAside("and?", a);
+    expect(a.cli?.session).toBe("own-1");
+    vi.mocked(api.askAside).mockRejectedValueOnce("Not sent — this aside's chat is in a project Nightloom has not opened");
+    await followUpAside("continue", a);
+    const refused = a.turns[a.turns.length - 1]!;
+    expect(refused.error).toContain("Not sent");
+    rewindAside(a, a.turns.length - 1, false);
+    expect(a.cli?.session).toBe("own-1");
+    vi.mocked(api.askAside).mockClear();
+    await followUpAside("continue", a);
+    const [, , wire] = vi.mocked(api.askAside).mock.calls[0]!;
+    expect(wire?.pin?.session).toBe("own-1");
+    // An exchange that did reach the session still lets it go.
+    rewindAside(a, a.turns.length - 1, false);
+    expect(a.cli?.session).toBeUndefined();
+  });
+
   it("a pinned aside never waits, nor holds another up", async () => {
     let release: (v: unknown) => void = () => {};
     vi.mocked(api.askAside).mockImplementation(() => new Promise((r) => (release = r as (v: unknown) => void)) as never);

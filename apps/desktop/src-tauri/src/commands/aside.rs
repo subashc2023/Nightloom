@@ -300,15 +300,16 @@ pub(crate) async fn ask_aside(
             // Item 1274: a chat named from another project than the open one
             // has no settings here to make its agent from (the rail's are the
             // open project's) unless it already has an agent or a kept spec.
-            let foreign = chat.is_some() && {
-                let active = state
-                    .workspaces
-                    .lock()
-                    .await
-                    .active
-                    .as_ref()
-                    .map(|p| p.id.clone());
-                active.as_deref() != project.as_deref()
+            // ~~`foreign` = the open project's id != the project the window
+            // named~~ (2026-12-15, item 1295: the window names none after a
+            // relaunch, so a chat of the open project was refused). Item
+            // 1295: decided by where the chat's log is; a chat of another
+            // project gets its agent's spec built from its own project
+            // ([`own_project_spec`]), so it is refused only when its log
+            // cannot be found or read.
+            let foreign = match chat.as_deref() {
+                Some(id) => own_project_spec(&state, id).await,
+                None => false,
             };
             Some(pinned_agent(&state, &target, foreign)?)
         }
@@ -1216,7 +1217,39 @@ pub(crate) fn cancel_aside(state: State<'_, AppState>, seq: u64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{cached_for_chat, same_model_aside};
+    use super::{ChatHome, cached_for_chat, chat_home, same_model_aside};
+
+    /// Item 1295 (2:19 PM, 2026-12-15): the window named no project for the
+    /// aside's chat after a relaunch; the old rule (`open project's id !=
+    /// named project`) called a chat of the open project foreign and refused
+    /// it. Where its log is decides now: the open folder's chat is never
+    /// foreign; another project's is found (its spec is then built from it);
+    /// only a chat with no log anywhere is `Nowhere`.
+    #[test]
+    fn an_aside_chat_is_placed_by_its_log_not_by_the_project_the_window_named() {
+        let root = std::env::temp_dir().join(format!("nightloom-1295-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let open = root.join("open/sessions");
+        let other = root.join("other/sessions");
+        let unfiled = root.join("unfiled");
+        for d in [&open, &other, &unfiled] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(open.join("in-open.jsonl"), "{}\n").unwrap();
+        std::fs::write(other.join("in-other.jsonl"), "{}\n").unwrap();
+        let others = [other.clone(), unfiled.clone()];
+        // The measured case: named project None, the chat in the open one.
+        let named: Option<&str> = None;
+        let open_id = Some("open");
+        assert!(
+            named != open_id,
+            "the old rule would have refused this chat"
+        );
+        assert_eq!(chat_home("in-open", &open, &others), ChatHome::Open);
+        assert_eq!(chat_home("in-other", &open, &others), ChatHome::Other(0));
+        assert_eq!(chat_home("gone", &open, &others), ChatHome::Nowhere);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// Item 949: an Opus aside on a Fable chat is another model; no pick,
     /// the chat's own string, or an alias that resolved to the chat's model
@@ -1516,6 +1549,99 @@ pub(crate) fn pinned_agent(
     let agent = published.side_agent().ok_or_else(none)?;
     agent.spec().resume.as_ref().ok_or_else(none)?;
     Ok(agent)
+}
+
+/// Item 1295: where an aside's chat's log is — in the open project's folder
+/// (the rail's settings are its own), in another project's (index into
+/// `others`), or nowhere found.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ChatHome {
+    Open,
+    Other(usize),
+    Nowhere,
+}
+
+/// Item 1295: [`ChatHome`] of chat `chat`, by its log file: `open_dir` is the
+/// open project's session folder (the default one when none is open),
+/// `others` every other place a chat log may be.
+pub(crate) fn chat_home(chat: &str, open_dir: &Path, others: &[PathBuf]) -> ChatHome {
+    let file = format!("{chat}.jsonl");
+    if open_dir.join(&file).is_file() {
+        return ChatHome::Open;
+    }
+    match others.iter().position(|d| d.join(&file).is_file()) {
+        Some(i) => ChatHome::Other(i),
+        None => ChatHome::Nowhere,
+    }
+}
+
+/// Item 1295 (his chat refused with [`FOREIGN_PROJECT`] while its tab was
+/// open): whether a pinned aside's chat `chat` must be refused as foreign.
+/// A chat with an agent or a kept spec is never foreign; one whose log is
+/// in the open project's folder runs on the rail's settings; one of another
+/// project (or the unfiled folder while a project is open) gets a spec
+/// built from its own project and log, as a job's chat in a closed project
+/// does (`jobs::chat_spec`), kept for it. `true` only when no log is found
+/// or no spec can be built from it.
+async fn own_project_spec(state: &AppState, chat: &str) -> bool {
+    if state.agents.published(chat).is_some() || state.agents.reserved(chat) {
+        return false;
+    }
+    let (active, projects) = {
+        let ws = state.workspaces.lock().await;
+        (ws.active.clone(), ws.registry.projects())
+    };
+    let open_dir = active
+        .as_ref()
+        .map_or_else(|| state.default_log_dir.clone(), |p| p.session_dir());
+    // Every other place: each other project's folder, then the default one.
+    let mut places: Vec<(Option<nightloom_service::project::Project>, PathBuf)> = projects
+        .into_iter()
+        .filter(|p| active.as_ref().is_none_or(|a| a.id != p.id))
+        .map(|p| {
+            let dir = p.session_dir();
+            (Some(p), dir)
+        })
+        .collect();
+    if active.is_some() {
+        places.push((None, state.default_log_dir.clone()));
+    }
+    let dirs: Vec<PathBuf> = places.iter().map(|(_, d)| d.clone()).collect();
+    let home = {
+        let chat = chat.to_string();
+        let open_dir = open_dir.clone();
+        tokio::task::spawn_blocking(move || chat_home(&chat, &open_dir, &dirs))
+            .await
+            .unwrap_or(ChatHome::Nowhere)
+    };
+    let (project, dir) = match home {
+        ChatHome::Open => return false,
+        ChatHome::Nowhere => {
+            aside_target_log(&format!(
+                "aside 1295: chat {chat} has no log in the open folder or any project's"
+            ));
+            return true;
+        }
+        ChatHome::Other(i) => places.swap_remove(i),
+    };
+    let log = dir.join(format!("{chat}.jsonl"));
+    let spec = tokio::task::spawn_blocking(move || crate::jobs::chat_spec(project.as_ref(), &log))
+        .await
+        .ok()
+        .flatten();
+    match spec {
+        Some(spec) => {
+            state.agents.keep_for_job(chat, spec);
+            false
+        }
+        None => {
+            aside_target_log(&format!(
+                "aside 1295: chat {chat}'s own project settings could not be built from {}",
+                dir.display()
+            ));
+            true
+        }
+    }
 }
 
 /// The aside's seat (item 919): its own directory under the chat's ask

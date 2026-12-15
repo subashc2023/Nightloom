@@ -364,10 +364,19 @@ export async function asideHostEvents(h: AsideHost): Promise<{ events: SessionEv
 /** Item 1265: the thread's saved session no longer matches its exchanges (a rewind, an edit, a version switch, a
  *  removed exchange): it is let go — the base stays — so the next question re-forks where it branched and carries
  *  the thread as text once. Returns the session let go. */
-export function forgetAsideSession(a: Aside): string | null {
+export function forgetAsideSession(a: Aside, gone?: readonly AsideTurn[]): string | null {
+  // Item 1295: exchanges that never reached the session (refused before it ran — "Not sent — …") are not in it:
+  // removing only those keeps it. A refused Continue, then asked again, re-forked his PoC 7 thread from its branch.
+  if (gone && gone.length > 0 && gone.every(neverReachedSession)) return null;
   const s = a.cli?.session ?? null;
   if (s && a.cli) delete a.cli.session;
   return s;
+}
+
+/** Item 1295: an exchange the backend refused before its CLI ran — an error, nothing streamed or answered, no usage,
+ *  not stopped by him (a stopped one may have reached the session). */
+export function neverReachedSession(t: AsideTurn): boolean {
+  return t.error !== null && !t.cancelled && t.answer === null && !t.partial.trim() && !t.usage && t.added == null;
 }
 
 /** Item 1265: what `runAside` sends and keeps for a pinned question. */
@@ -1092,7 +1101,7 @@ export function rewindAside(a: Aside, index: number, intoBox = true): AsideTurn[
   const gone = a.turns.splice(index);
   const first = gone[0]!;
   // Item 1265: its saved session still holds what left — let go, kept for an Undo.
-  const was = forgetAsideSession(a);
+  const was = forgetAsideSession(a, gone);
   if (was) rewoundSessions.set(first, was);
   if (a.turns.length === 0) a.draft = true;
   // Item 1205: the question the exchange before ended on stays settled (no live card) until the thread moves.

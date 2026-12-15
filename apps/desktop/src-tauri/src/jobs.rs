@@ -258,6 +258,16 @@ fn home_spec(
     project: &nightloom_service::project::Project,
     log: &std::path::Path,
 ) -> Option<nightloom_service::agent::AgentSpec> {
+    chat_spec(Some(project), log)
+}
+
+/// [`home_spec`] for any chat's log, of `project` or unfiled (`None`) —
+/// item 1295: a pinned aside's chat in a project other than the open one
+/// gets its agent from its own project's settings this way.
+pub(crate) fn chat_spec(
+    project: Option<&nightloom_service::project::Project>,
+    log: &std::path::Path,
+) -> Option<nightloom_service::agent::AgentSpec> {
     let config = nightloom_service::project::config_dir()?;
     let session = Session::load(log).ok()?;
     let mut cfg = nightloom_service::serve::ServeConfig::for_home(&config);
@@ -267,7 +277,7 @@ fn home_spec(
         cfg,
         nightloom_service::project::Registry::load(),
     );
-    Some(host.spec_for(Some(project), &session))
+    Some(host.spec_for(project, &session))
 }
 
 #[cfg(test)]

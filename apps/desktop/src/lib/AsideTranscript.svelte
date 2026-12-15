@@ -176,7 +176,7 @@
     if (!gone) return false;
     // Item 1265: its saved session still holds the removed exchange — let go; the next question re-forks and carries
     // the rest as text once.
-    forgetAsideSession(aside);
+    forgetAsideSession(aside, [gone]);
     // Item 1205: the newest exchange removed — the question the one before ended on is not asked again as live.
     if (newest) aside.rewoundAt = aside.turns.length;
     // Item 1056: the fork point follows its exchange; removed itself, it falls to the one before (none: the newest).
