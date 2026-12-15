@@ -19,7 +19,7 @@
   import type { AsideQuote } from "./asideQuote";
   import { scheduleAsideSave } from "./asides.svelte";
   // Item 1056 (blocker 2392): Fork helpers from here, on an aside.
-  import { asideHost, asideVersions, forgetAsideSession, forkAsideAt, keepAsideVersion, showAsideVersion } from "./state/asides.svelte";
+  import { asideHost, asideVersions, draftAsideIn, forgetAsideSession, forkAsideAt, keepAsideVersion, showAsideVersion } from "./state/asides.svelte";
   import { asideDraftKey } from "./asides";
   import { ASIDE_HELD_NOTE, asideWait, quietLabel } from "./asideWait";
   import { commandLine, commandTip, commandWait } from "./commandWait";
@@ -323,13 +323,17 @@
     draftKey: asideDraftKey(aside),
     // Item 1192: a picture or file in a question opens in the viewer, read from its exchange.
     attachmentSeq: (i) => ev.seqOf[i] ?? null,
-    reply: open && !aside.draft,
+    // Item 1284 (his "If I highlight some text, it doesn't give me an option to click reply, comment"): ~~`open &&`~~ —
+    // the selection pill (Reply into this aside's box, Comment, Ask aside) whether or not its chat is the open one,
+    // as its Send is since 1274.
+    reply: !aside.draft,
     // Item 1220: Ask aside on a passage of this aside's reply — a new aside about it that starts from this aside's
     // context (the chat, then this aside), shown beside it (a tab when this one is in a tab, else a card).
-    ...(open && onClaudeCode && !aside.draft
+    // Item 1284: in this aside's own chat, open or not (`draftAsideIn`).
+    ...(onClaudeCode && !aside.draft && owner
       ? {
           askFrom: (quote: AsideQuote) => {
-            const child = draftAside(quote, null, aside);
+            const child = owner === app.activeSessionId ? draftAside(quote, null, aside) : draftAsideIn(owner, quote, aside);
             if (child) showBranch(owner, aside, child);
           },
         }

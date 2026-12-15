@@ -2670,7 +2670,8 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   // Item 1121: the selection pill's Ask aside on a ChatGPT chat too (`engineCaps`' `asides`).
   // Item 1220 (his "Asking asides in an aside doesnt work"): an aside's reply offers it too — a new aside that starts
   // from that aside's context (`src.askFrom`, the aside's transcript sets it).
-  const canAsk = $derived(offReason(app.connection?.engine, "asides") === null && (isChat || (inAside && !!src.askFrom && !!src.draftKey)));
+  // Item 1284: in an aside, its own chat's engine decides (`src.askFrom` is set only there), never the open chat's.
+  const canAsk = $derived(isChat ? offReason(app.connection?.engine, "asides") === null : inAside && !!src.askFrom && !!src.draftKey);
   // Item 1191: an aside's reply takes comments too (asides mirror the main chat); the chips land in the aside's
   // own box (its `draftKey`), sent with its next question. A pane still offers none.
   const canComment = $derived(isChat ? !src.draftKey : inAside && !!src.draftKey);
