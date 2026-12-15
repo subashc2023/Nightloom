@@ -391,15 +391,33 @@ mod tests {
     fn a_call_waits_for_his_allow_or_deny_and_leaves_no_files() {
         let chat = scratch("ad");
         let gate = gate_for(&chat.join("forks/20261214T220000-1-0-openrouter-abc.jsonl"));
-        for (allow, want) in [(true, Verdict::Allow), (false, Verdict::Deny(DECLINED.into()))] {
+        for (allow, want) in [
+            (true, Verdict::Allow),
+            (false, Verdict::Deny(DECLINED.into())),
+        ] {
             let h = answer_when_shown(chat.clone(), allow);
-            let v = ask(&gate, &call("t1"), Duration::from_millis(10), Duration::from_secs(10), &|| true, None);
+            let v = ask(
+                &gate,
+                &call("t1"),
+                Duration::from_millis(10),
+                Duration::from_secs(10),
+                &|| true,
+                None,
+            );
             let shown = h.join().unwrap();
             assert_eq!(v, want);
             assert_eq!(shown.call.name, "Write");
-            assert!(shown.card_id().starts_with("helper:20261214T220000-1-0-openrouter-abc:"));
+            assert!(
+                shown
+                    .card_id()
+                    .starts_with("helper:20261214T220000-1-0-openrouter-abc:")
+            );
             assert!(pending(&chat).is_empty());
-            assert_eq!(std::fs::read_dir(&gate).unwrap().count(), 0, "both files gone");
+            assert_eq!(
+                std::fs::read_dir(&gate).unwrap().count(),
+                0,
+                "both files gone"
+            );
         }
         let _ = std::fs::remove_dir_all(&chat);
     }
@@ -408,12 +426,33 @@ mod tests {
     fn no_answer_stop_or_a_dead_waiter_refuse_and_nothing_runs() {
         let chat = scratch("none");
         let gate = gate_for(&chat.join("forks/r-claude.jsonl"));
-        let v = ask(&gate, &call("t2"), Duration::from_millis(5), Duration::from_millis(60), &|| true, None);
+        let v = ask(
+            &gate,
+            &call("t2"),
+            Duration::from_millis(5),
+            Duration::from_millis(60),
+            &|| true,
+            None,
+        );
         assert_eq!(v, Verdict::Deny(UNANSWERED.into()));
         let stop = AtomicBool::new(true);
-        let v = ask(&gate, &call("t3"), Duration::from_millis(5), Duration::from_secs(5), &|| true, Some(&stop));
+        let v = ask(
+            &gate,
+            &call("t3"),
+            Duration::from_millis(5),
+            Duration::from_secs(5),
+            &|| true,
+            Some(&stop),
+        );
         assert_eq!(v, Verdict::Deny(STOPPED.into()));
-        let v = ask(&gate, &call("t4"), Duration::from_millis(5), Duration::from_secs(5), &|| false, None);
+        let v = ask(
+            &gate,
+            &call("t4"),
+            Duration::from_millis(5),
+            Duration::from_secs(5),
+            &|| false,
+            None,
+        );
         assert_eq!(v, Verdict::Deny(STOPPED.into()));
         // A file whose waiter is gone is not shown.
         std::fs::create_dir_all(&gate).unwrap();
@@ -430,11 +469,25 @@ mod tests {
         let gate = gate_for(&chat.join("forks/r-chatgpt.jsonl"));
         let g2 = gate.clone();
         let a = std::thread::spawn(move || {
-            ask(&g2, &call("x/1"), Duration::from_millis(10), Duration::from_secs(10), &|| true, None)
+            ask(
+                &g2,
+                &call("x/1"),
+                Duration::from_millis(10),
+                Duration::from_secs(10),
+                &|| true,
+                None,
+            )
         });
         let g3 = gate.clone();
         let b = std::thread::spawn(move || {
-            ask(&g3, &call("x/2"), Duration::from_millis(10), Duration::from_secs(10), &|| true, None)
+            ask(
+                &g3,
+                &call("x/2"),
+                Duration::from_millis(10),
+                Duration::from_secs(10),
+                &|| true,
+                None,
+            )
         });
         let mut seen = Vec::new();
         for _ in 0..200 {
@@ -462,9 +515,14 @@ mod tests {
         let h = &v["hooks"]["PreToolUse"][0];
         assert_eq!(h["matcher"], HOOK_MATCHER);
         let cmd = h["hooks"][0]["command"].as_str().unwrap();
-        assert!(cmd.starts_with("'/A pp/nl' --permission-hook '/g/r.gate' --helper-gate 'openrouter'"));
+        assert!(
+            cmd.starts_with("'/A pp/nl' --permission-hook '/g/r.gate' --helper-gate 'openrouter'")
+        );
         assert!(cmd.contains("exit 2"), "fails closed");
         assert!(h["hooks"][0]["timeout"].as_u64().unwrap() > CARD_WAIT.as_secs());
-        assert_eq!(hook_engine(&["/g".into(), HOOK_ARG.into(), "claude".into()]), "claude");
+        assert_eq!(
+            hook_engine(&["/g".into(), HOOK_ARG.into(), "claude".into()]),
+            "claude"
+        );
     }
 }

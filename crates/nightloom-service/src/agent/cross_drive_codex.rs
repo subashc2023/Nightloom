@@ -1,0 +1,888 @@
+//! The ChatGPT (Codex) write-mode helper's driver (nightshift item 1216,
+//! slice 3, 2026-12-14).
+//!
+//! `codex exec` cannot hand an approval to anyone outside it, so a write
+//! helper on ChatGPT runs as Nightloom's own binary, `<exe> --cross-drive
+//! chatgpt <json>` ([`run_drive`]), which drives `codex app-server` — the
+//! protocol the main ChatGPT chat already answers approvals on
+//! (`codex::engine`) — and puts every command and file change Codex asks
+//! about on his card through [`super::cross_gate::ask`]. It prints, on
+//! stdout, the lines `codex exec --json` prints (`thread.started`,
+//! `item.started` / `item.completed` with `command_execution` /
+//! `file_change` / `agent_message` items, `turn.completed` with `usage`,
+//! `turn.failed`), so [`super::cross::Tally::read`] and
+//! [`super::cross_tail`] read it unchanged.
+//!
+//! The thread runs under `untrusted` in Codex's workspace-write sandbox
+//! (measured, see the report `1216c-drive-chatgpt-report-2026-12-14.md`):
+//! only Codex's known-safe reading commands run unasked; every other
+//! command and every file change asks, and an allowed one runs sandboxed
+//! to the chat's folder. The read-only sandbox asked too, but an allowed
+//! write then failed inside it ("operation not permitted", live run 1).
+//! `on-request` is not used: item 1177g measured gpt-6-luna running
+//! `echo hi > f` under it without asking. The thread is
+//! `ephemeral` (nothing written to `~/.codex/sessions`), its approvals go
+//! to the user (never Codex's auto-reviewer), and an MCP elicitation, a
+//! permissions request or a question is declined unasked: a helper gets no
+//! more than commands and edits.
+
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::cross::{CrossEngine, GATE_ENV, Launch, Limits};
+use super::cross_gate::{self, Asked, Verdict};
+use crate::codex::client::{Client, ClientInfo, Incoming};
+
+/// The flag Nightloom's binary is entered with: `<exe> --cross-drive
+/// chatgpt <json>`.
+pub const DRIVE_ARG: &str = "--cross-drive";
+/// The engine word after [`DRIVE_ARG`].
+pub const ENGINE_WORD: &str = "chatgpt";
+
+/// Codex's approval policy for the helper's thread: everything but a
+/// known-safe read asks.
+pub const APPROVAL_POLICY: &str = "untrusted";
+
+/// What the driver is handed, as one JSON argument (no key in it: Codex
+/// signs in from `~/.codex/auth.json`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DriveArgs {
+    /// The Codex CLI, resolved when the helper was launched.
+    pub binary: PathBuf,
+    /// The calling chat's folder.
+    pub cwd: PathBuf,
+    /// The task as the helper gets it (brief, the write line, the task).
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// ChatGPT's default model from Nightloom's cached Codex list (as
+/// `cross::launch_mode`'s read-only branch reads it).
+fn codex_default_model() -> Option<String> {
+    let path = crate::codex::models::cache_path()?;
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    v.as_array()?
+        .iter()
+        .find(|m| m.get("is_default").and_then(Value::as_bool) == Some(true))
+        .and_then(|m| m.get("id"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+/// The write-mode launch for a ChatGPT helper: Nightloom's own binary
+/// (`exe`) as the driver, or why it cannot run.
+pub fn launch_write(
+    prompt: &str,
+    cwd: &Path,
+    exe: &Path,
+    t: &crate::tuning::Tuning,
+) -> Result<Launch, String> {
+    let binary = crate::codex::status::find_binary(&crate::codex::status::configured_binary())
+        .ok_or_else(|| "Codex (ChatGPT's CLI) is not installed".to_string())?;
+    let model = codex_default_model();
+    let args = DriveArgs {
+        binary,
+        cwd: cwd.to_path_buf(),
+        prompt: prompt.to_string(),
+        model: model.clone(),
+    };
+    let json = serde_json::to_string(&args).map_err(|e| e.to_string())?;
+    Ok(Launch {
+        engine: CrossEngine::ChatGpt,
+        binary: exe.to_path_buf(),
+        argv: vec![DRIVE_ARG.into(), ENGINE_WORD.into(), json],
+        // The four kept variables and the widened PATH; the run adds the
+        // gate's. `codex::client` puts Codex's own `codex-path` (its `rg`)
+        // in front for the app-server.
+        env: super::cross::base_env(),
+        cwd: cwd.to_path_buf(),
+        model,
+        scratch: None,
+        secret: None,
+        limits: Limits::of(t),
+        key: None,
+        write: Some(exe.to_path_buf()),
+    })
+}
+
+/// The process entry: `args` are the words after `--cross-drive` (the
+/// engine word is skipped if present), the last of them the JSON
+/// [`DriveArgs`]. The gate folder comes from [`GATE_ENV`]. Exits when the
+/// turn ends; a failure is printed as a `turn.failed` line, so the
+/// runner's report says it in words.
+pub fn run_drive(args: &[String]) -> std::io::Result<()> {
+    let mut out = std::io::stdout();
+    let mut emit = |v: Value| {
+        // The runner gone (a closed pipe) ends nothing here: the group is
+        // killed with it.
+        let _ = writeln!(out, "{v}");
+        let _ = out.flush();
+    };
+    let parsed = args
+        .iter()
+        .rev()
+        .find(|a| a.trim_start().starts_with('{'))
+        .ok_or_else(|| "the driver was given no arguments".to_string())
+        .and_then(|a| serde_json::from_str::<DriveArgs>(a).map_err(|e| e.to_string()));
+    let a = match parsed {
+        Ok(a) => a,
+        Err(why) => {
+            emit(failed(&format!(
+                "the ChatGPT helper's driver could not start: {why}"
+            )));
+            return Ok(());
+        }
+    };
+    let Some(gate) = std::env::var_os(GATE_ENV).map(PathBuf::from) else {
+        // Never run a writer with nowhere to ask.
+        emit(failed(
+            "the ChatGPT helper's driver was given no approval gate, so it did not run",
+        ));
+        return Ok(());
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    #[cfg(unix)]
+    let parent = unsafe { libc::getppid() };
+    #[cfg(unix)]
+    let alive: Alive = std::sync::Arc::new(move || unsafe { libc::getppid() } == parent);
+    #[cfg(not(unix))]
+    let alive: Alive = std::sync::Arc::new(|| true);
+    rt.block_on(drive(&a, &gate, alive, &mut emit));
+    Ok(())
+}
+
+/// Whether the process that runs the helper is still there.
+pub type Alive = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
+fn failed(message: &str) -> Value {
+    json!({ "type": "turn.failed", "error": { "message": message } })
+}
+
+/// One helper turn: start the app-server in `a.cwd`, start an ephemeral
+/// thread and the turn, put each approval on the card in `gate`, and emit
+/// `codex exec --json` lines until the turn ends.
+pub async fn drive(a: &DriveArgs, gate: &Path, alive: Alive, emit: &mut dyn FnMut(Value)) {
+    let mut client = match Client::spawn(
+        &a.binary,
+        &["app-server"],
+        Some(&a.cwd),
+        &ClientInfo::nightloom(),
+    )
+    .await
+    {
+        Ok(c) => c,
+        Err(e) => {
+            emit(failed(&format!("Codex's app-server did not start: {e}")));
+            return;
+        }
+    };
+    let cwd = a.cwd.to_string_lossy().into_owned();
+    let mut params = thread_params(&cwd);
+    if let Some(m) = &a.model {
+        params["model"] = json!(m);
+    }
+    let thread = match client.request("thread/start", params).await {
+        Ok(v) => match v.pointer("/thread/id").and_then(Value::as_str) {
+            Some(id) => id.to_string(),
+            None => {
+                emit(failed("Codex started a thread without naming it"));
+                return;
+            }
+        },
+        Err(e) => {
+            emit(failed(&format!("Codex could not start a thread: {e}")));
+            return;
+        }
+    };
+    emit(json!({ "type": "thread.started", "thread_id": thread }));
+    let mut params = turn_params(&thread, &cwd, &a.prompt);
+    if let Some(m) = &a.model {
+        params["model"] = json!(m);
+    }
+    let turn = match client.request("turn/start", params).await {
+        Ok(v) => v
+            .pointer("/turn/id")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        Err(e) => {
+            emit(failed(&format!("Codex could not start the turn: {e}")));
+            return;
+        }
+    };
+    emit(json!({ "type": "turn.started" }));
+    let mut st = Turn {
+        turn,
+        ..Turn::default()
+    };
+    loop {
+        let Some(next) = client.next().await else {
+            emit(failed(
+                st.last_error
+                    .as_deref()
+                    .unwrap_or("Codex's app-server exited mid-turn"),
+            ));
+            return;
+        };
+        match next {
+            Incoming::Notification { method, params } => {
+                if st.notification(&method, &params, emit) {
+                    return;
+                }
+            }
+            Incoming::Request { id, method, params } => {
+                let reply = match method.as_str() {
+                    "item/commandExecution/requestApproval"
+                    | "item/fileChange/requestApproval"
+                    | "execCommandApproval"
+                    | "applyPatchApproval" => {
+                        let call = st.asked(&method, &params);
+                        let item = call.id.clone();
+                        let g = gate.to_path_buf();
+                        let al = alive.clone();
+                        let verdict = tokio::task::spawn_blocking(move || {
+                            cross_gate::ask(
+                                &g,
+                                &call,
+                                cross_gate::POLL,
+                                cross_gate::CARD_WAIT,
+                                &|| al(),
+                                None,
+                            )
+                        })
+                        .await
+                        .unwrap_or_else(|_| Verdict::Deny(cross_gate::UNANSWERED.into()));
+                        let legacy = !method.starts_with("item/");
+                        match verdict {
+                            Verdict::Allow => {
+                                json!({ "decision": if legacy { "approved" } else { "accept" } })
+                            }
+                            Verdict::Deny(why) => {
+                                st.declined.insert(item, why);
+                                json!({ "decision": if legacy { "denied" } else { "decline" } })
+                            }
+                        }
+                    }
+                    // A helper gets commands and edits, nothing more.
+                    "item/permissions/requestApproval" => json!({ "permissions": {} }),
+                    "mcpServer/elicitation/request" => {
+                        json!({ "action": "decline", "content": null })
+                    }
+                    _ => {
+                        let _ = client
+                            .respond_error(id, -32601, "a Nightloom helper does not answer this")
+                            .await;
+                        continue;
+                    }
+                };
+                if client.respond(id, reply).await.is_err() {
+                    emit(failed("Codex's app-server exited mid-turn"));
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// `thread/start`'s params for a helper's thread in `cwd`.
+pub fn thread_params(cwd: &str) -> Value {
+    json!({
+        "cwd": cwd,
+        "approvalPolicy": APPROVAL_POLICY,
+        "approvalsReviewer": "user",
+        "sandbox": "workspace-write",
+        "ephemeral": true,
+    })
+}
+
+/// `turn/start`'s params: the sandbox and the policy ride on the turn too.
+pub fn turn_params(thread: &str, cwd: &str, prompt: &str) -> Value {
+    json!({
+        "threadId": thread,
+        "input": [{ "type": "text", "text": prompt }],
+        "cwd": cwd,
+        "approvalPolicy": APPROVAL_POLICY,
+        "approvalsReviewer": "user",
+        "sandboxPolicy": {
+            "type": "workspaceWrite",
+            "writableRoots": [],
+            "networkAccess": false,
+            "excludeTmpdirEnvVar": false,
+            "excludeSlashTmp": false,
+        },
+    })
+}
+
+/// One turn's state while its notifications arrive.
+#[derive(Default)]
+struct Turn {
+    turn: Option<String>,
+    /// Each tool item as `item/started` showed it: an approval names only
+    /// the item id, the card shows its command or changes.
+    items: HashMap<String, Value>,
+    /// Items he refused, with the words the helper's model read.
+    declined: HashMap<String, String>,
+    /// The thread's running total (`thread/tokenUsage/updated`).
+    usage: Option<Value>,
+    last_error: Option<String>,
+}
+
+impl Turn {
+    /// Emit what `method` makes; `true` when the turn ended.
+    fn notification(&mut self, method: &str, params: &Value, emit: &mut dyn FnMut(Value)) -> bool {
+        match method {
+            "turn/started" => {
+                if let Some(id) = params.pointer("/turn/id").and_then(Value::as_str) {
+                    self.turn.get_or_insert_with(|| id.to_string());
+                }
+            }
+            "item/started" => {
+                let item = params.get("item").unwrap_or(&Value::Null);
+                if let Some(id) = item.get("id").and_then(Value::as_str) {
+                    self.items.insert(id.to_string(), item.clone());
+                }
+                // `codex exec` prints a message only when it is complete (a
+                // started one would be a tool row in `cross_tail`).
+                if let Some(line) = exec_item(item, None).filter(|l| l["type"] != "agent_message") {
+                    emit(json!({ "type": "item.started", "item": line }));
+                }
+            }
+            "item/completed" => {
+                let item = params.get("item").unwrap_or(&Value::Null);
+                let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+                self.items.remove(id);
+                let why = self.declined.remove(id);
+                if let Some(line) = exec_item(item, why.as_deref()) {
+                    emit(json!({ "type": "item.completed", "item": line }));
+                }
+            }
+            "thread/tokenUsage/updated" => {
+                let u = params.get("tokenUsage").unwrap_or(params);
+                if let Some(total) = u
+                    .get("total")
+                    .filter(|t| t.is_object())
+                    .or_else(|| u.get("last").filter(|l| l.is_object()))
+                {
+                    self.usage = Some(total.clone());
+                }
+            }
+            "error" => {
+                if let Some(m) = params.pointer("/error/message").and_then(Value::as_str) {
+                    self.last_error = Some(m.to_string());
+                    emit(json!({ "type": "error", "message": m }));
+                }
+            }
+            "turn/completed" => {
+                let turn = params.get("turn").unwrap_or(&Value::Null);
+                if let (Some(ours), Some(theirs)) =
+                    (self.turn.as_deref(), turn.get("id").and_then(Value::as_str))
+                    && ours != theirs
+                {
+                    return false;
+                }
+                match turn.get("status").and_then(Value::as_str) {
+                    Some("completed") | None => emit(
+                        json!({ "type": "turn.completed", "usage": exec_usage(self.usage.as_ref()) }),
+                    ),
+                    Some(other) => {
+                        let message = turn
+                            .pointer("/error/message")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                            .or_else(|| self.last_error.clone())
+                            .unwrap_or_else(|| format!("the turn ended {other}"));
+                        emit(failed(&message));
+                    }
+                }
+                return true;
+            }
+            _ => {}
+        }
+        false
+    }
+
+    /// The card's call for an approval request (v2 `item/…/requestApproval`
+    /// or the legacy `execCommandApproval` / `applyPatchApproval`).
+    fn asked(&self, method: &str, params: &Value) -> Asked {
+        let id = params
+            .get("itemId")
+            .or_else(|| params.get("callId"))
+            .and_then(Value::as_str)
+            .filter(|i| !i.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("codex-approval-{}", uuid::Uuid::new_v4()));
+        let command = matches!(
+            method,
+            "item/commandExecution/requestApproval" | "execCommandApproval"
+        );
+        let item = self.items.get(&id);
+        let mut input = if command {
+            let cmd = params
+                .get("command")
+                .filter(|c| !c.is_null())
+                .or_else(|| item.and_then(|i| i.get("command")));
+            json!({ "command": crate::codex::translate::command_text(cmd) })
+        } else {
+            let changes = match item {
+                Some(i) => crate::codex::translate::changes(i),
+                // The legacy request carries the changes as a path map.
+                None => Value::Array(
+                    params
+                        .get("fileChanges")
+                        .and_then(Value::as_object)
+                        .map(|m| {
+                            m.keys()
+                                .map(|p| json!({ "path": p, "kind": "change", "diff": "" }))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                ),
+            };
+            let first = changes
+                .pointer("/0/path")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            json!({ "file_path": first, "changes": changes })
+        };
+        for (to, from) in [
+            ("cwd", "cwd"),
+            ("reason", "reason"),
+            ("grant_root", "grantRoot"),
+        ] {
+            if let Some(v) = params.get(from).filter(|v| !v.is_null()) {
+                input[to] = v.clone();
+            }
+        }
+        Asked {
+            id,
+            name: if command { "Bash" } else { "Edit" }.into(),
+            input,
+            engine: ENGINE_WORD.into(),
+            pid: std::process::id(),
+        }
+    }
+}
+
+/// An app-server item as `codex exec --json` prints it, or `None` for one
+/// it does not print (the user's message, reasoning, a compaction). A
+/// refused item (`declined`: the words its model read) prints as failed,
+/// those words as its output.
+pub fn exec_item(item: &Value, declined: Option<&str>) -> Option<Value> {
+    let s = |k: &str| {
+        item.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let id = s("id");
+    let status = match (declined, item.get("status").and_then(Value::as_str)) {
+        (Some(_), _) | (_, Some("declined")) | (_, Some("failed")) => "failed",
+        (_, Some("inProgress")) => "in_progress",
+        _ => "completed",
+    };
+    Some(match item.get("type").and_then(Value::as_str)? {
+        "agentMessage" => json!({ "id": id, "type": "agent_message", "text": s("text") }),
+        "commandExecution" => {
+            let output = match declined {
+                Some(why) => why.to_string(),
+                None => s("aggregatedOutput"),
+            };
+            json!({
+                "id": id,
+                "type": "command_execution",
+                "command": crate::codex::translate::command_text(item.get("command")),
+                "aggregated_output": output,
+                "exit_code": item.get("exitCode").cloned().unwrap_or(Value::Null),
+                "status": status,
+            })
+        }
+        "fileChange" => {
+            let changes: Vec<Value> = crate::codex::translate::changes(item)
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|c| json!({ "path": c["path"], "kind": c["kind"] }))
+                .collect();
+            let mut v =
+                json!({ "id": id, "type": "file_change", "changes": changes, "status": status });
+            if let Some(why) = declined {
+                v["aggregated_output"] = json!(why);
+            }
+            v
+        }
+        "webSearch" => {
+            json!({ "id": id, "type": "web_search", "query": s("query"), "status": status })
+        }
+        "mcpToolCall" => json!({
+            "id": id, "type": "mcp_tool_call", "server": s("server"), "tool": s("tool"), "status": status,
+        }),
+        _ => return None,
+    })
+}
+
+/// The thread's token total as `turn.completed`'s `usage`.
+pub fn exec_usage(total: Option<&Value>) -> Value {
+    let n = |k: &str| {
+        total
+            .and_then(|t| t.get(k))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    };
+    json!({
+        "input_tokens": n("inputTokens"),
+        "cached_input_tokens": n("cachedInputTokens"),
+        "output_tokens": n("outputTokens"),
+        "reasoning_output_tokens": n("reasoningOutputTokens"),
+    })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::codex::testkit::Fake;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "nightloom-1216c-codex-{tag}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(d.join("forks")).unwrap();
+        d
+    }
+
+    fn args(fake: &Fake, cwd: &Path) -> DriveArgs {
+        DriveArgs {
+            binary: fake.binary.clone(),
+            cwd: cwd.to_path_buf(),
+            prompt: "make a.txt".into(),
+            model: None,
+        }
+    }
+
+    /// Answer every card of `chat` with `allow` until `n` were answered.
+    fn answer_cards(chat: PathBuf, allow: bool, n: usize) -> std::thread::JoinHandle<Vec<Asked>> {
+        std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for _ in 0..1000 {
+                for p in cross_gate::pending(&chat) {
+                    cross_gate::answer(&p, allow, None).unwrap();
+                    seen.push(p.call);
+                }
+                if seen.len() >= n {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            seen
+        })
+    }
+
+    fn run_in_process(fake: &Fake, chat: &Path, allow: bool) -> (Vec<Value>, Vec<Asked>) {
+        let gate = cross_gate::gate_for(&chat.join("forks/r-chatgpt.jsonl"));
+        let h = answer_cards(chat.to_path_buf(), allow, 1);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut lines = Vec::new();
+        rt.block_on(drive(
+            &args(fake, chat),
+            &gate,
+            Arc::new(|| true),
+            &mut |v| lines.push(v),
+        ));
+        (lines, h.join().unwrap())
+    }
+
+    fn tally(lines: &[Value]) -> super::super::cross::Tally {
+        let mut t = super::super::cross::Tally::default();
+        for l in lines {
+            t.read(CrossEngine::ChatGpt, &l.to_string());
+        }
+        t
+    }
+
+    fn completed<'a>(lines: &'a [Value], kind: &str) -> &'a Value {
+        lines
+            .iter()
+            .find(|l| l["type"] == "item.completed" && l["item"]["type"] == kind)
+            .unwrap_or_else(|| panic!("no completed {kind} in {lines:?}"))
+    }
+
+    #[test]
+    fn an_allowed_command_runs_and_the_stream_tallies() {
+        let fake = Fake::new("approval");
+        let chat = scratch("allow");
+        let (lines, cards) = run_in_process(&fake, &chat, true);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].name, "Bash");
+        assert_eq!(cards[0].engine, "chatgpt");
+        assert_eq!(cards[0].input["command"], "touch made-by-codex.txt");
+        assert_eq!(cards[0].input["reason"], "writes a file");
+        assert!(fake.calls().iter().any(|c| c["decision"] == "accept"));
+        let cmd = completed(&lines, "command_execution");
+        assert_eq!(cmd["item"]["status"], "completed");
+        assert_eq!(cmd["item"]["aggregated_output"], "ran\n");
+        assert!(
+            !lines
+                .iter()
+                .any(|l| l["type"] == "item.started" && l["item"]["type"] == "agent_message"),
+            "a message is printed only when complete"
+        );
+        let t = tally(&lines);
+        assert!(t.done && !t.is_error, "{lines:?}");
+        assert_eq!(t.text, "Done.");
+        assert_eq!(
+            (t.input, t.cached, t.output, t.tool_calls),
+            (1200, 1000, 30, 1)
+        );
+        // The thread asked for: untrusted in the workspace sandbox, his own
+        // approvals, nothing kept on disk.
+        let start = &fake.requests("thread/start")[0]["params"];
+        assert_eq!(start["approvalPolicy"], "untrusted");
+        assert_eq!(start["sandbox"], "workspace-write");
+        assert_eq!(start["approvalsReviewer"], "user");
+        assert_eq!(start["ephemeral"], true);
+        let turn = &fake.requests("turn/start")[0]["params"];
+        assert_eq!(turn["approvalPolicy"], "untrusted");
+        assert_eq!(turn["sandboxPolicy"]["type"], "workspaceWrite");
+        assert_eq!(turn["sandboxPolicy"]["networkAccess"], false);
+        assert_eq!(turn["input"][0]["text"], "make a.txt");
+        let _ = std::fs::remove_dir_all(&chat);
+    }
+
+    #[test]
+    fn a_denied_command_or_patch_does_not_run_and_its_model_is_told() {
+        for (scenario, kind, name) in [
+            ("approval", "command_execution", "Bash"),
+            ("patch", "file_change", "Edit"),
+        ] {
+            let fake = Fake::new(scenario);
+            let chat = scratch("deny");
+            let (lines, cards) = run_in_process(&fake, &chat, false);
+            assert_eq!(cards.len(), 1);
+            assert_eq!(cards[0].name, name);
+            assert!(fake.calls().iter().any(|c| c["decision"] == "decline"));
+            assert!(!fake.calls().iter().any(|c| c["decision"] == "accept"));
+            let item = completed(&lines, kind);
+            assert_eq!(item["item"]["status"], "failed");
+            assert_eq!(item["item"]["aggregated_output"], cross_gate::DECLINED);
+            let t = tally(&lines);
+            assert!(t.done && !t.is_error);
+            assert_eq!(t.text, "Skipped: you declined it.");
+            let _ = std::fs::remove_dir_all(&chat);
+        }
+    }
+
+    #[test]
+    fn an_allowed_patch_shows_its_changes_on_the_card() {
+        let fake = Fake::new("patch");
+        let chat = scratch("patch");
+        let (lines, cards) = run_in_process(&fake, &chat, true);
+        assert_eq!(cards[0].name, "Edit");
+        assert_eq!(cards[0].input["file_path"], "/tmp/a.txt");
+        assert_eq!(cards[0].input["changes"][0]["kind"], "add");
+        let item = completed(&lines, "file_change");
+        assert_eq!(item["item"]["status"], "completed");
+        assert_eq!(item["item"]["changes"][0]["path"], "/tmp/a.txt");
+        assert!(tally(&lines).done);
+        let _ = std::fs::remove_dir_all(&chat);
+    }
+
+    #[test]
+    fn a_failed_turn_and_a_missing_codex_end_in_turn_failed() {
+        let fake = Fake::new("failed");
+        let chat = scratch("failed");
+        let (lines, _) = {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let mut lines = Vec::new();
+            let gate = chat.join("g.gate");
+            rt.block_on(drive(
+                &args(&fake, &chat),
+                &gate,
+                Arc::new(|| true),
+                &mut |v| lines.push(v),
+            ));
+            (lines, ())
+        };
+        let t = tally(&lines);
+        assert!(t.done && t.is_error, "{lines:?}");
+        let mut missing = args(&fake, &chat);
+        missing.binary = chat.join("no-codex");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut lines = Vec::new();
+        rt.block_on(drive(
+            &missing,
+            &chat.join("g.gate"),
+            Arc::new(|| true),
+            &mut |v| lines.push(v),
+        ));
+        let t = tally(&lines);
+        assert!(t.done && t.is_error);
+        assert!(t.error.unwrap().contains("did not start"));
+        let _ = std::fs::remove_dir_all(&chat);
+    }
+
+    #[test]
+    fn the_exec_shapes_tally_like_codex_exec() {
+        let item = json!({"type": "commandExecution", "id": "c1", "command": ["ls", "-a"],
+            "aggregatedOutput": "x\n", "exitCode": 0, "status": "completed"});
+        let v = exec_item(&item, None).unwrap();
+        assert_eq!(v["command"], "ls -a");
+        assert_eq!(v["status"], "completed");
+        assert!(exec_item(&json!({"type": "userMessage", "id": "u"}), None).is_none());
+        assert!(exec_item(&json!({"type": "reasoning", "id": "r"}), None).is_none());
+        let u = exec_usage(Some(
+            &json!({"inputTokens": 5, "cachedInputTokens": 2, "outputTokens": 3}),
+        ));
+        assert_eq!(u["input_tokens"], 5);
+        assert_eq!(u["cached_input_tokens"], 2);
+        assert_eq!(exec_usage(None)["output_tokens"], 0);
+    }
+
+    #[test]
+    fn the_launch_is_nightlooms_binary_with_built_env_and_no_key() {
+        if crate::codex::status::find_binary(&crate::codex::status::configured_binary()).is_none() {
+            return;
+        }
+        let exe = Path::new("/Apps/Nightloom/nl");
+        let l = launch_write(
+            "hi",
+            Path::new("/w"),
+            exe,
+            &crate::tuning::Tuning::default(),
+        )
+        .unwrap();
+        assert_eq!(l.binary, exe);
+        assert_eq!(l.write.as_deref(), Some(exe));
+        assert_eq!(
+            &l.argv[..2],
+            &[DRIVE_ARG.to_string(), ENGINE_WORD.to_string()]
+        );
+        let a: DriveArgs = serde_json::from_str(&l.argv[2]).unwrap();
+        assert_eq!(
+            (a.prompt.as_str(), a.cwd.as_path()),
+            ("hi", Path::new("/w"))
+        );
+        let names: Vec<&str> = l.env.iter().map(|(k, _)| k.as_str()).collect();
+        assert!(
+            names
+                .iter()
+                .all(|n| ["HOME", "USER", "LANG", "TMPDIR", "PATH"].contains(n))
+        );
+        assert!(l.secret.is_none());
+    }
+
+    // ---- the whole path, as the runner runs it: this test binary is the
+    // driver (re-entered through `driver_entry`), the fake is Codex ----
+
+    const ENTRY_ENV: &str = "NIGHTLOOM_TEST_CROSS_DRIVE";
+
+    /// Not a test: the driver's process when [`ENTRY_ENV`] is set.
+    #[test]
+    fn driver_entry() {
+        if let Ok(json) = std::env::var(ENTRY_ENV) {
+            let _ = run_drive(&[ENGINE_WORD.into(), json]);
+            std::process::exit(0);
+        }
+    }
+
+    fn reentry(chat: &Path, fake: &Fake) -> Launch {
+        let exe = std::env::current_exe().unwrap();
+        let mut env = super::super::cross::base_env();
+        env.push((
+            ENTRY_ENV.into(),
+            serde_json::to_string(&args(fake, chat)).unwrap(),
+        ));
+        Launch {
+            engine: CrossEngine::ChatGpt,
+            binary: exe.clone(),
+            argv: vec![
+                "--exact".into(),
+                "agent::cross_drive_codex::tests::driver_entry".into(),
+                "--nocapture".into(),
+                "--test-threads=1".into(),
+            ],
+            env,
+            cwd: chat.to_path_buf(),
+            model: None,
+            scratch: None,
+            secret: None,
+            limits: Limits::default(),
+            key: None,
+            write: Some(exe),
+        }
+    }
+
+    fn fake_pid(fake: &Fake) -> Option<i32> {
+        fake.calls()
+            .iter()
+            .find_map(|c| c.get("pid").and_then(Value::as_i64))
+            .map(|p| p as i32)
+    }
+
+    #[test]
+    fn the_runner_runs_the_driver_and_reads_its_stream() {
+        let fake = Fake::new("approval");
+        let chat = scratch("e2e");
+        let h = answer_cards(chat.clone(), true, 1);
+        let o = super::super::cross::run(&chat, &reentry(&chat, &fake), 60_000).unwrap();
+        assert_eq!(h.join().unwrap().len(), 1);
+        assert_eq!(o.end, super::super::cross::CrossEnd::Done, "{o:?}");
+        assert_eq!(o.tally.text, "Done.");
+        assert_eq!(o.tally.tool_calls, 1);
+        assert!(o.write);
+        assert!(fake.calls().iter().any(|c| c["decision"] == "accept"));
+        let _ = std::fs::remove_dir_all(&chat);
+    }
+
+    #[test]
+    fn stop_with_a_card_open_kills_codex_and_nothing_runs() {
+        let fake = Fake::new("approval");
+        let chat = scratch("stop");
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (c2, s2) = (chat.clone(), stop.clone());
+        let stopper = std::thread::spawn(move || {
+            for _ in 0..1000 {
+                if !cross_gate::pending(&c2).is_empty() {
+                    s2.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
+        });
+        let o = super::super::cross::run_until(&chat, &reentry(&chat, &fake), 60_000, Some(&stop))
+            .unwrap();
+        assert!(stopper.join().unwrap(), "a card was shown");
+        assert_eq!(o.end, super::super::cross::CrossEnd::Stopped);
+        assert!(!fake.calls().iter().any(|c| c.get("decision").is_some()));
+        let pid = fake_pid(&fake).expect("the fake started");
+        let mut gone = false;
+        for _ in 0..200 {
+            if unsafe { libc::kill(pid, 0) } != 0 {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(gone, "Codex outlived the stop");
+        let _ = std::fs::remove_dir_all(&chat);
+    }
+}

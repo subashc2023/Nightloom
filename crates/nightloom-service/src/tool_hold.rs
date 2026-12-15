@@ -174,7 +174,9 @@ pub fn legacy_def(fresh: &ToolDef) -> ToolDef {
         }
         // Item 1216 slice 3 (2026-12-14): `ask_engine` before its `mode`.
         crate::agent::ask_engine::TOOL_NAME => {
-            let poll = d.description.ends_with(crate::agent::ask_engine::POLL_DESCRIPTION);
+            let poll = d
+                .description
+                .ends_with(crate::agent::ask_engine::POLL_DESCRIPTION);
             d.description = format!(
                 "{}{}",
                 crate::agent::ask_engine::DESCRIPTION_BEFORE_WRITE,

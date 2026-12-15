@@ -14,6 +14,7 @@ pub(crate) mod connect;
 pub(crate) mod context;
 pub(crate) mod edits;
 pub(crate) mod gemini;
+pub(crate) mod helper_cards;
 pub(crate) mod memory;
 pub(crate) mod menu;
 pub(crate) mod notes;

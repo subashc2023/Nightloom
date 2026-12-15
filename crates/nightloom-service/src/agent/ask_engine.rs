@@ -556,8 +556,7 @@ impl Tool for AskEngine {
             .to_string();
         // Slice 3: write mode hands the runner this binary (the gate's hook
         // or the engine's driver); read stays slice 1–2's helper.
-        let write = match cross::Mode::from_name(input.get(MODE_PROPERTY).and_then(Value::as_str))
-        {
+        let write = match cross::Mode::from_name(input.get(MODE_PROPERTY).and_then(Value::as_str)) {
             cross::Mode::Write => Some(
                 std::env::current_exe()
                     .map_err(|e| format!("write mode could not find Nightloom's binary: {e}"))?,

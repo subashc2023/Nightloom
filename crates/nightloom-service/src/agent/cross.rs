@@ -1313,6 +1313,67 @@ pub fn report(o: &CrossOutcome) -> String {
     format!("{body}\n\n{}", cost_line(o))
 }
 
+/// Each helper's spend, one JSON line per run, in the calling chat's
+/// directory (item 1216 slice 3): the chat's telemetry of what its helpers
+/// cost, read by [`spend_since`] for the message they ran under.
+pub const SPEND_FILE: &str = "helper-spend.jsonl";
+
+/// One helper run's spend.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Spend {
+    /// When it ended (ms since the epoch).
+    pub at_ms: i64,
+    pub engine: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    /// OpenRouter's bill-scale dollars (Claude Code's estimate ÷
+    /// [`OPENROUTER_ESTIMATE_RATIO`]); `None` for a plan-quota helper.
+    #[serde(default)]
+    pub usd: Option<f64>,
+    pub input: u64,
+    pub cached: u64,
+    pub output: u64,
+    pub write: bool,
+}
+
+/// Append `o`'s spend to the chat's [`SPEND_FILE`].
+pub fn record_spend(dir: &Path, o: &CrossOutcome) {
+    let s = Spend {
+        at_ms: chrono::Utc::now().timestamp_millis(),
+        engine: o.engine.agent_type().into(),
+        model: o.model.clone(),
+        usd: match o.engine {
+            CrossEngine::OpenRouter => o.tally.cost_usd.map(|u| u / OPENROUTER_ESTIMATE_RATIO),
+            _ => None,
+        },
+        input: o.tally.input,
+        cached: o.tally.cached,
+        output: o.tally.output,
+        write: o.write,
+    };
+    if let Ok(line) = serde_json::to_string(&s) {
+        use std::io::Write as _;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join(SPEND_FILE))
+        {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
+/// The helper runs in `dir` that ended at or after `since_ms` (a message's
+/// start): what its cost line adds.
+pub fn spend_since(dir: &Path, since_ms: i64) -> Vec<Spend> {
+    std::fs::read_to_string(dir.join(SPEND_FILE))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Spend>(l).ok())
+        .filter(|s| s.at_ms >= since_ms)
+        .collect()
+}
+
 /// The answer when the helper could not start at all.
 pub fn refusal(engine: CrossEngine, why: &str) -> String {
     format!(
@@ -1368,7 +1429,11 @@ pub fn answer_mode(
     write: Option<&Path>,
 ) -> String {
     let brief = std::fs::read_to_string(dir.join(super::brief::BRIEF_FILE)).ok();
-    let mode = if write.is_some() { Mode::Write } else { Mode::Read };
+    let mode = if write.is_some() {
+        Mode::Write
+    } else {
+        Mode::Read
+    };
     let prompt = helper_prompt_mode(brief.as_deref(), task, mode);
     sweep_scratch(&std::env::temp_dir(), STALE_SCRATCH);
     // Item 1246: his Settings → Tuning values as they are at this spawn.
@@ -1382,7 +1447,10 @@ pub fn answer_mode(
             // The window finds this run's stream by the task (live rows).
             l.key = Some(task_key(task));
             match run_until(dir, &l, wall_ms, stop) {
-                Ok(o) => report(&o),
+                Ok(o) => {
+                    record_spend(dir, &o);
+                    report(&o)
+                }
                 Err(e) => refusal(engine, &format!("its CLI would not start ({e})")),
             }
         }
@@ -1433,6 +1501,73 @@ mod tests {
             t.read(engine, l);
         }
         t
+    }
+
+    #[test]
+    fn each_run_records_its_spend_for_the_message_it_ran_under() {
+        let dir = scratch("spend");
+        let mut o = CrossOutcome {
+            engine: CrossEngine::OpenRouter,
+            model: Some("z-ai/glm-5.3".into()),
+            tally: tally(
+                CrossEngine::OpenRouter,
+                r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.5,"result":"ok","usage":{"input_tokens":10,"output_tokens":2}}"#,
+            ),
+            duration_ms: 1,
+            end: CrossEnd::Done,
+            stream_path: PathBuf::new(),
+            stderr_tail: String::new(),
+            write: true,
+        };
+        let before = chrono::Utc::now().timestamp_millis();
+        record_spend(&dir, &o);
+        o.engine = CrossEngine::ChatGpt;
+        record_spend(&dir, &o);
+        let s = spend_since(&dir, before);
+        assert_eq!(s.len(), 2);
+        assert!((s[0].usd.unwrap() - 0.1).abs() < 1e-9, "bill scale");
+        assert!(s[0].write && s[1].usd.is_none());
+        assert!(spend_since(&dir, i64::MAX).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_mode_is_asked_for_by_argument_or_first_line() {
+        assert_eq!(Mode::from_name(Some(" Write ")), Mode::Write);
+        assert_eq!(Mode::from_name(None), Mode::Read);
+        assert_eq!(
+            Mode::from_prompt("mode: write\nfix a.txt"),
+            (Mode::Write, "fix a.txt")
+        );
+        assert_eq!(Mode::from_prompt("fix a.txt").0, Mode::Read);
+        let t = crate::tuning::Tuning::default();
+        let l = launch_mode(
+            CrossEngine::Claude,
+            "p",
+            Path::new("/tmp"),
+            "claude",
+            None,
+            &t,
+            Some(Path::new("/x/nl")),
+        )
+        .unwrap();
+        assert!(l.argv.iter().any(|a| a == WRITE_TOOLS));
+        assert!(
+            l.argv
+                .windows(2)
+                .any(|w| w == ["--permission-mode", "default"])
+        );
+        assert_eq!(l.write.as_deref(), Some(Path::new("/x/nl")));
+        let r = launch(
+            CrossEngine::Claude,
+            "p",
+            Path::new("/tmp"),
+            "claude",
+            None,
+            &t,
+        )
+        .unwrap();
+        assert!(r.argv.iter().any(|a| a == "Read,Grep,Glob") && r.write.is_none());
     }
 
     #[test]

@@ -397,6 +397,11 @@ pub(crate) async fn send_agent(
         // turn may spawn.
         sync_checkpoint(session, agent, dir);
     }
+    // Item 1216 slice 3: a write helper's edits and commands (the hook runs
+    // it in this chat's `forks/`) on this chat's card.
+    let _helper_cards = ask_dir
+        .as_ref()
+        .map(|dir| super::helper_cards::HelperCards::arm(&app, &chat_id, dir.clone(), &cancel));
 
     // The turn itself (nightshift item 268, step 1): the typed message on
     // the log, the council's seats, the stream rendered and recorded, the
