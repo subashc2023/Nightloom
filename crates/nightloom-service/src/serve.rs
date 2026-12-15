@@ -2061,7 +2061,8 @@ impl ServeHost {
         let cancel = self.claim(FORKING)?;
         let log_dir = self.log_dir(project.as_ref());
         let cli = OnCli::at(self.workspace_for(project.as_ref(), parent));
-        let fork = match chat_ops::fork(parent, &log_dir, Some(cli), index) {
+        let (fork, uncut) = match chat_ops::fork_noting(parent, &log_dir, Some(cli), index, "Edit")
+        {
             Ok(f) => f,
             Err(e) => {
                 *lock(&self.turn) = None;
@@ -2075,7 +2076,7 @@ impl ServeHost {
         let reply = ActReply {
             chat: fork.id.clone(),
             events: fork.events().to_vec(),
-            note: None,
+            note: uncut,
         };
         self.spawn_turn(
             project,
@@ -2190,8 +2191,12 @@ impl ServeHost {
             ChatAction::Rewind { to, at } => {
                 let to = chat_ops::aimed(&session, to, at, None)?;
                 let c = cli();
-                chat_ops::rewind(&mut session, c, to)?;
-                Ok(here(&session))
+                // Item 1264: a copy kept whole is said, on the phone too.
+                let uncut = chat_ops::rewind(&mut session, c, to)?;
+                Ok(ActReply {
+                    note: uncut,
+                    ..here(&session)
+                })
             }
             ChatAction::Unrewind { of } => {
                 let c = cli();
@@ -2200,9 +2205,12 @@ impl ServeHost {
             }
             ChatAction::Fork { upto, at } => {
                 let upto = chat_ops::aimed(&session, upto, at, None)?;
-                let fork = chat_ops::fork(&session, &log_dir, cli(), upto)?;
+                let (fork, uncut) = chat_ops::fork_noting(&session, &log_dir, cli(), upto, "Fork")?;
                 self.follow(project.as_ref(), &fork.id);
-                Ok(here(&fork))
+                Ok(ActReply {
+                    note: uncut,
+                    ..here(&fork)
+                })
             }
             ChatAction::Continue => {
                 let next = chat_ops::continue_from(&session, &log_dir, None)?;
@@ -4096,7 +4104,9 @@ esac
                 serde_json::json!({"op": "rewind", "to": 3}),
                 Box::new({
                     let cli = cli.clone();
-                    move |s| chat_ops::rewind(s, cli(), 3).unwrap()
+                    move |s| {
+                        chat_ops::rewind(s, cli(), 3).unwrap();
+                    }
                 }),
             ),
             (

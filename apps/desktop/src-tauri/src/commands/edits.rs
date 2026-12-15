@@ -27,6 +27,7 @@ use crate::*;
 /// exchanges earlier and would have hidden everything after it.
 #[tauri::command]
 pub(crate) async fn rewind(
+    app: AppHandle,
     state: State<'_, AppState>,
     to: usize,
     at: Option<chrono::DateTime<chrono::Utc>>,
@@ -54,7 +55,11 @@ pub(crate) async fn rewind(
         true => None,
         false => agent_guard.as_mut().map(OnCli::of),
     };
-    chat_ops::rewind(session, cli, to)?;
+    // Item 1264: a copy of Claude Code's history kept whole is said, never
+    // silent — the model may still read the rewound reply.
+    if let Some(notice) = chat_ops::rewind(session, cli, to)? {
+        let _ = app.emit("turn-notice", notice);
+    }
     Ok(session.events().to_vec())
 }
 
@@ -674,6 +679,7 @@ pub(crate) async fn unrewind(
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn edit_message(
+    app: AppHandle,
     state: State<'_, AppState>,
     index: usize,
     text: String,
@@ -718,7 +724,7 @@ pub(crate) async fn edit_message(
                 forked: false,
             })
         }
-        "send" => fork_session(state, index, at).await,
+        "send" => fork_session(app, state, index, at).await,
         other => Err(format!(
             "unknown edit mode {other:?}; use \"save\" or \"send\""
         )),
@@ -898,6 +904,7 @@ pub(crate) async fn restore_block(
 /// an ephemeral parent forks to another chat with no log.
 #[tauri::command]
 pub(crate) async fn fork_session(
+    app: AppHandle,
     state: State<'_, AppState>,
     upto: usize,
     at: Option<chrono::DateTime<chrono::Utc>>,
@@ -930,7 +937,13 @@ pub(crate) async fn fork_session(
         true => None,
         false => agent_guard.as_mut().map(OnCli::of),
     };
-    let mut fork = chat_ops::fork(parent, &log_dir, cli, upto)?;
+    // Edit-and-send and Retry come here too, so the notice names both.
+    let (mut fork, uncut) =
+        chat_ops::fork_noting(parent, &log_dir, cli, upto, "This edit or fork")?;
+    // Item 1264: a copy kept whole is said, never silent.
+    if let Some(notice) = uncut {
+        let _ = app.emit("turn-notice", notice);
+    }
     if codex {
         nightloom_service::codex::thread_sync::carry_to_fork(parent, upto, &mut fork);
     }

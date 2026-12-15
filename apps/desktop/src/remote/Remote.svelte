@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { actToast } from "./uncutNote";
   import { isImeKey } from "../lib/imeKey";
   import { viewable } from "../lib/pictureOpen";
   import { BY_HOME_TIP } from "../lib/homeRoutes";
@@ -944,7 +945,7 @@
     }
   }
 
-  function note(text: string, open: string | null = null) {
+  function note(text: string, open: string | null = null, ms = 4000) {
     toast = text;
     toastChat = open;
     // Item 1075: every toast here is written to the host's toast log too, so one that went before he read it can
@@ -952,7 +953,7 @@
     void client?.toastLog(text).catch(() => {});
     setTimeout(() => {
       if (toast === text) toast = null;
-    }, 4000);
+    }, ms);
   }
 
   /** The host's "the turn ended" (300 A16): nothing when the reply is on
@@ -2904,7 +2905,9 @@
         remote = { ...remote, busy: true };
         scrollToEnd();
       }
-      note(label);
+      // Item 1264: a rewind, fork or edit whose history copy could not be cut says so after its label.
+      const said = actToast(label, actions, reply?.note);
+      note(said.text, null, said.ms ?? 4000);
       return true;
     } catch (e) {
       fail(e);

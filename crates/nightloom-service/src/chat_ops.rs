@@ -278,21 +278,57 @@ pub fn restore_block(
     Ok(())
 }
 
+/// The notice when a cut by text found neither the turn nor the one before
+/// it in Claude Code's history and kept the copy whole (blocker 1434's
+/// fallback; item 1264: it was silent, and the model read a rewound reply
+/// as its own cut-off one). `action` is what he did: "Rewind", "Fork",
+/// "Edit".
+pub fn uncut_notice(action: &str) -> String {
+    format!(
+        "{action} could not find that message in Claude Code's own history, so its copy of the \
+         conversation was not cut there: the model may still see the rewound reply and its tool \
+         calls. If that matters, say so in your next message (for example \"ignore your \
+         interrupted reply\"), or start a new chat."
+    )
+}
+
+/// [`edit_on_cli_in`] with [`CliSession::truncate_by_text_noting`]: the
+/// change, and whether the copy was kept whole for want of the turn.
+fn cut_on_cli(
+    session: &Session,
+    projects: Option<&Path>,
+    workspace: &Path,
+    turns: &[String],
+    before: Option<&str>,
+) -> Result<(CliChange, bool), String> {
+    let uncut = std::cell::Cell::new(false);
+    let change = edit_on_cli_in(session, projects, workspace, |cli| {
+        let (cut, whole) = cli.truncate_by_text_noting(turns, before)?;
+        uncut.set(whole);
+        Ok(cut)
+    })?;
+    Ok((change, uncut.get()))
+}
+
 /// Rewind to the turn at log index `to`: on Claude Code the CLI's file is
 /// copied cut before that turn (found by its text, backlog 255) and the
-/// copy resumed; the log gets its `Rewind` marker either way.
-pub fn rewind(session: &mut Session, cli: Option<OnCli<'_>>, to: usize) -> Result<(), String> {
+/// copy resumed; the log gets its `Rewind` marker either way. Returns
+/// [`uncut_notice`] when the copy could not be cut (item 1264), for the
+/// caller to show — never silent.
+pub fn rewind(
+    session: &mut Session,
+    cli: Option<OnCli<'_>>,
+    to: usize,
+) -> Result<Option<String>, String> {
     let (workspace, agent) = split(cli);
     let (turns, before) = turn_texts(session, to)?;
-    let change = match &workspace {
-        Some(cwd) => edit_on_cli(session, cwd, |cli| {
-            cli.truncate_by_text(&turns, before.as_deref())
-        })?,
-        None => CliChange::Untouched,
+    let (change, uncut) = match &workspace {
+        Some(cwd) => cut_on_cli(session, None, cwd, &turns, before.as_deref())?,
+        None => (CliChange::Untouched, false),
     };
     session.rewind(to)?;
     change.adopt(session, agent);
-    Ok(())
+    Ok(uncut.then(|| uncut_notice("Rewind")))
 }
 
 /// Lift the rewind recorded at `of` (backlog 064): the `Unrewind` marker;
@@ -338,6 +374,19 @@ pub fn fork(
     fork_in(parent, log_dir, cli, upto, None)
 }
 
+/// [`fork`], and [`uncut_notice`] (worded for `action`, "Fork" or "Edit")
+/// when the copy could not be cut (item 1264) — what every window path
+/// calls, so the fallback is never silent.
+pub fn fork_noting(
+    parent: &Session,
+    log_dir: &Path,
+    cli: Option<OnCli<'_>>,
+    upto: usize,
+    action: &str,
+) -> Result<(Session, Option<String>), String> {
+    fork_in_noting(parent, log_dir, cli, upto, None, action)
+}
+
 /// [`fork`] with the CLI's projects root as a parameter, for a test;
 /// `None` is `~/.claude/projects`.
 pub fn fork_in(
@@ -347,13 +396,23 @@ pub fn fork_in(
     upto: usize,
     projects: Option<&Path>,
 ) -> Result<Session, String> {
+    fork_in_noting(parent, log_dir, cli, upto, projects, "Fork").map(|(fork, _)| fork)
+}
+
+/// [`fork_in`] and [`fork_noting`] in one.
+pub fn fork_in_noting(
+    parent: &Session,
+    log_dir: &Path,
+    cli: Option<OnCli<'_>>,
+    upto: usize,
+    projects: Option<&Path>,
+    action: &str,
+) -> Result<(Session, Option<String>), String> {
     let (workspace, mut agent) = split(cli);
     let (turns, before) = turn_texts(parent, upto)?;
-    let change = match &workspace {
-        Some(cwd) => edit_on_cli_in(parent, projects, cwd, |cli| {
-            cli.truncate_by_text(&turns, before.as_deref())
-        })?,
-        None => CliChange::Untouched,
+    let (change, uncut) = match &workspace {
+        Some(cwd) => cut_on_cli(parent, projects, cwd, &turns, before.as_deref())?,
+        None => (CliChange::Untouched, false),
     };
     let mut fork = parent.fork_from(log_dir, upto).map_err(|e| e.to_string())?;
     keep_the_name(parent, &mut fork, turns.first().map(String::as_str));
@@ -377,7 +436,7 @@ pub fn fork_in(
             inherit_prompt_hold(log_dir, &parent.id, &fork.id);
         }
     }
-    Ok(fork)
+    Ok((fork, uncut.then(|| uncut_notice(action))))
 }
 
 /// The folder under a chats folder holding each chat's prompt hold
@@ -1434,6 +1493,114 @@ mod tests {
         ]
         .join("\n")
             + "\n"
+    }
+
+    /// Item 1264: a cut that finds neither the turn nor the one before it
+    /// in Claude Code's history keeps the copy whole (blocker 1434) and
+    /// says so — the notice every window path shows. A cut that finds its
+    /// turn says nothing.
+    #[test]
+    fn a_copy_kept_whole_comes_with_a_notice() {
+        use serde_json::json;
+        let root = std::env::temp_dir().join(format!("nightloom-1264-{}", uuid::Uuid::new_v4()));
+        let (logs, projects, cwd) = (root.join("sessions"), root.join("projects"), root.join("w"));
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::create_dir_all(&cwd).unwrap();
+        let sid = "6b1f4a52-0c7e-4f3e-9d0a-1264aa000001";
+        let folder = projects.join(cli_session::project_folder(&cwd));
+        std::fs::create_dir_all(&folder).unwrap();
+        let node = |uuid: &str, parent: Option<&str>, kind: &str, message: serde_json::Value| {
+            json!({
+                "parentUuid": parent, "isSidechain": false, "type": kind, "uuid": uuid,
+                "timestamp": "2026-12-14T21:12:54.000Z", "userType": "external",
+                "cwd": "/x", "sessionId": sid,
+                "version": cli_session::MEASURED_VERSION, "gitBranch": "main",
+                "message": message,
+            })
+            .to_string()
+        };
+        let reply = |uuid: &str, parent: &str, id: &str, text: &str| {
+            node(
+                uuid,
+                Some(parent),
+                "assistant",
+                json!({"id": id, "role": "assistant", "model": "claude-opus", "content": [{"type": "text", "text": text}]}),
+            )
+        };
+        let file = [
+            node(
+                "u1",
+                None,
+                "user",
+                json!({"role": "user", "content": "alpha"}),
+            ),
+            reply("s1", "u1", "msg_1", "one"),
+            node(
+                "u2",
+                Some("s1"),
+                "user",
+                json!({"role": "user", "content": "beta"}),
+            ),
+            reply("s2", "u2", "msg_2", "two"),
+        ]
+        .join("\n")
+            + "\n";
+        std::fs::write(folder.join(format!("{sid}.jsonl")), file).unwrap();
+
+        let mut parent = Session::start(&logs, ChatMode::Normal, ChatKind::Build).unwrap();
+        let said = |s: &mut Session, text: &str| {
+            s.record_user(text);
+            s.record_assistant(
+                "claude-opus",
+                vec![nightloom_core::ContentBlock::Text { text: "ok".into() }],
+                Some("end_turn".into()),
+                nightloom_core::Usage::default(),
+            );
+        };
+        said(&mut parent, "alpha");
+        said(&mut parent, "beta");
+        // Two turns the CLI's history reads differently (the 1264 shape
+        // before its matcher fix: wire notes the log never had).
+        said(&mut parent, "gamma, as the log has it");
+        said(&mut parent, "delta, as the log has it");
+        parent.record_agent_session(AGENT, sid);
+        let users: Vec<usize> = parent
+            .events()
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| matches!(e, SessionEvent::UserMessage { .. }))
+            .map(|(i, _)| i)
+            .collect();
+        let at = |p: &Session, upto: usize| {
+            fork_in_noting(
+                p,
+                &logs,
+                Some(OnCli::at(cwd.clone())),
+                upto,
+                Some(&projects),
+                "Rewind",
+            )
+        };
+
+        // Cut at "delta": neither it nor "gamma" before it is in the file.
+        let (_, notice) = at(&parent, users[3]).unwrap();
+        let notice = notice.expect("a copy kept whole is said");
+        assert!(
+            notice.starts_with("Rewind could not find that message"),
+            "{notice}"
+        );
+        assert!(
+            notice.contains("may still see the rewound reply"),
+            "{notice}"
+        );
+        // Cut at "beta": found, so nothing to say.
+        let (_, notice) = at(&parent, users[1]).unwrap();
+        assert!(notice.is_none());
+        // Cut at "gamma": not in the file, but "beta" before it is, and
+        // the file ends there — whole by right, nothing to say.
+        let (_, notice) = at(&parent, users[2]).unwrap();
+        assert!(notice.is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Item 363, his sequence: send a short first message to name the chat,

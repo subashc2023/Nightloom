@@ -1084,6 +1084,20 @@ impl CliSession {
         turns: &[String],
         before: Option<&str>,
     ) -> Result<Option<Self>, CliSessionError> {
+        self.truncate_by_text_noting(turns, before)
+            .map(|(cut, _)| cut)
+    }
+
+    /// [`Self::truncate_by_text`], and whether the copy is the file whole
+    /// because neither any of `turns` nor `before` is in it (blocker 1434's
+    /// fallback) — the case the caller must say out loud (item 1264): a
+    /// copy kept whole for want of the turn may still hold the rewound
+    /// reply. A file that ends at `before` is whole by right, not this.
+    pub fn truncate_by_text_noting(
+        &self,
+        turns: &[String],
+        before: Option<&str>,
+    ) -> Result<(Option<Self>, bool), CliSessionError> {
         let prompts = self.prompts();
         // Positions in `prompts`, exact readings first (item 1264).
         let reading = |turn: &str| -> Vec<usize> {
@@ -1108,9 +1122,9 @@ impl CliSession {
             }
             let p = matches[matches.len() - in_log];
             if p == 0 {
-                return Ok(None);
+                return Ok((None, false));
             }
-            return Ok(Some(self.cut_before(prompts[p])));
+            return Ok((Some(self.cut_before(prompts[p])), false));
         }
         let whole = || {
             Some(Self {
@@ -1119,11 +1133,14 @@ impl CliSession {
             })
         };
         match before {
-            None => Ok(None),
-            Some(_) if prompts.is_empty() => Ok(None),
+            None => Ok((None, false)),
+            Some(_) if prompts.is_empty() => Ok((None, false)),
             Some(b) => match reading(b.trim()).last() {
-                Some(&p) if p + 1 < prompts.len() => Ok(Some(self.cut_before(prompts[p + 1]))),
-                _ => Ok(whole()),
+                Some(&p) if p + 1 < prompts.len() => {
+                    Ok((Some(self.cut_before(prompts[p + 1])), false))
+                }
+                Some(_) => Ok((whole(), false)),
+                None => Ok((whole(), true)),
             },
         }
     }
