@@ -72,6 +72,7 @@
   import { holdKeepWarm, keepWarm, loadKeepWarm, setKeepWarm } from "./keepWarm.svelte";
   import KeepWarmHold from "./KeepWarmHold.svelte";
   import PendingChanges from "./PendingChanges.svelte";
+  import { asideChatProject } from "./state/asides.svelte";
   import { thinkingToggleDead } from "./activity";
   // Item 1135: the "math" switch and the sum test the maths bar defers to.
   import { sumAnswers, sumShown, toggleSumAnswers } from "./sumPrefs.svelte";
@@ -4759,6 +4760,14 @@
        under every banner and chip) — see `grip-lane` before `.card`. -->
   <!-- Item 1292: what the next message tells this chat changed beside it, each with its ×. -->
   {#if !aside && app.activeSessionId}<PendingChanges chat={app.activeSessionId} project={app.project?.id ?? null} />{/if}
+  {#if aside && !aside.draft && aside.uid && (asideChat ?? app.activeSessionId)}
+    {@const host = asideChat ?? app.activeSessionId ?? ""}
+    <PendingChanges
+      chat={host}
+      project={asideChatProject(host)}
+      aside={{ uid: aside.uid, since: aside.turns[0]?.startedAt ?? 0 }}
+    />
+  {/if}
   {#if !aside && app.activeSessionId}
     <!-- The chat's preview (item 430): its dev server, up between messages. -->
     <PreviewChip chat={app.activeSessionId} />

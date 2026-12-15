@@ -117,7 +117,21 @@ pub struct Change {
     pub how: How,
 }
 
-const EDIT_TOOLS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
+/// Item 1292: the file tools of every engine — Claude Code's, the API
+/// engine's (`write_file`, `edit_file`), and Codex's / Gemini's file change
+/// row (`apply_patch`, `codex::translate`, `gemini::translate`).
+const EDIT_TOOLS: [&str; 7] = [
+    "Edit",
+    "MultiEdit",
+    "Write",
+    "NotebookEdit",
+    "write_file",
+    "edit_file",
+    "apply_patch",
+];
+/// The shell tools: Claude Code's `Bash`, the API engine's `bash`, and the
+/// command row Codex and Gemini draw (`shell`).
+const SHELL_TOOLS: [&str; 3] = ["Bash", "bash", "shell"];
 
 /// Lines in a piece of text, as a diff counts them.
 fn lines(s: &str) -> u64 {
@@ -157,7 +171,7 @@ impl Collector {
     pub fn on_event_at(&mut self, e: &TurnEvent, now: u128) {
         match e {
             TurnEvent::ToolCall { id, name, input } => {
-                if name == "Bash" {
+                if SHELL_TOOLS.contains(&name.as_str()) {
                     self.shell = true;
                     let s = |k: &str| input.get(k);
                     self.runs.push((
@@ -202,15 +216,13 @@ impl Collector {
 
     fn record(&mut self, name: &str, input: &serde_json::Value) {
         let s = |k: &str| input.get(k).and_then(|v| v.as_str()).unwrap_or("");
-        let path = match name {
-            "NotebookEdit" => s("notebook_path"),
-            _ => s("file_path"),
-        };
-        if path.is_empty() {
-            return;
-        }
-        let (added, removed, how) = match name {
-            "Edit" => (lines(s("new_string")), lines(s("old_string")), How::Edited),
+        match name {
+            "Edit" => self.add(
+                s("file_path"),
+                lines(s("new_string")),
+                lines(s("old_string")),
+                How::Edited,
+            ),
             "MultiEdit" => {
                 let mut a = 0;
                 let mut r = 0;
@@ -224,17 +236,76 @@ impl Collector {
                     a += lines(t("new_string"));
                     r += lines(t("old_string"));
                 }
-                (a, r, How::Edited)
+                self.add(s("file_path"), a, r, How::Edited)
             }
-            "Write" => (lines(s("content")), 0, How::Written),
-            _ => (lines(s("new_source")), 0, How::Edited),
-        };
+            "Write" => self.add(s("file_path"), lines(s("content")), 0, How::Written),
+            "NotebookEdit" => self.add(s("notebook_path"), lines(s("new_source")), 0, How::Edited),
+            "write_file" => self.add(s("path"), lines(s("content")), 0, How::Written),
+            "edit_file" => self.add(
+                s("path"),
+                lines(s("new_string")),
+                lines(s("old_string")),
+                How::Edited,
+            ),
+            "apply_patch" => self.record_patch(input),
+            _ => {}
+        }
+    }
+
+    /// Codex's `{changes: [{path, kind, diff}]}`, or Gemini's `paths` (with
+    /// a `file_path` / `path` of its raw input when it names no list).
+    fn record_patch(&mut self, input: &serde_json::Value) {
+        let changes = input.get("changes").and_then(|v| v.as_array());
+        if let Some(list) = changes.filter(|l| !l.is_empty()) {
+            for c in list {
+                let t = |k: &str| c.get(k).and_then(|v| v.as_str()).unwrap_or("");
+                let (mut a, mut r) = (0, 0);
+                for l in t("diff").lines() {
+                    if l.starts_with('+') && !l.starts_with("+++") {
+                        a += 1;
+                    } else if l.starts_with('-') && !l.starts_with("---") {
+                        r += 1;
+                    }
+                }
+                let how = match t("kind") {
+                    "add" => How::Written,
+                    "delete" => How::Deleted,
+                    _ => How::Edited,
+                };
+                self.add(t("path"), a, r, how);
+            }
+            return;
+        }
+        let mut paths: Vec<String> = input
+            .get("paths")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        if paths.is_empty() {
+            for k in ["file_path", "path", "absolute_path"] {
+                if let Some(p) = input.get(k).and_then(|v| v.as_str()) {
+                    paths.push(p.to_string());
+                    break;
+                }
+            }
+        }
+        for p in paths {
+            self.add(&p, 0, 0, How::Edited);
+        }
+    }
+
+    fn add(&mut self, path: &str, added: u64, removed: u64, how: How) {
+        if path.is_empty() {
+            return;
+        }
         let entry = self.edits.entry(path.to_string()).or_insert((0, 0, how));
         entry.0 += added;
         entry.1 += removed;
-        // A file written whole at any point reads as written.
-        if how == How::Written {
-            entry.2 = How::Written;
+        // A file written whole (or deleted) at any point reads as that.
+        if matches!(how, How::Written | How::Deleted) {
+            entry.2 = how;
         }
     }
 
@@ -258,8 +329,8 @@ impl Collector {
             seen.push(abs.clone());
             out.push(Change {
                 path: shown(workspace, &abs),
-                added: Some(added),
-                removed: if how == How::Written {
+                added: (how != How::Deleted).then_some(added),
+                removed: if matches!(how, How::Written | How::Deleted) {
                     None
                 } else {
                     Some(removed)
@@ -813,5 +884,59 @@ mod tests {
             vec![("gone.txt", How::Deleted), ("named.txt", How::Shell)]
         );
         let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    /// Item 1292: the API engine's, Codex's and Gemini's file calls count.
+    #[test]
+    fn other_engines_file_calls_are_listed() {
+        let mut c = Collector::new();
+        call(
+            &mut c,
+            "1",
+            "write_file",
+            json!({"path": "/w/a.md", "content": "x\ny"}),
+            true,
+        );
+        call(
+            &mut c,
+            "2",
+            "edit_file",
+            json!({"path": "/w/b.rs", "old_string": "q", "new_string": "r\ns"}),
+            true,
+        );
+        call(
+            &mut c,
+            "3",
+            "apply_patch",
+            json!({"changes": [
+                {"path": "/w/c.ts", "kind": "update", "diff": "--- a\n+++ b\n-x\n+y\n+z"},
+                {"path": "/w/gone.ts", "kind": "delete", "diff": ""}
+            ]}),
+            true,
+        );
+        call(
+            &mut c,
+            "4",
+            "apply_patch",
+            json!({"paths": ["/w/d.py"], "title": "Edit d.py"}),
+            true,
+        );
+        call(&mut c, "5", "shell", json!({"command": "ls"}), true);
+        assert!(c.ran_shell());
+        let got: Vec<(String, How, Option<u64>, Option<u64>)> = c
+            .finish(Path::new("/w"), None)
+            .into_iter()
+            .map(|x| (x.path, x.how, x.added, x.removed))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("a.md".into(), How::Written, Some(2), None),
+                ("b.rs".into(), How::Edited, Some(2), Some(1)),
+                ("c.ts".into(), How::Edited, Some(2), Some(1)),
+                ("d.py".into(), How::Edited, Some(0), Some(0)),
+                ("gone.ts".into(), How::Deleted, None, None),
+            ]
+        );
     }
 }

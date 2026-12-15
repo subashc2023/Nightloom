@@ -755,6 +755,12 @@ pub(crate) async fn send_codex(
             nightloom_service::agent::cross::fold_since_in(&a.serve.dir, session.events(), now);
         (a.serve.dir.clone(), since)
     });
+    // Item 1292: what this turn changes on disk, for the project's other chats.
+    let changes_workspace = spec.workspace.clone();
+    let before_look = {
+        let at = changes_workspace.clone();
+        tokio::task::spawn_blocking(move || nightloom_service::aside_changes::Snapshot::take(&at))
+    };
     let engine = engine_for(&state, &chat_id, spec, Some(auto_compact));
     let approver = CodexApprover {
         pending: &state.gate.pending,
@@ -764,7 +770,9 @@ pub(crate) async fn send_codex(
         cancel: &cancel,
         show: |request: ApprovalRequest<'_>| app.emit("tool-approval", request).is_ok(),
     };
+    let mut collector = nightloom_service::aside_changes::Collector::new();
     let mut on_event = |e: TurnEvent| {
+        collector.on_event(&e);
         let _ = app.emit("turn-event", ChatEvent::new(&chat_id, &e));
     };
     let sealed_before = session.write_failure().is_some();
@@ -786,6 +794,15 @@ pub(crate) async fn send_codex(
         nightloom_service::agent::cross::fold_into(session, dir, *since, &[]);
     }
     crate::away::after_turn(&app, away_project.as_deref());
+    // Item 1292: its changed files, for the project's other chats.
+    super::turns::emit_chat_changes(
+        app.clone(),
+        chat_id.clone(),
+        away_project.clone(),
+        changes_workspace,
+        Some(before_look),
+        collector,
+    );
     if !sealed_before && let Some(failure) = session.write_failure() {
         let _ = app.emit("turn-notice", failure.summary());
     }

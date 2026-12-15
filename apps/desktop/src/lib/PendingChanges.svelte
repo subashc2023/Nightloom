@@ -6,23 +6,24 @@
    * specific change tho"), and the chat's switch for other chats' changes.
    * Folded to one line by default; the fold is kept per chat.
    */
-  import { dropPendingChange, hearsOthers, pendingForChat, setHearsOthers } from "./asideNotes.svelte";
-  import { questionHead } from "./asideNotes";
-  import { sourceWords } from "./sharedChanges";
+  import { dropPendingChange, hearsOthers, pendingRows, setHearsOthers } from "./asideNotes.svelte";
   import { keptGet, keptSet } from "./keptFolds.svelte";
   import { tip } from "./tip";
 
-  let { chat, project }: { chat: string; project: string | null } = $props();
+  let {
+    chat,
+    project,
+    aside = null,
+  }: {
+    chat: string;
+    project: string | null;
+    /** An aside thread's box: what its next question carries (other chats' changes only). */
+    aside?: { uid: string; since: number } | null;
+  } = $props();
 
-  type Row = { kind: "own" | "shared"; id: string; from: string; path: string };
-  const rows = $derived.by((): Row[] => {
-    const p = pendingForChat(chat, project);
-    const out: Row[] = [];
-    for (const n of p.own) for (const c of n.changes) out.push({ kind: "own", id: n.id, from: `aside "${questionHead(n.question)}"`, path: c.path });
-    for (const o of p.others) for (const c of o.changes) out.push({ kind: "shared", id: o.note.id, from: sourceWords(o.note), path: c.path });
-    return out;
-  });
-  const open = $derived(keptGet(`${chat}|pendingchanges`, false));
+  const rows = $derived(pendingRows(chat, project, aside));
+  const foldKey = $derived(`${aside ? `aside:${aside.uid}` : chat}|pendingchanges`);
+  const open = $derived(keptGet(foldKey, false));
   const on = $derived(hearsOthers(chat));
 </script>
 
@@ -31,15 +32,15 @@
     <button
       class="pc-chip"
       aria-expanded={open}
-      onclick={() => keptSet(`${chat}|pendingchanges`, !open, false)}
+      onclick={() => keptSet(foldKey, !open, false)}
       use:tip={open ? "Fold the list away" : "What your next message tells this chat changed beside it\nDrop any one with its ×"}
     >
-      <span class="pc-mark mono">NL</span>next message tells of {rows.length}
+      <span class="pc-mark mono">NL</span>{aside ? "next question" : "next message"} tells of {rows.length}
       {rows.length === 1 ? "change" : "changes"}<span class="pc-caret">{open ? "▴" : "▾"}</span>
     </button>
     {#if open}
       <ul class="pc-list">
-        {#each rows as r (`${r.kind}|${r.id}|${r.path}`)}
+        {#each rows as r (`${r.kind}|${r.recipient}|${r.id}|${r.path}`)}
           <li>
             <span class="pc-from">{r.from}</span>
             <span class="pc-file mono">{r.path}</span>
@@ -47,7 +48,7 @@
               class="pc-x"
               aria-label={`Don't tell this chat about ${r.path}`}
               use:tip={"Leave this change out of the next message\nOther chats still hear it"}
-              onclick={() => dropPendingChange(chat, r.kind, r.id, r.path)}>×</button
+              onclick={() => dropPendingChange(r.recipient, r.kind, r.id, r.path)}>×</button
             >
           </li>
         {/each}
@@ -55,7 +56,7 @@
       {#if project && on}
         <button
           class="pc-off"
-          use:tip={"This chat stops hearing other chats' file changes\nTurn back on from the chat's right-click menu"}
+          use:tip={"This chat and its asides stop hearing other chats' file changes\nTurn back on from the chat's right-click menu"}
           onclick={() => setHearsOthers(chat, false)}>Don't share other chats' changes with this chat</button
         >
       {/if}

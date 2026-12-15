@@ -9,7 +9,9 @@ import {
   loadPrefs,
   loadShared,
   markTold,
+  asideRecipient,
   pendingFor,
+  pendingForAside,
   savePrefs,
   saveShared,
   setSharing,
@@ -103,5 +105,22 @@ describe("other chats' changes (item 1292)", () => {
     const prefs = setSharing(on, "poc", false, 5);
     savePrefs(prefs, s);
     expect(loadPrefs(s)).toEqual(prefs);
+  });
+
+  it("an aside hears what its chat had not heard, then what came after it began, once, and its own ×", () => {
+    // Note a (1000) the chat already heard; c (2000) it has not.
+    const n = markTold(base(), "poc", ["a"]);
+    // A new thread's first question: only what the chat had not heard.
+    expect(pendingForAside(n, on, "poc", "p1", null, 3000, 3000).map((p) => p.note.id)).toEqual(["c"]);
+    const key = asideRecipient("u1");
+    const told = markTold(n, key, ["c"]);
+    expect(pendingForAside(told, on, "poc", "p1", key, 1500, 4000)).toEqual([]);
+    // A change after the thread began reaches it even once the chat heard it.
+    const later = markTold(addShared(told, { id: "d", project: "p1", source: "blue", sourceName: "BlueDot", aside: false, changes: [xlsx], at: 3500 }), "poc", ["d"]);
+    expect(pendingForAside(later, on, "poc", "p1", key, 1500, 4000).map((p) => p.note.id)).toEqual(["d"]);
+    expect(pendingForAside(dropShared(later, key, "d", "budget.xlsx"), on, "poc", "p1", key, 1500, 4000)).toEqual([]);
+    // The chat's switch covers its asides; the source chat's asides never hear its own.
+    expect(pendingForAside(later, setSharing(on, "poc", false, 1), "poc", "p1", key, 1500, 4000)).toEqual([]);
+    expect(pendingForAside(later, on, "blue", "p1", key, 0, 4000)).toEqual([]);
   });
 });

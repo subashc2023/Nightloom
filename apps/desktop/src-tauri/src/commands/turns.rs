@@ -45,7 +45,10 @@ pub(crate) async fn send(
 
     // Item 1043: a provider turn runs in the open project, read before the
     // chat's lock (the order `log_dir` takes them in).
-    let away_project = state.active().await.map(|p| p.id);
+    let active_project = state.active().await;
+    let away_project = active_project.as_ref().map(|p| p.id.clone());
+    // Item 1292: the open project's folder, where the file tools work.
+    let changes_workspace = active_project.and_then(|p| p.workspace);
     let log_dir = state.log_dir().await;
     let pending = *state.pending_mode.lock().await;
     let pending_kind = *state.pending_kind.lock().await;
@@ -88,7 +91,13 @@ pub(crate) async fn send(
 
     // Each event names its chat (A4), as the agent engine's do: the window
     // routes a turn running off screen to its own tab.
+    // Item 1292: what this turn changes on disk, for the project's other chats.
+    let before_look = changes_workspace.clone().map(|at| {
+        tokio::task::spawn_blocking(move || nightloom_service::aside_changes::Snapshot::take(&at))
+    });
+    let mut collector = nightloom_service::aside_changes::Collector::new();
     let mut on_event = |e: TurnEvent| {
+        collector.on_event(&e);
         let _ = app.emit("turn-event", ChatEvent::new(&chat_id, &e));
     };
     let input = TurnInput {
@@ -106,6 +115,17 @@ pub(crate) async fn send(
     // Item 1043: its chat goes up to the away server soon after, as an
     // agent turn's does.
     crate::away::after_turn(&app, away_project.as_deref());
+    // Item 1292: its changed files, for the project's other chats.
+    if let Some(ws) = changes_workspace {
+        emit_chat_changes(
+            app.clone(),
+            chat_id.clone(),
+            away_project.clone(),
+            ws,
+            before_look,
+            collector,
+        );
+    }
     // On the transition only, which needs no flag to remember: a log seals
     // once, and a turn that sealed it looks from here exactly like one that
     // did not. There is no stderr behind this window for the notice to go to,
@@ -496,7 +516,7 @@ pub(crate) async fn send_agent(
         chat_id.clone(),
         away_project.clone(),
         changes_workspace,
-        before_look,
+        Some(before_look),
         collector,
     );
     // Item 872 (845 review finding 11): his stage clicks this message
@@ -760,17 +780,21 @@ struct ChatChanges {
 
 /// The look after (only when the turn ran a shell command), the list, and
 /// the event — spawned, so the turn returns as it would without it.
-fn emit_chat_changes(
+/// Every engine's turn ends here (Claude Code, the API engine, Codex, Gemini).
+pub(crate) fn emit_chat_changes(
     app: AppHandle,
     chat: String,
     project: Option<String>,
     workspace: std::path::PathBuf,
-    before: tokio::task::JoinHandle<Option<nightloom_service::aside_changes::Snapshot>>,
+    before: Option<tokio::task::JoinHandle<Option<nightloom_service::aside_changes::Snapshot>>>,
     collector: nightloom_service::aside_changes::Collector,
 ) {
     use nightloom_service::aside_changes::Snapshot;
     tauri::async_runtime::spawn(async move {
-        let before = before.await.ok().flatten();
+        let before = match before {
+            Some(b) => b.await.ok().flatten(),
+            None => None,
+        };
         let after = match (&before, collector.ran_shell()) {
             (Some(_), true) => {
                 let at = workspace.clone();

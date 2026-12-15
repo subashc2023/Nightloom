@@ -1041,6 +1041,31 @@ impl Host for DesktopHost {
         from_json(DesktopHost::asides(self, chat).await?)
     }
 
+    /// Item 1292: the window's pending changes for the chat (or a thread).
+    async fn pending_changes(
+        &self,
+        chat: &str,
+        req: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        self.call(
+            "remote-pending-changes",
+            serde_json::json!({ "chat": chat, "req": req }),
+            READ_WAIT,
+        )
+        .await
+    }
+
+    /// Item 1292: his × from the phone, dropped in the window's store.
+    async fn drop_change(&self, chat: &str, req: serde_json::Value) -> Result<(), String> {
+        self.call(
+            "remote-drop-change",
+            serde_json::json!({ "chat": chat, "req": req }),
+            READ_WAIT,
+        )
+        .await
+        .map(|_| ())
+    }
+
     async fn usage(&self) -> Result<api::UsageReply, String> {
         from_json(DesktopHost::usage(self).await?)
     }

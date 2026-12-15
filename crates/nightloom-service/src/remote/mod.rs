@@ -734,6 +734,21 @@ pub trait Host: Send + Sync + 'static {
     async fn asides(&self, _chat: &str) -> Result<Vec<serde_json::Value>, String> {
         Err(NOT_AVAILABLE.into())
     }
+    /// Item 1292: what `chat`'s next message (or, with `aside`, a thread's
+    /// next question) tells it changed beside it — the window's rows, each
+    /// with what its × drops. `req`: `{project, aside?}`. Only the Mac's
+    /// window holds them; any other host has none to show.
+    async fn pending_changes(
+        &self,
+        _chat: &str,
+        _req: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        Err(NOT_AVAILABLE.into())
+    }
+    /// Item 1292: his × on one pending change (`{recipient, kind, note, path}`).
+    async fn drop_change(&self, _chat: &str, _req: serde_json::Value) -> Result<(), String> {
+        Err(NOT_AVAILABLE.into())
+    }
 
     // ---- item 246, wave 5 (wave 3 B1) ----
 
@@ -1037,6 +1052,8 @@ fn router(shared: Arc<Shared>) -> Router {
         .route("/chats/{id}/aside", post(aside))
         .route("/chats/{id}/aside/cancel", post(aside_cancel))
         .route("/chats/{id}/asides", get(asides))
+        .route("/chats/{id}/pending-changes", post(pending_changes))
+        .route("/chats/{id}/pending-changes/drop", post(drop_change))
         .route("/rail", get(rail).post(set_rail))
         .route("/running", get(running))
         .route("/usage", get(usage))
@@ -1891,6 +1908,22 @@ async fn aside_cancel(
 
 async fn asides(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
     answer(shared.host.asides(&id).await)
+}
+
+async fn pending_changes(
+    State(shared): State<Arc<Shared>>,
+    Path(id): Path<String>,
+    Json(req): Json<serde_json::Value>,
+) -> Response {
+    answer(shared.host.pending_changes(&id, req).await)
+}
+
+async fn drop_change(
+    State(shared): State<Arc<Shared>>,
+    Path(id): Path<String>,
+    Json(req): Json<serde_json::Value>,
+) -> Response {
+    done(shared.host.drop_change(&id, req).await)
 }
 
 async fn rail(State(shared): State<Arc<Shared>>) -> Response {

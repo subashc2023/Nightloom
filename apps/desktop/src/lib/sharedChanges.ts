@@ -108,6 +108,39 @@ export function pendingFor(
   return out.sort((a, b) => a.note.at - b.note.at);
 }
 
+/** An aside thread's own key as a recipient (item 1292). */
+export function asideRecipient(uid: string): string {
+  return `aside:${uid}`;
+}
+
+/** What an aside of `chat` would hear with its next question: changes made
+ *  since the thread began (`since`) that it has not heard, and older ones
+ *  its chat had not heard either when it branched (so the fork never knew).
+ *  `key` null: a new thread's first question (only the chat's unheard ones).
+ *  The chat's switch covers its asides. */
+export function pendingForAside(
+  notes: readonly SharedNote[],
+  prefs: SharePrefs,
+  chat: string | null,
+  project: string | null,
+  key: string | null,
+  since: number,
+  now: number,
+): PendingShared[] {
+  if (!chat || !project || !sharingOn(prefs, chat)) return [];
+  const out: PendingShared[] = [];
+  for (const note of notes) {
+    if (note.project !== project || note.source === chat || now - note.at > KEEP_MS) continue;
+    if (key && note.told.includes(key)) continue;
+    if (!(key && note.at >= since) && note.told.includes(chat)) continue;
+    if (note.at < (prefs.since[chat] ?? 0)) continue;
+    const dropped = [...(key ? (note.dropped[key] ?? []) : []), ...(note.dropped[chat] ?? [])];
+    const changes = note.changes.filter((c) => !dropped.includes(c.path));
+    if (changes.length > 0) out.push({ note, changes });
+  }
+  return out.sort((a, b) => a.note.at - b.note.at);
+}
+
 /** Mark `ids` as carried by `chat`'s message (or, `told` false, give them back). */
 export function markTold(notes: readonly SharedNote[], chat: string, ids: readonly string[], told = true): SharedNote[] {
   return notes.map((n) => {

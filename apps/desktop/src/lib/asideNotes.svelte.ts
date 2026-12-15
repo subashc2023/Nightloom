@@ -5,14 +5,16 @@
  * loses nothing; a private (incognito or ephemeral) chat's are kept for
  * the window only, as its asides are (blocker 217).
  */
-import { loadNotes, noteText, saveNotes, type AsideChange, type PendingAsideNote } from "./asideNotes";
+import { loadNotes, noteText, questionHead, saveNotes, type AsideChange, type PendingAsideNote } from "./asideNotes";
 import {
   addShared,
   dropShared,
   loadPrefs,
   loadShared,
   markTold,
+  asideRecipient,
   pendingFor,
+  pendingForAside,
   prune,
   savePrefs,
   saveShared,
@@ -104,6 +106,64 @@ export function dropPendingChange(chat: string, kind: "own" | "shared", id: stri
   if (next.length > 0) pendingNotes[chat] = next;
   else delete pendingNotes[chat];
   save();
+}
+
+/** Item 1292: what an aside thread (`uid`; null for a new thread's first
+ *  question) of `chat` would hear with its next question. */
+export function pendingForAsideThread(chat: string | null, project: string | null, uid: string | null, since: number): PendingShared[] {
+  return pendingForAside(shared.notes, shared.prefs, chat, project, uid ? asideRecipient(uid) : null, since, Date.now());
+}
+
+/** The block an aside's question ends with (on the wire only) and the
+ *  changes it carries; `giveBack` when nothing was asked. */
+export function takeAsideShared(
+  chat: string | null,
+  project: string | null,
+  uid: string | null,
+  since: number,
+): { text: string; ids: string[] } | null {
+  const others = pendingForAsideThread(chat, project, uid, since);
+  if (others.length === 0) return null;
+  const ids = others.map((o) => o.note.id);
+  if (uid) {
+    shared.notes = markTold(shared.notes, asideRecipient(uid), ids);
+    saveSharedNow();
+  }
+  return { text: noteText([], others.map((o) => ({ from: sourceWords(o.note), changes: o.changes }))), ids };
+}
+
+/** A new thread's first question carried `ids`: its own key heard them. */
+export function markAsideTold(uid: string, ids: readonly string[], told = true): void {
+  if (ids.length === 0) return;
+  shared.notes = markTold(shared.notes, asideRecipient(uid), ids, told);
+  saveSharedNow();
+}
+
+/** One pending change as the strips list it (Mac and phone): its source,
+ *  its file, and what its × drops. */
+export interface PendingRow {
+  kind: "own" | "shared";
+  /** Whose next message it rides: the chat, or `aside:<uid>`. */
+  recipient: string;
+  id: string;
+  from: string;
+  path: string;
+}
+
+/** Every pending change for `chat`'s next message, or (with `aside`) for
+ *  that thread's next question. */
+export function pendingRows(chat: string, project: string | null, aside: { uid: string; since: number } | null = null): PendingRow[] {
+  const out: PendingRow[] = [];
+  if (aside) {
+    const recipient = asideRecipient(aside.uid);
+    for (const o of pendingForAsideThread(chat, project, aside.uid, aside.since))
+      for (const c of o.changes) out.push({ kind: "shared", recipient, id: o.note.id, from: sourceWords(o.note), path: c.path });
+    return out;
+  }
+  const p = pendingForChat(chat, project);
+  for (const n of p.own) for (const c of n.changes) out.push({ kind: "own", recipient: chat, id: n.id, from: `aside "${questionHead(n.question)}"`, path: c.path });
+  for (const o of p.others) for (const c of o.changes) out.push({ kind: "shared", recipient: chat, id: o.note.id, from: sourceWords(o.note), path: c.path });
+  return out;
 }
 
 /** The per-chat switch: whether `chat` hears other chats' changes (on by default). */
