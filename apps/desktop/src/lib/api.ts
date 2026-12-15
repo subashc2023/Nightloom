@@ -1000,6 +1000,11 @@ export function autoCompactQueued(chats: string[]): Promise<void> {
   return invoke("auto_compact_queued", { chats });
 }
 
+/** Item 1265g: Undo on a pinned aside's compaction — `dropped` (its seed was not sent yet) or `next-question`. */
+export function asideCompactUndo(chat: string, thread: string): Promise<"dropped" | "next-question"> {
+  return invoke("aside_compact_undo", { chat, thread });
+}
+
 /** Delete a session log; returns the deleted session's full id. */
 export function deleteSession(id: string, active: string | null = null): Promise<string> {
   return invoke("delete_session", { id, active });

@@ -91,6 +91,7 @@ mod jobs_runner;
 mod mac_sources;
 // The keep-warm clock (backlog 582).
 mod auto_compact;
+mod auto_compact_aside;
 // Item 1063b: a compaction the away server made, applied here.
 mod fly_compact;
 // Item 1063b: keeping chats warm from the away server while the Mac is closed.
@@ -1677,6 +1678,7 @@ fn main() {
             warm_audit::watch(app.handle().clone());
             fly_warm::watch(app.handle().clone());
             app.manage(auto_compact::Auto::default());
+            app.manage(auto_compact_aside::Asides::default());
             auto_compact::watch(app.handle().clone());
             // Item 1246: OpenRouter's prices, fetched at most daily.
             tuning::watch();
@@ -1793,6 +1795,7 @@ fn main() {
             auto_compact::auto_compact_chat,
             auto_compact::auto_compact_chat_set,
             auto_compact::auto_compact_queued,
+            auto_compact_aside::aside_compact_undo,
             commands::edits::rewind,
             commands::edits::unrewind,
             commands::edits::set_aside_files,

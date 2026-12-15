@@ -14,7 +14,8 @@ import type { SessionEvent } from "./types";
 import { listenCompact, onCompactEvent, onCompactUndone, undoCompact } from "./compactCc.svelte";
 import { noteCompacted, noteRewound } from "./handoff.svelte";
 import { contextUsed } from "./state/edits.svelte";
-import { autoCompactNotice, waitingChats } from "./autoCompact";
+import { asideCompactToast, asideUndoToast, autoCompactNotice, waitingChats } from "./autoCompact";
+import { listen } from "@tauri-apps/api/event";
 import { drafts } from "./drafts.svelte";
 import { scheduled } from "./scheduled.svelte";
 import { resumes } from "./state/resumes.svelte";
@@ -54,6 +55,34 @@ export function startAutoCompactNotices(): void {
     });
   }
   void listenCompact();
+  void listenAsideCompact();
+}
+
+let asideListening = false;
+
+/** Item 1265g: the clock compacted a pinned aside — one toast, with Undo (the aside's thread on screen does not
+ *  change; only what its next message starts from). */
+async function listenAsideCompact(): Promise<void> {
+  if (asideListening) return;
+  asideListening = true;
+  try {
+    await listen<{ chat: string; thread: string; stage: string; title?: string | null }>("aside-compact", (e) => {
+      const { chat, thread, stage, title } = e.payload;
+      const toast = asideCompactToast(stage, title);
+      if (!toast) return;
+      addToast(toast, {
+        label: "Undo",
+        run: () => {
+          api.asideCompactUndo(chat, thread).then(
+            (u) => addToast(asideUndoToast(u)),
+            (err) => addToast(`Undo: ${String(err)}`),
+          );
+        },
+      });
+    });
+  } catch {
+    asideListening = false; // no Tauri (a test page): try again at the next start
+  }
 }
 
 /** Undo from a compaction's divider: the rail's path, then the chat re-read. */

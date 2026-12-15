@@ -41,10 +41,11 @@ describe("plainHandoffs (item 1277)", () => {
 // Item 1277's check: an aside past 300k gets no hand-off text, row or card; a main chat past its mark gets no
 // automatic notice or wrap-up, and its dial row is the compaction state.
 describe("no hand-off by itself, past 300k (item 1277)", () => {
-  it("draws no Hand-off line row in either rail look; the row is Compaction, none in an aside", () => {
+  it("draws no Hand-off line row in either rail look; the row is Compaction, a pinned aside's too (item 1265g)", () => {
     // The rail views' markup is not read as text (item 980); the row's value is the logic's, below.
-    expect(railSource).toMatch(/compactRow = \$derived\(!aside && ccShown \?/);
-    expect(railSource).toMatch(/compactTick = \$derived\(!aside && ccShown \?/);
+    expect(railSource).toMatch(/rowShown = \$derived\(aside \? asideCompacts\(aside\) : ccShown\)/);
+    expect(railSource).toMatch(/compactRow = \$derived\(rowShown \?/);
+    expect(railSource).toMatch(/compactTick = \$derived\(rowShown \?/);
     expect(railSource).not.toContain("handoffMark(");
   });
   it("words the compaction state", () => {
