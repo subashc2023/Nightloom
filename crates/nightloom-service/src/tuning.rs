@@ -32,6 +32,11 @@ pub const FLOOR_MAX: u64 = 1_000_000;
 pub const CAP_MIN_USD: f64 = 0.10;
 /// The largest cap: real money, so a slip like 250 for 2.50 is refused.
 pub const CAP_MAX_USD: f64 = 25.0;
+/// The batch tool's cap per output file (item 1278, blocker 2709): its
+/// default, and the range he can set.
+pub const BATCH_CAP_USD: f64 = 5.0;
+pub const BATCH_CAP_MIN_USD: f64 = 0.10;
+pub const BATCH_CAP_MAX_USD: f64 = 100.0;
 /// The turn limit's range for one OpenRouter helper.
 pub const TURNS_MIN: u32 = 1;
 pub const TURNS_MAX: u32 = 200;
@@ -53,6 +58,15 @@ pub struct Tuning {
     pub openrouter_max_turns: u32,
     /// The OpenRouter helper's model ([`cross::OPENROUTER_MODEL`]).
     pub openrouter_model: String,
+    /// The most one batch output file may spend (item 1278, blocker 2709):
+    /// a batch's own ceiling above it is refused. Absent in a file sent by
+    /// an older page: the default.
+    #[serde(default = "batch_cap_default")]
+    pub batch_cap_usd: f64,
+}
+
+fn batch_cap_default() -> f64 {
+    BATCH_CAP_USD
 }
 
 impl Default for Tuning {
@@ -64,6 +78,7 @@ impl Default for Tuning {
             openrouter_cap_usd: cross::OPENROUTER_MAX_USD,
             openrouter_max_turns: cross::OPENROUTER_MAX_TURNS,
             openrouter_model: cross::OPENROUTER_MODEL.to_string(),
+            batch_cap_usd: BATCH_CAP_USD,
         }
     }
 }
@@ -108,6 +123,17 @@ pub fn validate(t: &Tuning) -> Result<(), String> {
         return Err(format!(
             "The turn limit must be {TURNS_MIN} to {TURNS_MAX}; {} was not saved.",
             t.openrouter_max_turns
+        ));
+    }
+    let b = t.batch_cap_usd;
+    if !b.is_finite() || !(BATCH_CAP_MIN_USD - 1e-9..=BATCH_CAP_MAX_USD + 1e-9).contains(&b) {
+        return Err(format!(
+            "The batch cap must be ${BATCH_CAP_MIN_USD:.2} to ${BATCH_CAP_MAX_USD:.2}; {} was not saved.",
+            if b.is_finite() {
+                format!("${b:.2}")
+            } else {
+                "that".into()
+            }
         ));
     }
     let m = t.openrouter_model.trim();
@@ -169,6 +195,9 @@ fn overlay(base: &Tuning, obj: &Map<String, Value>) -> Tuning {
     if let Some(v) = obj.get("openrouter_model").and_then(Value::as_str) {
         let v = v.trim().to_string();
         take(&|t| t.openrouter_model = v.clone());
+    }
+    if let Some(v) = obj.get("batch_cap_usd").and_then(Value::as_f64) {
+        take(&|t| t.batch_cap_usd = v);
     }
     t
 }
@@ -257,6 +286,11 @@ pub fn save(config_dir: &Path, t: &Tuning) -> Result<Tuning, String> {
         t.openrouter_model != d.openrouter_model,
         t.openrouter_model.clone().into(),
     );
+    put(
+        "batch_cap_usd",
+        (t.batch_cap_usd - d.batch_cap_usd).abs() > 1e-9,
+        t.batch_cap_usd.into(),
+    );
     std::fs::create_dir_all(config_dir).map_err(|e| e.to_string())?;
     let path = config_dir.join(FILE);
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -297,6 +331,7 @@ mod tests {
         assert_eq!(t.cap_words(), "2.50");
         assert_eq!(t.openrouter_max_turns, 40);
         assert_eq!(t.openrouter_model, "z-ai/glm-5.3");
+        assert_eq!(t.batch_cap_usd, 5.0);
         // The built-in rule and the tuned one agree on the defaults.
         for m in [
             None,
@@ -398,6 +433,14 @@ mod tests {
             },
             Tuning {
                 openrouter_max_turns: 0,
+                ..base.clone()
+            },
+            Tuning {
+                batch_cap_usd: 500.0,
+                ..base.clone()
+            },
+            Tuning {
+                batch_cap_usd: 0.0,
                 ..base.clone()
             },
             Tuning {

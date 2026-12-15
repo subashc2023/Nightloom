@@ -285,6 +285,9 @@ const OWN_EFFECTS: &[(&str, Effect)] = &[
     // The image tool that is not built yet (item 823): it writes one line
     // to Nightloom's own log and fails, so no card asks.
     (crate::image_tool::TOOL_NAME, Effect::Session),
+    // A batch of model calls (item 1278): leaves the machine, may spend
+    // money (capped), writes its output beside the input.
+    (crate::batch::tool::TOOL_NAME, Effect::Mutating),
 ];
 
 /// The effect of a call by the name the CLI reports it under: this
@@ -559,6 +562,15 @@ pub fn tools_in_chat(
         image_project,
         !remember,
     )));
+    // A batch of model calls (item 1278): a chat that writes, only — it
+    // writes an output file and may spend money. Last, so the tools above
+    // keep their places; a warm chat's hold leaves it out until its cache
+    // would have died anyway (`tool_hold`).
+    if remember {
+        tools.push(Box::new(crate::batch::tool::BatchLlm::new(Some(
+            config.to_path_buf(),
+        ))));
+    }
     Ok(tools)
 }
 
@@ -2518,7 +2530,8 @@ mod tests {
                 "notion_read_page",
                 "notion_list_children",
                 "send_feedback",
-                "generate_image"
+                "generate_image",
+                "batch_llm"
             ]
         );
         // The MCP spelling, not the trait's: a host reads `inputSchema`.
@@ -3081,7 +3094,8 @@ mod tests {
                 "notion_read_page",
                 "notion_list_children",
                 "send_feedback",
-                "generate_image"
+                "generate_image",
+                "batch_llm"
             ]
         );
         assert_eq!(

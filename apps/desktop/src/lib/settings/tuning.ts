@@ -15,6 +15,9 @@ export const FLOOR_MAX_K = 1000;
 export const CAP_MIN_USD = 0.1;
 /** Real money: a slip like 250 for 2.50 is refused (the same bound as Rust). */
 export const CAP_MAX_USD = 25;
+/** The batch tool's cap per output file (item 1278): the same bounds as Rust. */
+export const BATCH_CAP_MIN_USD = 0.1;
+export const BATCH_CAP_MAX_USD = 100;
 export const TURNS_MIN = 1;
 export const TURNS_MAX = 200;
 
@@ -32,7 +35,7 @@ export function usdWords(usd: number): string {
 export function shown(field: TuningField, t: Tuning): string {
   const v = t[field];
   if (field === "opus_floor" || field === "fable_floor") return String(Math.round((v as number) / 100) / 10);
-  if (field === "openrouter_cap_usd") return (v as number).toFixed(2);
+  if (field === "openrouter_cap_usd" || field === "batch_cap_usd") return (v as number).toFixed(2);
   return String(v);
 }
 
@@ -50,12 +53,14 @@ export function defaultWords(field: TuningField, d: Tuning): string {
       return `default ${d.openrouter_max_turns}`;
     case "openrouter_model":
       return `default ${d.openrouter_model}`;
+    case "batch_cap_usd":
+      return `default ${usdWords(d.batch_cap_usd)}`;
   }
 }
 
 /** Whether the field holds his own value, not the default (Reset is live). */
 export function changed(field: TuningField, t: Tuning, d: Tuning): boolean {
-  if (field === "openrouter_cap_usd") return Math.abs(t[field] - d[field]) > 1e-9;
+  if (field === "openrouter_cap_usd" || field === "batch_cap_usd") return Math.abs(t[field] - d[field]) > 1e-9;
   return t[field] !== d[field];
 }
 
@@ -95,6 +100,13 @@ export function withField(t: Tuning, field: TuningField, raw: string): { values:
       if (!text) return { error: "The OpenRouter model cannot be empty; nothing was saved." };
       if (/\s/.test(text) || !text.includes("/")) return { error: `“${text}” is not an OpenRouter model id (they look like z-ai/glm-5.3); nothing was saved.` };
       return { values: { ...t, openrouter_model: text } };
+    }
+    case "batch_cap_usd": {
+      const usd = Number(text.replace(/^\$/, ""));
+      if (text === "" || !Number.isFinite(usd) || usd < BATCH_CAP_MIN_USD - 1e-9 || usd > BATCH_CAP_MAX_USD + 1e-9) {
+        return { error: `The batch cap must be ${usdWords(BATCH_CAP_MIN_USD)} to ${usdWords(BATCH_CAP_MAX_USD)}; ${Number.isFinite(usd) && text !== "" ? usdWords(usd) : "that"} was not saved.` };
+      }
+      return { values: { ...t, batch_cap_usd: Math.round(usd * 100) / 100 } };
     }
   }
 }

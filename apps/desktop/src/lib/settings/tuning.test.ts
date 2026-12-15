@@ -12,6 +12,7 @@ const D: Tuning = {
   openrouter_cap_usd: 2.5,
   openrouter_max_turns: 40,
   openrouter_model: "z-ai/glm-5.3",
+  batch_cap_usd: 5,
 };
 
 describe("a typed value", () => {
@@ -38,6 +39,9 @@ describe("a typed value", () => {
       ["openrouter_model", ""],
       ["openrouter_model", "glm 5"],
       ["openrouter_model", "glm5"],
+      ["batch_cap_usd", "0"],
+      ["batch_cap_usd", "100.01"],
+      ["batch_cap_usd", ""],
     ];
     for (const [f, raw] of bad) {
       const r = withField(D, f, raw);
@@ -53,6 +57,8 @@ describe("a typed value", () => {
     expect(withField(D, "openrouter_max_turns", "200")).toEqual({ values: { ...D, openrouter_max_turns: 200 } });
     expect(withField(D, "sonnet_never", "false")).toEqual({ values: { ...D, sonnet_never: false } });
     expect(withField(D, "openrouter_model", " x-ai/grok-5 ")).toEqual({ values: { ...D, openrouter_model: "x-ai/grok-5" } });
+    expect(withField(D, "batch_cap_usd", "$100")).toEqual({ values: { ...D, batch_cap_usd: 100 } });
+    expect(withField(D, "batch_cap_usd", "12.5")).toEqual({ values: { ...D, batch_cap_usd: 12.5 } });
   });
 });
 
@@ -89,6 +95,7 @@ describe("the Tuning group in Settings", () => {
   it("is found by the words he would type", () => {
     expect(matchingControls("tuning", "floor").map((c) => c.id)).toEqual(["tuning-opus", "tuning-fable", "tuning-sonnet"]);
     expect(matchingControls("tuning", "openrouter cap").map((c) => c.id)).toEqual(["tuning-cap"]);
-    expect(matchingControls("tuning", "tuning").length).toBe(7);
+    expect(matchingControls("tuning", "tuning").length).toBe(8);
+    expect(matchingControls("tuning", "batch").map((c) => c.id)).toEqual(["tuning-batch-cap"]);
   });
 });
