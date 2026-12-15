@@ -30,5 +30,8 @@ describe("a pinned aside compacts by itself (item 1265g)", () => {
   it("says what Undo did", () => {
     expect(asideUndoToast("dropped")).toBe("Undone — the aside continues its full session");
     expect(asideUndoToast("next-question")).toBe("Undone — the aside's next message goes back to its full session");
+    expect(asideUndoToast("while-running")).toBe(
+      "Undone — the message running now started from the summary; the aside's next message goes back to its full session",
+    );
   });
 });

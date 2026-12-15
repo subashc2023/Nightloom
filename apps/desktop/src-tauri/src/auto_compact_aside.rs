@@ -333,6 +333,15 @@ async fn compact(app: &AppHandle, key: &str, t: &Tracked, sends: u64) -> Result<
     if leaf_now != leaf {
         return Err(moved());
     }
+    // The phone's answers in this thread now (review of 1265g): one more by
+    // the next question makes the seed stale.
+    let away = aside_compact::away_answers(
+        &nightloom_service::aside_store::read_away(
+            &t.chat_dir.join(nightloom_service::aside_store::AWAY_FILE),
+            &t.chat,
+        ),
+        &t.thread,
+    );
     let (sid, chat) = (t.session.clone(), t.chat.clone());
     let done = tokio::task::spawn_blocking(move || {
         plan.finish_with(&reply, &sid, &chat, true)
@@ -349,6 +358,9 @@ async fn compact(app: &AppHandle, key: &str, t: &Tracked, sends: u64) -> Result<
         turn: done.turn.clone(),
         at_ms: now_ms(),
         trigger: auto_compact::TRIGGER_MAC.into(),
+        away,
+        in_flight: false,
+        undo: false,
     });
     file.save(&t.dir)?;
     // Nothing to compact again until its next answer.

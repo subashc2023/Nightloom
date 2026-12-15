@@ -53,6 +53,46 @@ pub struct Pending {
     pub turn: String,
     pub at_ms: i64,
     pub trigger: String,
+    /// Review fix: the phone's answers that continue this thread
+    /// ([`away_answers`]) when it was read — the away server answers on its
+    /// own copy, never this session file, so a new one there makes the seed
+    /// stale even with the session's newest reply unchanged.
+    #[serde(default)]
+    pub away: usize,
+    /// Its seeded question is running now.
+    #[serde(default)]
+    pub in_flight: bool,
+    /// His Undo came while that question ran: once it answers, the
+    /// compaction goes live already undone (the next question goes back).
+    #[serde(default)]
+    pub undo: bool,
+}
+
+/// Review fix: how many finished answers the away server gave in threads
+/// that continue the Mac's thread `thread` (its `uid`, the aside key),
+/// from the Mac's copy of the server's exchanges
+/// ([`crate::aside_store::AWAY_FILE`]).
+pub fn away_answers(doc: &crate::aside_store::AwayDoc, thread: &str) -> usize {
+    doc.threads
+        .iter()
+        .filter(|t| t.continues.as_deref() == Some(thread))
+        .flat_map(|t| t.turns.iter())
+        .filter(|t| t.asking.is_none() && !t.answer.trim().is_empty())
+        .count()
+}
+
+/// Review fix: the pin a late Undo resolves — the thread's request with the
+/// session the compaction left as its own, through the same
+/// [`crate::agent::aside_pin::resolve`] as any question, so a session the CLI
+/// has since pruned is re-made where the thread branched (its exchanges as
+/// text, a notice), never a failed question.
+pub fn undo_request(
+    req: &crate::agent::aside_pin::AsidePinRequest,
+    from: &str,
+) -> crate::agent::aside_pin::AsidePinRequest {
+    let mut out = req.clone();
+    out.session = Some(from.to_string());
+    out
 }
 
 /// The compaction the thread lives on: its seed was sent and answered.
@@ -138,15 +178,27 @@ pub enum Use {
 /// Decide the next question's use of the thread's compaction. `session` is
 /// the session the pin resolved to continue (`None`: not a continuation —
 /// a first question or a re-fork, which never takes a seed), `leaf` that
-/// session's newest finished reply now. A stale pending seed is dropped
-/// from `file` (the caller saves it when changed: the returned bool).
-pub fn on_send(file: &mut ThreadFile, session: Option<&str>, leaf: Option<&str>) -> (Use, bool) {
+/// session's newest finished reply now, `away` the phone's answers in it
+/// now ([`away_answers`]). A stale pending seed is dropped from `file`, a
+/// used one marked running (the caller saves it when changed: the bool).
+pub fn on_send(
+    file: &mut ThreadFile,
+    session: Option<&str>,
+    leaf: Option<&str>,
+    away: usize,
+) -> (Use, bool) {
     let mut changed = false;
-    if let Some(p) = file.pending.clone() {
-        if session == Some(p.from_session.as_str()) && leaf == Some(p.leaf.as_str()) {
-            return (Use::Seed(p), false);
+    if let Some(p) = file.pending.as_mut() {
+        if !p.undo
+            && session == Some(p.from_session.as_str())
+            && leaf == Some(p.leaf.as_str())
+            && away == p.away
+        {
+            p.in_flight = true;
+            return (Use::Seed(p.clone()), true);
         }
-        // The thread moved on (or left that session): the seed is stale.
+        // The thread moved on (here or on the phone, or left that session),
+        // or his Undo came while a seeded question failed: dropped.
         file.pending = None;
         changed = true;
     }
@@ -168,13 +220,19 @@ pub fn on_send(file: &mut ThreadFile, session: Option<&str>, leaf: Option<&str>)
 /// compaction live; an Undo that answered clears it. Returns whether `file`
 /// changed.
 pub fn after_send(file: &mut ThreadFile, used: &Use, new_session: Option<&str>, ok: bool) -> bool {
-    if !ok {
-        return false;
-    }
     match used {
         Use::Seed(p) => {
-            let Some(s) = new_session else {
-                return false;
+            // His Undo while it ran is on the file's copy, not `p`.
+            let undo = file.pending.as_ref().is_some_and(|q| q.undo);
+            let (true, Some(s)) = (ok, new_session) else {
+                // Not reached: the seed waits for the next question.
+                return match file.pending.as_mut() {
+                    Some(q) if q.in_flight => {
+                        q.in_flight = false;
+                        true
+                    }
+                    _ => false,
+                };
             };
             file.live = Some(Live {
                 from_session: p.from_session.clone(),
@@ -182,11 +240,12 @@ pub fn after_send(file: &mut ThreadFile, used: &Use, new_session: Option<&str>, 
                 record: p.record.clone(),
                 turn: p.turn.clone(),
                 trigger: p.trigger.clone(),
-                undo: false,
+                undo,
             });
             file.pending = None;
             true
         }
+        _ if !ok => false,
         Use::UndoTo(_) => {
             file.live = None;
             true
@@ -201,13 +260,24 @@ pub fn after_send(file: &mut ThreadFile, used: &Use, new_session: Option<&str>, 
 pub enum Undone {
     /// The seed was not sent yet: dropped; nothing changed for the model.
     Dropped,
+    /// Its seeded question is running: that one started from the summary;
+    /// the one after goes back to the full session.
+    WhileRunning,
     /// The next question goes back to the full session.
     NextQuestion,
 }
 
 /// His Undo on the thread's newest compaction.
 pub fn undo(file: &mut ThreadFile) -> Result<Undone, String> {
-    if file.pending.take().is_some() {
+    if let Some(p) = file.pending.as_mut() {
+        if p.in_flight {
+            if p.undo {
+                return Err("This aside's compaction is already undone".into());
+            }
+            p.undo = true;
+            return Ok(Undone::WhileRunning);
+        }
+        file.pending = None;
         return Ok(Undone::Dropped);
     }
     match &mut file.live {
@@ -242,7 +312,126 @@ mod tests {
             turn: "T0042".into(),
             at_ms: 1,
             trigger: "auto-cold".into(),
+            away: 0,
+            in_flight: false,
+            undo: false,
         }
+    }
+
+    fn sent() -> Pending {
+        Pending {
+            in_flight: true,
+            ..pending()
+        }
+    }
+
+    #[test]
+    fn undo_while_the_seeded_question_runs_goes_live_undone() {
+        let mut f = ThreadFile {
+            pending: Some(pending()),
+            ..Default::default()
+        };
+        let (used, changed) = on_send(&mut f, Some("s-old"), Some("u-9"), 0);
+        assert!(changed && f.pending.as_ref().unwrap().in_flight);
+        assert_eq!(undo(&mut f), Ok(Undone::WhileRunning));
+        assert!(undo(&mut f).is_err(), "said once");
+        // The running question answers on its new session.
+        assert!(after_send(&mut f, &used, Some("s-new"), true));
+        assert!(f.pending.is_none());
+        assert!(f.live.as_ref().unwrap().undo, "his Undo is not lost");
+        // The next question goes back to the full session.
+        assert_eq!(
+            on_send(&mut f, Some("s-new"), Some("u-x"), 0).0,
+            Use::UndoTo("s-old".into())
+        );
+    }
+
+    #[test]
+    fn undo_while_a_seeded_question_fails_drops_the_seed() {
+        let mut f = ThreadFile {
+            pending: Some(pending()),
+            ..Default::default()
+        };
+        let (used, _) = on_send(&mut f, Some("s-old"), Some("u-9"), 0);
+        assert_eq!(undo(&mut f), Ok(Undone::WhileRunning));
+        assert!(after_send(&mut f, &used, None, false));
+        assert!(f.live.is_none());
+        assert_eq!(on_send(&mut f, Some("s-old"), Some("u-9"), 0).0, Use::None);
+        assert!(f.pending.is_none());
+    }
+
+    #[test]
+    fn a_failed_seeded_question_is_no_longer_running() {
+        let mut f = ThreadFile {
+            pending: Some(sent()),
+            ..Default::default()
+        };
+        let used = Use::Seed(sent());
+        assert!(after_send(&mut f, &used, Some("s-new"), false));
+        assert!(!f.pending.as_ref().unwrap().in_flight);
+        assert_eq!(undo(&mut f), Ok(Undone::Dropped));
+    }
+
+    #[test]
+    fn a_phone_answer_since_the_compaction_drops_the_seed() {
+        // The away server answers on its own copy: the Mac's session and
+        // its newest reply are unchanged, only the phone's count moved.
+        let mut f = ThreadFile {
+            pending: Some(pending()),
+            ..Default::default()
+        };
+        let (used, changed) = on_send(&mut f, Some("s-old"), Some("u-9"), 1);
+        assert_eq!(used, Use::None);
+        assert!(changed && f.pending.is_none());
+    }
+
+    #[test]
+    fn the_phones_answers_are_counted_for_the_thread_they_continue() {
+        use crate::aside_store::{AwayDoc, AwayThread, AwayTurn};
+        let turn = |answer: &str, asking: Option<&str>| AwayTurn {
+            id: "x".into(),
+            question: "q".into(),
+            answer: answer.into(),
+            asking: asking.map(str::to_string),
+            ..Default::default()
+        };
+        let doc = AwayDoc {
+            threads: vec![
+                AwayThread {
+                    key: "a1".into(),
+                    continues: Some("mac-t".into()),
+                    turns: vec![turn("yes", None), turn("", Some("boot")), turn("no", None)],
+                    ..Default::default()
+                },
+                AwayThread {
+                    key: "a2".into(),
+                    continues: Some("other".into()),
+                    turns: vec![turn("yes", None)],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(away_answers(&doc, "mac-t"), 2);
+        assert_eq!(away_answers(&doc, "none"), 0);
+    }
+
+    #[test]
+    fn a_late_undo_to_a_pruned_session_is_re_made_not_failed() {
+        use crate::agent::aside_pin::{AsidePin, AsidePinRequest, REBASED, resolve};
+        let req = AsidePinRequest {
+            session: Some("s-new".into()),
+            carry: Some("the thread as text".into()),
+            ..Default::default()
+        };
+        let back = undo_request(&req, "s-old");
+        assert_eq!(back.session.as_deref(), Some("s-old"));
+        assert_eq!(back.carry, req.carry);
+        // No session file anywhere (pruned): re-made, its exchanges as text.
+        let r = resolve(&back, Some("chat-0"), None, Path::new("/w"));
+        assert!(matches!(r.pin, AsidePin::Start { .. }), "{:?}", r.pin);
+        assert!(r.use_carry);
+        assert_eq!(r.notice.as_deref(), Some(REBASED));
     }
 
     #[test]
@@ -251,9 +440,9 @@ mod tests {
             pending: Some(pending()),
             ..Default::default()
         };
-        let (used, changed) = on_send(&mut f, Some("s-old"), Some("u-9"));
-        assert_eq!(used, Use::Seed(pending()));
-        assert!(!changed);
+        let (used, changed) = on_send(&mut f, Some("s-old"), Some("u-9"), 0);
+        assert_eq!(used, Use::Seed(sent()));
+        assert!(changed, "marked running");
         let text = wire(&used, "his words");
         assert!(text.starts_with("SEED\n---\n\n") && text.ends_with("his words"));
         assert!(after_send(&mut f, &used, Some("s-new"), true));
@@ -264,7 +453,7 @@ mod tests {
             ("s-old", "s-new")
         );
         // Later questions on the seeded session carry the reminder.
-        let (used, _) = on_send(&mut f, Some("s-new"), Some("u-x"));
+        let (used, _) = on_send(&mut f, Some("s-new"), Some("u-x"), 0);
         let Use::Remind(line) = &used else {
             panic!("{used:?}")
         };
@@ -279,7 +468,7 @@ mod tests {
             pending: Some(pending()),
             ..Default::default()
         };
-        let (used, changed) = on_send(&mut f, Some("s-old"), Some("u-10"));
+        let (used, changed) = on_send(&mut f, Some("s-old"), Some("u-10"), 0);
         assert_eq!(used, Use::None);
         assert!(changed && f.pending.is_none());
         // The phone (or a re-fork) moved the pin to another session.
@@ -287,13 +476,16 @@ mod tests {
             pending: Some(pending()),
             ..Default::default()
         };
-        assert_eq!(on_send(&mut f, Some("s-phone"), Some("u-9")).0, Use::None);
+        assert_eq!(
+            on_send(&mut f, Some("s-phone"), Some("u-9"), 0).0,
+            Use::None
+        );
         // Not a continuation at all.
         let mut f = ThreadFile {
             pending: Some(pending()),
             ..Default::default()
         };
-        assert_eq!(on_send(&mut f, None, None).0, Use::None);
+        assert_eq!(on_send(&mut f, None, None, 0).0, Use::None);
     }
 
     #[test]
@@ -302,8 +494,9 @@ mod tests {
             pending: Some(pending()),
             ..Default::default()
         };
-        let (used, _) = on_send(&mut f, Some("s-old"), Some("u-9"));
-        assert!(!after_send(&mut f, &used, Some("s-new"), false));
+        let (used, _) = on_send(&mut f, Some("s-old"), Some("u-9"), 0);
+        // Changed only by its running mark going off; the seed stays whole.
+        assert!(after_send(&mut f, &used, Some("s-new"), false));
         assert_eq!(f.pending, Some(pending()));
     }
 
@@ -314,21 +507,21 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(undo(&mut f), Ok(Undone::Dropped));
-        assert_eq!(on_send(&mut f, Some("s-old"), Some("u-9")).0, Use::None);
+        assert_eq!(on_send(&mut f, Some("s-old"), Some("u-9"), 0).0, Use::None);
         assert!(undo(&mut f).is_err());
 
         let mut f = ThreadFile {
             pending: Some(pending()),
             ..Default::default()
         };
-        let (used, _) = on_send(&mut f, Some("s-old"), Some("u-9"));
+        let (used, _) = on_send(&mut f, Some("s-old"), Some("u-9"), 0);
         after_send(&mut f, &used, Some("s-new"), true);
         assert_eq!(undo(&mut f), Ok(Undone::NextQuestion));
         assert!(
             f.live_mark("s-new").is_none(),
             "an undone one is not merged"
         );
-        let (used, _) = on_send(&mut f, Some("s-new"), Some("u-x"));
+        let (used, _) = on_send(&mut f, Some("s-new"), Some("u-x"), 0);
         assert_eq!(used, Use::UndoTo("s-old".into()));
         assert_eq!(wire(&used, "w"), "w");
         assert!(after_send(&mut f, &used, Some("s-old"), true));
@@ -341,7 +534,7 @@ mod tests {
             pending: Some(pending()),
             ..Default::default()
         };
-        let (used, _) = on_send(&mut f, Some("s-old"), Some("u-9"));
+        let (used, _) = on_send(&mut f, Some("s-old"), Some("u-9"), 0);
         after_send(&mut f, &used, Some("s-new"), true);
         let m = f.live_mark("s-new").unwrap();
         assert_eq!(

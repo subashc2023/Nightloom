@@ -1000,8 +1000,9 @@ export function autoCompactQueued(chats: string[]): Promise<void> {
   return invoke("auto_compact_queued", { chats });
 }
 
-/** Item 1265g: Undo on a pinned aside's compaction — `dropped` (its seed was not sent yet) or `next-question`. */
-export function asideCompactUndo(chat: string, thread: string): Promise<"dropped" | "next-question"> {
+/** Item 1265g: Undo on a pinned aside's compaction — `dropped` (seed not sent), `while-running` (its seeded message
+ *  runs now: the one after goes back) or `next-question`. */
+export function asideCompactUndo(chat: string, thread: string): Promise<"dropped" | "while-running" | "next-question"> {
   return invoke("aside_compact_undo", { chat, thread });
 }
 

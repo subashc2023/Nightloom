@@ -480,16 +480,38 @@ pub(crate) async fn ask_aside(
                 .and_then(|p| aside_pin::finished_leaf(&p, &workspace, s))
                 .map(|(u, _)| u)
         });
+        // The phone's answers in this thread: the away server answers on
+        // its own copy, never this session file (review of 1265g).
+        let away = match (&record_dir, aside.as_deref(), target.id()) {
+            (Some(dir), Some(key), Some(chat)) => aside_compact::away_answers(
+                &nightloom_service::aside_store::read_away(
+                    &dir.join(nightloom_service::aside_store::AWAY_FILE),
+                    chat,
+                ),
+                key,
+            ),
+            _ => 0,
+        };
         let mut file = ThreadFile::load(tdir);
-        let (used, changed) = aside_compact::on_send(&mut file, cont.as_deref(), leaf.as_deref());
+        let (used, changed) =
+            aside_compact::on_send(&mut file, cont.as_deref(), leaf.as_deref(), away);
         if changed {
             let _ = file.save(tdir);
         }
         match &used {
             Use::Seed(_) => r.pin = AsidePin::Fresh,
+            // A late Undo: the session the compaction left, through the same
+            // resolve as any question — a pruned one is re-made where the
+            // thread branched (its exchanges as text, a notice), never failed.
             Use::UndoTo(from) => {
-                r.pin = AsidePin::Continue {
-                    session: from.clone(),
+                if let Some(req) = &pin {
+                    let projects = nightloom_service::agent::cli_session::projects_dir();
+                    *r = aside_pin::resolve(
+                        &aside_compact::undo_request(req, from),
+                        agent.spec().resume.as_deref(),
+                        projects.as_deref(),
+                        &workspace,
+                    );
                 }
             }
             _ => {}

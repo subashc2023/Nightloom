@@ -190,9 +190,11 @@ export function asideCompactToast(stage: string, title: string | null | undefine
 
 /** Item 1265g: what his Undo on an aside's compaction did (`aside_compact_undo`'s answer). */
 export function asideUndoToast(undone: string): string {
-  return undone === "dropped"
-    ? "Undone — the aside continues its full session"
-    : "Undone — the aside's next message goes back to its full session";
+  if (undone === "dropped") return "Undone — the aside continues its full session";
+  // Review of 1265g: Undo pressed while the message that took the summary still runs.
+  if (undone === "while-running")
+    return "Undone — the message running now started from the summary; the aside's next message goes back to its full session";
+  return "Undone — the aside's next message goes back to its full session";
 }
 
 /** Item 1277: the dial's tick — the chat's compaction floor over the window; null when none applies. */
