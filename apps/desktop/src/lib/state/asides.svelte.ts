@@ -20,14 +20,14 @@ import { chatChoice } from "./connection.svelte";
 import { mainReplies, updatesBlock, updatesSince, withUpdates } from "../asideUpdates";
 import { carriedExchanges, endedEmpty, possiblyUnheard } from "../asideStopped";
 import { deliveredNotice } from "../midTurn";
-import { type Segment, app, closeThinking, applyToSegments } from "../state.svelte";
+import { type Segment, app, closeThinking, applyToSegments, chatNameFor } from "../state.svelte";
 import { findCall } from "./segments.svelte";
 import { limitPauseFrom, type LimitPause } from "../limit";
 import { addToast } from "./toasts.svelte";
 import { isMiss, lastPrompt, missToastFor } from "../cacheCost";
 import { missPrice } from "../cacheRates.svelte";
 import { cleanChanges, type AsideChange } from "../asideNotes";
-import { addAsideNote } from "../asideNotes.svelte";
+import { addAsideNote, addSharedChange } from "../asideNotes.svelte";
 import { pickDocuments } from "../pick";
 import { asideTick, scheduleAsideSave } from "../asides.svelte";
 import { noteAsidesMovedOff } from "../asideServer.svelte";
@@ -782,6 +782,8 @@ async function runAsideInner(
     const changes = cleanChanges(res.changes);
     const noteId = changes.length > 0 ? `${thread?.uid ?? "aside"}:${turn.seq}:${Date.now()}` : null;
     if (chat && noteId) addAsideNote(chat, noteId, turn.question || "(attachments)", changes);
+    // Item 1292: and for the other chats of its project, named by this chat.
+    if (chat && noteId) addSharedChange((host ? (host.project ?? (host.open ? app.project?.id : null)) : app.project?.id) ?? null, chat, chatNameFor(chat), true, changes, `shared:${noteId}`);
     const t = live();
     if (!t) {
       // Dismissed or replaced meanwhile. Item 1287: a waiting continuation of the thread ends with it.

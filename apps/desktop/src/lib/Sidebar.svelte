@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hearsOthers, setHearsOthers } from "./asideNotes.svelte";
   // ~~CacheDot before a chat's name (item 1022)~~ — item 1034 (option C): the fuel line carries the cache.
   // ~~FuelLine at the row's right (1034)~~ — item 1051: the context is cells on the second line (CtxCells).
   import CtxCells from "./sidebar/CtxCells.svelte";
@@ -683,6 +684,19 @@
               disabled={!canDeleteChat(T.rowMenu.s.id)}
               onclick={(e) => T.rowSubClick(e, "project")}
             >Move to project <span class="row-key">▸</span></button>
+          {/if}
+          {#if app.project}
+            {@const hears = hearsOthers(T.rowMenu.s.id)}
+            <!-- Item 1292: on by default; off, this chat's messages carry no other chat's changes. -->
+            <button
+              role="menuitem"
+              use:tip={hears ? "Its messages stop carrying what other chats in this project changed" : "Its next messages tell it what other chats in this project change from now on"}
+              onclick={() => {
+                const id = T.rowMenu?.s.id;
+                if (id) setHearsOthers(id, !hears);
+                T.rowMenu = null;
+              }}>{hears ? "Don't share other chats' changes with this chat" : "Share other chats' changes with this chat"}</button
+            >
           {/if}
           {#if T.rowMenu.s.mode !== "incognito" && T.rowMenu.s.mode !== "ephemeral"}
             <button

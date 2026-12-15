@@ -6,6 +6,22 @@
  * the window only, as its asides are (blocker 217).
  */
 import { loadNotes, noteText, saveNotes, type AsideChange, type PendingAsideNote } from "./asideNotes";
+import {
+  addShared,
+  dropShared,
+  loadPrefs,
+  loadShared,
+  markTold,
+  pendingFor,
+  prune,
+  savePrefs,
+  saveShared,
+  setSharing,
+  sourceWords,
+  type PendingShared,
+  type SharedNote,
+  type SharePrefs,
+} from "./sharedChanges";
 
 function store(): Storage | null {
   return typeof localStorage === "undefined" ? null : localStorage;
@@ -36,22 +52,105 @@ export function addAsideNote(chat: string, id: string, question: string, changes
   save();
 }
 
+/** Item 1292: other chats' changes, by project (`sharedChanges.ts`). */
+export const shared: { notes: SharedNote[]; prefs: SharePrefs } = $state({
+  notes: prune(loadShared(store() ?? { getItem: () => null }), Date.now()),
+  prefs: loadPrefs(store() ?? { getItem: () => null }),
+});
+
+function saveSharedNow(): void {
+  const s = store();
+  if (!s) return;
+  saveShared($state.snapshot(shared.notes) as SharedNote[], s);
+  savePrefs($state.snapshot(shared.prefs) as SharePrefs, s);
+}
+
+/** A chat's turn or aside changed files: kept for its project's other chats.
+ *  A private chat's are never shared (its own asides' notes stay its own). */
+export function addSharedChange(
+  project: string | null,
+  source: string,
+  sourceName: string,
+  aside: boolean,
+  changes: AsideChange[],
+  id = `${source}:${aside ? "aside" : "turn"}:${Date.now()}`,
+  at = Date.now(),
+): void {
+  if (!project || !source || changes.length === 0 || skipChat(source)) return;
+  shared.notes = addShared(prune(shared.notes, at), { id, project, source, sourceName, aside, changes, at });
+  saveSharedNow();
+}
+
+/** What `chat` would hear with its next message: its asides' notes, then other chats'. */
+export function pendingForChat(chat: string | null, project: string | null): { own: PendingAsideNote[]; others: PendingShared[] } {
+  return {
+    own: chat ? (pendingNotes[chat] ?? []) : [],
+    others: pendingFor(shared.notes, shared.prefs, chat, project, Date.now()),
+  };
+}
+
+/** His × on one pending change: never carried by `chat`'s next message. */
+export function dropPendingChange(chat: string, kind: "own" | "shared", id: string, path: string): void {
+  if (kind === "shared") {
+    shared.notes = dropShared(shared.notes, chat, id, path);
+    saveSharedNow();
+    return;
+  }
+  const list = pendingNotes[chat];
+  if (!list) return;
+  const next = list
+    .map((n) => (n.id === id ? { ...n, changes: n.changes.filter((c) => c.path !== path) } : n))
+    .filter((n) => n.changes.length > 0);
+  if (next.length > 0) pendingNotes[chat] = next;
+  else delete pendingNotes[chat];
+  save();
+}
+
+/** The per-chat switch: whether `chat` hears other chats' changes (on by default). */
+export function hearsOthers(chat: string | null): boolean {
+  return !chat || !shared.prefs.off.includes(chat);
+}
+
+export function setHearsOthers(chat: string, on: boolean): void {
+  shared.prefs = setSharing(shared.prefs, chat, on, Date.now());
+  saveSharedNow();
+}
+
 /** The block for `chat`'s message now going out, and the notes it carries
  *  (taken off the pending list; `restoreAsideNotes` puts them back when
- *  nothing was sent). Null when no aside of it changed anything. */
-export function takeAsideNote(chat: string | null): { text: string; notes: PendingAsideNote[] } | null {
+ *  nothing was sent). Null when no aside of it changed anything and (item
+ *  1292) no other chat of `project` did. */
+export function takeAsideNote(
+  chat: string | null,
+  project: string | null = null,
+): { text: string; notes: PendingAsideNote[]; shared: string[] } | null {
   if (!chat) return null;
-  const notes = pendingNotes[chat];
-  if (!notes || notes.length === 0) return null;
-  const text = noteText(notes);
+  const notes = pendingNotes[chat] ?? [];
+  const others = pendingFor(shared.notes, shared.prefs, chat, project, Date.now());
+  if (notes.length === 0 && others.length === 0) return null;
+  const text = noteText(
+    notes,
+    others.map((o) => ({ from: sourceWords(o.note), changes: o.changes })),
+  );
   const taken = $state.snapshot(notes) as PendingAsideNote[];
-  delete pendingNotes[chat];
-  save();
-  return text ? { text, notes: taken } : null;
+  const ids = others.map((o) => o.note.id);
+  if (notes.length > 0) {
+    delete pendingNotes[chat];
+    save();
+  }
+  if (ids.length > 0) {
+    shared.notes = markTold(shared.notes, chat, ids);
+    saveSharedNow();
+  }
+  return text ? { text, notes: taken, shared: ids } : null;
 }
 
 /** A send refused before anything went: its notes wait again, ahead of any newer. */
-export function restoreAsideNotes(chat: string, notes: PendingAsideNote[]): void {
+export function restoreAsideNotes(chat: string, notes: PendingAsideNote[], sharedIds: readonly string[] = []): void {
+  if (sharedIds.length > 0) {
+    shared.notes = markTold(shared.notes, chat, sharedIds, false);
+    saveSharedNow();
+  }
   if (notes.length === 0) return;
   const newer = (pendingNotes[chat] ?? []).filter((n) => !notes.some((m) => m.id === n.id));
   pendingNotes[chat] = [...notes, ...newer];

@@ -71,6 +71,7 @@
   import { asideWarmKey, handedOffOff, holdPress, holdTail, isKeeping, isOn, switchLabel, switchTitle, touchedUntil } from "./keepWarm";
   import { holdKeepWarm, keepWarm, loadKeepWarm, setKeepWarm } from "./keepWarm.svelte";
   import KeepWarmHold from "./KeepWarmHold.svelte";
+  import PendingChanges from "./PendingChanges.svelte";
   import { thinkingToggleDead } from "./activity";
   // Item 1135: the "math" switch and the sum test the maths bar defers to.
   import { sumAnswers, sumShown, toggleSumAnswers } from "./sumPrefs.svelte";
@@ -4756,6 +4757,8 @@
 >
   <!-- Item 1071: the drag bar moved from the composer's top edge to its own lane right over the box (above the card,
        under every banner and chip) — see `grip-lane` before `.card`. -->
+  <!-- Item 1292: what the next message tells this chat changed beside it, each with its ×. -->
+  {#if !aside && app.activeSessionId}<PendingChanges chat={app.activeSessionId} project={app.project?.id ?? null} />{/if}
   {#if !aside && app.activeSessionId}
     <!-- The chat's preview (item 430): its dev server, up between messages. -->
     <PreviewChip chat={app.activeSessionId} />

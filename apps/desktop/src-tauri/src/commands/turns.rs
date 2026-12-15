@@ -454,11 +454,20 @@ pub(crate) async fn send_agent(
     }
     // Item 1043: the turn's own project, for the away push at its end.
     let away_project = turn_project.clone();
+    // Item 1292: what this turn changes on disk, for the project's other
+    // chats — its edit calls from the stream, and a look at the workspace
+    // (taken beside the turn, never ahead of it) for its shell commands.
+    let changes_workspace = agent.spec().workspace.clone();
+    let before_look = {
+        let at = changes_workspace.clone();
+        tokio::task::spawn_blocking(move || nightloom_service::aside_changes::Snapshot::take(&at))
+    };
     let env = DesktopTurnEnv {
         app: &app,
         state: &state,
         turn_project,
         timing: timing.clone(),
+        changes: std::sync::Mutex::new(nightloom_service::aside_changes::Collector::new()),
     };
     let end = run_agent_turn(
         AgentTurnRun {
@@ -479,6 +488,17 @@ pub(crate) async fn send_agent(
     // Item 1043: a marked chat's log goes up to the away server seconds
     // after its turn ends (whichever way it ended), not at the next pass.
     crate::away::after_turn(&app, away_project.as_deref());
+    // Item 1292: the files this turn changed go to the window (whichever way
+    // it ended — they changed all the same), off the turn's return path.
+    let collector = env.changes.into_inner().unwrap_or_default();
+    emit_chat_changes(
+        app.clone(),
+        chat_id.clone(),
+        away_project.clone(),
+        changes_workspace,
+        before_look,
+        collector,
+    );
     // Item 872 (845 review finding 11): his stage clicks this message
     // carried are given back for Home's next look when the model never
     // read it — the turn failed outright, stopped in the council (no chair
@@ -725,11 +745,62 @@ pub(crate) struct DesktopTurnEnv<'a> {
     turn_project: Option<String>,
     /// Begun at `send_agent`'s first line (item 256).
     timing: Arc<nightloom_service::turn_timing::TurnTiming>,
+    /// Item 1292: the turn's edit and shell calls, for what it changed.
+    changes: std::sync::Mutex<nightloom_service::aside_changes::Collector>,
+}
+
+/// Item 1292: one chat turn's changed files, for its project's other chats
+/// (`chat-changes`; the window keeps them until each chat's next message).
+#[derive(Serialize, Clone)]
+struct ChatChanges {
+    chat: String,
+    project: Option<String>,
+    changes: Vec<nightloom_service::aside_changes::Change>,
+}
+
+/// The look after (only when the turn ran a shell command), the list, and
+/// the event — spawned, so the turn returns as it would without it.
+fn emit_chat_changes(
+    app: AppHandle,
+    chat: String,
+    project: Option<String>,
+    workspace: std::path::PathBuf,
+    before: tokio::task::JoinHandle<Option<nightloom_service::aside_changes::Snapshot>>,
+    collector: nightloom_service::aside_changes::Collector,
+) {
+    use nightloom_service::aside_changes::Snapshot;
+    tauri::async_runtime::spawn(async move {
+        let before = before.await.ok().flatten();
+        let after = match (&before, collector.ran_shell()) {
+            (Some(_), true) => {
+                let at = workspace.clone();
+                tokio::task::spawn_blocking(move || Snapshot::take(&at))
+                    .await
+                    .ok()
+                    .flatten()
+            }
+            _ => None,
+        };
+        let changes = collector.finish(&workspace, before.as_ref().zip(after.as_ref()));
+        if !changes.is_empty() {
+            let _ = app.emit(
+                "chat-changes",
+                ChatChanges {
+                    chat,
+                    project,
+                    changes,
+                },
+            );
+        }
+    });
 }
 
 #[async_trait::async_trait]
 impl TurnEnv for DesktopTurnEnv<'_> {
     fn event(&self, chat: &str, event: &TurnEvent) {
+        if let Ok(mut c) = self.changes.lock() {
+            c.on_event(event);
+        }
         let _ = self.app.emit("turn-event", ChatEvent::new(chat, event));
     }
 

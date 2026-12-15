@@ -13,6 +13,8 @@
 
   let { rows, keep = null }: { rows: NoteRow[]; keep?: string | null } = $props();
   const files = $derived(rows.reduce((n, r) => n + r.changes.length, 0));
+  // Item 1292: other chats' rows ride the same note.
+  const others = $derived(rows.some((r) => r.from));
   let localOpen = $state(false);
   const open = $derived(keep === null ? localOpen : keptGet(`${keep}|asidenote`, false));
   function flip(): void {
@@ -26,15 +28,15 @@
     class="aside-note-chip"
     aria-expanded={open}
     onclick={flip}
-    use:tip={open ? "Fold the list away" : "Nightloom told the main chat what your asides changed — show the files"}
+    use:tip={open ? "Fold the list away" : others ? "Nightloom told this chat what changed beside it — show the files" : "Nightloom told the main chat what your asides changed — show the files"}
   >
-    <span class="aside-note-mark mono">NL</span>{chipWords(files)}<span class="aside-note-caret">{open ? "▴" : "▾"}</span>
+    <span class="aside-note-mark mono">NL</span>{chipWords(files, others)}<span class="aside-note-caret">{open ? "▴" : "▾"}</span>
   </button>
   {#if open}
     <ul class="aside-note-list">
       {#each rows as r, i (i)}
         <li>
-          <span class="aside-note-q">“{r.question}”</span>
+          {#if r.from}<span class="aside-note-q">{r.from}</span>{:else}<span class="aside-note-q">“{r.question}”</span>{/if}
           {#each r.changes as c, j (j)}<span class="aside-note-file mono">{c}</span>{/each}
         </li>
       {/each}

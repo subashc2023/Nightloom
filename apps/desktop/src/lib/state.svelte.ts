@@ -204,10 +204,10 @@ import { missPrice } from "./cacheRates.svelte";
 import { cacheBuiltWith, cacheLoss, kindAtCache } from "./cache";
 import { inViewLane } from "./viewLane";
 import { pickDocuments } from "./pick";
-import { withNote } from "./asideNotes";
+import { cleanChanges, withNote } from "./asideNotes";
 import { loadNoteDrafts, noteDraftsWriter, type DraftBase } from "./noteDraftStore";
 import { saveDelay } from "./drafts.svelte";
-import { restoreAsideNotes, takeAsideNote } from "./asideNotes.svelte";
+import { addSharedChange, restoreAsideNotes, takeAsideNote } from "./asideNotes.svelte";
 import { restoreDismiss, takeDismissNote } from "./askDismiss.svelte";
 import { resolveAsideApproval } from "./asideAsk.svelte";
 import { loadCentreMode, loadNeedsSeen, type CentreMode } from "./oneButton";
@@ -1144,6 +1144,11 @@ export async function init(): Promise<void> {
     if (t) asidePhase(t, e.payload.phase);
   });
   await listen<string>("turn-notice", (e) => addToast(e.payload));
+  // Item 1292: a chat's turn changed files — kept for its project's other chats.
+  await listen<{ chat: string; project: string | null; changes: unknown }>("chat-changes", (e) => {
+    const { chat, project } = e.payload;
+    addSharedChange(project ?? null, chat, chatNameFor(chat), false, cleanChanges(e.payload.changes));
+  });
   // A chat named itself (nightshift backlog 209): the list re-reads its titles.
   await listen<{ chat: string; title: string }>("chat-titled", () => void refreshSessions());
   // The Mac came back from sleep (nightshift backlog 101): `sleepWatch`
@@ -2292,6 +2297,13 @@ export async function sendQueuedInBackground(
  * with `refusedTo`, hands the reason to the caller, who keeps the words
  * (a scheduled message goes back to waiting). `true` when sent.
  */
+/** Item 1292: a chat's name for another chat's note — its listed title,
+ *  else its background row's, else its first words. */
+export function chatNameFor(chat: string): string {
+  const s = app.sessions.find((x) => x.id === chat);
+  return s?.title ?? app.background[chat]?.name ?? s?.first_user?.split("\n")[0]?.slice(0, 60) ?? "";
+}
+
 export async function runInChat(
   id: string,
   q: QueuedMessage,
@@ -2310,7 +2322,8 @@ export async function runInChat(
   // end of the message (past the cached prefix).
   // Item 1032: a question he dismissed rides it too, before the asides' block (which ends the message).
   const dismissNote = takeDismissNote(id);
-  const asideNote = takeAsideNote(id);
+  // Item 1292: and what other chats of its project changed, in the same block.
+  const asideNote = takeAsideNote(id, project);
   const text = withNote(withNote(q.text, dismissNote?.text ?? ""), asideNote?.text ?? "");
   const turn: TurnCtx = { chat: id, detached: true, key: newTurnKey(), contextLimit: ended.contextLimit, pendingKey: null, choice: ended.choice };
   const mine: SessionEvent = {
@@ -2364,7 +2377,7 @@ export async function runInChat(
     failed = String(e);
     // Item 775: a failed send may not have reached the chat — its notes
     // wait again (told twice is harmless; never told is the harm).
-    if (asideNote) restoreAsideNotes(id, asideNote.notes);
+    if (asideNote) restoreAsideNotes(id, asideNote.notes, asideNote.shared);
     if (dismissNote) restoreDismiss(id, dismissNote.rec);
   }
   // Refused before anything was sent (the chat not loaded, or its project
@@ -2893,7 +2906,8 @@ async function sendAgent(
   // Item 1032: a question he dismissed, told as dismissed (not answered) — before the asides' block.
   const dismissNote = takeDismissNote(noteChat);
   if (dismissNote) text = withNote(text, dismissNote.text);
-  const asideNote = takeAsideNote(noteChat);
+  // Item 1292: and what other chats of its project changed, in the same block.
+  const asideNote = takeAsideNote(noteChat, target ? target.project : (app.project?.id ?? null));
   if (asideNote) text = withNote(text, asideNote.text);
   // Item 699: the replies the log holds now — the turn's first round is
   // the next one, whose read the cache-miss toast tests at the turn's end.
@@ -3003,7 +3017,7 @@ async function sendAgent(
   } catch (e) {
     failed = String(e);
     // Item 775: as `runInChat` — a failed send's notes wait again.
-    if (asideNote && noteChat) restoreAsideNotes(noteChat, asideNote.notes);
+    if (asideNote && noteChat) restoreAsideNotes(noteChat, asideNote.notes, asideNote.shared);
     if (dismissNote && noteChat) restoreDismiss(noteChat, dismissNote.rec);
     if (turn.detached) {
       endBackground(turn, failed, null);
