@@ -63,6 +63,10 @@ const DECISIONS: Record<string, string> = {
   // ~~"gap: composerChips"~~ — item 1192c (blocker 2501): the aside's box draws the chat's cap chip, read-only.
   "lib/Composer.svelte: !aside && app.activeSessionId > TurnCapChip": "counterpart: lib/Composer.svelte :: <TurnCapChip plain={classic()} readonly />",
   // ~~"n/a: see each component below"~~ — item 1192
+  // Item 1292: the pending-changes strip (× per change) — the chat's and the aside thread's.
+  "lib/Composer.svelte: !aside && app.activeSessionId > PendingChanges": "counterpart: lib/Composer.svelte :: aside={{ uid: aside.uid, since: aside.turns[0]?.startedAt ?? 0 }}",
+  "lib/Composer.svelte: aside && !aside.draft && aside.uid && (asideChat ?? app.activeSessionId)": "branch",
+  "lib/Composer.svelte: aside && !aside.draft && aside.uid && (asideChat ?? app.activeSessionId) > PendingChanges": "counterpart: lib/Composer.svelte :: <PendingChanges chat={app.activeSessionId}",
   "lib/Composer.svelte: else of aside": "branch",
   // ~~"n/a: an icon inside the chat's own controls below"~~ — item 1192
   "lib/Composer.svelte: else of aside > Icon": "within: lib/Composer.svelte: else of aside",

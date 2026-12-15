@@ -60,16 +60,34 @@ export function changeWords(c: AsideChange): string {
   return c.how === "shell" ? `${p} (changed by a shell command)` : `${p} (edited)`;
 }
 
-/** The block the main chat's next message ends with, or "" when no aside changed anything. */
-export function noteText(notes: readonly PendingAsideNote[]): string {
+/** One other chat's changes for the note (item 1292): who, and what. */
+export interface SharedRow {
+  /** `chat "BlueDot"` or `an aside of chat "BlueDot"` (`sharedChanges.sourceWords`). */
+  from: string;
+  changes: AsideChange[];
+}
+
+/** The block the main chat's next message ends with, or "" when no aside
+ *  changed anything and (item 1292) no other chat of its project did. */
+export function noteText(notes: readonly PendingAsideNote[], shared: readonly SharedRow[] = []): string {
   const live = notes.filter((n) => n.changes.length > 0);
-  if (live.length === 0) return "";
+  const others = shared.filter((r) => r.changes.length > 0);
+  if (live.length === 0 && others.length === 0) return "";
+  const asides =
+    live.length === 0
+      ? ""
+      : live.length === 1
+        ? "an aside the user asked beside this chat"
+        : `${live.length} asides the user asked beside this chat`;
   const head =
-    live.length === 1
-      ? "Nightloom note: since your last turn, an aside the user asked beside this chat changed files:"
-      : `Nightloom note: since your last turn, ${live.length} asides the user asked beside this chat changed files:`;
+    others.length === 0
+      ? `Nightloom note: since your last turn, ${asides} changed files:`
+      : live.length === 0
+        ? "Nightloom note: since your last turn, other chats in this project changed files:"
+        : `Nightloom note: since your last turn, ${asides} and other chats in this project changed files:`;
   const rows = live.map((n) => `- aside "${questionHead(n.question)}": ${n.changes.map(changeWords).join(", ")}`);
-  return [ASIDE_NOTE_OPEN, head, ...rows, "Re-read these before relying on their earlier contents.", ASIDE_NOTE_CLOSE].join("\n");
+  const otherRows = others.map((r) => `- ${r.from} changed: ${r.changes.map(changeWords).join(", ")}`);
+  return [ASIDE_NOTE_OPEN, head, ...rows, ...otherRows, "Re-read these before relying on their earlier contents.", ASIDE_NOTE_CLOSE].join("\n");
 }
 
 /** His words with the block put at their end, past the cached prefix. */
@@ -81,12 +99,15 @@ export function withNote(text: string, note: string): string {
 /** One aside's row read back out of a message. */
 export interface NoteRow {
   question: string;
+  /** Item 1292: another chat's row — who made it (`chat "X"`); no question. */
+  from?: string;
   /** Each change as the note worded it, the backticks off. */
   changes: string[];
 }
 
 const BLOCK = new RegExp(`(?:\\n\\n)?${ASIDE_NOTE_OPEN}\\n([\\s\\S]*?)\\n${ASIDE_NOTE_CLOSE}\\s*$`);
 const ROW = /^- aside "(.*)": (.*)$/;
+const SHARED_ROW = /^- ((?:an aside of )?chat ".*") changed: (.*)$/;
 
 /** Split a message's text into his words and the note's rows (null: no note). */
 export function splitAsideNote(text: string): { text: string; rows: NoteRow[] | null; files: number } {
@@ -95,10 +116,11 @@ export function splitAsideNote(text: string): { text: string; rows: NoteRow[] | 
   const rows: NoteRow[] = [];
   for (const line of m[1]!.split("\n")) {
     const r = ROW.exec(line);
-    if (!r) continue;
+    const o = r ? null : SHARED_ROW.exec(line);
+    if (!r && !o) continue;
     // A comma inside a path's backticks is the path's, not a separator.
-    const changes = (r[2]!.match(/`[^`]*`(?: \([^)]*\))?/g) ?? []).map((s) => s.replace(/`/g, ""));
-    rows.push({ question: r[1]!, changes });
+    const changes = ((r ?? o)![2]!.match(/`[^`]*`(?: \([^)]*\))?/g) ?? []).map((s) => s.replace(/`/g, ""));
+    rows.push(r ? { question: r[1]!, changes } : { question: "", from: o![1]!, changes });
   }
   return { text: text.slice(0, m.index), rows, files: rows.reduce((n, r) => n + r.changes.length, 0) };
 }
@@ -114,8 +136,10 @@ export function changesLine(changes: readonly AsideChange[], waiting: boolean): 
     : `${what} — the main chat was told of these changes with its next message`;
 }
 
-/** The chip's words: "carries N aside changes". */
-export function chipWords(files: number): string {
+/** The chip's words: "carries N aside changes" (item 1292: "N changes"
+ *  when other chats' are among them). */
+export function chipWords(files: number, others = false): string {
+  if (others) return `carries ${files} ${files === 1 ? "change" : "changes"} from beside this chat`;
   return `carries ${files} aside ${files === 1 ? "change" : "changes"}`;
 }
 

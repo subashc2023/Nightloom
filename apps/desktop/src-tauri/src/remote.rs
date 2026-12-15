@@ -517,6 +517,35 @@ impl DesktopHost {
         .flatten()
     }
 
+    /// Item 1292 review: the project `chat` itself lives in — the open one
+    /// when its log is in the open folder, else the project whose folder
+    /// holds it; `None` with no project, or found nowhere. Unlike
+    /// `project_of`, the open project is named too.
+    async fn own_project(&self, chat: &str) -> Option<String> {
+        let state = self.state_of();
+        let (active, projects) = {
+            let ws = state.workspaces.lock().await;
+            (
+                ws.active.as_ref().map(|p| p.id.clone()),
+                ws.registry.projects(),
+            )
+        };
+        let open_dir = state.log_dir().await;
+        let chat = chat.to_string();
+        crate::blocking(move || -> Result<Option<String>, String> {
+            if store::find_by_prefix(&open_dir, &chat).is_ok() {
+                return Ok(active);
+            }
+            Ok(projects
+                .into_iter()
+                .find(|p| store::find_by_prefix(&p.session_dir(), &chat).is_ok())
+                .map(|p| p.id))
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
     /// A window call addressed to one chat: `chat` and its project (when
     /// not the open one) go with `body`.
     async fn call_chat(
@@ -1039,6 +1068,34 @@ impl Host for DesktopHost {
 
     async fn asides(&self, chat: &str) -> Result<Vec<serde_json::Value>, String> {
         from_json(DesktopHost::asides(self, chat).await?)
+    }
+
+    /// Item 1292: the window's pending changes for the chat (or a thread).
+    async fn pending_changes(
+        &self,
+        chat: &str,
+        req: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        // Review should-fix: the rows are the chat's own project's, looked up
+        // here — never the phone's `req.project`.
+        let project = self.own_project(chat).await;
+        self.call(
+            "remote-pending-changes",
+            serde_json::json!({ "chat": chat, "req": req, "project": project }),
+            READ_WAIT,
+        )
+        .await
+    }
+
+    /// Item 1292: his × from the phone, dropped in the window's store.
+    async fn drop_change(&self, chat: &str, req: serde_json::Value) -> Result<(), String> {
+        self.call(
+            "remote-drop-change",
+            serde_json::json!({ "chat": chat, "req": req }),
+            READ_WAIT,
+        )
+        .await
+        .map(|_| ())
     }
 
     async fn usage(&self) -> Result<api::UsageReply, String> {

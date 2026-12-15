@@ -194,6 +194,7 @@
   import NightshiftSheet from "./NightshiftSheet.svelte";
   import FeedbackSheet from "./FeedbackSheet.svelte";
   import AsideSheet from "./AsideSheet.svelte";
+  import PendingPhone from "./PendingPhone.svelte";
   import BatchRows from "./BatchRows.svelte";
   import { asideRunsOf, runsFor, type BatchRun } from "../lib/batchRun";
   import CouncilSheet from "./CouncilSheet.svelte";
@@ -5270,6 +5271,8 @@
             {/each}
           </div>
         {/if}
+        <!-- Item 1292: what the next message tells this chat changed beside it, each with its ×. -->
+        {#if chatId !== null}<PendingPhone {client} chat={chatId} project={sendProject} tick={rows.length + (liveHere ? 1 : 0)} />{/if}
         <div class="composer">
           {#if fil && chatId === null && rows.length === 0 && !liveHere}
             <!-- Item 1065, New chat 1: what the chat starts with, as chips on the box; each opens its row in the card above,
@@ -5663,7 +5666,9 @@
             oncopy={copy}
             {toolBox}
             waitCard={asideCard}
-          />
+          >
+            {#snippet pending()}<PendingPhone {client} chat={chatId} project={sendProject} aside="next" tick={(asides[chatId ?? ""]?.answer?.length ?? 0) > 0 ? 1 : 0} />{/snippet}
+          </AsideSheet>
         {:else if sheet === "rules"}
           {@const key = chatId ?? ""}
           {@const via = sameHost ? client : chatClient}

@@ -21,6 +21,8 @@
  * call that changed no log and raised a toast is a refusal, and the
  * toast's words are the phone's sentence.
  */
+import { dropPendingChange, hearsOthers, pendingRows, type PendingRow } from "./asideNotes.svelte";
+import { asideRecipient } from "./sharedChanges";
 import { activeCompact, compactBlock, compactNow, compactShown, compacting, hasAgentSession, undoCompact } from "./compactCc.svelte";
 import { contextOf as usageContext } from "./warmWrap";
 import { invoke } from "@tauri-apps/api/core";
@@ -1096,6 +1098,42 @@ export interface RemoteSendPayload {
  * them, as the composer sends them — refused rather than queued while the
  * chat runs a turn, since the Mac's queue holds text (the phone keeps it).
  */
+/** Item 1292: the phone's ask for a chat's pending changes; `aside: "next"`
+ *  asks for the thread a phone question would continue (`startAside`'s rule:
+ *  the newest answered composer thread). */
+export interface PendingReq {
+  project?: string | null;
+  aside?: "next" | null;
+}
+
+/** The rows, and whether the chat hears other chats' changes at all. For
+ *  "next" with no thread to continue: none (a new thread's first question
+ *  carries what the chat itself has not heard; its strip is the chat's). */
+/** `project` is the chat's own, looked up by the host from where the chat
+ *  lives (review should-fix, 2026-12-15) — never the phone's `req.project`. */
+export function phonePending(chat: string, req: PendingReq | null, project: string | null): { rows: PendingRow[]; sharing: boolean } {
+  const sharing = hearsOthers(chat);
+  if (req?.aside !== "next") return { rows: pendingRows(chat, project), sharing };
+  const on = [...asidesOf(chat)].reverse().find((a) => a.quote === null && !a.draft && a.turns.some((t) => t.partial.trim())) ?? null;
+  if (!on?.uid) return { rows: [], sharing };
+  return { rows: pendingRows(chat, project, { uid: on.uid, since: on.turns[0]?.startedAt ?? 0 }), sharing };
+}
+
+/** Item 1292 review: his × from the phone. The recipient must be the URL's
+ *  chat or one of its own aside threads (`aside:<uid>`), never another
+ *  chat's; a 775 note ("own") is keyed by the chat itself. */
+export function phoneDrop(chat: string, req: { recipient?: unknown; kind?: unknown; note?: unknown; path?: unknown } | null): void {
+  const r = req ?? {};
+  if (typeof r.recipient !== "string" || typeof r.note !== "string" || typeof r.path !== "string") throw new Error("no change named");
+  const kind = r.kind === "own" ? "own" : "shared";
+  const recipient = r.recipient;
+  const ok =
+    recipient === chat ||
+    (kind === "shared" && asidesOf(chat).some((a) => !!a.uid && asideRecipient(a.uid) === recipient));
+  if (!ok) throw new Error("that change is not this chat's");
+  dropPendingChange(recipient, kind, r.note, r.path);
+}
+
 export async function runSend(p: RemoteSendPayload): Promise<"sent" | "queued"> {
   // ~~Item 1120 (contract): a ChatGPT chat is Mac-only; the phone shows its
   // transcript and a send is refused in one line, before anything opens.~~
@@ -1275,6 +1313,22 @@ export async function installRemoteHandlers(): Promise<void> {
     const { id, chat } = e.payload;
     void answer(id, async () => asideRows(chat));
   });
+  // Item 1292: the phone's strip — what the chat's next message (or a thread's next question) tells it changed beside
+  // it, and his × on one of them. The rows and the store are this window's (the Mac app closed, the phone has none).
+  await listen<{ id: number; chat: string; req: PendingReq | null; project?: string | null }>("remote-pending-changes", (e) => {
+    const { id, chat, req, project } = e.payload;
+    void answer(id, async () => phonePending(chat, req, project ?? null));
+  });
+  await listen<{ id: number; chat: string; req: { recipient?: unknown; kind?: unknown; note?: unknown; path?: unknown } | null }>(
+    "remote-drop-change",
+    (e) => {
+      const { id, chat, req } = e.payload;
+      void answer(id, async () => {
+        phoneDrop(chat, req);
+        return {};
+      });
+    },
+  );
   // Wave 5: Dream and Capture from the phone; the palette and the pause
   // for `/api/state`.
   await listen<{ id: number; kind: PassKind }>("remote-pass", (e) => {

@@ -45,7 +45,10 @@ pub(crate) async fn send(
 
     // Item 1043: a provider turn runs in the open project, read before the
     // chat's lock (the order `log_dir` takes them in).
-    let away_project = state.active().await.map(|p| p.id);
+    let active_project = state.active().await;
+    let away_project = active_project.as_ref().map(|p| p.id.clone());
+    // Item 1292: the open project's folder, where the file tools work.
+    let changes_workspace = active_project.and_then(|p| p.workspace);
     let log_dir = state.log_dir().await;
     let pending = *state.pending_mode.lock().await;
     let pending_kind = *state.pending_kind.lock().await;
@@ -88,7 +91,14 @@ pub(crate) async fn send(
 
     // Each event names its chat (A4), as the agent engine's do: the window
     // routes a turn running off screen to its own tab.
+    // Item 1292: what this turn changes on disk, for the project's other chats.
+    let before_look = changes_workspace.clone().map(|at| {
+        tokio::task::spawn_blocking(move || nightloom_service::aside_changes::Snapshot::take(&at))
+    });
+    let span = changes_workspace.as_deref().map(TurnSpan::begin);
+    let mut collector = nightloom_service::aside_changes::Collector::new();
     let mut on_event = |e: TurnEvent| {
+        collector.on_event(&e);
         let _ = app.emit("turn-event", ChatEvent::new(&chat_id, &e));
     };
     let input = TurnInput {
@@ -106,6 +116,18 @@ pub(crate) async fn send(
     // Item 1043: its chat goes up to the away server soon after, as an
     // agent turn's does.
     crate::away::after_turn(&app, away_project.as_deref());
+    // Item 1292: its changed files, for the project's other chats.
+    if let (Some(ws), Some(span)) = (changes_workspace, span) {
+        emit_chat_changes(
+            app.clone(),
+            chat_id.clone(),
+            away_project.clone(),
+            ws,
+            before_look,
+            collector,
+            span,
+        );
+    }
     // On the transition only, which needs no flag to remember: a log seals
     // once, and a turn that sealed it looks from here exactly like one that
     // did not. There is no stderr behind this window for the notice to go to,
@@ -454,11 +476,21 @@ pub(crate) async fn send_agent(
     }
     // Item 1043: the turn's own project, for the away push at its end.
     let away_project = turn_project.clone();
+    // Item 1292: what this turn changes on disk, for the project's other
+    // chats — its edit calls from the stream, and a look at the workspace
+    // (taken beside the turn, never ahead of it) for its shell commands.
+    let changes_workspace = agent.spec().workspace.clone();
+    let before_look = {
+        let at = changes_workspace.clone();
+        tokio::task::spawn_blocking(move || nightloom_service::aside_changes::Snapshot::take(&at))
+    };
+    let span = TurnSpan::begin(&changes_workspace);
     let env = DesktopTurnEnv {
         app: &app,
         state: &state,
         turn_project,
         timing: timing.clone(),
+        changes: std::sync::Mutex::new(nightloom_service::aside_changes::Collector::new()),
     };
     let end = run_agent_turn(
         AgentTurnRun {
@@ -479,6 +511,18 @@ pub(crate) async fn send_agent(
     // Item 1043: a marked chat's log goes up to the away server seconds
     // after its turn ends (whichever way it ended), not at the next pass.
     crate::away::after_turn(&app, away_project.as_deref());
+    // Item 1292: the files this turn changed go to the window (whichever way
+    // it ended — they changed all the same), off the turn's return path.
+    let collector = env.changes.into_inner().unwrap_or_default();
+    emit_chat_changes(
+        app.clone(),
+        chat_id.clone(),
+        away_project.clone(),
+        changes_workspace,
+        Some(before_look),
+        collector,
+        span,
+    );
     // Item 872 (845 review finding 11): his stage clicks this message
     // carried are given back for Home's next look when the model never
     // read it — the turn failed outright, stopped in the council (no chair
@@ -725,11 +769,112 @@ pub(crate) struct DesktopTurnEnv<'a> {
     turn_project: Option<String>,
     /// Begun at `send_agent`'s first line (item 256).
     timing: Arc<nightloom_service::turn_timing::TurnTiming>,
+    /// Item 1292: the turn's edit and shell calls, for what it changed.
+    changes: std::sync::Mutex<nightloom_service::aside_changes::Collector>,
+}
+
+/// Item 1292: one chat turn's changed files, for its project's other chats
+/// (`chat-changes`; the window keeps them until each chat's next message).
+#[derive(Serialize, Clone)]
+struct ChatChanges {
+    chat: String,
+    project: Option<String>,
+    changes: Vec<nightloom_service::aside_changes::Change>,
+}
+
+/// Item 1292 review: every chat turn's span in its workspace, so one
+/// turn's shell look knows when another chat's turn wrote there meanwhile.
+static TURN_SPANS: std::sync::Mutex<nightloom_service::aside_changes::TurnSpans> =
+    std::sync::Mutex::new(nightloom_service::aside_changes::TurnSpans::new());
+
+/// One chat turn's span, begun beside its before-look; ended by
+/// [`emit_chat_changes`], or on drop when the turn left early.
+pub(crate) struct TurnSpan(Option<u64>);
+
+impl TurnSpan {
+    pub(crate) fn begin(workspace: &Path) -> Self {
+        let now = nightloom_service::aside_changes::now_ns();
+        let mut t = TURN_SPANS.lock().unwrap_or_else(|p| p.into_inner());
+        Self(Some(t.begin(workspace, now)))
+    }
+
+    /// Ends it now: the other chats' turns that ran beside it.
+    fn finish(mut self) -> Vec<(u128, u128)> {
+        let Some(id) = self.0.take() else {
+            return Vec::new();
+        };
+        let now = nightloom_service::aside_changes::now_ns();
+        let mut t = TURN_SPANS.lock().unwrap_or_else(|p| p.into_inner());
+        t.end(id, now)
+    }
+}
+
+impl Drop for TurnSpan {
+    fn drop(&mut self) {
+        if let Some(id) = self.0.take() {
+            let now = nightloom_service::aside_changes::now_ns();
+            let mut t = TURN_SPANS.lock().unwrap_or_else(|p| p.into_inner());
+            let _ = t.end(id, now);
+        }
+    }
+}
+
+/// The look after (only when the turn ran a shell command), the list, and
+/// the event — spawned, so the turn returns as it would without it.
+/// Every engine's turn ends here (Claude Code, the API engine, Codex, Gemini).
+/// A shell call that overlapped another chat's turn in the same workspace
+/// is credited only with files its command names (review nit, 1291's rule).
+pub(crate) fn emit_chat_changes(
+    app: AppHandle,
+    chat: String,
+    project: Option<String>,
+    workspace: std::path::PathBuf,
+    before: Option<tokio::task::JoinHandle<Option<nightloom_service::aside_changes::Snapshot>>>,
+    collector: nightloom_service::aside_changes::Collector,
+    span: TurnSpan,
+) {
+    use nightloom_service::aside_changes::Snapshot;
+    let busy = span.finish();
+    tauri::async_runtime::spawn(async move {
+        let before = match before {
+            Some(b) => b.await.ok().flatten(),
+            None => None,
+        };
+        let after = match (&before, collector.ran_shell()) {
+            (Some(_), true) => {
+                let at = workspace.clone();
+                tokio::task::spawn_blocking(move || Snapshot::take(&at))
+                    .await
+                    .ok()
+                    .flatten()
+            }
+            _ => None,
+        };
+        let changes = collector.finish_beside(
+            &workspace,
+            before.as_ref().zip(after.as_ref()),
+            nightloom_service::aside_changes::now_ns(),
+            &busy,
+        );
+        if !changes.is_empty() {
+            let _ = app.emit(
+                "chat-changes",
+                ChatChanges {
+                    chat,
+                    project,
+                    changes,
+                },
+            );
+        }
+    });
 }
 
 #[async_trait::async_trait]
 impl TurnEnv for DesktopTurnEnv<'_> {
     fn event(&self, chat: &str, event: &TurnEvent) {
+        if let Ok(mut c) = self.changes.lock() {
+            c.on_event(event);
+        }
         let _ = self.app.emit("turn-event", ChatEvent::new(chat, event));
     }
 

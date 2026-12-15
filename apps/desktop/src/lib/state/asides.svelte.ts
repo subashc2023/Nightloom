@@ -20,14 +20,14 @@ import { chatChoice } from "./connection.svelte";
 import { mainReplies, updatesBlock, updatesSince, withUpdates } from "../asideUpdates";
 import { carriedExchanges, endedEmpty, possiblyUnheard } from "../asideStopped";
 import { deliveredNotice } from "../midTurn";
-import { type Segment, app, closeThinking, applyToSegments } from "../state.svelte";
+import { type Segment, app, closeThinking, applyToSegments, chatNameFor } from "../state.svelte";
 import { findCall } from "./segments.svelte";
 import { limitPauseFrom, type LimitPause } from "../limit";
 import { addToast } from "./toasts.svelte";
 import { isMiss, lastPrompt, missToastFor } from "../cacheCost";
 import { missPrice } from "../cacheRates.svelte";
 import { cleanChanges, type AsideChange } from "../asideNotes";
-import { addAsideNote } from "../asideNotes.svelte";
+import { addAsideNote, addSharedChange, markAsideTold, takeAsideShared } from "../asideNotes.svelte";
 import { pickDocuments } from "../pick";
 import { asideTick, scheduleAsideSave } from "../asides.svelte";
 import { noteAsidesMovedOff } from "../asideServer.svelte";
@@ -528,7 +528,11 @@ export async function askAside(
   // apart. The backend is 081's, untouched.
   const words = q || ATTACHMENTS_ONLY;
   const from = own?.parent ?? parent;
-  const carried = from ? asideCarryText({ quote, parent: from }, [], words) : quote ? asideQuestion(quote, words) : words;
+  // Item 1292: what other chats of its project changed that its chat had not heard (the fork never knew) — at the
+  // end, on the wire only; marked heard by the thread once it exists.
+  const others = takeAsideShared(host.chat, hostProject(host), null, Date.now());
+  const sharedNote = others ? `\n\n${others.text}` : "";
+  const carried = (from ? asideCarryText({ quote, parent: from }, [], words) : quote ? asideQuestion(quote, words) : words) + sharedNote;
   const seq = ++asideSeq;
   const turn: AsideTurn = { seq, question: q, partial: "", answer: null, error: null, cancelled: false, cacheRead: 0, startedAt: Date.now() };
   // Item 1265: a Claude Code aside is pinned where it branches — the chat's last finished reply, or (item 1220) the
@@ -542,7 +546,7 @@ export async function askAside(
     const replies = mainReplies(hev.events, hev.busy);
     const tokens = lastPrompt(hev.events);
     const base = own?.cli?.baseSession ?? ask.parent?.cli?.session ?? undefined;
-    const bare = quote ? asideQuestion(quote, words) : words;
+    const bare = (quote ? asideQuestion(quote, words) : words) + sharedNote;
     sent = from && !base ? carried : bare;
     const req: AsidePinRequest = { main_tokens: tokens, base_tokens: tokens };
     if (base) req.base_session = base;
@@ -576,7 +580,28 @@ export async function askAside(
       cli.baseTokens = pin.tokens;
     } else if (cli.baseTokens != null) pin.req.base_tokens = cli.baseTokens;
   }
-  await runAside(turn, sent, thread, chips, ask.council ?? null, pin, host);
+  if (others) {
+    ensureAsideUid(thread);
+    if (thread.uid) markAsideTold(thread.uid, others.ids);
+  }
+  try {
+    await runAside(turn, sent, thread, chips, ask.council ?? null, pin, host);
+  } catch (e) {
+    if (others && thread.uid) markAsideTold(thread.uid, others.ids, false);
+    throw e;
+  }
+}
+
+/** Item 1292: a chat's project for its asides' strip — its known home, else the open project's for the open chat. */
+export function asideChatProject(chat: string): string | null {
+  const h = chatHome.get(chat);
+  if (h) return h.project;
+  return chat === app.activeSessionId ? (app.project?.id ?? null) : null;
+}
+
+/** Item 1292: an aside's chat's project — its own when known, else the open one's for the open chat. */
+function hostProject(host: AsideHost): string | null {
+  return (host.project ?? (host.open ? app.project?.id : null)) ?? null;
 }
 
 /** Item 1265: a branch of `p` starts from `p`'s own session and has seen what `p` had seen of the main chat. */
@@ -782,6 +807,8 @@ async function runAsideInner(
     const changes = cleanChanges(res.changes);
     const noteId = changes.length > 0 ? `${thread?.uid ?? "aside"}:${turn.seq}:${Date.now()}` : null;
     if (chat && noteId) addAsideNote(chat, noteId, turn.question || "(attachments)", changes);
+    // Item 1292: and for the other chats of its project, named by this chat.
+    if (chat && noteId) addSharedChange(host ? hostProject(host) : (app.project?.id ?? null), chat, chatNameFor(chat), true, changes, `shared:${noteId}`);
     const t = live();
     if (!t) {
       // Dismissed or replaced meanwhile. Item 1287: a waiting continuation of the thread ends with it.
@@ -999,7 +1026,10 @@ export async function followUpAside(question: string, thread: Aside | null = nul
   // Item 1054: the thread's question he dismissed (its card's X) — the follow-up ends with the chat's note
   // (blocker 2379's block), after his words, so the model does not ask it again; the question shown stays his.
   const dismissed = takeDismissNote(asideAskKey(host.chat, a));
-  const note = dismissed ? `\n\n${dismissed.text}` : "";
+  // Item 1292: what other chats of its project changed since it last heard — at the very end, on the wire only.
+  ensureAsideUid(a);
+  const others = takeAsideShared(host.chat, hostProject(host), a.uid ?? null, a.turns[0]?.startedAt ?? Date.now());
+  const note = (dismissed ? `\n\n${dismissed.text}` : "") + (others ? `\n\n${others.text}` : "");
   const words = q || ATTACHMENTS_ONLY;
   // Item 1265 (his decision, 2026-12-14): a pinned thread sends only his words — with the main chat's replies since
   // its mark in front, labelled, when he ticked "add main chat updates" for this message (off by default, cleared
@@ -1040,7 +1070,13 @@ export async function followUpAside(question: string, thread: Aside | null = nul
   if (block) turn.updates = block;
   a.turns.push(turn);
   ask.onPlaced?.();
-  await runAside(turn, sent, a, [...earlier, ...chips], ask.council ?? null, pin, host);
+  try {
+    await runAside(turn, sent, a, [...earlier, ...chips], ask.council ?? null, pin, host);
+  } catch (e) {
+    // Never asked: the changes wait for its next question.
+    if (others && a.uid) markAsideTold(a.uid, others.ids, false);
+    throw e;
+  }
 }
 
 /**

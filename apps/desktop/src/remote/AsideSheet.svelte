@@ -70,8 +70,10 @@
     toolBox?: Snippet<[ToolRow[], string, boolean]>;
     /** Item 1217: the card this aside waits on (a secret it asks for), drawn while it answers. */
     waitCard?: Snippet;
+    /** Item 1292: what the next question tells the aside changed beside it (Remote.svelte's `PendingPhone`). */
+    pending?: Snippet;
   }
-  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, updates = null, onask, onstop, batches = [], onbatchstop = async () => {}, oncopy, toolBox = undefined, waitCard = undefined }: Props = $props();
+  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, updates = null, onask, onstop, batches = [], onbatchstop = async () => {}, oncopy, toolBox = undefined, waitCard = undefined, pending = undefined }: Props = $props();
 
 
   /** Item 1201: an answer's words and calls in the order they happened (the chat's `liveSegments`). Item 1273: and
@@ -263,6 +265,7 @@
     </div>
   {/if}
   {#if batches.length > 0}<BatchRows runs={batches} onstop={onbatchstop} />{/if}
+  {#if pending}{@render pending()}{/if}
   <textarea
     class="as-box"
     bind:this={asBox}

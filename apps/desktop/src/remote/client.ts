@@ -824,6 +824,20 @@ export interface AsideThread {
   turns: { seq: number | null; question: string; answer: string; error?: string | null; cancelled?: boolean; asking?: boolean; segs?: unknown }[];
 }
 
+/** Item 1292: one pending change (the Mac window's `PendingRow`). */
+export interface PendingChangeRow {
+  kind: "own" | "shared";
+  recipient: string;
+  id: string;
+  from: string;
+  path: string;
+}
+
+export interface PendingChanges {
+  rows: PendingChangeRow[];
+  sharing: boolean;
+}
+
 /** An earlier exchange, for the sheet's list. */
 export interface PastAside {
   seq: number | null;
@@ -1653,6 +1667,22 @@ export class Client {
 
   async asides(chat: string): Promise<(AsideThread | AsideRow)[]> {
     return (await this.call(`/chats/${encodeURIComponent(chat)}/asides`)).json();
+  }
+
+  /** Item 1292: what the chat's next message (`aside: "next"`: the aside question's) tells it changed beside it —
+   *  rows from the Mac's window; refused where no window holds them (the Mac app closed). */
+  async pendingChanges(chat: string, project: string | null, aside: "next" | null = null): Promise<PendingChanges> {
+    const body: Record<string, unknown> = { project };
+    if (aside) body.aside = aside;
+    return (await this.call(`/chats/${encodeURIComponent(chat)}/pending-changes`, { method: "POST", body: JSON.stringify(body) })).json();
+  }
+
+  /** Item 1292: his × on one pending change. */
+  async dropChange(chat: string, row: PendingChangeRow): Promise<void> {
+    await this.call(`/chats/${encodeURIComponent(chat)}/pending-changes/drop`, {
+      method: "POST",
+      body: JSON.stringify({ recipient: row.recipient, kind: row.kind, note: row.id, path: row.path }),
+    });
   }
 
   /** `project`: the chat's own (item 300, A13/A29) — the host never
