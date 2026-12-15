@@ -2019,7 +2019,7 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   // Unmounted with an editor open — the pane's active tab became a note,
   // the live tab went to the other pane — the draft is stashed for the
   // next mount on this chat (backlog 137).
-  // Item 1279b: a teardown never throws — `inPane` reads the source, which a stale aside (null for a tick) made
+  // Item 1279b: a teardown never throws — the pane test below reads the source, which a stale aside (null for a tick) made
   // throw while the thread was being torn down, and a throw from a teardown left the aside tab blank.
   onDestroy(() => {
     try {
