@@ -9,6 +9,7 @@ import { liveHost } from "../browse";
 import type { AgentTurnResult, AsideResult, SessionEvent, Usage } from "../types";
 import { chatHome, asideAsking, asideHost, asideStash, followUpAside, type Aside, type AsideHost } from "./asides.svelte";
 import { ensureAsideUid } from "../asides";
+import { releaseSpec } from "../scheduled.svelte";
 import { offReason } from "../engineCaps";
 import { chatHomeOf } from "../chatHomeOf";
 import { type Segment, app, sendUntyped, backgroundName, chatRuns, sendInChat, addToast, turnWasStopped } from "../state.svelte";
@@ -328,6 +329,14 @@ async function goResume(key: string, clicked: boolean): Promise<void> {
 // A hand-off block does not swallow the ask here as it does in a chat: an aside never hands off (item 1277), so its
 // `<handoff>` is plain text, not a next chat's prompt.
 
+/** Item 1287 (review): an aside entry that sent, went or lost its time lets its chat's kept agent spec go — unless
+ *  something else still wants it (another waiting entry of that chat, an aside's or its own, or a scheduled
+ *  message: `releaseSpec` asks `wantSpec`). Called after the entry left `resumes` or its time was cleared. */
+function releaseAsideSpec(r: ChatResume | undefined | null): void {
+  const chat = r?.aside?.chat;
+  if (chat) releaseSpec(chat);
+}
+
 /** The aside thread with stable id `uid`, in the open chat's cards or any stashed chat's (loaded at launch). */
 export function findAsideByUid(uid: string): Aside | null {
   const a = app.asides.find((x) => x.uid === uid);
@@ -383,9 +392,11 @@ export function noteAsideTurnEnd(
     armResumes();
     return;
   }
-  if (resumes[key]) {
+  const gone = resumes[key];
+  if (gone) {
     delete resumes[key];
     armResumes();
+    releaseAsideSpec(gone);
   }
 }
 
@@ -399,6 +410,7 @@ export function asideResumeClick(a: Pick<Aside, "uid"> | null): void {
     r.at = null;
     delete r.note;
     armResumes();
+    releaseAsideSpec(r);
     return;
   }
   const delay = r.pause ? resumeDelayMs(r.pause) : 0;
@@ -408,6 +420,8 @@ export function asideResumeClick(a: Pick<Aside, "uid"> | null): void {
   }
   r.at = Date.now() + delay;
   armResumes();
+  // Its time is set again: its chat's spec is kept for it, as at the ask.
+  if (r.aside?.chat && asideHost(findAsideByUid(r.aside.uid)).engine === "claude-code") void api.reserveChatAgent(r.aside.chat, true).catch(() => {});
 }
 
 /** Drop the thread's entry (his Ask again on its limit card takes over). */
@@ -417,6 +431,7 @@ export function dropAsideResume(a: Pick<Aside, "uid"> | null): void {
   delete resumes[r.chat];
   resumeLog(`dropped ${r.chat.slice(0, 14)} his click`);
   armResumes();
+  releaseAsideSpec(r);
 }
 
 /** Send an aside's entry now: its words as the thread's next message, in its own chat, whatever is open. */
@@ -428,6 +443,7 @@ async function goAsideResume(key: string, r: ChatResume, clicked: boolean): Prom
     delete resumes[key];
     resumeLog(`dropped ${key.slice(0, 14)} its aside is closed`);
     armResumes();
+    releaseAsideSpec(r);
     if (clicked) addToast("The aside to continue is closed.");
     return;
   }
@@ -461,6 +477,10 @@ async function goAsideResume(key: string, r: ChatResume, clicked: boolean): Prom
     if (!resumes[key]) resumes[key] = { ...r, at: null, note: t.error };
     resumeLog(`refused ${key.slice(0, 14)} ${t.error.slice(0, 80)}`);
     armResumes();
+  } else if (!resumes[key]) {
+    // Sent (and its answer asked nothing more): the spec kept for it goes, as a chat's scheduled message's does.
+    // Refused, it stays for his retry, as a chat's does.
+    releaseAsideSpec(r);
   }
 }
 

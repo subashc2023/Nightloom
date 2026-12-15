@@ -263,3 +263,71 @@ describe("1287: the reply draws the tag as a labelled note, never bare words", (
     expect(renderReply('Use `<continue-later at="reset">x</continue-later>` in a reply.')).not.toContain("continue-note");
   });
 });
+
+const { releaseSpec } = await import("./scheduled.svelte");
+const reserves = (keep: boolean) => calls.filter((c) => c.cmd === "reserve_chat_agent" && c.args.chat === "chat-b" && c.args.keep === keep);
+
+describe("1287 review: the chat's agent spec kept for an aside continuation is let go when it leaves", () => {
+  it("sent, answered with no new ask: released", async () => {
+    await askedOffScreen();
+    expect(reserves(true)).toHaveLength(1);
+    resumes[KEY]!.at = Date.now() - 1000;
+    limitWakeDue();
+    await settle();
+    expect(resumes[KEY]).toBeUndefined();
+    expect(reserves(false)).toHaveLength(1);
+  });
+
+  it("sent, and the answer asks again: kept", async () => {
+    await askedOffScreen();
+    resumes[KEY]!.at = Date.now() - 1000;
+    answers.push({ answer: ASK });
+    limitWakeDue();
+    await settle();
+    expect(resumes[KEY]?.at).not.toBeNull();
+    expect(reserves(false)).toHaveLength(0);
+  });
+
+  it("dropped (aside closed), cancelled, or ended by his own message: released", async () => {
+    await askedOffScreen();
+    asideStash.set("chat-b", []);
+    resumes[KEY]!.at = Date.now() - 1000;
+    limitWakeDue();
+    await settle();
+    expect(reserves(false)).toHaveLength(1);
+
+    calls.length = 0;
+    const a = await askedOffScreen();
+    asideResumeClick(a);
+    expect(reserves(false)).toHaveLength(1);
+
+    calls.length = 0;
+    await askedOffScreen();
+    await followUpAside("never mind", asideOf("chat-b", 1)!);
+    expect(resumes[KEY]).toBeUndefined();
+    expect(reserves(false)).toHaveLength(1);
+  });
+
+  it("refused (not sent): kept for his retry", async () => {
+    await askedOffScreen();
+    resumes[KEY]!.at = Date.now() - 1000;
+    answers.push({ throw: "Not sent — this aside's chat is in a project Nightloom has not opened since launch" });
+    limitWakeDue();
+    await settle();
+    expect(reserves(false)).toHaveLength(0);
+  });
+
+  it("the chat's own scheduled message leaving does not let the spec go while an aside continuation waits", async () => {
+    await askedOffScreen();
+    releaseSpec("chat-b");
+    expect(reserves(false)).toHaveLength(0);
+    // A second aside of the same chat waiting keeps it when the first goes.
+    asideStash.set("chat-b", [thread(1), thread(3)]);
+    answers.push({ answer: ASK });
+    await followUpAside("q", asideOf("chat-b", 3)!);
+    await followUpAside("stop", asideOf("chat-b", 1)!);
+    expect(resumes[KEY]).toBeUndefined();
+    expect(resumes[asideResumeKey("uid-3")]).toBeDefined();
+    expect(reserves(false)).toHaveLength(0);
+  });
+});
