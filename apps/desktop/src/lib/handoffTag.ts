@@ -146,6 +146,20 @@ export function extractHandoff(reply: string): string | null {
   return text ? text : null;
 }
 
+/**
+ * Item 1277 (his "it's an aside, and therefore shouldn't even be able to hand off"): an aside's reply draws no
+ * "Next chat's prompt" card. A `<handoff>` block (or item 583's fenced fallback under a hand-off heading) a model
+ * writes there anyway becomes its plain text, drawn as any other paragraph. A text with no hand-off comes back as
+ * it was; a text whose tokens do not rebuild it exactly loses only the tag lines.
+ */
+export function plainHandoffs(text: string): string {
+  if (!text.includes(HANDOFF_OPEN) && !FALLBACK_TITLE.test(text)) return text;
+  const tokens = promoteFallback(reader.lexer(text));
+  if (!tokens.some((t) => t.type === "handoff")) return text;
+  if (tokens.map((t) => t.raw).join("") !== text) return text.replace(/^ {0,3}<\/?handoff>[ \t]*$/gm, "");
+  return tokens.map((t) => (t.type === "handoff" ? `${(t as HandoffToken).text}\n\n` : t.raw)).join("");
+}
+
 /** Collapse runs of white space, for comparing a paragraph with a hand-off prompt. */
 function squash(s: string): string {
   return s.replace(/\s+/g, " ").trim();
