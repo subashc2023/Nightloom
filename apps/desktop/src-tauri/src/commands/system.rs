@@ -13,6 +13,14 @@ pub(crate) struct BuildStamp {
     exe_modified: Option<String>,
 }
 
+/// Item 1283: the Mac's 1-minute load average, for the line a turn shows while
+/// its CLI starts slowly ("Starting Claude Code — the Mac is busy (load 190)");
+/// `None` where it cannot be read.
+#[tauri::command]
+pub(crate) fn load_average() -> Option<f64> {
+    crate::startup_log::load_1m()
+}
+
 #[tauri::command]
 pub(crate) fn build_stamp() -> BuildStamp {
     BuildStamp {

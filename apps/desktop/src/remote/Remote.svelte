@@ -5,6 +5,7 @@
   import { BY_HOME_TIP } from "../lib/homeRoutes";
   import { adoptsRead, holdsEnded } from "../lib/turnEndView";
   import { rereadUntilHeld } from "./endedRead";
+  import { startingNote } from "../lib/startingNote";
   import { takeBlockKey } from "../lib/codeBlockKeys";
   /**
    * The phone page (nightshift backlog 091, Shape B; redesigned in item 246
@@ -887,7 +888,23 @@
   });
   const fiveHour = $derived(usage?.plan.five_hour ?? null);
   const busyHere = $derived(remote.busy && !readOnly && sameHost && chatId !== null && chatId === remote.active_chat);
-
+  // Item 1283: when the chat on screen was first seen busy with nothing streamed — the starting line's clock, ticking
+  // each second only while it waits.
+  let busySince = $state<number | null>(null);
+  let startTick = $state(Date.now());
+  $effect(() => {
+    const quiet = busyHere && live === null;
+    if (!quiet) {
+      busySince = null;
+      return;
+    }
+    if (busySince === null) busySince = Date.now();
+    const id = setInterval(() => (startTick = Date.now()), 1_000);
+    return () => clearInterval(id);
+  });
+  const startingHere = $derived(
+    busyHere && live === null ? startingNote({ since: busySince, now: startTick, started: null, load: null, on: "phone" }) : null,
+  );
   /** Item 1014: the pill says the rail's model (what the next send uses) in short — "haiku 5.5", never cut to
    *  "claude-hai"; the newest reply's model only until the rail is read, or when the rail is on the default. */
   const pillFull = $derived(shortModel(rail?.model) || lastModel || (rail ? "default" : "Model"));
@@ -5026,7 +5043,8 @@
           {:else if !live.text && live.tools.length === 0}<span class="thinking"><i></i><i></i><i></i></span>{/if}
         </div>
       {:else if busyHere}
-        <div class="turn note">A turn is running on {hostWord}</div>
+        <!-- Item 1283: a slow start says what it waits on (~~only "A turn is running" for 70 s~~). -->
+        <div class="turn note" data-starting={startingHere ? "" : undefined}>{startingHere ?? `A turn is running on ${hostWord}`}</div>
       {/if}
 
       {#if limitHere}

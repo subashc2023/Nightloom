@@ -1,0 +1,31 @@
+/**
+ * Item 1283 (Nightloom under load), fix 5: what a turn waits on before its first streamed event, in one short line.
+ * Under load the Claude Code process took 70 s to start (turn-timing: init +73 s), and all the screen showed was the
+ * moon — read as a hang. Past `STARTING_AFTER_MS` with nothing streamed the line says what it waits on, and that the
+ * Mac is busy when its load says so (`BUSY_LOAD`, the 1-minute load the heavy-job gate also uses).
+ */
+export const STARTING_AFTER_MS = 8_000;
+export const BUSY_LOAD = 16;
+
+export interface StartingFacts {
+  /** When the turn (or the aside's exchange) was sent; null: not known, no line. */
+  since: number | null;
+  now: number;
+  /** `false`: the CLI has not reported its start yet (its init line); `true`: it has (no line — the model is
+   *  answering, and the moon says so); `null`: this source cannot tell (an aside) — the line says "Waiting for". */
+  started: boolean | null;
+  /** The Mac's 1-minute load, or null when not read (yet). */
+  load: number | null;
+  /** Where the line is read: "phone" adds "on the Mac". */
+  on?: "mac" | "phone";
+}
+
+/** The line, or null while the wait is short, the CLI has started, or nothing is known. */
+export function startingNote(f: StartingFacts): string | null {
+  if (f.since === null || f.started === true) return null;
+  if (f.now - f.since < STARTING_AFTER_MS) return null;
+  const what = f.started === false ? "Starting Claude Code" : "Waiting for Claude Code";
+  const where = f.on === "phone" ? " on the Mac" : "";
+  const busy = f.load !== null && f.load >= BUSY_LOAD ? ` — the Mac is busy (load ${Math.round(f.load)})` : "";
+  return `${what}${where}${busy}`;
+}
