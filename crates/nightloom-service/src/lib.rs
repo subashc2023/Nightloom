@@ -15,6 +15,7 @@ pub mod aside_changes;
 pub mod aside_store;
 pub mod attach;
 pub mod auto_compact;
+pub mod batch;
 pub mod bitwarden;
 pub mod bitwarden_unlock;
 pub mod cache_miss;

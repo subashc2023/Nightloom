@@ -1425,6 +1425,13 @@ fn main() {
     if argv.first().map(String::as_str) == Some(nightloom_service::door::cli::DESKTOP_FLAG) {
         std::process::exit(nightloom_service::door::cli::run_blocking(&argv[1..]));
     }
+    // `nightloom-desktop --batch run | estimate | status | stop …` (nightshift
+    // item 1278): one prompt template over a file of rows, on one model,
+    // from a terminal or a chat's shell; `--detach` restarts this binary
+    // with the same words in its own session. Opens no window.
+    if argv.first().map(String::as_str) == Some(nightloom_service::batch::cli::DESKTOP_FLAG) {
+        std::process::exit(nightloom_service::batch::cli::run_blocking(&argv[1..]));
+    }
     // `nightloom-desktop --evidence-check <request.json> [--root <dir>]
     // [--out <dir>] [--fetched <dir>]` (nightshift item 798): an evidence
     // table's quote check for a night, which has no Nightloom chat to call

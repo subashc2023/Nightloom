@@ -98,6 +98,14 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// One prompt template over every row of a JSONL or CSV file, on one
+    /// model, in parallel (nightshift item 1278). `nightloom batch help`
+    /// says the rest. Parsed by `nightloom_service::batch::cli`.
+    #[command(disable_help_flag = true)]
+    Batch {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// The Claude Code `PreToolUse` hook behind the desktop's Ask position
     /// (nightshift backlog 084): reads the CLI's JSON on stdin, answers
     /// from the ask directory, prints one line. Hidden, and here for the
@@ -139,6 +147,16 @@ async fn main() -> Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("no Nightloom home — set HOME or NIGHTLOOM_HOME"))?;
             let out = nightloom_service::door::cli::run(&config, &args).await;
             std::process::exit(nightloom_service::door::cli::finish(out));
+        }
+        Some(Command::Batch { args }) => {
+            let config = nightloom_service::project::config_dir();
+            let (code, text) = nightloom_service::batch::cli::run(config.as_deref(), &args).await;
+            if code == 1 {
+                eprintln!("{text}");
+            } else {
+                println!("{text}");
+            }
+            std::process::exit(code);
         }
         Some(Command::Serve(args)) => serve::run(args).await,
         Some(Command::JobsKnock(args)) => serve::knock(args),
