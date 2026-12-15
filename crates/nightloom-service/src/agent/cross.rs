@@ -1429,12 +1429,12 @@ pub fn fold_since_in(dir: &Path, events: &[nightloom_core::SessionEvent], now_ms
 }
 
 /// The runs a turn folds: those in `dir` that ended at or after `since_ms`
-/// and were called by one of `by` (or name no caller). Empty `by` takes
-/// every run.
+/// and name no caller or one of `by`. An empty `by` (a turn that has no
+/// session id yet) takes the untagged runs only — never an aside's.
 pub fn fold_runs(dir: &Path, since_ms: i64, by: &[&str]) -> Vec<nightloom_core::HelperRun> {
     spend_since(dir, since_ms)
         .into_iter()
-        .filter(|s| by.is_empty() || s.by.as_deref().is_none_or(|b| by.contains(&b)))
+        .filter(|s| s.by.as_deref().is_none_or(|b| by.contains(&b)))
         .map(|s| nightloom_core::HelperRun {
             engine: s.engine,
             model: s.model,
@@ -1450,13 +1450,29 @@ pub fn fold_runs(dir: &Path, since_ms: i64, by: &[&str]) -> Vec<nightloom_core::
 /// At a turn's end, on every engine (blocker 2694): record what its helpers
 /// spent ([`fold_runs`]) on the chat's log after its last reply, where the
 /// reply's cost chip reads it on the Mac and the phone. Nothing is recorded
-/// when no helper ran. Returns the runs recorded.
+/// when no helper ran, nor when the turn drew no reply (its last message is
+/// his): no chip would show it, and the runs stay for the next turn's fold,
+/// which starts at the last reply. Returns the runs recorded.
 pub fn fold_into(
     session: &mut nightloom_core::Session,
     dir: &Path,
     since_ms: i64,
     by: &[&str],
 ) -> Vec<nightloom_core::HelperRun> {
+    use nightloom_core::SessionEvent as E;
+    let replied = session
+        .events()
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            E::AssistantMessage { .. } => Some(true),
+            E::UserMessage { .. } => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false);
+    if !replied {
+        return Vec::new();
+    }
     let runs = fold_runs(dir, since_ms, by);
     if !runs.is_empty() {
         session.record(nightloom_core::SessionEvent::HelperSpend {
@@ -1693,6 +1709,21 @@ mod tests {
         record_spend_by(&dir, &o, Some("aside"));
         o.engine = CrossEngine::ChatGpt;
         record_spend_by(&dir, &o, None);
+        // His message with no reply yet: nothing is recorded, the runs wait.
+        assert!(fold_into(&mut s, &dir, since, &["main"]).is_empty());
+        assert!(
+            !s.events()
+                .iter()
+                .any(|e| matches!(e, SessionEvent::HelperSpend { .. }))
+        );
+        // No session id yet: the untagged run only, never the aside's.
+        assert_eq!(
+            fold_runs(&dir, since, &[])
+                .iter()
+                .map(|r| r.engine.as_str())
+                .collect::<Vec<_>>(),
+            ["chatgpt"]
+        );
         s.record_assistant("m", Vec::new(), None, Usage::default());
         let runs = fold_into(&mut s, &dir, since, &["main"]);
         // Its own and the untagged one; never the aside's.

@@ -512,7 +512,13 @@ pub(crate) async fn ask_aside(
         _ => None,
     };
     // Blocker 2694: where its helpers' spend lands — its seat when pinned.
-    let helpers_dir = seat.as_ref().map(|s| s.dir.clone()).or(record_dir.clone());
+    // A holding aside asked while the chat's turn runs finds no `record_dir`
+    // (the chat is locked): its agent's own settings name the folder.
+    let helpers_dir = seat
+        .as_ref()
+        .map(|s| s.dir.clone())
+        .or(record_dir.clone())
+        .or_else(|| chat_dir_of(agent.spec()));
     let _seated = seat.as_ref().map(|s| {
         Seated::register(
             seq,
