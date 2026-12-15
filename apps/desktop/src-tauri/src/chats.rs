@@ -425,14 +425,15 @@ impl Chats {
     /// once with every event recorded so far.
     pub fn read(&self, id: &str) -> Option<Result<Vec<SessionEvent>, TurnRunning>> {
         let (full, _) = self.find(id)?;
-        Some(self.read_held(&full))
+        self.read_held(&full)
     }
 
     /// Item 1283: the open chat's events, as [`read`](Self::read); empty on
     /// New chat.
     pub fn read_focused(&self) -> Result<Vec<SessionEvent>, TurnRunning> {
         match self.focus() {
-            Some(id) => self.read_held(&id),
+            // The focus is always held; a miss reads as New chat did.
+            Some(id) => self.read_held(&id).unwrap_or(Ok(Vec::new())),
             None => Ok(Vec::new()),
         }
     }
@@ -441,18 +442,25 @@ impl Chats {
     /// `None` when it is not held.
     pub fn read_last_turn(&self) -> Option<Result<Vec<SessionEvent>, TurnRunning>> {
         let id = self.last_turn()?;
-        if !self.inner().held.contains_key(&id) {
-            return None;
-        }
-        Some(self.read_held(&id))
+        self.read_held(&id)
     }
 
-    fn read_held(&self, id: &str) -> Result<Vec<SessionEvent>, TurnRunning> {
+    /// `None` when the chat's published events are gone (let go by a prune
+    /// between the caller's lookup and this one): the caller reads the disk
+    /// — ~~an empty list~~ (review 2026-12-15, should-fix B).
+    ///
+    /// Copied first, the turn checked after (review should-fix A): a turn
+    /// takes its mark before it records anything, so a copy that holds any
+    /// of a turn's record also sees its mark here — ~~checked, then copied~~,
+    /// where a turn starting between the two returned his message mid-turn
+    /// and the background-turn read drew it twice.
+    fn read_held(&self, id: &str) -> Option<Result<Vec<SessionEvent>, TurnRunning>> {
+        let published = self.inner().published.get(id).cloned()?;
+        let events = published.events();
         if self.turn_runs(id) {
-            return Err(TurnRunning);
+            return Some(Err(TurnRunning));
         }
-        let published = self.inner().published.get(id).cloned();
-        Ok(published.map(|p| p.events()).unwrap_or_default())
+        Some(Ok(events))
     }
 
     /// The chat the latest turn ran in.
@@ -565,6 +573,27 @@ mod tests {
         // Another chat's turn refuses nothing here.
         let _other = chats.begin_turn("another-chat");
         assert!(chats.read(&id).unwrap().is_ok());
+    }
+
+    /// Review 2026-12-15 (should-fix A, B): a record made under a turn's
+    /// mark is never returned, and a chat whose published events are gone
+    /// reads as not held (`None`: the command reads the disk), never empty.
+    #[test]
+    fn a_read_never_returns_a_turns_record_nor_an_empty_list_for_a_lost_copy() {
+        let chats = Chats::default();
+        let a = chat();
+        let id = a.id.clone();
+        let log = chats.open(a);
+        let mark = chats.begin_turn(&id);
+        log.try_lock().unwrap().record_user("his message");
+        assert!(matches!(chats.read(&id), Some(Err(TurnRunning))));
+        drop(mark);
+        assert_eq!(chats.read(&id).unwrap().unwrap().len(), 2);
+        chats.mark_turn(&id);
+        chats.inner().published.remove(&id);
+        assert!(chats.read(&id).is_none(), "a lost copy reads the disk");
+        assert!(chats.read_last_turn().is_none());
+        assert!(chats.read_focused().is_ok_and(|e| e.is_empty()));
     }
 
     /// Item 1283: a chat not held is not read here (the command reads its
