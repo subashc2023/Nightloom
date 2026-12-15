@@ -217,9 +217,10 @@ impl HelperCards {
         Self::arm_in(app, chat, dir, Scope::CHAT, cancel)
     }
 
-    /// An aside's (item 1216d): `scope` [`Scope::ALL`] for an aside that
-    /// holds the chat, [`Scope::ASIDES`] for a pinned one that runs beside
-    /// the chat's turn.
+    /// An aside's (item 1216d): `dir` and `scope` from
+    /// [`cross_gate::aside_watch`] — the chat's folder in [`Scope::ALL`] for
+    /// an aside that holds the chat, a pinned one's own seat folder in
+    /// [`Scope::CHAT`] (item 1216e).
     pub(crate) fn arm_in(
         app: &AppHandle,
         chat: &str,

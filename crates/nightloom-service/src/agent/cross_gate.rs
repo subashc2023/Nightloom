@@ -243,6 +243,21 @@ impl Scope {
     }
 }
 
+/// What an aside's helper-card watch covers (item 1216e): `(dir, scope)`
+/// for [`pending_in`]. A pinned aside (`seat` = its own folder,
+/// `<chat dir>/asides/<key>`) runs beside the chat's turn and beside other
+/// pinned asides, so it watches only `<seat>/forks` — one aside ending never
+/// refuses another's waiting call. An aside that holds the chat (`pinned`
+/// false) covers the chat's folder and every aside's. A pinned aside with no
+/// seat has no folder of its own to watch: `None`.
+pub fn aside_watch(chat_dir: &Path, pinned: bool, seat: Option<&Path>) -> Option<(PathBuf, Scope)> {
+    if pinned {
+        seat.map(|s| (s.to_path_buf(), Scope::CHAT))
+    } else {
+        Some((chat_dir.to_path_buf(), Scope::ALL))
+    }
+}
+
 /// The app's side: every call a helper of the chat whose directory is
 /// `chat_dir` waits on, unanswered, whose waiter is alive. Oldest first.
 pub fn pending(chat_dir: &Path) -> Vec<Pending> {
@@ -590,6 +605,48 @@ mod tests {
         assert_eq!(ids(Scope::ASIDES), ["a"]);
         assert_eq!(ids(Scope::ALL), ["a", "t"]);
         assert_eq!(pending(&chat).len(), 1);
+        let _ = std::fs::remove_dir_all(&chat);
+    }
+
+    /// Item 1216e (review of 1216d): two pinned asides answering in one
+    /// chat each watch only their own folder, so aside A ending (its watch
+    /// refuses every call still waiting in its scope) leaves aside B's
+    /// waiting call — and the chat turn's — untouched; a holding aside
+    /// still covers them all.
+    #[test]
+    fn a_pinned_aside_watches_only_its_own_helpers() {
+        let chat = scratch("pinned");
+        let turn = gate_for(&chat.join("forks/r-claude.jsonl"));
+        let (seat_a, seat_b) = (chat.join("asides/a"), chat.join("asides/b"));
+        let ga = gate_for(&seat_a.join("forks/r-chatgpt.jsonl"));
+        let gb = gate_for(&seat_b.join("forks/r-chatgpt.jsonl"));
+        for (g, id) in [(&turn, "t"), (&ga, "a"), (&gb, "b")] {
+            std::fs::create_dir_all(g).unwrap();
+            std::fs::write(ask_path(g, id), serde_json::to_vec(&call(id)).unwrap()).unwrap();
+        }
+        let ids = |w: Option<(PathBuf, Scope)>| -> Vec<String> {
+            let (dir, scope) = w.expect("a watch");
+            let mut v: Vec<String> = pending_in(&dir, scope)
+                .into_iter()
+                .map(|p| p.call.id)
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(ids(aside_watch(&chat, true, Some(&seat_a))), ["a"]);
+        assert_eq!(ids(aside_watch(&chat, true, Some(&seat_b))), ["b"]);
+        assert_eq!(ids(aside_watch(&chat, false, None)), ["a", "b", "t"]);
+        assert_eq!(aside_watch(&chat, true, None), None);
+        // Aside A ends: what its watch's end refuses is only its own.
+        let (dir, scope) = aside_watch(&chat, true, Some(&seat_a)).unwrap();
+        for p in pending_in(&dir, scope) {
+            answer(&p, false, Some(STOPPED.into())).unwrap();
+        }
+        assert_eq!(
+            ids(aside_watch(&chat, false, None)),
+            ["b", "t"],
+            "B's and the turn's still wait"
+        );
         let _ = std::fs::remove_dir_all(&chat);
     }
 

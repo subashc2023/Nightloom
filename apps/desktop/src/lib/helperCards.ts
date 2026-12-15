@@ -19,3 +19,14 @@ export function withdrawnWords(name: string): string {
 export function withoutCard<T extends { id: string }>(list: T[], id: string): T[] {
   return list.filter((r) => r.id !== id);
 }
+
+/** A `withdrawn` nudge applied to the cards up (item 1216e): the cards
+ *  without it, and the note to show — `null` when it was not up, so a
+ *  nudge for a card he never saw says nothing. */
+export function withdraw<T extends { id: string }>(
+  list: T[],
+  n: { id: string; name?: string },
+): { list: T[]; note: string | null } {
+  if (!list.some((r) => r.id === n.id)) return { list, note: null };
+  return { list: withoutCard(list, n.id), note: withdrawnWords(n.name ?? "") };
+}

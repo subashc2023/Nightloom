@@ -180,6 +180,7 @@ pub async fn drive(a: &DriveArgs, gate: &Path, alive: Alive, emit: &mut dyn FnMu
         }
     };
     let mut argv: Vec<&str> = vec!["app-server"];
+    argv.extend(TOOLS_OFF);
     argv.extend(off.iter().map(String::as_str));
     let mut client =
         match Client::spawn(&a.binary, &argv, Some(&a.cwd), &ClientInfo::nightloom()).await {
@@ -295,6 +296,54 @@ pub async fn drive(a: &DriveArgs, gate: &Path, alive: Alive, emit: &mut dyn FnMu
         }
     }
 }
+
+/// Every tool source of a signed-in `codex app-server` that is not a command
+/// or a file change, switched off for a write helper (item 1216e): those
+/// calls would never reach his card. Measured 2026-12-15, codex-cli 0.173.0,
+/// ChatGPT login, empty `codex mcp list`: without these the session offers
+/// the ChatGPT connectors (`mcp__codex_apps__*`, e.g. `plugin_management_
+/// uninstall_app`, `pets_delete_pet`; the `codex_apps` server starts with the
+/// thread), `request_plugin_install`, sub-agents (`collaboration.*`), web
+/// search (`web__run`) and goals; with them only `exec`/`wait` (code mode,
+/// whose nested `exec_command` and `apply_patch` still ask — measured),
+/// `request_user_input` (the driver answers it with an error), `sleep`,
+/// `view_image`, `write_stdin` and the MCP resource readers (no server is
+/// left on). Hooks, image generation and browser/computer use go too.
+/// `code_mode_host` must stay on: off, every command fails (measured). An
+/// unknown feature name stops `app-server` from starting (measured), so a
+/// Codex that renames one refuses the helper rather than run with it on.
+pub const TOOLS_OFF: &[&str] = &[
+    "--disable",
+    "apps",
+    "--disable",
+    "plugins",
+    "--disable",
+    "remote_plugin",
+    "--disable",
+    "tool_suggest",
+    "--disable",
+    "skill_mcp_dependency_install",
+    "--disable",
+    "multi_agent",
+    "--disable",
+    "goals",
+    "--disable",
+    "hooks",
+    "--disable",
+    "image_generation",
+    "--disable",
+    "browser_use",
+    "--disable",
+    "browser_use_external",
+    "--disable",
+    "computer_use",
+    "--disable",
+    "in_app_browser",
+    "-c",
+    "web_search=\"disabled\"",
+    "-c",
+    "agents.enabled=false",
+];
 
 /// The `-c` words that switch off every MCP server Codex would load in
 /// `cwd` (his `config.toml`, a project's), from `codex mcp list --json`.
@@ -804,14 +853,27 @@ mod tests {
             .into_iter()
             .filter_map(|c| c.get("flags").cloned())
             .collect();
-        assert_eq!(
-            flags,
-            vec![json!([
-                "-c",
-                "mcp_servers.files.enabled=false",
-                "-c",
-                "mcp_servers.web-2.enabled=false"
-            ])]
+        let mut want: Vec<&str> = TOOLS_OFF.to_vec();
+        want.extend([
+            "-c",
+            "mcp_servers.files.enabled=false",
+            "-c",
+            "mcp_servers.web-2.enabled=false",
+        ]);
+        assert_eq!(flags, vec![json!(want)]);
+        // Item 1216e: the measured tool sources beyond MCP are off too.
+        for f in [
+            "apps",
+            "plugins",
+            "multi_agent",
+            "hooks",
+            "web_search=\"disabled\"",
+        ] {
+            assert!(want.contains(&f), "{f} is switched off");
+        }
+        assert!(
+            !want.contains(&"code_mode_host"),
+            "commands need the code-mode host"
         );
         assert!(tally(&lines).done && !tally(&lines).is_error, "{lines:?}");
 

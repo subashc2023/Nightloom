@@ -15,3 +15,17 @@ describe("a helper's withdrawn card (item 1216d)", () => {
     expect(WITHDRAWN).toBe("withdrawn");
   });
 });
+
+describe("the phone's withdrawn branch (item 1216e)", () => {
+  it("takes the card down with the note when it is up, and says nothing when it is not", async () => {
+    const { withdraw } = await import("./helperCards");
+    const up = [{ id: "helper:r1:a" }, { id: "x" }];
+    expect(withdraw(up, { id: "helper:r1:a", name: "Edit" })).toEqual({
+      list: [{ id: "x" }],
+      note: "A helper stopped waiting for its edit, so it did not run.",
+    });
+    const none = withdraw(up, { id: "gone" });
+    expect(none.note).toBeNull();
+    expect(none.list).toBe(up);
+  });
+});

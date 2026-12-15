@@ -1224,7 +1224,7 @@ export async function init(): Promise<void> {
       return;
     }
     const name = bg ? backgroundName(bg.session) : bannerChat();
-    notifyNudge(name, n);
+    notifyNudge(name, { chat: n.chat, stage: n.stage });
     if (n.stage === "remind") return;
     if (bg) bg.approvals = bg.approvals.filter((r) => r.id !== n.id);
     else app.pendingApprovals = app.pendingApprovals.filter((r) => r.id !== n.id);

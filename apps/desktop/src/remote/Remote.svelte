@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { WITHDRAWN, withdrawnWords, withoutCard } from "../lib/helperCards";
+  import { WITHDRAWN, withdraw } from "../lib/helperCards";
   import { actToast } from "./uncutNote";
   import { isImeKey } from "../lib/imeKey";
   import { viewable } from "../lib/pictureOpen";
@@ -1284,9 +1284,10 @@
           const n: { id: string; name?: string; stage: "remind" | "set_aside" | "unattended" | "withdrawn" } = JSON.parse(data);
           if (n.stage === WITHDRAWN) {
             // Item 1216d: a helper's card whose helper stopped waiting.
-            if (remote.pending.some((p) => p.id === n.id)) {
-              remote = { ...remote, pending: withoutCard(remote.pending, n.id) };
-              note(withdrawnWords(n.name ?? ""));
+            const w = withdraw(remote.pending, n);
+            if (w.note) {
+              remote = { ...remote, pending: w.list };
+              note(w.note);
             }
           } else if (n.stage === "unattended") {
             // 783's finish: a read-only chat's card in a run nobody was
