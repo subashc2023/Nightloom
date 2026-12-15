@@ -279,6 +279,26 @@ fn without_relay_note(text: &str) -> &str {
     }
 }
 
+/// Whether `text` (a CLI prompt, trimmed) is `wanted` (the log's turn,
+/// trimmed) with only blank-line-separated wire notes before or after it
+/// (item 1264): somewhere `wanted` stands with nothing or whitespace
+/// holding a blank line on each side. Nightloom joins every wire-only note
+/// to his words by `"\n\n"` (`agent_turn`'s wire note, the compact
+/// reminder, the run-log note, the switch note; `hand_off::wire_with`
+/// ends its brief `"\n---\n\n"`).
+fn wire_wrapped(text: &str, wanted: &str) -> bool {
+    if wanted.is_empty() || text.len() <= wanted.len() {
+        return false;
+    }
+    let blank_line = |gap: &str| gap.contains("\n\n") || gap.contains("\n\r\n");
+    text.match_indices(wanted).any(|(at, _)| {
+        let (pre, post) = (&text[..at], &text[at + wanted.len()..]);
+        let before = &pre[pre.trim_end().len()..];
+        let after = &post[..post.len() - post.trim_start().len()];
+        (pre.is_empty() || blank_line(before)) && (post.is_empty() || blank_line(after))
+    })
+}
+
 /// The `version` of a node line as `(major, rest)`, or `None` when it is
 /// not a dotted number.
 fn major_of(version: &str) -> Option<&str> {
@@ -502,7 +522,7 @@ impl CliSession {
                 let wanted = text.trim();
                 let expected = prompts.len() as isize - 1 - *from_last as isize;
                 if let Some(&i) = usize::try_from(expected).ok().and_then(|p| prompts.get(p))
-                    && self.prompt_reads(i, wanted)
+                    && self.prompt_reads_wrapped(i, wanted)
                 {
                     return Ok(vec![i]);
                 }
@@ -517,11 +537,7 @@ impl CliSession {
                 // is not the turn meant, and a wrong Remove loses context
                 // silently; a refusal changes nothing). The text check
                 // still guards the edit.
-                let reads: Vec<usize> = prompts
-                    .iter()
-                    .copied()
-                    .filter(|&i| self.prompt_reads(i, wanted))
-                    .collect();
+                let reads = self.prompts_reading(&prompts, wanted);
                 match reads.as_slice() {
                     [i] => Ok(vec![*i]),
                     [_, _, ..] => Err(CliSessionError::Locate(
@@ -609,6 +625,44 @@ impl CliSession {
         let line = &self.lines[i];
         let (full, caption) = (line.text(), line.caption());
         without_relay_note(&full).trim() == wanted || without_relay_note(&caption).trim() == wanted
+    }
+
+    /// [`Self::prompt_reads`], or the prompt is `wanted` with Nightloom's
+    /// wire-only notes around it (item 1264): `<recently-edited>` (1076),
+    /// `<prompt-layer-update>` (725), `<nightloom-notes-changed>` (1118),
+    /// the compact reminder (1058), the run-log note (789) ride after his
+    /// words, a hand-off brief or an engine-switch note before them, each
+    /// set off by a blank line — on the wire only, so the CLI's prompt
+    /// holds them and the log does not. Measured on chat d2b1b57f
+    /// (2026-12-14): its prompts carried one, so a rewind found neither
+    /// the turn nor the one before it and copied the file whole — the
+    /// model read the rewound turn as its own cut-off reply.
+    fn prompt_reads_wrapped(&self, i: usize, wanted: &str) -> bool {
+        let line = &self.lines[i];
+        self.prompt_reads(i, wanted)
+            || wire_wrapped(without_relay_note(&line.text()).trim(), wanted)
+            || wire_wrapped(without_relay_note(&line.caption()).trim(), wanted)
+    }
+
+    /// Of `among` (line indices of prompts), those that read `wanted`:
+    /// the exact readings when any prompt has one, else those with only
+    /// wire-only notes around his words ([`Self::prompt_reads_wrapped`]) —
+    /// so a turn he typed as `wanted` plus more of his own never outranks
+    /// the turn that reads `wanted` exactly.
+    fn prompts_reading(&self, among: &[usize], wanted: &str) -> Vec<usize> {
+        let exact: Vec<usize> = among
+            .iter()
+            .copied()
+            .filter(|&i| self.prompt_reads(i, wanted))
+            .collect();
+        if !exact.is_empty() {
+            return exact;
+        }
+        among
+            .iter()
+            .copied()
+            .filter(|&i| self.prompt_reads_wrapped(i, wanted))
+            .collect()
     }
 
     /// The text of a reply's nodes, joined — what [`locate`](Self::locate)
@@ -1031,9 +1085,11 @@ impl CliSession {
         before: Option<&str>,
     ) -> Result<Option<Self>, CliSessionError> {
         let prompts = self.prompts();
+        // Positions in `prompts`, exact readings first (item 1264).
         let reading = |turn: &str| -> Vec<usize> {
+            let lines = self.prompts_reading(&prompts, turn);
             (0..prompts.len())
-                .filter(|&p| self.prompt_reads(prompts[p], turn))
+                .filter(|&p| lines.contains(&prompts[p]))
                 .collect()
         };
         for (k, turn) in turns.iter().enumerate() {
@@ -2529,6 +2585,106 @@ mod tests {
         };
         assert_eq!(s.prompts()[0], s.prompt_from_last(2).unwrap());
         assert!(s.rewrite(&first, "first, again").is_ok());
+    }
+
+    /// Item 1264, his chat d2b1b57f by shape: every prompt the CLI holds
+    /// carries a wire-only note after his words (`<recently-edited>`,
+    /// `<prompt-layer-update>`), which the log never has. The rewind
+    /// matched neither the turn nor the one before by exact text and
+    /// copied the file whole, so the model still read the rewound turn.
+    #[test]
+    fn a_rewind_finds_turns_that_carry_wire_notes() {
+        let wrap = |text: &str, note: &str| format!("{text}\n\n{note}");
+        let wrapped = fixture()
+            .replacen(
+                &user("u1", None, json!("first")),
+                &user(
+                    "u1",
+                    None,
+                    json!(wrap(
+                        "first",
+                        "<recently-edited>\nnotes/a.md (1 h ago)\n</recently-edited>"
+                    )),
+                ),
+                1,
+            )
+            .replacen(
+                &user("u2", Some("s2"), json!("second")),
+                &user(
+                    "u2",
+                    Some("s2"),
+                    json!(wrap(
+                        "second",
+                        "<prompt-layer-update>\n- was\n+ is\n</prompt-layer-update>"
+                    )),
+                ),
+                1,
+            );
+        let s = CliSession::parse(&wrapped).unwrap();
+        assert_eq!(s.prompt_count(), 2);
+        let t = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let by_count = uuids(&s.truncate(0).unwrap().unwrap().render_as("n"));
+        let whole = uuids(&wrapped);
+
+        // The cut lands before "second" (it was the whole file, the
+        // rewound turn kept).
+        let out = s
+            .truncate_by_text(&t(&["second"]), Some("first"))
+            .unwrap()
+            .unwrap();
+        assert_ne!(uuids(&out.render_as("n")), whole, "the rewound turn stayed");
+        assert_eq!(uuids(&out.render_as("n")), by_count);
+        assert_eq!(out.prompt_count(), 1);
+        // Cutting at the first leaves nothing to resume.
+        assert!(
+            s.truncate_by_text(&t(&["first", "second"]), None)
+                .unwrap()
+                .is_none()
+        );
+        // A turn the CLI never recorded, found by the wrapped turn before.
+        let out = s
+            .truncate_by_text(&t(&["stopped"]), Some("first"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(uuids(&out.render_as("n")), by_count);
+        // Edit and remove find the wrapped prompt too.
+        let second = Target::User {
+            from_last: 0,
+            text: "second".into(),
+        };
+        assert!(s.rewrite(&second, "second, again").is_ok());
+        let off_count = Target::User {
+            from_last: 5,
+            text: "second".into(),
+        };
+        assert!(s.rewrite(&off_count, "second, again").is_ok());
+    }
+
+    /// Item 1264: what counts as a wire note around his words — a blank
+    /// line on each side — and an exact reading outranks a wrapped one.
+    #[test]
+    fn wire_notes_are_set_off_by_a_blank_line() {
+        assert!(wire_wrapped(
+            "hi\n\n<recently-edited>x</recently-edited>",
+            "hi"
+        ));
+        assert!(wire_wrapped("brief\n---\n\nhi\n\n(Nightloom: note.)", "hi"));
+        assert!(wire_wrapped("hi \n\n<n>", "hi"));
+        assert!(!wire_wrapped("hi there", "hi"));
+        assert!(!wire_wrapped("hi\nmore of his words", "hi"));
+        assert!(!wire_wrapped("hi", "hi"), "equal is the exact reading's");
+        assert!(!wire_wrapped("anything", ""));
+
+        // He typed "first" and, later, "first" plus a paragraph of his
+        // own: the exact one is the turn meant.
+        let text = fixture().replacen(
+            &user("u2", Some("s2"), json!("second")),
+            &user("u2", Some("s2"), json!("first\n\nand more of his own")),
+            1,
+        );
+        let s = CliSession::parse(&text).unwrap();
+        let prompts = s.prompts();
+        assert_eq!(s.prompts_reading(&prompts, "first"), vec![prompts[0]]);
     }
 
     /// Backlog 255: two prompts reading the same are told apart by how
