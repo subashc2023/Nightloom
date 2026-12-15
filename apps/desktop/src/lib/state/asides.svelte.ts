@@ -99,12 +99,16 @@ export interface AsideTurn {
   /** Blocker 2694: the helpers this answer called — its footer's cost chip. */
   helpers?: import("../helperSpend").HelperRun[];
   /** Item 674: the plan's usage limit stopped this answer — the shared
-   *  transcript's limit card stands under it, with Ask again. In memory
-   *  only: after a relaunch the error text stands. */
+   *  transcript's limit card stands under it, with Continue. ~~In memory
+   *  only: after a relaunch the error text stands.~~ Item 1290 (2026-12-15): written with the exchange, so the card
+   *  (not a bare "the aside failed") stands after a relaunch. */
   limit?: LimitPause;
-  /** Item 674: Ask again was pressed before the window reset — it goes at
+  /** Item 674: Continue (was Ask again) was pressed before the window reset — it goes at
    *  this time (ms epoch) while the aside is on screen. In memory only. */
   limitAskAt?: number | null;
+  /** Item 1290: on a kept version's first exchange (`versions.tails[k][0]`): the CLI session that held that tail, so
+   *  ‹ › back to it pins the thread to it again (a switch used to let every session go). */
+  pinSession?: string;
   /** When the answer ended (ISO), for the footer's time. */
   at?: string;
   /** Item 677: when the aside's request went out (ms epoch) and what its
@@ -1086,8 +1090,10 @@ export function keepAsideVersion(a: Aside, at: number, gone: readonly AsideTurn[
   const head = gone[0];
   if (!now || !head || now === head) return;
   const prior = head.versions;
-  // The replaced tail, its head without the list (the list moves to the new head).
-  const tail = [{ ...head, versions: undefined }, ...gone.slice(1)];
+  // The replaced tail, its head without the list (the list moves to the new head). Item 1290: with the session that
+  // held it (the one the rewind let go), so ‹ › back to it re-pins it.
+  const held = rewoundSessions.get(head) ?? head.pinSession;
+  const tail = [{ ...head, versions: undefined, pinSession: held }, ...gone.slice(1)];
   const all = prior ? [...prior.tails.slice(0, prior.n - 1), tail, ...prior.tails.slice(prior.n - 1)] : [tail];
   now.versions = { tails: all, n: all.length + 1 };
 }
@@ -1098,13 +1104,17 @@ export function showAsideVersion(a: Aside, at: number, m: number): boolean {
   const head = a.turns[at];
   const v = head?.versions;
   if (!head || !v || asideAsking(a) || m === v.n || m < 1 || m > v.tails.length + 1) return false;
-  const shown = [{ ...head, versions: undefined }, ...a.turns.slice(at + 1)];
+  // Item 1290: the shown tail keeps the session that holds it, for a switch back.
+  const shown = [{ ...head, versions: undefined, pinSession: a.cli?.session }, ...a.turns.slice(at + 1)];
   const all = [...v.tails.slice(0, v.n - 1), shown, ...v.tails.slice(v.n - 1)];
   const picked = all[m - 1]!;
   const rest = all.filter((_, i) => i !== m - 1);
-  // Item 1265: the saved session holds the shown tail, not the picked one.
+  // Item 1265: the saved session holds the shown tail, not the picked one. Item 1290: the picked tail's own session
+  // (when it was kept) is the thread's again — its next question continues it, never a re-fork carried as text.
   forgetAsideSession(a);
-  a.turns.splice(at, a.turns.length - at, { ...picked[0]!, versions: { tails: rest, n: m } }, ...picked.slice(1));
+  const own = picked[0]!.pinSession;
+  if (own) (a.cli ??= {}).session = own;
+  a.turns.splice(at, a.turns.length - at, { ...picked[0]!, versions: { tails: rest, n: m }, pinSession: undefined }, ...picked.slice(1));
   a.draft = false;
   return true;
 }

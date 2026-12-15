@@ -21,7 +21,7 @@
   import { scheduleAsideSave } from "./asides.svelte";
   // Item 1056 (blocker 2392): Fork helpers from here, on an aside.
   import { asideHost, asideVersions, draftAsideIn, forgetAsideSession, forkAsideAt, keepAsideVersion, showAsideVersion } from "./state/asides.svelte";
-  import { asideResumeClick, asideResumeOf, dropAsideResume } from "./state/resumes.svelte";
+  import { asideResumeClick, asideResumeOf, continueAsideAfterLimit } from "./state/resumes.svelte";
   import { asideDraftKey } from "./asides";
   import { asidePillOffer } from "./asidePill";
   import { ASIDE_HELD_NOTE, asideWait, quietLabel } from "./asideWait";
@@ -268,9 +268,18 @@
     await askInPlace(i, t.question, "", chipsOfTurn(i));
   }
 
+  /** Item 1290: the limit card's Continue — the pause's continue message into this thread's own session at its newest
+   *  point (`continueAsideAfterLimit`), never the last exchange asked again (that rewound it, let its session go and
+   *  re-sent his last typed question from where the thread branched). */
+  function continueLimit(): void {
+    const t = stoppedBy;
+    if (!t?.limit || !onClaudeCode) return;
+    void continueAsideAfterLimit(aside, t.limit).then(() => scheduleAsideSave());
+  }
+
   /**
    * The usage limit stopped the last answer (item 674's follow-up): the
-   * chat's limit card, with Ask again — at once once the window has reset,
+   * chat's limit card, with ~~Ask again~~ Continue (item 1290) — at once once the window has reset,
    * else at the reset (kept on the exchange, so it goes when this aside is
    * on screen then or next; Cancel takes it back).
    */
@@ -302,27 +311,26 @@
     }
     const p = t.limit;
     const now = resumeDelayMs(p) === 0;
-    const i = aside.turns.length - 1;
     // Item 1287: the limit pause's own entry continues the thread at the reset by itself; his Cancel stops that.
     const auto = r && r.why === "limit" && r.at !== null ? r.at : null;
     return {
       pause: p,
-      label: pauseLabel(p, Date.now(), "ask again"),
+      label: pauseLabel(p, Date.now(), "continue"),
       scheduled:
         auto !== null
           ? `will continue at ${resetLabel({ resetsAtMs: auto })}`
           : t.limitAskAt != null
-            ? `will ask again at ${resetLabel({ resetsAtMs: t.limitAskAt - RESUME_MARGIN_MS })}`
+            ? `will continue at ${resetLabel({ resetsAtMs: t.limitAskAt - RESUME_MARGIN_MS })}`
             : null,
-      button: now ? "Ask again" : `Ask again at ${resetLabel(p)}`,
+      button: now ? "Continue" : `Continue at ${resetLabel(p)}`,
       tip: now
-        ? "Ask this question again now (Undo on the notice puts this exchange back)"
-        : `Ask this question again when the window resets, at ${resetLabel(p)}`,
+        ? "Continue this aside where the limit stopped it, in its own session"
+        : `Continue this aside where the limit stopped it, when the window resets at ${resetLabel(p)}`,
       can: onClaudeCode,
       go: () => {
-        // Item 1287: his Ask again takes over from the automatic continuation.
-        dropAsideResume(aside);
-        if (resumeDelayMs(p) === 0) void askAgain(i);
+        // Item 1287: his click takes over from the automatic continuation (continueAsideAfterLimit drops it).
+        // Item 1290: it continues the thread — never `askAgain(i)`, which rewound and re-asked the last question.
+        if (resumeDelayMs(p) === 0) continueLimit();
         else t.limitAskAt = Date.now() + resumeDelayMs(p);
       },
       cancel: () => {
@@ -331,7 +339,7 @@
       },
     };
   });
-  // Ask again pressed early goes at its time, while this aside is drawn.
+  // Continue pressed early goes at its time, while this aside is drawn (item 1290: as the continue message).
   $effect(() => {
     const t = stoppedBy;
     const at = t?.limitAskAt;
@@ -339,7 +347,7 @@
     const id = setTimeout(() => {
       if (t.limitAskAt == null || aside.turns[aside.turns.length - 1] !== t) return;
       t.limitAskAt = null;
-      void askAgain(aside.turns.length - 1);
+      continueLimit();
     }, Math.max(0, at - Date.now()));
     return () => clearTimeout(id);
   });
