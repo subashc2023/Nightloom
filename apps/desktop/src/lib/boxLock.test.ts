@@ -40,7 +40,8 @@ describe("365: the focus across a lock", () => {
 describe("365: the wiring", () => {
   it("both boxes (plain and formatted) lock by the rule, not by the bare connection", () => {
     expect([...composerSrc.matchAll(/disabled=\{boxIsLocked\}/g)].length).toBe(2);
-    expect(composerSrc).toContain("const boxIsLocked = $derived(boxLocked(!!app.connection, app.connecting));");
+    // Item 1284: an aside's box is never locked by the open chat's connection (its own session answers it).
+    expect(composerSrc).toContain("const boxIsLocked = $derived(aside ? false : boxLocked(!!app.connection, app.connecting));");
   });
   it("the composer records the focus before a lock and takes it back after", () => {
     expect(composerSrc).toMatch(/lockFocus\.locking\(!!box && !!document\.activeElement && box\.contains\(document\.activeElement\)\)/);

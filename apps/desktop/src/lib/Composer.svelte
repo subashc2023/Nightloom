@@ -551,7 +551,9 @@
   const asideHostNow = $derived(aside ? asideHost(aside, asideOwner) : null);
   // Item 1121: asides run on a ChatGPT chat too (`engineCaps`); the API engine still has none. Item 1274: the
   // aside's own chat's engine.
-  const asideEngine = $derived(asideHostNow ? asideHostNow.engine : app.connection?.engine);
+  // Item 1284: a pinned aside (its own Claude Code session, `cli`) is Claude Code's even while the open chat has no
+  // connection (gone, or reconnecting at load ~200) — never blocked as "not on the engine" for the open chat's sake.
+  const asideEngine = $derived((asideHostNow ? asideHostNow.engine : app.connection?.engine) ?? (aside?.cli?.session || asideAsking(aside)?.pinned ? "claude-code" : undefined));
   const asideOnEngine = $derived(offReason(asideEngine, "asides") === null);
   /** Item 1274: the aside's chat's log when it is not the open one — read for the updates control. */
   let hostLog = $state<{ chat: string; events: SessionEvent[]; busy: boolean } | null>(null);
@@ -1713,7 +1715,10 @@
    * back: the box takes it back here with the kept caret, when the focus is
    * still nowhere (`boxLock.ts`).
    */
-  const boxIsLocked = $derived(boxLocked(!!app.connection, app.connecting));
+  // Item 1284 (his "I don't understand why I'm not able to send any messages"): ~~the open chat's connection locked an
+  // aside's box too~~ — an aside answers in its own Claude Code session (1265) on its own chat's engine (1274), so the
+  // open chat's connect (gone, or failed at load ~200) never locks it; its Send still checks its engine (`asideBlock`).
+  const boxIsLocked = $derived(aside ? false : boxLocked(!!app.connection, app.connecting));
   // Item 456: the typed-maths bar shows only when no other offer owns the keys.
   // Item 1135: a sum's answer showing at the caret owns Tab; the maths bar waits — only while it is on screen in
   // this box: dismissed (Escape, a click, any other key), the bar comes back (review 2, finding 8).
