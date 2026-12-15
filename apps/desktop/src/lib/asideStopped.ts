@@ -1,0 +1,51 @@
+/**
+ * Item 1272 (his report, 8:40 PM Dec 14): an aside exchange stopped before its answer showed any text (Send now on a
+ * queued message, or Stop) left the thread the model reads — question and all — because the thread was carried as
+ * its exchanges with answer text only. Stored, shown, never sent: the next reply had not seen his message.
+ *
+ * Here: which exchanges an aside carries (every one that is over, a stopped or failed one with no text included,
+ * its question kept and its answer said to be missing), and which questions a pinned thread's own session may not
+ * hold (stopped or failed with no text — the CLI may have been stopped before it wrote the message), for the
+ * backend's presence check (`aside_pin::unheard_in`). Pure.
+ */
+
+/** The fields of an exchange these read. */
+export interface StoppedTurnView {
+  question: string;
+  partial: string;
+  answer: string | null;
+  error: string | null;
+  cancelled: boolean;
+}
+
+/** What a stopped exchange with no text carries as its answer. */
+export const STOPPED_NO_REPLY = "(No answer: the user stopped this before any reply text arrived.)";
+/** What a failed exchange with no text carries as its answer. */
+export const FAILED_NO_REPLY = "(No answer: this request failed before any reply text arrived.)";
+
+/** Over with no answer text: stopped or failed before any arrived. */
+export function endedEmpty(t: StoppedTurnView): boolean {
+  return !t.partial.trim() && (t.cancelled || t.error !== null);
+}
+
+/**
+ * The exchanges a carried thread holds, in order: each one with answer text, and each one stopped or failed with
+ * none (its question kept; the answer says it is missing). A live exchange (still asking) is not carried.
+ * `empty` is what an exchange with no question words carries (attachments only).
+ */
+export function carriedExchanges(turns: readonly StoppedTurnView[], empty: string): { question: string; answer: string }[] {
+  return turns
+    .filter((t) => t.partial.trim() || endedEmpty(t))
+    .map((t) => ({
+      question: t.question || empty,
+      answer: t.partial.trim() ? t.partial : t.cancelled ? STOPPED_NO_REPLY : FAILED_NO_REPLY,
+    }));
+}
+
+/**
+ * The questions a pinned thread's own session may not hold: each exchange stopped or failed with no answer text,
+ * with words. The backend checks each against the session file and puts any it lacks before the new message.
+ */
+export function possiblyUnheard(turns: readonly StoppedTurnView[]): string[] {
+  return turns.filter((t) => endedEmpty(t) && t.question.trim()).map((t) => t.question.trim());
+}

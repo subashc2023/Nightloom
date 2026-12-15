@@ -117,7 +117,13 @@ export function asidePendingAsk(aside: Pick<Aside, "turns" | "rewoundAt">): { as
   return asideAskRewound(aside) ? null : pendingAsk(asideEvents(aside).events);
 }
 
-export function asideEvents(aside: Pick<Aside, "turns">, waiting: (noteId: string) => boolean = () => false): AsideEvents {
+/** Item 1272: `model` — the model this aside asks (its pick, else the chat's): an exchange that never learned who
+ *  answered (stopped before its result) is drawn under it rather than "aside". */
+export function asideEvents(
+  aside: Pick<Aside, "turns">,
+  waiting: (noteId: string) => boolean = () => false,
+  model: string | null = null,
+): AsideEvents {
   const events: SessionEvent[] = [];
   const turnOf: number[] = [];
   const seqOf: number[] = [];
@@ -186,7 +192,7 @@ export function asideEvents(aside: Pick<Aside, "turns">, waiting: (noteId: strin
     if (blocks.length > 0) {
       last = put({
         event: "assistant_message",
-        model: t.model ?? "aside",
+        model: t.model ?? model ?? "aside",
         blocks,
         stop_reason: refusedHere ? REFUSED_REASON : null,
         usage: {

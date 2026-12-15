@@ -810,6 +810,20 @@ pub struct ViewTurn {
     pub segs: Option<serde_json::Value>,
 }
 
+/// Item 1272: what a stopped exchange with no text carries as its answer
+/// (`asideStopped.ts`'s `STOPPED_NO_REPLY`, the same words).
+pub const STOPPED_NO_REPLY: &str =
+    "(No answer: the user stopped this before any reply text arrived.)";
+/// Item 1272: what a failed exchange with no text carries as its answer.
+pub const FAILED_NO_REPLY: &str = "(No answer: this request failed before any reply text arrived.)";
+
+impl ViewTurn {
+    /// Item 1272: over with no answer text — stopped or failed before any.
+    pub fn ended_empty(&self) -> bool {
+        !self.asking && self.answer.trim().is_empty() && (self.cancelled || self.error.is_some())
+    }
+}
+
 impl ViewThread {
     /// Whether an exchange in it is answering now.
     pub fn asking(&self) -> bool {
@@ -823,18 +837,38 @@ impl ViewThread {
 
     /// The earlier exchanges a follow-up carries: each question and the
     /// answer as he saw it (`followUpAside`'s `prior`).
+    /// Item 1272: an exchange stopped or failed before any answer text
+    /// keeps its question, its answer said to be missing (the window's
+    /// `carriedExchanges`, same words).
     pub fn prior(&self) -> Vec<(String, String)> {
         self.turns
             .iter()
-            .filter(|t| !t.answer.trim().is_empty())
+            .filter(|t| !t.answer.trim().is_empty() || t.ended_empty())
             .map(|t| {
                 let q = if t.question.trim().is_empty() {
                     ATTACHMENTS_ONLY.to_string()
                 } else {
                     t.question.clone()
                 };
-                (q, t.answer.clone())
+                let a = if !t.answer.trim().is_empty() {
+                    t.answer.clone()
+                } else if t.cancelled {
+                    STOPPED_NO_REPLY.to_string()
+                } else {
+                    FAILED_NO_REPLY.to_string()
+                };
+                (q, a)
             })
+            .collect()
+    }
+
+    /// Item 1272: the questions its own session may lack — each stopped or
+    /// failed before any answer text (the window's `possiblyUnheard`).
+    pub fn unheard(&self) -> Vec<String> {
+        self.turns
+            .iter()
+            .filter(|t| t.ended_empty() && !t.question.trim().is_empty())
+            .map(|t| t.question.trim().to_string())
             .collect()
     }
 
@@ -1450,6 +1484,47 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nightloom-asides-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Item 1272: the phone's follow-up carries a stopped exchange with no
+    /// text, question and all, and names it for the presence check.
+    #[test]
+    fn a_stopped_exchange_with_no_text_is_carried_and_named() {
+        let turn = |q: &str, a: &str, cancelled: bool, asking: bool| ViewTurn {
+            question: q.into(),
+            answer: a.into(),
+            error: None,
+            cancelled,
+            asking,
+            away_id: None,
+            at_ms: None,
+            listed: true,
+            segs: None,
+        };
+        let thread = ViewThread {
+            number: 1,
+            mac_uid: None,
+            away_key: None,
+            quote: None,
+            name: None,
+            turns: vec![
+                turn("q1", "a1", false, false),
+                turn("the long one", "", true, false),
+                turn("cut", "half", true, false),
+                turn("live", "", false, true),
+            ],
+            parent: None,
+            mac_cli: None,
+        };
+        assert_eq!(
+            thread.prior(),
+            vec![
+                ("q1".to_string(), "a1".to_string()),
+                ("the long one".to_string(), STOPPED_NO_REPLY.to_string()),
+                ("cut".to_string(), "half".to_string()),
+            ]
+        );
+        assert_eq!(thread.unheard(), vec!["the long one".to_string()]);
     }
 
     #[test]

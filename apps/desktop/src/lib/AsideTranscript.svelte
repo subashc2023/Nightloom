@@ -97,7 +97,8 @@
   // The asking exchange's events read only its question, so a streamed
   // delta rebuilds the live turn alone, never the thread's items.
   // Item 775: an answer that changed files says whether the main chat has heard.
-  const ev = $derived(asideEvents(aside, noteWaiting));
+  // Item 1272: a stopped exchange that never learned its model is drawn under the one this aside asks.
+  const ev = $derived(asideEvents(aside, noteWaiting, modelIdFor(aside.model || app.draft.agentModel, modelSeen.byAlias) ?? null));
   const live = $derived(asideLive(aside));
 
   // The clock the queued / stalled words read (item 404), ticking only

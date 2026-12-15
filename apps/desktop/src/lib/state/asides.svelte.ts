@@ -17,6 +17,7 @@ import type { TabContent } from "../tabs";
 import { pdfFileName, pdfRoute } from "../attachKinds";
 import type { Attachment, AsidePinOut, AsidePinRequest, AsideResult, AsideSendOptions, TurnEvent } from "../types";
 import { mainReplies, updatesBlock, updatesSince, withUpdates } from "../asideUpdates";
+import { carriedExchanges, endedEmpty, possiblyUnheard } from "../asideStopped";
 import { type Segment, app, closeThinking, applyToSegments } from "../state.svelte";
 import { findCall } from "./segments.svelte";
 import { limitPauseFrom, type LimitPause } from "../limit";
@@ -415,7 +416,8 @@ export interface AsideAsk {
 /** Item 1220: what a branch of `p` carries — `p`'s own line (any depth), then `p` as it stands now: its passage and
  *  its answered exchanges. A snapshot: the branch's context stays what he branched from. Pure; exported for the suite. */
 export function asideParentOf(p: Pick<Aside, "uid" | "name" | "quote" | "turns" | "parent">): AsideParent {
-  const turns = p.turns.filter((t) => t.partial.trim()).map((t) => ({ question: t.question || ATTACHMENTS_ONLY, answer: t.partial }));
+  // Item 1272: a stopped exchange with no text keeps its question in what the branch carries.
+  const turns = carriedExchanges(p.turns, ATTACHMENTS_ONLY);
   const label = asideLabel(p, 60);
   const out: AsideParent = { label, chain: [...(p.parent?.chain ?? []).map((c) => ({ ...c, turns: [...c.turns] })), { label, quote: p.quote ? { ...p.quote } : null, turns }] };
   if (p.uid) out.uid = p.uid;
@@ -528,10 +530,8 @@ export function forkAsideAt(a: Aside, i: number): boolean {
 export function asideForkCarry(a: Pick<Aside, "turns" | "quote" | "forkAt">): string | null {
   const last = a.turns.length - 1;
   const at = a.forkAt == null ? last : Math.min(a.forkAt, last);
-  const prior = a.turns
-    .slice(0, at + 1)
-    .filter((t) => t.partial.trim())
-    .map((t) => ({ question: t.question || ATTACHMENTS_ONLY, answer: t.partial }));
+  // Item 1272: a stopped exchange with no text keeps its question.
+  const prior = carriedExchanges(a.turns.slice(0, at + 1), ATTACHMENTS_ONLY);
   if (prior.length === 0) return null;
   const head =
     "Before your task: you start from the chat above and a side conversation (an aside) held beside it, up to the point the user picked. The aside so far:";
@@ -699,6 +699,8 @@ async function runAsideInner(
     if (!t) return; // dismissed or replaced meanwhile
     if (pin && res.pin && !res.is_error) t.pinRead = turn.pinRead;
     if (t.cancelled) {
+      // Item 1272: a stopped answer is drawn under the model that wrote it, never "aside".
+      if (res.model) t.model = res.model;
       // Item 786: stopped — the text stands as it was, but the request's
       // read of the chat's cache (reported on the CLI's way out, measured
       // on 2.1.326) restarts the chat's countdown as an answer's does.
@@ -891,9 +893,10 @@ export async function followUpAside(question: string, thread: Aside | null = nul
   const a = thread ?? app.aside;
   if ((!q && chips.length === 0) || !a || a.draft || asideAsking(a) || !asidesOn()) return;
   // Item 1265: an earlier message's main-chat updates ride with its words when the thread is carried as text.
-  const prior = a.turns
-    .filter((t) => t.partial.trim())
-    .map((t) => ({ question: withUpdates(t.updates ?? "", t.question || ATTACHMENTS_ONLY), answer: t.partial }));
+  // Item 1272: a stopped exchange with no answer text keeps its question (its answer said to be missing) — it was
+  // dropped, so the next reply never saw a message Send now had stopped.
+  const kept = a.turns.filter((t) => t.partial.trim() || endedEmpty(t));
+  const prior = carriedExchanges(kept, ATTACHMENTS_ONLY).map((p, i) => ({ question: withUpdates(kept[i]!.updates ?? "", p.question), answer: p.answer }));
   // Item 1054: the thread's question he dismissed (its card's X) — the follow-up ends with the chat's note
   // (blocker 2379's block), after his words, so the model does not ask it again; the question shown stays his.
   const dismissed = takeDismissNote(asideAskKey(app.activeSessionId, a));
@@ -916,6 +919,9 @@ export async function followUpAside(question: string, thread: Aside | null = nul
     if (cli.baseAt) req.base_at = cli.baseAt;
     if (cli.baseTokens != null) req.base_tokens = cli.baseTokens;
     if (add.length > 0) req.updates = add.length;
+    // Item 1272: questions stopped before any reply text — the backend puts any its session lacks before his words.
+    const unheard = possiblyUnheard(a.turns);
+    if (unheard.length > 0) req.unheard = unheard;
     pin = { req, first: false, updates: add.length, count: replies.length, tokens };
   }
   a.addUpdates = false;

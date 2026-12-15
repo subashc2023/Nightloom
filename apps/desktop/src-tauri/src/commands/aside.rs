@@ -411,6 +411,22 @@ pub(crate) async fn ask_aside(
         (Some(r), Some(carry)) if r.use_carry => carry.clone(),
         _ => text,
     };
+    // Item 1272: continuing its own session, a question stopped before any
+    // reply text may never have been written there (stopped as the CLI
+    // started): any the session lacks goes before his new words.
+    if let (Some(r), Some(req)) = (&resolved, &pin)
+        && let nightloom_service::agent::aside_pin::AsidePin::Continue { session } = &r.pin
+        && !req.unheard.is_empty()
+        && let Some(projects) = nightloom_service::agent::cli_session::projects_dir()
+    {
+        let missing = nightloom_service::agent::aside_pin::unheard(
+            &projects,
+            &workspace,
+            session,
+            &req.unheard,
+        );
+        text = nightloom_service::agent::aside_pin::with_unheard(&missing, &text);
+    }
     let files = files.unwrap_or_default();
     if !files.is_empty() {
         let paths =

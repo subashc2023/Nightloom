@@ -1736,6 +1736,8 @@ export interface AsidePinRequest {
   updates?: number;
   main_tokens?: number;
   base_tokens?: number;
+  /** Item 1272: questions stopped before any reply text; the backend puts any the session lacks before the words. */
+  unheard?: string[];
 }
 
 /** What an aside's question carries besides its words (backlog 283): the

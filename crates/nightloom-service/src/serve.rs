@@ -563,6 +563,8 @@ struct AsideAsk {
     quote: Option<serde_json::Value>,
     parent: Option<serde_json::Value>,
     prior: Vec<(String, String)>,
+    /// Item 1272: its questions stopped before any answer text.
+    unheard: Vec<String>,
     /// The thread's pin on this host.
     own: Option<crate::aside_store::AwayCli>,
     /// The Mac's pin of the thread it continues, when the Mac pinned it.
@@ -636,6 +638,7 @@ fn plan_aside(
                 updates: block.as_ref().map(|b| b.1),
                 main_tokens,
                 base_tokens: own.base_tokens,
+                unheard: ask.unheard.clone(),
             },
             text: with_updates(words, &ask.question),
             sync: if block.is_some() { replies } else { sync },
@@ -671,6 +674,7 @@ fn plan_aside(
                 updates: block.as_ref().map(|b| b.1),
                 main_tokens,
                 base_tokens: mac.base_tokens,
+                unheard: Vec::new(),
             },
             // The fork holds none of the thread: it goes as text, once.
             text: carry,
@@ -1505,6 +1509,7 @@ impl ServeHost {
                 quote: quote.clone(),
                 parent,
                 prior,
+                unheard: target.map(|t| t.unheard()).unwrap_or_default(),
                 own,
                 mac: target.and_then(|t| t.mac_cli.clone()),
                 turns,
@@ -1664,15 +1669,25 @@ impl ServeHost {
                 Some(&projects),
                 &cwd,
             );
-            (plan, resolved, ask.turns.len() as u64)
+            // Item 1272: continuing its own session, the stopped questions
+            // that session lacks (the Mac's `ask_aside` does the same).
+            let missing = match &resolved.pin {
+                crate::agent::aside_pin::AsidePin::Continue { session }
+                    if !plan.req.unheard.is_empty() =>
+                {
+                    crate::agent::aside_pin::unheard(&projects, &cwd, session, &plan.req.unheard)
+                }
+                _ => Vec::new(),
+            };
+            (plan, resolved, ask.turns.len() as u64, missing)
         })
         .await;
-        let Ok((plan, resolved, replies)) = planned else {
+        let Ok((plan, resolved, replies, missing)) = planned else {
             return failed("the aside could not be set up".into());
         };
         let text = match (&plan.req.carry, resolved.use_carry) {
             (Some(carry), true) => carry.clone(),
-            _ => plan.text.clone(),
+            _ => crate::agent::aside_pin::with_unheard(&missing, &plan.text),
         };
         // From the chat as it stands, every main reply is in its context.
         let sync = if resolved.notice.as_deref() == Some(crate::agent::aside_pin::REBASED) {
@@ -6698,6 +6713,7 @@ mod aside_pin_plan_tests {
             prior: (0..prior)
                 .map(|i| (format!("q{i}"), format!("a{i}")))
                 .collect(),
+            unheard: Vec::new(),
             own,
             mac: None,
             turns: turns(15),

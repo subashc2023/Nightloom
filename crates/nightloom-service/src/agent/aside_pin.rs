@@ -76,6 +76,12 @@ pub struct AsidePinRequest {
     pub main_tokens: Option<u64>,
     #[serde(default)]
     pub base_tokens: Option<u64>,
+    /// Item 1272: the thread's questions stopped (or failed) before any
+    /// reply text — the CLI may have been stopped before it wrote them to
+    /// the thread's session. Any the session lacks go before the new words
+    /// ([`unheard_in`], [`with_unheard`]).
+    #[serde(default)]
+    pub unheard: Vec<String>,
 }
 
 /// What a pinned request tells the window back: the thread's session (to
@@ -208,6 +214,72 @@ fn ends_turn(text: &str, uuid: &str) -> bool {
                 .map(|r| r == "end_turn" || r == "stop_sequence")
         })
         .unwrap_or(false)
+}
+
+/// Item 1272 (his report, 8:40 PM Dec 14): of `asked`, the questions no
+/// user message in session file `text` holds — trimmed, matched as a
+/// substring of a user message's text (the CLI may wrap his words). In
+/// order. A line that is not JSON is skipped.
+pub fn unheard_in(text: &str, asked: &[String]) -> Vec<String> {
+    let said: Vec<String> = text
+        .lines()
+        .filter(|l| l.contains("\"user\""))
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| v.get("type").and_then(|t| t.as_str()) == Some("user"))
+        .filter_map(|v| {
+            let content = v.pointer("/message/content")?;
+            Some(match content {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Array(blocks) => blocks
+                    .iter()
+                    .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
+                    .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                _ => return None,
+            })
+        })
+        .collect();
+    asked
+        .iter()
+        .map(|q| q.trim())
+        .filter(|q| !q.is_empty() && !said.iter().any(|s| s.contains(q)))
+        .map(str::to_string)
+        .collect()
+}
+
+/// [`unheard_in`] over session `id`'s file; every one when the file cannot
+/// be read (never drop his words on a doubt).
+pub fn unheard(projects: &Path, cwd: &Path, id: &str, asked: &[String]) -> Vec<String> {
+    let text = cli_session::find(projects, cwd, id)
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok());
+    match text {
+        Some(text) => unheard_in(&text, asked),
+        None => asked
+            .iter()
+            .map(|q| q.trim())
+            .filter(|q| !q.is_empty())
+            .map(str::to_string)
+            .collect(),
+    }
+}
+
+/// Item 1272: the new words with the stopped questions the session lacks
+/// in front, said as such. `text` alone when none.
+pub fn with_unheard(missing: &[String], text: &str) -> String {
+    if missing.is_empty() {
+        return text.to_string();
+    }
+    let lead = if missing.len() == 1 {
+        "Before my new message: this earlier message of mine in this side conversation was stopped before you read it. Read it first:"
+    } else {
+        "Before my new message: these earlier messages of mine in this side conversation were stopped before you read them. Read them first, in order:"
+    };
+    format!(
+        "{lead}\n\n{}\n\nMy new message:\n\n{text}",
+        missing.join("\n\n---\n\n")
+    )
 }
 
 /// Said when a new aside is asked before the chat's first reply finished:
@@ -674,5 +746,62 @@ mod tests {
             trash_session(&projects, cwd, "aside-9", &trash).unwrap(),
             None
         );
+    }
+
+    /// Item 1272: a stopped question the session never got is found
+    /// missing; one it holds (alone or wrapped) is not.
+    #[test]
+    fn unheard_finds_a_stopped_question_the_session_lacks() {
+        let session = [
+            r#"{"type":"user","uuid":"u1","message":{"role":"user","content":"first question"}}"#,
+            r#"{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"second question"}]}}"#,
+            r#"{"type":"user","uuid":"u2","message":{"role":"user","content":[{"type":"text","text":"Before: the long one\n\nMy new message:\n\nx"}]}}"#,
+            "not json",
+        ]
+        .join("\n");
+        let asked = vec![
+            "first question".to_string(),
+            "  the long one ".to_string(),
+            "second question".to_string(),
+            "   ".to_string(),
+        ];
+        // The assistant's words never count as his message.
+        assert_eq!(
+            unheard_in(&session, &asked),
+            vec!["second question".to_string()]
+        );
+        assert!(unheard_in(&session, &[]).is_empty());
+    }
+
+    /// Item 1272: a session file that cannot be read loses none of them.
+    #[test]
+    fn unheard_keeps_every_question_when_the_session_is_gone() {
+        let dir = Tmp::new();
+        let cwd = Path::new("/work");
+        let asked = vec!["a".to_string(), " ".to_string(), "b".to_string()];
+        assert_eq!(
+            unheard(dir.path(), cwd, "no-such-session", &asked),
+            vec!["a".to_string(), "b".to_string()]
+        );
+        // With the file: only what it lacks.
+        let held = r#"{"type":"user","uuid":"u1","message":{"role":"user","content":"a"}}"#;
+        session_file(dir.path(), cwd, "aside-9", held);
+        assert_eq!(
+            unheard(dir.path(), cwd, "aside-9", &asked),
+            vec!["b".to_string()]
+        );
+    }
+
+    /// Item 1272: the missing questions go first, in order, said as such.
+    #[test]
+    fn with_unheard_puts_the_missing_questions_first() {
+        assert_eq!(with_unheard(&[], "new"), "new");
+        let one = with_unheard(&["q1".to_string()], "new");
+        assert!(one.contains("this earlier message of mine"));
+        assert!(one.find("q1").unwrap() < one.find("My new message:").unwrap());
+        assert!(one.ends_with("My new message:\n\nnew"));
+        let two = with_unheard(&["q1".to_string(), "q2".to_string()], "new");
+        assert!(two.contains("in order"));
+        assert!(two.find("q1").unwrap() < two.find("q2").unwrap());
     }
 }
