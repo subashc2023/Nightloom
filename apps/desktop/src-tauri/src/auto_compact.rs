@@ -109,10 +109,23 @@ fn track(app: &AppHandle, session: &Session, dir: &std::path::Path) {
 /// The chat's turn ended with a reply: the rule counts from it.
 pub fn replied(app: &AppHandle, session: &Session, dir: &std::path::Path) {
     track(app, session, dir);
+    // Item 1271: the busy stretch counts the reply's context and requests.
+    if let Some(reply) = keep_warm::reply_of(session) {
+        let model = keep_warm::reply_model(session);
+        let floor = tuning::load(config_dir().as_deref()).floor_for(model.as_deref());
+        crate::busy_stretch::replied(
+            app,
+            &session.id,
+            reply.context,
+            floor,
+            crate::busy_stretch::requests_of_last_turn(session),
+        );
+    }
 }
 
 /// His message is going out: nothing to compact until its reply.
 pub fn sent(app: &AppHandle, chat: &str) {
+    crate::busy_stretch::sent(app, chat);
     if let Some(auto) = app.try_state::<Auto>() {
         auto.map().remove(chat);
     }
@@ -183,6 +196,8 @@ async fn tick(app: &AppHandle) {
     crate::auto_compact_aside::tick(app, &policy, now).await;
     for (chat, t) in chats {
         let facts = facts_of(app, &state, &holder, &policy, on, &chat, &t, now);
+        // Item 1271: the busy-stretch summary, by its own rule.
+        crate::busy_stretch::look(app, &chat, t.project.clone(), &facts, t.model.as_deref());
         if auto_compact::decide(&facts, now) != Decision::Compact {
             continue;
         }

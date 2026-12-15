@@ -2605,6 +2605,7 @@ impl ServeHost {
             ChatAction::Compact
             | ChatAction::Uncompact
             | ChatAction::AutoCompactNever { .. }
+            | ChatAction::BusySwap { .. }
             | ChatAction::ResumeLimit
             | ChatAction::Budget { .. }
             | ChatAction::Checkpoint { .. }
@@ -2707,6 +2708,7 @@ fn not_yet(action: &ChatAction) -> String {
         ChatAction::Compact => return context_ops::not_on_claude_code("compact"),
         ChatAction::Uncompact => "undoing a compaction",
         ChatAction::AutoCompactNever { .. } => "the auto-compact switch",
+        ChatAction::BusySwap { .. } => "the busy-stretch card",
         ChatAction::ResumeLimit => "resuming after a usage limit",
         ChatAction::Budget { .. } => "answering a turn's budget",
         ChatAction::Checkpoint { .. } => "setting a checkpoint",
@@ -3202,6 +3204,7 @@ impl Host for ServeHost {
             ChatAction::Compact
             | ChatAction::Uncompact
             | ChatAction::AutoCompactNever { .. }
+            | ChatAction::BusySwap { .. }
             | ChatAction::Checkpoint { .. }
             | ChatAction::DismissAsk { .. }
             | ChatAction::ReopenAsk => return Err(not_yet(&action)),

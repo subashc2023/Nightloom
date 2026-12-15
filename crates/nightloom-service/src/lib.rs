@@ -19,6 +19,7 @@ pub mod auto_compact;
 pub mod batch;
 pub mod bitwarden;
 pub mod bitwarden_unlock;
+pub mod busy_stretch;
 pub mod cache_miss;
 pub mod capture;
 pub mod centre;

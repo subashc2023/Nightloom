@@ -201,6 +201,8 @@
   import { changesLine, turnChanges } from "./turnChanges";
   import ChatMenu from "./ChatMenu.svelte";
   import { readNever, setNeverOn } from "./autoCompactPhone"; // item 1063
+  import { answerSwap, readSwap } from "./busySwapPhone"; // item 1271
+  import { swapDetail, swapTip, swapTitle, type BusyOffer } from "../lib/busySwap";
   import { liveCompactLine, undoGoesTo, undoneToast, type ChatFloor } from "../lib/autoCompact"; // item 1063
   // Item 1173: a compacted chat seen two ways on the phone too — the Summary the model started from, or every turn.
   import { liveCompaction } from "../lib/autoCompact";
@@ -3363,6 +3365,36 @@
   }
   const uncompactChat = () => ((sheet = null), void act([{ op: "uncompact" }], undoneToast(undoGoesTo(events), hostWord)));
 
+  // Item 1271: the busy-stretch card — read from the Mac each time the chat settles on a new reply.
+  let phoneSwap = $state<BusyOffer | null>(null);
+  let swapActing = $state(false);
+  const swapRead = $derived(ccHost && chatId && !liveHere ? `${chatId}:${rows.length}` : null);
+  $effect(() => {
+    const [k, c] = [swapRead, chatId];
+    if (!k || !c) {
+      phoneSwap = null;
+      return;
+    }
+    untrack(() => {
+      void readSwap(chatRole ? clients[chatRole] : null, c, sendProject).then((o) => {
+        if (chatId === c) phoneSwap = o;
+      });
+    });
+  });
+  async function swapAnswer(answer: "accept" | "dismiss") {
+    const [via, c] = [chatRole ? clients[chatRole] : null, chatId];
+    if (!via || !c || swapActing) return;
+    swapActing = true;
+    try {
+      await answerSwap(via, c, sendProject, answer);
+    } catch (e) {
+      fail(e);
+    } finally {
+      phoneSwap = null;
+      swapActing = false;
+    }
+  }
+
   // Item 1058: on a Claude Code chat the Mac runs his Compact (ledger + record, a minute or two).
   let compactBusy = $state(false);
   async function compactChat() {
@@ -5136,6 +5168,18 @@
             <button class="btn" data-act="budget-stop" disabled={!opOk("budget") || budgetBusy} onclick={() => answerBudget("stop")}>Stop here</button>
             <button class="btn" data-act="budget-wrap" disabled={!opOk("budget") || budgetBusy} onclick={() => answerBudget("wrap")}>Wrap up</button>
             <button class="btn accent" data-act="budget-continue" disabled={!opOk("budget") || budgetBusy} onclick={() => answerBudget("continue")}>Continue anyway</button>
+          </div>
+        </section>
+      {/if}
+      {#if phoneSwap && !liveHere}
+        <!-- Item 1271: the Mac's busy-stretch card — the summary is made; the swap is his tap (Undo in the ⋯ menu). -->
+        <section class="card" data-card="busy-swap" in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}>
+          <div class="card-head">{swapTitle(phoneSwap.figures)}</div>
+          <p class="card-note">{swapDetail(phoneSwap.figures)}</p>
+          <p class="card-note">{swapTip(phoneSwap.figures).replace("\n", " · ")}</p>
+          <div class="actions">
+            <button class="btn" data-act="busy-swap-not-now" disabled={swapActing} onclick={() => swapAnswer("dismiss")}>Not now</button>
+            <button class="btn accent" data-act="busy-swap" disabled={swapActing} onclick={() => swapAnswer("accept")}>{swapActing ? "Swapping…" : "Continue from summary"}</button>
           </div>
         </section>
       {/if}

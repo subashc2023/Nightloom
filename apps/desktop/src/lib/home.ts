@@ -268,7 +268,7 @@ export interface HandOff {
   reason: "soft" | "hard" | "compact";
   at: string;
   /** Item 1063: a compaction's trigger — "click" (his), "auto-cold" (idle, on the Mac), "fly" (Mac closed). */
-  trigger?: "click" | "auto-cold" | "fly";
+  trigger?: "click" | "auto-cold" | "fly" | "busy-stretch";
   /** Item 1063: a compaction a later Undo took back (the chat resumed the session it left). */
   undone?: boolean;
 }
@@ -312,6 +312,8 @@ export function dividerWords(
 export function compactHead(trigger: HandOff["trigger"]): string {
   if (trigger === "auto-cold") return "Compacted automatically while idle";
   if (trigger === "fly") return "Compacted automatically while your Mac was closed";
+  // Item 1271: his "Continue from summary" on the busy-stretch card.
+  if (trigger === "busy-stretch") return "Continued from a summary mid-stretch";
   return "Compacted";
 }
 
@@ -319,7 +321,7 @@ export function compactHead(trigger: HandOff["trigger"]): string {
  *  chat's cache has gone cold (item 792), so its line says that. */
 export function handOffTip(h: Pick<HandOff, "context" | "reason"> & { trigger?: HandOff["trigger"] }): string {
   if (h.reason === "compact") {
-    const who = h.trigger === "auto-cold" ? "Automatic, just before the cache went cold" : h.trigger === "fly" ? "Automatic, on Fly while your Mac was closed" : "Your Compact";
+    const who = h.trigger === "auto-cold" ? "Automatic, just before the cache went cold" : h.trigger === "fly" ? "Automatic, on Fly while your Mac was closed" : h.trigger === "busy-stretch" ? "Your Continue from summary, mid-stretch" : "Your Compact";
     return `${kTokens(h.context)} of context → ledger + record\n${who} · click for what it starts with`;
   }
   return `${kTokens(h.context)} of context → a fresh start\n${h.reason === "hard" ? "At the hard limit" : "After the cache went cold"} · click for the brief`;
@@ -383,7 +385,7 @@ export function handOffsOf(evs: readonly SessionEvent[]): HandOff[] {
       // naming the session it left (as `activeCompact` reads it).
       if (h.reason === "compact" && e.compact) {
         const from = e.compact.from_session;
-        h.trigger = e.compact.trigger === "auto-cold" || e.compact.trigger === "fly" ? e.compact.trigger : "click";
+        h.trigger = e.compact.trigger === "auto-cold" || e.compact.trigger === "fly" || e.compact.trigger === "busy-stretch" ? e.compact.trigger : "click";
         h.undone = evs.some((x, i) => i > index && x.event === "agent_session" && x.id === from);
       }
       out.push(h);

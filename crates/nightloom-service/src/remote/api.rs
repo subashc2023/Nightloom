@@ -294,6 +294,12 @@ pub enum ChatAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         never: Option<bool>,
     },
+    /// Item 1271: the busy-stretch card — read (no `answer`), or his
+    /// `accept` / `dismiss`; the Mac's (the reply's note carries the card).
+    BusySwap {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<String>,
+    },
     /// Moves the chat to the trash; `Undelete` brings it back.
     Delete,
     Undelete,
@@ -752,6 +758,16 @@ mod tests {
             (
                 json!({"op": "auto_compact_never", "never": false}),
                 ChatAction::AutoCompactNever { never: Some(false) },
+            ),
+            (
+                json!({"op": "busy_swap"}),
+                ChatAction::BusySwap { answer: None },
+            ),
+            (
+                json!({"op": "busy_swap", "answer": "accept"}),
+                ChatAction::BusySwap {
+                    answer: Some("accept".into()),
+                },
             ),
             (json!({"op": "delete"}), ChatAction::Delete),
             (

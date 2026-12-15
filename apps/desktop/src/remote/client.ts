@@ -175,6 +175,8 @@ export type ChatAction =
   // Item 1063: Undo the live compaction; read (no `never`) or set "Never auto-compact this chat".
   | { op: "uncompact" }
   | { op: "auto_compact_never"; never?: boolean }
+  // Item 1271: the busy-stretch card — read, or his answer (the Mac's `busy_swap_*`).
+  | { op: "busy_swap"; answer?: "accept" | "dismiss" }
   | { op: "delete" }
   | { op: "undelete" }
   | { op: "kind"; kind: "build" | "chat" }

@@ -133,6 +133,9 @@
   import { chipCosts, coldButtons, coldChipShows, coldTip, coldTitle, contextOf, sentToast, warmDetail, warmTitle, warmWrapActLive } from "./warmWrap";
   import { compactPrice, compactPriceLabel, compactPriceTip } from "./compactPrice";
   import { compactFacts, loadCompactFacts } from "./compactPrice.svelte";
+  import { SWAP_GO_TIP, SWAP_NOT_NOW_TIP, swapDetail, swapTip, swapTitle } from "./busySwap"; // item 1271
+  import { acceptOffer, busyActing, dismissOffer as dismissSwap, offerFor, readOffer } from "./busySwap.svelte";
+  import { offerKey } from "./busySwap";
   import { actedOn, keepCold, keptCold, markActed, warmWrap } from "./warmWrap.svelte";
   // Item 618b: the row's look (Settings → Appearance → Composer row), stamped on the root; rules in src/composerRow.css.
   import { composerRow } from "./composerRow.svelte";
@@ -4563,6 +4566,31 @@
   $effect(() => {
     if (coldCcState?.stage === "done") void untrack(() => loadCompactFacts(true));
   });
+  /*
+   * Item 1271: the busy-stretch card — a chat (or pinned aside) he keeps talking in past 250k, its summary made in
+   * the background and ready. The chat's own box, and a pinned aside's box (its own session); never mid-turn.
+   */
+  const swapChat = $derived(floating ? null : aside ? (asidePinnedOwn ? asideOwner : null) : onClaudeCode ? app.activeSessionId : null);
+  // The thread as Rust names it (`asideWire`: its uid).
+  const swapThread = $derived(aside && asidePinnedOwn ? (aside.uid ?? null) : null);
+  const swapOffer = $derived(swapChat ? offerFor(swapChat, swapThread) : null);
+  const swapShown = $derived(!!swapOffer && !(aside ? asideBusy : busy));
+  const swapActing = $derived(swapChat ? !!busyActing[offerKey(swapChat, swapThread)] : false);
+  $effect(() => {
+    const [c, t] = [swapChat, swapThread];
+    if (c) void untrack(() => readOffer(c, t));
+  });
+  function swapGo(): void {
+    const [c, t] = [swapChat, swapThread];
+    if (!c || swapActing) return;
+    // His half-typed draft stays in the box: only the chat's log is re-read.
+    void acceptOffer(c, t, (m) => addToast(m), async () => {
+      if (!t) await reloadOpen(c);
+    });
+  }
+  function swapNotNow(): void {
+    if (swapChat) dismissSwap(swapChat, swapThread);
+  }
   function compactCold(): void {
     const chat = wwChat;
     if (!chat || coldCcBlock) return;
@@ -5262,6 +5290,16 @@
         <button class="ns-btn accent small fil-go" data-cold-handoff class:sending={wrapSending} disabled={app.busy || !wrapUpText.trim()} use:tip={"Send the wrap-up; the next chat starts small"} onclick={(e) => void sendWrapUpNow(e.currentTarget)}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{coldWords.handoff}</button>
       {/if}
       <button class="ns-btn ghost small" use:tip={"Go on here; hidden until the next reply"} onclick={() => keepCold(wwChat, cache?.warmUntil ?? null)}>{coldWords.keep}</button>
+    </div>
+  {:else if swapShown && swapOffer}
+    <!-- Item 1271: a busy stretch past 250k; the summary is made, the swap is his click (blocker 2696: a card, never silent). -->
+    <div class="handoff handoff-min busy-swap" role="status" aria-label="Continue from a summary">
+      <span class="handoff-mark" aria-hidden="true"><Icon name="branch" size={13} /></span>
+      <strong class="handoff-min-title" use:tip={swapTip(swapOffer.figures)}>{swapTitle(swapOffer.figures, !!aside)}</strong>
+      <span class="mono handoff-fill" use:tip={swapTip(swapOffer.figures)}>{swapDetail(swapOffer.figures)}</span>
+      <span class="spacer"></span>
+      <button class="ns-btn accent small fil-go" data-busy-swap class:sending={swapActing} disabled={swapActing} aria-busy={swapActing} use:tip={SWAP_GO_TIP} onclick={swapGo}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{swapActing ? "Swapping…" : "Continue from summary"}</button>
+      <button class="ns-btn ghost small" data-busy-swap-not-now disabled={swapActing} use:tip={SWAP_NOT_NOW_TIP} onclick={swapNotNow}>Not now</button>
     </div>
   {/if}
   {#if !floating && !slashOpen}

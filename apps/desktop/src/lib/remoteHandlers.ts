@@ -125,6 +125,8 @@ export type ChatAction =
   // Item 1063: "Never auto-compact this chat" — set with `never`, read without it (the reply's note is
   // "never" or "auto", then the floor in tokens when Rust gives it: "auto 150000").
   | { op: "auto_compact_never"; never?: boolean | null }
+  // Item 1271: the busy-stretch card — read (no `answer`: the note is the card as JSON, or "none"), accept or dismiss.
+  | { op: "busy_swap"; answer?: "accept" | "dismiss" | null }
   | { op: "delete" }
   | { op: "undelete" }
   | { op: "kind"; kind: string }
@@ -401,6 +403,17 @@ export async function runAct(chat: string, project: string | null, action: ChatA
     case "reopen_ask":
       reopenAsk(chat);
       return { chat, events: [] };
+    // Item 1271: by id, no open — the card is Rust's; an accept swaps the chat as the Mac's click does (the Mac's
+    // window re-reads it on the `claude-compact` event).
+    case "busy_swap": {
+      if (action.answer === "accept") return { chat, events: [], note: await api.busySwapAccept(chat, null, "phone") };
+      if (action.answer === "dismiss") {
+        await api.busySwapDismiss(chat, null, "phone");
+        return { chat, events: [], note: "none" };
+      }
+      const offer = await api.busySwapOffer(chat, null);
+      return { chat, events: [], note: offer ? JSON.stringify(offer) : "none" };
+    }
     // Item 1063: by id, no open — a per-chat setting kept in Rust; the log is not changed.
     case "auto_compact_never": {
       const r = action.never == null ? await api.autoCompactChat(chat, project) : await api.autoCompactChatSet(chat, project, action.never);

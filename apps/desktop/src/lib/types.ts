@@ -1513,7 +1513,7 @@ export type SessionEvent =
       context: number;
       reason: "soft" | "hard" | "compact";
       // Item 1063: `trigger` names an automatic one ("auto-cold" on the Mac, "fly" synced back); absent on his click.
-      compact?: { from_session: string; record: string; turn: string; trigger?: "auto-cold" | "fly" };
+      compact?: { from_session: string; record: string; turn: string; trigger?: "auto-cold" | "fly" | "busy-stretch" };
       at: string;
     }
   // The chat's automatic hand-off thresholds: metadata, never drawn.

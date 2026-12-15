@@ -906,7 +906,7 @@ export interface ClaudeCompactResult {
 }
 
 /** Where a compaction came from, for its telemetry line (item 1062). */
-export type CompactTrigger = "click" | "auto-cold" | "fly";
+export type CompactTrigger = "click" | "auto-cold" | "fly" | "busy-stretch";
 export type CompactSurface = "mac" | "aside" | "phone";
 
 /** Item 1058: compact Claude Code chat `chat` — record by code, ledger by one Sonnet request. */
@@ -922,6 +922,21 @@ export function compactClaude(
 /** Item 1058: "Continue from the full chat instead" — back to the session the compaction left. */
 export function uncompactClaude(chat: string, project: string | null): Promise<void> {
   return invoke("uncompact_claude", { chat, project });
+}
+
+/** Item 1271: the busy-stretch card for a chat (or its pinned aside `thread`), when its summary is ready. */
+export function busySwapOffer(chat: string, thread: string | null): Promise<import("./busySwap").BusyOffer | null> {
+  return invoke("busy_swap_offer", { chat, thread });
+}
+
+/** Item 1271: his "Continue from summary" — the chat swapped in place as his Compact would; the sentence to show. */
+export function busySwapAccept(chat: string, thread: string | null, surface: CompactSurface = "mac"): Promise<string> {
+  return invoke("busy_swap_accept", { chat, thread, surface });
+}
+
+/** Item 1271: his "Not now" — the summary is dropped; no new card this stretch. */
+export function busySwapDismiss(chat: string, thread: string | null, surface: CompactSurface = "mac"): Promise<void> {
+  return invoke("busy_swap_dismiss", { chat, thread, surface });
 }
 
 /** Item 1063: his Settings default for automatic compaction, and the size floor (tokens) it acts above. */

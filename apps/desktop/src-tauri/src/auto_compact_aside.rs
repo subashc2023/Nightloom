@@ -26,9 +26,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone)]
-struct Tracked {
-    chat: String,
-    thread: String,
+pub(crate) struct Tracked {
+    pub(crate) chat: String,
+    pub(crate) thread: String,
     /// The chat's `ask/<id>` folder (its "never auto-compact").
     chat_dir: PathBuf,
     /// The thread's own folder (its keep-warm files and [`ThreadFile`]).
@@ -36,7 +36,7 @@ struct Tracked {
     /// The thread's session the answer left.
     session: String,
     reply: Reply,
-    model: Option<String>,
+    pub(crate) model: Option<String>,
     /// The spec its next follow-up sends: the CLI and plan the ledger
     /// request runs on, and the workspace its session file is under.
     follow: AgentSpec,
@@ -90,9 +90,49 @@ impl Drop for Claim {
     }
 }
 
+/// Item 1271: a thread's place in the compaction lock, for the busy-stretch
+/// swap's write.
+pub(crate) fn claim(key: &str) -> Option<impl Drop> {
+    Claim::take(key)
+}
+
+/// Item 1271: the thread's sends so far (a swap checks none went in).
+pub(crate) fn sends_now(app: &AppHandle, key: &str) -> u64 {
+    app.try_state::<Asides>().map_or(0, |a| a.sends_of(key))
+}
+
+/// Item 1271: make thread `t`'s busy-stretch summary.
+pub(crate) async fn prepare_swap(
+    app: &AppHandle,
+    t: &Tracked,
+    cancel: &CancellationToken,
+) -> Result<Held, String> {
+    prepare(app, t, cancel).await
+}
+
+/// Item 1271: tell the window an aside's compaction went in or did not
+/// (the same event and toast, with its Undo, as its automatic one).
+pub(crate) fn tell_done(app: &AppHandle, t: &Tracked, out: &Result<String, String>) {
+    let _ = app.emit(
+        "aside-compact",
+        AsideCompactEvent {
+            chat: t.chat.clone(),
+            thread: t.thread.clone(),
+            stage: if out.is_ok() { "done" } else { "failed" },
+            message: match out {
+                Ok(m) => m.clone(),
+                Err(e) => e.clone(),
+            },
+            title: keep_warm::read_aside_title(&t.dir),
+            trigger: nightloom_service::busy_stretch::TRIGGER,
+        },
+    );
+}
+
 /// The thread's question is going out: nothing to compact until its answer,
 /// and a compaction being written for it is dropped.
 pub fn sent(app: &AppHandle, key: &str) {
+    crate::busy_stretch::sent(app, key);
     if let Some(a) = app.try_state::<Asides>() {
         a.map().remove(key);
         *a.sends().entry(key.to_string()).or_default() += 1;
@@ -120,6 +160,10 @@ pub fn replied(
         a.map().remove(key);
         return;
     };
+    // Item 1271: the busy stretch counts the answer's context.
+    let floor = tuning::load(nightloom_service::project::config_dir().as_deref())
+        .floor_for(model.as_deref());
+    crate::busy_stretch::replied(app, key, reply.context, floor, None);
     a.map().insert(
         key.to_string(),
         Tracked {
@@ -180,6 +224,8 @@ struct AsideCompactEvent {
     message: String,
     /// The thread's first words, to name it.
     title: Option<String>,
+    /// Item 1271: `auto-cold`, or `busy-stretch` for his swap.
+    trigger: &'static str,
 }
 
 /// One look, from the chat clock's tick (its Settings switch is on).
@@ -197,6 +243,8 @@ pub async fn tick(app: &AppHandle, policy: &keep_warm::Policy, now: i64) {
         .collect();
     for (key, t) in threads {
         let facts = facts_of(&holder, policy, &key, &t, now);
+        // Item 1271: the busy-stretch summary, by its own rule.
+        crate::busy_stretch::look_aside(app, &key, &t, &facts);
         if auto_compact::decide(&facts, now) != Decision::Compact {
             continue;
         }
@@ -246,6 +294,7 @@ pub async fn tick(app: &AppHandle, policy: &keep_warm::Policy, now: i64) {
                         Err(e) => e,
                     },
                     title: keep_warm::read_aside_title(&t.dir),
+                    trigger: auto_compact::TRIGGER_MAC,
                 },
             );
         });
@@ -270,6 +319,26 @@ fn read_session(workspace: &Path, session: &str) -> Result<(PathBuf, String, Str
 /// the seed kept as its [`Pending`]. `sends` is the thread's send count when
 /// the rule said compact — a question sent since drops it.
 async fn compact(app: &AppHandle, key: &str, t: &Tracked, sends: u64) -> Result<String, String> {
+    let held = prepare(app, t, &CancellationToken::new()).await?;
+    finish(app, key, t, sends, held, auto_compact::TRIGGER_MAC)
+        .await
+        .map(|(m, _)| m)
+}
+
+/// Item 1271: a thread's ledger asked for and not yet written.
+pub(crate) struct Held {
+    plan: compact_ledger::Plan,
+    reply: String,
+    leaf: String,
+    /// What the ledger requests cost (dollars), and how long they took.
+    pub(crate) ledger_usd: f64,
+    pub(crate) ledger_ms: u64,
+}
+
+/// The first half of [`compact`]: the plan and the ledger (`cancel` stops
+/// the request), nothing written.
+async fn prepare(app: &AppHandle, t: &Tracked, cancel: &CancellationToken) -> Result<Held, String> {
+    let started = std::time::Instant::now();
     // Blocker 217's rule, as for the chat's own Compact: a private chat's
     // aside writes no record (an unknown mode reads as private).
     let state = app.try_state::<AppState>().ok_or("the app is closing")?;
@@ -303,14 +372,19 @@ async fn compact(app: &AppHandle, key: &str, t: &Tracked, sends: u64) -> Result<
     pass.use_subscription = t.follow.use_subscription;
     let ledger_spec = compact_ledger::ledger_spec(&pass, &scratch);
     let request = plan.request.clone();
+    let cost: Mutex<f64> = Mutex::default();
     let asked = auto_compact::ask_ledger(true, |n| {
-        let spec = ledger_spec.clone();
+        let (spec, cost) = (ledger_spec.clone(), &cost);
         let request = compact_ledger::request_for(&request, n);
         async move {
+            if cancel.is_cancelled() {
+                return Err(crate::commands::compact_cc::CANCELLED.to_string());
+            }
             let outcome = ClaudeCodeAgent::new(spec)
-                .run_turn(request.as_str(), &CancellationToken::new(), &mut |_| {})
+                .run_turn(request.as_str(), cancel, &mut |_| {})
                 .await
                 .map_err(|e| e.to_string())?;
+            *cost.lock().unwrap_or_else(|p| p.into_inner()) += outcome.cost_usd.unwrap_or(0.0);
             if outcome.is_error {
                 return Err(outcome.text.trim().to_string());
             }
@@ -319,6 +393,33 @@ async fn compact(app: &AppHandle, key: &str, t: &Tracked, sends: u64) -> Result<
     })
     .await;
     let reply = asked.reply?;
+    if cancel.is_cancelled() {
+        return Err(crate::commands::compact_cc::CANCELLED.into());
+    }
+    Ok(Held {
+        plan,
+        reply,
+        leaf,
+        ledger_usd: cost.into_inner().unwrap_or_else(|p| p.into_inner()),
+        ledger_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+/// The second half: the seed written as the thread's [`Pending`] (its next
+/// question starts from it), if the thread has not moved since `sends`;
+/// the message and the compaction's turn.
+pub(crate) async fn finish(
+    app: &AppHandle,
+    key: &str,
+    t: &Tracked,
+    sends: u64,
+    held: Held,
+    trigger: &str,
+) -> Result<(String, String), String> {
+    let Held {
+        plan, reply, leaf, ..
+    } = held;
+    let workspace = t.follow.workspace.clone();
     // The thread as it is now: unchanged since the rule said compact, or
     // nothing is written.
     let moved = || "A message went in while compacting — nothing changed".to_string();
@@ -357,7 +458,7 @@ async fn compact(app: &AppHandle, key: &str, t: &Tracked, sends: u64) -> Result<
         record: done.record.to_string_lossy().into_owned(),
         turn: done.turn.clone(),
         at_ms: now_ms(),
-        trigger: auto_compact::TRIGGER_MAC.into(),
+        trigger: trigger.into(),
         away,
         in_flight: false,
         undo: false,
@@ -365,10 +466,9 @@ async fn compact(app: &AppHandle, key: &str, t: &Tracked, sends: u64) -> Result<
     file.save(&t.dir)?;
     // Nothing to compact again until its next answer.
     a.map().remove(key);
-    Ok(format!(
-        "Compacted at {} · {}",
+    Ok((
+        format!("Compacted at {} · {}", done.turn, aside_compact::DONE),
         done.turn,
-        aside_compact::DONE
     ))
 }
 

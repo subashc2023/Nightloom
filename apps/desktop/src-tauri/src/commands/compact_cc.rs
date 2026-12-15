@@ -104,6 +104,13 @@ pub(crate) struct CompactReply {
     ledger_chars: usize,
 }
 
+impl CompactReply {
+    /// The turn the compaction stands at (item 1271's card message).
+    pub(crate) fn turn(&self) -> &str {
+        &self.turn
+    }
+}
+
 /// Item 1062: what one compaction leaves for telemetry, filled as [`run`]
 /// goes. `recordable` turns true only once the chat is read as an ordinary
 /// one: an incognito or ephemeral chat, or a refusal before the chat was
@@ -421,10 +428,51 @@ async fn run(
     project: Option<&str>,
     draft: &mut Draft,
 ) -> Result<CompactReply, String> {
+    match prepare(app, state, chat, project, draft, &CancellationToken::new()).await? {
+        Prepared::Codex(r) => Ok(r),
+        Prepared::Ledger(ready) => finish(state, chat, *ready, draft).await,
+    }
+}
+
+/// Item 1271: a ledger asked for and not yet written — everything
+/// [`finish`] needs to write it, if the chat has not moved since.
+pub(crate) struct Ready {
+    target: chats::Target,
+    plan: Plan,
+    reply: String,
+    session_id: String,
+    replies_before: (usize, usize),
+    context: u64,
+    record_turns: u32,
+    on_gemini: bool,
+    strict: bool,
+    trigger: String,
+    /// What the ledger requests cost (dollars, as the CLI reports them).
+    ledger_usd: f64,
+}
+
+/// What [`prepare`] leaves: Codex's own compaction is already done.
+enum Prepared {
+    Codex(CompactReply),
+    Ledger(Box<Ready>),
+}
+
+/// The first half of a compaction: the chat read, the plan made, the
+/// ledger asked for (`cancel` stops the request) — nothing written.
+async fn prepare(
+    app: &AppHandle,
+    state: &AppState,
+    chat: &str,
+    project: Option<&str>,
+    draft: &mut Draft,
+    cancel: &CancellationToken,
+) -> Result<Prepared, String> {
     let trigger = draft.line.trigger.clone();
     // Item 1063, fix A: an automatic compaction retries once and keeps the
-    // ledger only with all five sections.
-    let strict = auto_compact::is_auto(&trigger);
+    // ledger only with all five sections; item 1271's busy-stretch summary
+    // too (made unasked, shown only when whole).
+    let strict =
+        auto_compact::is_auto(&trigger) || trigger == nightloom_service::busy_stretch::TRIGGER;
     let target = chat_target(state, chat, project).await?;
     // ~~A Gemini chat (item 1125): greyed — Antigravity compacts by itself~~ —
     // item 1181: a Gemini chat gets this same compaction, its record rendered
@@ -452,12 +500,12 @@ async fn run(
             "Compacting — Codex is compacting this chat",
         );
         let turn = commands::codex::compact(state, chat, &target).await?;
-        return Ok(CompactReply {
+        return Ok(Prepared::Codex(CompactReply {
             record: String::new(),
             ledger: String::new(),
             turn,
             ledger_chars: 0,
-        });
+        }));
     }
     let spec = if on_gemini {
         gemini_ledger_spec(state, chat)?
@@ -478,13 +526,16 @@ async fn run(
         let log = on_gemini.then(|| nightloom_service::gemini::compact::log_jsonl(session));
         (id, before, context, session.active_compact().cloned(), log)
     };
-    tell(
-        app,
-        chat,
-        &trigger,
-        "running",
-        "Compacting — writing the record and the ledger",
-    );
+    // Item 1271: a busy stretch's summary is made quietly; only its card shows.
+    if trigger != nightloom_service::busy_stretch::TRIGGER {
+        tell(
+            app,
+            chat,
+            &trigger,
+            "running",
+            "Compacting — writing the record and the ledger",
+        );
+    }
     draft.line.context_before = context;
     draft.line.from_session = session_id.clone();
     draft.line.workspace = spec.workspace.to_string_lossy().into_owned();
@@ -557,9 +608,13 @@ async fn run(
         // Item 1111: attempts 3 and 4 ask for the ledger in two halves.
         let request = compact_ledger::request_for(&request, n);
         async move {
+            // Item 1271: a cancelled summary asks no more.
+            if cancel.is_cancelled() {
+                return Err(CANCELLED.to_string());
+            }
             let sent = Instant::now();
             let outcome = ClaudeCodeAgent::new(spec)
-                .run_turn(request.as_str(), &CancellationToken::new(), &mut |_| {})
+                .run_turn(request.as_str(), cancel, &mut |_| {})
                 .await
                 .map_err(|e| e.to_string())?;
             figures
@@ -579,6 +634,8 @@ async fn run(
     })
     .await;
     let figures = figures.into_inner().unwrap_or_else(|p| p.into_inner());
+    // Item 1271: every attempt's cost, for the busy-stretch card.
+    let ledger_usd: f64 = figures.iter().filter_map(|r| r.cost_usd).sum();
     if let Some(last) = figures.last() {
         draft.line.request = last.clone();
     }
@@ -609,6 +666,48 @@ async fn run(
         .last()
         .and_then(|a| a.reply.as_ref().ok().cloned());
     let reply = asked.reply?;
+    if cancel.is_cancelled() {
+        return Err(CANCELLED.into());
+    }
+    Ok(Prepared::Ledger(Box::new(Ready {
+        target,
+        plan,
+        reply,
+        session_id,
+        replies_before,
+        context,
+        record_turns,
+        on_gemini,
+        strict,
+        trigger,
+        ledger_usd,
+    })))
+}
+
+/// The ledger request was cancelled (item 1271: the chat moved).
+pub(crate) const CANCELLED: &str = "cancelled — the chat moved";
+
+/// The second half: write `ready` if the chat is as it was when its ledger
+/// was asked for, then start the next turn on a fresh session.
+async fn finish(
+    state: &AppState,
+    chat: &str,
+    ready: Ready,
+    draft: &mut Draft,
+) -> Result<CompactReply, String> {
+    let Ready {
+        target,
+        plan,
+        reply,
+        session_id,
+        replies_before,
+        context,
+        record_turns,
+        on_gemini,
+        strict,
+        trigger,
+        ledger_usd: _,
+    } = ready;
     // The chat as it is now: unchanged since the click, or nothing is written.
     let mut open = target.lock().await;
     let session = open.as_mut().ok_or("the chat closed while compacting")?;
@@ -676,6 +775,76 @@ fn read_gemini_chat(
         moved(session),
         session.last_reply_context().map(|(c, _)| c).unwrap_or(0),
     ))
+}
+
+/// Item 1271: a busy stretch's summary, made in the background and not yet
+/// written — held until his "Continue from summary" or until it is passed
+/// over (dropped: nothing was written, so nothing changes).
+pub(crate) struct Held {
+    ready: Box<Ready>,
+    draft: Draft,
+    started: Instant,
+    /// The summary's cost and how long it took.
+    pub(crate) ledger_usd: f64,
+    pub(crate) ledger_ms: u64,
+}
+
+/// Make chat `chat`'s summary for the busy-stretch card: [`prepare`] with
+/// the trigger `busy-stretch` (strict, as an automatic one), nothing
+/// written. `cancel` stops it (a send moved the chat).
+pub(crate) async fn prepare_swap(
+    app: &AppHandle,
+    state: &AppState,
+    chat: &str,
+    project: Option<&str>,
+    cancel: &CancellationToken,
+) -> Result<Held, String> {
+    let started = Instant::now();
+    let mut draft = Draft::default();
+    draft.line.at = chrono::Utc::now();
+    draft.line.chat = chat.to_string();
+    draft.line.engine = "claude-code".into();
+    draft.line.trigger = nightloom_service::busy_stretch::TRIGGER.into();
+    draft.line.surface = "mac".into();
+    match prepare(app, state, chat, project, &mut draft, cancel).await? {
+        Prepared::Codex(_) => Err("A ChatGPT chat compacts by itself".into()),
+        Prepared::Ledger(ready) => Ok(Held {
+            ledger_usd: ready.ledger_usd,
+            ledger_ms: started.elapsed().as_millis() as u64,
+            ready,
+            draft,
+            started,
+        }),
+    }
+}
+
+/// His "Continue from summary": write `held` as his Compact click writes a
+/// compaction (the same files, divider and Undo), if the chat has not
+/// moved; the telemetry line and the window's event as for any compaction.
+pub(crate) async fn accept_swap(
+    app: &AppHandle,
+    state: &AppState,
+    chat: &str,
+    held: Held,
+    surface: &str,
+) -> Result<CompactReply, String> {
+    let claim = Claim::take(chat).ok_or("This chat is already compacting")?;
+    let Held {
+        ready,
+        mut draft,
+        started,
+        ..
+    } = held;
+    draft.line.surface = surface.to_string();
+    let trigger = draft.line.trigger.clone();
+    let out = finish(state, chat, *ready, &mut draft).await;
+    drop(claim);
+    keep(draft, &out, started).await;
+    match &out {
+        Ok(r) => tell(app, chat, &trigger, "done", done_message(r)),
+        Err(e) => tell(app, chat, &trigger, "failed", e.clone()),
+    }
+    out
 }
 
 /// "Continue from the full chat instead": the chat goes back to the CLI

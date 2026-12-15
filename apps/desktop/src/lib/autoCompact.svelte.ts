@@ -16,6 +16,7 @@ import { noteCompacted, noteRewound } from "./handoff.svelte";
 import { contextUsed } from "./state/edits.svelte";
 import { asideCompactToast, asideUndoToast, autoCompactNotice, waitingChats } from "./autoCompact";
 import { listen } from "@tauri-apps/api/event";
+import { listenBusySwap } from "./busySwap.svelte";
 import { drafts } from "./drafts.svelte";
 import { scheduled } from "./scheduled.svelte";
 import { resumes } from "./state/resumes.svelte";
@@ -56,6 +57,8 @@ export function startAutoCompactNotices(): void {
   }
   void listenCompact();
   void listenAsideCompact();
+  // Item 1271: the busy-stretch cards.
+  void listenBusySwap();
 }
 
 let asideListening = false;
@@ -66,9 +69,9 @@ async function listenAsideCompact(): Promise<void> {
   if (asideListening) return;
   asideListening = true;
   try {
-    await listen<{ chat: string; thread: string; stage: string; title?: string | null }>("aside-compact", (e) => {
-      const { chat, thread, stage, title } = e.payload;
-      const toast = asideCompactToast(stage, title);
+    await listen<{ chat: string; thread: string; stage: string; title?: string | null; trigger?: string | null }>("aside-compact", (e) => {
+      const { chat, thread, stage, title, trigger } = e.payload;
+      const toast = asideCompactToast(stage, title, trigger);
       if (!toast) return;
       addToast(toast, {
         label: "Undo",

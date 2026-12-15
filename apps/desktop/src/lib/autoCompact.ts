@@ -5,6 +5,7 @@
  */
 import { handOffLine, handOffsOf, kTokens, type HandOff } from "./home";
 import type { SessionEvent } from "./types";
+import { swapDoneToast } from "./busySwap";
 
 export type CompactTriggerWord = "click" | "auto-cold" | "fly";
 
@@ -17,6 +18,8 @@ export function triggerOf(t: unknown): CompactTriggerWord {
  *  Only an automatic compaction that finished does anything here — his click has its own toast and reload
  *  (`compactNow`), and a failed automatic one changed nothing, so it says nothing (Rust logs it). */
 export function autoCompactNotice(stage: string, trigger: unknown, chatTitle: string | null = null): { reload: boolean; toast: string } | null {
+  // Item 1271: his "Continue from summary" (on the Mac or the phone) — the chat is re-read wherever it is drawn.
+  if (trigger === "busy-stretch") return stage === "done" ? { reload: true, toast: swapDoneToast(chatTitle === null ? null : shortTitle(chatTitle)) } : null;
   const t = triggerOf(trigger);
   if (t === "click" || stage !== "done") return null;
   return { reload: true, toast: autoCompactToast(t, chatTitle) };
@@ -182,9 +185,11 @@ export function asideFloorModel(
 
 /** Item 1265g: what the window says when the clock compacted a pinned aside (`aside-compact`, done only — a
  *  failed one changed nothing and Rust logs it). `title` is the aside's first words. */
-export function asideCompactToast(stage: string, title: string | null | undefined): string | null {
+export function asideCompactToast(stage: string, title: string | null | undefined, trigger?: string | null): string | null {
   if (stage !== "done") return null;
   const name = shortTitle(title);
+  // Item 1271: his "Continue from summary" on a pinned aside.
+  if (trigger === "busy-stretch") return `The aside "${name === "a chat" ? "untitled" : name}" continues from a summary from its next message`;
   return `Compacted the aside "${name === "a chat" ? "untitled" : name}" before its cache went cold — its next message starts from a summary`;
 }
 
