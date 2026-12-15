@@ -1019,6 +1019,9 @@ fn engine_note_segment(knowledge: Option<&KnowledgeContext>, connectors: bool) -
     // message at the time (`chatResume.ts`).
     text.push(' ');
     text.push_str(CONTINUE_LATER_NOTE);
+    // Item 1289: Claude Code stops a tracked background task at 2 hours.
+    text.push(' ');
+    text.push_str(LONG_JOB_NOTE);
     // Sources inline (nightshift backlog 213, 2026-09-25): the CLI's
     // WebSearch result ends by telling the model to include its sources as
     // Markdown links, which it did as one list at the foot of every reply.
@@ -1083,6 +1086,16 @@ pub const CONTINUE_LATER_NOTE: &str = "To be continued later without the user â€
      `+2h`, or a clock time `HH:MM`. Use it instead of CronCreate or ScheduleWakeup, which end with the turn \
      here. A turn the usage limit cuts off itself is resumed by Nightloom at the reset without it. Do not \
      write the line when the work is finished or is waiting on the user.";
+
+/// A long job outlives Claude Code's background cap (item 1289, measured
+/// 2026-12-15: a labeling rerun died at 94% when the CLI stopped its tracked
+/// background command at the 2-hour timeout). In every chat's engine note, so
+/// asides (which fork the chat's prompt) read it too; a change reaches a warm
+/// chat only through the prompt hold.
+pub const LONG_JOB_NOTE: &str = "A job expected to run past about 90 minutes is started detached \
+     (`nohup â€¦ > log 2>&1 &`) and watched through its log, or run through mcp__nightloom__batch_llm \
+     when it is model calls over rows, never as a tracked background task, which Claude Code stops \
+     at 2 hours.";
 
 /// Where a command for him goes (nightshift item 503): a `bash` block gets
 /// a Run button whose output comes back as a message. The API engine reads
@@ -2967,6 +2980,16 @@ the body text",
     /// normal chat, and the incognito note keeps its own stricter one.
     /// Item 543b: every Claude Code chat is told the line that asks for a
     /// continuation, in the exact shape the desktop reads.
+    #[test]
+    fn the_engine_note_sends_long_jobs_detached_not_as_background_tasks() {
+        let note = engine_note_segment(None, false).text;
+        assert!(note.contains(LONG_JOB_NOTE), "{note}");
+        assert!(LONG_JOB_NOTE.contains("90 minutes") && LONG_JOB_NOTE.contains("2 hours"));
+        assert!(LONG_JOB_NOTE.contains("nohup") && LONG_JOB_NOTE.contains("batch_llm"));
+        // Ahead of the ask rule, which stays last in the note.
+        assert!(note.find(LONG_JOB_NOTE).unwrap() < note.find(ASK_NOTE).unwrap());
+    }
+
     #[test]
     fn the_engine_note_says_how_to_ask_to_be_continued_later() {
         let note = engine_note_segment(None, false).text;
