@@ -425,6 +425,7 @@ pub fn turn_read(session: &Session, before: usize) -> Option<TurnRead> {
                 // Item 1253: an Undo resumed the session the compaction left — the old cache is due.
                 events.iter().skip(i + 1).any(
                     |x| matches!(x, SessionEvent::AgentSession { id, .. } if *id == c.from_session),
+                    // any-engine: an id equal to the compaction's own `from_session` is that session, whichever engine recorded it; no id is resumed here.
                 )
             })
         {
