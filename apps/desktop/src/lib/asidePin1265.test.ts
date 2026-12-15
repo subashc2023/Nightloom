@@ -194,19 +194,26 @@ describe("a pinned aside's send (state)", () => {
     expect(text).toContain("again?");
   });
 
-  it("a version switch and a removed exchange let the session go too", async () => {
+  // ~~"a version switch and a removed exchange let the session go too"~~ — item 1290 (2026-12-15): a version switch
+  // pins the thread to the session that version held (kept with it); a removed exchange still lets the session go.
+  it("a version switch re-pins that version's own session; a removed exchange lets the session go", async () => {
     await askAside("why?");
     const a = app.asides[0]!;
     await followUpAside("and?", a);
+    const first = a.cli?.session;
+    expect(first).toBe("own-1");
     const gone = rewindAside(a, 1, false);
-    a.cli!.session = "own-1";
-    await followUpAside("instead?", a);
-    keepAsideVersion(a, 1, gone);
-    expect(a.cli?.session).toBe("own-1");
-    expect(showAsideVersion(a, 1, 1)).toBe(true);
     expect(a.cli?.session).toBeUndefined();
-    a.cli!.session = "own-1";
-    expect(forgetAsideSession(a)).toBe("own-1");
+    await followUpAside("instead?", a);
+    a.cli!.session = "own-2";
+    keepAsideVersion(a, 1, gone);
+    expect(a.cli?.session).toBe("own-2");
+    expect(showAsideVersion(a, 1, 1)).toBe(true);
+    expect(a.cli?.session).toBe(first);
+    expect(showAsideVersion(a, 1, 2)).toBe(true);
+    expect(a.cli?.session).toBe("own-2");
+    expect(forgetAsideSession(a)).toBe("own-2");
+    expect(a.cli?.session).toBeUndefined();
   });
 
   it("a pinned aside never waits, nor holds another up", async () => {
