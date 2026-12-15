@@ -3,7 +3,9 @@
   import { isImeKey } from "../lib/imeKey";
   import { viewable } from "../lib/pictureOpen";
   import { BY_HOME_TIP } from "../lib/homeRoutes";
-  import { adoptsRead } from "../lib/turnEndView";
+  import { adoptsRead, holdsEnded } from "../lib/turnEndView";
+  import { rereadUntilHeld } from "./endedRead";
+  import { startingNote } from "../lib/startingNote";
   import { takeBlockKey } from "../lib/codeBlockKeys";
   /**
    * The phone page (nightshift backlog 091, Shape B; redesigned in item 246
@@ -445,6 +447,16 @@
   let live = $state<LiveTurn | null>(null);
   /** Item 1184: the live turn that ended, still drawn until a read of the log has it. */
   let endedLive: LiveTurn | null = null;
+  /** Item 1283: the screen when that turn ended — a read holds the turn when it moves past this (`holdsEnded`). */
+  let endedShown: SessionEvent[] = [];
+  /** Item 1283: the screen when the running turn's first event came (before any of its record): the base a read
+   *  must move past to hold it — a mid-turn read may already have drawn part of it. */
+  let turnBase: SessionEvent[] | null = null;
+  /** Item 1283: ended replies whose record had not landed when a new turn started in the chat — drawn, finished,
+   *  above the new one until a read holds them (~~the new turn's first event dropped them~~), as the Mac holds its. */
+  let heldEnded = $state<{ chat: string; turn: LiveTurn; shown: SessionEvent[] }[]>([]);
+  /** Item 1283: the turn's-end re-read that owns the chat now; a newer turn's end takes over. */
+  let endedLoop: symbol | null = null;
   /** The chat whose turn the page started (300 A16/B2): the turn-end toast
    *  asks this, not the host's current chat, which a send moves before the
    *  page reads it again. A turn started elsewhere (the Mac, a curl) leaves
@@ -876,6 +888,23 @@
   });
   const fiveHour = $derived(usage?.plan.five_hour ?? null);
   const busyHere = $derived(remote.busy && !readOnly && sameHost && chatId !== null && chatId === remote.active_chat);
+  // Item 1283: when the chat on screen was first seen busy with nothing streamed — the starting line's clock, ticking
+  // each second only while it waits.
+  let busySince = $state<number | null>(null);
+  let startTick = $state(Date.now());
+  $effect(() => {
+    const quiet = busyHere && live === null;
+    if (!quiet) {
+      busySince = null;
+      return;
+    }
+    if (busySince === null) busySince = Date.now();
+    const id = setInterval(() => (startTick = Date.now()), 1_000);
+    return () => clearInterval(id);
+  });
+  const startingHere = $derived(
+    busyHere && live === null ? startingNote({ since: busySince, now: startTick, started: null, load: null, on: "phone" }) : null,
+  );
   /** Item 1014: the pill says the rail's model (what the next send uses) in short — "haiku 5.5", never cut to
    *  "claude-hai"; the newest reply's model only until the rail is read, or when the rail is on the default. */
   const pillFull = $derived(shortModel(rail?.model) || lastModel || (rail ? "default" : "Model"));
@@ -1107,31 +1136,39 @@
     }
   }
 
-  async function refreshTranscript(stick = false, ended = false) {
-    if (!chatClient || !chatId) return;
+  /** Resolves `true` when nothing ended is left waiting for its record (item 1283: the re-read loop's test). */
+  async function refreshTranscript(stick = false, ended = false): Promise<boolean> {
+    if (!chatClient || !chatId) return false;
     const id = chatId;
     try {
       const got = await chatClient.transcript(id, sendProject);
-      if (id !== chatId) return;
+      if (id !== chatId) return false;
       // Item 1184: the turn's-end read never takes away what the screen
       // shows — a read with fewer recorded entries leaves the view (and the
       // ended reply) as they are; the next read takes over.
-      if (ended && !adoptsRead(events, got)) return;
+      if (ended && !adoptsRead(events, got)) return false;
       const near = nearBottom();
       events = settleMine(id, got, ended);
       // Item 1184: the ended reply leaves in the same flush as its record
       // lands (~~`live = null` before the read~~ — on a slow link or a
       // loaded Mac the reply was gone until the read came back, or for good
-      // when it failed).
-      if (endedLive !== null && live === endedLive) live = null;
-      endedLive = null;
+      // when it failed). Item 1283: only when this read holds it
+      // (~~any read~~: a whole but older read dropped it unrecorded).
+      if (endedLive !== null && holdsEnded(endedShown, got)) {
+        if (live === endedLive) live = null;
+        endedLive = null;
+      }
+      // Item 1283: a held reply leaves when a read holds it; another chat's goes.
+      heldEnded = heldEnded.filter((h) => h.chat === id && !holdsEnded(h.shown, got));
       enterFrom = transcriptRows(got).length;
       // Only follow the end when he was already there (A12): a re-read
       // while he reads higher up leaves him where he is.
       if (stick) pinToEnd();
       else if (near) scrollToEnd();
+      return endedLive === null && heldEnded.length === 0;
     } catch (e) {
       fail(e, true);
+      return false;
     }
   }
 
@@ -1171,6 +1208,8 @@
     // below lands it (`refreshTranscript`); one with nothing in it goes now.
     if (live !== null && !live.text && live.tools.length === 0) live = null;
     endedLive = live;
+    endedShown = turnBase ?? events;
+    turnBase = null;
     // The notice may come after the state read that saw the turn end; a
     // chat remembered for a turn whose notice never came is dropped soon.
     const was = turnChat;
@@ -1179,7 +1218,18 @@
     }, 5000);
     // Its notice, if it has not come yet, is for this turn (300 review 2).
     if (Date.now() - noticedAt > LATE_NOTICE_MS) endedTurn = { turn: was, host: remote.active_chat, at: Date.now() };
-    await refreshTranscript(false, was === null || was === chatId);
+    const chat = chatId;
+    const loop = Symbol("ended");
+    endedLoop = loop;
+    const landed = await refreshTranscript(false, was === null || was === chatId);
+    // Item 1283: a short or refused read is asked again until it holds the turn, as the Mac's (1282) — only while
+    // this chat is on screen and no newer turn's end has taken it over.
+    if (!landed && chat !== null && (endedLive !== null || heldEnded.length > 0)) {
+      void rereadUntilHeld(
+        () => refreshTranscript(false, true),
+        () => endedLoop === loop && chatId === chat,
+      );
+    }
     await refreshChats();
     await drainQueue();
   }
@@ -1253,8 +1303,11 @@
         // Item 1184: an ended reply still drawn (its read not landed) is not
         // this turn's start — a new turn folds from empty and re-reads.
         const stale = endedLive !== null && live === endedLive;
+        // Item 1283: ~~dropped~~ — held, drawn finished above the new turn until a read holds it.
+        if (stale && endedLive !== null && chatId !== null) heldEnded = [...heldEnded, { chat: chatId, turn: endedLive, shown: endedShown }];
         if (stale) endedLive = null;
         const first = live === null || stale;
+        if (first) turnBase = events;
         live = foldTurnEvent(live === null || stale ? emptyTurn() : live, ev);
         if (near) scrollToEnd();
         // 300 A31: a turn sent from another device — its message is on
@@ -4961,6 +5014,15 @@
         {/if}
       {/each}
       {#if chapterRows.tail.length > 0}{@render chapterLines(chapterRows.tail)}{/if}
+      {#each heldEnded.filter((h) => h.chat === chatId) as h, hk (hk)}
+        <!-- Item 1283: a reply that ended before its record landed, held while the next turn runs (the Mac's 1282). -->
+        <div class="turn reply held" data-held-ended>
+          {#each liveSegments(h.turn) as s, k (k)}
+            {#if s.kind === "tools"}{@render toolBox(s.tools, `held${hk}-${k}`, false)}
+            {:else}<div class="md" use:codeBlocks={copy}>{@html renderMarkdown(s.text, { breaks: true, localImagesAsText: true })}</div>{/if}
+          {/each}
+        </div>
+      {/each}
       {#if liveHere && live}
         {@const liveShown = shownHandoffTexts(liveSegments(live).map((s) => (s.kind === "tools" ? null : s.text)))}
         <div class="turn reply live" class:enter={!still}>
@@ -4981,7 +5043,8 @@
           {:else if !live.text && live.tools.length === 0}<span class="thinking"><i></i><i></i><i></i></span>{/if}
         </div>
       {:else if busyHere}
-        <div class="turn note">A turn is running on {hostWord}</div>
+        <!-- Item 1283: a slow start says what it waits on (~~only "A turn is running" for 70 s~~). -->
+        <div class="turn note" data-starting={startingHere ? "" : undefined}>{startingHere ?? `A turn is running on ${hostWord}`}</div>
       {/if}
 
       {#if limitHere}

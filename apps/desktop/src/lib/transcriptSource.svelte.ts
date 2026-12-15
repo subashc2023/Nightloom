@@ -51,7 +51,7 @@ export interface TranscriptSource {
    *  keep-warm, the continued-from line); null for an aside. */
   chat: string | null;
   events: SessionEvent[];
-  live: { segments: Segment[]; since?: number | null } | null;
+  live: { segments: Segment[]; since?: number | null; started?: boolean } | null;
   /** Read by the follow-the-foot effect: changes with every delta. */
   liveVersion: () => unknown;
   approvals: ApprovalRequest[];

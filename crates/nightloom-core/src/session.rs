@@ -1313,9 +1313,76 @@ pub struct Session {
     log: Option<JsonlLog>,
     load_report: LoadReport,
     write_failure: Option<WriteFailure>,
+    /// Item 1283: a read-only copy of `events` that a reader takes without
+    /// this session's lock — `None` until [`publish`](Self::publish) asks
+    /// for one, so only the shell's held chats pay for the second copy.
+    published: Option<Published>,
+}
+
+/// Item 1283 (Nightloom under load): a chat's events, readable without the
+/// chat's own lock. The shell holds each chat behind an async lock that a
+/// turn, keep-warm, a layer switch or a rename takes for as long as it
+/// needs; under load "a moment" lasted seconds and every transcript read in
+/// that time was refused (item 1282: a turn's record never reached the
+/// screen). Each [`Session::record`] pushes the event here too, under a
+/// std lock held only for the push, so a read never waits on the session
+/// and never sees a half-written event.
+#[derive(Clone, Default)]
+pub struct Published(std::sync::Arc<std::sync::RwLock<Vec<SessionEvent>>>);
+
+impl Published {
+    /// Every event recorded so far, in order.
+    pub fn events(&self) -> Vec<SessionEvent> {
+        self.0.read().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// How many events are recorded so far.
+    pub fn len(&self) -> usize {
+        self.0.read().unwrap_or_else(|p| p.into_inner()).len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn set(&self, events: Vec<SessionEvent>) {
+        *self.0.write().unwrap_or_else(|p| p.into_inner()) = events;
+    }
+
+    fn push(&self, event: &SessionEvent) {
+        self.0
+            .write()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(event.clone());
+    }
 }
 
 impl Session {
+    /// Item 1283: the handle a reader keeps to read this session's events
+    /// without its lock (see [`Published`]); made, filled with the events so
+    /// far, on the first call, and the same handle on every later one.
+    pub fn publish(&mut self) -> Published {
+        if let Some(p) = &self.published {
+            return p.clone();
+        }
+        let p = Published(std::sync::Arc::new(std::sync::RwLock::new(
+            self.events.clone(),
+        )));
+        self.published = Some(p.clone());
+        p
+    }
+
+    /// Item 1283: this session replaced by `other` (the same chat re-read
+    /// from disk), keeping its [`Published`] handle — refilled with
+    /// `other`'s events — so a reader holding it reads the new log.
+    pub fn replace_with(&mut self, mut other: Session) {
+        if let Some(p) = self.published.take() {
+            p.set(other.events.clone());
+            other.published = Some(p);
+        }
+        *self = other;
+    }
+
     /// In-memory session with no persistence.
     ///
     /// Its mode is [`ChatMode::Normal`], not `Ephemeral`, although nothing
@@ -1429,6 +1496,7 @@ impl Session {
             log,
             load_report: LoadReport::default(),
             write_failure: None,
+            published: None,
         };
         s.record(SessionEvent::SessionCreated {
             id,
@@ -1853,6 +1921,7 @@ impl Session {
             log: Some(JsonlLog::append_to(path, repair)?),
             load_report: report,
             write_failure: None,
+            published: None,
         })
     }
 
@@ -1879,6 +1948,9 @@ impl Session {
                 });
                 self.log = None;
             }
+        }
+        if let Some(p) = &self.published {
+            p.push(&event);
         }
         self.events.push(event);
     }
@@ -3788,6 +3860,30 @@ mod tests {
     use super::*;
     use crate::context::{BlockKind, BlockSource, WireView};
     use crate::prompt::{Segment, SegmentKind, SystemPrompt};
+
+    /// Item 1283: a published handle reads every event recorded, before
+    /// and after it was made, without the session; `replace_with` keeps it.
+    #[test]
+    fn a_published_handle_reads_every_event_and_survives_a_replace() {
+        let mut s = Session::new();
+        s.record_user("one");
+        let json = |e: &[SessionEvent]| serde_json::to_string(e).unwrap();
+        let p = s.publish();
+        assert_eq!(p.len(), 2);
+        s.record_user("two");
+        assert_eq!(json(&p.events()), json(s.events()));
+        assert_eq!(s.publish().len(), 3, "the same handle again");
+        let mut other = Session::new();
+        other.record_title("t");
+        s.replace_with(other);
+        assert_eq!(json(&p.events()), json(s.events()));
+        s.record_user("three");
+        assert_eq!(p.len(), 3);
+        // A session never published pays nothing and replaces as before.
+        let mut plain = Session::new();
+        plain.replace_with(Session::new());
+        assert_eq!(plain.events().len(), 1);
+    }
 
     /// The content of a `ToolResult` block, for assertions.
     fn tool_content(block: &ContentBlock) -> &str {

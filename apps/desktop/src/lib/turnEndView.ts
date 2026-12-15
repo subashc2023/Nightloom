@@ -63,3 +63,19 @@ function recorded(events: readonly { event: string }[]): number {
   for (const e of events) if (e.event !== "user_message") n++;
   return n;
 }
+
+/**
+ * Item 1283 (the phone's turn's end): whether `read` holds a turn that ended while `shown` was on screen — more
+ * entries that move the conversation on (a reply, a tool result, a rewind or compaction) than the screen had. Counted,
+ * not indexed: the phone's screen carries his sent-but-unrecorded messages past the log's end (`withOut`), so a base
+ * index into it would point past the record.
+ */
+export function holdsEnded(shown: readonly { event: string }[], read: readonly { event: string }[]): boolean {
+  return moves(read) > moves(shown);
+}
+
+function moves(events: readonly { event: string }[]): number {
+  let n = 0;
+  for (const e of events) if (!LOG_META.has(e.event) && e.event !== "user_message") n++;
+  return n;
+}

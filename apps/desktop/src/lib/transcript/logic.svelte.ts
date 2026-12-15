@@ -43,6 +43,8 @@ import { dropHeld, focusIsAsideBox, focusIsMainBox, holdPassage } from "../heldP
 import { PREFERRED_CARD_HEIGHT, chooseSide, offsetsOf, type AsideAnchor } from "../asideCard";
 import { isMac } from "../platform";
 import { turnSizes } from "../tokens";
+import { startingNote } from "../startingNote";
+import { machine, watchLoad } from "../machineLoad.svelte";
 import { loadReplyUsage, replyUsageOf } from "../replyUsage.svelte";
 import { cacheState } from "../cache";
 import { lastReply } from "../cacheCost";
@@ -776,6 +778,15 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     return editPlaces.slice();
   }
   const onClaudeCode = $derived(app.connection?.engine === "claude-code");
+  // Item 1283: what the live turn waits on before its first streamed event — the Claude Code process starting, the
+  // Mac's load when it is busy — instead of a bare moon for 70 s (`startingNote`). An aside says its own (waitNote).
+  const waitsEmpty = $derived(!inAside && onClaudeCode && liveNow !== null && liveNow.segments.length === 0);
+  $effect(() => {
+    if (waitsEmpty) return watchLoad();
+  });
+  const startingLine = $derived(
+    waitsEmpty ? startingNote({ since: liveSince, now: machine.now, started: liveNow?.started ?? false, load: machine.load }) : null,
+  );
   /**
    * Item 1120: the message controls that rewrite the log, on a ChatGPT
    * (Codex) chat — its history is Codex's own thread, so each stays visible,
@@ -2946,6 +2957,10 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   let inner = $state<HTMLDivElement | null>(null);
 
   return {
+    /** Item 1283: the live turn's starting line, or null. */
+    get startingLine() {
+      return startingLine;
+    },
     get HOW_LABEL() {
       return HOW_LABEL;
     },

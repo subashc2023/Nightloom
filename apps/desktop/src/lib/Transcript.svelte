@@ -833,6 +833,9 @@
         {#if T.inAside}
           <!-- An aside's wait says what it waits behind (317, 404). -->
           <WaitingMoon label="Waiting for the answer">{T.src.waitNote ?? ""}</WaitingMoon>
+        {:else if T.startingLine}
+          <!-- Item 1283: a slow start says what it waits on. -->
+          <WaitingMoon>{T.startingLine}</WaitingMoon>
         {:else}
           <WaitingMoon />
         {/if}

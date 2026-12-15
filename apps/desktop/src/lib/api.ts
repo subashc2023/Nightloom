@@ -865,6 +865,11 @@ export function transcript(turn?: boolean, chat?: string | null): Promise<Sessio
   return invoke("transcript", turn ? { turn } : {});
 }
 
+/** Item 1283: the Mac's 1-minute load average (null where it cannot be read). */
+export function loadAverage(): Promise<number | null> {
+  return invoke("load_average");
+}
+
 /** The id of the chat the latest turn ran in (backlog 159, A1). */
 export function turnSession(): Promise<string | null> {
   return invoke("turn_session");

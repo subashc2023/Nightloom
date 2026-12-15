@@ -60,6 +60,8 @@ pub(crate) async fn send(
     // Item 1125: nor in a Gemini chat (Antigravity holds its history).
     commands::gemini::refuse_in_gemini_chat(session, "send with another engine")?;
     state.chats.mark_turn(&session.id);
+    // Item 1283: transcript reads of this chat are refused until the turn ends.
+    let _running = state.chats.begin_turn(&session.id);
     let chat_id = session.id.clone();
     // The chat's id as the turn starts, as the agent engine sends it
     // (nightshift backlog 211): a New chat's sidebar row appears now, not
@@ -299,6 +301,8 @@ pub(crate) async fn send_agent(
         _ => log_dir,
     };
     state.chats.mark_turn(&session.id);
+    // Item 1283: transcript reads of this chat are refused until the turn ends.
+    let _running = state.chats.begin_turn(&session.id);
     // The chat this turn runs in, on every event it sends the window
     // (backlog 159, A2): two chats may be streaming at once.
     let chat_id = session.id.clone();

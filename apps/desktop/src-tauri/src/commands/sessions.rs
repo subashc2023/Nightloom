@@ -442,7 +442,9 @@ pub(crate) async fn peek_session(
 /// append to its last, and a `transcript` that waited on it resolved a
 /// whole turn later with a result the window had already streamed. Refused
 /// at once instead, naming the reason; every caller keeps what is on screen
-/// and asks again when the turn ends. Only the readers take this shape —
+/// and asks again when the turn ends. Item 1283: refused only while a turn
+/// runs in the chat (`Chats::begin_turn`); otherwise read without the lock
+/// from the chat's published events, whatever holds it. Only the readers take this shape —
 /// a command that must write the log (a layer switch, a folder grant, ⌘N)
 /// still waits, so the write lands on the finished turn rather than being
 /// lost to a toast.
@@ -462,12 +464,14 @@ pub(crate) async fn transcript(
     // A named chat (backlog 159, A2): the one a turn ran in, whichever is
     // open and whichever turn ran last — two may have. Held (in memory,
     // an ephemeral one included) or on disk.
+    // Item 1283: the held chats are read without their lock (published on
+    // each append), refused only while a turn runs in them — ~~whenever
+    // anything held the lock~~: under load a "moment" (keep-warm at a
+    // turn's end, a rename, a connect) lasted seconds and the turn's-end
+    // read was refused (item 1282).
     if let Some(id) = chat {
-        if let Some((_, log)) = state.chats.find(&id) {
-            let Ok(session) = log.try_lock() else {
-                return Err(RUNNING.into());
-            };
-            return Ok(session.events().to_vec());
+        if let Some(read) = state.chats.read(&id) {
+            return read.map_err(|_| RUNNING.to_string());
         }
         let Ok(path) = store::find_by_prefix(&state.log_dir().await, &id) else {
             return Ok(Vec::new());
@@ -476,7 +480,7 @@ pub(crate) async fn transcript(
         return Ok(session.events().to_vec());
     }
     if turn.unwrap_or(false) {
-        let Some(log) = state.chats.last_turn_log() else {
+        let Some(read) = state.chats.read_last_turn() else {
             // Left and let go since (an idle chat not open is not held):
             // its log on disk is the whole record.
             let Some(id) = state.chats.last_turn() else {
@@ -488,18 +492,9 @@ pub(crate) async fn transcript(
             let session = Session::load(path).map_err(|e| e.to_string())?;
             return Ok(session.events().to_vec());
         };
-        let Ok(session) = log.try_lock() else {
-            return Err(RUNNING.into());
-        };
-        return Ok(session.events().to_vec());
+        return read.map_err(|_| RUNNING.to_string());
     }
-    let Ok(guard) = state.chats.try_lock_focused() else {
-        return Err(RUNNING.into());
-    };
-    Ok(guard
-        .as_ref()
-        .map(|s| s.events().to_vec())
-        .unwrap_or_default())
+    state.chats.read_focused().map_err(|_| RUNNING.to_string())
 }
 
 /// The chat the latest turn ran in (backlog 159, A1): its id, for the

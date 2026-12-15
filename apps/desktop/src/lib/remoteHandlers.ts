@@ -31,6 +31,7 @@ import { briefHere } from "./listenHere";
 import { emit, listen } from "@tauri-apps/api/event";
 import { layout } from "./layout.svelte";
 import * as api from "./api";
+import { reloadOpen } from "./state/sessions.svelte";
 import { pastOf } from "./asideHistory.svelte";
 import { phoneAsideEnd } from "./asidePhone"; // Items 1201 + 1228: an aside's end (and its calls), for the phone
 import { storeSegs } from "./asides"; // Item 1201: an aside's calls, for the phone's rows
@@ -502,9 +503,8 @@ export async function runAct(chat: string, project: string | null, action: ChatA
           chat,
           project,
           (t) => (failed = t.startsWith("Compact did not happen") ? t : null),
-          async () => {
-            if (app.activeSessionId === chat) app.events = await api.transcript();
-          },
+          // Item 1283: checked after the read, a refused one asked again.
+          async () => void (await reloadOpen(chat)),
           "phone",
           "click",
           isCodex(app.connection.engine),
@@ -522,9 +522,8 @@ export async function runAct(chat: string, project: string | null, action: ChatA
         chat,
         project,
         (t) => (refused = t.startsWith("Not undone") ? t : null),
-        async () => {
-          if (app.activeSessionId === chat) app.events = await api.transcript();
-        },
+        // Item 1283: checked after the read, a refused one asked again.
+        async () => void (await reloadOpen(chat)),
       );
       if (!ok) throw new Error(refused ?? "the Mac did not undo the compaction");
       return reply();

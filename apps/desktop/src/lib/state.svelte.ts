@@ -576,7 +576,8 @@ export const app = $state({
     openLog = next;
   },
   /** In-progress assistant turn built from turn-events; null when idle. */
-  live: null as { segments: Segment[] } | null,
+  // Item 1283: `started` — the CLI's init line came for this turn (the starting line goes).
+  live: null as { segments: Segment[]; started?: boolean } | null,
   /** Bumped on every turn-event so effects (auto-scroll) can depend on stream progress. */
   liveVersion: 0,
   /**
@@ -3401,7 +3402,7 @@ export function closeThinking(segments: Segment[]): void {
 export interface TurnHost {
   /** The live state the stream builds: `app` or `app.parked` for the
    *  screen's running chat, the record for a background one. */
-  state: { live: { segments: Segment[] } | null; liveUsage: Usage | null };
+  state: { live: { segments: Segment[]; started?: boolean } | null; liveUsage: Usage | null };
   /** The prompts it waits on; an answered one leaves this list. */
   approvals: ApprovalRequest[];
   /** Its chat, when known (a New chat's first turn: not yet). */
@@ -3682,7 +3683,9 @@ export function applyTurnEventTo(host: TurnHost, ev: TurnEvent & { chat?: string
     case "agent_init":
       // The CLI's init line (nightshift backlog 077): kept whole for the
       // Context page. Nothing in the transcript changes. A chat off screen
-      // keeps it for when it comes back (A4).
+      // keeps it for when it comes back (A4). Item 1283: ~~nothing~~ — the
+      // live turn's "Starting Claude Code" line goes (`startingNote`).
+      if (s.live) s.live.started = true;
       if (host.bg) {
         host.bg.agentInit = ev;
       } else {

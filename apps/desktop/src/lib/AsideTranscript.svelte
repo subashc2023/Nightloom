@@ -47,6 +47,8 @@
   // Item 1192b: the chat's asides pill in an aside's tab — a row opens that thread's tab.
   import { openAsideTab, showBranch } from "./asideSidebar.svelte";
   import { seedToolImages } from "./toolImages.svelte";
+  import { startingNote } from "./startingNote";
+  import { machine, watchLoad } from "./machineLoad.svelte";
 
   /**
    * An aside's thread, drawn by the chat's own transcript (item 674,
@@ -130,6 +132,13 @@
   const cmd = $derived(asking && wait?.kind === "stalled" ? commandWait(asking.segments ?? [], now) : null);
   // Item 1265: a pinned (Claude Code) aside waits on neither the chat's turn nor another aside — those two lines stay
   // for the engines that still queue (ChatGPT, Gemini); a pinned one is only ever held before the chat's first reply.
+  // Item 1283: an exchange that has heard nothing yet says what it waits on (the Claude Code process, a busy Mac).
+  const startsQuiet = $derived(
+    !!asking && onClaudeCode && (wait?.kind === "running" || wait?.kind === "stalled") && !asking.heardAt && (asking.segments?.length ?? 0) === 0,
+  );
+  $effect(() => {
+    if (startsQuiet) return watchLoad();
+  });
   const waitNote = $derived(
     waiting
       ? "waiting — one aside answers at a time"
@@ -137,7 +146,9 @@
         ? ASIDE_HELD_NOTE
         : wait?.kind === "queued" && !asking?.pinned
           ? "waiting for the chat's turn to end — the aside runs after it"
-          : null,
+          : startsQuiet
+            ? startingNote({ since: asking?.startedAt ?? null, now, started: null, load: machine.load })
+            : null,
   );
 
   /** Rewind: exchange `i` and the later ones leave; its question goes back

@@ -28,9 +28,9 @@ pub use provider::{
 };
 pub use session::{
     CacheKey, ChatKind, ChatMode, Checkpoint, CompactMark, EditedAttachments, ForkedFrom,
-    LoadReport, NO_REPLY_PREFIX, SIGNED_OUT_REASON, STOPPED_BEFORE_REPLY, Session, SessionCost,
-    SessionEvent, SourcedBlock, SourcedMessage, TitleBy, elision_marker, is_unanswered_stand_in,
-    orphan_marker,
+    LoadReport, NO_REPLY_PREFIX, Published, SIGNED_OUT_REASON, STOPPED_BEFORE_REPLY, Session,
+    SessionCost, SessionEvent, SourcedBlock, SourcedMessage, TitleBy, elision_marker,
+    is_unanswered_stand_in, orphan_marker,
 };
 pub use todo::{TodoItem, TodoStatus};
 pub use tool::{Effect, Tool};

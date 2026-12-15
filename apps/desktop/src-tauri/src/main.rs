@@ -1813,6 +1813,7 @@ fn main() {
             commands::chat::arm_wake,
             commands::chat::schedule_log,
             commands::system::frontend_error_log,
+            commands::system::load_average,
             commands::system::toast_log,
             commands::system::toast_history,
             commands::chat::schedule_probe,

@@ -31,6 +31,7 @@
   import { phoneStaged, type PhoneCardActs } from "./phoneAskCard";
   import { answerBlock } from "../lib/stagedAnswers.svelte";
   import { MID_TURN_TIP } from "./asideUpdates";
+  import { startingNote } from "../lib/startingNote";
 
   interface Props {
     chat: string;
@@ -66,6 +67,7 @@
     waitCard?: Snippet;
   }
   let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, updates = null, onask, onstop, oncopy, toolBox = undefined, waitCard = undefined }: Props = $props();
+
 
   /** Item 1201: an answer's words and calls in the order they happened (the chat's `liveSegments`). Item 1273: and
    *  his messages that joined it, where the model read them. */
@@ -134,7 +136,19 @@
   }
 
   const asking = $derived(aside?.state === "asking");
-
+  // Item 1283: when this exchange was first seen asking, and a clock while nothing has come — the starting line.
+  let askedAt = $state<{ seq: number; at: number } | null>(null);
+  let startTick = $state(Date.now());
+  const quietAsk = $derived(!!asking && !!aside && !aside.answer && (aside.tools?.length ?? 0) === 0);
+  $effect(() => {
+    if (!quietAsk || !aside) return;
+    if (askedAt?.seq !== aside.seq) askedAt = { seq: aside.seq, at: Date.now() };
+    const id = setInterval(() => (startTick = Date.now()), 1_000);
+    return () => clearInterval(id);
+  });
+  const startLine = $derived(
+    quietAsk && askedAt ? startingNote({ since: askedAt.at, now: startTick, started: null, load: null, on: "phone" }) : null,
+  );
   // Item 1054: a question this aside's answer ends on folds to "1 question dismissed · show" with its X, kept in
   // this page's store under `aside:<chat>` + the exchange. A phone aside is one exchange — the next Ask is a new
   // aside — so no model waits to be told; the fold is his view alone.
@@ -215,6 +229,8 @@
         {#if media && !asking && aside.answer}<ReplyMedia items={stripMedia(aside.answer, [])} {chat} />{/if}
       {:else if asking}
         <span class="as-thinking"><i></i><i></i><i></i></span>
+        <!-- Item 1283: a slow start says what it waits on. -->
+        {#if startLine}<p class="as-tip" data-aside-starting>{startLine}</p>{/if}
       {/if}
       {#if asking && waitCard}{@render waitCard()}{/if}
       {#if aside.state === "failed"}<p class="as-problem">{aside.error ?? "The aside failed."}</p>{/if}
