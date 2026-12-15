@@ -147,7 +147,7 @@ export interface QueuedMessage {
    *  turn's key, and — once the turn took it — where (`after`). A row with
    *  no `after` when the turn ends goes back to being an ordinary held
    *  message, sent as the next turn; nothing is lost. */
-  inject?: { id: string; turn: string; after?: string; now?: boolean; reply?: boolean };
+  inject?: { id: string; turn: string; after?: string; now?: boolean; reply?: boolean; nowAt?: number };
 }
 
 /**
@@ -962,10 +962,17 @@ export function markInjected(key: string, qid: number, inject: { id: string; tur
  *  shows it in place, and the log has it as his message at the turn's end
  *  — and a queue box still holding it read as "not sent yet" beside a
  *  transcript saying it was. */
+/** Item 1281: told when a row Send now hurried is taken — its click-to-taken time is logged (`queue.svelte.ts`). */
+let onHurriedTaken: (key: string, nowAt: number) => void = () => {};
+export function setHurriedTakenHook(fn: (key: string, nowAt: number) => void): void {
+  onHurriedTaken = fn;
+}
 export function markDelivered(id: string): boolean {
   for (const [key, d] of Object.entries(drafts)) {
     const i = d.queue.findIndex((r) => r.inject?.id === id);
     if (i >= 0) {
+      const at = d.queue[i]!.inject?.nowAt;
+      if (at !== undefined) onHurriedTaken(key, at);
       d.queue.splice(i, 1);
       if (!d.text && d.attachments.length === 0 && d.queue.length === 0) delete drafts[key];
       schedule();
@@ -981,6 +988,8 @@ export function markSendNow(key: string, qid: number): void {
   const q = drafts[key]?.queue.find((r) => r.id === qid);
   if (!q?.inject) return;
   q.inject.now = true;
+  // Item 1281: when Send now went out, for the line's seconds and the timing log.
+  q.inject.nowAt = Date.now();
   schedule();
 }
 

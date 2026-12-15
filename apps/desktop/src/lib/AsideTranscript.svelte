@@ -2,6 +2,7 @@
   import { isOtherCli, offReason } from "./engineCaps";
   import type { Snippet } from "svelte";
   import { tip } from "./tip";
+  import Icon from "./Icon.svelte";
   import {
     addToast,
     app,
@@ -425,7 +426,10 @@
       <div class="aside-stalled aside-cmd" role="status">
         <span use:tip={commandTip(cmd, now)}>{commandLine(cmd, now).replace(/^waiting/, "Waiting")} — the reply goes on when it ends.</span>
         <span class="aside-stalled-row">
-          <button class="ns-btn ghost small" use:tip={"Stop this exchange\nWhat arrived stays"} onclick={() => stopAside(aside)}>Stop</button>
+          <!-- Item 1280: the theme's stop control (TerminalDock's: danger, stop icon, hover and press), not a bare word. -->
+          <button class="ns-btn small danger aside-stop" use:tip={"Stop this exchange\nWhat arrived stays"} onclick={() => stopAside(aside)}
+            ><Icon name="stop" size={10} />Stop</button
+          >
         </span>
       </div>
     {:else if asking && wait?.kind === "stalled" && !waiting}
@@ -439,7 +443,9 @@
             use:tip={"Stop this exchange and ask the same question again (Undo on the notice puts this one back)"}
             onclick={() => void askAgain(aside.turns.length - 1)}>Ask again</button
           >
-          <button class="ns-btn ghost small" onclick={() => stopAside(aside)}>Stop</button>
+          <button class="ns-btn small danger aside-stop" use:tip={"Stop this exchange\nWhat arrived stays"} onclick={() => stopAside(aside)}
+            ><Icon name="stop" size={10} />Stop</button
+          >
         </span>
       </div>
     {/if}

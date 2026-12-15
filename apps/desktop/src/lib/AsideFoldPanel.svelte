@@ -122,7 +122,10 @@
         >
       </div>
       <div class="fold-row">
-        <button class="ns-btn ghost small" onclick={() => requestCancelFold(aside)}>Stop</button>
+        <!-- Item 1280: the theme's stop control, as the aside's wait line has it. -->
+        <button class="ns-btn small danger" use:tip={"Stop writing the summary\nNothing goes into the chat"} onclick={() => requestCancelFold(aside)}
+          ><Icon name="stop" size={10} />Stop</button
+        >
       </div>
     {:else if fold.stage === "error"}
       <div class="fold-err">{fold.error ?? "the fold's turn failed"}</div>

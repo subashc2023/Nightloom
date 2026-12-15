@@ -315,13 +315,14 @@ export type HeldWhy = "stopped" | "wrapped" | "idle";
  *  "queued · goes when this turn ends". Item 1039: a handed-in row names
  *  what it waits on — the open calls and the seconds since he sent it, or
  *  that Claude is writing ({@link mainWait}). */
-export function pendingHead(s: PendingState | null, held: HeldWhy | null = null, wait: MainWait | null = null): string {
+export function pendingHead(s: PendingState | null, held: HeldWhy | null = null, wait: MainWait | null = null, nowSecs: number | null = null): string {
   if (held === "stopped") return "queued · held — you stopped the turn";
   if (held === "wrapped") return "queued · held — HANDOFF.md is written";
   if (held === "idle") return "queued · waiting to send";
   switch (s) {
     case "now":
-      return "sending now · Claude stops the step and reads it";
+      // Item 1281: what Send now waits on, with its seconds — the step being cut, else Claude's next read.
+      return nowHead(wait, nowSecs);
     case "turn-end":
       return "queued · goes when this turn ends";
     case "waiting":
@@ -445,4 +446,14 @@ export function takeMidLanding(text: string, at: number = tnow()): Seen | null {
 /** For tests: whether a landing waits. */
 export function hasMidLanding(): boolean {
   return midLanding !== null;
+}
+
+/**
+ * Item 1281 (his "it just waits for ten more seconds"): a row Send now hurried says what it waits on — the call
+ * Claude is cutting, else that Claude reads it next — and the seconds since Send now went out. Pure.
+ */
+export function nowHead(wait: MainWait | null, nowSecs: number | null): string {
+  const secs = nowSecs !== null && nowSecs >= 1 ? ` · ${nowSecs} s` : "";
+  if (wait && wait.calls.length > 0) return `sending now · cutting ${callNames(wait.calls)}${secs}`;
+  return `sending now · Claude reads it next${secs}`;
 }
