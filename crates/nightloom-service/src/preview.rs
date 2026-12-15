@@ -201,6 +201,8 @@ pub struct Previews {
     record: Option<PathBuf>,
     /// One writer of the record at a time within this process.
     record_lock: Mutex<()>,
+    /// The app's terminal tabs (item 1275), once the desktop names them.
+    terminals: Mutex<Option<Arc<dyn crate::terminal_read::TerminalSource>>>,
 }
 
 impl Default for Previews {
@@ -219,7 +221,20 @@ impl Previews {
             watch_pid: Some(std::process::id()),
             record: None,
             record_lock: Mutex::new(()),
+            terminals: Mutex::new(None),
         }
+    }
+
+    /// Item 1275: where the socket reads the app's terminal tabs.
+    pub fn set_terminals(&self, source: Arc<dyn crate::terminal_read::TerminalSource>) {
+        *self.terminals.lock().unwrap_or_else(|p| p.into_inner()) = Some(source);
+    }
+
+    fn terminals(&self) -> Option<Arc<dyn crate::terminal_read::TerminalSource>> {
+        self.terminals
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
     /// The same, recording its previews at `path` (item 445) — the
@@ -879,6 +894,14 @@ pub enum Request {
     Reminder {
         change: crate::home::reminders::Change,
     },
+    /// Item 1275: the app's terminal tabs, listed. Read-only; rides the
+    /// same socket.
+    Terminals,
+    /// Item 1275: one tab's last `lines` lines.
+    ReadTerminal {
+        id: u32,
+        lines: usize,
+    },
 }
 
 /// The desktop's answer, as one JSON line.
@@ -1115,6 +1138,15 @@ pub async fn answer(previews: &Arc<Previews>, req: Request) -> Reply {
                 text: None,
             }
         }
+        Request::Terminals => terminal_reply(previews, |src| {
+            Ok(crate::terminal_read::render_list(&src.list()))
+        }),
+        Request::ReadTerminal { id, lines } => terminal_reply(previews, |src| {
+            let lines = lines.clamp(1, crate::terminal_read::READ_CAP);
+            src.read(id, lines)
+                .map(|t| crate::terminal_read::render_read(&t))
+                .ok_or_else(|| crate::terminal_read::no_such_tab(id))
+        }),
         Request::Reminder { change } => {
             let done = tokio::task::spawn_blocking(move || {
                 let Some(config) = crate::project::config_dir() else {
@@ -1140,6 +1172,32 @@ pub async fn answer(previews: &Arc<Previews>, req: Request) -> Reply {
                 },
             }
         }
+    }
+}
+
+/// A terminal request's reply (item 1275): `read` over the app's tabs, or
+/// an error when this process has none to read.
+fn terminal_reply(
+    previews: &Previews,
+    read: impl FnOnce(&dyn crate::terminal_read::TerminalSource) -> Result<String, String>,
+) -> Reply {
+    let done = match previews.terminals() {
+        Some(src) => read(src.as_ref()),
+        None => Err("Nightloom's terminal tabs are not readable in this app process".to_string()),
+    };
+    match done {
+        Ok(text) => Reply {
+            ok: true,
+            preview: None,
+            error: None,
+            text: Some(text),
+        },
+        Err(e) => Reply {
+            ok: false,
+            preview: None,
+            error: Some(e),
+            text: None,
+        },
     }
 }
 

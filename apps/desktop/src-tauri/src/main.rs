@@ -1675,7 +1675,13 @@ fn main() {
             away::start(app.handle());
             // The terminal pane's shells (nightshift backlog 113): none
             // open until the window asks; every one dies with the app.
-            app.manage(terminal::Terminals::default());
+            let terminals = terminal::Terminals::default();
+            // Item 1275: a chat's `terminals` and `read_terminal` read the
+            // tabs over the preview socket, bound in `preview::setup` above.
+            if let Some(host) = app.try_state::<preview::Host>() {
+                host.previews.set_terminals(terminals.source());
+            }
+            app.manage(terminals);
             // Last, and that ordering is load-bearing rather than tidiness:
             // the webview starts loading the moment the window exists and its
             // first paint calls straight into `providers` and `list_sessions`,

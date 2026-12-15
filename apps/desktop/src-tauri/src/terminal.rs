@@ -68,9 +68,10 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use nightloom_service::terminal_read::{TabLog, TabSnapshot, TerminalSource};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -300,9 +301,51 @@ enum Chunk {
 pub struct Terminals {
     shells: Mutex<HashMap<u32, Shell>>,
     next: AtomicU32,
+    /// Item 1275: each open tab's readable record, for a chat's
+    /// `terminals` and `read_terminal` ([`Terminals::source`]). Fed by the
+    /// reader and title threads; a tab leaves it when it is closed.
+    tabs: Tabs,
+}
+
+type Tabs = Arc<Mutex<BTreeMap<u32, Arc<Mutex<TabLog>>>>>;
+
+/// The tabs as the preview socket reads them (item 1275).
+struct TabsSource(Tabs);
+
+impl TerminalSource for TabsSource {
+    fn list(&self) -> Vec<TabSnapshot> {
+        let tabs = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        tabs.iter()
+            .map(|(id, log)| {
+                log.lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .snapshot(*id, 0)
+            })
+            .collect()
+    }
+
+    fn read(&self, id: u32, lines: usize) -> Option<TabSnapshot> {
+        let log = self
+            .0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&id)
+            .cloned()?;
+        let snap = log
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot(id, lines);
+        Some(snap)
+    }
 }
 
 impl Terminals {
+    /// Item 1275: what a chat's server reads the tabs through, over the
+    /// preview socket. Read-only: nothing here writes to a tab.
+    pub fn source(&self) -> Arc<dyn TerminalSource> {
+        Arc::new(TabsSource(self.tabs.clone()))
+    }
+
     /// Open a shell in `cwd` at `cols`×`rows` and start streaming it to
     /// `sink`. Returns what the window shows. With `command`, the shell
     /// runs that block and ends with it (item 503) rather than prompting.
@@ -407,6 +450,14 @@ impl Terminals {
             .take_writer()
             .map_err(|e| format!("could not write the pty: {e}"))?;
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        // Item 1275: what a chat can read of this tab, fed every byte the
+        // window is sent.
+        let log = Arc::new(Mutex::new(TabLog::new(
+            &shell_name,
+            cwd,
+            command,
+            mark.as_deref(),
+        )));
         let child = Arc::new(Mutex::new(child));
         let closed = Arc::new(AtomicBool::new(false));
         let flow = Arc::new(Flow::default());
@@ -418,7 +469,7 @@ impl Terminals {
         let threads = (|| -> std::io::Result<mpsc::SyncSender<Vec<u8>>> {
             let (tx, rx) = mpsc::sync_channel::<Chunk>(READ_QUEUE);
             spawn_emitter(sink.clone(), id, rx, flow.clone())?;
-            spawn_reader(tx, id, reader, child.clone(), closed.clone())?;
+            spawn_reader(tx, id, reader, child.clone(), closed.clone(), log.clone())?;
             spawn_writer(id, writer, queued.clone())
         })();
         let input = match threads {
@@ -441,9 +492,14 @@ impl Terminals {
             &shell_name,
             pid,
             closed.clone(),
+            log.clone(),
         );
         #[cfg(not(unix))]
         drop(sink);
+        self.tabs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(id, log);
         self.shells
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -544,6 +600,10 @@ impl Terminals {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(&id);
+        self.tabs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&id);
         if let Some(shell) = shell {
             shell.closed.store(true, Ordering::Relaxed);
             if let Some(file) = &shell.run_cwd {
@@ -606,6 +666,7 @@ fn spawn_reader(
     mut reader: Box<dyn Read + Send>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     closed: Arc<AtomicBool>,
+    log: Arc<Mutex<TabLog>>,
 ) -> std::io::Result<()> {
     thread::Builder::new()
         .name(format!("terminal-{id}"))
@@ -615,6 +676,9 @@ fn spawn_reader(
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
+                        log.lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .feed(&buf[..n]);
                         if tx.send(Chunk::Data(buf[..n].to_vec())).is_err() {
                             return;
                         }
@@ -629,16 +693,18 @@ fn spawn_reader(
                 return;
             }
             let status = child.lock().unwrap_or_else(|p| p.into_inner()).wait().ok();
-            let _ = tx.send(Chunk::Exit {
-                code: status.as_ref().and_then(|s| {
-                    if s.signal().is_some() {
-                        None
-                    } else {
-                        Some(s.exit_code())
-                    }
-                }),
-                signal: status.as_ref().and_then(|s| s.signal().map(String::from)),
+            let code = status.as_ref().and_then(|s| {
+                if s.signal().is_some() {
+                    None
+                } else {
+                    Some(s.exit_code())
+                }
             });
+            let signal = status.as_ref().and_then(|s| s.signal().map(String::from));
+            log.lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .set_ended(code, signal.clone());
+            let _ = tx.send(Chunk::Exit { code, signal });
         })
         .map(|_| ())
 }
@@ -752,6 +818,7 @@ fn spawn_title_watch(
     shell: &str,
     shell_pid: Option<u32>,
     closed: Arc<AtomicBool>,
+    log: Arc<Mutex<TabLog>>,
 ) {
     // The master's fd is what `tcgetpgrp` is asked about; the raw fd is
     // taken now, and the thread stops asking once the window closed the
@@ -787,6 +854,9 @@ fn spawn_title_watch(
                 };
                 if title != last {
                     last = title.clone();
+                    log.lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .set_title(&title);
                     sink.send(Outgoing::Title { id, title });
                 }
             }
@@ -1546,6 +1616,48 @@ mod tests {
         // The window asked; it is not told the shell "exited".
         thread::sleep(Duration::from_millis(200));
         assert!(!rx.try_iter().any(|e| matches!(e, Outgoing::Exit { .. })));
+    }
+
+    /// Item 1275: what a tab printed is readable by a chat, stripped, with
+    /// its state; an ended tab says so; a closed one is gone from the list.
+    #[test]
+    fn a_tab_s_output_and_end_are_readable_and_a_closed_tab_is_gone() {
+        let t = Terminals::default();
+        let src = t.source();
+        let (info, _rx) = open_sh(&t, &std::env::temp_dir());
+        t.write(info.id, "printf '\\033[31mred\\033[0m line\\n'\n")
+            .unwrap();
+        wait_until(
+            || {
+                src.read(info.id, 50)
+                    .is_some_and(|s| s.lines.iter().any(|l| l == "red line"))
+            },
+            "the line in the tab's record",
+        );
+        let listed = src.list();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, info.id);
+        assert_eq!(listed[0].shell, "sh");
+        assert!(listed[0].lines.is_empty());
+
+        t.write(info.id, "exit 3\n").unwrap();
+        wait_until(
+            || {
+                src.read(info.id, 1).is_some_and(|s| {
+                    s.state
+                        == nightloom_service::terminal_read::TabState::Ended(
+                            nightloom_service::terminal_read::Ended {
+                                code: Some(3),
+                                signal: None,
+                            },
+                        )
+                })
+            },
+            "the tab to read as ended with code 3",
+        );
+        t.close(info.id);
+        assert!(src.read(info.id, 1).is_none());
+        assert!(src.list().is_empty());
     }
 
     #[test]
