@@ -290,7 +290,7 @@ function viewOf(el: HTMLElement): { top: number; bottom: number } {
  * everything back at once. `hold` freezes the motion at that many ms (the
  * harness's still frames); held frames are never cleaned up.
  */
-export function fly(node: HTMLElement, bubble: HTMLElement, l: Launch, hold: number | null = null): () => void {
+export function fly(node: HTMLElement, bubble: HTMLElement, l: Launch, hold: number | null = null, elapsed = 0): () => void {
   const first = bubble.getBoundingClientRect();
   const view = viewOf(node);
   if (first.bottom < view.top || first.top > view.bottom || first.width === 0) return () => {};
@@ -307,7 +307,8 @@ export function fly(node: HTMLElement, bubble: HTMLElement, l: Launch, hold: num
   document.body.appendChild(ghost);
   let raf = 0;
   let over = false;
-  const start = now();
+  // Item 1286: a flight handed on from a waiting bubble the turn took mid-flight goes on where it was.
+  const start = now() - Math.max(0, elapsed);
   const cleanup = () => {
     if (over) return;
     over = true;
@@ -392,6 +393,50 @@ export interface ArriveParams {
   bubble?: string;
   /** With no launch pending, rise gently instead of standing still. */
   riseWithout?: boolean;
+  /**
+   * Item 1286: the words of a waiting bubble (his message sent mid-reply) that the turn may take before its
+   * flight lands — a reply only waiting on a background step reads it at once. Leaving mid-flight, it hands
+   * the flight on (`takeHandOff`) to the delivered bubble with these words, which flies the rest of the way.
+   */
+  handOff?: string;
+}
+
+/** Item 1286: how long a handed-on flight waits for its delivered bubble. */
+export const HANDOFF_TTL_MS = 1000;
+
+interface HandOff {
+  text: string;
+  launch: Launch;
+  /** When the flight started (ms, `now()`); null = it had not started yet. */
+  start: number | null;
+  left: number;
+}
+let handed: HandOff | null = null;
+const normText = (t: string) => t.replace(/\s+/g, " ").trim();
+
+/** Item 1286: a waiting bubble left with its flight not landed — hand the flight on. */
+export function noteHandOff(text: string, l: Launch, start: number | null, at: number = now()): void {
+  if (!normText(text)) return;
+  if (start !== null && at - start >= FLIGHT_MS) return;
+  handed = { text: normText(text), launch: l, start, left: at };
+}
+
+/**
+ * Item 1286: the delivered bubble with these words takes the handed-on flight, once: where it left from and
+ * how far along it is (0 if it had not started). Null when none is fresh, the words differ, or it would have
+ * landed by now (the waiting bubble was seen landed; its brighten is the motion then).
+ */
+export function takeHandOff(text: string, at: number = now()): { launch: Launch; elapsed: number } | null {
+  const h = handed;
+  if (!h) return null;
+  if (at - h.left > HANDOFF_TTL_MS) {
+    handed = null;
+    return null;
+  }
+  if (h.text !== normText(text)) return null;
+  handed = null;
+  const elapsed = h.start === null ? 0 : at - h.start;
+  return elapsed >= FLIGHT_MS ? null : { launch: h.launch, elapsed };
 }
 
 /**
@@ -410,7 +455,12 @@ export function arrive(node: HTMLElement, params: ArriveParams) {
   let fired = false;
   let cancel: (() => void) | null = null;
   let raf = 0;
+  let cur = params;
+  /** Item 1286: the flight taken (and when it started), for a hand-off if the node leaves mid-flight. */
+  let took: Launch | null = null;
+  let flewAt: number | null = null;
   const check = (p: ArriveParams) => {
+    cur = p;
     if (fired || p.active === false) return;
     fired = true;
     const l = takeLaunch(p.channel);
@@ -426,9 +476,11 @@ export function arrive(node: HTMLElement, params: ArriveParams) {
       return;
     }
     node.style.opacity = "0";
+    took = l;
     const go = () => {
       raf = 0;
       node.style.opacity = "";
+      flewAt = now();
       cancel = fly(node, bubble, l);
     };
     if (typeof requestAnimationFrame === "function") raf = requestAnimationFrame(go);
@@ -442,6 +494,7 @@ export function arrive(node: HTMLElement, params: ArriveParams) {
       raf = 0;
       node.style.opacity = "";
       cancel?.();
+      if (took && cur.handOff) noteHandOff(cur.handOff, took, flewAt);
     },
   };
 }

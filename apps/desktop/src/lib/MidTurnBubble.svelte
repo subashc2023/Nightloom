@@ -9,7 +9,7 @@
   import type { Attachment } from "./types";
   import WaitAct from "./WaitAct.svelte";
   import FoldText from "./FoldText.svelte";
-  import { arrive as arriveFrom, fly, launchAt, QUEUED_CHANNEL, reducedMotion, takeLaunch } from "./sendMotion";
+  import { arrive as arriveFrom, fly, launchAt, QUEUED_CHANNEL, reducedMotion, takeHandOff, takeLaunch } from "./sendMotion";
   import { handoff } from "./handoff.svelte";
   import { app } from "./state.svelte";
   import { agentsBeside, asideSendNow } from "./state.svelte";
@@ -206,6 +206,20 @@
         cancel = fly(node, bubble, { channel: "midturn", at: m.at, x: m.x, y: m.y, w: m.w, h: m.h }, typeof w.__sendMotionHold === "number" ? w.__sendMotionHold : null);
         return;
       }
+      // Item 1286: the turn took it while its send flight was still on the way (a reply only waiting on a
+      // background step reads it at once) — this bubble flies the rest of the way, thread and all, as it
+      // would have landed on the waiting one.
+      const h = takeHandOff(text);
+      if (h) {
+        if (dimmed) {
+          bubble.style.removeProperty("opacity");
+          bubble.style.removeProperty("filter");
+        }
+        takeLeft(text);
+        const w = window as unknown as { __sendMotionHold?: number };
+        cancel = fly(node, bubble, h.launch, typeof w.__sendMotionHold === "number" ? w.__sendMotionHold : null, h.elapsed);
+        return;
+      }
       // Item 1084: no flight (the turn took it by itself, not Send now) — it eases up from the waiting dim instead
       // of snapping bright. After a few frames, so a Send now's flight (noted in the same redraw) wins.
       // Held at the waiting dim meanwhile, so it never shows bright first.
@@ -274,7 +288,7 @@
   </div>
   {#if pending && row}
     <!-- Item 924: sent mid-reply, it flies from the box to here. -->
-    <div class="mt-bubble" bind:this={bubbleEl} use:arriveFrom={{ channel: QUEUED_CHANNEL, bubble: ".user-bubble" }}>
+    <div class="mt-bubble" bind:this={bubbleEl} use:arriveFrom={{ channel: QUEUED_CHANNEL, bubble: ".user-bubble", handOff: row.text }}>
       <FoldText foldKey={`q:${row.id}`}>
         <Bubble text={row.text} {images} {documents} {sending} />
       </FoldText>
