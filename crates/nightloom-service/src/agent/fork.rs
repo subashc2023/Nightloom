@@ -206,6 +206,39 @@ pub fn held_agents(ask_dir: &Path, warm: bool) -> Option<String> {
     if !warm {
         return None;
     }
+    held_roster(ask_dir)
+}
+
+/// [`held_agents`] for the spec a connect is about to send (review of
+/// item 1257): when its system prompt is not the one the chat's newest
+/// request sent — *Update now*, a layer he switched off or edited, a
+/// thread rebound — the prefix is rewritten on this request anyway, so the
+/// fresh roster goes with it in the same rewrite rather than waiting for a
+/// second one at the cold moment. `spec`'s own `agents_held` is ignored.
+pub fn held_agents_for(
+    ask_dir: &Path,
+    warm: bool,
+    spec: &crate::agent::AgentSpec,
+) -> Option<String> {
+    if !warm {
+        return None;
+    }
+    let newest = crate::cache_miss::read_prints(ask_dir)
+        .into_iter()
+        .max_by_key(|p| p.at_ms)?;
+    let mut fresh = spec.clone();
+    fresh.agents_held = None;
+    let now = crate::cache_miss::print_of(&crate::cache_miss::parts_of(&fresh));
+    if ["system", "append"]
+        .iter()
+        .any(|k| now.get(*k) != newest.print.get(*k))
+    {
+        return None;
+    }
+    held_roster(ask_dir)
+}
+
+fn held_roster(ask_dir: &Path) -> Option<String> {
     let held = crate::cache_miss::last_part_text(ask_dir, "agents")?;
     serde_json::from_str::<serde_json::Map<String, Value>>(&held).ok()?;
     (held != agents_json()).then_some(held)
@@ -552,6 +585,35 @@ mod tests {
         bad.agents_held = Some("not json".into());
         record_print(&dir, Kind::Turn, 4_000, &parts_of(&bad)).unwrap();
         assert_eq!(held_agents(&dir, true), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review of item 1257: *Update now* (or any layer taken at once) on
+    /// a warm chat rewrites the prefix anyway, so the fresh roster goes in
+    /// the same rewrite; with the chat's own prompt the old roster holds.
+    #[test]
+    fn update_now_on_a_warm_chat_takes_the_roster_in_the_same_rewrite() {
+        use crate::cache_miss::{Kind, parts_of, record_print};
+        let dir = scratch("1257-now");
+        let old = r#"{"checkpoint":{"description":"before the helpers","prompt":"p"}}"#;
+        let mut chat = crate::agent::AgentSpec::new("/w");
+        chat.fork_mode = true;
+        chat.resume = Some("sess-1".into());
+        chat.append_system_prompt = Some("layers as held".into());
+        chat.agents_held = Some(old.into());
+        record_print(&dir, Kind::Turn, 1_000, &parts_of(&chat)).unwrap();
+        // The same prompt, warm: the old roster holds.
+        let mut same = chat.clone();
+        same.agents_held = None;
+        assert_eq!(held_agents_for(&dir, true, &same).as_deref(), Some(old));
+        // Update now: new layers, so this build's roster with them.
+        let mut updated = same.clone();
+        updated.append_system_prompt = Some("layers updated now".into());
+        assert_eq!(held_agents_for(&dir, true, &updated), None);
+        updated.agents_held = held_agents_for(&dir, true, &updated);
+        assert_eq!(agents_arg(&updated), Some(agents_json()));
+        // Cold: this build's, as before.
+        assert_eq!(held_agents_for(&dir, false, &same), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
