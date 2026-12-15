@@ -21,7 +21,7 @@ export const BATCH_CAP_MAX_USD = 100;
 export const TURNS_MIN = 1;
 export const TURNS_MAX = 200;
 
-/** "175k" for 175000. */
+/** "150k" for 150000. */
 export function kWords(tokens: number): string {
   return `${Math.round(tokens / 100) / 10}k`.replace(/\.0k$/, "k");
 }
@@ -39,7 +39,7 @@ export function shown(field: TuningField, t: Tuning): string {
   return String(v);
 }
 
-/** "default 175k" and so on, beside each field. */
+/** "default 150k" and so on, beside each field. */
 export function defaultWords(field: TuningField, d: Tuning): string {
   switch (field) {
     case "opus_floor":
