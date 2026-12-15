@@ -31,6 +31,9 @@ import { nextSendCost, tokensShort, usd, type ChipRates } from "./cacheCost";
 export type WarmWrapMode = "off" | "offer" | "do";
 export const MODES: readonly WarmWrapMode[] = ["off", "offer", "do"];
 export const DEFAULT_MODE: WarmWrapMode = "offer";
+/** Item 1277 (2026-12-14): the warm wrap-up neither offers nor sends — Nightloom compacts instead (1063); the
+ *  composer reads this before `warmWrapAct`. The Settings mode is kept, unread, should he want it back. */
+export const WARM_WRAP_RETIRED = true;
 /** Chats under this context (tokens) are left alone; 0: never. */
 export const DEFAULT_MIN_TOKENS = 150_000;
 /** How long before the cache's end the warm wrap-up is offered or sent. */

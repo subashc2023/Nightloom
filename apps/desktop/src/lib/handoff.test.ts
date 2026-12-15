@@ -616,6 +616,17 @@ describe("the code chat's close", () => {
 
 // Item 702: no flicker at the line.
 import { UNDER_MARGIN as M702 } from "./handoff.svelte";
+// test-change: item 1277 (2026-12-14) — no reading raises the hand-off notice by itself any more
+// (`autoNotice`, off in the app); these tests cover the notice's machinery, kept for his own Hand off,
+// so they turn the old rule back on for themselves.
+import { autoNotice as autoNotice1277 } from "./handoff.svelte";
+import { afterEach as afterEach1277, beforeEach as beforeEach1277 } from "vitest";
+beforeEach1277(() => {
+  autoNotice1277.on = true;
+});
+afterEach1277(() => {
+  autoNotice1277.on = false;
+});
 describe("702: a shown notice keeps up near the mark", () => {
   it("stays due half a margin under the mark", () => {
     expect(nextStage("due", 0.3 - M702 / 2, 0.3, 0)).toBe("due");

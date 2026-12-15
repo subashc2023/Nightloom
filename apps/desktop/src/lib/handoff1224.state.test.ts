@@ -1,4 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+// test-change: item 1277 (2026-12-14) — no reading raises the hand-off notice by itself any more
+// (`autoNotice`, off in the app); these tests cover the notice's machinery, kept for his own Hand off,
+// so they turn the old rule back on for themselves.
+import { autoNotice as autoNotice1277 } from "./handoff.svelte";
+import { afterEach as afterEach1277, beforeEach as beforeEach1277 } from "vitest";
+beforeEach1277(() => {
+  autoNotice1277.on = true;
+});
+afterEach1277(() => {
+  autoNotice1277.on = false;
+});
 
 // Item 1224 (his bug, 2026-12-07 9:33 PM: "why are chats still auto
 // handoffing … in order to actually test compaction"). His "Exam 4" chat, at
@@ -136,5 +147,20 @@ describe("1224 — no chat hands off without his click", () => {
 
   it("no engine's turn end hands off: ChatGPT/Gemini's `noteCodexHandOff` is gone", () => {
     expect("noteCodexHandOff" in resumesMod).toBe(false);
+  });
+});
+
+// Item 1277 (2026-12-14, his "we're already done with handoff"): with the app's own setting, a reading past the
+// mark — 311k of a 1M window, like his aside's chat — raises no notice, present or away; the chat stays idle.
+describe("item 1277: no notice by itself", () => {
+  it("a turn's end past the mark leaves the chat idle, present or away", () => {
+    autoNotice1277.on = false;
+    look(EXAM4);
+    noteAgentTurnEnd(EXAM4, 311_000, 1_000_000, [], true);
+    expect(handoff.stage).toBe("idle");
+    leave();
+    noteAgentTurnEnd(EXAM4, 320_000, 1_000_000, [], false);
+    expect(handoff.stage).toBe("idle");
+    expect(api.sendAgent).not.toHaveBeenCalled();
   });
 });

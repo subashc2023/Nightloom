@@ -1,4 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+// test-change: item 1277 (2026-12-14) — no reading raises the hand-off notice by itself any more
+// (`autoNotice`, off in the app); these tests cover the notice's machinery, kept for his own Hand off,
+// so they turn the old rule back on for themselves.
+import { autoNotice as autoNotice1277 } from "./handoff.svelte";
+import { afterEach as afterEach1277, beforeEach as beforeEach1277 } from "vitest";
+beforeEach1277(() => {
+  autoNotice1277.on = true;
+});
+afterEach1277(() => {
+  autoNotice1277.on = false;
+});
 
 // Item 1121 wave 2 (c), window side: a ChatGPT (Codex) chat's turn end feeds the context-full hand-off as a
 // Claude Code turn's does (the fill against the ChatGPT model's window; the wrap-up's reply read for its

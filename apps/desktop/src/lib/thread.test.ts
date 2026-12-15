@@ -30,6 +30,17 @@ import {
 import { app, bindPendingThread, chatThread, continueChat, setChatThread } from "./state.svelte";
 import { NEW_THREAD, NO_THREAD, pickerOptions, replaceStartHere, slugFrom, validSlug } from "./thread";
 import type { SessionEvent, ThreadInfo } from "./types";
+// test-change: item 1277 (2026-12-14) — no reading raises the hand-off notice by itself any more
+// (`autoNotice`, off in the app); these tests cover the notice's machinery, kept for his own Hand off,
+// so they turn the old rule back on for themselves.
+import { autoNotice as autoNotice1277 } from "./handoff.svelte";
+import { afterEach as afterEach1277, beforeEach as beforeEach1277 } from "vitest";
+beforeEach1277(() => {
+  autoNotice1277.on = true;
+});
+afterEach1277(() => {
+  autoNotice1277.on = false;
+});
 
 // Research threads (nightshift backlog 271, step 1): the wrap-up and the
 // read order a bound chat gets, the picker's rows and slug rules (the Rust

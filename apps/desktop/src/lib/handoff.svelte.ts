@@ -434,6 +434,14 @@ export function nextStage(
 }
 
 /**
+ * Item 1277 (2026-12-14, his "we're already done with handoff"; blocker 2699): whether a reading may raise the
+ * hand-off notice by itself. Off: Nightloom compacts (1063, blocker 2441), so a chat past its mark stays `idle`
+ * and only his own Hand off starts one. `nextStage` keeps the old rule for the tests that cover the notice's
+ * machinery, which turn this on.
+ */
+export const autoNotice = { on: false };
+
+/**
  * Away: nothing sent and nothing typed in the composer for `AWAY_MS`, and
  * either the window is not in front or the chat is not the open one. Both
  * halves, so reading a long reply with the window in front is present,
@@ -808,6 +816,8 @@ export function noteFill(
     if (before === "due") dropAutoQueued();
   }
   let after = nextStage(before, fill, at, handoff.dismissedAt, exact);
+  // Item 1277: no reading raises the notice by itself.
+  if (!autoNotice.on && before === "idle" && after === "due") after = "idle";
   handoff.stage = after;
   if (before === "wrapping" && after === "wrapped") {
     handoff.startPrompt = events ? extractStartPrompt(lastReplyText(events)) : null;
