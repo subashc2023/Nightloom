@@ -192,6 +192,8 @@ fn facts_of(
     now: i64,
 ) -> Facts {
     let warm = holder.0.status(key, Some(&t.dir), policy, now);
+    // Item 1293: its pings on disk too (a relaunch forgets them).
+    let touched_ms = crate::auto_compact::touched(warm.touched_ms, &t.dir, &t.reply);
     Facts {
         on: true,
         // His "never auto-compact this chat" covers its asides.
@@ -203,7 +205,7 @@ fn facts_of(
         // chat's aside is refused there, before anything is asked.
         ordinary: true,
         reply: Some(t.reply),
-        touched_ms: warm.touched_ms,
+        touched_ms,
         kept_warm: warm.scheduled,
         busy: running(key),
         // A question queued in an aside waits only behind a running one,
@@ -243,6 +245,11 @@ pub async fn tick(app: &AppHandle, policy: &keep_warm::Policy, now: i64) {
         .collect();
     for (key, t) in threads {
         let facts = facts_of(&holder, policy, &key, &t, now);
+        crate::auto_compact::guard_look(
+            &format!("aside {} of chat {}", t.thread, t.chat),
+            &facts,
+            now,
+        );
         // Item 1271: the busy-stretch summary, by its own rule.
         crate::busy_stretch::look_aside(app, &key, &t, &facts);
         if auto_compact::decide(&facts, now) != Decision::Compact {

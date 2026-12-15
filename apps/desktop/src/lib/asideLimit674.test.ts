@@ -41,5 +41,7 @@ describe("674: an aside's limit card", () => {
     expect(transcriptSrc).not.toMatch(/app\.limitPause/);
     expect(asideTranscriptSrc).toMatch(/limit: limitCard,/);
     expect(asideTranscriptSrc).toMatch(/"Ask again"/);
+    // Item 1290: the limit card's own button is Continue (the continue message), not the in-place Ask again.
+    expect(asideTranscriptSrc).toMatch(/button: now \? "Continue"/);
   });
 });

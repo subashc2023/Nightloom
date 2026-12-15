@@ -49,9 +49,9 @@ describe("no hand-off by itself, past 300k (item 1277)", () => {
     expect(railSource).not.toContain("handoffMark(");
   });
   it("words the compaction state", () => {
-    expect(compactLine(false, 175_000, true)).toBe("over 175k, when cold");
-    expect(compactLine(true, 175_000, true)).toBe("never (this chat)");
-    expect(compactLine(false, 175_000, false)).toBe("off in Settings");
+    expect(compactLine(false, 150_000, true)).toBe("over 150k, when cold");
+    expect(compactLine(true, 150_000, true)).toBe("never (this chat)");
+    expect(compactLine(false, 150_000, false)).toBe("off in Settings");
     expect(compactLine(false, "never", true)).toBe("on Compact only");
     expect(compactMark(false, 200_000, true, 1_000_000)).toBe(0.2);
     expect(compactMark(true, 200_000, true, 1_000_000)).toBeNull();

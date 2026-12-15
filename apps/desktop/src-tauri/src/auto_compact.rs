@@ -155,6 +155,7 @@ fn facts_of(
 ) -> Facts {
     let file = ChatFile::load(&t.dir);
     let warm = holder.0.status(chat, Some(&t.dir), policy, now);
+    let touched_ms = touched(warm.touched_ms, &t.dir, &t.reply);
     Facts {
         on,
         never: file.never,
@@ -163,7 +164,7 @@ fn facts_of(
         claude_code: t.claude_code,
         ordinary: t.ordinary,
         reply: Some(t.reply),
-        touched_ms: warm.touched_ms,
+        touched_ms,
         kept_warm: warm.scheduled,
         busy: state.agents.busy(chat) || crate::commands::compact_cc::running(chat),
         queued: queued_for(app, state, chat),
@@ -171,6 +172,119 @@ fn facts_of(
         // Item 1246: his Settings → Tuning floors, read at every tick.
         floor: tuning::load(config_dir().as_deref()).floor_for(t.model.as_deref()),
     }
+}
+
+/// Item 1293: when the cache was last read — keep-warm's word, or the
+/// chat's folder when that is later. The registry forgets its pings and
+/// aside reads at a relaunch; the folder keeps them, so a relaunch inside
+/// the warm hour no longer makes a warm chat look cold to this clock.
+pub(crate) fn touched(warm: Option<i64>, dir: &std::path::Path, reply: &Reply) -> Option<i64> {
+    match (warm, keep_warm::last_read_on_disk(dir, reply)) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// A miss older than this is not the clock's (the app was not running).
+const GUARD_WINDOW_MS: i64 = 24 * 3_600_000;
+/// How often the guard logs its tally (item 1293).
+const CHECK_EVERY_MS: i64 = 24 * 3_600_000;
+/// The first tally, this long after launch (tabs have offered their chats).
+const CHECK_FIRST_MS: i64 = 10 * 60_000;
+
+/// Item 1293's guard: chats over their mark that went cold with no
+/// automatic compaction tried (`auto_compact::missed`) are logged at once,
+/// each reply once, to `schedule.log` and `logs/auto-compact-missed.jsonl`;
+/// and once a day a tally line is logged, so a clock that stopped shows as
+/// a missing line as well as a missed chat.
+#[derive(Default)]
+pub(crate) struct Check {
+    warned: HashSet<(String, i64)>,
+    next_tally_ms: Option<i64>,
+    watched: usize,
+    over: usize,
+    missed: usize,
+}
+
+static CHECK: std::sync::LazyLock<Mutex<Check>> =
+    std::sync::LazyLock::new(|| Mutex::new(Check::default()));
+
+fn check() -> std::sync::MutexGuard<'static, Check> {
+    CHECK.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// One chat (or pinned aside, `who`) looked at by the guard this tick.
+pub(crate) fn guard_look(who: &str, f: &Facts, now: i64) {
+    let mut c = check();
+    c.watched += 1;
+    let over = f
+        .reply
+        .is_some_and(|r| !auto_compact::too_small(r.context, f.floor));
+    if over {
+        c.over += 1;
+    }
+    if !auto_compact::missed(f, now) {
+        return;
+    }
+    let Some(r) = f.reply else {
+        return;
+    };
+    let cold = auto_compact::cold_at(&r, f.touched_ms);
+    // Older than the catch-up window: the app was not running, or it is a
+    // chat from before; not this clock's miss.
+    if now >= cold + GUARD_WINDOW_MS {
+        return;
+    }
+    c.missed += 1;
+    if !c.warned.insert((who.to_string(), r.sent_ms)) {
+        return;
+    }
+    let text = format!(
+        "{who}: MISSED — {} tokens, over its mark, went cold at {} with no automatic compaction; \
+         left for his click on the cold card (catch-up off, item 1099)",
+        r.context,
+        chrono::DateTime::from_timestamp_millis(cold)
+            .map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            .unwrap_or_default()
+    );
+    crate::wake::log("auto-compact-check", &text);
+    if let Some(dir) = config_dir() {
+        let line = serde_json::json!({
+            "at_ms": now,
+            "who": who,
+            "reply_ms": r.sent_ms,
+            "context": r.context,
+            "cold_ms": cold,
+        });
+        let path = dir.join("logs").join("auto-compact-missed.jsonl");
+        if let Ok(mut fh) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            use std::io::Write;
+            let _ = writeln!(fh, "{line}");
+        }
+    }
+}
+
+/// The end of a tick: the daily tally, when due.
+fn guard_tally(now: i64) {
+    let mut c = check();
+    let due = *c.next_tally_ms.get_or_insert(now + CHECK_FIRST_MS);
+    if now >= due {
+        crate::wake::log(
+            "auto-compact-check",
+            &format!(
+                "daily: {} chats and pinned asides watched, {} over their mark, {} went cold uncompacted",
+                c.watched, c.over, c.missed
+            ),
+        );
+        c.next_tally_ms = Some(now + CHECK_EVERY_MS);
+    }
+    c.watched = 0;
+    c.over = 0;
+    c.missed = 0;
 }
 
 async fn tick(app: &AppHandle) {
@@ -192,15 +306,19 @@ async fn tick(app: &AppHandle) {
         .collect();
     let policy = keep_warm::Policy::load(config_dir().as_deref());
     let now = now_ms();
+    // Item 1293: the last tick's counts, once a day.
+    guard_tally(now);
     // Item 1265g: pinned asides, by the same rule on their own sessions.
     crate::auto_compact_aside::tick(app, &policy, now).await;
     for (chat, t) in chats {
         let facts = facts_of(app, &state, &holder, &policy, on, &chat, &t, now);
+        guard_look(&format!("chat {chat}"), &facts, now);
         // Item 1271: the busy-stretch summary, by its own rule.
         crate::busy_stretch::look(app, &chat, t.project.clone(), &facts, t.model.as_deref());
         if auto_compact::decide(&facts, now) != Decision::Compact {
             continue;
         }
+        let cold = auto_compact::is_cold(&facts, now);
         // Written before the attempt: one try per reply, whatever happens.
         if auto_compact::mark_tried(&t.dir, t.reply.sent_ms).is_err() {
             continue;
@@ -222,6 +340,9 @@ async fn tick(app: &AppHandle) {
             crate::wake::log(
                 "auto-compact",
                 &match &out {
+                    Ok(_) if cold => format!(
+                        "chat {chat}: compacted after its cache went cold (missed, caught up)"
+                    ),
                     Ok(_) => format!("chat {chat}: compacted before its cache went cold"),
                     Err(e) => format!("chat {chat}: not compacted, chat unchanged: {e}"),
                 },
@@ -374,5 +495,52 @@ pub async fn auto_compact_chat_set(
 pub fn auto_compact_queued(app: AppHandle, chats: Vec<String>) {
     if let Some(auto) = app.try_state::<Auto>() {
         *auto.waiting() = chats.into_iter().collect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Item 1293: after a relaunch keep-warm's registry knows no ping
+    /// (`None`); the clock still counts the cache from the Mac's last ping
+    /// on disk, so a warm chat is not judged cold — his PoC 7 chat, pinged
+    /// at 07:00Z and relaunched at 07:33Z, was never compacted.
+    #[test]
+    fn the_clock_counts_from_the_last_ping_on_disk_after_a_relaunch() {
+        let dir = std::env::temp_dir().join(format!("nl-1293-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let reply = Reply {
+            sent_ms: 1_000,
+            context: 251_815,
+            one_hour: true,
+        };
+        assert_eq!(touched(None, &dir, &reply), None);
+        std::fs::write(
+            dir.join("keep-warm.jsonl"),
+            "{\"sent_ms\":7200000,\"cache_read\":251813,\"cache_write\":219,\"input\":4,\"output\":4,\"model\":\"claude-opus-5-5\",\"context\":251815,\"hit\":true}\n",
+        )
+        .unwrap();
+        assert_eq!(touched(None, &dir, &reply), Some(7_200_000));
+        assert_eq!(touched(Some(9_000_000), &dir, &reply), Some(9_000_000));
+        let f = auto_compact::Facts {
+            on: true,
+            never: false,
+            handed_off: false,
+            claude_code: true,
+            ordinary: true,
+            reply: Some(reply),
+            touched_ms: touched(None, &dir, &reply),
+            kept_warm: false,
+            busy: false,
+            queued: false,
+            tried: false,
+            floor: Some(175_000),
+        };
+        // Five minutes before the ping's hour ends: compact, not "cold".
+        let at = 7_200_000 + keep_warm::TTL_MS - auto_compact::LEAD_MS;
+        assert_eq!(auto_compact::decide(&f, at), Decision::Compact);
+        assert!(!auto_compact::is_cold(&f, at));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

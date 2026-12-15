@@ -11,7 +11,8 @@
 //! the whole context again. **Never a chat already cold** (item 1099, his
 //! rule 2026-12-02: "unless i approve it myself"): a Mac that slept through
 //! the moment, or a chat cold at launch, is left alone — a cold chat
-//! compacts only by his Compact click or his explicit yes.
+//! compacts only by his Compact click or his explicit yes. (Item 1293 kept
+//! a catch-up window, [`COLD_CATCHUP_MS`], off at 0; the rule above stands.)
 //!
 //! **Never a surprise** ([`decide`]): never while a turn or an aside runs,
 //! never with a message queued or scheduled for the chat, never a chat on
@@ -48,7 +49,7 @@ use std::path::Path;
 /// than this is not compacted (1064 fix C: under it the ledger is about as
 /// long as the chat, and recall was lowest on the 62k chat). Opus and any
 /// model without a rule of its own use it; see [`floor_for`].
-pub const FLOOR: u64 = 175_000;
+pub const FLOOR: u64 = 150_000;
 
 /// The Fable floor, lower because a Fable cold resume costs twice Opus's.
 pub const FLOOR_FABLE: u64 = 125_000;
@@ -60,9 +61,9 @@ pub const FLOOR_FABLE: u64 = 125_000;
 /// returns to a stopped chat with probability 0.54 (28 stops), a compaction
 /// costs about $1.90 per million tokens of context, and a cold resume is
 /// priced at the model's 1-hour write rate. Opus 5.5 (`claude-opus-5*`):
-/// 175k (his pick 2026-12-10, blocker 2622; 200k before). Fable (`claude-fable-*`): 125k. Sonnet
+/// 150k (his pick 2026-12-10, blocker 2622; 200k before). Fable (`claude-fable-*`): 125k. Sonnet
 /// (`claude-sonnet-*`): never, its expected net saving is about $0 at every
-/// size. Unknown or unnamed models: 175k. The numbers are his pick, blocker 2453 (the middle option, pending item
+/// size. Unknown or unnamed models: 150k. The numbers are his pick, blocker 2453 (the middle option, pending item
 /// 1145's recall re-run).
 ///
 /// These are the **built-in** numbers (item 1246): the Mac and the away
@@ -90,6 +91,13 @@ pub fn too_small(context: u64, floor: Option<u64>) -> bool {
 /// takes one to two minutes (1064: 105 s for a 375k chat), and an Undo
 /// inside what is left still reads the full chat's cache.
 pub const LEAD_MS: i64 = 5 * 60_000;
+
+/// Item 1293: how long after its cache went cold a chat the clock missed
+/// is still compacted at its next safe moment ([`decide`]). **0: off** —
+/// his item-1099 rule stands (2026-12-15): a cold chat compacts only by
+/// his click on the cold card. Raise it to turn the catch-up on;
+/// [`decide_with`] keeps the path tested.
+pub const COLD_CATCHUP_MS: i64 = 0;
 
 /// His Settings switch, `<config dir>/auto-compact.json`; on with no file.
 pub const DEFAULT_FILE: &str = "auto-compact.json";
@@ -274,6 +282,11 @@ pub fn cold_at(reply: &Reply, touched_ms: Option<i64>) -> i64 {
 
 /// The rule, whole (the module docs give the why of each line).
 pub fn decide(f: &Facts, now: i64) -> Decision {
+    decide_with(f, now, COLD_CATCHUP_MS)
+}
+
+/// [`decide`] with the cold catch-up window `catchup_ms` (item 1293).
+pub fn decide_with(f: &Facts, now: i64, catchup_ms: i64) -> Decision {
     if !f.on {
         return Decision::No(Why::Off);
     }
@@ -310,8 +323,10 @@ pub fn decide(f: &Facts, now: i64) -> Decision {
         return Decision::Wait(at);
     }
     // Item 1099: already cold (the Mac slept through it, or the app just
-    // launched) — the cold price is paid; compacting now only surprises him.
-    if now >= cold {
+    // launched) — never compacted automatically; his click on the cold
+    // card. Item 1293 keeps a catch-up window (`catchup_ms`), off (0) by
+    // default: within it a missed chat would compact at its next safe moment.
+    if now >= cold + catchup_ms {
         return Decision::No(Why::Cold);
     }
     if f.queued {
@@ -332,6 +347,11 @@ pub fn decide(f: &Facts, now: i64) -> Decision {
 /// cold) is `false`; what passes (busy, queued, kept warm, not yet time)
 /// is `true`.
 pub fn will_compact(f: &Facts, now: i64) -> bool {
+    will_compact_with(f, now, COLD_CATCHUP_MS)
+}
+
+/// [`will_compact`] with the cold catch-up window `catchup_ms` (item 1293).
+pub fn will_compact_with(f: &Facts, now: i64, catchup_ms: i64) -> bool {
     let Some(reply) = f.reply else {
         return false;
     };
@@ -342,7 +362,31 @@ pub fn will_compact(f: &Facts, now: i64) -> bool {
         && !too_small(reply.context, f.floor)
         && reply.one_hour
         && !f.tried
-        && now < cold_at(&reply, f.touched_ms)
+        && now < cold_at(&reply, f.touched_ms) + catchup_ms
+}
+
+/// Item 1293: whether `f`'s chat is past its mark, uncompacted for its
+/// newest reply, and cold — what the daily check ([`missed`]) warns about.
+pub fn is_cold(f: &Facts, now: i64) -> bool {
+    f.reply.is_some_and(|r| now >= cold_at(&r, f.touched_ms))
+}
+
+/// Item 1293's guard: a chat over its floor, switched on, on the 1-hour
+/// cache, whose cache went cold with no automatic compaction tried for its
+/// newest reply. The rule above should never leave one; the shell logs
+/// every one it finds once a day, so a clock that stops is seen.
+pub fn missed(f: &Facts, now: i64) -> bool {
+    let Some(reply) = f.reply else {
+        return false;
+    };
+    f.on && !f.never
+        && !f.handed_off
+        && f.claude_code
+        && f.ordinary
+        && reply.one_hour
+        && !too_small(reply.context, f.floor)
+        && !f.tried
+        && is_cold(f, now)
 }
 
 /// One ledger request's answer, as [`ask_ledger`] saw it.
@@ -525,7 +569,9 @@ mod tests {
         assert_eq!(decide(&f, at), Decision::Compact);
         assert_eq!(decide(&f, TTL_MS - 1), Decision::Compact);
         // Item 1099: a chat already cold (a Mac that slept through it, or
-        // one cold at launch) is never compacted automatically.
+        // one cold at launch) is never compacted automatically — item
+        // 1293's catch-up is off by default.
+        assert_eq!(COLD_CATCHUP_MS, 0, "catch-up off: his 1099 rule");
         assert_eq!(decide(&f, TTL_MS), Decision::No(Why::Cold));
         assert_eq!(decide(&f, 9 * TTL_MS), Decision::No(Why::Cold));
         // A ping or an aside that read the cache moves the hour.
@@ -534,6 +580,40 @@ mod tests {
             ..f
         };
         assert_eq!(decide(&touched, at), Decision::Wait(at + 30 * 60_000));
+    }
+
+    /// Item 1293: his PoC 7 chat — 252k, cold overnight, never tried — is
+    /// reported as missed and, with the catch-up off (the default, his 1099
+    /// rule), left for his click; with the window raised it compacts at its
+    /// next safe moment, and only then: busy, queued, tried, never, small
+    /// still hold it.
+    #[test]
+    fn a_chat_that_went_cold_uncompacted_is_reported_and_caught_up_only_when_on() {
+        let f = facts(252_000);
+        let morning = 10 * TTL_MS;
+        assert!(missed(&f, morning));
+        // Off by default.
+        assert_eq!(decide(&f, morning), Decision::No(Why::Cold));
+        assert!(!will_compact(&f, morning));
+        // Raised: the path still works, and ends with its window.
+        let day = 24 * TTL_MS;
+        assert!(will_compact_with(&f, morning, day));
+        assert_eq!(decide_with(&f, morning, day), Decision::Compact);
+        assert_eq!(decide_with(&f, TTL_MS + day, day), Decision::No(Why::Cold));
+        for held in [Facts { busy: true, ..f }, Facts { queued: true, ..f }] {
+            assert_ne!(decide_with(&held, morning, day), Decision::Compact);
+            assert!(missed(&held, morning));
+        }
+        for gone in [
+            Facts { tried: true, ..f },
+            Facts { never: true, ..f },
+            facts(100_000),
+        ] {
+            assert_ne!(decide_with(&gone, morning, day), Decision::Compact);
+            assert!(!missed(&gone, morning));
+        }
+        // A warm chat is not missed.
+        assert!(!missed(&f, TTL_MS - 1));
     }
 
     #[test]
@@ -572,7 +652,7 @@ mod tests {
             "incognito and ephemeral"
         );
         assert_eq!(no(Facts { reply: None, ..f }), Some(Why::NoReply));
-        assert_eq!(no(facts(170_000)), Some(Why::Small), "Opus 5.5 at 170k");
+        assert_eq!(no(facts(140_000)), Some(Why::Small), "Opus 5.5 at 140k");
         assert_eq!(decide(&facts(210_000), at), Decision::Compact);
         let five_min = Facts {
             reply: Some(Reply {
@@ -599,8 +679,8 @@ mod tests {
         let small = |model: Option<&str>, ctx: u64| too_small(ctx, floor_for(model));
         let opus = Some("claude-opus-5-5");
         assert!(
-            small(opus, 175_000) && !small(opus, 175_001),
-            "Opus 5.5: 175k"
+            small(opus, 150_000) && !small(opus, 150_001),
+            "Opus 5.5: 150k"
         );
         assert!(!small(Some("claude-opus-5-5[1m]"), 210_000));
         assert!(!small(Some("claude-opus-5"), 210_000));
@@ -613,9 +693,9 @@ mod tests {
         assert_eq!(floor_for(Some("claude-sonnet-5-5")), None);
         assert!(small(Some("claude-sonnet-5-5"), 900_000), "Sonnet is never");
         for m in [None, Some("some-unknown-model"), Some("claude-haiku-5-5")] {
-            assert_eq!(floor_for(m), Some(175_000), "{m:?}");
+            assert_eq!(floor_for(m), Some(150_000), "{m:?}");
         }
-        assert!(small(None, 175_000) && !small(None, 175_001));
+        assert!(small(None, 150_000) && !small(None, 150_001));
     }
 
     #[test]
@@ -662,7 +742,7 @@ mod tests {
             0
         ));
         assert!(!will_compact(&Facts { reply: None, ..f }, 0));
-        assert!(!will_compact(&facts(170_000), 0));
+        assert!(!will_compact(&facts(140_000), 0));
         let five_min = Facts {
             reply: Some(Reply {
                 one_hour: false,

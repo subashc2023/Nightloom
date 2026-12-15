@@ -211,7 +211,7 @@ fn setup(mode: Mode) -> Setup {
 async fn the_server_uses_the_floors_the_kit_carries() {
     let s = setup(Mode::Off);
     let st = s.server.state(CHAT);
-    // The kit's reply left 250k: over the built-in Opus floor (175k).
+    // The kit's reply left 250k: over the built-in Opus floor (150k).
     assert_ne!(decide(&s.server, &s.kit, &st, AT), Decision::No(Why::Small));
     let mut tuned = s.kit.clone();
     tuned.compact.floors = Some(KitFloors {
