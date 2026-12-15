@@ -298,6 +298,46 @@ async function rereadLater(chat: string | null, mark: { chat: string | null; pro
   if (ours()) landed(chat);
 }
 
+/**
+ * Item 1283: `chat`'s log re-read after a change to it — a compaction, its Undo — and adopted only while `chat` is
+ * still on screen when the read comes back (534-1's class: checked after the await, not before). A refused read (a
+ * turn runs in the chat) or a failed one never throws to the caller — ~~it threw, and `compactNow` said "Compact did
+ * not happen" after a compaction that had happened~~ — and is asked again in the background at `REREAD_WAITS`, up to
+ * `REREAD_FOR_MS`, until it lands or another chat is on screen. Resolves with whether the first read was adopted.
+ */
+export async function reloadOpen(chat: string): Promise<boolean> {
+  if (await reloadOnce(chat)) return true;
+  if (app.activeSessionId === chat) void reloadLater(chat);
+  return false;
+}
+
+/** One read of `chat` for `reloadOpen`: adopted when the chat is still on screen; `false` when refused or left. */
+async function reloadOnce(chat: string): Promise<boolean> {
+  if (app.activeSessionId !== chat) return false;
+  const mark = viewMark();
+  try {
+    const events = await api.transcript(false, chat);
+    if (!sameView(mark)) return false;
+    app.events = events;
+    landed(chat);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** `reloadOpen`'s background re-reads: the 1282 loop's waits; another chat on screen ends it (its open read its log). */
+async function reloadLater(chat: string): Promise<void> {
+  let waited = 0;
+  for (let n = 0; waited < REREAD_FOR_MS; n++) {
+    const wait = REREAD_WAITS[Math.min(n, REREAD_WAITS.length - 1)];
+    await new Promise((r) => setTimeout(r, wait));
+    waited += wait;
+    if (app.activeSessionId !== chat) return;
+    if (await reloadOnce(chat)) return;
+  }
+}
+
 /** For the tests: forget every pending re-read. */
 export function forgetUnlanded(): void {
   unlanded.clear();
@@ -378,12 +418,12 @@ export async function compactSession(): Promise<void> {
   if (isCodex(app.connection.engine)) {
     const chat = app.activeSessionId;
     if (!chat) return addToast("Nothing to compact yet — send a message first");
-    await compactNow(chat, app.project?.id ?? null, (t) => addToast(t), async () => {
-      if (app.activeSessionId === chat) app.events = await api.transcript();
-    }, "mac", "click", true);
+    await compactNow(chat, app.project?.id ?? null, (t) => addToast(t), async () => void (await reloadOpen(chat)), "mac", "click", true);
     return;
   }
   releaseStop(stopClock);
+  // Item 1283: the chat compacted, for its reload after the await.
+  const compacted = app.activeSessionId;
   app.busy = true;
   app.error = null;
   try {
@@ -392,7 +432,8 @@ export async function compactSession(): Promise<void> {
       addToast("compaction cancelled — session unchanged");
     } else {
       addToast("session compacted");
-      app.events = await api.transcript();
+      if (compacted) await reloadOpen(compacted);
+      else app.events = await api.transcript();
       void maybeAutoDream();
     }
   } catch (e) {

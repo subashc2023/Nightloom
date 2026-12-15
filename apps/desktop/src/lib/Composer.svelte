@@ -31,7 +31,7 @@
     chatMode,
   } from "./state.svelte";
   import { compactBlock, compactLabel, compactNow, compactShown, compacting, compactTip, hasAgentSession } from "./compactCc.svelte";
-  import { transcript as reloadTranscript } from "./api";
+  import { reloadOpen } from "./state/sessions.svelte";
   import { MODEL_KEYS, modelChipLabel, providerLabel, thinkingSupport } from "./catalog";
   import { modelList } from "./modelList.svelte";
   import { modelSeen } from "./modelSeen.svelte";
@@ -4557,9 +4557,8 @@
   function compactCold(): void {
     const chat = wwChat;
     if (!chat || coldCcBlock) return;
-    const reload = async () => {
-      if (app.activeSessionId === chat) app.events = await reloadTranscript();
-    };
+    // Item 1283: checked after the read, a refused one asked again (`reloadOpen`).
+    const reload = async () => void (await reloadOpen(chat));
     void compactNow(chat, app.project?.id ?? null, (t) => addToast(t), reload, "mac", "click", app.connection?.engine === "codex");
   }
   $effect(() => {

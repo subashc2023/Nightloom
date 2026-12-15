@@ -5,6 +5,7 @@ import { codexRailRows, enginePlan } from "../codexPlan";
 import { ContextDrive } from "../contextDrive.svelte";
 import { addToast, app, asideReads, chatMode, asidesOf, chatAgentSession, contextSeeded, contextUsed, currentTodos, type Aside } from "../state.svelte";
 import * as api from "../api";
+import { reloadOpen } from "../state/sessions.svelte";
 import { figuresOf, trackOpenChatFigures } from "../chatFigures.svelte";
 import { modelName, spenderName, stackParts, type ScopedLimits, type SessionFigures } from "../usageFigures";
 import { handOffNow } from "../manualHandoff.svelte";
@@ -373,9 +374,8 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
   const ccUndoEarlier = $derived(!!ccChat && ccChat === app.activeSessionId && undoGoesTo(app.events) === "earlier");
   const ccBlock = $derived(compactBlock(ccFacts, ccState));
   const ccLive = $derived(ccShown ? activeCompact(app.events) : null);
-  const reloadIfOpen = (chat: string) => async () => {
-    if (app.activeSessionId === chat) app.events = await api.transcript();
-  };
+  // Item 1283: checked after the read, a refused one asked again (`reloadOpen`).
+  const reloadIfOpen = (chat: string) => async () => void (await reloadOpen(chat));
   function compact(): void {
     const chat = ccChat;
     if (!chat || ccBlock) return;

@@ -9,6 +9,7 @@
  */
 import * as api from "./api";
 import { addToast, app, loadPaneLog } from "./state.svelte";
+import { reloadOpen } from "./state/sessions.svelte";
 import type { SessionEvent } from "./types";
 import { listenCompact, onCompactEvent, onCompactUndone, undoCompact } from "./compactCc.svelte";
 import { noteCompacted, noteRewound } from "./handoff.svelte";
@@ -21,7 +22,8 @@ import { chatName } from "./notify";
 
 /** Re-read `chat`'s log wherever the window draws it. */
 export async function reloadChat(chat: string): Promise<void> {
-  if (app.activeSessionId === chat) app.events = await api.transcript();
+  // Item 1283: checked after the read, a refused one asked again (`reloadOpen`).
+  if (app.activeSessionId === chat) await reloadOpen(chat);
   if (app.paneLogs[chat]) await loadPaneLog(chat);
 }
 
