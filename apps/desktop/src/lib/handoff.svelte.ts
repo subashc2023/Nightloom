@@ -428,13 +428,18 @@ export function nextStage(
   // rewind uses the exact mark now.
   if ((stage === "due" || stage === "wrapped") && fill < threshold - (exact ? 0 : UNDER_MARGIN)) return "idle";
   if (stage === "due" || stage === "wrapped") return stage;
-  // ~~`if (fill < threshold) return "idle"; if (dismissedAt > 0 && (fill < RE_ASK || fill <= dismissedAt))
-  // return "idle"; return "due";`~~ — item 1277 (2026-12-14, his "we're already done with handoff"): no reading
-  // arms the hand-off notice any more; Nightloom compacts (1063, blocker 2441). Only his own Hand off (the rail's,
-  // the cold chip's, `/handoff`) starts one. `dismissedAt` stays in the signature for the callers.
-  void dismissedAt;
-  return "idle";
+  if (fill < threshold) return "idle";
+  if (dismissedAt > 0 && (fill < RE_ASK || fill <= dismissedAt)) return "idle";
+  return "due";
 }
+
+/**
+ * Item 1277 (2026-12-14, his "we're already done with handoff"; blocker 2699): whether a reading may raise the
+ * hand-off notice by itself. Off: Nightloom compacts (1063, blocker 2441), so a chat past its mark stays `idle`
+ * and only his own Hand off starts one. `nextStage` keeps the old rule for the tests that cover the notice's
+ * machinery, which turn this on.
+ */
+export const autoNotice = { on: false };
 
 /**
  * Away: nothing sent and nothing typed in the composer for `AWAY_MS`, and
@@ -811,6 +816,8 @@ export function noteFill(
     if (before === "due") dropAutoQueued();
   }
   let after = nextStage(before, fill, at, handoff.dismissedAt, exact);
+  // Item 1277: no reading raises the notice by itself.
+  if (!autoNotice.on && before === "idle" && after === "due") after = "idle";
   handoff.stage = after;
   if (before === "wrapping" && after === "wrapped") {
     handoff.startPrompt = events ? extractStartPrompt(lastReplyText(events)) : null;

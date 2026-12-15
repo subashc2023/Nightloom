@@ -134,6 +134,17 @@ describe("914 — the card stays until its buttons or a hand-off remove it", () 
 import { buildCarry, isWrapUpText, originLine } from "./handoffCarry";
 import { wrapUpToSend } from "./handoff.svelte";
 import type { SessionEvent } from "./types";
+// test-change: item 1277 (2026-12-14) — no reading raises the hand-off notice by itself any more
+// (`autoNotice`, off in the app); these tests cover the notice's machinery, kept for his own Hand off,
+// so they turn the old rule back on for themselves.
+import { autoNotice as autoNotice1277 } from "./handoff.svelte";
+import { afterEach as afterEach1277, beforeEach as beforeEach1277 } from "vitest";
+beforeEach1277(() => {
+  autoNotice1277.on = true;
+});
+afterEach1277(() => {
+  autoNotice1277.on = false;
+});
 
 const usage = { input_tokens: 10, output_tokens: 5, cache_read_tokens: 0, cache_write_tokens: 0 };
 const user = (text: string): SessionEvent => ({ event: "user_message", text, at: "2026-11-23T23:40:00Z" }) as never;

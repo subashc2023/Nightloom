@@ -1725,6 +1725,9 @@ impl ServeHost {
             (Some(carry), true) => carry.clone(),
             _ => crate::agent::aside_pin::with_unheard(&missing, &plan.text),
         };
+        // Item 1277: an aside never hands off — said after its question, on
+        // the wire only (after the held, cached prefix), as on the Mac.
+        let text = crate::hand_off::aside_wire(&text);
         // From the chat as it stands, every main reply is in its context.
         let sync = if resolved.notice.as_deref() == Some(crate::agent::aside_pin::REBASED) {
             replies
@@ -2041,6 +2044,14 @@ impl ServeHost {
             host: self,
             project: project.as_ref().map(|p| p.id.clone()),
         };
+        // Item 1277: past the old hand-off mark, the chat is told it compacts
+        // and never hands off — on the wire only, as on the Mac (`turns.rs`).
+        let wire_note = crate::hand_off::chat_wire_note(
+            None,
+            session
+                .context_usage()
+                .map_or(0, |u| u.input_tokens + u.output_tokens),
+        );
         let end = run_agent_turn(
             AgentTurnRun {
                 agent: &mut agent,
@@ -2052,7 +2063,7 @@ impl ServeHost {
                     documents: req.documents,
                 },
                 spoken: req.spoken,
-                wire_note: None,
+                wire_note,
                 council: req.council,
                 cancel: &cancel,
                 ask_dir,

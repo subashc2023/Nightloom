@@ -1812,6 +1812,97 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns"
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Item 1277's measure: the never-hand-off note a chat past the old mark
+    /// gets rides the message on the wire only — the CLI's command line (its
+    /// system prompt and every flag that makes the cached prefix) is byte-for-
+    /// byte the same as the turn before, which sent no note, so the request
+    /// reads the cache rather than rewriting it; the note comes after his
+    /// words; the log keeps only what he typed.
+    #[tokio::test]
+    async fn the_never_hand_off_note_rides_the_wire_and_leaves_the_prefix_alone() {
+        let home = std::env::temp_dir().join(format!("nightloom-home-{}", std::process::id()));
+        crate::project::set_config_dir(&home);
+        let dir =
+            std::env::temp_dir().join(format!("nightloom-1277-turn-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cli = stand_in(&dir);
+        let seen = dir.join("stdin.txt");
+        let args = dir.join("args.txt");
+        let body = std::fs::read_to_string(&cli).unwrap().replacen(
+            "#!/bin/sh\n",
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nhead -n 1 >> '{}'\necho '=====' >> '{}'\n",
+                args.display(),
+                seen.display(),
+                seen.display()
+            ),
+            1,
+        );
+        std::fs::write(&cli, body).unwrap();
+        let mut session = Session::start(&dir, ChatMode::Normal, ChatKind::Build).unwrap();
+        let ask_dir = dir.join("ask").join(&session.id);
+        let mut spec = AgentSpec::new(&dir);
+        spec.binary = cli;
+        let mut agent = ClaudeCodeAgent::new(spec);
+        let ask = AskGate::new();
+        let chat = session.id.clone();
+        let env = Env {
+            timing: TurnTiming::begin(turn_timing::DESKTOP, None, None),
+        };
+        for said in ["FIRST", "SECOND", "THIRD"] {
+            // The third message goes out as a 311k chat's would.
+            let context = if said == "THIRD" { 311_000 } else { 1_000 };
+            let cancel = CancellationToken::new();
+            let end = run_agent_turn(
+                AgentTurnRun {
+                    agent: &mut agent,
+                    session: &mut session,
+                    chat_id: &chat,
+                    input: TurnInput::from(said),
+                    spoken: false,
+                    wire_note: crate::hand_off::chat_wire_note(None, context),
+                    council: None,
+                    cancel: &cancel,
+                    ask_dir: Some(ask_dir.clone()),
+                    ask: &ask,
+                },
+                &env,
+            )
+            .await;
+            assert!(
+                matches!(end, Ok(AgentTurnEnd::Done { .. })),
+                "{:?}",
+                end.err()
+            );
+        }
+        let lines = std::fs::read_to_string(&args).unwrap();
+        let lines: Vec<&str> = lines.lines().collect();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        // Turns two and three both resume the same session: same prefix.
+        assert_eq!(lines[1], lines[2], "the note changed the command line");
+        assert!(!lines[2].contains("compacts when it grows"), "{}", lines[2]);
+        let wire = std::fs::read_to_string(&seen).unwrap();
+        let turns: Vec<&str> = wire.split("=====").collect();
+        assert!(!turns[1].contains("compacts when it grows"), "{}", turns[1]);
+        // The stdin line is JSON: the note's text is escaped in it.
+        let third = turns[2];
+        let (words, note) = (
+            third.find("THIRD").unwrap(),
+            third.find("this chat compacts when it grows").expect(third),
+        );
+        assert!(words < note, "after his words: {third}");
+        let typed: Vec<String> = session
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::UserMessage { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(typed, vec!["FIRST", "SECOND", "THIRD"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Item 1118: a turn the model never read (the CLI died before naming a
     /// session) leaves the record as it was, so the next message tells the
     /// same changes again.

@@ -1,4 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+// test-change: item 1277 (2026-12-14) — no reading raises the hand-off notice by itself any more
+// (`autoNotice`, off in the app); these tests cover the notice's machinery, kept for his own Hand off,
+// so they turn the old rule back on for themselves.
+import { autoNotice as autoNotice1277 } from "./handoff.svelte";
+import { afterEach as afterEach1277, beforeEach as beforeEach1277 } from "vitest";
+beforeEach1277(() => {
+  autoNotice1277.on = true;
+});
+afterEach1277(() => {
+  autoNotice1277.on = false;
+});
 
 // Item 1113 (his bug, 2026-12-02 5:49 PM, PoC 6: "wtf so it first compacted
 // n then handed off based on the compacted history??? thats like least
