@@ -4,7 +4,7 @@ import { handoffTag, plainHandoffs } from "./handoffTag";
 import logicSource from "./assistantMessage/logic.svelte.ts?raw";
 import railSource from "./rightRail/logic.svelte.ts?raw";
 import { compactLine, compactMark } from "./autoCompact";
-import { WARM_WRAP_RETIRED } from "./warmWrap";
+import { WARM_WRAP_RETIRED, warmWrapActLive } from "./warmWrap";
 
 // Item 1277: an aside never hands off — a `<handoff>` block a model writes
 // in an aside is drawn as plain text, never the "Next chat's prompt" card.
@@ -58,5 +58,10 @@ describe("no hand-off by itself, past 300k (item 1277)", () => {
   });
   it("sends and offers no warm wrap-up", () => {
     expect(WARM_WRAP_RETIRED).toBe(true);
+    // A big, idle chat inside the lead of its cache's end: the old rule offered; retired, it is null.
+    const facts = { mode: "offer" as const, minTokens: 150_000, context: 300_000, warmUntil: 1_000_000, now: 1_000_000 - 60_000, keeping: false, busy: false, handingOff: false, never: false, away: false };
+    expect(warmWrapActLive(facts, false)).toBe("offer");
+    expect(warmWrapActLive(facts)).toBeNull();
+    expect(warmWrapActLive({ ...facts, mode: "do", away: true })).toBeNull();
   });
 });
