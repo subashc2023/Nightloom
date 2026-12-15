@@ -538,7 +538,11 @@ mod tests {
         // By a unique prefix, as the sidebar's short ids are.
         assert_eq!(chats.read(&id[..8]).unwrap().unwrap().len(), 3);
         drop(guard);
-        assert_eq!(chats.read(&id).unwrap().unwrap(), log.lock().await.events());
+        let json = |e: &[SessionEvent]| serde_json::to_string(e).unwrap();
+        assert_eq!(
+            json(&chats.read(&id).unwrap().unwrap()),
+            json(log.lock().await.events())
+        );
     }
 
     /// Item 1283: a read is refused only while a turn runs in the chat (the
@@ -552,10 +556,10 @@ mod tests {
         chats.open(a);
         let first = chats.begin_turn(&id);
         let second = chats.begin_turn(&id);
-        assert_eq!(chats.read(&id), Some(Err(TurnRunning)));
-        assert_eq!(chats.read_focused(), Err(TurnRunning));
+        assert!(matches!(chats.read(&id), Some(Err(TurnRunning))));
+        assert!(matches!(chats.read_focused(), Err(TurnRunning)));
         drop(first);
-        assert_eq!(chats.read(&id), Some(Err(TurnRunning)));
+        assert!(matches!(chats.read(&id), Some(Err(TurnRunning))));
         drop(second);
         assert_eq!(chats.read(&id).unwrap().unwrap().len(), 1);
         // Another chat's turn refuses nothing here.
@@ -570,7 +574,10 @@ mod tests {
         let chats = Chats::default();
         assert!(chats.read("no-such-chat").is_none());
         assert!(chats.read_last_turn().is_none());
-        assert_eq!(chats.read_focused(), Ok(Vec::new()), "New chat: empty");
+        assert!(
+            chats.read_focused().is_ok_and(|e| e.is_empty()),
+            "New chat: empty"
+        );
         let a = chat();
         let a_id = a.id.clone();
         chats.open(a);

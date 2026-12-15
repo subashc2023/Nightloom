@@ -3867,15 +3867,16 @@ mod tests {
     fn a_published_handle_reads_every_event_and_survives_a_replace() {
         let mut s = Session::new();
         s.record_user("one");
+        let json = |e: &[SessionEvent]| serde_json::to_string(e).unwrap();
         let p = s.publish();
         assert_eq!(p.len(), 2);
         s.record_user("two");
-        assert_eq!(p.events(), s.events());
+        assert_eq!(json(&p.events()), json(s.events()));
         assert_eq!(s.publish().len(), 3, "the same handle again");
         let mut other = Session::new();
         other.record_title("t");
         s.replace_with(other);
-        assert_eq!(p.events(), s.events());
+        assert_eq!(json(&p.events()), json(s.events()));
         s.record_user("three");
         assert_eq!(p.len(), 3);
         // A session never published pays nothing and replaces as before.
