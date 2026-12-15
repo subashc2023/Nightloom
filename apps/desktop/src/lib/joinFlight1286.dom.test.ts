@@ -26,6 +26,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {}, emit: async () => {} }));
 
+// Loaded first, as the app does (its module effect reads `app`), the way aside1035 does.
+await import("./asides.svelte");
 const { app } = await import("./state.svelte");
 const { FLIGHT_MS, TOTAL_MS, QUEUED_CHANNEL, launchAt, takeHandOff } = await import("./sendMotion");
 const MidTurnBubble = (await import("./MidTurnBubble.svelte")).default;
