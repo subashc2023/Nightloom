@@ -147,6 +147,8 @@ export const TRANSCRIPT_PIECES: Record<string, Where> = {
   AsideLayer: TRANSCRIPT_FEATURES["ask aside on a selection, aside cards"]!,
   ApprovalPrompt: TRANSCRIPT_FEATURES["approval prompts, answer hand-back"]!,
   AskHandBack: TRANSCRIPT_FEATURES["approval prompts, answer hand-back"]!,
+  // Item 1278b: a batch's live line — the chat's runs in the chat, an aside's own runs in the aside (`batchPlace`).
+  BatchRunLine: shared,
   // Item 753: the turn-end question's card sits with the waiting calls' cards; item 1054: an aside's too.
   TurnAskHost: TRANSCRIPT_FEATURES["turn-end question card with its X (items 753, 1032, 1054)"]!,
   BudgetStopCard: TRANSCRIPT_FEATURES["budget stop card"]!,

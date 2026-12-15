@@ -855,7 +855,8 @@
          it, a line says the answer was taken (and, past 20 s, how long). -->
     {#if T.isChat}<AskHandBack />{/if}
     <!-- Item 1278b: the batches this chat (or this aside) started, one live line each. -->
-    {#if T.isChat}<BatchRunLine chat={T.chatId ?? null} />{:else if T.src.batchPlace}<BatchRunLine chat={T.src.batchPlace.chat} aside={T.src.batchPlace.aside} />{/if}
+    <!-- One mount for both: a chat passes its id; an aside its batchPlace (its own runs only); an aside without one has no chat id here, so none. -->
+    <BatchRunLine chat={T.src.batchPlace?.chat ?? T.chatId ?? null} aside={T.src.batchPlace?.aside ?? null} />
     <!-- Item 465: messages he sent while this turn runs, not yet taken —
          greyed bubbles with Send now / Let it arrive / Edit / Cancel. -->
     {#if T.src.queue}<PendingBubbles of={T.src.queue} />{/if}
