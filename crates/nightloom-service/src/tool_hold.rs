@@ -134,7 +134,7 @@ fn log_facts(log: &Path) -> Option<LogFacts> {
 /// Whether the chat's cache is warm at `now_ms`, by its log, its keep-warm
 /// pings and its newest aside — `prompt_hold::log_warm` and
 /// `touched_warm`'s rule, read from the files alone.
-fn warm(reply: Option<(i64, i64, u64)>, ask_dir: &Path, now_ms: i64) -> bool {
+pub(crate) fn warm(reply: Option<(i64, i64, u64)>, ask_dir: &Path, now_ms: i64) -> bool {
     let Some((sent, ttl, context)) = reply else {
         return false;
     };

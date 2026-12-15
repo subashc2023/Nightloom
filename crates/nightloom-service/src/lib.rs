@@ -104,6 +104,7 @@ pub mod saved_login;
 pub mod saved_prompts;
 pub mod secret;
 pub mod serve;
+pub mod serve_prompt_hold;
 pub mod serve_reads;
 pub mod session_figures;
 pub mod sidecar;
