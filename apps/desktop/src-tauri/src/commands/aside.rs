@@ -431,7 +431,7 @@ pub(crate) async fn ask_aside(
     // Items 1265 + 1266: the thread's own saved session, or a saved fork
     // where it branched; its earlier exchanges go as text only when that
     // session is gone and it is re-made (`aside_pin::resolve`).
-    let resolved = pin.as_ref().map(|req| {
+    let mut resolved = pin.as_ref().map(|req| {
         let projects = nightloom_service::agent::cli_session::projects_dir();
         nightloom_service::agent::aside_pin::resolve(
             req,
@@ -457,6 +457,67 @@ pub(crate) async fn ask_aside(
         ended("error");
         return Err(nightloom_service::agent::aside_pin::NO_FINISHED_TURN.to_string());
     }
+    // Item 1265g: the thread's own compaction (`aside_compact`), in its own
+    // folder. Continuing the session a compaction read, unchanged since, it
+    // starts a fresh saved session from the seed; on the seeded session it
+    // carries the reminder; after his Undo it goes back to the full one.
+    let thread_dir = match (&pin, aside.as_deref(), &record_dir) {
+        (Some(_), Some(key), Some(dir)) => {
+            Some(nightloom_service::agent::AsideSeat::dir_for(dir, key))
+        }
+        _ => None,
+    };
+    let mut compact_use = nightloom_service::aside_compact::Use::None;
+    if let (Some(r), Some(tdir)) = (resolved.as_mut(), &thread_dir) {
+        use nightloom_service::agent::aside_pin::{self, AsidePin};
+        use nightloom_service::aside_compact::{self, ThreadFile, Use};
+        let cont = match &r.pin {
+            AsidePin::Continue { session } => Some(session.clone()),
+            _ => None,
+        };
+        let leaf = cont.as_deref().and_then(|s| {
+            nightloom_service::agent::cli_session::projects_dir()
+                .and_then(|p| aside_pin::finished_leaf(&p, &workspace, s))
+                .map(|(u, _)| u)
+        });
+        // The phone's answers in this thread: the away server answers on
+        // its own copy, never this session file (review of 1265g).
+        let away = match (&record_dir, aside.as_deref(), target.id()) {
+            (Some(dir), Some(key), Some(chat)) => aside_compact::away_answers(
+                &nightloom_service::aside_store::read_away(
+                    &dir.join(nightloom_service::aside_store::AWAY_FILE),
+                    chat,
+                ),
+                key,
+            ),
+            _ => 0,
+        };
+        let mut file = ThreadFile::load(tdir);
+        let (used, changed) =
+            aside_compact::on_send(&mut file, cont.as_deref(), leaf.as_deref(), away);
+        if changed {
+            let _ = file.save(tdir);
+        }
+        match &used {
+            Use::Seed(_) => r.pin = AsidePin::Fresh,
+            // A late Undo: the session the compaction left, through the same
+            // resolve as any question — a pruned one is re-made where the
+            // thread branched (its exchanges as text, a notice), never failed.
+            Use::UndoTo(from) => {
+                if let Some(req) = &pin {
+                    let projects = nightloom_service::agent::cli_session::projects_dir();
+                    *r = aside_pin::resolve(
+                        &aside_compact::undo_request(req, from),
+                        agent.spec().resume.as_deref(),
+                        projects.as_deref(),
+                        &workspace,
+                    );
+                }
+            }
+            _ => {}
+        }
+        compact_use = used;
+    }
     // Council seats fork the chat itself: they get the thread as text.
     let seat_words = pin.as_ref().and_then(|p| p.carry.clone());
     let mut text = match (&resolved, pin.as_ref().and_then(|p| p.carry.as_ref())) {
@@ -466,8 +527,15 @@ pub(crate) async fn ask_aside(
     // Item 1272: continuing its own session, a question stopped before any
     // reply text may never have been written there (stopped as the CLI
     // started): any the session lacks goes before his new words.
-    if let (Some(r), Some(req)) = (&resolved, &pin)
-        && let nightloom_service::agent::aside_pin::AsidePin::Continue { session } = &r.pin
+    // Item 1265g: a seeded question checks the session its compaction read.
+    let heard_in = match (&compact_use, resolved.as_ref().map(|r| &r.pin)) {
+        (nightloom_service::aside_compact::Use::Seed(p), _) => Some(p.from_session.clone()),
+        (_, Some(nightloom_service::agent::aside_pin::AsidePin::Continue { session })) => {
+            Some(session.clone())
+        }
+        _ => None,
+    };
+    if let (Some(session), Some(req)) = (&heard_in, &pin)
         && !req.unheard.is_empty()
         && let Some(projects) = nightloom_service::agent::cli_session::projects_dir()
     {
@@ -516,6 +584,9 @@ pub(crate) async fn ask_aside(
     };
     if let Some((key, dir)) = &warm_run {
         keep_warm::aside_sent(&app, key, dir);
+        // Item 1265g: nothing to compact until its answer; a compaction
+        // being written for it is dropped.
+        crate::auto_compact_aside::sent(&app, key);
     }
     // Item 1216e: a pinned aside's helper cards — its own folder only.
     let _pinned_helper_cards = match (&record_dir, target.id(), side.is_some()) {
@@ -675,6 +746,9 @@ pub(crate) async fn ask_aside(
     // Item 1277: an aside never hands off — said after its question, on the
     // wire only, so a warm aside hears it with no prefix rewrite.
     input.text = nightloom_service::hand_off::aside_wire(&input.text);
+    // Item 1265g: the seed in front (the thread's first question after its
+    // compaction), or the reminder after (a question on the seeded session).
+    input.text = nightloom_service::aside_compact::wire(&compact_use, &input.text);
     let pinned = resolved.as_ref().map(|r| r.pin.clone()).unwrap_or_default();
     // Item 1273 (his "Can this not be fixed? Why did you stop it?"): a pinned
     // aside is its own CLI session, so what he sends while its answer runs
@@ -807,6 +881,7 @@ pub(crate) async fn ask_aside(
         resolved.as_ref().map(|r| &r.pin),
         Some(nightloom_service::agent::aside_pin::AsidePin::Continue { .. })
             | Some(nightloom_service::agent::aside_pin::AsidePin::Start { from: Some(_), .. })
+            | Some(nightloom_service::agent::aside_pin::AsidePin::Fresh)
     );
     if !outcome.is_error
         && same_model
@@ -905,10 +980,57 @@ pub(crate) async fn ask_aside(
         // Its first words, for Settings' list (kept once).
         nightloom_service::keep_warm::save_aside_title(dir, &first_words);
         keep_warm::aside_replied(&app, key, dir, &follow, reply);
+        // Item 1265g: the auto-compact clock counts from this answer too.
+        if let (Some(chat), Some(thread), Some(chat_dir)) =
+            (target.id(), aside.as_deref(), record_dir.as_ref())
+        {
+            crate::auto_compact_aside::replied(
+                &app,
+                key,
+                chat,
+                thread,
+                chat_dir,
+                dir,
+                &follow,
+                session,
+                reply,
+                outcome.model.clone(),
+            );
+        }
+    }
+    // Item 1265g: a seeded question that reached its new session makes the
+    // compaction live; an Undo that answered clears it.
+    if let Some(tdir) = &thread_dir
+        && !matches!(compact_use, nightloom_service::aside_compact::Use::None)
+    {
+        let reached = match &compact_use {
+            nightloom_service::aside_compact::Use::Seed(_) => {
+                outcome.session_id.as_deref().is_some_and(|s| {
+                    nightloom_service::agent::cli_session::projects_dir().is_some_and(|p| {
+                        nightloom_service::agent::aside_pin::session_exists(&p, &workspace, s)
+                    })
+                })
+            }
+            _ => !outcome.is_error && !cancel.is_cancelled(),
+        };
+        let mut file = nightloom_service::aside_compact::ThreadFile::load(tdir);
+        if nightloom_service::aside_compact::after_send(
+            &mut file,
+            &compact_use,
+            outcome.session_id.as_deref(),
+            reached,
+        ) {
+            let _ = file.save(tdir);
+        }
     }
     // Items 1265 + 1266 (his ask 2026-12-14): the mode, and for a pinned
     // request what the legacy fork would have paid for the same question.
     let pin_mode = match (&resolved, &pin) {
+        (Some(_), Some(_))
+            if matches!(compact_use, nightloom_service::aside_compact::Use::Seed(_)) =>
+        {
+            nightloom_service::agent::aside_pin::MODE_SEEDED
+        }
         (Some(r), Some(req)) => r.mode(req),
         _ => nightloom_service::agent::aside_pin::MODE_LEGACY,
     };
@@ -1594,7 +1716,10 @@ async fn chat_ask_dir(state: &AppState, chat: &str) -> Result<PathBuf, String> {
 }
 
 /// [`chat_ask_dir`] and the chat's log.
-async fn chat_log_and_ask_dir(state: &AppState, chat: &str) -> Result<(PathBuf, PathBuf), String> {
+pub(crate) async fn chat_log_and_ask_dir(
+    state: &AppState,
+    chat: &str,
+) -> Result<(PathBuf, PathBuf), String> {
     if !nightloom_service::store::is_log_id(chat) {
         return Err(format!("no chat {chat}"));
     }

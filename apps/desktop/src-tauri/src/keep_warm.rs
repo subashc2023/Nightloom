@@ -525,7 +525,11 @@ pub async fn keep_warm_status(
 /// Item 1265 follow-up: a pinned aside's keep-warm folder,
 /// `<chat's ask dir>/asides/<thread>` (its seat's), for an
 /// [`keep_warm::aside_key`]; `None` for a chat's own id.
-async fn aside_dir(state: &AppState, holder: &Holder, key: &str) -> Option<std::path::PathBuf> {
+pub(crate) async fn aside_dir(
+    state: &AppState,
+    holder: &Holder,
+    key: &str,
+) -> Option<std::path::PathBuf> {
     let (chat, thread) = keep_warm::aside_of(key)?;
     if let Some(dir) = holder.0.dir_of(key) {
         return Some(dir);

@@ -165,6 +165,38 @@ export function compactLine(never: boolean | null, floor?: ChatFloor, on: boolea
   return `${overWords(floor)}, when cold`;
 }
 
+/** Item 1265g: a pinned aside (its own saved Claude Code session) compacts by itself as a chat does — the same
+ *  floor, the same "when cold" — so its column shows the Compaction row; any other aside has none. */
+export function asideCompacts(aside: { cli?: { session?: string | null } | null } | null | undefined): boolean {
+  return !!aside?.cli?.session;
+}
+
+/** Item 1265g: the model an aside's floor is read for — its newest answer's, else its pick, else the chat's. */
+export function asideFloorModel(
+  aside: { model?: string | null; turns?: readonly { model?: string | null }[] } | null | undefined,
+  chatModel: string | null | undefined,
+): string | null {
+  const answered = [...(aside?.turns ?? [])].reverse().find((t) => !!t.model)?.model;
+  return answered ?? aside?.model ?? chatModel ?? null;
+}
+
+/** Item 1265g: what the window says when the clock compacted a pinned aside (`aside-compact`, done only — a
+ *  failed one changed nothing and Rust logs it). `title` is the aside's first words. */
+export function asideCompactToast(stage: string, title: string | null | undefined): string | null {
+  if (stage !== "done") return null;
+  const name = shortTitle(title);
+  return `Compacted the aside "${name === "a chat" ? "untitled" : name}" before its cache went cold — its next message starts from a summary`;
+}
+
+/** Item 1265g: what his Undo on an aside's compaction did (`aside_compact_undo`'s answer). */
+export function asideUndoToast(undone: string): string {
+  if (undone === "dropped") return "Undone — the aside continues its full session";
+  // Review of 1265g: Undo pressed while the message that took the summary still runs.
+  if (undone === "while-running")
+    return "Undone — the message running now started from the summary; the aside's next message goes back to its full session";
+  return "Undone — the aside's next message goes back to its full session";
+}
+
 /** Item 1277: the dial's tick — the chat's compaction floor over the window; null when none applies. */
 export function compactMark(never: boolean | null, floor: ChatFloor | undefined, on: boolean | null, limit: number | null): number | null {
   if (never === true || on === false || !limit || typeof floor !== "number" || floor <= 0) return null;

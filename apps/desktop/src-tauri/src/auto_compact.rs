@@ -179,6 +179,8 @@ async fn tick(app: &AppHandle) {
         .collect();
     let policy = keep_warm::Policy::load(config_dir().as_deref());
     let now = now_ms();
+    // Item 1265g: pinned asides, by the same rule on their own sessions.
+    crate::auto_compact_aside::tick(app, &policy, now).await;
     for (chat, t) in chats {
         let facts = facts_of(app, &state, &holder, &policy, on, &chat, &t, now);
         if auto_compact::decide(&facts, now) != Decision::Compact {

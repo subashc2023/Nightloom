@@ -45,6 +45,10 @@ pub enum AsidePin {
     },
     /// Resume the thread's own saved session, unforked.
     Continue { session: String },
+    /// Item 1265g: a fresh saved session — the thread's first question
+    /// after its compaction, the seed in front of his words
+    /// ([`crate::aside_compact`]).
+    Fresh,
 }
 
 /// What the window (or the phone's server) sends with a pinned question.
@@ -104,6 +108,8 @@ pub const MODE_LEGACY: &str = "legacy";
 pub const MODE_PINNED: &str = "pinned";
 pub const MODE_PINNED_UPDATES: &str = "pinned_updates";
 pub const MODE_REFORK: &str = "refork";
+/// Item 1265g: the thread's first question after its compaction.
+pub const MODE_SEEDED: &str = "seeded";
 
 impl ResolvedPin {
     /// The mode this request is recorded under.
@@ -384,6 +390,12 @@ impl super::AgentSpec {
                 self.resume_at = None;
                 self.no_session_persistence = false;
             }
+            AsidePin::Fresh => {
+                self.resume = None;
+                self.fork_session = false;
+                self.resume_at = None;
+                self.no_session_persistence = false;
+            }
         }
     }
 }
@@ -544,6 +556,19 @@ mod tests {
         let args = s.args("and then?");
         let at = args.iter().position(|a| a == "--resume").unwrap();
         assert_eq!(args[at + 1], "aside-7");
+        assert!(!args.iter().any(|a| a == "--fork-session"));
+        assert!(!args.iter().any(|a| a == "--no-session-persistence"));
+        assert!(!args.iter().any(|a| a == "--resume-session-at"));
+    }
+
+    /// Item 1265g: the first question after a compaction is a fresh saved
+    /// session — nothing resumed, nothing forked, kept for the next.
+    #[test]
+    fn a_seeded_question_starts_a_fresh_saved_session() {
+        let mut s = chat().aside().unwrap();
+        s.pin_aside(&AsidePin::Fresh);
+        let args = s.args("SEED\n---\n\nwords");
+        assert!(!args.iter().any(|a| a == "--resume"), "{args:?}");
         assert!(!args.iter().any(|a| a == "--fork-session"));
         assert!(!args.iter().any(|a| a == "--no-session-persistence"));
         assert!(!args.iter().any(|a| a == "--resume-session-at"));

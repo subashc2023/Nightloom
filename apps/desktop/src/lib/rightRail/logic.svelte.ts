@@ -11,7 +11,7 @@ import { modelName, spenderName, stackParts, type ScopedLimits, type SessionFigu
 import { handOffNow } from "../manualHandoff.svelte";
 import { activeCompact, compactBlock, compactLabel, compactNow, compactShown, compacting, hasAgentSession, undoCompact, compactTip, UNDO_TIP, CODEX_UNDO_TIP } from "../compactCc.svelte";
 import { autoCompactDefaults, autoCompactNever, loadAutoCompactDefault, loadNever, setNever, startAutoCompactNotices } from "../autoCompact.svelte";
-import { NEVER_LABEL, compactLine, compactMark, floorForModel, neverTip, undoGoesTo, undoLabel, undoTip } from "../autoCompact";
+import { NEVER_LABEL, asideCompacts, asideFloorModel, compactLine, compactMark, floorForModel, neverTip, undoGoesTo, undoLabel, undoTip } from "../autoCompact";
 import { touchedUntil } from "../keepWarm";
 import { keepWarm } from "../keepWarm.svelte";
 import { asideOwnCache, cacheState, chipFace, newestReplySentAt, nextTickMs, ownModelCache, remainingText, sideCacheFor, stoppedUnsure } from "../cache";
@@ -384,18 +384,23 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
   // Item 1063: "Never auto-compact this chat", read from Rust each time the column shows a chat.
   const ccNever = $derived(ccChat ? (autoCompactNever[ccChat] ?? null) : null);
   /** Item 1277: the floor this chat compacts past (its last reply's model), as `ccNeverTip` names it. */
-  const ccFloor = $derived(floorForModel(lastReply(app.events)?.model, autoCompactDefaults));
-  /** Item 1277: the dial's row where "Hand-off line" stood — the chat's compaction state; none in an aside. */
-  const compactRow = $derived(!aside && ccShown ? compactLine(ccNever, ccFloor, autoCompactDefaults.on) : null);
-  /** Item 1277: the dial's tick at the compaction floor; none in an aside. */
-  const compactTick = $derived(!aside && ccShown ? compactMark(ccNever, ccFloor, autoCompactDefaults.on, limit) : null);
+  // Item 1265g: a pinned aside's floor is its own answers' model's.
+  const ccFloor = $derived(
+    floorForModel(aside ? asideFloorModel(aside, lastReply(app.events)?.model) : lastReply(app.events)?.model, autoCompactDefaults),
+  );
+  /** Item 1277: the dial's row where "Hand-off line" stood — the chat's compaction state. Item 1265g: a pinned
+   *  aside compacts by itself too (the chat's "never" covers it), so its column has the row; other asides none. */
+  const rowShown = $derived(aside ? asideCompacts(aside) : ccShown);
+  const compactRow = $derived(rowShown ? compactLine(ccNever, ccFloor, autoCompactDefaults.on) : null);
+  /** Item 1277: the dial's tick at the compaction floor (item 1265g: a pinned aside's too). */
+  const compactTick = $derived(rowShown ? compactMark(ccNever, ccFloor, autoCompactDefaults.on, limit) : null);
   $effect(() => {
     const chat = ccChat;
     if (chat && ccShown) void loadNever(chat, app.project?.id ?? null);
   });
   // The floor the tooltip names, read from Rust once (200k only when the call fails).
   $effect(() => {
-    if (ccShown && autoCompactDefaults.floor === null) void loadAutoCompactDefault();
+    if ((ccShown || rowShown) && autoCompactDefaults.floor === null) void loadAutoCompactDefault();
   });
   function toggleNever(): void {
     const chat = ccChat;
