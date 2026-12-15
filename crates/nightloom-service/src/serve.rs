@@ -53,8 +53,9 @@
 //!
 //! One turn at a time (Keepsake's `CallLock` lesson, and all a phone
 //! needs). No provider engine: Claude Code only. No checkpoint helper, no
-//! prompt hold (the preamble is built fresh each turn, so a chat's cache
-//! may be cold after a layer changed on the Mac), no chat naming pass.
+//! ~~prompt hold (the preamble is built fresh each turn, so a chat's cache
+//! may be cold after a layer changed on the Mac)~~ (2026-12-14: item 1261
+//! holds it, `serve_prompt_hold`), no chat naming pass.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -1045,6 +1046,19 @@ impl ServeHost {
         };
         spec.add_dirs.extend(granted.iter().cloned());
         let prompt = self.prompt_for(project, session, &workspace, &spec);
+        // Item 1261: a changed layer waits for the chat's cold moment, as
+        // on the Mac (`serve_prompt_hold`); a log the Mac owns is only read.
+        let writable = !session
+            .log_path()
+            .is_some_and(|p| self.sync.layout().needs_fork(p));
+        let held = crate::serve_prompt_hold::hold(
+            prompt,
+            session,
+            writable,
+            chrono::Utc::now().timestamp_millis(),
+        );
+        spec.system_prompt_snapshot_off = held.snapshot_off;
+        let prompt = held.prompt;
         spec.append_system_prompt = prompt.render_flat();
         if !granted.is_empty() && !off.contains(&SegmentKind::EngineNote) {
             let list: Vec<String> = granted.iter().map(|p| p.display().to_string()).collect();
