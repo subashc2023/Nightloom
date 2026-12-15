@@ -339,7 +339,7 @@ impl std::fmt::Debug for Launch {
 /// The variables every child keeps from the hook's environment.
 const KEPT_ENV: [&str; 4] = ["HOME", "USER", "LANG", "TMPDIR"];
 
-fn base_env() -> Vec<(String, String)> {
+pub(crate) fn base_env() -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = KEPT_ENV
         .iter()
         .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))

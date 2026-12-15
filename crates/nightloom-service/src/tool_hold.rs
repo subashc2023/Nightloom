@@ -172,6 +172,26 @@ pub fn legacy_def(fresh: &ToolDef) -> ToolDef {
                 props.remove("aside");
             }
         }
+        // Item 1216 slice 3 (2026-12-14): `ask_engine` before its `mode`.
+        crate::agent::ask_engine::TOOL_NAME => {
+            let poll = d.description.ends_with(crate::agent::ask_engine::POLL_DESCRIPTION);
+            d.description = format!(
+                "{}{}",
+                crate::agent::ask_engine::DESCRIPTION_BEFORE_WRITE,
+                if poll {
+                    crate::agent::ask_engine::POLL_DESCRIPTION
+                } else {
+                    ""
+                }
+            );
+            if let Some(props) = d
+                .input_schema
+                .get_mut("properties")
+                .and_then(Value::as_object_mut)
+            {
+                props.remove(crate::agent::ask_engine::MODE_PROPERTY);
+            }
+        }
         _ => {}
     }
     d

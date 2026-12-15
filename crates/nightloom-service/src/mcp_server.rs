@@ -1241,6 +1241,24 @@ pub async fn serve(
         if let Some(result) = result {
             tools.push(Box::new(result));
         }
+        // A warm chat keeps the definitions its cache holds (slice 3 added
+        // `mode`; `tool_hold`): its log is `<logs>/<chat>.jsonl`, its
+        // directory `<logs>/ask/<chat>`.
+        if let (Some(logs), Some(id)) = (
+            chat.dir.parent().and_then(Path::parent),
+            chat.dir.file_name(),
+        ) {
+            let log = logs.join(format!("{}.jsonl", id.to_string_lossy()));
+            let instructions = instructions_for(&tools);
+            let (tools, i) = crate::tool_hold::hold(
+                tools,
+                Some(instructions.clone()),
+                &log,
+                chrono::Utc::now().timestamp_millis(),
+            );
+            serve_tools_instructed(tools, i.unwrap_or(instructions), reader, writer).await;
+            return Ok(());
+        }
         serve_tools(tools, reader, writer).await;
         return Ok(());
     }

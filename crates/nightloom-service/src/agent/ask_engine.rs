@@ -465,9 +465,10 @@ impl Tool for AskEngineResult {
     }
 }
 
-/// What the model reads. Static: the tool list is part of the chat's
-/// cached prefix, so no setting or login state is named here.
-const DESCRIPTION: &str = "Ask a helper on another AI engine to do a task and report back. \
+/// What the model read before slice 3 (item 1216, 2026-12-14): a warm chat
+/// with no tool hold yet keeps it until its cache is cold
+/// ([`crate::tool_hold::legacy_def`]).
+pub const DESCRIPTION_BEFORE_WRITE: &str = "Ask a helper on another AI engine to do a task and report back. \
      engine: \"claude\" (Anthropic's Claude, his Max plan), \"chatgpt\" (OpenAI through Codex, \
      his ChatGPT plan), \"gemini\" (Google through Antigravity, his Google quota) or \
      \"openrouter\" (an OpenRouter model he picked; costs real money, capped per call). The \
@@ -477,8 +478,27 @@ const DESCRIPTION: &str = "Ask a helper on another AI engine to do a task and re
      from a different model or a task another model is known to be better at, not for small \
      lookups. The result is its report, with a cost line last.";
 
+/// What the model reads. Static: the tool list is part of the chat's
+/// cached prefix, so no setting or login state is named here. Slice 3
+/// (2026-12-14): `mode: "write"` lets the helper edit and run commands,
+/// each on the user's approval card in this chat.
+const DESCRIPTION: &str = "Ask a helper on another AI engine to do a task and report back. \
+     engine: \"claude\" (Anthropic's Claude, his Max plan), \"chatgpt\" (OpenAI through Codex, \
+     his ChatGPT plan), \"gemini\" (Google through Antigravity, his Google quota) or \
+     \"openrouter\" (an OpenRouter model he picked; costs real money, capped per call). By \
+     default (mode \"read\") the helper is read-only — it reads files in this chat's folder and \
+     reports, never edits or runs commands that change anything. With mode \"write\" it may also \
+     edit files and run commands in this folder; each edit or command is shown to the user on an \
+     approval card first, and a refused one does not run. It starts cold with only your task, so \
+     write the task in full: what to read, what to find or change, what to report. Use it for a \
+     second opinion from a different model or a task another model is known to be better at, \
+     not for small lookups. The result is its report, with a cost line last.";
+
+/// The `mode` property slice 3 added to the schema.
+pub const MODE_PROPERTY: &str = "mode";
+
 /// Poll mode's addition (item 1251): what to do with a ticket.
-const POLL_DESCRIPTION: &str = " If the helper is not done within about a minute, the result \
+pub const POLL_DESCRIPTION: &str = " If the helper is not done within about a minute, the result \
      is \"Still running — ticket hN\" instead: then call ask_engine_result with that ticket, and \
      again each time it says still running, until the report comes.";
 
@@ -503,6 +523,11 @@ impl Tool for AskEngine {
                     "task": {
                         "type": "string",
                         "description": "The helper's whole task: it sees nothing of this chat."
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["read", "write"],
+                        "description": "read (default): it only reads and reports. write: it may edit files and run commands here, each approved by the user on a card first."
                     }
                 },
                 "required": ["engine", "task"]
@@ -529,6 +554,16 @@ impl Tool for AskEngine {
             .filter(|t| !t.is_empty())
             .ok_or("task is empty: write the helper's whole task")?
             .to_string();
+        // Slice 3: write mode hands the runner this binary (the gate's hook
+        // or the engine's driver); read stays slice 1–2's helper.
+        let write = match cross::Mode::from_name(input.get(MODE_PROPERTY).and_then(Value::as_str))
+        {
+            cross::Mode::Write => Some(
+                std::env::current_exe()
+                    .map_err(|e| format!("write mode could not find Nightloom's binary: {e}"))?,
+            ),
+            cross::Mode::Read => None,
+        };
         let serve = self.serve.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
@@ -540,7 +575,7 @@ impl Tool for AskEngine {
             let wall_ms = serve
                 .wall_s
                 .map_or(cross::CROSS_WALL_MS, |s| s.saturating_mul(1000));
-            cross::answer_until(
+            cross::answer_mode(
                 &serve.dir,
                 engine,
                 &task,
@@ -549,6 +584,7 @@ impl Tool for AskEngine {
                 key.as_deref(),
                 Some(&flag),
                 wall_ms,
+                write.as_deref(),
             )
         });
         let (tx, done) = tokio::sync::watch::channel::<Done>(None);

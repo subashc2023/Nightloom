@@ -891,7 +891,10 @@ pub fn subagent_rules_body(rules: &SubagentRules<'_>) -> String {
              - fork: {FORK_WHY}.\n\
              - general-purpose: {GENERAL_WHY}.\n\
              - chatgpt, gemini, openrouter: {CROSS_WHY}. Pick one for a second opinion from \
-             another company's model; openrouter costs real money.",
+             another company's model; openrouter costs real money. They read only, unless the \
+             first line of the prompt is `mode: write`: then it may edit files and run commands in \
+             this folder, each one shown to the user on an approval card first (a refused one \
+             does not run).",
             CROSS_WHY = crate::agent::cross::CROSS_WHY
         ));
     } else {
