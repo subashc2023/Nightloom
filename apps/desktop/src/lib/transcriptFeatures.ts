@@ -60,6 +60,9 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "reply stays drawn across its completion (ghost), turn-done nudge": shared,
   "presence: stops following while away": shared,
   "waiting moon before the first event": shared,
+  // Item 1283: the live turn's starting line ("Starting Claude Code — the Mac is busy (load N)") — an aside's moon says
+  // its own wait (`waitNote`: what it waits behind), so the chat's line is not drawn there; both say what they wait on.
+  "a slow start says what it waits on": shared,
   "send arrive motion": shared,
   "turn size estimate under his message": shared,
   "narrow-gutter tool placement": shared,
@@ -186,7 +189,9 @@ export const KIND_GUARDS = {
   // 20 since item 1220: Ask aside on a passage of an aside's reply (canAsk, the passage's `in`, askBoxKey, the held
   // passage into the aside's box, askAboutSelection's askFrom, the ⌘⇧A chord) — classified: "ask aside on a selection,
   // aside cards", shared.
-  inAside: 20,
+  // 21 since item 1283: the starting line skips an aside, whose moon has its own wait note (classified: "a slow start
+  // says what it waits on", shared).
+  inAside: 21,
   // 12 since item 1120: the greyed Fork button and the message tools' reasons on a ChatGPT chat, classified above.
   // 13 since the 1121 review: a ChatGPT chat's messages sent into a running reply (Rewind, Edit, Redo greyed), classified above.
   "src.chatActions": 13,
