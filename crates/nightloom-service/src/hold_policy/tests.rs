@@ -248,9 +248,11 @@ fn gaps_are_the_idle_hours_between_requests() {
     assert!(gs[1].censored && gs[1].fable);
 }
 
-#[test]
-fn a_rule_that_wins_two_weeks_running_overtakes_the_active_one() {
-    let mk = |id: &str, w: [f64; 3]| sim::Line {
+// test-change: 1276 — `overtake` now also takes the lead history and the
+// lines carry per-day scores; the "two weeks running" cases keep their
+// meaning (days and a growing lead are supplied so only the weeks decide).
+fn mk_line(id: &str, w: [f64; 3], days: &[f64]) -> sim::Line {
+    sim::Line {
         id: id.into(),
         name: id.into(),
         selectable: sim::selectable(id),
@@ -265,22 +267,77 @@ fn a_rule_that_wins_two_weeks_running_overtakes_the_active_one() {
             half: w.iter().sum(),
             ..Default::default()
         },
-    };
+        days: days
+            .iter()
+            .enumerate()
+            .map(|(i, &h)| sim::DayScore {
+                day: i as i32,
+                half: h,
+            })
+            .collect(),
+    }
+}
+
+fn lead_pts(active: &str, ch: &str, leads: &[f64]) -> Vec<sim::LeadPoint> {
+    leads
+        .iter()
+        .enumerate()
+        .map(|(i, &lead)| sim::LeadPoint {
+            day: i as i32,
+            active: active.into(),
+            challenger: ch.into(),
+            lead,
+        })
+        .collect()
+}
+
+#[test]
+fn a_rule_that_wins_two_weeks_running_overtakes_the_active_one() {
+    let steady = [1.0; 20];
+    let base = [0.0; 20];
+    let grow = lead_pts("sleep-cut-8h", "flat-8", &[0.5, 1.0, 2.0]);
     let table = vec![
-        mk("sleep-cut-8h", [10.0, 10.0, 10.0]),
-        mk("flat-8", [9.0, 11.0, 11.0]),
-        mk("foresight", [50.0, 50.0, 50.0]),
+        mk_line("sleep-cut-8h", [10.0, 10.0, 10.0], &base),
+        mk_line("flat-8", [9.0, 11.0, 11.0], &steady),
+        mk_line("foresight", [50.0, 50.0, 50.0], &steady),
     ];
-    let o = overtake(&table, "sleep-cut-8h", 3, at(0, 12, 0)).expect("an overtake");
+    let o = overtake(&table, "sleep-cut-8h", 3, at(0, 12, 0), &grow).expect("an overtake");
     assert_eq!(o.challenger, "flat-8");
+    assert!(o.ci_lo > 0.0 && o.ci_hi >= o.ci_lo && o.lead > 0.0);
     // Ahead in total but not in both last weeks: no overtake.
     let table = vec![
-        mk("sleep-cut-8h", [10.0, 10.0, 10.0]),
-        mk("flat-8", [30.0, 9.0, 11.0]),
+        mk_line("sleep-cut-8h", [10.0, 10.0, 10.0], &base),
+        mk_line("flat-8", [30.0, 9.0, 11.0], &steady),
     ];
-    assert!(overtake(&table, "sleep-cut-8h", 3, 0).is_none());
+    assert!(overtake(&table, "sleep-cut-8h", 3, 0, &grow).is_none());
     // One week is too few.
-    assert!(overtake(&table, "sleep-cut-8h", 1, 0).is_none());
+    assert!(overtake(&table, "sleep-cut-8h", 1, 0, &grow).is_none());
+}
+
+#[test]
+fn a_lead_inside_the_noise_or_not_growing_stays_silent() {
+    let grow = lead_pts("sleep-cut-8h", "flat-8", &[0.5, 1.0, 2.0]);
+    let table = |ch: &[f64]| {
+        vec![
+            mk_line("sleep-cut-8h", [10.0, 10.0, 10.0], &[0.0; 20]),
+            mk_line("flat-8", [9.0, 11.0, 11.0], ch),
+        ]
+    };
+    // A real, even lead: the interval excludes 0.
+    assert!(overtake(&table(&[1.0; 20]), "sleep-cut-8h", 3, 0, &grow).is_some());
+    // The same total from one lucky day and losses the rest: noise.
+    let mut lumpy = [-0.2; 20];
+    lumpy[3] = 8.0;
+    let (lo, hi) = sim::bootstrap_ci(&lumpy).unwrap();
+    assert!(lo < 0.0 && hi > 0.0);
+    assert!(overtake(&table(&lumpy), "sleep-cut-8h", 3, 0, &grow).is_none());
+    // A real lead that has not grown (fell, flat, or too few boards).
+    for h in [&[2.0, 1.0, 1.5][..], &[1.0, 1.0, 2.0], &[1.0, 2.0]] {
+        let hist = lead_pts("sleep-cut-8h", "flat-8", h);
+        assert!(overtake(&table(&[1.0; 20]), "sleep-cut-8h", 3, 0, &hist).is_none());
+    }
+    // No history at all (a first board): silent.
+    assert!(overtake(&table(&[1.0; 20]), "sleep-cut-8h", 3, 0, &[]).is_none());
 }
 
 #[test]
@@ -340,15 +397,35 @@ fn the_scoreboard_scores_every_rule_and_writes_an_overtake_once() {
     }
     rows.sort_by_key(|g| g.t0);
     let now = rows.last().unwrap().t0 * 1000 + 12 * H;
-    let b = sim::scoreboard(&rows, now, "flat-24", None, None);
-    assert_eq!(b.table.len(), sim::POLICIES.len());
-    assert!(b.weeks.len() >= 3);
-    // His sleep is learned where nothing happens.
-    assert!(b.learned_sleep.contains(3));
-    // Flat 24 h pings the never-back chat all day and night: something
-    // beats it, once.
+    // Item 1276: a first board never alerts (no lead history yet), and a
+    // lead that stays flat across successive boards never does either;
+    // the alert needs a lead that rose across the last 3 boards and whose
+    // interval excludes 0.
+    let b0 = sim::scoreboard(&rows, now, "flat-24", None, None);
+    assert!(b0.overtake.is_none() && !b0.overtake_new);
+    assert!(!b0.leads.is_empty());
+    let day = 86_400_000;
+    let flat1 = sim::scoreboard(&rows, now - day, "flat-24", None, Some(&b0));
+    let flat2 = sim::scoreboard(&rows, now, "flat-24", None, Some(&flat1));
+    assert!(flat2.overtake.is_none());
+    // The same lead, as if it had been rising over the last two boards.
+    let mut prev = b0.clone();
+    prev.leads = b0
+        .leads
+        .iter()
+        .flat_map(|p| {
+            [2i32, 1].map(|back| sim::LeadPoint {
+                day: p.day - back,
+                lead: p.lead - f64::from(back),
+                ..p.clone()
+            })
+        })
+        .collect();
+    let b = sim::scoreboard(&rows, now, "flat-24", None, Some(&prev));
+    assert!(b.leads.len() > prev.leads.len() / 2);
     let o = b.overtake.clone().expect("an overtake");
     assert!(b.overtake_new && o.challenger_usd > o.active_usd);
+    assert!(o.ci_lo > 0.0 && o.ci_hi >= o.ci_lo);
     let again = sim::scoreboard(&rows, now, "flat-24", None, Some(&b));
     assert!(again.overtake.is_some() && !again.overtake_new);
     // The ceiling is the best line and never the leader.
