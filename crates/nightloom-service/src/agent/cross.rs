@@ -169,6 +169,47 @@ pub fn cross_spawn(fields: &Map<String, Value>) -> Option<CrossEngine> {
         .and_then(CrossEngine::from_type)
 }
 
+/// What a helper may do (item 1216 slice 3, 2026-12-14): read and report
+/// (slices 1–2, the default), or also edit files and run commands in the
+/// chat's folder — each such call on his approval card first
+/// ([`super::cross_gate`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Read,
+    Write,
+}
+
+impl Mode {
+    /// `ask_engine`'s `mode` argument (absent or anything else: read).
+    pub fn from_name(name: Option<&str>) -> Self {
+        match name.map(|n| n.trim().to_ascii_lowercase()).as_deref() {
+            Some("write") => Self::Write,
+            _ => Self::Read,
+        }
+    }
+
+    /// A Claude chat's Agent call asks for write mode by the prompt's
+    /// first line, `mode: write` (the rules layer says so, `prompt.rs`): the
+    /// roster's words are part of every chat's cached prefix, and no hold
+    /// covers them yet (blocker 2693). Returns the mode and the task
+    /// without that line.
+    pub fn from_prompt(prompt: &str) -> (Self, &str) {
+        let t = prompt.trim_start();
+        let (first, rest) = t.split_once('\n').unwrap_or((t, ""));
+        let f = first.trim().to_ascii_lowercase().replace(' ', "");
+        if f == "mode:write" {
+            (Self::Write, rest)
+        } else {
+            (Self::Read, prompt)
+        }
+    }
+}
+
+/// The environment variable a write helper's driver (ChatGPT's, Gemini's)
+/// reads its gate folder from ([`super::cross_gate`]).
+pub const GATE_ENV: &str = "NIGHTLOOM_HELPER_GATE";
+
 /// Why pick one of them (the rules layer's words, `prompt.rs`).
 pub const CROSS_WHY: &str = "it runs on another company's model — a different prior, read-only, \
      starting cold with only the brief and your task";
@@ -244,6 +285,11 @@ pub struct Launch {
     /// Ends the stream file's name ([`task_key`]), so the chat's window can
     /// find the file its Agent row is reading (slice 2's live rows).
     pub key: Option<String>,
+    /// Write mode (slice 3): Nightloom's own binary, which the run hands the
+    /// gate — a Claude-shaped helper as its `PreToolUse` hook
+    /// ([`super::cross_gate::hook_settings`]), a driver by [`GATE_ENV`].
+    /// `None`: read-only.
+    pub write: Option<PathBuf>,
 }
 
 /// The OpenRouter helper's cap and turn limit for one run: his Settings →
@@ -285,6 +331,7 @@ impl std::fmt::Debug for Launch {
             .field("scratch", &self.scratch)
             .field("limits", &self.limits)
             .field("key", &self.key)
+            .field("write", &self.write)
             .finish()
     }
 }
@@ -292,7 +339,7 @@ impl std::fmt::Debug for Launch {
 /// The variables every child keeps from the hook's environment.
 const KEPT_ENV: [&str; 4] = ["HOME", "USER", "LANG", "TMPDIR"];
 
-fn base_env() -> Vec<(String, String)> {
+pub(crate) fn base_env() -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = KEPT_ENV
         .iter()
         .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
@@ -307,6 +354,12 @@ fn base_env() -> Vec<(String, String)> {
 /// The task as the helper gets it: the chat's brief (when there is one
 /// and the task does not already carry it), the read-only line, the task.
 pub fn helper_prompt(brief: Option<&str>, task: &str) -> String {
+    helper_prompt_mode(brief, task, Mode::Read)
+}
+
+/// [`helper_prompt`] for `mode`: a write helper is told each change waits
+/// for the user's approval.
+pub fn helper_prompt_mode(brief: Option<&str>, task: &str, mode: Mode) -> String {
     let mut out = String::new();
     if let Some(b) = brief.map(str::trim).filter(|b| !b.is_empty())
         && !task.trim_start().starts_with(super::brief::BRIEF_OPEN)
@@ -314,11 +367,19 @@ pub fn helper_prompt(brief: Option<&str>, task: &str) -> String {
         out.push_str(b);
         out.push_str("\n\n");
     }
-    out.push_str(
-        "You are a read-only helper called from another assistant's chat: read what you need and \
-         report; do not edit files or run anything that changes them. Your final message is the \
-         report it receives.\n\n",
-    );
+    out.push_str(match mode {
+        Mode::Read => {
+            "You are a read-only helper called from another assistant's chat: read what you need and \
+             report; do not edit files or run anything that changes them. Your final message is the \
+             report it receives.\n\n"
+        }
+        Mode::Write => {
+            "You are a helper called from another assistant's chat, working in its folder. You may \
+             edit files and run commands to do the task; each edit or command waits for the user's \
+             approval, and a refused one did not run — do not try it another way. Your final \
+             message is the report it receives: say what you changed and what was refused.\n\n"
+        }
+    });
     out.push_str(task.trim());
     out
 }
@@ -348,6 +409,42 @@ pub fn launch(
     key: Option<&str>,
     t: &crate::tuning::Tuning,
 ) -> Result<Launch, String> {
+    launch_mode(engine, prompt, cwd, claude, key, t, None)
+}
+
+/// [`launch`] in write mode when `write` names Nightloom's own binary (the
+/// gate's hook or the engine's driver). A Claude-shaped helper gets the
+/// editing tools and Bash; the gate's hook is added by the run, which
+/// knows the gate folder.
+pub fn launch_mode(
+    engine: CrossEngine,
+    prompt: &str,
+    cwd: &Path,
+    claude: &str,
+    key: Option<&str>,
+    t: &crate::tuning::Tuning,
+    write: Option<&Path>,
+) -> Result<Launch, String> {
+    if let Some(exe) = write {
+        match engine {
+            CrossEngine::ChatGpt | CrossEngine::Gemini => {
+                return super::cross_drive::launch_write(engine, prompt, cwd, exe, t);
+            }
+            CrossEngine::OpenRouter | CrossEngine::Claude => {
+                let mut l = launch_mode(engine, prompt, cwd, claude, key, t, None)?;
+                let at = l
+                    .argv
+                    .iter()
+                    .position(|a| a == "Read,Grep,Glob")
+                    .ok_or_else(|| "the helper's tool list was not found".to_string())?;
+                l.argv[at] = WRITE_TOOLS.into();
+                l.argv.push("--permission-mode".into());
+                l.argv.push("default".into());
+                l.write = Some(exe.to_path_buf());
+                return Ok(l);
+            }
+        }
+    }
     let mut env = base_env();
     let limits = Limits::of(t);
     match engine {
@@ -397,6 +494,7 @@ pub fn launch(
                 secret: None,
                 limits,
                 key: None,
+                write: None,
             })
         }
         CrossEngine::Gemini => {
@@ -424,6 +522,7 @@ pub fn launch(
                 secret: None,
                 limits,
                 key: None,
+                write: None,
             })
         }
         CrossEngine::OpenRouter => {
@@ -481,6 +580,7 @@ pub fn launch(
                 secret: Some(key.to_string()),
                 limits,
                 key: None,
+                write: None,
             })
         }
         CrossEngine::Claude => {
@@ -513,10 +613,15 @@ pub fn launch(
                 secret: None,
                 limits,
                 key: None,
+                write: None,
             })
         }
     }
 }
+
+/// A write helper's tools (Claude-shaped): the reading three, the editing
+/// two and Bash — each of the last three behind the gate's hook.
+pub const WRITE_TOOLS: &str = "Read,Grep,Glob,Edit,Write,Bash";
 
 /// A short, stable name for a task: the stream file ends with it, and the
 /// window computes the same from the Agent row's prompt to find the file.
@@ -690,7 +795,11 @@ impl Tally {
                     let u = r.get("usage");
                     self.input = n(u, "input_tokens");
                     self.cached = n(u, "cache_read_tokens");
-                    self.output = n(u, "output_tokens") + n(u, "thinking_tokens");
+                    // agy's `output_tokens` already counts the thinking
+                    // (measured 2026-12-15, item 1216d: a one-word answer
+                    // read output 348, thinking 346, total = input + output);
+                    // `thinking_tokens` is its share, never added again.
+                    self.output = n(u, "output_tokens");
                     if r.get("status").and_then(Value::as_str) != Some("SUCCESS") {
                         self.is_error = true;
                         self.error = s(r, "status");
@@ -757,6 +866,8 @@ pub struct CrossOutcome {
     pub stream_path: PathBuf,
     /// The last lines of the child's stderr, for a run with no result.
     pub stderr_tail: String,
+    /// It ran in write mode (slice 3): the report says so.
+    pub write: bool,
 }
 
 /// How long a finished helper may take to exit on its own.
@@ -954,6 +1065,22 @@ fn run_inner(
     let mut stream = std::fs::File::create(&stream_path)?;
 
     let mut cmd = Command::new(&launch.binary);
+    // Write mode (slice 3): the run's gate folder, beside its stream — a
+    // Claude-shaped helper's hook is registered on it, a driver reads it.
+    let gate = launch
+        .write
+        .as_ref()
+        .map(|_| super::cross_gate::gate_for(&stream_path));
+    if let (Some(exe), Some(g)) = (&launch.write, &gate) {
+        std::fs::create_dir_all(g)?;
+        if matches!(launch.engine, CrossEngine::OpenRouter | CrossEngine::Claude) {
+            cmd.arg("--settings").arg(super::cross_gate::hook_settings(
+                exe,
+                g,
+                launch.engine.agent_type(),
+            ));
+        }
+    }
     cmd.args(&launch.argv)
         .current_dir(&launch.cwd)
         .env_clear()
@@ -963,6 +1090,9 @@ fn run_inner(
         .process_group(0);
     for (k, v) in &launch.env {
         cmd.env(k, v);
+    }
+    if let Some(g) = &gate {
+        cmd.env(GATE_ENV, g);
     }
     // The chat's CLI is the hook's parent, or its grandparent when the hook
     // runs under a shell: either going means Stop.
@@ -1040,6 +1170,10 @@ fn run_inner(
     if let Some(f) = &pgid_file {
         let _ = std::fs::remove_file(f);
     }
+    // Nothing waits on the gate any more: its cards go with it.
+    if let Some(g) = &gate {
+        let _ = std::fs::remove_dir_all(g);
+    }
     reap_within(&mut child, REAP_LIMIT);
     if let Some(w) = watcher.as_mut() {
         let _ = w.kill();
@@ -1069,6 +1203,7 @@ fn run_inner(
         end,
         stream_path,
         stderr_tail,
+        write: launch.write.is_some(),
     })
 }
 
@@ -1122,7 +1257,7 @@ pub fn report(o: &CrossOutcome) -> String {
     };
     let body = match o.end {
         CrossEnd::Done if !o.tally.is_error => format!(
-            "{who} helper done (Nightloom): this {} ran on {who}{}, read-only; \
+            "{who} helper done (Nightloom): this {} ran on {who}{}, {}; \
              what follows is its report. The call is complete; do not spawn it again.\n\n{}",
             // A Claude helper is `ask_engine`'s (slice 2), called from a
             // ChatGPT or Gemini chat: "not Claude" would be false there.
@@ -1135,6 +1270,11 @@ pub fn report(o: &CrossOutcome) -> String {
                 ""
             } else {
                 ", not Claude"
+            },
+            if o.write {
+                "in write mode (each edit or command on the user's approval card)"
+            } else {
+                "read-only"
             },
             if o.tally.text.trim().is_empty() {
                 "(the helper returned no text)"
@@ -1177,6 +1317,67 @@ pub fn report(o: &CrossOutcome) -> String {
     format!("{body}\n\n{}", cost_line(o))
 }
 
+/// Each helper's spend, one JSON line per run, in the calling chat's
+/// directory (item 1216 slice 3): the chat's telemetry of what its helpers
+/// cost, read by [`spend_since`] for the message they ran under.
+pub const SPEND_FILE: &str = "helper-spend.jsonl";
+
+/// One helper run's spend.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Spend {
+    /// When it ended (ms since the epoch).
+    pub at_ms: i64,
+    pub engine: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    /// OpenRouter's bill-scale dollars (Claude Code's estimate ÷
+    /// [`OPENROUTER_ESTIMATE_RATIO`]); `None` for a plan-quota helper.
+    #[serde(default)]
+    pub usd: Option<f64>,
+    pub input: u64,
+    pub cached: u64,
+    pub output: u64,
+    pub write: bool,
+}
+
+/// Append `o`'s spend to the chat's [`SPEND_FILE`].
+pub fn record_spend(dir: &Path, o: &CrossOutcome) {
+    let s = Spend {
+        at_ms: chrono::Utc::now().timestamp_millis(),
+        engine: o.engine.agent_type().into(),
+        model: o.model.clone(),
+        usd: match o.engine {
+            CrossEngine::OpenRouter => o.tally.cost_usd.map(|u| u / OPENROUTER_ESTIMATE_RATIO),
+            _ => None,
+        },
+        input: o.tally.input,
+        cached: o.tally.cached,
+        output: o.tally.output,
+        write: o.write,
+    };
+    if let Ok(line) = serde_json::to_string(&s) {
+        use std::io::Write as _;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join(SPEND_FILE))
+        {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
+/// The helper runs in `dir` that ended at or after `since_ms` (a message's
+/// start): what its cost line adds.
+pub fn spend_since(dir: &Path, since_ms: i64) -> Vec<Spend> {
+    std::fs::read_to_string(dir.join(SPEND_FILE))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Spend>(l).ok())
+        .filter(|s| s.at_ms >= since_ms)
+        .collect()
+}
+
 /// The answer when the helper could not start at all.
 pub fn refusal(engine: CrossEngine, why: &str) -> String {
     format!(
@@ -1214,12 +1415,34 @@ pub fn answer_until(
     stop: Option<&std::sync::atomic::AtomicBool>,
     wall_ms: u64,
 ) -> String {
+    answer_mode(dir, engine, task, cwd, claude, key, stop, wall_ms, None)
+}
+
+/// [`answer_until`] in write mode when `write` names Nightloom's own binary
+/// (slice 3).
+#[allow(clippy::too_many_arguments)]
+pub fn answer_mode(
+    dir: &Path,
+    engine: CrossEngine,
+    task: &str,
+    cwd: &Path,
+    claude: &str,
+    key: Option<&str>,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+    wall_ms: u64,
+    write: Option<&Path>,
+) -> String {
     let brief = std::fs::read_to_string(dir.join(super::brief::BRIEF_FILE)).ok();
-    let prompt = helper_prompt(brief.as_deref(), task);
+    let mode = if write.is_some() {
+        Mode::Write
+    } else {
+        Mode::Read
+    };
+    let prompt = helper_prompt_mode(brief.as_deref(), task, mode);
     sweep_scratch(&std::env::temp_dir(), STALE_SCRATCH);
     // Item 1246: his Settings → Tuning values as they are at this spawn.
     let tuning = crate::tuning::current();
-    let out = match launch(engine, &prompt, cwd, claude, key, &tuning) {
+    let out = match launch_mode(engine, &prompt, cwd, claude, key, &tuning, write) {
         Err(why) => refusal(engine, &why),
         Ok(mut l) => {
             // Any helper can read files, the key's included: scrub it from
@@ -1228,7 +1451,10 @@ pub fn answer_until(
             // The window finds this run's stream by the task (live rows).
             l.key = Some(task_key(task));
             match run_until(dir, &l, wall_ms, stop) {
-                Ok(o) => report(&o),
+                Ok(o) => {
+                    record_spend(dir, &o);
+                    report(&o)
+                }
                 Err(e) => refusal(engine, &format!("its CLI would not start ({e})")),
             }
         }
@@ -1281,6 +1507,103 @@ mod tests {
         t
     }
 
+    /// Item 1216d (measured 2026-12-15): `agy -p` answering one word read
+    /// output 348 with thinking 346 — the thinking is inside the output.
+    #[test]
+    fn a_gemini_helpers_thinking_is_counted_once() {
+        let g = tally(
+            CrossEngine::Gemini,
+            r#"{"event":"result","result":{"status":"SUCCESS","response":"done\n","num_turns":1,"usage":{"input_tokens":10725,"output_tokens":348,"thinking_tokens":346,"cache_read_tokens":0,"total_tokens":11073}}}"#,
+        );
+        assert_eq!((g.input, g.output), (10725, 348));
+        assert_eq!(g.input + g.output, 11073, "adds to agy's own total");
+    }
+
+    #[test]
+    fn each_run_records_its_spend_for_the_message_it_ran_under() {
+        let dir = scratch("spend");
+        let mut o = CrossOutcome {
+            engine: CrossEngine::OpenRouter,
+            model: Some("z-ai/glm-5.3".into()),
+            tally: tally(
+                CrossEngine::OpenRouter,
+                r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.5,"result":"ok","usage":{"input_tokens":10,"output_tokens":2}}"#,
+            ),
+            duration_ms: 1,
+            end: CrossEnd::Done,
+            stream_path: PathBuf::new(),
+            stderr_tail: String::new(),
+            write: true,
+        };
+        let before = chrono::Utc::now().timestamp_millis();
+        record_spend(&dir, &o);
+        o.engine = CrossEngine::ChatGpt;
+        record_spend(&dir, &o);
+        let s = spend_since(&dir, before);
+        assert_eq!(s.len(), 2);
+        assert!((s[0].usd.unwrap() - 0.1).abs() < 1e-9, "bill scale");
+        assert!(s[0].write && s[1].usd.is_none());
+        assert!(spend_since(&dir, i64::MAX).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_mode_is_asked_for_by_argument_or_first_line() {
+        assert_eq!(Mode::from_name(Some(" Write ")), Mode::Write);
+        assert_eq!(Mode::from_name(None), Mode::Read);
+        assert_eq!(
+            Mode::from_prompt("mode: write\nfix a.txt"),
+            (Mode::Write, "fix a.txt")
+        );
+        assert_eq!(Mode::from_prompt("fix a.txt").0, Mode::Read);
+        let t = crate::tuning::Tuning::default();
+        let l = launch_mode(
+            CrossEngine::Claude,
+            "p",
+            Path::new("/tmp"),
+            "claude",
+            None,
+            &t,
+            Some(Path::new("/x/nl")),
+        )
+        .unwrap();
+        assert!(l.argv.iter().any(|a| a == WRITE_TOOLS));
+        assert!(
+            l.argv
+                .windows(2)
+                .any(|w| w == ["--permission-mode", "default"])
+        );
+        // Item 1216e: every tool it is given that is not a read waits on his
+        // card (the hook's matcher), and no MCP server or settings file
+        // loads (measured: the CLI's init lists exactly these six tools and
+        // `mcp_servers: []`).
+        let hooked: Vec<&str> = crate::agent::cross_gate::HOOK_MATCHER.split('|').collect();
+        for tool in WRITE_TOOLS.split(',') {
+            assert!(
+                ["Read", "Grep", "Glob"].contains(&tool) || hooked.contains(&tool),
+                "{tool} reaches his card"
+            );
+        }
+        assert!(l.argv.iter().any(|a| a == "--strict-mcp-config"));
+        assert!(!l.argv.iter().any(|a| a == "--mcp-config"));
+        assert!(
+            l.argv
+                .windows(2)
+                .any(|w| w[0] == "--setting-sources" && w[1].is_empty())
+        );
+        assert_eq!(l.write.as_deref(), Some(Path::new("/x/nl")));
+        let r = launch(
+            CrossEngine::Claude,
+            "p",
+            Path::new("/tmp"),
+            "claude",
+            None,
+            &t,
+        )
+        .unwrap();
+        assert!(r.argv.iter().any(|a| a == "Read,Grep,Glob") && r.write.is_none());
+    }
+
     #[test]
     fn the_three_streams_read_as_text_tokens_and_calls() {
         let c = tally(CrossEngine::ChatGpt, CODEX);
@@ -1297,7 +1620,7 @@ mod tests {
         assert_eq!(g.model.as_deref(), Some("gemini-4-hydrogen-low"));
         assert_eq!(
             (g.input, g.cached, g.output, g.tool_calls),
-            (12894, 8567, 454, 1)
+            (12894, 8567, 266, 1)
         );
 
         let o = tally(CrossEngine::OpenRouter, OPENROUTER);
@@ -1474,6 +1797,7 @@ mod tests {
             secret: None,
             limits: Limits::default(),
             key: None,
+            write: None,
         }
     }
 
@@ -1517,6 +1841,7 @@ mod tests {
             end: CrossEnd::Done,
             stream_path: PathBuf::new(),
             stderr_tail: String::new(),
+            write: false,
         };
         let line = cost_line(&o);
         assert!(

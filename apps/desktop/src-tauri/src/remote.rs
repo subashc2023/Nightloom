@@ -217,12 +217,13 @@ impl DesktopHost {
                         .insert(id.to_string(), v.clone());
                 }
                 // 783: a card set aside for want of an answer is no longer
-                // one a phone that opens later should be shown.
+                // one a phone that opens later should be shown; nor is a
+                // helper card whose helper stopped waiting (item 1216d).
                 if name == "approval-nudge"
                     && let Ok(v) = serde_json::from_str::<serde_json::Value>(ev.payload())
                     && matches!(
                         v.get("stage").and_then(|s| s.as_str()),
-                        Some("set_aside" | "unattended")
+                        Some("set_aside" | "unattended" | "withdrawn")
                     )
                     && let Some(id) = v.get("id").and_then(|i| i.as_str())
                 {

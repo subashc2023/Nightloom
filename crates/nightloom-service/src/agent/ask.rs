@@ -1782,7 +1782,15 @@ pub fn run_hook(args: &[String]) -> std::io::Result<()> {
     let home = crate::project::config_dir();
     // An incognito chat's hook (item 1059): each read on its own answer.
     let every_call = args.iter().skip(1).any(|a| a == EVERY_CALL_ARG);
-    let reply = if args.iter().skip(1).any(|a| a == WAIT_ARG) {
+    let reply = if args
+        .iter()
+        .skip(1)
+        .any(|a| a == super::cross_gate::HOOK_ARG)
+    {
+        // A write helper's gate (item 1216 slice 3): each of its writing
+        // calls waits on his card in the calling chat.
+        super::cross_gate::decide_hook(&dir, args, &input)
+    } else if args.iter().skip(1).any(|a| a == WAIT_ARG) {
         // An aside's card (item 919): wait here while the CLI that ran
         // this hook lives — orphaned, the parent id changes.
         #[cfg(unix)]

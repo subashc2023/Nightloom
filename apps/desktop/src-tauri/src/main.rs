@@ -1452,6 +1452,16 @@ fn main() {
     // chat's ask directory, prints one line — `agent::ask::run_hook`. The
     // same reason as `--mcp-serve` for living here: the CLI spawns whatever
     // path it was given, and this binary is the one that is always present.
+    // `nightloom-desktop --cross-drive chatgpt|gemini <json>`: a write-mode
+    // helper's driver (item 1216 slice 3) — Codex's app-server or agy's ACP
+    // with each edit and command on the calling chat's approval card.
+    if argv.first().map(String::as_str) == Some(nightloom_service::agent::cross_drive::FLAG) {
+        if let Err(e) = nightloom_service::agent::cross_drive::run(&argv[1..]) {
+            eprintln!("nightloom-desktop --cross-drive: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if argv.first().map(String::as_str) == Some("--permission-hook") {
         if let Err(e) = nightloom_service::agent::ask::run_hook(&argv[1..]) {
             eprintln!("nightloom-desktop --permission-hook: {e}");

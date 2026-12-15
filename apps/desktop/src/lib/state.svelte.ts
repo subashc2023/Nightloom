@@ -1,3 +1,4 @@
+import { WITHDRAWN, withdrawnWords, withoutCard } from "./helperCards";
 import { refreshDoorStarted } from "./door.svelte";
 import { liveFlags } from "./liveFlags";
 import { noteContextLive, noteStepMark } from "./liveContext.svelte";
@@ -1214,8 +1215,17 @@ export async function init(): Promise<void> {
   await listen<ApprovalNudge>("approval-nudge", (e) => {
     const n = e.payload;
     const bg = eventHost(app.background, n.chat);
+    // Item 1216d: a helper's card whose helper stopped waiting — down,
+    // with a note, and no push (nothing needs him now).
+    if (n.stage === WITHDRAWN) {
+      const had = bg ? bg.approvals.some((r) => r.id === n.id) : app.pendingApprovals.some((r) => r.id === n.id);
+      if (bg) bg.approvals = withoutCard(bg.approvals, n.id);
+      else app.pendingApprovals = withoutCard(app.pendingApprovals, n.id);
+      if (had) addToast(withdrawnWords(n.name));
+      return;
+    }
     const name = bg ? backgroundName(bg.session) : bannerChat();
-    notifyNudge(name, n);
+    notifyNudge(name, { chat: n.chat, stage: n.stage });
     if (n.stage === "remind") return;
     if (bg) bg.approvals = bg.approvals.filter((r) => r.id !== n.id);
     else app.pendingApprovals = app.pendingApprovals.filter((r) => r.id !== n.id);

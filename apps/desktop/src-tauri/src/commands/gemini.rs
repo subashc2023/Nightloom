@@ -342,6 +342,10 @@ pub(crate) async fn send_gemini(
         .ask_engine
         .as_ref()
         .map(|a| super::codex::HelperStop::arm(&cancel, a.serve.dir.clone()));
+    // Item 1216 slice 3: a write helper's edits and commands on this chat's card.
+    let _helper_cards = spec.ask_engine.as_ref().map(|a| {
+        super::helper_cards::HelperCards::arm(&app, &chat_id, a.serve.dir.clone(), &cancel)
+    });
     let engine = engine_for(&state, &chat_id, spec);
     let approver = commands::codex::CodexApprover {
         pending: &state.gate.pending,

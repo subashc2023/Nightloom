@@ -373,6 +373,18 @@ pub(crate) async fn ask_aside(
     if side.is_none() {
         *state.cancel.lock().unwrap() = cancel.clone();
     }
+    // Item 1216d: a write helper the aside calls gets its cards in the
+    // chat. A holding aside covers its helpers wherever they run (armed
+    // here); a pinned aside only its own folder's (item 1216e, armed once
+    // its seat is known below), so one pinned aside ending never refuses
+    // another's or the turn's waiting call.
+    let _helper_cards = match (record_dir.clone(), target.id(), side.is_none()) {
+        (Some(dir), Some(chat), true) => {
+            nightloom_service::agent::cross_gate::aside_watch(&dir, false, None)
+                .map(|(d, s)| super::helper_cards::HelperCards::arm_in(&app, chat, d, s, &cancel))
+        }
+        _ => None,
+    };
     let mut answer = String::new();
     let marks = timing.clone();
     // Item 775: what it changes on disk — its edit calls from the stream,
@@ -484,6 +496,16 @@ pub(crate) async fn ask_aside(
     let seat = aside
         .as_deref()
         .and_then(|key| seat_for(&app, agent.spec(), target.id(), key));
+    // Item 1216e: a pinned aside's helper cards — its own folder only.
+    let _pinned_helper_cards = match (&record_dir, target.id(), side.is_some()) {
+        (Some(dir), Some(chat), true) => nightloom_service::agent::cross_gate::aside_watch(
+            dir,
+            true,
+            seat.as_ref().map(|s| s.dir.as_path()),
+        )
+        .map(|(d, s)| super::helper_cards::HelperCards::arm_in(&app, chat, d, s, &cancel)),
+        _ => None,
+    };
     let _seated = seat.as_ref().map(|s| {
         Seated::register(
             seq,
@@ -1699,6 +1721,16 @@ async fn ask_codex(
         cancel,
         show: |request: ApprovalRequest<'_>| app.emit("tool-approval", request).is_ok(),
     };
+    // Item 1216d: a write helper the aside calls gets its cards in the chat.
+    let _helper_cards = engine.spec().ask_engine.as_ref().map(|a| {
+        super::helper_cards::HelperCards::arm_in(
+            app,
+            &chat,
+            a.serve.dir.clone(),
+            nightloom_service::agent::cross_gate::Scope::ALL,
+            cancel,
+        )
+    });
     let mut answer = String::new();
     let mut on_event = |e: TurnEvent| {
         if let TurnEvent::TextDelta { text } = &e {
@@ -1841,6 +1873,16 @@ async fn ask_gemini(
         cancel,
         show: |request: ApprovalRequest<'_>| app.emit("tool-approval", request).is_ok(),
     };
+    // Item 1216d: a write helper the aside calls gets its cards in the chat.
+    let _helper_cards = engine.spec().ask_engine.as_ref().map(|a| {
+        super::helper_cards::HelperCards::arm_in(
+            app,
+            &chat,
+            a.serve.dir.clone(),
+            nightloom_service::agent::cross_gate::Scope::ALL,
+            cancel,
+        )
+    });
     let mut answer = String::new();
     let mut on_event = |e: TurnEvent| {
         if let TurnEvent::TextDelta { text } = &e {

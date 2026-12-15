@@ -328,7 +328,7 @@ impl Drop for Client {
 /// `../codex-path` folder when there is one — an npm install of Codex keeps
 /// its `rg` there and its Node wrapper puts it first; spawning the platform
 /// binary directly ([`super::status::private_install`]) does the same here.
-fn path_for(binary: &Path) -> std::ffi::OsString {
+pub(crate) fn path_for(binary: &Path) -> std::ffi::OsString {
     let widened = crate::child_path();
     let Some(own) = binary
         .parent()

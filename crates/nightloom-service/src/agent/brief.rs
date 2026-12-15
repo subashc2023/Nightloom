@@ -3665,7 +3665,25 @@ fn decide_holding_unheld(
         let key = std::env::var_os("HOME")
             .map(PathBuf::from)
             .and_then(|h| super::cross::key_from_file(&h));
-        let answer = super::cross::answer(dir, engine, task, &cwd, &claude, key.as_deref());
+        // Slice 3: `mode: write` as the prompt's first line lets the helper
+        // edit and run commands, each on his card in this chat
+        // (`cross_gate`, through this binary as its hook or driver). The
+        // whole prompt stays the task: the live row finds the stream by it.
+        let write = match super::cross::Mode::from_prompt(task).0 {
+            super::cross::Mode::Write => std::env::current_exe().ok(),
+            super::cross::Mode::Read => None,
+        };
+        let answer = super::cross::answer_mode(
+            dir,
+            engine,
+            task,
+            &cwd,
+            &claude,
+            key.as_deref(),
+            None,
+            super::cross::CROSS_WALL_MS,
+            write.as_deref(),
+        );
         release(held);
         return HookReply::deny(answer);
     }

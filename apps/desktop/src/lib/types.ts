@@ -1328,8 +1328,10 @@ export interface ApprovalNudge {
   name: string;
   chat?: string;
   /** `unattended` (783's finish): a read-only chat's card in a run nobody
-   *  was there for — never shown, set aside at once, listed at the end. */
-  stage: "remind" | "set_aside" | "unattended";
+   *  was there for — never shown, set aside at once, listed at the end.
+   *  `withdrawn` (item 1216d): a write helper's card whose helper stopped
+   *  waiting — the card comes down, no push. */
+  stage: "remind" | "set_aside" | "unattended" | "withdrawn";
 }
 
 /** `later` is "Not now — carry on" (nightshift item 743): the call is set
