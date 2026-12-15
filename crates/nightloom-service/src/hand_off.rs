@@ -448,6 +448,71 @@ pub fn wire_with(brief: &str, text: &str) -> String {
     format!("{brief}\n---\n\n{text}")
 }
 
+/// Item 1277 (his "it's an aside, and therefore shouldn't even be able to
+/// hand off … we're already done with handoff", 2026-12-14): the note an
+/// aside's question carries, on the wire only. The practices layer that said
+/// "past ~300k start nothing new; write the hand-off" is held per chat until
+/// its cache goes cold (`prompt_hold.rs`), and an aside forks the chat's
+/// prefix, so a warm aside would keep the old rule; this reaches it on the
+/// very next send, after the cached prefix, with no rewrite.
+pub const ASIDE_NO_HAND_OFF_NOTE: &str = "(Nightloom: this is an aside. Asides never hand off, \
+     and Nightloom compacts chats when they grow, so there is no context mark to stop at: answer \
+     and keep working at any size, and never write a hand-off or a next chat's prompt unless I \
+     ask for one in words.)";
+
+/// Item 1277: the same note for a main chat past the old hand-off mark
+/// (practices' ~300k): compaction, not a hand-off, handles its size.
+pub const CHAT_NO_HAND_OFF_NOTE: &str = "(Nightloom: this chat compacts when it grows; there is \
+     no hand-off. Keep working at any size — do not stop or decline new work for context — and \
+     never write a hand-off or a next chat's prompt unless I ask for one in words.)";
+
+/// Where a main chat's note starts, in tokens: a little under the old
+/// practices mark (~300k), so a chat near it hears the new rule first.
+pub const OLD_HAND_OFF_MARK: u64 = 250_000;
+
+/// An aside's question with [`ASIDE_NO_HAND_OFF_NOTE`] after it.
+pub fn aside_wire(text: &str) -> String {
+    format!("{text}\n\n{ASIDE_NO_HAND_OFF_NOTE}")
+}
+
+/// A main chat's wire note at `context` tokens: [`CHAT_NO_HAND_OFF_NOTE`]
+/// from [`OLD_HAND_OFF_MARK`] on, after any `note` already going.
+pub fn chat_wire_note(note: Option<String>, context: u64) -> Option<String> {
+    if context < OLD_HAND_OFF_MARK {
+        return note;
+    }
+    Some(match note {
+        Some(n) => format!("{n}\n\n{CHAT_NO_HAND_OFF_NOTE}"),
+        None => CHAT_NO_HAND_OFF_NOTE.to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests_1277 {
+    use super::*;
+
+    /// Item 1277: an aside's question goes out with the never-hand-off note
+    /// after it (the wire only); a chat's note starts at the old mark.
+    #[test]
+    fn an_aside_and_a_chat_past_the_old_mark_are_told_never_to_hand_off() {
+        let wire = aside_wire("what is this?");
+        assert!(wire.starts_with("what is this?\n\n"));
+        assert!(wire.ends_with(ASIDE_NO_HAND_OFF_NOTE));
+        assert!(ASIDE_NO_HAND_OFF_NOTE.contains("never hand off"));
+        assert_eq!(chat_wire_note(None, 100_000), None);
+        assert_eq!(
+            chat_wire_note(Some("a".into()), 100_000).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            chat_wire_note(None, 311_000).as_deref(),
+            Some(CHAT_NO_HAND_OFF_NOTE)
+        );
+        let joined = chat_wire_note(Some("a".into()), 311_000).unwrap();
+        assert!(joined.starts_with("a\n\n") && joined.ends_with(CHAT_NO_HAND_OFF_NOTE));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

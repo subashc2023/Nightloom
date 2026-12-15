@@ -225,9 +225,11 @@ pub(crate) async fn ask_aside(
     let _ended = timing.end_guard();
     // A ChatGPT chat (item 1121): the aside is a fork of the chat's Codex
     // thread, streamed by the same events ([`ask_codex`]).
+    // Item 1277: an aside never hands off; the note rides its question on
+    // the wire only (after the cached prefix), on every engine.
     if commands::codex::is_codex_target(&state, &target) {
         let ask = CodexAside {
-            text,
+            text: nightloom_service::hand_off::aside_wire(&text),
             seq,
             images: images.unwrap_or_default(),
             documents: documents.unwrap_or_default(),
@@ -251,7 +253,7 @@ pub(crate) async fn ask_aside(
     // ([`ask_gemini`]), the same events and result.
     if commands::gemini::is_gemini_target(&state, &target) {
         let ask = CodexAside {
-            text,
+            text: nightloom_service::hand_off::aside_wire(&text),
             seq,
             images: images.unwrap_or_default(),
             documents: documents.unwrap_or_default(),
@@ -619,6 +621,9 @@ pub(crate) async fn ask_aside(
             input.text = format!("{}\n\n{note}", input.text);
         }
     }
+    // Item 1277: an aside never hands off — said after its question, on the
+    // wire only, so a warm aside hears it with no prefix rewrite.
+    input.text = nightloom_service::hand_off::aside_wire(&input.text);
     let pinned = resolved.as_ref().map(|r| r.pin.clone()).unwrap_or_default();
     // Item 1273 (his "Can this not be fixed? Why did you stop it?"): a pinned
     // aside is its own CLI session, so what he sends while its answer runs

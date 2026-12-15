@@ -16,7 +16,7 @@ import { liveContextOf, stepMarksOf } from "../liveContext.svelte";
 import { type ApprovalRequest, type Usage } from "../types";
 import { type RunBlocks } from "../codeCopy";
 import { type NextChat } from "../handoffButton";
-import { shownHandoffTexts } from "../handoffTag";
+import { plainHandoffs, shownHandoffTexts } from "../handoffTag";
 import { renderReply } from "../markdown";
 import { renderStreamingParts } from "../streamBlocks";
 import { canQueue, queueBlock, runBlock, type RunFrom } from "../shellRun.svelte";
@@ -295,7 +295,8 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
   const shownTexts = $derived(shownHandoffTexts(segs.map((s) => (s.kind === "text" ? s.text : null))));
   /** A text segment's HTML as drawn (`use:liveHtml`): streaming by blocks, else whole (items 830, 905). */
   function replyHtml(i: number, text: string): string | { html: string; stable: number } {
-    const shown = shownTexts[i] ?? text;
+    // Item 1277: an aside never hands off — a `<handoff>` block there is drawn as plain text, no card.
+    const shown = runFrom?.aside ? plainHandoffs(shownTexts[i] ?? text) : (shownTexts[i] ?? text);
     return streaming ? renderStreamingParts(shown) : renderReply(shown);
   }
 
