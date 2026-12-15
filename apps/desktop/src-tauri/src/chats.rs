@@ -460,14 +460,8 @@ impl Chats {
         self.inner().last_turn.clone()
     }
 
-    /// The held log of the chat the latest turn ran in.
-    pub fn last_turn_log(&self) -> Option<Log> {
-        let inner = self.inner();
-        inner
-            .last_turn
-            .as_ref()
-            .and_then(|id| inner.held.get(id).cloned())
-    }
+    // ~~`last_turn_log`, the held log of the chat the latest turn ran in~~ —
+    // item 1283: its one reader (`transcript`) reads `read_last_turn` now.
 
     /// The chats whose lock someone holds right now — a running turn's,
     /// in practice — without waiting on any of them.
