@@ -719,6 +719,46 @@ pub fn last_fly_hit(dir: &Path, after_ms: i64) -> Option<i64> {
         .max()
 }
 
+/// Item 1293: what the chat's folder says about its cache since the reply
+/// sent at `after_ms`, for a run that starts over (a relaunch): the newest
+/// ping that hit — the Mac's or the away server's — and whether the newest
+/// ping after the reply missed. Before 1293 only the away server's hits
+/// were read back, so a relaunch inside the warm hour forgot the Mac's own
+/// last ping: the cache counted from the reply, was judged cold, and
+/// neither keep-warm nor the auto-compact clock acted on it (his PoC 7
+/// chat, 2026-12-15: pinged 07:00Z, relaunched 07:33Z, never compacted).
+pub fn last_hit(dir: &Path, after_ms: i64) -> (Option<i64>, bool) {
+    let lines: Vec<PingLine> = read_pings(dir)
+        .into_iter()
+        .filter(|l| l.sent_ms > after_ms)
+        .collect();
+    let hit = lines.iter().filter(|l| l.hit).map(|l| l.sent_ms).max();
+    let missed = lines
+        .iter()
+        .max_by_key(|l| l.sent_ms)
+        .is_some_and(|l| !l.hit);
+    (hit, missed)
+}
+
+/// Item 1293: the aside read kept on disk ([`crate::hand_off::ASIDE_READ_FILE`])
+/// that refreshed `reply`'s cache, when there is one — what the run's
+/// in-memory `aside_ms` was before a relaunch.
+pub fn aside_read_on_disk(dir: &Path, reply: &Reply) -> Option<i64> {
+    crate::hand_off::last_aside_read(dir)
+        .filter(|a| aside_refreshes(reply, a.sent_ms, a.cache_read))
+        .map(|a| a.sent_ms)
+}
+
+/// Item 1293: when `reply`'s cache was last read, from the folder alone:
+/// the newest hit ping or refreshing aside read after it.
+pub fn last_read_on_disk(dir: &Path, reply: &Reply) -> Option<i64> {
+    let (hit, _) = last_hit(dir, reply.sent_ms);
+    match (hit, aside_read_on_disk(dir, reply)) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// What a chat's pings have spent, summed from its file.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
 pub struct Spent {
@@ -1747,8 +1787,11 @@ impl Registry {
             // Item 1063b: a chat the away server kept warm while the Mac was
             // closed counts from its last ping there (none with the Fly half
             // off, so this is `None` exactly as before).
-            e.touched_ms = last_fly_hit(dir, reply.sent_ms);
+            // Item 1293: and from the Mac's own last ping and the last
+            // aside read, which a relaunch used to forget.
+            e.touched_ms = last_hit(dir, reply.sent_ms).0;
             e.missed = false;
+            e.aside_ms = aside_read_on_disk(dir, &reply);
         }
         e.spec = Some(spec.clone());
         e.reply = Some(reply);
@@ -3588,10 +3631,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// After a restart a shown chat counts from the away server's last
-    /// hit for its reply, not from the reply — and only from a hit, only
-    /// the server's, only after the reply. Without the Fly half (no such
-    /// line) it starts from the reply, as before.
+    /// After a restart a shown chat counts from the last hit for its
+    /// reply, not from the reply — the away server's or (item 1293) the
+    /// Mac's own — and only from a hit, only after the reply.
     #[test]
     fn a_shown_chat_after_a_restart_counts_from_the_away_servers_last_hit() {
         let dir = scratch("fly-offer");
@@ -3611,9 +3653,11 @@ mod tests {
         );
         let fresh = Registry::default();
         assert!(fresh.offer("c", &dir, &spec(), r));
+        // Item 1293: the Mac's own hit at 150 counts (it used to be
+        // forgotten, the next ping put at 155 from the reply).
         assert_eq!(
-            fresh.status("c", None, &p, 120 * MIN).next_ping_ms,
-            Some(155 * MIN)
+            fresh.status("c", None, &p, 160 * MIN).next_ping_ms,
+            Some(205 * MIN)
         );
         append_ping(&dir, &fly_line(155 * MIN, 99_000));
         append_ping(&dir, &fly_line(210 * MIN, 99_000));
@@ -3629,6 +3673,58 @@ mod tests {
         assert_eq!(st.touched_ms, Some(210 * MIN));
         assert_eq!(st.next_ping_ms, Some(265 * MIN));
         assert_eq!(st.spent_fly.pings, 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 1293 (his PoC 7 chat, 2026-12-15): pinged by the Mac at 07:00,
+    /// relaunched at 07:33 — the run must count from that ping, not from
+    /// the reply three hours earlier, or keep-warm and the auto-compact
+    /// clock both judge a warm cache cold and neither acts.
+    #[test]
+    fn a_relaunch_inside_the_warm_hour_keeps_the_macs_last_ping() {
+        let dir = scratch("relaunch-1293");
+        let p = Policy::default();
+        let r = Reply {
+            sent_ms: 0,
+            ..reply(250_000)
+        };
+        let mut mac = fly_line(180 * MIN, 250_000);
+        mac.by = None;
+        mac.context = 250_000;
+        mac.hit = true;
+        append_ping(&dir, &mac);
+        assert_eq!(last_hit(&dir, r.sent_ms).0, Some(180 * MIN));
+        assert_eq!(last_read_on_disk(&dir, &r), Some(180 * MIN));
+        let relaunched = Registry::default();
+        assert!(relaunched.offer("c", &dir, &spec(), r));
+        let st = relaunched.status("c", None, &p, 213 * MIN);
+        assert_eq!(st.touched_ms, Some(180 * MIN));
+        assert_ne!(st.why, Some(Why::Cold), "warm until 240");
+        assert_eq!(st.next_ping_ms, Some(235 * MIN));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 1293: an aside's read kept on disk counts after a relaunch
+    /// when it read at least half the reply's context.
+    #[test]
+    fn a_relaunch_keeps_the_last_aside_read() {
+        let dir = scratch("relaunch-aside-1293");
+        let r = Reply {
+            sent_ms: 0,
+            ..reply(250_000)
+        };
+        crate::hand_off::note_aside_read(&dir, 120 * MIN, 1_000);
+        assert_eq!(
+            last_read_on_disk(&dir, &r),
+            None,
+            "a small read is no refresh"
+        );
+        crate::hand_off::note_aside_read(&dir, 125 * MIN, 200_000);
+        assert_eq!(last_read_on_disk(&dir, &r), Some(125 * MIN));
+        let relaunched = Registry::default();
+        assert!(relaunched.offer("c", &dir, &spec(), r));
+        let st = relaunched.status("c", None, &Policy::default(), 150 * MIN);
+        assert_eq!(st.touched_ms, Some(125 * MIN));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
