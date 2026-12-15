@@ -703,6 +703,18 @@ def main(argv):
     if argv[:1] == ["app-server"]:
         app_server(argv[1:])
         return 0
+    # Item 1216d: `codex mcp list --json` — the servers in `mcp.json` (none
+    # when it is absent); `mcp_list_fails` makes the command fail.
+    if argv[:3] == ["mcp", "list", "--json"]:
+        log({"cli": "mcp list"})
+        if os.path.exists(os.path.join(DIR, "mcp_list_fails")):
+            sys.stderr.write("Error: failed to load configuration\n")
+            return 1
+        try:
+            print(open(os.path.join(DIR, "mcp.json")).read())
+        except OSError:
+            print("[]")
+        return 0
     sys.stderr.write("fake codex: unknown arguments %r\n" % (argv,))
     return 2
 

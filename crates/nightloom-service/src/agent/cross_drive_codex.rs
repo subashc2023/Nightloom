@@ -169,20 +169,26 @@ fn failed(message: &str) -> Value {
 /// thread and the turn, put each approval on the card in `gate`, and emit
 /// `codex exec --json` lines until the turn ends.
 pub async fn drive(a: &DriveArgs, gate: &Path, alive: Alive, emit: &mut dyn FnMut(Value)) {
-    let mut client = match Client::spawn(
-        &a.binary,
-        &["app-server"],
-        Some(&a.cwd),
-        &ClientInfo::nightloom(),
-    )
-    .await
-    {
-        Ok(c) => c,
-        Err(e) => {
-            emit(failed(&format!("Codex's app-server did not start: {e}")));
+    // His Codex MCP servers off for this process (item 1216d review finding
+    // 1): an MCP tool call is neither a command nor a file change, so it
+    // would never reach his card. `app-server` has no `--ignore-user-config`.
+    let off = match mcp_off(&a.binary, &a.cwd).await {
+        Ok(off) => off,
+        Err(why) => {
+            emit(failed(&why));
             return;
         }
     };
+    let mut argv: Vec<&str> = vec!["app-server"];
+    argv.extend(off.iter().map(String::as_str));
+    let mut client =
+        match Client::spawn(&a.binary, &argv, Some(&a.cwd), &ClientInfo::nightloom()).await {
+            Ok(c) => c,
+            Err(e) => {
+                emit(failed(&format!("Codex's app-server did not start: {e}")));
+                return;
+            }
+        };
     let cwd = a.cwd.to_string_lossy().into_owned();
     let mut params = thread_params(&cwd);
     if let Some(m) = &a.model {
@@ -288,6 +294,59 @@ pub async fn drive(a: &DriveArgs, gate: &Path, alive: Alive, emit: &mut dyn FnMu
             }
         }
     }
+}
+
+/// The `-c` words that switch off every MCP server Codex would load in
+/// `cwd` (his `config.toml`, a project's), from `codex mcp list --json`.
+/// Measured 2026-12-15 (codex-cli 0.173.0): `-c mcp_servers={}` leaves them on,
+/// `-c mcp_servers.<name>.enabled=false` turns one off, and a quoted name
+/// with a dot in it fails Codex's own config load — so a name that is not
+/// plain letters, digits, `-` and `_`, or a list that cannot be read,
+/// refuses write mode rather than run with a server live.
+async fn mcp_off(binary: &Path, cwd: &Path) -> Result<Vec<String>, String> {
+    let mut cmd = tokio::process::Command::new(binary);
+    cmd.args(["mcp", "list", "--json"])
+        .env("PATH", crate::codex::client::path_for(binary))
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    if cwd.is_dir() {
+        cmd.current_dir(cwd);
+    }
+    let out = tokio::time::timeout(std::time::Duration::from_secs(30), cmd.output())
+        .await
+        .map_err(|_| MCP_UNREAD.to_string())?
+        .map_err(|e| format!("Codex did not start ({e}), so the ChatGPT helper did not run"))?;
+    if !out.status.success() {
+        return Err(MCP_UNREAD.into());
+    }
+    mcp_off_args(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Why write mode was refused when Codex's MCP list could not be read.
+const MCP_UNREAD: &str = "the ChatGPT helper could not list Codex's MCP servers to switch them off, so write mode was refused";
+
+/// [`mcp_off`]'s words from `codex mcp list --json`'s output.
+pub fn mcp_off_args(list: &str) -> Result<Vec<String>, String> {
+    let v: Value = serde_json::from_str(list.trim()).map_err(|_| MCP_UNREAD.to_string())?;
+    let servers = v.as_array().ok_or_else(|| MCP_UNREAD.to_string())?;
+    let mut out = Vec::new();
+    for s in servers {
+        let name = s.get("name").and_then(Value::as_str).unwrap_or("");
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(format!(
+                "Codex has an MCP server named {name:?}, which Nightloom cannot switch off for one \
+                 helper, so write mode was refused (rename it in Codex's config to letters, digits, \
+                 - and _)"
+            ));
+        }
+        out.push("-c".into());
+        out.push(format!("mcp_servers.{name}.enabled=false"));
+    }
+    Ok(out)
 }
 
 /// `thread/start`'s params for a helper's thread in `cwd`.
@@ -696,6 +755,80 @@ mod tests {
         assert_eq!(item["item"]["status"], "completed");
         assert_eq!(item["item"]["changes"][0]["path"], "/tmp/a.txt");
         assert!(tally(&lines).done);
+        let _ = std::fs::remove_dir_all(&chat);
+    }
+
+    fn drive_lines(fake: &Fake, chat: &Path) -> Vec<Value> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut lines = Vec::new();
+        rt.block_on(drive(
+            &args(fake, chat),
+            &chat.join("g.gate"),
+            Arc::new(|| true),
+            &mut |v| lines.push(v),
+        ));
+        lines
+    }
+
+    /// Item 1216d review finding 1: his Codex MCP servers are off in a
+    /// write helper (an MCP call never reaches his card); a name that cannot
+    /// be switched off, or a list that cannot be read, refuses write mode.
+    #[test]
+    fn his_codex_mcp_servers_are_off_or_write_mode_is_refused() {
+        let fake = Fake::new("approval");
+        let chat = scratch("mcp");
+        std::fs::write(
+            fake.dir.join("mcp.json"),
+            r#"[{"name":"files","enabled":true},{"name":"web-2","enabled":true}]"#,
+        )
+        .unwrap();
+        let h = answer_cards(chat.clone(), true, 1);
+        let gate = cross_gate::gate_for(&chat.join("forks/r-chatgpt.jsonl"));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut lines = Vec::new();
+        rt.block_on(drive(
+            &args(&fake, &chat),
+            &gate,
+            Arc::new(|| true),
+            &mut |v| lines.push(v),
+        ));
+        h.join().unwrap();
+        let flags: Vec<Value> = fake
+            .calls()
+            .into_iter()
+            .filter_map(|c| c.get("flags").cloned())
+            .collect();
+        assert_eq!(
+            flags,
+            vec![json!([
+                "-c",
+                "mcp_servers.files.enabled=false",
+                "-c",
+                "mcp_servers.web-2.enabled=false"
+            ])]
+        );
+        assert!(tally(&lines).done && !tally(&lines).is_error, "{lines:?}");
+
+        for (file, body) in [
+            ("mcp.json", r#"[{"name":"we.ird","enabled":true}]"#),
+            ("mcp_list_fails", ""),
+        ] {
+            let fake = Fake::new("approval");
+            std::fs::write(fake.dir.join(file), body).unwrap();
+            let lines = drive_lines(&fake, &chat);
+            let t = tally(&lines);
+            assert!(t.done && t.is_error, "{lines:?}");
+            assert!(t.error.unwrap().contains("write mode was refused"));
+            assert_eq!(fake.processes(), 0, "no app-server started");
+        }
+        assert_eq!(mcp_off_args("[]").unwrap(), Vec::<String>::new());
+        assert!(mcp_off_args("not json").is_err());
         let _ = std::fs::remove_dir_all(&chat);
     }
 

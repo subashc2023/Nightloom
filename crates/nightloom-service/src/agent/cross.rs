@@ -795,7 +795,11 @@ impl Tally {
                     let u = r.get("usage");
                     self.input = n(u, "input_tokens");
                     self.cached = n(u, "cache_read_tokens");
-                    self.output = n(u, "output_tokens") + n(u, "thinking_tokens");
+                    // agy's `output_tokens` already counts the thinking
+                    // (measured 2026-12-15, item 1216d: a one-word answer
+                    // read output 348, thinking 346, total = input + output);
+                    // `thinking_tokens` is its share, never added again.
+                    self.output = n(u, "output_tokens");
                     if r.get("status").and_then(Value::as_str) != Some("SUCCESS") {
                         self.is_error = true;
                         self.error = s(r, "status");
@@ -1503,6 +1507,18 @@ mod tests {
         t
     }
 
+    /// Item 1216d (measured 2026-12-15): `agy -p` answering one word read
+    /// output 348 with thinking 346 — the thinking is inside the output.
+    #[test]
+    fn a_gemini_helpers_thinking_is_counted_once() {
+        let g = tally(
+            CrossEngine::Gemini,
+            r#"{"event":"result","result":{"status":"SUCCESS","response":"done\n","num_turns":1,"usage":{"input_tokens":10725,"output_tokens":348,"thinking_tokens":346,"cache_read_tokens":0,"total_tokens":11073}}}"#,
+        );
+        assert_eq!((g.input, g.output), (10725, 348));
+        assert_eq!(g.input + g.output, 11073, "adds to agy's own total");
+    }
+
     #[test]
     fn each_run_records_its_spend_for_the_message_it_ran_under() {
         let dir = scratch("spend");
@@ -1586,7 +1602,7 @@ mod tests {
         assert_eq!(g.model.as_deref(), Some("gemini-4-hydrogen-low"));
         assert_eq!(
             (g.input, g.cached, g.output, g.tool_calls),
-            (12894, 8567, 454, 1)
+            (12894, 8567, 266, 1)
         );
 
         let o = tally(CrossEngine::OpenRouter, OPENROUTER);

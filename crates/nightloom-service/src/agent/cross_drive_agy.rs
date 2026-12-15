@@ -334,16 +334,17 @@ pub fn card_call(call: &Value) -> (String, Value) {
     (card, input)
 }
 
-/// ACP's prompt-answer `usage` in agy stream-json's words. ACP's
-/// `outputTokens` already counts the thinking (translate::prompt_usage), so
-/// the thinking is split out: `output + thinking` adds back to it.
+/// ACP's prompt-answer `usage` in agy stream-json's words. Both count the
+/// thinking inside the output (ACP's `outputTokens`, translate::prompt_usage;
+/// `agy -p`'s `output_tokens`, measured 2026-12-15), `thinking_tokens`
+/// being its share — so the output passes as is (item 1216d).
 pub fn stream_usage(answer: &Value) -> Value {
     let u = answer.get("usage").cloned().unwrap_or(Value::Null);
     let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
     let thought = n("thoughtTokens").min(n("outputTokens"));
     json!({
         "input_tokens": n("inputTokens"),
-        "output_tokens": n("outputTokens") - thought,
+        "output_tokens": n("outputTokens"),
         "thinking_tokens": thought,
         "cache_read_tokens": n("cachedReadTokens"),
         "total_tokens": n("totalTokens"),
@@ -664,10 +665,17 @@ fn run_turn(a: &DriveArgs, rpc: &mut Rpc, turn: &mut Turn<'_, '_>) -> std::io::R
     };
     turn.out.sid = sid.to_string();
     let mut options = session.get("configOptions").cloned().unwrap_or(Value::Null);
-    // The asking mode, or no prompt at all.
-    if let Some((cid, current, _)) = translate::select_option(&options, "mode")
-        && current != "default"
-    {
+    // The asking mode, or no prompt at all — an agy that offers no mode
+    // choice cannot be put there, so it is refused too (item 1216d: never a
+    // writer in a mode nobody checked).
+    let Some((cid, current, _)) = translate::select_option(&options, "mode") else {
+        return turn.out.fail(
+            sid,
+            "Antigravity offered no mode to choose, so Nightloom could not make it ask before \
+             every edit, and write mode was refused",
+        );
+    };
+    if current != "default" {
         let set = call(
             rpc,
             turn,
@@ -851,7 +859,7 @@ mod tests {
         assert_eq!(t.text, "Removed it.");
         assert_eq!(t.tool_calls, 1);
         assert_eq!(t.model.as_deref(), Some("gemini-4-neon-low"));
-        // ACP's 42 out (21 of them thinking) adds back to 42.
+        // ACP's 42 out (21 of them thinking) is 42, never 63.
         assert_eq!((t.input, t.cached, t.output), (900, 100, 42));
         assert!(
             std::fs::read_dir(&gate).unwrap().next().is_none(),
@@ -977,6 +985,24 @@ mod tests {
         );
         assert_eq!(status_of(Some("end_turn")), "SUCCESS");
         assert_eq!(status_of(Some("refusal")), "REFUSAL");
+    }
+
+    #[test]
+    fn an_agy_with_no_mode_choice_is_refused_before_the_task() {
+        let fake = Fake::new("approve");
+        fake.flag("no_mode");
+        let chat = chat("nomode");
+        let gate = cross_gate::gate_for(&chat.join("forks/r-gemini.jsonl"));
+        let s = run(&args(&fake, &chat), Some(&gate));
+        let t = tally(&s);
+        assert!(t.is_error, "{s}");
+        assert!(s.contains("write mode was refused"), "{s}");
+        assert!(
+            fake.requests("session/prompt").is_empty(),
+            "the task never went"
+        );
+        assert!(cross_gate::pending(&chat).is_empty());
+        let _ = std::fs::remove_dir_all(&chat);
     }
 
     #[test]

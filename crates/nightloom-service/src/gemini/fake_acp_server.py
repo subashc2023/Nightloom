@@ -83,14 +83,17 @@ PERM = [0]
 
 
 def options():
-    return [
+    opts = [
         {"id": "model", "name": "Model", "category": "model", "type": "select",
          "currentValue": config["model"], "options": MODELS},
         {"id": "thought_level", "name": "Thinking Level", "category": "thought_level",
          "type": "select", "currentValue": config["thought_level"], "options": EFFORTS},
-        {"id": "mode", "name": "Mode", "category": "mode", "type": "select",
-         "currentValue": config["mode"], "options": MODES},
     ]
+    # Item 1216d: an agy that offers no mode choice at all.
+    if not flag("no_mode"):
+        opts.append({"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+                     "currentValue": config["mode"], "options": MODES})
+    return opts
 
 
 def session_result(sid):
