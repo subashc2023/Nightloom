@@ -82,3 +82,13 @@ describe("item 1271: the swap's divider", () => {
     expect(compactHead("auto-cold")).toBe("Compacted automatically while idle");
   });
 });
+
+import { newestContext, SWAP_AT } from "./busySwap";
+describe("item 1271: the phone asks only past the card's size", () => {
+  it("reads the newest reply's context", () => {
+    const u = (n: number) => ({ input_tokens: n, output_tokens: 1000 });
+    expect(newestContext([])).toBe(0);
+    expect(newestContext([{ event: "assistant_message", usage: u(100_000) }, { event: "user_message" }, { event: "assistant_message", usage: u(259_000) }])).toBe(260_000);
+    expect(newestContext([{ event: "assistant_message", usage: u(259_000) }]) >= SWAP_AT).toBe(true);
+  });
+});

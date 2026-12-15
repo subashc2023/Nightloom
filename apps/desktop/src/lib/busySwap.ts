@@ -70,3 +70,15 @@ export function swapDoneToast(chatTitle: string | null): string {
 export function canAct(offer: BusyOffer | null | undefined, acting: boolean): boolean {
   return !!offer && !acting;
 }
+
+/** The backend's `busy_stretch::SWAP_AT`: under it no card can show, so the phone does not ask. */
+export const SWAP_AT = 250_000;
+
+/** The newest reply's context (input + output) in a log — the phone's "could a card show" test; 0 with none. */
+export function newestContext(events: readonly { event: string; usage?: { input_tokens: number; output_tokens: number } | null }[]): number {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.event === "assistant_message" && e.usage) return e.usage.input_tokens + e.usage.output_tokens;
+  }
+  return 0;
+}

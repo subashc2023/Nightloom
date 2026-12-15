@@ -202,7 +202,7 @@
   import ChatMenu from "./ChatMenu.svelte";
   import { readNever, setNeverOn } from "./autoCompactPhone"; // item 1063
   import { answerSwap, readSwap } from "./busySwapPhone"; // item 1271
-  import { swapDetail, swapTip, swapTitle, type BusyOffer } from "../lib/busySwap";
+  import { SWAP_AT, newestContext, swapDetail, swapTip, swapTitle, type BusyOffer } from "../lib/busySwap";
   import { liveCompactLine, undoGoesTo, undoneToast, type ChatFloor } from "../lib/autoCompact"; // item 1063
   // Item 1173: a compacted chat seen two ways on the phone too — the Summary the model started from, or every turn.
   import { liveCompaction } from "../lib/autoCompact";
@@ -3368,7 +3368,9 @@
   // Item 1271: the busy-stretch card — read from the Mac each time the chat settles on a new reply.
   let phoneSwap = $state<BusyOffer | null>(null);
   let swapActing = $state(false);
-  const swapRead = $derived(ccHost && chatId && !liveHere ? `${chatId}:${rows.length}` : null);
+  // Asked only of a chat whose newest reply is past the card's size (no card can show under it).
+  const swapBig = $derived(newestContext(events) >= SWAP_AT);
+  const swapRead = $derived(ccHost && chatId && !liveHere && swapBig ? `${chatId}:${rows.length}` : null);
   $effect(() => {
     const [k, c] = [swapRead, chatId];
     if (!k || !c) {
