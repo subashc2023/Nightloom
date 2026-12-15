@@ -1257,6 +1257,24 @@ export function draftAside(quote: AsideQuote, anchor: AsideAnchor | null = null,
 }
 
 /**
+ * Item 1284 (finishing 1274's "Ask aside on a passage needs the chat open"): a passage of an aside's reply asks a new
+ * aside branched from it in the parent's OWN chat, open or not — the open chat's list when it is the open one, else
+ * that chat's stashed list (as `asidesOf` reads it). The caller gates on the parent's chat's engine (`askFrom`).
+ */
+export function draftAsideIn(chat: string, quote: AsideQuote, parent: Aside): Aside | null {
+  if (chat === app.activeSessionId) return draftAside(quote, null, parent);
+  const a: Aside = { id: nextAsideId(), quote, draft: true, turns: [], anchor: null, parent: asideParentOf(parent) };
+  if (parent.cli?.session) a.cli = branchCli(parent);
+  ensureAsideUid(a);
+  const list = asideStash.get(chat) ?? [];
+  list.push(a);
+  asideStash.set(chat, list);
+  asideTick.n++;
+  scheduleAsideSave();
+  return list[list.length - 1]!;
+}
+
+/**
  * An empty aside of the open chat, its box ready (item 704): what an
  * aside tab whose thread is gone shows instead of a blank page. A draft
  * with no passage — asked in place, as a passage's draft is — that the
