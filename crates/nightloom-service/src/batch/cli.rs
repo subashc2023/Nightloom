@@ -230,6 +230,17 @@ pub fn prepare(
     home: Option<&Path>,
 ) -> Result<Prepared, String> {
     s.validate()?;
+    // His cap per output file (blocker 2709): a Settings → Tuning value only
+    // he changes; a ceiling above it is refused, naming it.
+    let cap = crate::tuning::load(config).batch_cap_usd;
+    if s.max_usd > cap + 1e-9 {
+        return Err(format!(
+            "max_usd {} is over the {} cap per output file; only Swaraag can raise it \
+             (Settings → Tuning → Batch cap)",
+            super::usd(s.max_usd),
+            super::usd(cap)
+        ));
+    }
     let rows = super::read_rows(&s.input)?;
     if rows.is_empty() {
         return Err(format!("{} has no rows", s.input.display()));
@@ -294,6 +305,10 @@ pub fn self_prefix(exe: &Path) -> &'static str {
 /// Start the run in its own session, its output in `<out>.log`; its pid.
 pub fn spawn_detached(p: &Prepared) -> Result<u32, String> {
     let s = &p.settings;
+    // The lock first: a second start while a run holds it is refused here,
+    // before it writes or removes anything (the first run's stop file
+    // included). Held across the spawn; the child waits for it.
+    let lock = super::lock_output(s)?;
     // Claim the output now, so a second start with other settings is
     // refused before the first child has written anything.
     super::claim_output(s)?;
@@ -330,6 +345,7 @@ pub fn spawn_detached(p: &Prepared) -> Result<u32, String> {
     let child = cmd
         .spawn()
         .map_err(|e| format!("could not start the run: {e}"))?;
+    drop(lock);
     Ok(child.id())
 }
 

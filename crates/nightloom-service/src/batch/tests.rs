@@ -377,13 +377,18 @@ fn the_openrouter_body_pins_the_provider_and_sends_the_schema_strict() {
         provider: Some("Google".into()),
         effort: Some("low".into()),
         max_tokens: 64,
+        max_price: Some(Rate {
+            input: 0.1,
+            output: 0.4,
+        }),
     };
     let b = engine::openrouter_body(&q);
     assert_eq!(b["messages"][0]["role"], "system");
     assert_eq!(b["messages"][1]["content"], "Hi");
     assert_eq!(
         b["provider"],
-        json!({"order": ["Google"], "allow_fallbacks": false})
+        json!({"order": ["Google"], "allow_fallbacks": false,
+               "max_price": {"prompt": 0.1, "completion": 0.4}})
     );
     assert_eq!(b["reasoning"]["effort"], "low");
     assert_eq!(b["response_format"]["json_schema"]["strict"], true);
@@ -446,6 +451,7 @@ fn a_plan_reply_costs_nothing_and_keeps_the_api_figure() {
         provider: None,
         effort: None,
         max_tokens: 10,
+        max_price: None,
     });
     assert!(argv.windows(2).any(|w| w == ["--tools", ""]));
     assert!(argv.windows(2).any(|w| w == ["--model", "haiku"]));
@@ -514,4 +520,111 @@ fn the_tool_is_mutating_and_in_the_servers_effect_table() {
     assert_eq!(st.input, root.join("rows.jsonl"));
     assert_eq!(st.schema, Some(json!({"type": "object"})));
     assert_eq!((st.concurrency, st.max_usd), (2, 0.02));
+}
+
+// ---- review fixes (night-review-report ## 1278) ---------------------------------
+
+#[tokio::test]
+async fn a_second_run_on_a_held_output_is_refused_and_leaves_the_stop_file() {
+    let d = dir();
+    let s = settings(rows_file(&d, 2), "plan:fake");
+    let held = lock_output(&s).unwrap();
+    std::fs::write(s.stop_path(), "stop").unwrap();
+    let fake = Fake::new(|_| ok("a", 0.0));
+    let e = run(&s, &runner(fake.clone(), None)).await.unwrap_err();
+    assert!(e.contains("another batch is running"), "{e}");
+    assert!(fake.asked().is_empty());
+    assert!(
+        s.stop_path().exists(),
+        "the first run's stop file is untouched"
+    );
+    assert!(!s.out.exists() && !s.meta_path().exists() && !s.progress_path().exists());
+    // A detached start is refused the same way, before it spawns.
+    let p = cli::prepare(s.clone(), None, None).unwrap();
+    let e = cli::spawn_detached(&p).unwrap_err();
+    assert!(e.contains("another batch is running"), "{e}");
+    assert!(!s.log_path().exists());
+    drop(held);
+    // Let go: the next run takes it.
+    std::fs::remove_file(s.stop_path()).unwrap();
+    let o = run(&s, &runner(fake, None)).await.unwrap();
+    assert_eq!(o.progress.answered, 2);
+}
+
+#[tokio::test]
+async fn a_failed_call_that_may_have_been_billed_counts_its_reserve() {
+    let d = dir();
+    let mut s = settings(rows_file(&d, 2), "x/fake");
+    s.max_tokens = 100; // reserve: 100 × $1000/M = $0.10 (input is free)
+    s.max_usd = 0.5;
+    s.concurrency = 1;
+    let fake = Fake::new(|q| {
+        if q.prompt.ends_with("item 0") {
+            Reply {
+                possibly_billed: 1,
+                ..Reply::failed("request failed: operation timed out")
+            }
+        } else {
+            ok("a", 0.01)
+        }
+    });
+    run(&s, &runner(fake, Some(DEAR))).await.unwrap();
+    let (by_row, spent) = read_records(&s.out);
+    assert!(by_row[&0].cost_estimated);
+    assert!(
+        (by_row[&0].cost_usd - 0.1).abs() < 1e-9,
+        "{}",
+        by_row[&0].cost_usd
+    );
+    assert!(!by_row[&1].cost_estimated);
+    // A resume's ceiling counts it: $0.11 spent.
+    assert!((spent - 0.11).abs() < 1e-9, "{spent}");
+}
+
+#[test]
+fn the_worst_case_counts_every_prompt_byte() {
+    // Six bytes of Japanese: six tokens at most, never 6/4.
+    assert_eq!(worst_tokens("日本"), 6 + 10);
+    let r = Rate {
+        input: 1_000_000.0,
+        output: 0.0,
+    };
+    assert!((worst_cost(r, "日本", Some("ab"), 50) - 28.0).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn a_row_dearer_than_its_reserve_stops_the_run() {
+    let d = dir();
+    let mut s = settings(rows_file(&d, 5), "x/fake");
+    s.max_tokens = 100; // reserve $0.10
+    s.max_usd = 1.0;
+    s.concurrency = 1;
+    let fake = Fake::new(|_| ok("a", 0.2));
+    let o = run(&s, &runner(fake, Some(DEAR))).await.unwrap();
+    assert_eq!(o.progress.asked, 1);
+    let why = o.progress.stop_reason.unwrap();
+    assert!(why.contains("over its"), "{why}");
+}
+
+#[test]
+fn a_ceiling_over_his_cap_is_refused_naming_it_and_his_setting_raises_it() {
+    let d = dir();
+    let config = d.join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    let mut s = settings(rows_file(&d, 2), "plan:fake");
+    s.max_usd = 6.0;
+    let e = cli::prepare(s.clone(), Some(&config), None).unwrap_err();
+    assert!(e.contains("over the $5.00 cap"), "{e}");
+    assert!(e.contains("only Swaraag can raise it"), "{e}");
+    crate::tuning::save(
+        &config,
+        &crate::tuning::Tuning {
+            batch_cap_usd: 10.0,
+            ..crate::tuning::Tuning::default()
+        },
+    )
+    .unwrap();
+    assert!(cli::prepare(s.clone(), Some(&config), None).is_ok());
+    s.max_usd = 10.5;
+    assert!(cli::prepare(s, Some(&config), None).is_err());
 }

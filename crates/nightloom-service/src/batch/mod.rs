@@ -82,6 +82,8 @@ pub const DEFAULT_MAX_USD: f64 = 1.0;
 pub const DEFAULT_MAX_TOKENS: u32 = 2048;
 /// The answer length the first estimate assumes, before any is measured.
 pub const GUESS_OUTPUT_TOKENS: u64 = 300;
+/// How long a run waits for the output's lock (its starter's hand-over).
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// Characters per token in the prompt estimate (a rough, slightly high count).
 const CHARS_PER_TOKEN: usize = 4;
 /// Tokens a chat-completions request adds around the prompt.
@@ -519,6 +521,11 @@ pub struct Record {
     /// What the API would have charged, on his plan (`claude -p`'s figure).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_equiv_usd: Option<f64>,
+    /// `cost_usd` holds a reserve for calls that may have been billed but
+    /// whose cost never came back (a timeout, a cut connection, an
+    /// unreadable reply): counted high, so a resume cannot pass the ceiling.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cost_estimated: bool,
     pub model: String,
     pub provider: Option<String>,
     pub finish_reason: Option<String>,
@@ -601,10 +608,64 @@ pub fn openrouter_rate(config: Option<&Path>, model: &str) -> Option<Rate> {
     if l.estimated() {
         return None;
     }
+    // The worst of the two rate cards (a long prompt's is dearer): the
+    // reserve and `provider.max_price` are built on it.
+    let long = l.price.long_prompt;
     Some(Rate {
-        input: l.price.input,
-        output: l.price.output,
+        input: long.map_or(l.price.input, |lp| lp.input.max(l.price.input)),
+        output: long.map_or(l.price.output, |lp| lp.output.max(l.price.output)),
     })
+}
+
+/// A prompt's tokens at most: its UTF-8 bytes (a byte-level tokenizer
+/// never makes more tokens than bytes), plus the request's overhead.
+pub fn worst_tokens(text: &str) -> u64 {
+    text.len() as u64 + OVERHEAD_TOKENS
+}
+
+/// A row's worst-case cost: every prompt byte a token, and `max_tokens`
+/// of output (reasoning included: billed as output), at `rate` — which is
+/// also sent as `provider.max_price`, so no provider charges more.
+pub fn worst_cost(rate: Rate, prompt: &str, system: Option<&str>, max_tokens: u32) -> f64 {
+    rate.cost(
+        worst_tokens(prompt) + system.map_or(0, worst_tokens),
+        max_tokens as u64,
+    )
+}
+
+// ---- the output lock ----------------------------------------------------------
+
+/// `<out>.lock`, held (flock, exclusive) for a whole run: a second run on
+/// the same output is refused before it writes or removes anything.
+pub struct OutLock(#[allow(dead_code)] std::fs::File);
+
+pub fn lock_output(s: &Settings) -> Result<OutLock, String> {
+    if let Some(dir) = s.out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let path = side_file(&s.out, "lock");
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("could not open {}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: a plain flock on a descriptor this function owns.
+        let r = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if r != 0 {
+            let pid = read_progress(&s.progress_path())
+                .map(|p| format!(" (pid {})", p.pid))
+                .unwrap_or_default();
+            return Err(format!(
+                "another batch is running on {}{pid}; wait for it, or stop it with batch stop",
+                s.out.display()
+            ));
+        }
+    }
+    Ok(OutLock(f))
 }
 
 /// What a run will ask and what it should cost, before anything is sent.
@@ -713,11 +774,16 @@ pub fn plan(
 ) -> Plan {
     let ask = todo(rows.len(), done, s.retry);
     let mut prompt_tokens = 0;
+    let mut worst_prompt = 0;
     let mut unfillable = 0;
     let system_tokens = s.system.as_deref().map_or(0, estimate_tokens);
+    let system_worst = s.system.as_deref().map_or(0, worst_tokens);
     for &i in &ask {
         match fill(&s.template, &rows[i]) {
-            Ok(p) => prompt_tokens += estimate_tokens(&p) + system_tokens,
+            Ok(p) => {
+                prompt_tokens += estimate_tokens(&p) + system_tokens;
+                worst_prompt += worst_tokens(&p) + system_worst;
+            }
             Err(_) => unfillable += 1,
         }
     }
@@ -743,7 +809,7 @@ pub fn plan(
         output_tokens_per_row: per_row,
         output_measured: measured,
         estimate_usd: rate.map(|r| r.cost(prompt_tokens, per_row * asked)),
-        worst_usd: rate.map(|r| r.cost(prompt_tokens, s.max_tokens as u64 * asked)),
+        worst_usd: rate.map(|r| r.cost(worst_prompt, s.max_tokens as u64 * asked)),
         spent_usd: spent,
         max_usd: s.max_usd,
         rate: rate.map(|r| (r.input, r.output)),
@@ -954,6 +1020,18 @@ pub struct Runner {
 pub async fn run(s: &Settings, r: &Runner) -> Result<Outcome, String> {
     s.validate()?;
     let rows = read_rows(&s.input)?;
+    // Held to the end of the run; nothing is written or removed before it.
+    // A detached child waits briefly for its starter to let go of it.
+    let waited = std::time::Instant::now();
+    let _lock = loop {
+        match lock_output(s) {
+            Ok(l) => break l,
+            Err(_) if waited.elapsed() < LOCK_WAIT => {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await
+            }
+            Err(e) => return Err(e),
+        }
+    };
     claim_output(s)?;
     let (done, file_spent_before) = read_records(&s.out);
     let p = plan(s, &rows, &done, file_spent_before, r.rate);
@@ -1003,7 +1081,6 @@ pub async fn run(s: &Settings, r: &Runner) -> Result<Outcome, String> {
     let mut stop: Option<String> = None;
     let mut ok_costs: Vec<f64> = Vec::new();
     let mut remaining = ask.len();
-    let system_tokens = s.system.as_deref().map_or(0, estimate_tokens);
 
     loop {
         while stop.is_none() && inflight.len() < s.concurrency {
@@ -1029,10 +1106,7 @@ pub async fn run(s: &Settings, r: &Runner) -> Result<Outcome, String> {
                 }
             };
             let worst = r.rate.filter(|_| money).map_or(0.0, |rate| {
-                rate.cost(
-                    estimate_tokens(&prompt) + system_tokens,
-                    s.max_tokens as u64,
-                )
+                worst_cost(rate, &prompt, s.system.as_deref(), s.max_tokens)
             });
             let total_spent = file_spent_before + prog.spent_usd;
             if money && total_spent + reserved + worst > s.max_usd {
@@ -1059,6 +1133,7 @@ pub async fn run(s: &Settings, r: &Runner) -> Result<Outcome, String> {
                 provider: s.provider.clone(),
                 effort: s.effort.clone(),
                 max_tokens: s.max_tokens,
+                max_price: r.rate.filter(|_| money),
             };
             let engine = Arc::clone(&r.engine);
             inflight.push(async move {
@@ -1071,7 +1146,14 @@ pub async fn run(s: &Settings, r: &Runner) -> Result<Outcome, String> {
         };
         reserved -= worst;
         remaining -= 1;
-        let rec = record(s, i, row, attempt, reply);
+        let rec = record(s, i, row, attempt, reply, worst);
+        if money && worst > 0.0 && rec.cost_usd > worst + 1e-12 && stop.is_none() {
+            stop = Some(format!(
+                "row {i} cost {}, over its {} reserve; stopped so the ceiling holds",
+                usd(rec.cost_usd),
+                usd(worst)
+            ));
+        }
         append(&mut out, &rec)?;
         prog.asked += 1;
         prog.spent_usd += rec.cost_usd;
@@ -1145,6 +1227,7 @@ fn error_record(
         error: Some(error),
         cost_usd: 0.0,
         plan_equiv_usd: None,
+        cost_estimated: false,
         model: s.model.clone(),
         provider: None,
         finish_reason: None,
@@ -1162,6 +1245,7 @@ fn record(
     input: Map<String, Value>,
     attempt: u32,
     reply: Reply,
+    reserve: f64,
 ) -> Record {
     let mut error = reply.error;
     let answer = reply.answer;
@@ -1190,7 +1274,8 @@ fn record(
         answer,
         parsed,
         error,
-        cost_usd: reply.cost_usd,
+        cost_usd: reply.cost_usd + reply.possibly_billed as f64 * reserve,
+        cost_estimated: reply.possibly_billed > 0 && reserve > 0.0,
         plan_equiv_usd: reply.plan_equiv_usd,
         model: reply.model.unwrap_or_else(|| s.model.clone()),
         provider: reply.provider,

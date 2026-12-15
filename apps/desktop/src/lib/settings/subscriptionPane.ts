@@ -74,6 +74,7 @@ export const CONTROLS: readonly Control[] = [
   { id: "tuning-cap", group: "tuning", label: "OpenRouter helper cap", terms: "openrouter helper subagent cap budget dollars money max-budget-usd estimate" },
   { id: "tuning-turns", group: "tuning", label: "OpenRouter helper turn limit", terms: "openrouter helper subagent turns max-turns limit" },
   { id: "tuning-model", group: "tuning", label: "OpenRouter helper model", terms: "openrouter helper subagent model default glm z-ai" },
+  { id: "tuning-batch-cap", group: "tuning", label: "Batch cap per output file", terms: "batch batch_llm ceiling max-usd dollars money rows spend output file" },
   { id: "tuning-prices", group: "tuning", label: "OpenRouter prices", terms: "openrouter prices price table fetched refresh models cost" },
 ];
 

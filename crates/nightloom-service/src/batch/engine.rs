@@ -29,6 +29,9 @@ pub struct Question {
     pub provider: Option<String>,
     pub effort: Option<String>,
     pub max_tokens: u32,
+    /// Sent as `provider.max_price` (USD per million tokens): no provider
+    /// dearer than the price the reserve was built on may serve the row.
+    pub max_price: Option<super::Rate>,
 }
 
 /// One row's answer, or why there is none.
@@ -45,6 +48,9 @@ pub struct Reply {
     pub reasoning_tokens: u64,
     pub cost_usd: f64,
     pub plan_equiv_usd: Option<f64>,
+    /// Calls that may have been billed but whose cost never came back
+    /// (a timeout or cut connection after sending, an unreadable reply).
+    pub possibly_billed: u32,
 }
 
 impl Reply {
@@ -113,8 +119,19 @@ pub fn openrouter_body(q: &Question) -> Value {
         "max_tokens": q.max_tokens,
         "usage": {"include": true},
     });
+    let mut provider = serde_json::Map::new();
     if let Some(p) = q.provider.as_deref().filter(|p| !p.trim().is_empty()) {
-        body["provider"] = json!({"order": [p], "allow_fallbacks": false});
+        provider.insert("order".into(), json!([p]));
+        provider.insert("allow_fallbacks".into(), json!(false));
+    }
+    if let Some(r) = q.max_price {
+        provider.insert(
+            "max_price".into(),
+            json!({"prompt": r.input, "completion": r.output}),
+        );
+    }
+    if !provider.is_empty() {
+        body["provider"] = Value::Object(provider);
     }
     if let Some(e) = &q.effort {
         body["reasoning"] = json!({"effort": e});
@@ -157,6 +174,7 @@ pub fn parse_openrouter(v: &Value, rate: Option<super::Rate>) -> Reply {
         reasoning_tokens: n(&u["completion_tokens_details"]["reasoning_tokens"]),
         cost_usd: cost,
         plan_equiv_usd: None,
+        possibly_billed: 0,
     }
 }
 
@@ -171,6 +189,7 @@ impl Engine for OpenRouter {
         let body = openrouter_body(q);
         let scrub = |s: &str| crate::agent::cross::scrub(s, Some(&self.key));
         let mut last = String::new();
+        let mut billed = 0;
         for wait in std::iter::once(None).chain(BACKOFF.iter().map(Some)) {
             if let Some(w) = wait {
                 tokio::time::sleep(*w).await;
@@ -186,24 +205,44 @@ impl Engine for OpenRouter {
             let resp = match sent {
                 Ok(r) => r,
                 Err(e) => {
+                    // Not connected or not built: never reached OpenRouter.
+                    // Anything else (a timeout, a cut reply) may be billed.
+                    if !(e.is_connect() || e.is_builder()) {
+                        billed += 1;
+                    }
                     last = clip(&scrub(&format!("request failed: {e}")));
                     continue;
                 }
             };
             let status = resp.status().as_u16();
-            let text = resp.text().await.unwrap_or_default();
+            let text = match resp.text().await {
+                Ok(t) => t,
+                Err(e) => {
+                    billed += 1;
+                    last = clip(&scrub(&format!("the reply was cut: {e}")));
+                    continue;
+                }
+            };
             if status == 200 {
-                return match serde_json::from_str::<Value>(&text) {
+                let mut r = match serde_json::from_str::<Value>(&text) {
                     Ok(v) => parse_openrouter(&v, self.rate),
-                    Err(e) => Reply::failed(format!("the reply is not JSON: {e}")),
+                    Err(e) => {
+                        billed += 1;
+                        Reply::failed(format!("the reply is not JSON: {e}"))
+                    }
                 };
+                r.possibly_billed += billed;
+                return r;
             }
             last = clip(&scrub(&format!("HTTP {status}: {text}")));
             if !transient(status) {
                 break;
             }
         }
-        Reply::failed(last)
+        Reply {
+            possibly_billed: billed,
+            ..Reply::failed(last)
+        }
     }
 }
 
@@ -298,6 +337,7 @@ pub fn parse_plan(v: &Value) -> Reply {
         reasoning_tokens: 0,
         cost_usd: 0.0,
         plan_equiv_usd: v["total_cost_usd"].as_f64(),
+        possibly_billed: 0,
     }
 }
 

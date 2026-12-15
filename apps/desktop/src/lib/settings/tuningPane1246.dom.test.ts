@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, tick, unmount } from "svelte";
 import type { Tuning } from "../api";
 
-const D: Tuning = { opus_floor: 175_000, fable_floor: 125_000, sonnet_never: true, openrouter_cap_usd: 2.5, openrouter_max_turns: 40, openrouter_model: "z-ai/glm-5.3" };
+const D: Tuning = { opus_floor: 175_000, fable_floor: 125_000, sonnet_never: true, openrouter_cap_usd: 2.5, openrouter_max_turns: 40, openrouter_model: "z-ai/glm-5.3", batch_cap_usd: 5 };
 const calls: { cmd: string; args: unknown }[] = [];
 let current: Tuning = { ...D };
 vi.mock("@tauri-apps/api/core", () => ({
@@ -51,6 +51,7 @@ const FIELDS: [keyof Tuning, string, string][] = [
   ["openrouter_cap_usd", "OpenRouter helper cap, dollars of Claude Code's estimate", "3"],
   ["openrouter_max_turns", "OpenRouter helper turn limit", "50"],
   ["openrouter_model", "OpenRouter helper model id", "z-ai/glm-6"],
+  ["batch_cap_usd", "Batch cap per output file, dollars", "10"],
 ];
 const input = (label: string) => document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
 const resetFor = (f: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="Reset ${f.replaceAll("_", " ")} to its default"]`)!;

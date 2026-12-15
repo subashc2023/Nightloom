@@ -946,6 +946,8 @@ export interface Tuning {
   openrouter_cap_usd: number;
   openrouter_max_turns: number;
   openrouter_model: string;
+  /** Item 1278 (blocker 2709): the most one batch_llm output file may spend. */
+  batch_cap_usd: number;
 }
 
 /** Item 1246: OpenRouter's fetched prices — when, how many rows, the last failure. */

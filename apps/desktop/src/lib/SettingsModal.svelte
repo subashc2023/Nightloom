@@ -3900,6 +3900,30 @@
             never rewrites a running chat's cache.
           {/snippet}
         </SettingRow>
+        <SettingRow fold="subscription/tuning-batch-cap" shown={subShown("tuning-batch-cap")}>
+          {#snippet label()}<span>Batch cap per output file</span>{/snippet}
+          {#snippet control()}
+            <label class="sub-num">
+              <span>$</span>
+              <input
+                type="number"
+                min="0.10"
+                max="100"
+                step="0.50"
+                value={tuning.values ? tuningShown("batch_cap_usd", tuning.values) : ""}
+                disabled={!tuning.values}
+                aria-label="Batch cap per output file, dollars"
+                onchange={(e) => void saveTuning("batch_cap_usd", e.currentTarget, e.currentTarget.value)}
+              />
+              {@render tuneFoot("batch_cap_usd")}
+            </label>
+          {/snippet}
+          {@render tuneErr("batch_cap_usd")}
+          {#snippet help()}
+            The most one batch_llm run's output file may spend on OpenRouter, earlier runs included.
+            A chat or command asking for a higher ceiling is refused. Most you can set: $100.
+          {/snippet}
+        </SettingRow>
         <SettingRow fold="subscription/tuning-prices" shown={subShown("tuning-prices")}>
           {#snippet label()}<span>OpenRouter prices</span>{/snippet}
           {#snippet control()}
