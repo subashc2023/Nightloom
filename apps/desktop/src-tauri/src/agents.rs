@@ -911,6 +911,37 @@ mod tests {
         }
     }
 
+    /// Item 1274 (his rule, 2026-12-14): an aside asks of its own chat, never
+    /// "whichever chat is open". `ask_aside` takes the chat the window names
+    /// (`aside_target` → `chat_target`), as do its warm-up and its session's
+    /// trash; the focus is read only when no chat is named (an older call).
+    #[test]
+    fn an_aside_asks_of_its_own_chat_not_the_open_one() {
+        let src = include_str!("commands/aside.rs");
+        let body = |name: &str| {
+            let start = src.find(name).expect(name);
+            let rest = &src[start..];
+            rest[..rest.find("\n}\n").expect("its end")].to_string()
+        };
+        let ask = body("pub(crate) async fn ask_aside(");
+        assert!(ask.contains("chat: Option<String>") && ask.contains("project: Option<String>"));
+        assert!(ask.contains("aside_target(&state, chat.as_deref(), project.as_deref())"));
+        assert!(
+            !ask.contains("state.chats.target()"),
+            "ask_aside reads the focus"
+        );
+        let target = body("pub(crate) async fn aside_target(");
+        assert!(target.contains("chat_target(state, id, project)"));
+        let warm = body("pub(crate) async fn prewarm_aside(");
+        assert!(warm.contains("state.chats.target_at(id)"));
+        let trash = body("pub(crate) async fn trash_aside_session(");
+        assert!(trash.contains("state.chats.focus()"));
+        // A chat of a closed project is refused in words, never asked on the
+        // open project's settings.
+        let pinned = body("pub(crate) fn pinned_agent(");
+        assert!(pinned.contains("FOREIGN_PROJECT") && pinned.contains("make_reserved"));
+    }
+
     #[tokio::test]
     async fn a_connect_never_swaps_a_running_turns_agent() {
         let agents = Agents::default();

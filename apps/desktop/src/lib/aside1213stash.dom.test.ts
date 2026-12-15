@@ -61,6 +61,8 @@ describe("1214: Send in an aside that cannot ask says why", () => {
     expect(composerSrc).toContain("disabled={!app.connection || boxEmpty}");
     expect(composerSrc).not.toContain("disabled={!app.connection || asideBlock !== null || boxEmpty}");
     expect(composerSrc).toMatch(/if \(asideBlock\) \{\s*sayAsideBlocked\(\);\s*return;/);
-    expect(composerSrc).toMatch(/label: "Open chat"/);
+    // Item 1274: ~~a not-open block offered "Open chat"~~ — no aside is blocked for its chat not being open.
+    expect(composerSrc).not.toMatch(/label: "Open chat"/);
+    expect(composerSrc).not.toMatch(/asideBlock === "not-open"/);
   });
 });

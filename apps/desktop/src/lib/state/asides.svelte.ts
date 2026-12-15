@@ -15,7 +15,8 @@ import { loadCouncilPrefs, type CouncilPrefs } from "../council";
 import * as tabs from "../tabs";
 import type { TabContent } from "../tabs";
 import { pdfFileName, pdfRoute } from "../attachKinds";
-import type { Attachment, AsidePinOut, AsidePinRequest, AsideResult, AsideSendOptions, TurnEvent } from "../types";
+import type { Attachment, AsidePinOut, AsidePinRequest, AsideResult, AsideSendOptions, SessionEvent, TurnEvent } from "../types";
+import { chatChoice } from "./connection.svelte";
 import { mainReplies, updatesBlock, updatesSince, withUpdates } from "../asideUpdates";
 import { carriedExchanges, endedEmpty, possiblyUnheard } from "../asideStopped";
 import { deliveredNotice } from "../midTurn";
@@ -39,8 +40,14 @@ import { phoneAsideEnd, phoneAsideStart, tellPhoneAside } from "../asidePhone";
 
 /** Item 1121: asides run on a Claude chat and a ChatGPT chat (`engineCaps`' `asides`), on the same
  *  `ask_aside` command; the API engine still has none. */
-function asidesOn(): boolean {
-  return offReason(app.connection?.engine, "asides") === null;
+function asidesOn(engine: string | null | undefined = app.connection?.engine): boolean {
+  return offReason(engine, "asides") === null;
+}
+
+/** Item 1274: the thread is a stashed chat's (not the open chat's). */
+function inStash(a: Aside): boolean {
+  for (const list of asideStash.values()) if (list.includes(a)) return true;
+  return false;
 }
 
 
@@ -288,9 +295,62 @@ export interface AsideCli {
   midTurn?: boolean;
 }
 
-/** Item 1265: asides of a Claude Code chat are pinned; ChatGPT and Gemini asides keep the old path. */
-export function asidePinOn(): boolean {
-  return app.connection?.engine === "claude-code";
+/** Item 1265: asides of a Claude Code chat are pinned; ChatGPT and Gemini asides keep the old path.
+ *  Item 1274: the aside's own chat's engine (`engine`), not the open chat's, when the caller has it. */
+export function asidePinOn(engine: string | null | undefined = app.connection?.engine): boolean {
+  return engine === "claude-code";
+}
+
+/**
+ * Item 1274 (his words, 2026-12-14: "why the fcuk would the main chat have to be 'open' for this to send in either the
+ * pining assides or normal???"): an aside sends from its own chat, whatever chat is open. Where a thread lives: the open
+ * chat when it is among the open chat's threads, else the chat whose stash holds it; null for New chat's.
+ */
+export function asideChatOf(a: Aside | null): string | null {
+  if (!a) return null;
+  if (app.asides.includes(a)) return app.activeSessionId;
+  return [...asideStash].find(([, list]) => list.includes(a))?.[0] ?? null;
+}
+
+/** Item 1274: what an aside's send needs of its own chat — never read from whichever chat is open. */
+export interface AsideHost {
+  chat: string | null;
+  /** That chat is the open one (its events and connection are in memory). */
+  open: boolean;
+  /** Its project (`chatHome`); undefined when not known in this launch. */
+  project: string | null | undefined;
+  /** Its engine: the open chat's connection, else the engine its last connect recorded (`chatChoice`). */
+  engine: string | null | undefined;
+}
+
+/** Item 1274: the aside's chat and what is known of it without a read. `named`: the chat a box was opened for. */
+export function asideHost(a: Aside | null, named: string | null = null): AsideHost {
+  const chat = named ?? asideChatOf(a);
+  const open = chat === app.activeSessionId;
+  if (open) return { chat, open, project: app.project?.id ?? null, engine: app.connection?.engine };
+  const choice = chat ? chatChoice.choices.chats[chat] : undefined;
+  const home = chat ? chatHome.get(chat) : undefined;
+  return {
+    chat,
+    open,
+    project: home ? home.project : undefined,
+    engine: choice?.engine ?? chatChoice.choices.default?.engine ?? app.connection?.engine,
+  };
+}
+
+/** Item 1274: the aside's chat's events and whether its turn runs — the open chat's from memory, a running one off
+ *  screen from its live record, else its log read now (empty when it cannot be read: no updates are offered then). */
+export async function asideHostEvents(h: AsideHost): Promise<{ events: SessionEvent[]; busy: boolean }> {
+  if (h.open || !h.chat) return { events: app.events, busy: app.busy };
+  const bg = app.background[h.chat];
+  if (bg) return { events: bg.events, busy: bg.live !== null };
+  const kept = app.paneLogs[h.chat];
+  if (kept) return { events: kept, busy: false };
+  try {
+    return { events: await api.transcript(false, h.chat), busy: false };
+  } catch {
+    return { events: [], busy: false };
+  }
 }
 
 /** Item 1265: the thread's saved session no longer matches its exchanges (a rewind, an edit, a version switch, a
@@ -412,6 +472,9 @@ export interface AsideAsk {
   parent?: Aside | null;
   /** Item 1220: told the new thread as soon as it opens (before its answer), so the asker can show it. */
   onOpen?: (a: Aside) => void;
+  /** Item 1274: told once the new exchange is on its thread (after its chat's log is read when that chat is not the
+   *  open one) — Ask again keeps the replaced exchanges as a version then. */
+  onPlaced?: () => void;
 }
 
 /** Item 1220: what a branch of `p` carries — `p`'s own line (any depth), then `p` as it stands now: its passage and
@@ -433,8 +496,11 @@ export async function askAside(
 ): Promise<void> {
   const q = question.trim();
   const chips = ask.attachments ?? [];
-  if ((!q && !quote && chips.length === 0) || !asidesOn()) return;
-  const own = draft && draft.draft && app.asides.includes(draft) ? draft : null;
+  // Item 1274: a thread's own draft asks from its own chat, open or not (a stashed chat's pinned tab, its card).
+  const own = draft && draft.draft && (app.asides.includes(draft) || inStash(draft)) ? draft : null;
+  // A new card opens on the open chat; a draft's chat is its own.
+  const host = own ? asideHost(own) : asideHost(null, app.activeSessionId);
+  if ((!q && !quote && chips.length === 0) || !asidesOn(host.engine)) return;
   // Item 1220: from inside an aside — its context (the chat, then the aside) is the new one's.
   const parent = !own && ask.parent ? asideParentOf(ask.parent) : null;
   // From the composer, with an answered thread on the card (backlog 137,
@@ -461,10 +527,12 @@ export async function askAside(
   // parent aside's own session; then its words alone go (the parent's carry only when that session is gone).
   let pin: PinSend | null = null;
   let sent = carried;
-  if (asidePinOn()) {
+  // Item 1274: the aside's own chat's log, never the open one's (in memory when it is the open one).
+  const hev = asidePinOn(host.engine) ? (host.open ? { events: app.events, busy: app.busy } : await asideHostEvents(host)) : null;
+  if (hev) {
     turn.pinned = true;
-    const replies = mainReplies(app.events, app.busy);
-    const tokens = lastPrompt(app.events);
+    const replies = mainReplies(hev.events, hev.busy);
+    const tokens = lastPrompt(hev.events);
     const base = own?.cli?.baseSession ?? ask.parent?.cli?.session ?? undefined;
     const bare = quote ? asideQuestion(quote, words) : words;
     sent = from && !base ? carried : bare;
@@ -484,6 +552,7 @@ export async function askAside(
     own.draft = false;
     own.turns.push(turn);
     thread = own;
+    ask.onPlaced?.();
   } else {
     thread = openAsideThread({ id: nextAsideId(), quote, draft: false, turns: [turn], anchor: quote ? (ask.anchor ?? null) : null });
     if (parent) thread.parent = parent;
@@ -499,7 +568,7 @@ export async function askAside(
       cli.baseTokens = pin.tokens;
     } else if (cli.baseTokens != null) pin.req.base_tokens = cli.baseTokens;
   }
-  await runAside(turn, sent, thread, chips, ask.council ?? null, pin);
+  await runAside(turn, sent, thread, chips, ask.council ?? null, pin, host);
 }
 
 /** Item 1265: a branch of `p` starts from `p`'s own session and has seen what `p` had seen of the main chat. */
@@ -642,16 +711,18 @@ async function runAside(
   chips: Attachment[] = [],
   council: CouncilPrefs | null = null,
   pin: PinSend | null = null,
+  host: AsideHost | null = null,
 ): Promise<void> {
   const live = () => findAsideTurn(turn.seq);
   // Item 1228: the phone sees every aside of the chat, the Mac's own too — its start here, its end below.
-  const chat = app.activeSessionId;
+  // Item 1274: the aside's own chat, whatever is open.
+  const chat = host ? host.chat : app.activeSessionId;
   const told = chat && thread ? { chat, thread: thread.id } : null;
   if (told) tellPhoneAside(phoneAsideStart(told.chat, told.thread, turn));
   // Item 1134: a restart (`joinAsideAsking`) asks again as this was asked.
   if (council) askedCouncil.set(turn.seq, council);
   try {
-    await runAsideInner(turn, sent, thread, chips, council, live, pin);
+    await runAsideInner(turn, sent, thread, chips, council, live, pin, host);
   } finally {
     askedCouncil.delete(turn.seq);
     if (told) tellPhoneAside(phoneAsideEnd(told.chat, told.thread, turn.seq, live()));
@@ -666,6 +737,7 @@ async function runAsideInner(
   council: CouncilPrefs | null,
   live: () => AsideTurn | null,
   pin: PinSend | null = null,
+  host: AsideHost | null = null,
 ): Promise<void> {
   // Item 1056: a new question retires the thread's old prediction, as a send does the chat's.
   if (thread) thread.suggestion = null;
@@ -673,9 +745,9 @@ async function runAsideInner(
   // so the newest live reply's prompt; 0 (no toast) before the first.
   // Item 1265: a pinned question resumes its own session (its newest answer's context) or where it branched — the
   // miss test measures against that, never the main chat's newer context.
-  const resumed = pin && thread ? pinResumed(thread, turn, pin) : lastPrompt(app.events);
-  // Item 775: the chat it forks, whose next message hears what it changed.
-  const chat = app.activeSessionId;
+  const resumed = pin && thread ? pinResumed(thread, turn, pin) : host && !host.open ? 0 : lastPrompt(app.events);
+  // Item 775: the chat it forks, whose next message hears what it changed. Item 1274: its own chat, open or not.
+  const chat = host ? host.chat : app.activeSessionId;
   try {
     const wire = asideWire(thread, chips);
     // Item 1056 (blocker 2392): the fork point he picked on this aside rides with the question, for the helpers it
@@ -688,6 +760,12 @@ async function runAsideInner(
     if (council) wire.council = { seats: council.seats, mode: council.mode, areas: [] };
     // Item 1265: pinned — the thread's own session and where it branched.
     if (pin) wire.pin = pin.req;
+    // Item 1274: the backend asks of this chat (and its project), never whichever chat is open by then.
+    if (chat) {
+      wire.chat = chat;
+      const project = host?.project;
+      if (project !== undefined) wire.project = project;
+    }
     const res = await api.askAside(sent, turn.seq, wire);
     // Item 1265: the thread's session is kept even when the card was closed or the answer stopped meanwhile.
     if (pin && thread && res.pin) applyPin(thread, turn, res.pin, pin);
@@ -892,7 +970,9 @@ export async function followUpAside(question: string, thread: Aside | null = nul
   const chips = ask.attachments ?? [];
   // The card's own thread (backlog 176); the front one when none is named.
   const a = thread ?? app.aside;
-  if ((!q && chips.length === 0) || !a || a.draft || asideAsking(a) || !asidesOn()) return;
+  // Item 1274: its own chat — open or not; its engine, its log, its notes.
+  const host = asideHost(a);
+  if ((!q && chips.length === 0) || !a || a.draft || asideAsking(a) || !asidesOn(host.engine)) return;
   // Item 1265: an earlier message's main-chat updates ride with its words when the thread is carried as text.
   // Item 1272: a stopped exchange with no answer text keeps its question (its answer said to be missing) — it was
   // dropped, so the next reply never saw a message Send now had stopped.
@@ -900,7 +980,7 @@ export async function followUpAside(question: string, thread: Aside | null = nul
   const prior = carriedExchanges(kept, ATTACHMENTS_ONLY).map((p, i) => ({ question: withUpdates(kept[i]!.updates ?? "", p.question), answer: p.answer }));
   // Item 1054: the thread's question he dismissed (its card's X) — the follow-up ends with the chat's note
   // (blocker 2379's block), after his words, so the model does not ask it again; the question shown stays his.
-  const dismissed = takeDismissNote(asideAskKey(app.activeSessionId, a));
+  const dismissed = takeDismissNote(asideAskKey(host.chat, a));
   const note = dismissed ? `\n\n${dismissed.text}` : "";
   const words = q || ATTACHMENTS_ONLY;
   // Item 1265 (his decision, 2026-12-14): a pinned thread sends only his words — with the main chat's replies since
@@ -908,11 +988,14 @@ export async function followUpAside(question: string, thread: Aside | null = nul
   // by the send). Its own session holds the rest; the carry is used only when that session is gone.
   let pin: PinSend | null = null;
   let block = "";
-  if (asidePinOn()) {
-    const replies = mainReplies(app.events, app.busy);
+  if (asidePinOn(host.engine)) {
+    // Item 1274: the aside's own chat's log — in memory when open, else its running record or its log on disk.
+    const hev = host.open ? { events: app.events, busy: app.busy } : await asideHostEvents(host);
+    if (asideAsking(a)) return; // another send started this thread's answer during the read
+    const replies = mainReplies(hev.events, hev.busy);
     const add = a.addUpdates ? updatesSince(replies, a.cli?.sync) : [];
     block = updatesBlock(add);
-    const tokens = lastPrompt(app.events);
+    const tokens = lastPrompt(hev.events);
     const cli = a.cli ?? {};
     const req: AsidePinRequest = { main_tokens: tokens };
     if (cli.session) req.session = cli.session;
@@ -938,7 +1021,8 @@ export async function followUpAside(question: string, thread: Aside | null = nul
   if (pin) turn.pinned = true;
   if (block) turn.updates = block;
   a.turns.push(turn);
-  await runAside(turn, sent, a, [...earlier, ...chips], ask.council ?? null, pin);
+  ask.onPlaced?.();
+  await runAside(turn, sent, a, [...earlier, ...chips], ask.council ?? null, pin, host);
 }
 
 /**
@@ -1268,10 +1352,10 @@ export function asideRestartable(t: AsideTurn | null): boolean {
  */
 export async function joinAsideAsking(a: Aside, question: string, ask: AsideAsk = {}): Promise<boolean> {
   const t = asideAsking(a);
-  if (!t || !asideRestartable(t) || a.draft || app.connection?.engine !== "claude-code") return false;
-  // Only an aside of the open chat (review 2, finding 5): a stashed one (he switched chat during the wait) would
-  // have its first question asked as a new thread in the chat now in front.
-  if (!app.asides.includes(a)) return false;
+  if (!t || !asideRestartable(t) || a.draft || asideHost(a).engine !== "claude-code") return false;
+  // ~~Only an aside of the open chat (review 2, finding 5)~~ — item 1274 (2026-12-14): a stashed chat's thread asks
+  // again in place too (`askAside` takes a stashed draft as its own, in its own chat); a thread found nowhere does not.
+  if (!app.asides.includes(a) && !inStash(a)) return false;
   const i = a.turns.indexOf(t);
   if (i < 0) return false;
   const council = ask.council ?? askedCouncil.get(t.seq) ?? null;

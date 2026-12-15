@@ -19,7 +19,7 @@
   import type { AsideQuote } from "./asideQuote";
   import { scheduleAsideSave } from "./asides.svelte";
   // Item 1056 (blocker 2392): Fork helpers from here, on an aside.
-  import { asideVersions, forgetAsideSession, forkAsideAt, keepAsideVersion, showAsideVersion } from "./state/asides.svelte";
+  import { asideHost, asideVersions, forgetAsideSession, forkAsideAt, keepAsideVersion, showAsideVersion } from "./state/asides.svelte";
   import { asideDraftKey } from "./asides";
   import { ASIDE_HELD_NOTE, asideWait, quietLabel } from "./asideWait";
   import { commandLine, commandTip, commandWait } from "./commandWait";
@@ -92,8 +92,10 @@
   const waiting = $derived(asideWaiting(aside));
   // Item 1121: an aside runs on a Claude chat and a ChatGPT chat (`engineCaps`' `asides`); the name is
   // kept for the sites below. Fork helpers (subagents) stay Claude's (`helpersOn`).
-  const onClaudeCode = $derived(offReason(app.connection?.engine, "asides") === null);
-  const helpersOn = $derived(app.connection?.engine === "claude-code");
+  // Item 1274: the thread's own chat's engine, whatever chat is open.
+  const hostEngine = $derived(asideHost(aside, owner).engine);
+  const onClaudeCode = $derived(offReason(hostEngine, "asides") === null);
+  const helpersOn = $derived(hostEngine === "claude-code");
   // The asking exchange's events read only its question, so a streamed
   // delta rebuilds the live turn alone, never the thread's items.
   // Item 775: an answer that changed files says whether the main chat has heard.
@@ -187,9 +189,10 @@
       },
     });
     // Not awaited to its end by the caller's editor: the ask is under way.
-    const asked = aside.draft ? askAside(words, aside.quote, aside, { attachments: chips }) : followUpAside(words, aside, { attachments: chips });
-    // Item 1192c: what it replaced stays a version (‹ n/N ›), as an edited message's does in the chat.
-    keepAsideVersion(aside, at, gone);
+    // Item 1192c: what it replaced stays a version (‹ n/N ›), as an edited message's does in the chat — once the new
+    // exchange is in place (item 1274: after its chat's log is read when that chat is not the open one).
+    const onPlaced = () => keepAsideVersion(aside, at, gone);
+    const asked = aside.draft ? askAside(words, aside.quote, aside, { attachments: chips, onPlaced }) : followUpAside(words, aside, { attachments: chips, onPlaced });
     void asked.then(() => scheduleAsideSave());
     return true;
   }
@@ -197,10 +200,7 @@
   async function answerPick(text: string, chips: Attachment[] = []): Promise<boolean> {
     const words = text.trim();
     if (!words || aside.draft) return false;
-    if (!open) {
-      addToast("Open the chat to answer — an aside answers from its context");
-      return false;
-    }
+    // Item 1274: ~~the chat had to be open to answer~~ — an aside answers from its own chat, whatever is open.
     if (!onClaudeCode) {
       addToast("An aside is answered by Claude Code — connect it to answer");
       return false;
@@ -232,14 +232,14 @@
   /** The edit box's *Ask again*: the edited words and chips in place. */
   async function askEdited(index: number, text: string, chips: Attachment[]): Promise<boolean> {
     const i = ev.turnOf[index];
-    if (i === undefined || !open || !onClaudeCode || asking) return false;
+    if (i === undefined || !onClaudeCode || asking) return false;
     return askInPlace(i, text, "with your edit", chips.filter((c) => c.data).map((c) => ({ ...c })));
   }
   /** The same question asked again (the chat's Redo / Retry; a stalled
    *  exchange's Ask again, item 404, stops it first). */
   async function askAgain(i: number): Promise<void> {
     const t = aside.turns[i];
-    if (!t || !open || !onClaudeCode) return;
+    if (!t || !onClaudeCode) return;
     stopAside(aside);
     await askInPlace(i, t.question, "", chipsOfTurn(i));
   }
@@ -268,7 +268,7 @@
       tip: now
         ? "Ask this question again now (Undo on the notice puts this exchange back)"
         : `Ask this question again when the window resets, at ${resetLabel(p)}`,
-      can: open && onClaudeCode,
+      can: onClaudeCode,
       go: () => {
         if (resumeDelayMs(p) === 0) void askAgain(i);
         else t.limitAskAt = Date.now() + resumeDelayMs(p);
@@ -282,7 +282,7 @@
   $effect(() => {
     const t = stoppedBy;
     const at = t?.limitAskAt;
-    if (!t || at == null || !open || !onClaudeCode) return;
+    if (!t || at == null || !onClaudeCode) return;
     const id = setTimeout(() => {
       if (t.limitAskAt == null || aside.turns[aside.turns.length - 1] !== t) return;
       t.limitAskAt = null;
@@ -343,7 +343,7 @@
     actions: {
       rewind,
       askEdited,
-      ...(open && onClaudeCode ? { retry: (index: number) => askAgain(ev.turnOf[index] ?? -1) } : {}),
+      ...(onClaudeCode ? { retry: (index: number) => askAgain(ev.turnOf[index] ?? -1) } : {}),
       answer: answerPick,
       removeExchange,
       // Item 1056 (blocker 2392): Fork helpers from here, on the aside's own exchanges.
@@ -356,11 +356,7 @@
       editTip: "Edit this question and ask it again in place of this exchange and the later ones",
       sendLabel: "Ask again",
       sendTip: "Ask this instead: this exchange and the later ones are replaced (Undo on the notice puts them back)",
-      sendBlocked: !open
-        ? "Open the chat to ask — an aside answers from its context"
-        : !onClaudeCode
-          ? "An aside is answered by Claude Code — connect it to ask"
-          : null,
+      sendBlocked: !onClaudeCode ? "An aside is answered by Claude Code — connect it to ask" : null,
       editLine: "Ask again replaces this exchange and the later ones — Undo on the notice puts them back.",
       retryTip: "Ask this question again in place of this answer (Undo on the notice puts it back)",
     },
@@ -372,7 +368,7 @@
     dropKey: asideDraftKey(aside),
     queue: {
       key: asideDraftKey(aside),
-      aside: { busy: asking !== null, joins: !!asking?.pinned, blocked: !onClaudeCode ? ("engine" as const) : !open ? ("not-open" as const) : null },
+      aside: { busy: asking !== null, joins: !!asking?.pinned, blocked: !onClaudeCode ? ("engine" as const) : null },
     },
     waitNote,
     turnAsk,
@@ -435,7 +431,7 @@
         <span class="aside-stalled-row">
           <button
             class="ns-btn small"
-            disabled={!open || !onClaudeCode}
+            disabled={!onClaudeCode}
             use:tip={"Stop this exchange and ask the same question again (Undo on the notice puts this one back)"}
             onclick={() => void askAgain(aside.turns.length - 1)}>Ask again</button
           >

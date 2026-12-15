@@ -1760,6 +1760,9 @@ export interface AsideSendOptions {
   fork?: string;
   /** Item 1265: pinned mode (a Claude Code aside): its own session, where it branched, the carry text. */
   pin?: AsidePinRequest;
+  /** Item 1274: the aside's own chat and its project — the backend asks of that chat whatever is open. */
+  chat?: string;
+  project?: string | null;
 }
 
 /** A council seat as it crosses to the backend (`council.ts` `Seat`). */

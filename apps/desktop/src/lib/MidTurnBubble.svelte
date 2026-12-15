@@ -66,7 +66,7 @@
      *  aside's answer ends; nothing reaches a running answer. Item 1039
      *  (asides mirror the main chat): its Send now stops the aside's
      *  answer (what arrived stays) and asks this next. */
-    aside?: { busy: boolean; blocked: "engine" | "not-open" | null; joins?: boolean } | null;
+    aside?: { busy: boolean; blocked: "engine" | null; joins?: boolean } | null;
   } = $props();
   /** An aside row's state line and its tip (the aside box's own words). */
   const asideHead = $derived(
@@ -77,11 +77,10 @@
           { line: "goes into this answer at its next step", tip: "Sent into the running answer — Claude reads it at its next step; Send now cuts the step it is in and it reads this at once" }
         : aside.busy
         ? { line: "queued · sent when this answer ends", tip: "Not sent yet — this aside is not a Claude Code session of its own (ChatGPT, Gemini), so its answer takes nothing mid-way; it goes as the next question when this answer ends" }
-        : aside.blocked === "not-open"
-          ? { line: "queued · waiting — open the chat to send", tip: "Not sent yet — an aside answers from its chat's context; open the chat and it goes" }
-          : aside.blocked === "engine"
-            ? { line: "queued · waiting — connect Claude Code", tip: "Not sent yet — an aside is answered by Claude Code" }
-            : { line: "queued · waiting to send", tip: "Not sent yet" },
+        : // Item 1274: ~~a "waiting for its chat to be open" line~~ — an aside sends whatever chat is open.
+          aside.blocked === "engine"
+          ? { line: "queued · waiting — connect Claude Code", tip: "Not sent yet — an aside is answered by Claude Code" }
+          : { line: "queued · waiting to send", tip: "Not sent yet" },
   );
 
   /** Items 548/549/547: the Filament IV look; Classic keeps 465's words. */
@@ -112,7 +111,7 @@
   const agents = $derived(pending && !aside ? agentsBeside().length > 0 : false);
   /** The aside's Send now (item 1039): what it would do, or why it cannot. */
   const asideSend = $derived(
-    !aside ? null : aside.blocked === "not-open" ? "Open the chat to send — an aside answers from its context" : aside.blocked === "engine" ? "An aside is answered by Claude Code — connect it to send" : null,
+    !aside ? null : aside.blocked === "engine" ? "An aside is answered by Claude Code — connect it to send" : null,
   );
 
   const images = $derived((row?.attachments ?? []).filter((a: Attachment) => a.kind === "image" && a.data).map((a) => ({ media_type: a.media_type, data: a.data! })));

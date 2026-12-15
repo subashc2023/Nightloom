@@ -229,7 +229,7 @@
   import { oweStaged, placeStaged, stagedIn, takeOwed, takeStaged, type StagedAnswer } from "./stagedAnswers.svelte";
   import { fileAnswered } from "./needsBoard.svelte";
   import { commentRequest, takeCommentFocus } from "./commentRequest.svelte";
-  import type { Attachment } from "./types";
+  import type { Attachment, SessionEvent } from "./types";
   import { isChipTag } from "./chipSteps";
   // Scheduled send (backlog 224): the ▾ beside Send and the chip above.
   import ScheduleMenu from "./ScheduleMenu.svelte";
@@ -302,7 +302,6 @@
     asideAsking,
     askAside,
     followUpAside,
-    openContent,
     stopAside,
     type Aside,
   } from "./state.svelte";
@@ -311,6 +310,8 @@
   import { asideWire, forkAsideAt } from "./state/asides.svelte";
   // Item 1134: a message sent before the answer shows text joins it.
   import { asideRestartable, joinAsideAsking } from "./state/asides.svelte";
+  // Item 1274: an aside's own chat, whatever is open.
+  import { asideHost, asideHostEvents } from "./state/asides.svelte";
   import { composerShows } from "./asideControls";
   import { pickText } from "./pick";
   import { swapInField } from "./typedSwap";
@@ -396,7 +397,8 @@
   // Item 1220: an aside's box holds a passage of the aside's reply too (keyed by its own draft key), and its Ask aside
   // asks a new aside about it, from the aside's context.
   const held = $derived(
-    aside ? (offReason(app.connection?.engine, "asides") === null ? heldFor(key) : null) : app.connection?.engine === "claude-code" && app.events.length > 0 ? heldFor(key) : null,
+    // Item 1274: the aside's own chat's engine.
+    aside ? (offReason(asideHost(aside, asideChat ?? app.activeSessionId).engine, "asides") === null ? heldFor(key) : null) : app.connection?.engine === "claude-code" && app.events.length > 0 ? heldFor(key) : null,
   );
   // Never carried to another chat: switching chat (or the box going) drops it. Item 1220: an aside's box the same.
   $effect(() => {
@@ -541,11 +543,36 @@
   });
   /** The aside's chat: the one named, else the open one. */
   const asideOwner = $derived(aside ? (asideChat ?? app.activeSessionId) : null);
-  /** The thread is the open chat's — an aside answers from the open
-   *  chat's context, so only then does Send ask. */
+  /** The thread is the open chat's (its events and connection are in memory). ~~Only then does Send ask~~ — item
+   *  1274 (his words, 2026-12-14: "why the fcuk would the main chat have to be 'open' for this to send"): an aside
+   *  sends from its own chat whatever is open; this only says where its chat's log is read from. */
   const asideOpen = $derived(!!aside && asideOwner === app.activeSessionId && app.asides.includes(aside));
-  // Item 1121: asides run on a ChatGPT chat too (`engineCaps`); the API engine still has none.
-  const asideOnEngine = $derived(offReason(app.connection?.engine, "asides") === null);
+  /** Item 1274: the aside's own chat — its engine and project — never the open chat's. */
+  const asideHostNow = $derived(aside ? asideHost(aside, asideOwner) : null);
+  // Item 1121: asides run on a ChatGPT chat too (`engineCaps`); the API engine still has none. Item 1274: the
+  // aside's own chat's engine.
+  const asideEngine = $derived(asideHostNow ? asideHostNow.engine : app.connection?.engine);
+  const asideOnEngine = $derived(offReason(asideEngine, "asides") === null);
+  /** Item 1274: the aside's chat's log when it is not the open one — read for the updates control. */
+  let hostLog = $state<{ chat: string; events: SessionEvent[]; busy: boolean } | null>(null);
+  $effect(() => {
+    const h = asideHostNow;
+    // Re-read when a turn off screen moves or ends.
+    void app.paneVersion;
+    void app.background;
+    if (!h || h.open || !h.chat || asideEngine !== "claude-code") {
+      hostLog = null;
+      return;
+    }
+    const chat = h.chat;
+    let gone = false;
+    void untrack(() => asideHostEvents(h)).then((r) => {
+      if (!gone) hostLog = { chat, ...r };
+    });
+    return () => {
+      gone = true;
+    };
+  });
   /** An answer is coming in this thread: Send queues, Stop stops it. */
   const asideBusy = $derived(!!aside && asideAsking(aside) !== null);
   /**
@@ -554,19 +581,16 @@
    * that has a mark; nothing new (or the main chat rewound below the mark) hides the control.
    */
   const asideUpdates = $derived.by(() => {
-    if (!aside || !asideOpen || aside.draft || app.connection?.engine !== "claude-code" || aside.cli?.sync == null) return [];
-    return updatesSince(mainReplies(app.events, app.busy), aside.cli.sync);
+    if (!aside || aside.draft || asideEngine !== "claude-code" || aside.cli?.sync == null) return [];
+    // Item 1274: off the open chat too — its own chat's log.
+    if (asideOpen) return updatesSince(mainReplies(app.events, app.busy), aside.cli.sync);
+    if (!hostLog || hostLog.chat !== asideOwner) return [];
+    return updatesSince(mainReplies(hostLog.events, hostLog.busy), aside.cli.sync);
   });
   const asideUpdateTokens = $derived(asideUpdates.length > 0 ? updatesTokens(updatesBlock(asideUpdates)) : 0);
-  /** What blocks an aside's Send, if anything; the text stays. */
-  const asideBlock = $derived<"not-open" | "engine" | null>(
-    !aside ? null : !asideOnEngine ? "engine" : !asideOpen ? "not-open" : null,
-  );
-  const asideChatName = $derived.by(() => {
-    if (!asideOwner) return "the chat";
-    const s = app.sessions.find((x) => x.id === asideOwner);
-    return s?.title ?? s?.first_user ?? "this chat";
-  });
+  /** What blocks an aside's Send, if anything; the text stays. ~~"not-open"~~ — item 1274: never whether its chat
+   *  is the open one; only an engine with no asides. */
+  const asideBlock = $derived<"engine" | null>(!aside ? null : !asideOnEngine ? "engine" : null);
   /** The chat's turn or this thread's answer: what Queue / Stop are about. */
   const busy = $derived(aside ? asideBusy : app.busy);
   // Item 466: the chat's Stop, pressed, until its turn has ended. `stopNow`
@@ -592,10 +616,11 @@
   // Item 1192c: an aside's box starts the aside's next process too (`prewarm_aside`), the command its Send asks for.
   $effect(() => {
     const t = aside;
-    if (!t || !wantsWarm({ engine: app.connection?.engine, busy: app.busy || asideBusy, aside: false, text })) return;
+    // Item 1274: the aside's own chat's engine and its own answer; the open chat's turn is no reason to wait.
+    if (!t || !wantsWarm({ engine: asideEngine, busy: (asideOpen && app.busy) || asideBusy, aside: false, text })) return;
     const w = asideWire(t, []);
     // Item 1265: a pinned thread's process resumes its own session.
-    prewarmAside({ model: w.model, effort: w.effort, aside: w.aside, session: t.cli?.session });
+    prewarmAside({ model: w.model, effort: w.effort, aside: w.aside, session: t.cli?.session, ...(asideOwner ? { chat: asideOwner } : {}) });
   });
   // Blocker 1240: and the moment the open chat's turn ends, so a message
   // pasted or dictated and sent at once still finds it started.
@@ -2921,17 +2946,9 @@
    * queue, which goes when the answer ends (`asideDrain`). Off the open
    * chat or the Claude Code engine nothing goes and the box keeps all.
    */
-  /** Items 1213 + 1214: Send in an aside that cannot ask says why in words — never a silent no-op — and, when its
-   *  chat is not the open one, offers to open it. The words stay in the box. */
+  /** Items 1213 + 1214: Send in an aside that cannot ask says why in words — never a silent no-op. The words stay
+   *  in the box. ~~When its chat is not the open one, offers to open it~~ — item 1274: that is no reason any more. */
   function sayAsideBlocked(): void {
-    const owner = asideOwner;
-    if (asideBlock === "not-open" && owner) {
-      addToast(`Not sent — ${asideChatName} is not the open chat, and an aside answers from its context. Open it, then Send; your words stay in the box.`, {
-        label: "Open chat",
-        run: () => void openContent({ kind: "chat", session: owner }, "new"),
-      });
-      return;
-    }
     addToast(`Not sent — ${asideSendTip}. Your words stay in the box.`);
   }
   async function asideSubmit(): Promise<void> {
@@ -2998,13 +3015,13 @@
     const a = aside;
     if (!a) return;
     // Item 1121 wave 2 (c): Rust would answer it as a plain aside; say so and keep the words in the box.
-    if (isCodex(app.connection?.engine)) {
+    if (isCodex(asideEngine)) {
       addToast(CODEX_ASIDE_COUNCIL);
       return;
     }
     // Item 1125: no council on a Gemini aside; the words stay in the box. Item 1181: the chat's own council runs
     // there now, so the line says where to send it (`GEMINI_ASIDE_COUNCIL`).
-    if (isGemini(app.connection?.engine)) {
+    if (isGemini(asideEngine)) {
       addToast(GEMINI_ASIDE_COUNCIL);
       return;
     }
@@ -3485,7 +3502,7 @@
   /** Item 1125: the chat's box on a Gemini chat — Antigravity's model list and thinking levels. */
   const geminiMode = $derived(!aside && app.draft.engine === "gemini");
   /** Item 1125: an aside of a Gemini chat picks among Gemini models, never Claude's rows. */
-  const asideGemini = $derived(!!aside && isGemini(app.connection?.engine));
+  const asideGemini = $derived(!!aside && isGemini(asideEngine));
   $effect(() => {
     void refreshGemini();
   });
@@ -3847,7 +3864,7 @@
   // "default" names which. 1121: a ChatGPT aside names its Codex model.
   const asideModelShort = $derived.by(() => {
     const m =
-      aside && isCodex(app.connection?.engine)
+      aside && isCodex(asideEngine)
         ? codexModelLabel(codex.models, aside.model ?? app.draft.codexModel)
         : asideGemini
           ? geminiModelLabel(gemini.models, aside?.model ?? app.draft.geminiModel)
@@ -3875,7 +3892,7 @@
   }
   // Item 1121: an aside of a ChatGPT chat picks among ChatGPT models (`codex_models`) and the picked
   // model's own efforts — never Claude's rows. Its chat's model is the draft's `codexModel`.
-  const asideCodex = $derived(!!aside && isCodex(app.connection?.engine));
+  const asideCodex = $derived(!!aside && isCodex(asideEngine));
   const codexChatName = $derived(codexModelLabel(codex.models, app.draft.codexModel));
   const asideCodexModelRows = $derived.by((): MenuRow[] => {
     const cur = aside?.model ?? null;
@@ -4006,11 +4023,9 @@
         : "Follow up in the aside… (↵ asks)",
   );
   const asideSendTip = $derived(
-    asideBlock === "not-open"
-      ? `Sends only while ${asideChatName} is the open chat — an aside answers from its context`
-      : asideBlock === "engine"
-        ? (offReason(app.connection?.engine, "asides") ?? "Asides run on the Claude Code engine")
-        : aside?.draft
+    asideBlock === "engine"
+      ? (offReason(asideEngine, "asides") ?? "Asides run on the Claude Code engine")
+      : aside?.draft
           ? "Ask this off the chat's context: no changes to the chat, recorded nowhere"
           : "Continue the aside: the exchanges above go with this question, off the chat's context; recorded nowhere",
   );
@@ -4747,9 +4762,9 @@
   {#if boxQueue.length > 0}
     <div class="queue" role="list" aria-label="queued messages">
       <div class="queue-head">
-        <span class="ns-chip mono" data-queue-head>{aside ? `queued · ${asideBusy ? "sent when this answer ends" : asideBlock === "not-open" ? "waiting — open the chat to send" : "waiting"}` : mainHead}</span>
+        <span class="ns-chip mono" data-queue-head>{aside ? `queued · ${asideBusy ? "sent when this answer ends" : "waiting"}` : mainHead}</span>
         {#if !busy}
-          <button class="ns-btn ghost small" disabled={!app.connection || asideBlock !== null} onclick={() => void drain(true)}>Send next</button>
+          <button class="ns-btn ghost small" disabled={(!aside && !app.connection) || asideBlock !== null} onclick={() => void drain(true)}>Send next</button>
         {/if}
       </div>
       {#each boxQueue as q, i (q.id)}
@@ -5702,8 +5717,8 @@
       class:on={councilOpen}
       data-aside-council
       bind:this={councilBtn}
-      disabled={asideBlock !== null || asideBusy || isOtherCli(app.connection?.engine)}
-      use:tip={isCodex(app.connection?.engine) ? CODEX_ASIDE_COUNCIL : isGemini(app.connection?.engine) ? GEMINI_ASIDE_COUNCIL : "Send this question to a council: several models answer it from the chat's context and this aside's exchanges, then the aside chairs their answers"}
+      disabled={asideBlock !== null || asideBusy || isOtherCli(asideEngine)}
+      use:tip={isCodex(asideEngine) ? CODEX_ASIDE_COUNCIL : isGemini(asideEngine) ? GEMINI_ASIDE_COUNCIL : "Send this question to a council: several models answer it from the chat's context and this aside's exchanges, then the aside chairs their answers"}
       aria-haspopup="dialog"
       aria-expanded={councilOpen}
       aria-label="Council"
@@ -5714,7 +5729,7 @@
     {#if councilOpen}
       <CouncilPopover
         anchor={councilBtn}
-        disabled={!app.connection || asideBlock !== null || asideBusy || boxEmpty}
+        disabled={asideBlock !== null || asideBusy || boxEmpty}
         onsend={(p) => void submitAsideCouncil(p)}
         onclose={() => {
           councilOpen = false;
@@ -5897,18 +5912,9 @@
        that"): ~~the line said where the aside answers from, or "Answering — ↵ holds the next message"~~ — only why
        Send waits is left (the chat is not open, or not on Claude Code). -->
   {#snippet asideLine()}
-    {#if asideBlock === "not-open"}
-      <!-- Item 1165 (his "that bottom sends only thing looks ugly and formatted wrong"): ~~plain small text, the
-           name in italics cut mid-word, a ghost "Open the chat"~~ — one line: a dot, "sends from", the name cut
-           cleanly, and the chat's button as one of the row's switches. -->
-      <span class="aside-off" use:tip={`Sends only while ${asideChatName} is the open chat — an aside answers from its context`}>
-        <span class="aside-off-dot" aria-hidden="true"></span><span class="aside-off-k">sends from</span><span class="aside-off-chat">{asideChatName}</span>
-      </span>
-      <button class="ns-chip bottom-toggle aside-off-open" onclick={() => asideOwner && void openContent({ kind: "chat", session: asideOwner }, "new")}>
-        <span class="aside-off-go" aria-hidden="true">↗</span>open chat
-      </button>
-    {:else if asideBlock === "engine"}
-      {offReason(app.connection?.engine, "asides") ?? "Asides run on the Claude Code engine"} The box keeps what is typed.
+    <!-- Item 1274: ~~the "sends from <chat> · open chat" line (item 1165)~~ — an aside sends whatever chat is open. -->
+    {#if asideBlock === "engine"}
+      {offReason(asideEngine, "asides") ?? "Asides run on the Claude Code engine"} The box keeps what is typed.
     {/if}
   {/snippet}
   <!-- Item 1265 (his decision, 2026-12-14: "I should have the choice to decide whether this happens"): a pinned
@@ -6794,60 +6800,7 @@
   .aside-line .ns-btn {
     margin-left: 4px;
   }
-  /* Item 1165: the not-open line — one row, aligned with the switches beside it; the name cut with an ellipsis,
-     never wrapped mid-word; the button drawn as the row's switches are. */
-  .aside-line:has(.aside-off) {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    flex: 0 1 auto;
-    min-height: 24px;
-    max-width: 100%;
-  }
-  .aside-off {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    white-space: nowrap;
-  }
-  .aside-off-dot {
-    flex: none;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--accent);
-    opacity: 0.8;
-  }
-  .aside-off-k {
-    flex: none;
-    font: 500 10.5px var(--mono);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--dim);
-  }
-  .aside-off-chat {
-    min-width: 0;
-    max-width: 26ch;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--ink2);
-    font-style: normal;
-  }
-  .aside-line .aside-off-open,
-  .more-line .aside-off-open {
-    flex: none;
-  }
-  .aside-off-go {
-    flex: none;
-    color: var(--accent);
-    font: 500 12px var(--mono);
-  }
-  .more-line:has(.aside-off) {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
+  /* Item 1274: ~~item 1165's not-open line (`.aside-off`)~~ — gone with the rule; an aside sends whatever is open. */
   .composer.aside.compact textarea {
     font-size: inherit;
   }

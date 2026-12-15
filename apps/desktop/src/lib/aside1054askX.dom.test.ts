@@ -140,6 +140,7 @@ describe("1054: the question card and its X in an aside", () => {
     expect(n?.text).toContain("dismissed your last question");
     expect(takeDismissNote(KEY)).toBeNull();
     // followUpAside appends it after his words (the question shown stays his).
-    expect(asidesState).toMatch(/takeDismissNote\(asideAskKey\(app\.activeSessionId, a\)\)/);
+    // Item 1274: keyed by the aside's own chat (`host.chat`), whatever chat is open.
+    expect(asidesState).toMatch(/takeDismissNote\(asideAskKey\(host\.chat, a\)\)/);
   });
 });

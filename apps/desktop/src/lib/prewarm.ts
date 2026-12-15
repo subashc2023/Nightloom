@@ -137,6 +137,8 @@ export type AsideWarmAsk = {
   aside?: string;
   /** Item 1265: a pinned thread's own saved session (its next process resumes it); absent for a new thread. */
   session?: string;
+  /** Item 1274: the aside's own chat — its warm process is that chat's, whatever is open. */
+  chat?: string;
 };
 
 let asideAsk: AsideWarmAsk = {};
@@ -145,8 +147,8 @@ let asideAsk: AsideWarmAsk = {};
  *  (`prewarm_aside`) keeps an aside's waiting process in a slot of its own,
  *  so it never costs the chat's its head start. */
 export const asidePrewarmer = new Prewarmer(() => {
-  const { session, ...rest } = asideAsk;
-  void invoke("prewarm_aside", session ? { ...rest, session } : { ...rest }).catch(() => {});
+  const { session, chat, ...rest } = asideAsk;
+  void invoke("prewarm_aside", { ...rest, ...(session ? { session } : {}), ...(chat ? { chat } : {}) }).catch(() => {});
 });
 
 /** Ask for an aside's next process (throttled); a failed ask costs only the head start. */

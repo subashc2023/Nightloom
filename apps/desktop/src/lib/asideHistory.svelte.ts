@@ -73,7 +73,7 @@ export function deletePastAside(chat: string, key: string, confirm: () => boolea
   const session = (pastAsides.byChat[chat] ?? []).find((p) => p.key === key)?.thread.cli?.session ?? null;
   const done = deletePast(pastAsides.byChat, chat, key, confirm);
   if (done) schedule();
-  if (done && session) void api.trashAsideSession(session).catch(() => {});
+  if (done && session) void api.trashAsideSession(session, chat).catch(() => {});
   return done;
 }
 

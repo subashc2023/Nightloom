@@ -90,7 +90,8 @@ describe("1165: an aside of the open chat sends after an edit made a new version
     expect(document.body.textContent).not.toContain("Asides run on");
   });
 
-  it("a version kept open in its own tab keeps its asides; their box still says it is not open", async () => {
+  // Item 1274 (his rule, 2026-12-14): ~~their box still says it is not open~~ — an aside sends from its own chat.
+  it("a version kept open in its own tab keeps its asides; their box sends from their own chat (no 'not open' line)", async () => {
     app.sessions = [meta(P), meta(F1, P)];
     asideStash.set(P, [thread(51)]);
     app.activeSessionId = F1;
@@ -102,7 +103,7 @@ describe("1165: an aside of the open chat sends after an edit made a new version
     mounted.push(mount(Composer, { target: document.body, props: props as never }));
     await settle();
     expect(app.asides).toEqual([]);
-    expect(document.body.textContent).toContain("sends from");
+    expect(document.body.textContent).not.toContain("sends from");
   });
 
   it("a hand-off is another chat: its parent's asides stay", async () => {

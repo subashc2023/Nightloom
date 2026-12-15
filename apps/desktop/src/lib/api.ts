@@ -428,12 +428,18 @@ export function askAside(text: string, seq: number, opts: AsideSendOptions = {})
   if (opts.fork) extra.fork = opts.fork;
   // Item 1265: a Claude Code aside is pinned — its own session, where it branched.
   if (opts.pin) extra.pin = opts.pin;
+  // Item 1274: the aside's own chat (and its project), never "whichever chat is open".
+  if (opts.chat) {
+    extra.chat = opts.chat;
+    if (opts.project != null) extra.project = opts.project;
+  }
   return invoke("ask_aside", { text, seq, ...extra });
 }
 
 /** Item 1265: a past aside deleted for good — its own CLI session file goes to Nightloom's trash. */
-export function trashAsideSession(session: string): Promise<void> {
-  return invoke("trash_aside_session", { session });
+export function trashAsideSession(session: string, chat: string | null = null): Promise<void> {
+  // Item 1274: the session's folder is its own chat's, not the open one's.
+  return invoke("trash_aside_session", chat ? { session, chat } : { session });
 }
 
 /** His answer on an aside's approval card (item 919): written to that

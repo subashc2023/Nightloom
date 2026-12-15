@@ -202,6 +202,8 @@ pub(crate) async fn ask_aside(
     council: Option<nightloom_service::council::CouncilRequest>,
     fork: Option<String>,
     pin: Option<nightloom_service::agent::aside_pin::AsidePinRequest>,
+    chat: Option<String>,
+    project: Option<String>,
 ) -> Result<AsideResult, String> {
     // Its own token, by `seq` (backlog 176): the entry goes when this ends.
     let registered = state.aside_cancel.begin(seq);
@@ -211,7 +213,12 @@ pub(crate) async fn ask_aside(
     // return before the end writes it as `error` (the guard).
     use nightloom_service::turn_timing::{self, Mark, TurnTiming};
     let timing = TurnTiming::begin(turn_timing::ASIDE, None, turn_timing::log_path());
-    let target = state.chats.target();
+    // Item 1274 (his rule, 2026-12-14: "why would the main chat have to be
+    // 'open' for this to send"): the aside's own chat, named by the window,
+    // whatever is open — held, or read from its own project's folder. Never
+    // the focus when a chat is named. An older call naming none is the open
+    // chat's, as before.
+    let target = aside_target(&state, chat.as_deref(), project.as_deref()).await?;
     if let Some(chat) = target.id() {
         timing.set_chat(chat);
     }
@@ -279,7 +286,22 @@ pub(crate) async fn ask_aside(
     // its state; a new thread branches at the chat's last finished reply,
     // read from the session file (`aside_pin::finished_leaf`).
     let side = match &pin {
-        Some(_) => Some(pinned_agent(&state, &target)?),
+        Some(_) => {
+            // Item 1274: a chat named from another project than the open one
+            // has no settings here to make its agent from (the rail's are the
+            // open project's) unless it already has an agent or a kept spec.
+            let foreign = chat.is_some() && {
+                let active = state
+                    .workspaces
+                    .lock()
+                    .await
+                    .active
+                    .as_ref()
+                    .map(|p| p.id.clone());
+                active.as_deref() != project.as_deref()
+            };
+            Some(pinned_agent(&state, &target, foreign)?)
+        }
         None => None,
     };
     let agent_guard = if side.is_some() {
@@ -1063,8 +1085,17 @@ pub(crate) async fn prewarm_aside(
     effort: Option<String>,
     aside: Option<String>,
     session: Option<String>,
+    chat: Option<String>,
 ) -> Result<bool, String> {
-    let target = state.chats.target();
+    // Item 1274: the aside's own chat when the window names it (held only —
+    // a warm-up never loads a log), whatever is open.
+    let target = match chat.as_deref() {
+        Some(id) => match state.chats.target_at(id) {
+            Some(t) => t,
+            None => return Ok(false),
+        },
+        None => state.chats.target(),
+    };
     if commands::codex::is_codex_target(&state, &target)
         || commands::gemini::is_gemini_target(&state, &target)
     {
@@ -1105,15 +1136,15 @@ pub(crate) async fn prewarm_aside(
 pub(crate) async fn trash_aside_session(
     state: State<'_, AppState>,
     session: String,
+    chat: Option<String>,
 ) -> Result<bool, String> {
     use nightloom_service::agent::{aside_pin, cli_session};
     let projects = cli_session::projects_dir().ok_or("no home folder")?;
     let log_dir = state.log_dir().await;
-    let cwd = state
-        .chats
-        .target()
-        .id()
-        .and_then(|c| state.agents.published(c))
+    // Item 1274: the aside's own chat's folder when named, not the open one's.
+    let cwd = chat
+        .or_else(|| state.chats.focus())
+        .and_then(|c| state.agents.published(&c))
         .and_then(|p| p.spec())
         .map(|s| s.workspace)
         .unwrap_or_default();
@@ -1136,14 +1167,43 @@ fn chat_dir_of(spec: &nightloom_service::agent::AgentSpec) -> Option<std::path::
         .filter(|d| !d.as_os_str().is_empty())
 }
 
+/// Item 1274: why an aside of a chat in a closed project cannot ask yet —
+/// Nightloom holds no Claude Code settings for that chat until its project
+/// has been open once in this launch (the folder, tools and model are the
+/// project's).
+pub(crate) const FOREIGN_PROJECT: &str = "Not sent — this aside's chat is in a project Nightloom has not opened since launch, so it has no settings for that chat yet (its folder, tools and model). Open that project once; the aside then sends whatever chat is open. Your words stay in the box.";
+
+/// Item 1274: the chat an aside asks of — the one the window names (held, or
+/// read from its own project's folder), never the focus then; none named is
+/// the open chat (an older call). A chat with no log is refused in words.
+pub(crate) async fn aside_target(
+    state: &AppState,
+    chat: Option<&str>,
+    project: Option<&str>,
+) -> Result<crate::chats::Target, String> {
+    match chat {
+        Some(id) => commands::chat::chat_target(state, id, project)
+            .await
+            .map_err(|_| "Not sent — this aside's chat could not be read from disk (deleted, or never saved). Your words stay in the box.".to_string()),
+        None => Ok(state.chats.target()),
+    }
+}
+
 /// A pinned aside's agent (items 1265 + 1266): a side agent on the chat's
 /// published settings ([`agents::Agents::published`]). Never the chat's
 /// agent lock, never its turn: a chat with no agent yet (none made since
 /// launch, so no turn runs) gets one made from its log, read without
 /// waiting. Refused in words when there is nothing to branch from.
+///
+/// Item 1274: `target` is the aside's own chat, whatever is open; its saved
+/// session is read from its own log. `foreign`: that chat is in a project
+/// other than the open one — its agent is made only from a spec kept for it,
+/// never the rail's (another project's folder and settings); with neither,
+/// the refusal says why in words.
 pub(crate) fn pinned_agent(
     state: &AppState,
     target: &crate::chats::Target,
+    foreign: bool,
 ) -> Result<nightloom_service::agent::ClaudeCodeAgent, String> {
     let none = || {
         "this chat has no Claude Code session to ask beside yet — send a message first".to_string()
@@ -1156,7 +1216,13 @@ pub(crate) fn pinned_agent(
                 .try_lock()
                 .ok()
                 .and_then(|open| open.as_ref().and_then(crate::commands::sessions::resume_of));
-            state.agents.make(Some(chat), resume).ok_or_else(none)?;
+            if state.agents.reserved(chat) {
+                state.agents.make_reserved(chat, resume).ok_or_else(none)?;
+            } else if foreign {
+                return Err(FOREIGN_PROJECT.to_string());
+            } else {
+                state.agents.make(Some(chat), resume).ok_or_else(none)?;
+            }
             state.agents.published(chat).ok_or_else(none)?
         }
     };

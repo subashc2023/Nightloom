@@ -18,7 +18,7 @@
   /** Whose queue (item 674's follow-up): the open chat's, or an aside's
    *  — its composer's queue, which goes when its answer ends, drawn under
    *  Filament (Classic's aside keeps its rows over the box). */
-  let { of }: { of?: { key: string; aside?: { busy: boolean; blocked: "engine" | "not-open" | null; joins?: boolean } } } = $props();
+  let { of }: { of?: { key: string; aside?: { busy: boolean; blocked: "engine" | null; joins?: boolean } } } = $props();
   const aside = $derived(of?.aside ?? null);
   const key = $derived(of?.key ?? openChatKey());
   const busyHere = $derived(aside ? aside.busy : app.busy && !app.parked);

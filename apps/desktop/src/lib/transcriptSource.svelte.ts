@@ -118,9 +118,9 @@ export interface TranscriptSource {
    *  bubbles under it (`PendingBubbles`, item 465; an aside's since 674's
    *  follow-up): `key` is the drafts entry whose queue they are. `aside`:
    *  the queue goes when the aside's answer ends — no mid-turn choices,
-   *  and `blocked` says why a held one waits (`engine` / `not-open`).
+   *  and `blocked` says why a held one waits (`engine`; ~~`not-open`~~ — item 1274: never whether its chat is open).
    *  Absent: none (a pane). */
-  queue?: { key: string; aside?: { busy: boolean; blocked: "engine" | "not-open" | null; joins?: boolean } };
+  queue?: { key: string; aside?: { busy: boolean; blocked: "engine" | null; joins?: boolean } };
   /** The usage-limit card under the thread (nightshift backlog 164; an
    *  aside's since 674's follow-up): what the plan's limit stopped, when
    *  the window opens, and the one button that goes on then — the chat's
