@@ -2914,8 +2914,6 @@
    *  the box's history, and an Undo in the toast (before, the × dropped it
    *  with neither). */
   async function dropRow(id: number): Promise<void> {
-    const row = queue.find((r) => r.id === id);
-    if (row) forgoHandOff(row.text);
     await cancelPending(key, id);
   }
 

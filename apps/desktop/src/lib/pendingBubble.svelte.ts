@@ -52,6 +52,7 @@ import { clearInjected, dropQueued, readDraft, recordDraft, restoreQueued, takeB
 import { requestComposerFocus } from "./rewindDraft.svelte";
 import { addToast, app, handReason, injectIntoTurn, replyToPending, sendNowAny, sendNowPlan, type HandReason, type SendNowPlan } from "./state.svelte";
 import { mainNow } from "./interruptLit";
+import { forgoHandOff } from "./sendMotion"; // item 1286b
 
 export type PendingState = "next-step" | "now" | "turn-end" | "waiting" | "replying";
 
@@ -255,6 +256,9 @@ export async function sendAsReply(key: string, qid: number): Promise<void> {
 /** *Edit*: the row back into the message box, in front of anything typed there. */
 export async function editPending(key: string, qid: number): Promise<boolean> {
   if (!(await unsend(key, qid))) return false;
+  // Item 1286b: taken back, not delivered — its flight, if mid-way, is not handed on to a delivered bubble.
+  const row = readDraft(key).queue.find((r) => r.id === qid);
+  if (row) forgoHandOff(row.text);
   if (!takeBackQueued(key, qid)) return false;
   groundFlight(qid);
   requestComposerFocus(key);
@@ -275,6 +279,7 @@ export async function cancelPending(key: string, qid: number): Promise<boolean> 
   if (!(await unsend(key, qid))) return false;
   const kept: QueuedMessage = { id: q.id, text: q.text, attachments: q.attachments.slice() };
   recordDraft(key, q.text, new Date().toISOString(), 1);
+  forgoHandOff(q.text); // item 1286b: cancelled, not delivered — its flight is not handed on
   dropQueued(key, qid);
   groundFlight(qid);
   addToast("Cancelled — not sent. Its words are in the message box's history too.", {
