@@ -534,6 +534,35 @@ pub const MASK: &str = "[masked]";
 static SECRETS: std::sync::LazyLock<Vec<(regex::Regex, &'static str)>> = std::sync::LazyLock::new(
     || {
         [
+            // A PEM private key, the whole block (review of 1275); a block
+            // whose end or start is off the kept lines, its base64 lines.
+            (
+                r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
+                "",
+            ),
+            (
+                r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:\r?\n[A-Za-z0-9+/=]{16,})*",
+                "",
+            ),
+            (
+                r"(?m)(?:^[A-Za-z0-9+/=]{40,}\r?\n)*-----END [A-Z0-9 ]*PRIVATE KEY-----",
+                "",
+            ),
+            // Fly.io tokens: `FlyV1 fm2_…,fm2_…`, or one macaroon bare.
+            (r"\bFlyV1\s+fm\d_[A-Za-z0-9+/=_,.-]+", ""),
+            (r"\bfm\d_[A-Za-z0-9+/=_-]{20,}", ""),
+            // Stripe secret and restricted keys.
+            (r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}", ""),
+            // Hugging Face, npm, Google API, Tailscale.
+            (r"\bhf_[A-Za-z0-9]{20,}", ""),
+            (r"\bnpm_[A-Za-z0-9]{20,}", ""),
+            (r"\bAIza[0-9A-Za-z_-]{35,}", ""),
+            (r"\btskey-[A-Za-z0-9-]{16,}", ""),
+            // A whole JWT, all three segments.
+            (
+                r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+                "",
+            ),
             // Anthropic / OpenAI style keys.
             (r"\bsk-(?:ant-)?[A-Za-z0-9_-]{16,}", ""),
             // GitHub tokens.
@@ -549,6 +578,12 @@ static SECRETS: std::sync::LazyLock<Vec<(regex::Regex, &'static str)>> = std::sy
             // password: `API_KEY=…`, `token: …`, `"secret": "…"`.
             (
                 r#"(?i)(\b[A-Za-z0-9_-]*(?:key|token|secret|password|passwd)["']?\s*[=:]\s*["']?)[A-Za-z0-9+/_-]{24,}=*"#,
+                "$1",
+            ),
+            // A flag's value: `--token X`, `--api-key=X`, `--password X`,
+            // `--github-token X`.
+            (
+                r#"(?i)(--(?:[a-z0-9]+-)*(?:token|api-key|apikey|password|passwd|secret)(?:=|\s+)["']?)[^\s"'\[][^\s"']{3,}"#,
                 "$1",
             ),
         ]

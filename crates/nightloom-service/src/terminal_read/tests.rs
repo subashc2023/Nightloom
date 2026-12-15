@@ -209,6 +209,43 @@ fn key_like_strings_are_masked_and_ordinary_text_is_not() {
     for (line, want) in cases {
         assert_eq!(mask_secrets(line), want, "{line}");
     }
+    // The review's gaps (night-review ## 1275).
+    let more = [
+        (
+            "FLY_API_TOKEN=FlyV1 fm2_lJPECAAAAAAAAoE,fm2_lJPETJ8d/xyz== done",
+            "FLY_API_TOKEN=[masked] done",
+        ),
+        ("fm2_lJPECAAAAAAAAoExyzabc123", "[masked]"),
+        ("stripe sk_live_51HabcdefGHIJKLmnop", "stripe [masked]"),
+        ("rk_live_51HabcdefGHIJKLmnop", "[masked]"),
+        ("hf_AbCdEfGhIjKlMnOpQrStUvWx", "[masked]"),
+        (
+            "//registry.npmjs.org/:_authToken npm_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
+            "//registry.npmjs.org/:_authToken [masked]",
+        ),
+        ("AIzaSyA-abcdefghijklmnopqrstuvwxyz012345", "[masked]"),
+        ("tskey-auth-kAbCdEf1CNTRL-AbCdEfGhIjKl", "[masked]"),
+        (
+            "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.SflKxwRJSMeKKF2QT4fwpMeJf36P",
+            "jwt [masked]",
+        ),
+        (
+            "fly deploy --access-token AbCdEf123456",
+            "fly deploy --access-token [masked]",
+        ),
+        ("curl --api-key=abcd1234efgh", "curl --api-key=[masked]"),
+        ("mysql --password 'hunter22'", "mysql --password '[masked]'"),
+    ];
+    for (line, want) in more {
+        assert_eq!(mask_secrets(line), want, "{line}");
+    }
+    let pem = "before\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\nQyNTUxOQAAACBhYmNkZWZnaGlqa2xtbm9wcXJzdHV2\n-----END OPENSSH PRIVATE KEY-----\nafter";
+    assert_eq!(mask_secrets(pem), "before\n[masked]\nafter");
+    let head_only = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAabcdefghijklmnop\nMIIEowIBAAKCAQEAqrstuvwxyz012345";
+    assert_eq!(mask_secrets(head_only), "[masked]");
+    let tail_only =
+        "x\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAA\n-----END OPENSSH PRIVATE KEY-----\n$ ";
+    assert_eq!(mask_secrets(tail_only), "x\n[masked]\n$ ");
     let plain = [
         "commit 3f9a2c1 fixed the build",
         "273e2180 1275: terminals and read_terminal",
@@ -217,6 +254,9 @@ fn key_like_strings_are_masked_and_ordinary_text_is_not() {
         "TOKEN_LIMIT=4096",
         "npm run dev -- --port 5173",
         "sk-short",
+        "cargo build --release --key-file ./k.pem",
+        "git log --oneline -3",
+        "-----BEGIN PUBLIC KEY-----",
     ];
     for line in plain {
         assert_eq!(mask_secrets(line), line);
