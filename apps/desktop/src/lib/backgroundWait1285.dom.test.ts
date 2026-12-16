@@ -29,3 +29,26 @@ describe("item 1285: the background-step card", () => {
     expect(msg).toMatch(/\{#if T\.moonAlone && !T\.bgWait\}/);
   });
 });
+
+describe("item 1285b: the phone's one-line card", () => {
+  it("is the step, the clock and an icon Stop — no tag, no stations — with a thin track along the bottom", () => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const onstop = vi.fn();
+    const c = mount(BackgroundWait, { target, props: { w, now: 1_000_000 + 131_000, compact: true, onstop } });
+    flushSync();
+    const card = target.querySelector("[data-bg-wait]")!;
+    expect(card.classList.contains("compact")).toBe(true);
+    expect(card.querySelector(".bw-k")).toBeNull();
+    expect(card.querySelectorAll(".bw-stn").length).toBe(0);
+    expect(card.querySelector(".bw-label")!.textContent).toBe(w.label);
+    expect(card.querySelector(".bw-clock")!.textContent).toBe("2:11");
+    expect(card.querySelector(".bw-track")).not.toBeNull();
+    const stop = card.querySelector(".bw-stop") as HTMLButtonElement;
+    expect(stop.getAttribute("aria-label")).toBe("Stop");
+    expect(stop.textContent!.trim()).toBe("");
+    stop.click();
+    expect(onstop).toHaveBeenCalledOnce();
+    unmount(c);
+  });
+});

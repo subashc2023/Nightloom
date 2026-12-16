@@ -14,6 +14,7 @@ import { activeCompact, compactBlock, compactLabel, compactNow, compactShown, co
 import { autoCompactDefaults, autoCompactNever, loadAutoCompactDefault, loadNever, setNever, startAutoCompactNotices } from "../autoCompact.svelte";
 import { NEVER_LABEL, asideCompacts, asideFloorModel, compactLine, compactMark, floorForModel, neverTip, undoGoesTo, undoLabel, undoTip } from "../autoCompact";
 import { touchedUntil } from "../keepWarm";
+import { asideTodos } from "../asideAgents";
 import { keepWarm } from "../keepWarm.svelte";
 import { asideOwnCache, cacheState, chipFace, newestReplySentAt, nextTickMs, ownModelCache, remainingText, sideCacheFor, stoppedUnsure } from "../cache";
 import { pinnedEstimate } from "../asideUpdates";
@@ -64,8 +65,9 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
   const asideChat = $derived(props().asideChat ?? null);
   let tab = $state<Tab>("connection");
 
+  // Item 1297 (#12): beside an aside, its own list's open items.
   const open = $derived(
-    currentTodos().filter((t) => t.status !== "completed").length,
+    (aside ? asideTodos(aside.turns) : currentTodos()).filter((t) => t.status !== "completed").length,
   );
 
   /**
@@ -414,6 +416,7 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
    *  aside compacts by itself too (the chat's "never" covers it), so its column has the row; other asides none. */
   const rowShown = $derived(aside ? asideCompacts(aside) : ccShown);
   const compactRow = $derived(rowShown ? compactLine(ccNever, ccFloor, autoCompactDefaults.on) : null);
+
   /** Item 1277: the dial's tick at the compaction floor (item 1265g: a pinned aside's too). */
   const compactTick = $derived(rowShown ? compactMark(ccNever, ccFloor, autoCompactDefaults.on, limit) : null);
   $effect(() => {

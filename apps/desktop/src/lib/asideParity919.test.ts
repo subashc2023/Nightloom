@@ -116,8 +116,11 @@ const DECISIONS: Record<string, string> = {
   // ~~"T.isChat > RewoundFilesCard": "gap: rewoundWrites"~~ — item 1192d: the condition reads `T.isChat || T.src.rewoundAside`.
   "T.isChat || T.src.rewoundAside": "counterpart: lib/AsideTranscript.svelte :: rewoundAside: aside.uid ?? null",
   "T.isChat || T.src.rewoundAside > RewoundFilesCard": "within: T.isChat || T.src.rewoundAside",
-  "T.isChat && !app.connection && app.connectError && !app.connecting":
-    "counterpart: lib/AsideTranscript.svelte :: An aside is answered by Claude Code — connect it to ask",
+  // ~~"T.isChat && !app.connection && app.connectError && !app.connecting": "counterpart: lib/AsideTranscript.svelte :: An
+  // aside is answered by Claude Code — connect it to ask"~~ — item 1297 (#9): words only, no Retry; an aside's tab now
+  // draws the chat's card itself (`connectCard`).
+  "(T.isChat || T.src.connectCard) && !app.connection && app.connectError && !app.connecting":
+    "counterpart: lib/AsideTranscript.svelte :: connectCard: frame === \"full\"",
   // Item 1120: a ChatGPT (Codex) chat's plan-limit line. Asides run on Claude only (`engineCaps` asides).
   // ~~"n/a: the line is a ChatGPT chat's turn stopped by its plan limit; an aside never runs on ChatGPT (engineCaps: asides)"~~ — item 1192
   // ~~"T.isChat && codexLimitOf(app.activeSessionId)": "gap: chatgptOnly"~~ — item 1192c: a ChatGPT chat's aside draws the

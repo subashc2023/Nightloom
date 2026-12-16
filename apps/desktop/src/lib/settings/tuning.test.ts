@@ -6,7 +6,7 @@ import { changed, defaultWords, kWords, pricesWords, shown, tuningSummary, withF
 import { matchingControls } from "./subscriptionPane";
 
 const D: Tuning = {
-  opus_floor: 150_000,
+  opus_floor: 175_000,
   fable_floor: 125_000,
   sonnet_never: true,
   openrouter_cap_usd: 2.5,
@@ -64,9 +64,9 @@ describe("a typed value", () => {
 
 describe("the words", () => {
   it("shows each value as its box does, the default beside it", () => {
-    expect(shown("opus_floor", D)).toBe("150");
+    expect(shown("opus_floor", D)).toBe("175");
     expect(shown("openrouter_cap_usd", D)).toBe("2.50");
-    expect(defaultWords("opus_floor", D)).toBe("default 150k");
+    expect(defaultWords("opus_floor", D)).toBe("default 175k");
     expect(defaultWords("openrouter_cap_usd", D)).toBe("default $2.50");
     expect(defaultWords("sonnet_never", D)).toBe("default never");
     expect(kWords(172_500)).toBe("172.5k");
@@ -80,7 +80,7 @@ describe("the words", () => {
 
   it("summarises the group on its folded header", () => {
     expect(tuningSummary(null)).toBe("not read yet");
-    expect(tuningSummary(D)).toBe("floors 150k / 125k · Sonnet never · OpenRouter $2.50, 40 turns");
+    expect(tuningSummary(D)).toBe("floors 175k / 125k · Sonnet never · OpenRouter $2.50, 40 turns");
   });
 
   it("says how fresh the fetched prices are", () => {

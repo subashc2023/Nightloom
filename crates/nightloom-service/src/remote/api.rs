@@ -671,11 +671,23 @@ pub struct AsideRequest {
     /// thread's last sync go in before his words, labelled. Off by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub add_updates: bool,
+    /// Item 1297c: the phone aside's limit card's Continue — the host sends
+    /// the pause's continue message into `thread` (the Mac's item 1290),
+    /// never a question of his. Needs `thread`; `text` is not read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub continue_limit: bool,
 }
 
 impl AsideRequest {
-    /// A question with no words is refused before any host sees it.
+    /// A question with no words is refused before any host sees it; a
+    /// limit Continue names its thread instead.
     pub fn check(&self) -> Result<(), String> {
+        if self.continue_limit {
+            if self.thread.is_none() {
+                return Err("Continue needs the aside's thread".into());
+            }
+            return Ok(());
+        }
         if self.text.trim().is_empty() {
             return Err("an aside needs a question".into());
         }
@@ -702,6 +714,28 @@ pub struct AsideStarted {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_limit_continue_names_its_thread_and_needs_no_words() {
+        // Item 1297c: the phone aside's limit card's Continue.
+        let c: AsideRequest =
+            serde_json::from_value(json!({"text": "", "thread": 4, "continue_limit": true}))
+                .unwrap();
+        assert!(c.continue_limit);
+        assert_eq!(c.check(), Ok(()));
+        let no_thread: AsideRequest =
+            serde_json::from_value(json!({"text": "", "continue_limit": true})).unwrap();
+        assert!(no_thread.check().is_err());
+        // A plain question is as before, and says nothing of Continue on the wire.
+        let q: AsideRequest = serde_json::from_value(json!({"text": ""})).unwrap();
+        assert!(q.check().is_err());
+        let v = serde_json::to_value(AsideRequest {
+            text: "hm".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(v.get("continue_limit").is_none(), "{v}");
+    }
 
     #[test]
     fn actions_read_as_the_design_spells_them() {

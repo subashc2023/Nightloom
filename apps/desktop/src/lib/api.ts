@@ -1021,6 +1021,22 @@ export function asideCompactUndo(chat: string, thread: string): Promise<"dropped
   return invoke("aside_compact_undo", { chat, thread });
 }
 
+/** Item 1297 (#7): a pinned aside's newest compaction (`aside_compact::View`), for its divider and Summary. */
+export interface AsideCompactView {
+  stage: "pending" | "live";
+  at_ms: number;
+  seed: string;
+  trigger: string;
+  from_session: string;
+  record: string;
+  turn: string;
+  undone: boolean;
+  in_flight: boolean;
+}
+export function asideCompactState(chat: string, thread: string): Promise<AsideCompactView | null> {
+  return invoke("aside_compact_state", { chat, thread });
+}
+
 /** Delete a session log; returns the deleted session's full id. */
 export function deleteSession(id: string, active: string | null = null): Promise<string> {
   return invoke("delete_session", { id, active });

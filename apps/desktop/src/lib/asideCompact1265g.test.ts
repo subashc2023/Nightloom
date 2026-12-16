@@ -10,7 +10,7 @@ describe("a pinned aside compacts by itself (item 1265g)", () => {
     expect(asideCompacts(null)).toBe(false);
   });
   it("reads its floor for the model its newest answer ran on", () => {
-    const floors = { floor: 150_000, fable: 125_000, sonnetNever: true };
+    const floors = { floor: 175_000, fable: 125_000, sonnetNever: true };
     const aside = { model: "opus", turns: [{ model: "claude-fable-5-2" }, { model: null }] };
     expect(asideFloorModel(aside, "claude-opus-5-5")).toBe("claude-fable-5-2");
     expect(floorForModel(asideFloorModel(aside, "claude-opus-5-5"), floors)).toBe(125_000);
@@ -18,7 +18,7 @@ describe("a pinned aside compacts by itself (item 1265g)", () => {
     expect(compactLine(null, floorForModel(asideFloorModel({ turns: [{ model: "claude-sonnet-5" }] }, null), floors), true)).toBe(
       "on Compact only",
     );
-    expect(compactLine(null, floorForModel(asideFloorModel(null, "claude-opus-5-5"), floors), true)).toBe("over 150k, when cold");
+    expect(compactLine(null, floorForModel(asideFloorModel(null, "claude-opus-5-5"), floors), true)).toBe("over 175k, when cold");
   });
   it("says one toast when it is compacted, none when it failed", () => {
     expect(asideCompactToast("done", "why is the build red")).toBe(
