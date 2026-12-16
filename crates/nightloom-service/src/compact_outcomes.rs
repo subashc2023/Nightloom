@@ -118,7 +118,7 @@ pub struct WindowLine {
 }
 
 impl WindowLine {
-    fn key(&self) -> (String, String, usize) {
+    fn key(&self) -> Key {
         (self.chat.clone(), self.kind.clone(), self.anchor)
     }
 }
@@ -582,8 +582,10 @@ pub fn append_new(dir: &Path, lines: &[WindowLine]) -> std::io::Result<usize> {
 }
 
 /// Keys already written by this process (the turn hook reads the file once).
-static SEEN: LazyLock<Mutex<Option<HashSet<(String, String, usize)>>>> =
-    LazyLock::new(|| Mutex::new(None));
+/// A window's identity in the record: chat hash, kind, anchor.
+type Key = (String, String, usize);
+
+static SEEN: LazyLock<Mutex<Option<HashSet<Key>>>> = LazyLock::new(|| Mutex::new(None));
 
 /// At a turn's end: write the chat's newly closed windows, and the weekly
 /// line when one is due. Best-effort, never fails a turn; a test build
