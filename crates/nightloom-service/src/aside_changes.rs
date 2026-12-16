@@ -78,17 +78,27 @@ impl ShellRun {
     /// Item 1292b: whether this call wrote the global file `abs` (last
     /// changed at `mtime`): inside the call's window, and named by its
     /// command — a global file is anyone's, so time alone credits nothing.
-    fn wrote_named(&self, abs: &Path, mtime: u128, finish: u128) -> bool {
+    /// Named means its path from `~/.claude` (`projects/<folder>/memory/x.md`,
+    /// `practices/x.md`, `.claude/CLAUDE.md`), never its base name alone: a
+    /// same-named file in another project's memory is not this call's
+    /// (1292b review must-fix).
+    fn wrote_named(&self, home: &Path, abs: &Path, mtime: u128, finish: u128) -> bool {
         let end = if self.background {
             finish
         } else {
             self.end.unwrap_or(finish)
         };
         let inside = mtime + SLACK >= self.start && mtime <= end + SLACK;
-        inside
-            && abs
-                .file_name()
-                .is_some_and(|n| self.command.contains(n.to_string_lossy().as_ref()))
+        let Ok(rel) = abs.strip_prefix(home.join(".claude")) else {
+            return false;
+        };
+        let rel = rel.to_string_lossy();
+        let needle = if rel == "CLAUDE.md" {
+            ".claude/CLAUDE.md".to_string()
+        } else {
+            rel.into_owned()
+        };
+        inside && !needle.is_empty() && self.command.contains(&needle)
     }
 
     /// Whether this call plausibly wrote `abs`, last changed at `mtime`.
@@ -450,7 +460,7 @@ impl Collector {
                 });
             }
         }
-        if let Some(look) = &globals.seen {
+        if let (Some(look), Some(h)) = (&globals.seen, home) {
             for (abs, l) in &look.files {
                 if seen.contains(abs) {
                     continue;
@@ -458,7 +468,7 @@ impl Collector {
                 if !self
                     .runs
                     .iter()
-                    .any(|(_, r)| r.wrote_named(abs, l.mtime, now))
+                    .any(|(_, r)| r.wrote_named(h, abs, l.mtime, now))
                 {
                     continue;
                 }
@@ -1420,8 +1430,10 @@ mod tests {
     fn a_shell_write_to_a_global_file_needs_the_command_to_name_it() {
         let home = scratch("global-home");
         let mem = home.join(".claude/projects/p/memory");
+        let other = home.join(".claude/projects/q/memory");
         let practices = home.join(".claude/practices");
         std::fs::create_dir_all(&mem).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
         std::fs::create_dir_all(practices.join("logs")).unwrap();
         let mut c = Collector::new();
         bash_open(
@@ -1430,6 +1442,9 @@ mod tests {
             json!({"command": "echo hi >> ~/.claude/projects/p/memory/note.md"}),
         );
         std::fs::write(mem.join("note.md"), "hi\n").unwrap();
+        // Review must-fix: a same-named file in another project's memory,
+        // written meanwhile, is not this call's.
+        std::fs::write(other.join("note.md"), "other project\n").unwrap();
         std::fs::write(practices.join("practices.md"), "other chat\n").unwrap();
         std::fs::write(practices.join("logs/hook.log"), "log\n").unwrap();
         bash_close(&mut c, "1");

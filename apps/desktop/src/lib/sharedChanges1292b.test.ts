@@ -12,6 +12,7 @@ import {
   memoryFolder,
   pendingFor,
   pendingForAside,
+  projectForMemory,
   saveShared,
   setSharing,
   type SharePrefs,
@@ -98,6 +99,18 @@ describe("global file changes reach every chat (item 1292b)", () => {
     expect(pendingFor(n, on, "b1", "pB", 2000)[0]?.changes.map((c) => c.path)).toEqual(["src/a.ts"]);
     // A memory folder no project maps to is not shared at all.
     expect(addShared([], { id: "c", project: "pB", source: "s", sourceName: "S", aside: false, changes: [{ ...memA, memory: "-elsewhere" }], at: 1 }, lookup)).toEqual([]);
+  });
+
+  it("maps a memory folder to a project only when exactly one matches", () => {
+    const one = [{ id: "pA", root: "/Users/me/code/proj-a" }, { id: "pB", root: "/Users/me/code/b" }, { id: "doc", root: null }];
+    expect(projectForMemory(one, "-Users-me-code-proj-a")).toBe("pA");
+    expect(projectForMemory(one, "-Users-me-code-zzz")).toBeNull();
+    // "/x/a-b" and "/x/a/b" encode to the same folder: shared with neither.
+    const clash = [{ id: "p1", root: "/x/a-b" }, { id: "p2", root: "/x/a/b" }];
+    expect(memoryFolder("/x/a-b")).toBe(memoryFolder("/x/a/b"));
+    expect(projectForMemory(clash, "-x-a-b")).toBeNull();
+    const memX: AsideChange = { path: "~/.claude/projects/-x-a-b/memory/m.md", added: 1, removed: null, how: "written", memory: "-x-a-b" };
+    expect(addShared([], { id: "k", project: "p1", source: "s", sourceName: "S", aside: false, changes: [memX], at: 1 }, (f) => projectForMemory(clash, f))).toEqual([]);
   });
 
   it("keeps the global mark through the wire and the store", () => {

@@ -81,6 +81,15 @@ export function memoryFolder(root: string): string {
   return r.replace(/[^A-Za-z0-9]/g, "-");
 }
 
+/** The one project whose root is memory folder `folder`; null when none, or
+ *  when the lossy encoding makes two or more match (1292b review must-fix:
+ *  "/a/b-c" and "/a/b/c" share a folder — guessing could leak one
+ *  project's memory into the other's chats). */
+export function projectForMemory(projects: readonly { id: string; root: string | null }[], folder: string): string | null {
+  const hits = projects.filter((p) => !!p.root && memoryFolder(p.root) === folder);
+  return hits.length === 1 ? hits[0].id : null;
+}
+
 /** A change kept for `project`'s other chats, and (item 1292b) its global
  *  files for every chat as a note of their own (`id` + `GLOBAL_SUFFIX`),
  *  and its project-memory files for the project `memoryProject` maps their
