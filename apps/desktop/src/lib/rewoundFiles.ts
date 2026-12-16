@@ -16,6 +16,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import type { SessionEvent } from "./types";
+import { isCommandCall } from "./agentCommands";
 
 /** How a file was written: made by the turn, changed by it, or named by a
  *  shell command that looks like it wrote there. */
@@ -222,10 +223,11 @@ export function rewoundWrites(events: SessionEvent[], live: boolean[], to: numbe
         if (!path) continue;
         const created = b.name === "Write" && r !== undefined && /^File created/i.test(r.content);
         note(path, created ? "created" : "edited", b.name);
-      } else if (b.name === "Bash") {
+      } else if (isCommandCall(b.name)) {
+        // Item 1302b: any engine's command (ChatGPT's and Gemini's `shell` too).
         const cmd = inputCommand(b.input);
         if (!cmd) continue;
-        for (const p of shellTargets(cmd)) note(p, "shell", "Bash");
+        for (const p of shellTargets(cmd)) note(p, "shell", b.name);
       }
     }
   }

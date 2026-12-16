@@ -521,7 +521,8 @@ fn approval_line(name: &str) -> String {
         .and_then(|rest| rest.split_once("__").map(|(_, tool)| tool))
         .unwrap_or(name);
     let what = match bare {
-        "Bash" => "run a command".to_string(),
+        // Item 1302b: any engine's command (ChatGPT's and Gemini's `shell`).
+        n if crate::terminal_read::agent::is_command_tool(n) => "run a command".to_string(),
         "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "write_file" | "edit_file" => {
             "change a file".to_string()
         }
@@ -876,6 +877,11 @@ mod tests {
     fn the_approval_sentence_names_the_want_not_the_input() {
         assert_eq!(
             approval_line("Bash"),
+            "I need your OK to run a command — it's on your screen."
+        );
+        // Item 1302b: ChatGPT's and Gemini's command is a command too.
+        assert_eq!(
+            approval_line("shell"),
             "I need your OK to run a command — it's on your screen."
         );
         assert_eq!(
