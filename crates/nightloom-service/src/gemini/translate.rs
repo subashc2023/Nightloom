@@ -33,6 +33,17 @@ pub fn ask_result_args(call: &Value) -> Option<&Value> {
         .then(|| raw.get("Arguments").unwrap_or(&Value::Null))
 }
 
+/// Item 1275: whether a call agy asks about is one of Nightloom's own
+/// read-only tools (the terminal readers, a poll), read as
+/// [`ask_engine_args`] reads a call: it runs without a card.
+pub fn own_read(call: &Value) -> bool {
+    call.get("rawInput")
+        .or_else(|| call.get("args"))
+        .is_some_and(|raw| {
+            crate::agent::ask_engine::is_own_read(text(raw, "ServerName"), text(raw, "ToolName"))
+        })
+}
+
 /// A tool call's row name: ACP's `kind` on the names the window already
 /// draws for Codex (a command, a file change, a web search); anything else
 /// is its own `name`, else its kind, else `tool`.
