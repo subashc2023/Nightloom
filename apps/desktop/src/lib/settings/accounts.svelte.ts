@@ -124,19 +124,50 @@ async function readCodex(): Promise<void> {
   );
 }
 
+/** Item 1326: Gemini's read asks `agy acp` (start, greet, an empty session, close it: ~1–2 s, up to the
+ *  backend's own 10 s version + 20 s greeting + 15 s request limits), so it gets longer than the others. */
+export const GEMINI_DEADLINE_MS = 45_000;
+
 async function readGemini(): Promise<void> {
   await geminiGuard.run(
-    () => api.geminiStatus(),
-    (r) => (accounts.gemini = r),
+    () => api.geminiAccountStatus(),
+    (r) => {
+      accounts.gemini = r;
+      if (r.at === "read" && r.status.signed_in === true && accounts.geminiPhase !== "idle") {
+        accounts.geminiPhase = "idle";
+        stopGeminiPoll();
+      }
+    },
+    GEMINI_DEADLINE_MS,
   );
+}
+
+let geminiPoll: ReturnType<typeof setTimeout> | null = null;
+
+/** Item 1326: while Gemini's sign-in terminal is open, ask again every few seconds, so the row turns
+ *  Signed in when he finishes there (each ask is one short `agy acp`, no prompt). */
+function pollGemini(started: number): void {
+  stopGeminiPoll();
+  geminiPoll = setTimeout(async () => {
+    geminiPoll = null;
+    await readGemini();
+    const s = accounts.gemini;
+    if (s.at === "read" && s.status.signed_in === true) return;
+    if (accounts.geminiPhase === "typed" && Date.now() - started < SIGN_IN_POLL_LIMIT_MS) pollGemini(started);
+  }, SIGN_IN_POLL_MS);
+}
+
+export function stopGeminiPoll(): void {
+  if (geminiPoll) clearTimeout(geminiPoll);
+  geminiPoll = null;
 }
 
 /** Item 1125: Gemini's Sign in — a terminal tab running the Antigravity CLI, which signs in with Google
  *  interactively (`agy acp --login` wants a pasted code, so the CLI's own screen is the honest route). */
 async function geminiSignIn(): Promise<void> {
   accounts.geminiPhase = "opening";
-  await readGemini();
-  const s = accounts.gemini.at === "read" ? accounts.gemini.status : null;
+  // Item 1326: the binary from the quick install read (the signed-in ask takes a second or two).
+  const s = await api.geminiStatus().catch(() => null);
   if (!s?.installed || !s.binary) {
     accounts.geminiPhase = "idle";
     accounts.errors.gemini = "Could not find the Antigravity CLI to sign in with. Press Check again.";
@@ -156,6 +187,7 @@ async function geminiSignIn(): Promise<void> {
     return;
   }
   accounts.geminiPhase = "typed";
+  pollGemini(Date.now());
 }
 
 /** Read every status. `explicit` (Check again) clears the last failure's words and shows the button busy. */
@@ -301,17 +333,18 @@ export async function signInTo(id: AccountId): Promise<void> {
 
 /** Sign out, after his confirm. Refused while a reply runs (the button is off then too). */
 export async function signOutOf(id: AccountId): Promise<void> {
-  // Item 1125: Gemini has no sign-out Nightloom can run (its button is greyed).
-  if (id === "gemini") return;
   if (accounts.working[id] !== null || turnsRunning()) return;
   accounts.working[id] = "sign-out";
   accounts.errors[id] = null;
   try {
+    // Item 1326: Gemini signs out through ACP `logout` (its button shows only when the CLI offers it).
     const logout =
       id === "claude"
         ? () => api.claudeAuthLogout(auth.binary)
-        : () => api.codexSignOut();
-    const recheck = id === "claude" ? readClaude : readCodex;
+        : id === "gemini"
+          ? () => api.geminiSignOut()
+          : () => api.codexSignOut();
+    const recheck = id === "claude" ? readClaude : id === "gemini" ? readGemini : readCodex;
     accounts.errors[id] = await signOutThenCheck(id, logout, recheck);
   } finally {
     accounts.working[id] = null;

@@ -2481,6 +2481,8 @@ export interface GeminiStatus {
   binary: string | null;
   version: string | null;
   signed_in: boolean | null;
+  /** Item 1326: the CLI offers ACP `logout` (filled by `gemini_account_status` only). */
+  can_sign_out?: boolean;
   install_hint: string;
 }
 

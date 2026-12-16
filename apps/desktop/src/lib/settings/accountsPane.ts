@@ -410,7 +410,7 @@ export async function signOutThenCheck(
   } catch (e) {
     error = errorSentence(
       e,
-      `Signing out of ${id === "claude" ? "Claude" : "ChatGPT"}`,
+      `Signing out of ${id === "claude" ? "Claude" : id === "gemini" ? "Gemini" : "ChatGPT"}`,
     );
   }
   await recheck();
@@ -421,23 +421,25 @@ export async function signOutThenCheck(
 
 /** Why Sign in is greyed before the CLI is installed (blocker 2469 held: Nightloom does not install it). */
 export const GEMINI_INSTALL_FIRST = "Install the Antigravity CLI first\nNightloom does not install it";
-/** Why Sign out is greyed: the CLI documents no sign-out command. */
-export const GEMINI_SIGN_OUT_OFF = "Sign out from the Antigravity CLI itself\nIt has no sign-out command Nightloom can run";
+/** Item 1326: an Antigravity CLI that offers no ACP `logout` gets no Sign out button (a dead one confused
+ *  him); this line says how instead. */
+export const GEMINI_SIGN_OUT_OFF =
+  "This Antigravity CLI has no sign-out Nightloom can run; update it (or sign out in the Antigravity app) to sign out.";
 
 /** The line Gemini's Sign in types: the CLI itself, which signs in interactively with Google. */
 export function geminiSignInCommand(binary: string): string {
   return shellQuote(binary);
 }
 
-/** The Gemini row (Antigravity CLI, `gemini_status`). `signed_in` is never read (no read-only check exists
- *  without starting a session), so an installed CLI says "Installed" and a signed-out chat says so itself. */
+/** The Gemini row (Antigravity CLI, `gemini_account_status`). Item 1326: `signed_in` is read (ACP, no
+ *  prompt) — Signed in shows Sign out alone (when the CLI can), Signed out shows Sign in, and an answer
+ *  that could not be read says "Not checked yet" with Sign in still there. */
 export function geminiRow(i: RowInput<GeminiStatus>): RowModel {
   const name = "Gemini";
   const via = "Antigravity";
   if (i.read.at === "checking") return checking("gemini", name, via);
   if (i.read.at === "failed") return failed("gemini", name, via, i.error);
   const s = i.read.status;
-  const signOut: ActionModel = { id: "sign-out", label: "Sign out", disabled: true, tip: GEMINI_SIGN_OUT_OFF };
   if (!s.installed) {
     return {
       id: "gemini",
@@ -450,6 +452,25 @@ export function geminiRow(i: RowInput<GeminiStatus>): RowModel {
       install: [],
     };
   }
+  if (s.signed_in === true) {
+    const canOut = s.can_sign_out === true;
+    return {
+      id: "gemini",
+      name,
+      via,
+      state: "Signed in",
+      tone: "ok",
+      actions: canOut ? [signOutAction(i.running, i.working, "Gemini")] : [],
+      hint:
+        i.error ??
+        (!canOut
+          ? GEMINI_SIGN_OUT_OFF
+          : i.running
+            ? `${RUNNING_REASON} — sign out when it ends.`
+            : null),
+      install: [],
+    };
+  }
   const line = geminiSignInCommand(s.binary ?? "agy");
   const opening = i.working === "sign-in" || i.phase === "opening";
   const signIn: ActionModel = {
@@ -458,20 +479,23 @@ export function geminiRow(i: RowInput<GeminiStatus>): RowModel {
     disabled: i.working !== null || i.phase === "opening",
     tip: `Opens a terminal tab running ${line}\nIt signs in with Google`,
   };
+  const known = s.signed_in === false;
   const hint =
     i.error ??
     (i.phase === "typed"
-      ? "Finish in the terminal tab (close Settings to see it). A signed-out Gemini chat says so when it runs."
+      ? "Finish in the terminal tab (close Settings to see it). This row updates when you are signed in."
       : i.phase === "failed"
         ? `Could not open a terminal. In any terminal, run: ${line}`
-        : "Nightloom cannot tell whether Gemini is signed in until a chat runs; a signed-out chat says so. Sign in opens a terminal tab running the CLI.");
+        : known
+          ? "Sign in opens a terminal tab running the Antigravity CLI; it signs in with Google."
+          : "Nightloom could not ask the Antigravity CLI whether you are signed in. Press Check again.");
   return {
     id: "gemini",
     name,
     via,
-    state: s.version ? `Installed · ${s.version}` : "Installed",
-    tone: "muted",
-    actions: [signIn, signOut],
+    state: known ? "Signed out" : "Not checked yet",
+    tone: known ? "warn" : "muted",
+    actions: [signIn],
     hint,
     install: [],
   };
