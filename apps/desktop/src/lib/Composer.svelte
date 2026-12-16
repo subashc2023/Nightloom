@@ -210,6 +210,7 @@
     removeAttachment,
     requeueFront,
     releaseCompactWaits,
+    frontCompactWait,
     restoreDraft,
     setDraftAttachments,
     restoreComments,
@@ -3156,10 +3157,15 @@
       releasing = true;
       void (async () => {
         try {
+          // Full review (mac-ui #2): ~~`drain(true)` on the queue as it stood~~ — that sent the head, held by a Stop or
+          // a wrap-up or not. Only what this compaction held goes: its first row, moved to the head, then sent; the
+          // rest it held wait behind as ordinary held messages; nothing else is sent unasked.
+          const first = frontCompactWait(k);
           releaseCompactWaits(k);
           // The compacted transcript is read before the message goes into it.
           if (chat && compacting[chat]?.stage === "done") await reloadChat(chat).catch(() => {});
-          await drain(true);
+          // The chat's box and an aside's alike (`drain` sends an aside's head by `asideDrain`).
+          if (first !== null && readDraft(k).queue[0]?.id === first) await drain(true);
         } finally {
           releasing = false;
         }

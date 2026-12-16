@@ -25,9 +25,11 @@ const { compacting } = await import("./compactCc.svelte");
 const { busyActing } = await import("./busySwap.svelte");
 const { offerKey } = await import("./busySwap");
 const { compactHolds, holds, noteHold, HOLD_STALE_MS } = await import("./compactHold.svelte");
-const remoteSrc = (await import("./remoteHandlers.ts?raw")).default as string;
-const asidesSrc = (await import("./state/asides.svelte.ts?raw")).default as string;
-const busyRs = (await import("../../src-tauri/src/busy_stretch.rs?raw")).default as string;
+// ~~remoteHandlers.ts / state/asides.svelte.ts / busy_stretch.rs read as text~~ — full review 2026-12-16 (mac-ui #3):
+// the item-980 class; the phone's refusal is asserted by calling `runAsideOp`, the Composer's release by mounting it
+// (compactRelease1299.dom.test.ts). Rust's "the busy-stretch summary emits no hold" is Rust's own to test.
+const { runAsideOp } = await import("./remoteHandlers");
+const { ASIDE_COMPACTING } = await import("./compactHold.svelte");
 
 const CHAT = "chat-1299";
 const sendAgent = vi.mocked(api.sendAgent);
@@ -100,28 +102,33 @@ describe("1299: what holds a send", () => {
     busyActing[offerKey(CHAT, null)] = true;
     expect(compactHolds(CHAT)).toBe(true);
   });
-
-  it("the busy-stretch summary made unseen does not hold (a send is meant to cancel it, item 1271)", () => {
-    const look = busyRs.slice(busyRs.indexOf("pub fn look("), busyRs.indexOf("/// Drop a held summary"));
-    expect(look).not.toContain("emit_hold(");
-  });
 });
 
 describe("1299: the held row", () => {
-  it("keeps its mark across a restart, and loses it when the compaction ends", () => {
+  it("comes back from a restart as an ordinary held message (never sent by itself), and loses its mark when the compaction ends", () => {
     const key = openChatKey();
     enqueueMessage(key, "held", [], [], true);
     enqueueMessage(key, "ordinary", []);
     const raw = serializeDrafts(drafts);
     const back = loadDrafts({ getItem: () => raw });
-    expect(back[key]!.queue.map((q) => q.compactWait ?? false)).toEqual([true, false]);
+    // Full review (mac-ui nit 8): ~~`[true, false]`~~ — the compaction it waited on is gone with the run.
+    expect(back[key]!.queue.map((q) => q.text)).toEqual(["held", "ordinary"]);
+    expect(back[key]!.queue.map((q) => q.compactWait ?? false)).toEqual([false, false]);
     expect(releaseCompactWaits(key)).toBe(true);
     expect(readDraft(key).queue.some((q) => q.compactWait)).toBe(false);
     expect(releaseCompactWaits(key)).toBe(false);
   });
 
-  it("the phone's aside refuses a pinned aside being compacted, keeping his words (source)", () => {
-    expect(remoteSrc).toContain("compactHolds(here, a.uid)");
+  it("the phone's aside refuses a pinned aside being compacted, named or not, keeping his words", async () => {
+    app.connection = { engine: "claude-code", provider: "claude-code", model: "m", tools: [] } as never;
+    const t = { seq: 7, question: "q", partial: "a", answer: "a", error: null, cancelled: false, cacheRead: 0 };
+    const pinned = { id: 31, uid: "uid-a", quote: null, draft: false, turns: [t], anchor: null };
+    app.asides = [pinned] as never;
+    noteHold(CHAT, "uid-a", true);
+    await expect(runAsideOp(CHAT, "p1", { text: "more", thread: 31 } as never)).rejects.toThrow(ASIDE_COMPACTING);
+    await expect(runAsideOp(CHAT, "p1", { text: "more" } as never)).rejects.toThrow(ASIDE_COMPACTING);
+    expect(pinned.turns).toHaveLength(1);
+    app.asides = [];
   });
 
   it("1299b: one thread rule — askAside and the phone's thread-less aside both read composerAsideThread", () => {
@@ -134,7 +141,5 @@ describe("1299: the held row", () => {
     app.asides = [{ ...answered, turns: [t("", null)] }] as never;
     expect(st.composerAsideThread()).toBeNull();
     app.asides = [];
-    expect(remoteSrc).toContain("const on = composerAsideThread();");
-    expect(asidesSrc).toContain("composerAsideThread() : null;");
   });
 });
