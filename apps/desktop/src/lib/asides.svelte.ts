@@ -18,7 +18,7 @@ import { adoptVersionAsides } from "./state/asides.svelte";
 import type { Aside } from "./state.svelte";
 import { asideDraftKey, cleanAsideName, isPrivateChat, markChatMode, saveAsides, setAsideHeld } from "./asides";
 import { drafts } from "./drafts.svelte";
-import { setMemoryProject, setNoteSkip } from "./asideNotes.svelte";
+import { initAwayPending, setMemoryProject, setNoteSkip } from "./asideNotes.svelte";
 import { projectForMemory } from "./sharedChanges";
 import { setDismissSkip } from "./askDismiss.svelte";
 import { chatOfDismissKey } from "./askDismiss";
@@ -174,6 +174,8 @@ if (typeof window !== "undefined") {
       untrack(adoptVersionAsides);
     });
   });
+  // Item 1315: the change strip's events from Away (his ×, the phone's sends).
+  initAwayPending();
   // Item 1044, phase 2: a sync pass brought aside exchanges down for these chats.
   setAwayFoldedHook(schedule);
   void listen<{ chats: string[] }>("away-asides", (e) => {

@@ -32,6 +32,8 @@ pub mod home_pages;
 pub mod lease;
 pub mod manifest;
 pub mod mirror;
+/// Item 1315: the change strip on Away, both ways.
+pub mod pending;
 pub mod pull;
 pub mod push;
 pub mod watch;
@@ -75,6 +77,7 @@ pub const FORK_REASON: &str = "away";
 /// <home>/mirror/knowledge/…                       the vault
 /// <home>/mirror/projects.json                     the marked projects
 /// <home>/mirror/model-list.json                   the Mac's model list
+/// <home>/mirror/pending-changes.json              the change strip's stores (1315)
 /// <home>/mirror/projects/<id>/AGENTS.md           a project's memory
 /// <home>/mirror/projects/<id>/sessions/<c>.jsonl  its chat logs
 /// <home>/mirror/unfiled/sessions/<c>.jsonl        no-project chat logs
@@ -169,6 +172,8 @@ impl Layout {
         let parts: Vec<&str> = rel.split('/').collect();
         match parts.as_slice() {
             ["AGENTS.md"] | ["projects.json"] | ["model-list.json"] => true,
+            // Item 1315: the change strip's stores, cut for the mirror.
+            [pending::MIRROR_FILE] => true,
             ["knowledge", _, ..] => true,
             ["projects", _, "AGENTS.md"] => true,
             ["projects", _, "sessions", name] | ["unfiled", "sessions", name] => {

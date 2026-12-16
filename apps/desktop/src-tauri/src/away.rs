@@ -626,6 +626,21 @@ async fn pass(app: &AppHandle, away: &Away, url: &str, pull_too: bool) -> Result
         Ok(_) => {}
         Err(_) => summary.push_str(", asides not brought down this time"),
     }
+    // Item 1315: the change strip's events on Away (his ×, the phone's
+    // sends' notes, its copies of Mac chats), into the inbox; the window
+    // applies each once. Best effort, like the asides.
+    match sync::pending::exchange(&client, &config).await {
+        Ok(t) if t.new > 0 => {
+            summary.push_str(&format!(
+                ", {} change-strip event{} came down",
+                t.new,
+                if t.new == 1 { "" } else { "s" }
+            ));
+            let _ = app.emit("away-pending-changes", serde_json::json!({ "new": t.new }));
+        }
+        Ok(_) => {}
+        Err(_) => summary.push_str(", change strip not synced this time"),
+    }
     // Item 1179: Home's scan pages, both ways (the morning's scan ran on
     // whichever machine held the lease). Best effort, like the asides.
     match sync::home_pages::exchange(&client, &config).await {
@@ -733,6 +748,31 @@ pub async fn away_sync_now(app: AppHandle) -> Result<AwayStatus, String> {
     }
     let _ = run_pass(&app, true).await;
     Ok(status_of(&app).await)
+}
+
+/// Item 1315: the window's pending-change stores (other chats' changes,
+/// its asides' own), whole, so the push takes them to Away
+/// (`sync::pending::for_mirror` cuts them first). Pushed soon after when a
+/// chat is marked.
+#[tauri::command]
+pub async fn away_pending_store(app: AppHandle, store: serde_json::Value) -> Result<(), String> {
+    let config = config().ok_or("no home folder")?;
+    crate::blocking(move || {
+        sync::pending::write_mac_file(&config, &store).map_err(|e| e.to_string())
+    })
+    .await?;
+    after_change(&app);
+    Ok(())
+}
+
+/// Item 1315: the events taken down from Away (his × and the phone's
+/// sends there); the window applies each once.
+#[tauri::command]
+pub async fn away_pending_inbox() -> Result<Vec<sync::pending::Event>, String> {
+    let Some(config) = config() else {
+        return Ok(Vec::new());
+    };
+    crate::blocking(move || Ok::<_, String>(sync::pending::read_inbox(&config))).await
 }
 
 /// Mark a project "available away", or unmark it — through the app's own

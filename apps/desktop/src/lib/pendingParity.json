@@ -1,0 +1,319 @@
+{
+ "now": 1000000000,
+ "store": {
+  "shared": [
+   {
+    "id": "n1",
+    "project": "p1",
+    "source": "A",
+    "sourceName": "BlueDot",
+    "aside": false,
+    "changes": [
+     {
+      "path": "src/a.ts",
+      "added": 3,
+      "removed": 1,
+      "how": "edited"
+     }
+    ],
+    "at": 999990000,
+    "told": [
+     "C"
+    ],
+    "dropped": {}
+   },
+   {
+    "id": "n2:global",
+    "project": "*global*",
+    "source": "B",
+    "sourceName": "",
+    "aside": true,
+    "changes": [
+     {
+      "path": "~/.claude/CLAUDE.md",
+      "added": null,
+      "removed": null,
+      "how": "shell",
+      "global": true
+     },
+     {
+      "path": "~/.claude/practices/x.md",
+      "added": 10,
+      "removed": null,
+      "how": "written",
+      "global": true
+     }
+    ],
+    "at": 999991000,
+    "told": [],
+    "dropped": {
+     "C": [
+      "~/.claude/practices/x.md"
+     ]
+    }
+   },
+   {
+    "id": "n3",
+    "project": "p2",
+    "source": "D",
+    "sourceName": "Other",
+    "aside": false,
+    "changes": [
+     {
+      "path": "b.md",
+      "added": null,
+      "removed": null,
+      "how": "deleted"
+     }
+    ],
+    "at": 999992000,
+    "told": [],
+    "dropped": {}
+   },
+   {
+    "id": "n4",
+    "project": "p1",
+    "source": "A",
+    "sourceName": "BlueDot",
+    "aside": false,
+    "changes": [
+     {
+      "path": "old.md",
+      "added": null,
+      "removed": null,
+      "how": "edited"
+     }
+    ],
+    "at": 300000000,
+    "told": [],
+    "dropped": {}
+   },
+   {
+    "id": "n5",
+    "project": "p1",
+    "source": "Z",
+    "sourceName": "Wide",
+    "aside": false,
+    "changes": [
+     {
+      "path": "w, x.md",
+      "added": null,
+      "removed": null,
+      "how": "written"
+     }
+    ],
+    "at": 999993000,
+    "told": [],
+    "dropped": {}
+   }
+  ],
+  "prefs": {
+   "off": [
+    "E"
+   ],
+   "since": {
+    "F": 999991500
+   }
+  },
+  "own": {
+   "C": [
+    {
+     "id": "u1:0",
+     "question": "  what   is this thing doing with the very long question text that goes well past sixty",
+     "changes": [
+      {
+       "path": "x.txt",
+       "added": 1,
+       "removed": 2,
+       "how": "edited"
+      }
+     ],
+     "at": 999995000
+    }
+   ],
+   "E": [
+    {
+     "id": "u2:1",
+     "question": "short",
+     "changes": [
+      {
+       "path": "e.txt",
+       "added": null,
+       "removed": null,
+       "how": "shell"
+      }
+     ],
+     "at": 999995000
+    }
+   ]
+  }
+ },
+ "cases": [
+  {
+   "chat": "C",
+   "project": "p1"
+  },
+  {
+   "chat": "G",
+   "project": "p1"
+  },
+  {
+   "chat": "E",
+   "project": "p1"
+  },
+  {
+   "chat": "F",
+   "project": "p1"
+  },
+  {
+   "chat": "A",
+   "project": "p1"
+  },
+  {
+   "chat": "H",
+   "project": null
+  }
+ ],
+ "expected": [
+  {
+   "chat": "C",
+   "project": "p1",
+   "rows": [
+    {
+     "kind": "own",
+     "recipient": "C",
+     "id": "u1:0",
+     "from": "aside \"what is this thing doing with the very long question text t…\"",
+     "path": "x.txt"
+    },
+    {
+     "kind": "shared",
+     "recipient": "C",
+     "id": "n2:global",
+     "from": "an aside of chat \"another chat\"",
+     "path": "~/.claude/CLAUDE.md"
+    },
+    {
+     "kind": "shared",
+     "recipient": "C",
+     "id": "n5",
+     "from": "chat \"Wide\"",
+     "path": "w, x.md"
+    }
+   ],
+   "text": "<nightloom-aside-changes>\nNightloom note: since your last turn, an aside the user asked beside this chat and other chats in this project changed files:\n- aside \"what is this thing doing with the very long question text t…\": `x.txt` (+1 −2)\n- an aside of chat \"another chat\" changed: `~/.claude/CLAUDE.md` (changed by a shell command)\n- chat \"Wide\" changed: `w, x.md` (written whole)\nRe-read these before relying on their earlier contents.\n</nightloom-aside-changes>"
+  },
+  {
+   "chat": "G",
+   "project": "p1",
+   "rows": [
+    {
+     "kind": "shared",
+     "recipient": "G",
+     "id": "n1",
+     "from": "chat \"BlueDot\"",
+     "path": "src/a.ts"
+    },
+    {
+     "kind": "shared",
+     "recipient": "G",
+     "id": "n2:global",
+     "from": "an aside of chat \"another chat\"",
+     "path": "~/.claude/CLAUDE.md"
+    },
+    {
+     "kind": "shared",
+     "recipient": "G",
+     "id": "n2:global",
+     "from": "an aside of chat \"another chat\"",
+     "path": "~/.claude/practices/x.md"
+    },
+    {
+     "kind": "shared",
+     "recipient": "G",
+     "id": "n5",
+     "from": "chat \"Wide\"",
+     "path": "w, x.md"
+    }
+   ],
+   "text": "<nightloom-aside-changes>\nNightloom note: since your last turn, other chats in this project changed files:\n- chat \"BlueDot\" changed: `src/a.ts` (+3 −1)\n- an aside of chat \"another chat\" changed: `~/.claude/CLAUDE.md` (changed by a shell command), `~/.claude/practices/x.md` (written whole, 10 lines)\n- chat \"Wide\" changed: `w, x.md` (written whole)\nRe-read these before relying on their earlier contents.\n</nightloom-aside-changes>"
+  },
+  {
+   "chat": "E",
+   "project": "p1",
+   "rows": [
+    {
+     "kind": "own",
+     "recipient": "E",
+     "id": "u2:1",
+     "from": "aside \"short\"",
+     "path": "e.txt"
+    }
+   ],
+   "text": "<nightloom-aside-changes>\nNightloom note: since your last turn, an aside the user asked beside this chat changed files:\n- aside \"short\": `e.txt` (changed by a shell command)\nRe-read these before relying on their earlier contents.\n</nightloom-aside-changes>"
+  },
+  {
+   "chat": "F",
+   "project": "p1",
+   "rows": [
+    {
+     "kind": "shared",
+     "recipient": "F",
+     "id": "n5",
+     "from": "chat \"Wide\"",
+     "path": "w, x.md"
+    }
+   ],
+   "text": "<nightloom-aside-changes>\nNightloom note: since your last turn, other chats in this project changed files:\n- chat \"Wide\" changed: `w, x.md` (written whole)\nRe-read these before relying on their earlier contents.\n</nightloom-aside-changes>"
+  },
+  {
+   "chat": "A",
+   "project": "p1",
+   "rows": [
+    {
+     "kind": "shared",
+     "recipient": "A",
+     "id": "n2:global",
+     "from": "an aside of chat \"another chat\"",
+     "path": "~/.claude/CLAUDE.md"
+    },
+    {
+     "kind": "shared",
+     "recipient": "A",
+     "id": "n2:global",
+     "from": "an aside of chat \"another chat\"",
+     "path": "~/.claude/practices/x.md"
+    },
+    {
+     "kind": "shared",
+     "recipient": "A",
+     "id": "n5",
+     "from": "chat \"Wide\"",
+     "path": "w, x.md"
+    }
+   ],
+   "text": "<nightloom-aside-changes>\nNightloom note: since your last turn, other chats in this project changed files:\n- an aside of chat \"another chat\" changed: `~/.claude/CLAUDE.md` (changed by a shell command), `~/.claude/practices/x.md` (written whole, 10 lines)\n- chat \"Wide\" changed: `w, x.md` (written whole)\nRe-read these before relying on their earlier contents.\n</nightloom-aside-changes>"
+  },
+  {
+   "chat": "H",
+   "project": null,
+   "rows": [
+    {
+     "kind": "shared",
+     "recipient": "H",
+     "id": "n2:global",
+     "from": "an aside of chat \"another chat\"",
+     "path": "~/.claude/CLAUDE.md"
+    },
+    {
+     "kind": "shared",
+     "recipient": "H",
+     "id": "n2:global",
+     "from": "an aside of chat \"another chat\"",
+     "path": "~/.claude/practices/x.md"
+    }
+   ],
+   "text": "<nightloom-aside-changes>\nNightloom note: since your last turn, other chats in this project changed files:\n- an aside of chat \"another chat\" changed: `~/.claude/CLAUDE.md` (changed by a shell command), `~/.claude/practices/x.md` (written whole, 10 lines)\nRe-read these before relying on their earlier contents.\n</nightloom-aside-changes>"
+  }
+ ]
+}

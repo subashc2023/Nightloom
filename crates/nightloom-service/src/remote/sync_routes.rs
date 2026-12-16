@@ -16,6 +16,7 @@
 //! | `POST /sync/ack` | `{chats}`: these are on the Mac now |
 //! | `POST /sync/lease` | `{job, due}`: may the Mac run it (item 781, `sync::lease`) |
 //! | `POST /sync/jobs` | the Mac's away jobs, whole (item 781) |
+//! | `GET /sync/pending/events` | the change strip's events here (item 1315, `sync::pending`) |
 //!
 //! Every request here marks the Mac as heard from ([`crate::sync::lease::mac_seen`]).
 
@@ -73,6 +74,8 @@ where
                 .post(post_home_feed)
                 .layer(DefaultBodyLimit::max(MANIFEST_LIMIT)),
         )
+        // Item 1315: the change strip's events here (drops, tells, copies).
+        .route("/sync/pending/events", get(pending_events))
         // Item 1044, phase 2: the asides asked on this server.
         .route("/sync/asides", get(aside_outbox))
         .route("/sync/asides/{chat}", get(aside_doc))
@@ -237,6 +240,22 @@ async fn aside_doc(State(sync): State<Arc<SyncServer>>, Path(chat): Path<String>
 
 async fn home_pages(State(sync): State<Arc<SyncServer>>) -> Response {
     match blocking(move || sync.home_pages().map_err(io_failure)).await {
+        Ok(rows) => Json(rows).into_response(),
+        Err(r) => *r,
+    }
+}
+
+/// Item 1315: the change strip's events of the last week, oldest first.
+async fn pending_events(State(sync): State<Arc<SyncServer>>) -> Response {
+    let state = sync.layout().state();
+    match blocking(move || {
+        Ok(crate::sync::pending::server_events(
+            &state,
+            crate::sync::pending::now_ms(),
+        ))
+    })
+    .await
+    {
         Ok(rows) => Json(rows).into_response(),
         Err(r) => *r,
     }
