@@ -112,6 +112,8 @@ type Tab = { name: string; rows: string[][]; origin: { row: number; col: number 
 
 /** Write `values` into a tab's grid at (row, col) of the sheet, growing it as needed. */
 function place(t: Tab, values: string[][], row: number, col: number): void {
+  // A write far above or left of what is known is dropped, not padded for (bounded memory).
+  if (t.origin.row - row > MAX_ROWS || t.origin.col - col > MAX_COLS) return;
   // A write above or left of what is known moves the grid's corner there.
   if (row < t.origin.row) {
     t.rows = [...Array.from({ length: t.origin.row - row }, () => []), ...t.rows];

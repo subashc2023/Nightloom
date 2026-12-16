@@ -162,7 +162,12 @@ fn delimited(sheet: &Sheet, kind: Kind) -> String {
         let cells: Vec<String> = row
             .iter()
             .map(|v| {
-                let t = text(v);
+                let mut t = text(v);
+                // A text cell that would run as a formula in a spreadsheet app gets a
+                // leading ' (formulas are for .xlsx only). Numbers are not touched.
+                if matches!(v, Value::String(_)) && t.starts_with(['=', '+', '-', '@']) {
+                    t.insert(0, '\'');
+                }
                 if kind == Kind::Tsv {
                     t.replace(['\t', '\r', '\n'], " ")
                 } else {
@@ -541,8 +546,8 @@ impl Tool for MakeSheet {
                  the real file to open. Use it whenever they ask for a spreadsheet, a table as a \
                  file, or an export; no package or script is needed. An .xlsx gets a bold frozen \
                  header row, sized columns and one tab per sheet; numbers stay numbers, true/false \
-                 are booleans, a string starting with = is a formula (e.g. \"=SUM(B2:B9)\"), null \
-                 is a blank cell. The path is relative to this chat's folder; an existing file is \
+                 are booleans, a string starting with = is a formula in an .xlsx only (e.g. \"=SUM(B2:B9)\"; in a \
+                 .csv or .tsv it stays text), null is a blank cell. The path is relative to this chat's folder; an existing file is \
                  kept unless replace is true."
                 .into(),
             input_schema: json!({
@@ -701,6 +706,12 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join("p.tsv")).unwrap(),
             "name\tnote\r\nAna\tsays \"hi\", twice\r\nBo\tline break\r\n"
+        );
+        let rows = json!([["=1+1", "+x", "-y", "@z", -5, "ok"]]);
+        make(&root, &store, "f.csv", &one(rows), false, None).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("f.csv")).unwrap(),
+            "'=1+1,'+x,'-y,'@z,-5,ok\r\n"
         );
         let err = make(
             &root,
