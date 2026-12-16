@@ -373,6 +373,8 @@ pub async fn run_agent_turn(
     {
         crate::compact_telemetry::record(&crate::compact_telemetry::Line::Turn(line));
     }
+    // Item 1298: the chat's newly closed outcome windows (counts only).
+    crate::compact_outcomes::record(session, chat_id);
     result
 }
 
