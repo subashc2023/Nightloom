@@ -149,6 +149,17 @@ describe("1297c: the sheet draws the chat's pieces", () => {
     expect(target.querySelector(".as-problem")).toBeNull();
   });
 
+  it("one Stop while it answers: the sheet's, or the wait card's when that card is up (1285's two Stops)", () => {
+    const { target } = sheet({ ...asking, answer: "so far" });
+    expect(target.querySelectorAll("[data-aside-stop]")).toHaveLength(1);
+    unmount(app!);
+    app = null;
+    document.body.innerHTML = "";
+    const card = sheet({ ...asking, answer: "so far" }, { stopOnCard: true });
+    expect(card.target.querySelectorAll("[data-aside-stop]")).toHaveLength(0);
+    expect(card.target.querySelector(".as-live")).not.toBeNull();
+  });
+
   it("earlier asides get the line, sent files and Changes too", () => {
     const past = [{ seq: 1, question: "q", answer: "a", thread: "Open card", tools, figures: { model: "claude-haiku-5-5", usage: { input_tokens: 1, output_tokens: 30 } } }];
     const { target, seen } = sheet(null, { past });

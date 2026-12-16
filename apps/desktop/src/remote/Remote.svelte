@@ -4555,6 +4555,11 @@
   {/if}
 {/snippet}
 
+{#snippet asideBudget()}
+  <!-- Item 1297c: the chat's 85% stop card in the aside sheet while a call waits at the line. -->
+  {#if heldHere}{@render budgetCardView(heldHere)}{/if}
+{/snippet}
+
 {#snippet asideCard()}
   <!-- Item 1217 + 1228: the card the phone's aside waits on, in full — the chat's own card (asides mirror the chat); its
        answer goes to the aside alone (the Mac's `resolveAsideApproval`). -->
@@ -5823,6 +5828,14 @@
             oncopy={copy}
             {toolBox}
             waitCard={asideCard}
+            stopOnCard={!!asideBg}
+            {sentChips}
+            changes={changesRow}
+            replyHead={fil ? replyHead : undefined}
+            model={lastModel}
+            limitCard={asideLimitCard}
+            budget={heldHere ? asideBudget : undefined}
+            {ctxLimit}
           >
             {#snippet pending()}<PendingPhone {client} chat={chatId} project={sendProject} aside="next" tick={(asides[chatId ?? ""]?.answer?.length ?? 0) > 0 ? 1 : 0} />{/snippet}
           </AsideSheet>

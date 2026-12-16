@@ -93,8 +93,10 @@
     budget?: Snippet;
     /** Item 1297c: the chat's context window, for the aside thread's dial. */
     ctxLimit?: number | null;
+    /** Item 1297c (1285's open note): the wait card is up with its own Stop — the sheet's Stop would be a second. */
+    stopOnCard?: boolean;
   }
-  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, updates = null, onask, onstop, batches = [], onbatchstop = async () => {}, oncopy, toolBox = undefined, waitCard = undefined, pending = undefined, sentChips = undefined, changes = undefined, replyHead = undefined, model = null, limitCard = undefined, budget = undefined, ctxLimit = null }: Props = $props();
+  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, updates = null, onask, onstop, batches = [], onbatchstop = async () => {}, oncopy, toolBox = undefined, waitCard = undefined, pending = undefined, sentChips = undefined, changes = undefined, replyHead = undefined, model = null, limitCard = undefined, budget = undefined, ctxLimit = null, stopOnCard = false }: Props = $props();
 
   // Item 1297c: the thread's context dial — its newest answer's, else the newest earlier one's (the thread it continues).
   const ctx = $derived(asideContext(aside?.figures ?? past?.[0]?.figures, ctxLimit));
@@ -292,7 +294,7 @@
         {#if asking}
           <span class="as-live">answering…</span>
           <span class="as-grow"></span>
-          <button class="as-btn" onclick={onstop}>Stop</button>
+          {#if !stopOnCard}<button class="as-btn" data-aside-stop onclick={onstop}>Stop</button>{/if}
         {:else if aside.answer}
           <!-- Item 1297c: the line under a chat's reply — model · tokens · $ · helpers. -->
           {@const line = asideReplyLine(aside.figures)}
