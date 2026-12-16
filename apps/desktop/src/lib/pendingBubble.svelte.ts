@@ -277,7 +277,8 @@ export async function cancelPending(key: string, qid: number): Promise<boolean> 
   const q = all[at];
   if (!q) return false;
   if (!(await unsend(key, qid))) return false;
-  const kept: QueuedMessage = { id: q.id, text: q.text, attachments: q.attachments.slice() };
+  // Item 1314: its staged answers (and a compaction's hold) come back with it too.
+  const kept: QueuedMessage = { id: q.id, text: q.text, attachments: q.attachments.slice(), ...(q.staged?.length ? { staged: q.staged.slice() } : {}), ...(q.compactWait ? { compactWait: true as const } : {}) };
   recordDraft(key, q.text, new Date().toISOString(), 1);
   forgoHandOff(q.text); // item 1286b: cancelled, not delivered — its flight is not handed on
   dropQueued(key, qid);

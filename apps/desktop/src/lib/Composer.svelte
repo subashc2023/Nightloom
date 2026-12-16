@@ -3047,7 +3047,7 @@
             return;
           }
           // Text arrived in between: the words go to the queue as before.
-          enqueueMessage(key, typed, pending);
+          enqueueMessage(key, typed, pending, st.list);
           return;
         }
       }

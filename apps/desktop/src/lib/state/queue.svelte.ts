@@ -324,7 +324,11 @@ export function frontQueued(key: string, qid: number): boolean {
   if (!q) return false;
   if (q.inject?.after !== undefined) return false;
   dropQueued(key, qid);
-  requeueFront(key, { id: q.id, text: q.text, attachments: q.attachments });
+  // Item 1314: everything the row carries goes with it (his staged answers, a compaction's hold) — only the
+  // hand-in into the turn is dropped, since it is no longer tried into the turn.
+  const row: QueuedMessage = { ...q };
+  delete row.inject;
+  requeueFront(key, row);
   return true;
 }
 
