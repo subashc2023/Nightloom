@@ -73,6 +73,20 @@ describe("503: a chat's recorded commands", () => {
     const rows = commandsOf([reply(use("o", "TaskOutput", { task_id: "zz" })), result("o", "text")]);
     expect(rows[0].command).toBe("(TaskOutput zz)");
   });
+  it("takes ChatGPT's and Gemini's shell calls too (item 1302)", () => {
+    const rows = commandsOf([
+      reply(use("c", "shell", { command: "cargo test", cwd: "/w" })),
+      result("c", "ok"),
+      reply(use("g", "shell", { command: "echo hi" }), use("p", "apply_patch", { patch: "x" })),
+      result("g", "hi"),
+    ]);
+    expect(rows.map((r) => r.command)).toEqual(["cargo test", "echo hi"]);
+    expect(rows.map((r) => r.output)).toEqual(["ok", "hi"]);
+    // Live: a running ChatGPT/Gemini turn's segments are followed as well.
+    const live = [{ kind: "tool", call: { id: "l", name: "shell", input: { command: "ls" }, result: null } }] as unknown as Segment[];
+    expect(runningOf(commandsOf([], live)).map((r) => r.command)).toEqual(["ls"]);
+    expect(isShellCall("shell")).toBe(true);
+  });
   it("offers the way in on shell calls only", () => {
     expect(isShellCall("Bash")).toBe(true);
     expect(isShellCall("bash")).toBe(true);

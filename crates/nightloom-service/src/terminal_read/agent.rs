@@ -25,8 +25,10 @@ use super::{TabLog, TabSnapshot, TabState};
 /// The strip's name for the tab.
 pub const SHELL_NAME: &str = "Agent commands";
 
-/// The calls that run a command: Claude Code's, the API engine's `bash`.
-const SHELL_TOOLS: &[&str] = &["Bash", "bash", "PowerShell"];
+/// The calls that run a command: Claude Code's, the API engine's `bash`, and
+/// (item 1302) ChatGPT's and Gemini's [`SHELL`](crate::codex::translate::SHELL)
+/// — those chats' commands were missing. Keep in step with `agentCommands.ts`.
+const SHELL_TOOLS: &[&str] = &["Bash", "bash", "PowerShell", crate::codex::translate::SHELL];
 /// The calls that read or end a background command (Claude Code's).
 const BG_TOOLS: &[&str] = &["BashOutput", "TaskOutput", "KillShell", "KillBash"];
 
@@ -452,6 +454,29 @@ mod tests {
             ]}),
             result("o1", "listening on :5173", false),
         ]
+    }
+
+    /// Item 1302: a ChatGPT or Gemini chat's commands are recorded as
+    /// `shell` (Codex's `commandExecution`, Gemini's `execute`); the tab and
+    /// this read showed none of them.
+    #[test]
+    fn chatgpt_and_gemini_shell_calls_are_commands_too() {
+        let events = vec![
+            json!({"event": "assistant_message", "blocks": [
+                call("c1", "shell", json!({"command": "cargo test", "cwd": "/w"})),
+                call("p1", "apply_patch", json!({"patch": "x"})),
+            ]}),
+            result("c1", "ok", false),
+            json!({"event": "assistant_message", "blocks": [
+                call("g1", "shell", json!({"command": "false"})),
+            ]}),
+            result("g1", "Exit code 1", true),
+        ];
+        let rows = commands_of(&events);
+        let cmds: Vec<&str> = rows.iter().map(|r| r.command.as_str()).collect();
+        assert_eq!(cmds, ["cargo test", "false"]);
+        assert_eq!(rows[0].output.as_deref(), Some("ok"));
+        assert!(rows[1].error);
     }
 
     /// The rows `commandsOf` would build: in call order, weights, the

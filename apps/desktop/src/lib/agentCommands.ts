@@ -13,8 +13,14 @@ import { parseSubagentBlock } from "./subagent";
 import { stripAnsi } from "./shellRun";
 import { errorWeight } from "./errorWeight";
 
-/** The calls that run a command: Claude Code's, the API engine's `bash`. */
-const SHELL_TOOLS = new Set(["Bash", "bash", "PowerShell"]);
+/**
+ * The calls that run a command: Claude Code's, the API engine's `bash`, and
+ * (item 1302) ChatGPT's and Gemini's `shell` — Codex's `commandExecution` and
+ * Gemini's `execute` are recorded under that name (`codex/translate.rs` `SHELL`),
+ * so those chats' commands were missing from the tab. Keep in step with
+ * `terminal_read/agent.rs` `SHELL_TOOLS`.
+ */
+const SHELL_TOOLS = new Set(["Bash", "bash", "PowerShell", "shell"]);
 /** The calls that read or end a background command (Claude Code's). */
 const BG_TOOLS = new Set(["BashOutput", "TaskOutput", "KillShell", "KillBash"]);
 
