@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tip } from "./tip";
+  import BackgroundWait from "./BackgroundWait.svelte";
   // Every Copy button goes through the in-app clipboard ring (backlog 173).
   import { copyText } from "./clipRing.svelte";
   // Item 626: while streaming, the unfinished tail renders as it will once finished (streamingTail); item 830: by blocks;
@@ -22,7 +23,7 @@
   import { HIDDEN_THINKING_TITLE, activitySummary, shortToolName, thinkingHidden } from "./activity";
   import { fmtShare, fmtTokens, shareOf, sizeTitle } from "./tokens";
   import { displayPath, extOf, fmtSize } from "./cards";
-  import { app, openContent } from "./state.svelte";
+  import { app, cancelTurn, openContent } from "./state.svelte";
   import { agentRowLine, isAgentCall } from "./subagentRows";
   // Item 718: a helper row says whether it is a new helper or a continued one.
   import { helperMark } from "./helperMark";
@@ -522,7 +523,7 @@
             {/if}
           {/each}
         {/if}
-        {#if last}
+        {#if last && !T.bgWait}
           <div class="working" class:waiting={T.waitAgents !== null} role="status" aria-label={T.working}>
             <span class="roll" aria-hidden="true"><Icon name="moon" size={20} /></span>
             <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -635,12 +636,18 @@
       <RetryLine seg={g.seg} />
     {/if}
   {/each}
-  {#if T.moonAlone}
+  {#if T.moonAlone && !T.bgWait}
     <div class="working" class:waiting={T.waitAgents !== null} role="status" aria-label={T.working}>
       <span class="roll" aria-hidden="true"><Icon name="moon" size={28} /></span>
       <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
       <span class="working-text" use:tip={T.workingTip ?? undefined}>{T.working}</span>
     </div>
+  {/if}
+  {#if T.bgWait}
+    <!-- Item 1285 (his pick, blocker 2707): waiting on a background step — the lit-edge card with the line going
+         across, in place of the moon row's grey words; under the whole reply, its edges the trace block's. Its Stop
+         stops the reply (the composer's Stop), for this reply's chat. -->
+    <BackgroundWait w={T.bgWait} now={T.nowMs} onstop={() => void cancelTurn(T.runFrom?.chat ?? null)} />
   {/if}
   {#if T.sent.length > 0}
     <!-- Files the reply sent (backlog 343): the attachment chip — badge,

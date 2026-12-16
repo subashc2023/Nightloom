@@ -194,6 +194,8 @@
   import NightshiftSheet from "./NightshiftSheet.svelte";
   import FeedbackSheet from "./FeedbackSheet.svelte";
   import AsideSheet from "./AsideSheet.svelte";
+  import BackgroundWait from "../lib/BackgroundWait.svelte"; // Item 1285: the Mac's background-step card.
+  import { liveGrowth, phoneBgWait } from "./bgWaitPhone";
   import PendingPhone from "./PendingPhone.svelte";
   import BatchRows from "./BatchRows.svelte";
   import { asideRunsOf, runsFor, type BatchRun } from "../lib/batchRun";
@@ -936,6 +938,28 @@
     return null;
   });
   const fiveHour = $derived(usage?.plan.five_hour ?? null);
+  // Item 1285: a background step the live reply (or the aside's answer) waits on, once it has been quiet 3 s (the
+  // Mac's rule: the model's own words after the launch are not a wait) — the Mac's lit-edge card, here too (Jarvis
+  // only, as on the Mac; Classic draws the reply as before).
+  const liveGrew = $derived(live ? liveGrowth(live.text, live.tools) : "");
+  let liveQuiet = $state(false);
+  $effect(() => {
+    void liveGrew;
+    liveQuiet = false;
+    const t = setTimeout(() => (liveQuiet = true), 3000);
+    return () => clearTimeout(t);
+  });
+  const liveBg = $derived(fil && liveHere && live && !live.retry && liveQuiet ? phoneBgWait(live.tools, Date.now()) : null);
+  const asideLive = $derived(chatId ? asides[chatId] : null);
+  const asideGrew = $derived(asideLive?.state === "asking" ? liveGrowth(asideLive.answer, asideLive.tools) : "");
+  let asideQuiet = $state(false);
+  $effect(() => {
+    void asideGrew;
+    asideQuiet = false;
+    const t = setTimeout(() => (asideQuiet = true), 3000);
+    return () => clearTimeout(t);
+  });
+  const asideBg = $derived(fil && asideLive?.state === "asking" && asideQuiet ? phoneBgWait(asideLive.tools ?? [], Date.now()) : null);
   const busyHere = $derived(remote.busy && !readOnly && sameHost && chatId !== null && chatId === remote.active_chat);
   // Item 1283: when the chat on screen was first seen busy with nothing streamed — the starting line's clock, ticking
   // each second only while it waits.
@@ -4398,6 +4422,10 @@
        answer goes to the aside alone (the Mac's `resolveAsideApproval`). -->
   {@const a = chatId ? asides[chatId] : null}
   {@const req = a ? asideCards[a.seq] : undefined}
+  {#if asideBg}
+    <!-- Item 1285: the aside's answer waiting on a background step — the same card, its Stop stops this exchange. -->
+    <BackgroundWait w={asideBg} where="aside" onstop={() => void stopAside()} />
+  {/if}
   {#if a && req}
     {@const sreq = { ...req, chat: req.chat ?? chatId ?? undefined }}
     {@const kind = cardKind(sreq)}
@@ -5125,6 +5153,10 @@
             {:else}<div class="md" use:codeBlocks={copy} use:replyMediaInline={{ chat: chatId, off: !canMedia }}>{@html k === liveSegments(live).length - 1 ? renderStreamingMarkdown(liveShown[k] ?? s.text, { breaks: true, localImagesAsText: true }) : renderMarkdown(liveShown[k] ?? s.text, { breaks: true, localImagesAsText: true })}</div>{/if}
           {/each}
           {@render sentChips(sentOf(live.tools))}
+          {#if liveBg}
+            <!-- Item 1285: waiting on a background step — the Mac's lit-edge card; its Stop is the chat's Stop. -->
+            <BackgroundWait w={liveBg} onstop={() => void stop()} />
+          {/if}
           {#if live.retry}
             <!-- Item 474: the CLI retrying, the Mac's line (440 + 441). -->
             <div class="retry-line" class:stopping={live.retry.stopping} role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span>{retryText(live.retry)}</span></div>

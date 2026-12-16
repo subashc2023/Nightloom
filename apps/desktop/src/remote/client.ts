@@ -1899,6 +1899,11 @@ export interface ToolRow {
    *  only for the calls `editDiffOf` reads; `turnChanges.ts` turns it into
    *  a diff when the row is drawn. */
   input?: unknown;
+  /** Item 1285: a live call's input and the head of its result, for what the reply waits on (`phoneBgWait`): a
+   *  background command and whether a later call came back to it. An input past 4000 characters is kept as its
+   *  JSON's head. */
+  waitIn?: unknown;
+  waitOut?: string | null;
 }
 
 /** The files a reply's calls sent, in order (backlog 343). */
@@ -1988,6 +1993,20 @@ export function editInput(name: string, input: unknown): { input?: unknown } {
   return EDIT_TOOLS.has(name) ? { input } : {};
 }
 
+/** A copy of the call rows to change one in. Not `structuredClone`: the page keeps the live turn in `$state`, a
+ *  proxy, which structured clone refuses (DataCloneError) — so a call's result never landed on the live row and it
+ *  showed running until the turn's end re-read it (found by item 1285's phone harness). */
+function cloneRows(rows: readonly ToolRow[]): ToolRow[] {
+  return rows.map((r) => ({ ...r, children: cloneRows(r.children) }));
+}
+
+/** Item 1285: a call's input as kept for `phoneBgWait` — whole when small, else its JSON's head (an id it names is
+ *  still found in it). */
+function waitInput(input: unknown): unknown {
+  const j = JSON.stringify(input ?? null) ?? "null";
+  return j.length <= 4000 ? input : { head: j.slice(0, 4000) };
+}
+
 function findTool(rows: ToolRow[], id: string): ToolRow | null {
   for (const r of rows) {
     if (r.id === id) return r;
@@ -2011,20 +2030,21 @@ export function foldTurnEvent(live: LiveTurn, ev: TurnEvent): LiveTurn {
       return {
         ...live,
         retry: null,
-        tools: [...live.tools, { id: ev.id, name: ev.name, summary: toolSummary(ev.name, ev.input), ok: null, children: [], textAt: live.text.length, ...editInput(ev.name, ev.input) }],
+        tools: [...live.tools, { id: ev.id, name: ev.name, summary: toolSummary(ev.name, ev.input), ok: null, children: [], textAt: live.text.length, ...editInput(ev.name, ev.input), waitIn: waitInput(ev.input) }],
       };
     case "tool_result": {
-      const tools = structuredClone(live.tools);
+      const tools = cloneRows(live.tools);
       const row = findTool(tools, ev.tool_use_id);
       if (row) {
         row.ok = !ev.is_error;
+        row.waitOut = ev.is_error ? null : ev.content.slice(0, 400);
         const sent = sentFrom(row.name, ev.content, ev.is_error);
         if (sent) row.sent = sent;
       }
       return { ...live, retry: null, tools };
     }
     case "tool_denied": {
-      const tools = structuredClone(live.tools);
+      const tools = cloneRows(live.tools);
       const row = findTool(tools, ev.tool_use_id);
       if (row) row.ok = false;
       return { ...live, retry: null, tools };
@@ -2039,7 +2059,7 @@ export function foldTurnEvent(live: LiveTurn, ev: TurnEvent): LiveTurn {
     case "compacted":
       return { ...live, compacted: true };
     case "subagent": {
-      const tools = structuredClone(live.tools);
+      const tools = cloneRows(live.tools);
       const parent = findTool(tools, ev.parent_tool_use_id);
       if (!parent) return live;
       const inner = foldTurnEvent({ text: "", tools: parent.children, compacted: false }, ev.event);
