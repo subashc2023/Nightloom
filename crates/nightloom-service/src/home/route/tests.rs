@@ -119,6 +119,9 @@ struct FakeHost {
     log: Mutex<Vec<SessionEvent>>,
     /// The send never answers: the app quit mid-send (the review's tests).
     hang: std::sync::atomic::AtomicBool,
+    /// Told when a hanging send has been reached (item 1313: the test cuts
+    /// it then, not after a 2 s timer a loaded machine could outrun).
+    hung: tokio::sync::Notify,
     /// Run once inside the next prepare: something he does mid-look.
     on_prepare: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
@@ -135,6 +138,7 @@ fn host(config: &Path) -> Arc<FakeHost> {
         refuse: Mutex::default(),
         log: Mutex::default(),
         hang: std::sync::atomic::AtomicBool::new(false),
+        hung: tokio::sync::Notify::new(),
         on_prepare: Mutex::default(),
     })
 }
@@ -205,6 +209,7 @@ impl Host for FakeHost {
             text.to_string(),
         ));
         if self.hang.load(std::sync::atomic::Ordering::SeqCst) {
+            self.hung.notify_one();
             std::future::pending::<()>().await;
         }
         *self.running.lock().unwrap() = Some(chat.to_string());

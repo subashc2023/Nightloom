@@ -1156,6 +1156,17 @@ pub async fn snapshot_edge(
 mod tests {
     use super::*;
 
+    /// Item 1313: a loaded machine's deadline for the tests' snapshots. The
+    /// real 5 s [`BUDGET`] tripped (`Err(Slow)`) when the whole suite ran
+    /// beside other builds; no test here is about the budget — the ones
+    /// about the deadline pass their own (`Instant::now()`, a short one).
+    const LOADED: Duration = Duration::from_secs(120);
+
+    /// [`super::snapshot_turn`] on [`LOADED`]; shadows the glob import.
+    fn snapshot_turn(workspace: &Path, chat: &str, index: usize, edge: Edge) -> Result<(), Skip> {
+        snapshot_turn_by(workspace, chat, index, edge, deadline(LOADED))
+    }
+
     fn sh(dir: &Path, args: &[&str]) {
         let ok = Command::new("git")
             .arg("-C")
@@ -1316,7 +1327,7 @@ mod tests {
         let d = repo("big");
         let f = std::fs::File::create(d.join("huge.bin")).unwrap();
         f.set_len(BIG + 1).unwrap();
-        let c = snapshot_commit(&d, deadline(BUDGET)).unwrap();
+        let c = snapshot_commit(&d, deadline(LOADED)).unwrap();
         let msg = out(&d, &["log", "-1", "--format=%B", &c]);
         assert!(msg.contains("big: huge.bin"), "{msg}");
         let tree = out(&d, &["ls-tree", "-r", "--name-only", &c]);

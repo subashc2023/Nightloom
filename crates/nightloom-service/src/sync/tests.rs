@@ -865,11 +865,18 @@ async fn the_probe_times_an_answer_and_names_a_refusal() {
     assert!(probe(&url, Some(TOKEN)).await.is_ok());
     let refused = probe(&url, Some("wrong")).await.unwrap_err();
     assert!(refused.contains("refused"), "{refused}");
-    let addr = server.addr();
     server.stop().await;
+    // Nothing listening (item 1313): a port held bound but never listened
+    // on, so connecting is refused at once. The stopped server's own port
+    // could be taken by another test's listener in the meantime under load
+    // ("the test failed: error sending request", 4 logs Nov 18 to Dec 9).
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let addr = held.local_addr().unwrap();
     let none = probe(&format!("http://{addr}/api/state"), Some(TOKEN))
         .await
         .unwrap_err();
+    drop(held);
     assert!(
         none.contains("nothing answers") || none.contains("no answer"),
         "{none}"

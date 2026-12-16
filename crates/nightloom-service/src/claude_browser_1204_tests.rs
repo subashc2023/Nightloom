@@ -80,7 +80,7 @@ fn serve(stream: std::net::TcpStream, s: &Seen) {
             String::new(),
             r#"<form action="/done"><label>Email <input type="email" name="email"></label>
 <label>Password <input type="password" name="pw" id="pw"></label><button>Sign in</button></form>
-<script>const p=document.getElementById('pw');p.addEventListener('input',()=>fetch('/got?p='+encodeURIComponent(p.value)));</script>"#
+<script>const p=document.getElementById('pw');p.addEventListener('input',()=>fetch('/got?p='+encodeURIComponent(p.value)));fetch('/ready');</script>"#
                 .to_string(),
         )
     } else {
@@ -325,9 +325,12 @@ async fn a_fill_from_a_stand_in_bw_reaches_the_field_and_nothing_else() {
     started(&b, "chat-f", &a).await;
     b.watch("chat-f", true).await;
     goto(&b, "chat-f", &format!("http://127.0.0.1:{port}/login")).await;
-    assert!(until(20, || saw(&seen, "/login").is_some()).await);
-    tokio::time::sleep(Duration::from_millis(500)).await;
-
+    // Item 1313: the page says when its form and listener are in place
+    // (was a 500 ms sleep — under load the fill met a page not yet built).
+    assert!(
+        until(60, || saw(&seen, "/ready").is_some()).await,
+        "page ready"
+    );
     let done = crate::saved_login::fill_with(
         vault,
         &b,
@@ -341,7 +344,7 @@ async fn a_fill_from_a_stand_in_bw_reaches_the_field_and_nothing_else() {
     assert!(!done.partial);
     // The page's own script saw the password in its field.
     assert!(
-        until(10, || saw(&seen, &format!("/got?p={FAKE_PW}")).is_some()).await,
+        until(60, || saw(&seen, &format!("/got?p={FAKE_PW}")).is_some()).await,
         "{:?}",
         seen.lock().unwrap()
     );

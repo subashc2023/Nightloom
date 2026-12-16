@@ -153,12 +153,14 @@ async fn a_send_cut_off_by_a_quit_is_not_sent_again() {
     let h = host(&w.config);
     let id = write_card(&w, "Fix it.").await;
     h.hang.store(true, std::sync::atomic::Ordering::SeqCst);
-    let cut = tokio::time::timeout(
-        std::time::Duration::from_millis(2000),
-        confirm_and_run(h.as_ref(), &id, None, None, t0()),
-    )
-    .await;
-    assert!(cut.is_err(), "the send never answered");
+    // The quit lands once the send is handed over and hangs (item 1313:
+    // was a 2 s timer, which a loaded machine could outrun before the send).
+    tokio::select! {
+        _ = confirm_and_run(h.as_ref(), &id, None, None, t0()) => {
+            panic!("the send never answered")
+        }
+        _ = h.hung.notified() => {}
+    }
     assert_eq!(h.sends.lock().unwrap().len(), 1);
     let relaunched = host(&w.config);
     tick(relaunched.as_ref(), t0() + Duration::minutes(1)).await;
