@@ -24,7 +24,7 @@ const turn = (over: Partial<AsideTurn> = {}): AsideTurn => ({
 describe("674: an aside's limit card", () => {
   it("the card's line names what happens at the reset", () => {
     const before = pause.resetsAtMs - 60_000;
-    expect(pauseLabel(pause, before)).toMatch(/^paused by the 5-hour limit · resumes at /);
+    expect(pauseLabel(pause, before)).toMatch(/^paused by the 5-hour limit · continues at /);
     expect(pauseLabel(pause, before, "ask again")).toMatch(/^paused by the 5-hour limit · ask again at /);
   });
 

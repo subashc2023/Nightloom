@@ -250,5 +250,8 @@ export const MARKUP_TESTS: Readonly<Record<string, string>> = {
   "remote/asideCards1228.test.ts": "the phone aside and chat share one cardBody snippet in Remote.svelte, markup (item 1228)",
   // Item 1294c: the card's narrow-width CSS (stack, no ellipsis — layout happy-dom cannot measure; measured in WebKit
   // stills) and where the phone's aside sheet mounts the L2 card.
+  // Item 1294d: the phone's card CSS (brackets, stroked icons; layout happy-dom cannot draw — measured in WebKit stills)
+  // and the button's one word in the chat's card source.
+  "remote/limit1294d.dom.test.ts": "the phone limit card's bracket/icon CSS and its button wording are markup (item 1294d)",
   "remote/limit1294c.dom.test.ts": "the L2 card's narrow-width CSS and its mount in the phone's aside sheet are markup (item 1294c)",
 };

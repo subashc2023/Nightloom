@@ -203,6 +203,8 @@
   import BackgroundWait from "../lib/BackgroundWait.svelte"; // Item 1285: the Mac's background-step card.
   // Item 1294b: the Mac's L2 limit card (his pick, blocker 2722) and the sent Continue drawn as a card.
   import LimitCardView from "../lib/LimitCard.svelte";
+  // Item 1294d: the card's brackets and stroked icons, which the Mac gets from app.css.
+  import "./limitPhone.css";
   import { parseResumeMessage } from "../lib/resumeBubble";
   import type { LimitCard as MacLimitCard } from "../lib/transcriptSource.svelte";
   import { liveGrowth, phoneBgWait } from "./bgWaitPhone";
@@ -883,12 +885,12 @@
     const k = `${p.chat}|${String(p.resets_at)}`;
     if (!limitSeen.has(k)) limitSeen.set(k, Date.now());
     const set = (chatId ? limitSet[chatId] : undefined) ?? resetMs(p.resume_at) ?? undefined;
-    const missing = opMissing("resume_limit", "This Mac's Nightloom is older than the phone page: press Resume on the Mac.");
+    const missing = opMissing("resume_limit", "This Mac's Nightloom is older than the phone page: press Continue on the Mac.");
     return {
       // Item 1294c: the Mac's own pause time and stopped agents (a host before them: when this page first saw it).
       pause: phoneLimitPause(p, limitSeen.get(k) ?? Date.now()),
       label: lc.label,
-      scheduled: set ? `will resume at ${clock12(set)}` : null,
+      scheduled: set ? `will continue at ${clock12(set)}` : null,
       button: lc.button,
       tip: missing || "",
       can: opOk("resume_limit") && !limitBusy && link === "online",
@@ -3422,7 +3424,7 @@
     if (!p || !id || limitBusy) return;
     const card = limitCard(p, Date.now());
     limitBusy = true;
-    const ok = await act([resumeAction()], card.early && card.at ? `Resume set for ${clock12(card.at)}` : "Resuming", !card.early);
+    const ok = await act([resumeAction()], card.early && card.at ? `Continue set for ${clock12(card.at)}` : "Continuing", !card.early);
     limitBusy = false;
     if (ok && card.early && card.at) limitSet = { ...limitSet, [id]: card.at };
   }
@@ -5376,12 +5378,12 @@
         <section class="card" data-card="limit" in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}>
           <div class="card-head">{lc.label}</div>
           {#if set}
-            <p class="card-note">Resume is set on the {chatRole === "away" ? "away server" : "Mac"} for {clock12(set)} — it goes then, never sooner.</p>
+            <p class="card-note">Continue is set on the {chatRole === "away" ? "away server" : "Mac"} for {clock12(set)} — it goes then, never sooner.</p>
           {:else if lc.early}
-            <p class="card-note">Resume now and it waits on the {chatRole === "away" ? "away server" : "Mac"} until the window opens.</p>
+            <p class="card-note">Continue now and it waits on the {chatRole === "away" ? "away server" : "Mac"} until the window opens.</p>
           {/if}
-          {#if opMissing("resume_limit", "This Mac's Nightloom is older than the phone page: press Resume on the Mac.")}
-            <p class="card-note">{opMissing("resume_limit", "This Mac's Nightloom is older than the phone page: press Resume on the Mac.")}</p>
+          {#if opMissing("resume_limit", "This Mac's Nightloom is older than the phone page: press Continue on the Mac.")}
+            <p class="card-note">{opMissing("resume_limit", "This Mac's Nightloom is older than the phone page: press Continue on the Mac.")}</p>
           {/if}
           <div class="actions end">
             <button class="btn accent" data-act="resume" disabled={!opOk("resume_limit") || !!set || limitBusy || link !== "online"} onclick={resumeLimit}>

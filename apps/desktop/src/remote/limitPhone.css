@@ -1,0 +1,87 @@
+/* Item 1294d: the Mac's L2 limit card on the phone (chat and aside sheet, `.limit-l2`). The phone page does not load
+   the Mac's app.css, so the card's icons (stroked paths, app.css `.ns-ico`) filled — the chevron drew as a dot — and
+   AskLock's corner brackets (app.css `.lk-br`) had no size or place. The Mac's own rules, scoped to the card. The
+   arrival (draftEmailCard.css's `lk-tl`…`lk-br`) needs its keyframes, defined here as app.css defines them. */
+.limit-l2 .ns-ico {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+.limit-l2 .lk-shell {
+  position: relative;
+}
+.limit-l2 i.lk {
+  position: absolute;
+  pointer-events: none;
+}
+.limit-l2 :is(.lk-veil, .lk-scan) {
+  display: none;
+}
+.limit-l2 .lk-br {
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border: 2px solid var(--bracket, transparent);
+  z-index: 5;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--bracket, transparent) 60%, transparent));
+}
+:root[data-layout="classic"] .limit-l2 .lk-br {
+  display: none;
+}
+.limit-l2 .lk-br.tl {
+  left: 0;
+  top: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-top-left-radius: 7px;
+}
+.limit-l2 .lk-br.tr {
+  right: 0;
+  top: 0;
+  border-left: 0;
+  border-bottom: 0;
+  border-top-right-radius: 7px;
+}
+.limit-l2 .lk-br.bl {
+  left: 0;
+  bottom: 0;
+  border-right: 0;
+  border-top: 0;
+  border-bottom-left-radius: 7px;
+}
+.limit-l2 .lk-br.br {
+  right: 0;
+  bottom: 0;
+  border-left: 0;
+  border-top: 0;
+  border-bottom-right-radius: 7px;
+}
+@keyframes lk-tl {
+  from {
+    transform: translate(-18px, -18px);
+    opacity: 0;
+  }
+}
+@keyframes lk-tr {
+  from {
+    transform: translate(18px, -18px);
+    opacity: 0;
+  }
+}
+@keyframes lk-bl {
+  from {
+    transform: translate(-18px, 18px);
+    opacity: 0;
+  }
+}
+@keyframes lk-br {
+  from {
+    transform: translate(18px, 18px);
+    opacity: 0;
+  }
+}

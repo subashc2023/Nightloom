@@ -213,8 +213,9 @@ function chatLimit(id: string | null): LimitCard | null {
   return {
     pause: p,
     label: pauseLabel(p),
-    scheduled: app.limitResumeAt !== null ? `will resume at ${resetLabel({ resetsAtMs: app.limitResumeAt })}` : null,
-    button: now ? "Resume" : `Resume at ${resetLabel(p)}`,
+    scheduled: app.limitResumeAt !== null ? `will continue at ${resetLabel({ resetsAtMs: app.limitResumeAt })}` : null,
+    // Item 1294d: one word everywhere — Continue, as the aside's card and the sent "Continue after the limit" card say.
+    button: now ? "Continue" : `Continue at ${resetLabel(p)}`,
     tip: now ? "Continue the turn now" : `Continue the turn when the window resets, at ${resetLabel(p)}`,
     can: !!app.connection,
     go: resumeAfterLimit,

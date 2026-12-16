@@ -265,9 +265,9 @@ async function goResume(key: string, clicked: boolean): Promise<void> {
     if (clicked) addToast(toast);
   };
   if (id && chatRuns(id)) {
-    return wait("its chat is running a turn", "The paused chat is running another turn — press Resume again when it ends.");
+    return wait("its chat is running a turn", "The paused chat is running another turn — press Continue again when it ends.");
   }
-  if (!app.connection) return wait("no engine is connected", "No engine is connected — connect one and press Resume again.");
+  if (!app.connection) return wait("no engine is connected", "No engine is connected — connect one and press Continue again.");
   const sent = () => {
     delete resumes[key];
     // It runs without him from here (544): its hand-off, when it comes,
@@ -281,10 +281,10 @@ async function goResume(key: string, clicked: boolean): Promise<void> {
     if (!resumes[key]) resumes[key] = { ...r, project, note: why };
     resumeLog(`refused ${key.slice(0, 8)} ${why}`);
     armResumes();
-    if (clicked) addToast(`The paused chat could not be resumed (${why}) — open it and press Resume.`);
+    if (clicked) addToast(`The paused chat could not be resumed (${why}) — open it and press Continue.`);
   };
   if (app.activeSessionId === id && (id === null || (app.project?.id ?? null) === project.id)) {
-    if (app.busy) return wait("its chat is busy", "The paused chat is not open or is busy — open it and press Resume again.");
+    if (app.busy) return wait("its chat is busy", "The paused chat is not open or is busy — open it and press Continue again.");
     sent();
     if (id === null) void sendUntyped(text);
     else sendInChat(id, project, text, [], refused);
@@ -293,7 +293,7 @@ async function goResume(key: string, clicked: boolean): Promise<void> {
   if (!id || app.connection.engine !== "claude-code") {
     return wait(
       "open this chat: the API-key engine sends only in the chat on screen",
-      "The paused chat is not open or is busy — open it and press Resume again.",
+      "The paused chat is not open or is busy — open it and press Continue again.",
     );
   }
   // Not the chat on screen: in its own chat, off screen.
@@ -307,7 +307,7 @@ async function goResume(key: string, clicked: boolean): Promise<void> {
       delete resumes[key];
       resumeLog(`dropped ${key.slice(0, 8)} ${why}`);
       armResumes();
-    } else wait(why, `The paused chat could not be resumed (${why}) — open it and press Resume.`);
+    } else wait(why, `The paused chat could not be resumed (${why}) — open it and press Continue.`);
     if (clicked && !resumes[key]) addToast(`The paused chat could not be resumed (${why}).`);
     return;
   } finally {
