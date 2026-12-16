@@ -34,6 +34,7 @@
 import type { Aside, AsideTurn } from "./state.svelte";
 import { asideCarryText } from "./asideQuote";
 import { estimateTokens, type TurnSize } from "./tokens";
+import type { Prefix } from "./prefixEstimate";
 
 export interface AsideFigures {
   /** Tokens the next follow-up carries as its prefix; null before any answer. */
@@ -67,7 +68,9 @@ export interface AsideFigures {
    * the chat's context reading plus the thread's text, estimated; `thread`:
    * the thread's text alone (no chat reading), a floor. Null: exact.
    */
-  estimated: "chat" | "thread" | null;
+  estimated: "chat" | "thread" | "prefix" | "pending" | null;
+  /** Item 1300: the measured fixed prefix `prefix` was estimated from. */
+  prefix?: Prefix | null;
   /** Item 639: questions asked in the thread (answered or not). */
   exchanges: number;
 }
@@ -103,7 +106,10 @@ export function rebuiltCache(t: Pick<AsideTurn, "firstRead" | "firstWrite">, hit
   return hit != null && hit < REBUILT_BELOW;
 }
 
-export function asideFigures(a: Aside | null, now: number = Date.now(), chatBase: number | null = null): AsideFigures {
+/** Item 1300: `prefix` — the measured fixed prefix (system prompt, tools, CLAUDE.md, memory) for when there is no
+ *  chat reading: ~~the thread's text alone, a floor~~ (it read "~15k" after a compaction, his "this has to be a
+ *  lie") — now prefix + thread (`prefix`), or no figure (`pending`: measured on the next reply). */
+export function asideFigures(a: Aside | null, now: number = Date.now(), chatBase: number | null = null, prefix: Prefix | null = null): AsideFigures {
   const out: AsideFigures = { used: null, cost: null, cacheHit: null, rebuilt: false, turn: null, model: null, estimated: null, exchanges: 0 };
   if (!a) return out;
   out.exchanges = a.turns.length;
@@ -112,6 +118,11 @@ export function asideFigures(a: Aside | null, now: number = Date.now(), chatBase
     if (chatBase != null) {
       out.used = chatBase + threadTokens(a);
       out.estimated = "chat";
+    } else if (prefix) {
+      // Item 1300: no chat reading — the measured fixed prefix plus the thread.
+      out.used = prefix.tokens + threadTokens(a);
+      out.estimated = "prefix";
+      out.prefix = prefix;
     }
     return out;
   }
@@ -130,8 +141,18 @@ export function asideFigures(a: Aside | null, now: number = Date.now(), chatBase
   if (out.used == null) {
     // Item 639: no turn kept its tokens (answered before 605, or still asking).
     const thread = threadTokens(a);
-    out.used = (chatBase ?? 0) + thread;
-    out.estimated = chatBase != null ? "chat" : "thread";
+    // ~~`(chatBase ?? 0) + thread`, `thread` a floor~~ — item 1300: never the thread alone.
+    if (chatBase != null) {
+      out.used = chatBase + thread;
+      out.estimated = "chat";
+    } else if (prefix) {
+      out.used = prefix.tokens + thread;
+      out.estimated = "prefix";
+      out.prefix = prefix;
+    } else {
+      out.used = null;
+      out.estimated = "pending";
+    }
   }
   let usd = 0;
   let any = false;
