@@ -90,7 +90,7 @@ import type { EditState } from "./edit";
 import type { BoxPlace } from "./boxPlace";
 import { copyComments, offsetAnchors, readComments, shiftAnchors, type CommentSource, type PassageComment } from "./passageComments";
 import { sentComments } from "./sentComments";
-import { shiftStaged, readStaged, type StagedAnswer } from "./stagedAnswers.svelte";
+import { shiftStaged, readStaged, oweStaged, type StagedAnswer } from "./stagedAnswers.svelte";
 
 export interface Draft {
   text: string;
@@ -950,6 +950,9 @@ export function takeBackQueued(key: string, id?: number): QueuedMessage | null {
   d.text = d.text ? (words ? `${words}\n${d.text}` : d.text) : words;
   d.attachments.push(...q!.attachments);
   if (sc) restoreComments(key, sc.comments);
+  // Item 1314: its staged answers' words are in the text now; the answers are owed to the box, so the send that
+  // carries them files them (as a failed send's are, item 1160) — a take-back itself files nothing.
+  if (q!.staged?.length) oweStaged(key, q!.staged);
   schedule();
   return q!;
 }
