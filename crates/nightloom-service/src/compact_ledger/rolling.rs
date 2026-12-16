@@ -8,9 +8,11 @@
 //! again and again into one folder — a first ledger once the chat passes
 //! [`START_AT`], then a merge of the new turns every [`EVERY`] of his
 //! sends — and at the cut one last merge of the turns since the last fold.
-//! Here that folder is a shadow, `<the chat's compact dir>/rolling/`
-//! ([`dir`]), which the chat never lives on. Folds run in the background
-//! (the shell's clock); nothing here sends a request.
+//! Here that folder is a shadow, `<workspace>/.nightloom/rolling/<chat>/`
+//! ([`dir`]), which the chat never lives on and is never told to search;
+//! it is deleted when found outdated and after every real compaction
+//! ([`clear`]). Folds run in the background (the shell's clock); nothing
+//! here sends a request.
 //!
 //! **At a compaction** ([`apply`]): when the shadow is current (its newest
 //! fold read the chat at most [`EVERY`] sends ago) and still matches the
@@ -46,7 +48,10 @@ pub const START_AT: u64 = 50_000;
 /// old.
 pub const EVERY: u64 = 3;
 
-/// The shadow folder's name, inside the chat's compaction folder.
+/// The shadows' folder, beside the compaction folders
+/// (`<workspace>/.nightloom/rolling/<chat id>/`) — never inside the folder
+/// a compacted chat is told to search (review 2026-12-16, must-fix 1: a
+/// stale shadow there held turn ids of another branch of his history).
 pub const DIR: &str = "rolling";
 
 /// The shadow's own notes.
@@ -61,10 +66,32 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// The shadow folder of the chat whose compaction folder is `real`.
+/// The shadow folder of the chat whose compaction folder is `real`
+/// (`<workspace>/.nightloom/compact/<chat>/` → `<workspace>/.nightloom/rolling/<chat>/`).
 pub fn dir(real: &Path) -> PathBuf {
-    real.join(DIR)
+    match (real.parent().and_then(Path::parent), real.file_name()) {
+        (Some(root), Some(name)) => root.join(DIR).join(name),
+        _ => real.with_extension(DIR),
+    }
 }
+
+/// Delete the chat's shadow (after every real compaction, and whenever it
+/// is found outdated): nothing of it outlives the chat it matched.
+pub fn clear(real: &Path) {
+    let _g = lock();
+    clear_locked(real);
+}
+
+fn clear_locked(real: &Path) {
+    let d = dir(real);
+    if d.exists() {
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// [`finish_fold`]'s error when another fold or a reseed moved the shadow
+/// first (benign: no retry wait).
+pub const MOVED: &str = "the rolling summary moved while this fold ran";
 
 /// The real folder as the shadow was seeded from it; any change (a
 /// compaction, an Undo, a rewind that lifted one, his edit of the ledger)
@@ -290,9 +317,7 @@ pub fn finish_fold(fold: Fold, reply: &str, chat_id: &str) -> Result<(), Compact
     if load(&fold.real).as_ref() != Some(&fold.meta)
         || (state.compactions.len(), state.next_turn) != fold.at
     {
-        return Err(CompactError::Io(
-            "the rolling summary moved while this fold ran".into(),
-        ));
+        return Err(CompactError::Io(MOVED.into()));
     }
     let Fold {
         plan,
@@ -301,15 +326,29 @@ pub fn finish_fold(fold: Fold, reply: &str, chat_id: &str) -> Result<(), Compact
         real,
         ..
     } = fold;
-    plan.finish_with(reply, &meta.session, chat_id, true)?;
-    meta.his_at_fold = Some(his_now);
-    meta.folds += 1;
-    save(&real, &meta)
+    // Review 2026-12-16 (2): a write that fails (disk full, permissions)
+    // waits [`EVERY`] sends like a failed request, not every reply.
+    let session = meta.session.clone();
+    let written = plan
+        .finish_with(reply, &meta.session, chat_id, true)
+        .and_then(|_| {
+            meta.his_at_fold = Some(his_now);
+            meta.folds += 1;
+            save(&real, &meta)
+        });
+    if written.is_err() {
+        note_failed_locked(&real, &session, his_now);
+    }
+    written
 }
 
 /// A fold's request failed: the next try waits [`EVERY`] sends.
 pub fn note_failed(real: &Path, session: &str, his_now: u64) {
     let _g = lock();
+    note_failed_locked(real, session, his_now);
+}
+
+fn note_failed_locked(real: &Path, session: &str, his_now: u64) {
     if let Some(mut meta) = load(real).filter(|m| m.session == session) {
         meta.tried_his = Some(his_now);
         let _ = save(real, &meta);
@@ -332,7 +371,11 @@ where
     Tz::Offset: Display,
 {
     let _g = lock();
-    let meta = fresh(&plan.folder, session, jsonl)?;
+    let Some(meta) = fresh(&plan.folder, session, jsonl) else {
+        // Outdated (or none): it can never be used, so it is not kept.
+        clear_locked(&plan.folder.dir);
+        return None;
+    };
     let at = meta.his_at_fold?;
     if his_now.saturating_sub(at) > EVERY {
         return None;
@@ -453,7 +496,7 @@ mod tests {
     #[test]
     fn a_current_summary_makes_the_compaction_a_merge_of_the_tail() {
         let tmp = scratch();
-        let real = tmp.join("c");
+        let real = tmp.join("compact/c");
         assert!(fold_at(&real, 1, "first"));
         assert!(!fold_at(&real, 3, "early"), "two sends: not due");
         assert!(fold_at(&real, 4, "second"));
@@ -503,58 +546,214 @@ mod tests {
         let _ = std::fs::remove_dir_all(tmp);
     }
 
-    #[test]
-    fn an_old_stale_or_rewound_summary_leaves_the_one_shot() {
+    /// A chat folded at sends 1 and 4 on session s-1, in a fresh folder.
+    fn folded() -> (PathBuf, PathBuf) {
         let tmp = scratch();
-        let real = tmp.join("c");
+        let real = tmp.join("compact/c");
         assert!(fold_at(&real, 1, "first"));
         assert!(fold_at(&real, 4, "second"));
-        let one_shot = |jsonl: &str, sid: &str, his: u64| {
-            let mut p = plan(Folder::new(&real), jsonl, &pst()).unwrap();
-            let before = p.request.clone();
-            let r = apply(&mut p, sid, jsonl, &[], his, &pst());
-            let untouched = p.request == before && p.old_ledger.is_none() && p.rolling.is_none();
-            (r.is_some(), untouched)
-        };
+        (tmp, real)
+    }
+
+    /// `apply` on the real folder as `folder` reads it: (used, plan untouched).
+    fn try_apply(folder: Folder, jsonl: &str, sid: &str, his: u64) -> (bool, bool) {
+        let mut p = plan(folder, jsonl, &pst()).unwrap();
+        let (before, ledger) = (p.request.clone(), p.old_ledger.clone());
+        let r = apply(&mut p, sid, jsonl, &[], his, &pst());
+        let untouched = p.request == before && p.old_ledger == ledger && p.rolling.is_none();
+        (r.is_some(), untouched)
+    }
+
+    #[test]
+    fn an_old_stale_or_rewound_summary_leaves_the_one_shot() {
+        let (tmp, real) = folded();
         assert_eq!(
-            one_shot(&session(7), "s-1", 7),
+            try_apply(Folder::new(&real), &session(7), "s-1", 7),
             (true, false),
             "3 sends old: current"
         );
         assert_eq!(
-            one_shot(&session(8), "s-1", 8),
+            try_apply(Folder::new(&real), &session(8), "s-1", 8),
             (false, true),
             "4 sends old"
         );
+        assert!(
+            dir(&real).exists(),
+            "old but not outdated: kept for the next fold"
+        );
+        let _ = std::fs::remove_dir_all(tmp);
+
+        let (tmp, real) = folded();
         assert_eq!(
-            one_shot(&session(6), "s-2", 6),
+            try_apply(Folder::new(&real), &session(6), "s-2", 6),
             (false, true),
             "another session"
         );
+        assert!(!dir(&real).exists(), "an outdated summary is deleted");
+        let _ = std::fs::remove_dir_all(tmp);
+
         // A rewind cut exchange 3, which the second fold took in.
+        let (tmp, real) = folded();
         let rewound: String = session(6)
             .lines()
             .filter(|l| !l.contains("\"u3\"") && !l.contains("\"a3\""))
             .collect::<Vec<_>>()
             .join("\n");
-        assert_eq!(one_shot(&rewound, "s-1", 6), (false, true), "rewound");
-        // A compaction since: the real folder moved, the shadow is stale.
-        let mut p = plan(Folder::new(&real), &session(6), &pst()).unwrap();
-        apply(&mut p, "s-1", &session(6), &[], 6, &pst()).unwrap();
-        p.finish_with(&reply("tail"), "s-1", "chat-1", true)
-            .unwrap();
-        let mut p = plan(Folder::new(&real), &session(7), &pst()).unwrap();
-        assert!(
-            apply(&mut p, "s-1", &session(7), &[], 7, &pst()).is_none(),
-            "compacted since"
+        assert_eq!(
+            try_apply(Folder::new(&real), &rewound, "s-1", 6),
+            (false, true),
+            "rewound"
         );
         let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    /// Review 2026-12-16: his edit of the ledger, an Undo, and a fold that
+    /// ends after a real compaction each make the summary outdated.
+    #[test]
+    fn an_edit_an_undo_or_a_later_compaction_outdates_the_summary() {
+        // A chat compacted once (one-shot, s-1), folded on s-2.
+        let setup = || {
+            let tmp = scratch();
+            let real = tmp.join("compact/c");
+            plan(Folder::new(&real), &session(2), &pst())
+                .unwrap()
+                .finish_with(&reply("compacted"), "s-1", "chat-1", true)
+                .unwrap();
+            let more: String = session(5).lines().skip(4).collect::<Vec<_>>().join("\n");
+            let f = plan_fold(&Folder::new(&real), "s-2", &more, &[], 60_000, 5, &pst())
+                .unwrap()
+                .unwrap();
+            finish_fold(f, &reply("later"), "chat-1").unwrap();
+            (tmp, real, more)
+        };
+        let (tmp, real, more) = setup();
+        assert_eq!(
+            try_apply(Folder::new(&real), &more, "s-2", 5),
+            (true, false),
+            "current"
+        );
+        let _ = std::fs::remove_dir_all(tmp);
+
+        let (tmp, real, more) = setup();
+        let ledger = std::fs::read_to_string(real.join("ledger.md")).unwrap();
+        std::fs::write(real.join("ledger.md"), format!("{ledger}- his own line\n")).unwrap();
+        assert_eq!(
+            try_apply(Folder::new(&real), &more, "s-2", 5),
+            (false, true),
+            "his edit"
+        );
+        let _ = std::fs::remove_dir_all(tmp);
+
+        // Undo: the chat lives on no compaction (the log's live mark is gone).
+        let (tmp, real, more) = setup();
+        assert_eq!(
+            try_apply(Folder::live(&real, None), &more, "s-2", 5),
+            (false, true),
+            "undone"
+        );
+        let _ = std::fs::remove_dir_all(tmp);
+
+        // A fold planned before a real compaction, finished after it.
+        let (tmp, real, _more) = setup();
+        let more6: String = session(8).lines().skip(4).collect::<Vec<_>>().join("\n");
+        let late = plan_fold(&Folder::new(&real), "s-2", &more6, &[], 60_000, 8, &pst())
+            .unwrap()
+            .unwrap();
+        let mut p = plan(Folder::new(&real), &more6, &pst()).unwrap();
+        apply(&mut p, "s-2", &more6, &[], 8, &pst());
+        p.finish_with(&reply("real"), "s-2", "chat-1", true)
+            .unwrap();
+        clear(&real); // as every real compaction does (`write_compaction`)
+        let _ = finish_fold(late, &reply("late"), "chat-1");
+        let more9: String = session(9).lines().skip(16).collect::<Vec<_>>().join("\n");
+        assert_eq!(
+            try_apply(Folder::new(&real), &more9, "s-3", 9),
+            (false, true),
+            "after a compaction"
+        );
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    /// Review 2026-12-16: back to the original session (an unrewind) with
+    /// nothing done meanwhile, the summary is still current; a compaction
+    /// tried on the other branch deletes it rather than keep it around.
+    #[test]
+    fn an_unrewind_finds_the_summary_and_another_branch_deletes_it() {
+        let (tmp, real) = folded();
+        assert_eq!(
+            try_apply(Folder::new(&real), &session(5), "s-1", 5),
+            (true, false)
+        );
+        assert_eq!(
+            try_apply(Folder::new(&real), &session(2), "s-9", 2),
+            (false, true)
+        );
+        assert_eq!(
+            try_apply(Folder::new(&real), &session(5), "s-1", 5),
+            (false, true)
+        );
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    /// Review 2026-12-16, must-fix 1: the summary never lives in the folder
+    /// the compacted chat searches, and an outdated one (branch A, rewound
+    /// away) leaves nothing of branch A anywhere after branch B compacts.
+    #[test]
+    fn an_outdated_summary_cannot_reach_the_compacted_chat() {
+        let (tmp, real) = folded();
+        assert!(!dir(&real).starts_with(&real), "{:?}", dir(&real));
+        assert_eq!(dir(&real), tmp.join("rolling/c"));
+        // He rewinds to before exchange 3 (a new session) and goes on with
+        // other words; the compaction is one-shot and the old copy is gone.
+        let b: String = session(2)
+            .lines()
+            .map(str::to_string)
+            .chain((3..=5).flat_map(|i| {
+                [
+                    serde_json::json!({"type":"user","uuid":format!("b{i}"),
+                        "message":{"role":"user","content":format!("branch b {i}")}})
+                    .to_string(),
+                    serde_json::json!({"type":"assistant","uuid":format!("c{i}"),
+                        "message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}})
+                    .to_string(),
+                ]
+            }))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut p = plan(Folder::new(&real), &b, &pst()).unwrap();
+        assert!(apply(&mut p, "s-2", &b, &[], 5, &pst()).is_none());
+        p.finish_with(&reply("b"), "s-2", "chat-1", true).unwrap();
+        clear(&real);
+        let mut seen = Vec::new();
+        for root in [&real, &tmp] {
+            for e in walk(root) {
+                let t = std::fs::read_to_string(&e).unwrap_or_default();
+                if t.contains("ask 3") || t.contains("ask 4") || t.contains("second: a topic") {
+                    seen.push(e);
+                }
+            }
+        }
+        assert!(seen.is_empty(), "branch A survives in {seen:?}");
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    fn walk(root: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(walk(&p));
+            } else {
+                out.push(p);
+            }
+        }
+        out
     }
 
     #[test]
     fn a_summary_covering_every_turn_needs_no_request() {
         let tmp = scratch();
-        let real = tmp.join("c");
+        let real = tmp.join("compact/c");
         assert!(fold_at(&real, 4, "all"));
         let jsonl = session(4);
         let mut p = plan(Folder::new(&real), &jsonl, &pst()).unwrap();
@@ -570,7 +769,7 @@ mod tests {
     #[test]
     fn a_fold_after_a_compaction_starts_from_the_real_ledger() {
         let tmp = scratch();
-        let real = tmp.join("c");
+        let real = tmp.join("compact/c");
         // A one-shot compaction of 2 exchanges; the chat goes on in s-2.
         plan(Folder::new(&real), &session(2), &pst())
             .unwrap()
@@ -598,7 +797,7 @@ mod tests {
     #[test]
     fn a_fold_the_shadow_moved_under_writes_nothing() {
         let tmp = scratch();
-        let real = tmp.join("c");
+        let real = tmp.join("compact/c");
         let a = plan_fold(
             &Folder::new(&real),
             "s-1",

@@ -371,6 +371,11 @@ async fn write_compaction(
             .map_err(|e| e.to_string())
     })
     .await?;
+    // Item 1271r (review must-fix 1): the chat now lives on a new
+    // compaction, so its rolling summary is outdated — deleted, never left.
+    if let Some(real) = done.record.parent() {
+        compact_ledger::rolling::clear(real);
+    }
     let record = done.record.to_string_lossy().into_owned();
     // Item 1062: the files as this compaction left them.
     {
@@ -779,22 +784,45 @@ async fn finish(
     Ok(out)
 }
 
-/// Item 1271r: chats with a rolling-summary fold running (one at a time).
+/// Item 1271r: the chat whose rolling-summary fold is running. One fold
+/// at a time across every chat (review 2026-12-16, 4: several Sonnet
+/// processes at one tick would load his Mac); the others wait a tick.
 static FOLDING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 
-/// Item 1271r: fold requests whose spend is not on the chat's log yet (he
-/// sent before the fold ended); recorded after a later reply.
-static UNLOGGED: LazyLock<Mutex<std::collections::HashMap<String, Vec<HelperRun>>>> =
-    LazyLock::new(Mutex::default);
+/// Item 1271r: fold spend not on the chat's log yet (he sent before the
+/// fold ended) waits on disk, `<config>/rolling-spend/<chat>.json`, so a
+/// quit does not lose it (review 2026-12-16, 3); recorded after a later
+/// reply.
+static HELD_SPEND: Mutex<()> = Mutex::new(());
+
+fn held_spend_dir() -> Option<std::path::PathBuf> {
+    nightloom_service::project::config_dir().map(|c| c.join("rolling-spend"))
+}
+
+fn held_spend_file(dir: &Path, chat: &str) -> std::path::PathBuf {
+    let safe: String = chat
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    dir.join(format!("{safe}.json"))
+}
 
 struct FoldClaim(String);
 
 impl FoldClaim {
     fn take(chat: &str) -> Option<Self> {
         let mut folding = FOLDING.lock().unwrap_or_else(|p| p.into_inner());
-        folding
-            .insert(chat.to_string())
-            .then(|| Self(chat.to_string()))
+        if !folding.is_empty() {
+            return None;
+        }
+        folding.insert(chat.to_string());
+        Some(Self(chat.to_string()))
     }
 }
 
@@ -821,17 +849,42 @@ fn fold_run(r: &telemetry::Request, subscription: bool) -> HelperRun {
     }
 }
 
-/// Item 1271r: put fold spend on the chat's log, after its newest reply —
-/// only when the log ends on a reply (else it waits in [`UNLOGGED`]).
-fn log_spend(session: &mut Session, chat: &str, mut runs: Vec<HelperRun>) {
-    let mut unlogged = UNLOGGED.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(mut held) = unlogged.remove(chat) {
-        held.append(&mut runs);
-        runs = held;
+/// Item 1271r: put fold spend (`runs`, with any held for the chat in
+/// `held`) on the chat's log, after its newest reply — only when the log
+/// ends on a reply; else it is held. `true` when the log was written (the
+/// window re-reads it).
+fn log_spend(
+    session: Option<&mut Session>,
+    held: Option<&Path>,
+    chat: &str,
+    mut runs: Vec<HelperRun>,
+) -> bool {
+    let _g = HELD_SPEND.lock().unwrap_or_else(|p| p.into_inner());
+    let file = held.map(|d| held_spend_file(d, chat));
+    if let Some(f) = &file
+        && let Ok(text) = std::fs::read_to_string(f)
+    {
+        let mut kept: Vec<HelperRun> = serde_json::from_str(&text).unwrap_or_default();
+        kept.append(&mut runs);
+        runs = kept;
     }
     if runs.is_empty() {
-        return;
+        return false;
     }
+    let hold = |runs: &[HelperRun]| {
+        if let Some(f) = &file {
+            if let Some(d) = f.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            if let Ok(json) = serde_json::to_string(runs) {
+                let _ = std::fs::write(f, json);
+            }
+        }
+    };
+    let Some(session) = session else {
+        hold(&runs);
+        return false;
+    };
     let on_reply = session
         .events()
         .iter()
@@ -847,9 +900,21 @@ fn log_spend(session: &mut Session, chat: &str, mut runs: Vec<HelperRun>) {
             runs,
             at: chrono::Utc::now(),
         });
+        if let Some(f) = &file {
+            let _ = std::fs::remove_file(f);
+        }
+        true
     } else {
-        unlogged.insert(chat.to_string(), runs);
+        hold(&runs);
+        false
     }
+}
+
+/// Item 1271r (review 2026-12-16, 3): the window re-reads a chat whose log
+/// gained fold spend in the background, so its cost chip shows it — the
+/// event it already re-reads a chat on.
+fn spend_logged(app: &AppHandle, chat: &str) {
+    let _ = app.emit("away-replaced", serde_json::json!({ "chats": [chat] }));
 }
 
 /// Item 1271r: a fold not started because the chat was held at that
@@ -873,6 +938,7 @@ pub(crate) struct Folded {
 /// tools, no session), so the chat's cache is never read or written. Its
 /// spend goes on the chat's log as a helper's, for the cost chip.
 pub(crate) async fn fold(
+    app: &AppHandle,
     state: &AppState,
     chat: &str,
     project: Option<&str>,
@@ -908,7 +974,9 @@ pub(crate) async fn fold(
             return Ok(None);
         };
         // Held spend from an earlier fold, now that the chat is idle.
-        log_spend(session, chat, Vec::new());
+        if log_spend(Some(session), held_spend_dir().as_deref(), chat, Vec::new()) {
+            spend_logged(app, chat);
+        }
         if session.mode() != ChatMode::Normal {
             return Ok(None);
         }
@@ -1005,22 +1073,13 @@ pub(crate) async fn fold(
         }
     };
     let requests = runs.len();
-    match target.try_lock() {
-        Ok(mut open) => match open.as_mut() {
-            Some(session) => log_spend(session, chat, runs),
-            None => UNLOGGED
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .entry(chat.to_string())
-                .or_default()
-                .extend(runs),
-        },
-        Err(_) => UNLOGGED
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .entry(chat.to_string())
-            .or_default()
-            .extend(runs),
+    let held = held_spend_dir();
+    let logged = match target.try_lock() {
+        Ok(mut open) => log_spend(open.as_mut(), held.as_deref(), chat, runs),
+        Err(_) => log_spend(None, held.as_deref(), chat, runs),
+    };
+    if logged {
+        spend_logged(app, chat);
     }
     Ok(Some(Folded { requests, outcome }))
 }
@@ -1404,4 +1463,80 @@ async fn fly_run(
         },
     );
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(output: u64) -> HelperRun {
+        HelperRun {
+            engine: "claude".into(),
+            model: Some("claude-sonnet-5-5".into()),
+            usd: None,
+            input: 1_000,
+            cached: 0,
+            output,
+            write: false,
+        }
+    }
+
+    fn spend(s: &Session) -> Vec<Vec<HelperRun>> {
+        s.events()
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::HelperSpend { runs, .. } => Some(runs.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Item 1271r: fold spend goes on the log only after a reply; sent
+    /// before the fold ended, it waits on disk (a quit keeps it) and joins
+    /// the next reply's.
+    #[test]
+    fn fold_spend_waits_on_disk_for_a_reply() {
+        let held = std::env::temp_dir().join(format!("nl-1271r-{}", uuid::Uuid::new_v4()));
+        let chat = format!("c-{}", uuid::Uuid::new_v4());
+        let mut s = Session::new();
+        s.record_user("one");
+        s.record_assistant(
+            "claude-opus-5-5",
+            vec![nightloom_core::ContentBlock::Text { text: "a".into() }],
+            None,
+            nightloom_core::Usage::default(),
+        );
+        assert!(log_spend(Some(&mut s), Some(&held), &chat, vec![run(1)]));
+        assert_eq!(spend(&s), vec![vec![run(1)]]);
+        s.record_user("two");
+        assert!(!log_spend(Some(&mut s), Some(&held), &chat, vec![run(2)]));
+        assert!(held_spend_file(&held, &chat).is_file(), "held on disk");
+        assert!(
+            !log_spend(None, Some(&held), &chat, vec![run(3)]),
+            "chat busy"
+        );
+        assert_eq!(spend(&s).len(), 1, "nothing after his message");
+        s.record_assistant(
+            "claude-opus-5-5",
+            vec![nightloom_core::ContentBlock::Text { text: "b".into() }],
+            None,
+            nightloom_core::Usage::default(),
+        );
+        assert!(log_spend(Some(&mut s), Some(&held), &chat, Vec::new()));
+        assert_eq!(spend(&s)[1], vec![run(2), run(3)]);
+        assert!(
+            !held_spend_file(&held, &chat).exists(),
+            "cleared once logged"
+        );
+        let _ = std::fs::remove_dir_all(held);
+    }
+
+    /// Item 1271r (review 4): one fold at a time across every chat.
+    #[test]
+    fn one_fold_runs_at_a_time() {
+        let a = FoldClaim::take("chat-a-1271r").expect("first");
+        assert!(FoldClaim::take("chat-b-1271r").is_none());
+        drop(a);
+        assert!(FoldClaim::take("chat-b-1271r").is_some());
+    }
 }

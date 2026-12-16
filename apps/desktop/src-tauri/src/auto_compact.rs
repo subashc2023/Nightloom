@@ -176,7 +176,9 @@ fn roll(app: &AppHandle, chat: &str, t: &Tracked, f: &Facts) {
         let Some(state) = app.try_state::<AppState>() else {
             return;
         };
-        match crate::commands::compact_cc::fold(&state, &chat, project.as_deref(), context).await {
+        match crate::commands::compact_cc::fold(&app, &state, &chat, project.as_deref(), context)
+            .await
+        {
             Ok(Some(done)) => crate::wake::log(
                 "rolling-summary",
                 &format!(
