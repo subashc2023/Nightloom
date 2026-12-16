@@ -459,14 +459,22 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
       handOffsOf(evs),
     ),
   );
-  // Item 1063: the live compaction's divider carries Undo — in the open chat and a pane's chat. An aside
-  // has no `chatId` and its own log no hand-offs; its rail's "Continue from the full chat instead" undoes its chat's.
-  const liveCompactIndex = $derived(chatId ? (liveCompaction(evs)?.index ?? null) : null);
-  const undoBusy = $derived(app.busy && chatId === app.activeSessionId);
+  // Item 1063: the live compaction's divider carries Undo — in the open chat and a pane's chat. ~~An aside
+  // has no `chatId` and its own log no hand-offs~~ — item 1297 (#7): a pinned aside compacts (1265g), and its
+  // projection carries the compaction as a `hand_off`; its Undo is the source's own (`undoCompact`).
+  const liveCompactIndex = $derived(chatId || (inAside && src.undoCompact) ? (liveCompaction(evs)?.index ?? null) : null);
+  const undoBusy = $derived(!inAside && app.busy && chatId === app.activeSessionId);
   function undoCompaction(): void {
+    if (inAside) {
+      src.undoCompact?.();
+      return;
+    }
     if (!chatId || undoBusy) return;
     void undoFromDivider(chatId, app.project?.id ?? null, evs);
   }
+  /** Item 1297 (#7): where the view (Summary or whole, item 1173) and the Summary's folds are kept — the chat, or an
+   *  aside by its fold name. */
+  const viewKey = $derived(chatId ?? (inAside ? (src.foldChat ?? null) : null));
   /** Vet row 17 i: under a second compaction the divider's Undo goes to the earlier one, and its tip says so. */
   const undoEarlier = $derived(liveCompactIndex != null && undoGoesTo(evs) === "earlier");
   // Item 799: chapters — dividers at the phase changes code can see (a
@@ -1816,7 +1824,7 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
    *  (a log re-read shorter than the window was must still draw its foot). */
   // Item 1173: in Model's view nothing before the live compaction is drawn — the window's floor; the Summary card
   // stands under the divider instead. Whole chat (the default) has no floor.
-  const drawFloor = $derived(modelFloor(items, liveCompactIndex, viewOf(chatId)));
+  const drawFloor = $derived(modelFloor(items, liveCompactIndex, viewOf(viewKey)));
   const drawFrom = $derived(Math.max(drawFloor, Math.min(windowFrom, Math.max(0, items.length - FIRST_ITEMS))));
   let growing = false;
   let fillTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1884,7 +1892,7 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     const at = items.findIndex((it) => it.index >= index);
     // Item 1173: a turn before the live compaction is not drawn in Model's view — going to it shows the whole chat.
     if (at >= 0 && at < drawFloor) {
-      setView(chatId, "whole");
+      setView(viewKey, "whole");
       await tick();
     }
     await growTo(windowFor(drawFrom, at));
@@ -3049,6 +3057,9 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     },
     get dividerPlaces() {
       return dividerPlaces;
+    },
+    get viewKey() {
+      return viewKey;
     },
     get liveCompactIndex() {
       return liveCompactIndex;

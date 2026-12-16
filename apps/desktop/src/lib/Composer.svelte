@@ -318,6 +318,8 @@
   import { asideWire, forkAsideAt } from "./state/asides.svelte";
   // Item 1134: a message sent before the answer shows text joins it.
   import { asideRestartable, joinAsideAsking } from "./state/asides.svelte";
+  // Item 1297 (#10): the aside's Stop, pressed, stays pressed until its exchange has ended.
+  import { asideStoppingSince } from "./state/asides.svelte";
   // Item 1274: an aside's own chat, whatever is open.
   import { asideHost, asideHostEvents } from "./state/asides.svelte";
   import { composerShows } from "./asideControls";
@@ -609,8 +611,21 @@
   // moves once, at the slow mark, for the quiet line; the clock is let go
   // of when the turn ends however it ends.
   let stopNow = $state(0);
-  const stopState = $derived(aside ? "idle" : stopPhase(app.busy, stopClock, stopNow));
+  // Item 1297 (#10): ~~`aside ? "idle"`~~ — an aside's Stop is the chat's too: pressed until its exchange's process
+  // has ended (`asideStoppingSince`), quiet line past 3 s.
+  const asideStopSince = $derived(aside ? asideStoppingSince(aside) : null);
+  const asideStopPressed = $derived(asideStopSince !== null);
+  const stopState = $derived(
+    aside ? (asideStopSince !== null ? stopPhase(true, { since: asideStopSince }, stopNow) : asideBusy ? "running" : "idle") : stopPhase(app.busy, stopClock, stopNow),
+  );
   const stopPressed = $derived(stopState === "stopping" || stopState === "slow");
+  $effect(() => {
+    if (asideStopSince === null) return;
+    const due = slowDueIn({ since: asideStopSince }, performance.now());
+    if (due === null) return;
+    const t = setTimeout(() => (stopNow = performance.now()), due + 16);
+    return () => clearTimeout(t);
+  });
   $effect(() => {
     const due = slowDueIn(stopClock, performance.now());
     if (due === null || !app.busy) return;
@@ -5546,10 +5561,11 @@
           >
         {/if}
       {/if}
-      {#if busy}
+      {#if busy || asideStopPressed}
         <!-- Item 1069: ~~`fit > 0`~~ — a small aside's box keeps only ⋯ and Send / Stop in its line at fit 1 too; Queue is
-             in the ⋯ menu there. -->
-        {#if fit === 2}
+             in the ⋯ menu there. Item 1297 (#10): an aside's pressed Stop keeps this row (Stop alone) until it has
+             stopped. -->
+        {#if fit === 2 && !asideStopPressed}
           <!-- Item 1185: Ask aside stays beside Queue while a reply runs (his "why cant i send an aside while a reply is
                running"); the aside's card opens at once and answers when the turn ends (blocker 2273). Council stays
                hidden: it sends a turn, and the queue holds plain messages only (backlog 149, blocker 243). -->
@@ -5578,8 +5594,9 @@
              row keeps its height when a turn starts. Armed after 400 ms, so
              a double-click on Send cannot stop the turn it started. -->
         {#if aside}
-          <button class="ns-btn danger send stop act shape-{stopPref.shape}" aria-label="Stop" use:armStop use:tip={`Stop this answer; what has arrived stays (${stopChordLabel(isMac)})`} onclick={() => aside && stopAside(aside)}
-            ><span class="stop-size" aria-hidden="true">Send</span><span class="stop-ico" aria-hidden="true"><Icon name="stop" size={stopPref.shape === "wide" ? 16 : 12} />{#if stopPref.shape === "labelled"}<span class="stop-word">Stop</span>{/if}</span></button
+          <!-- Item 1297 (#10): pressed, it stays pressed (item 466's look) until the exchange's process has ended. -->
+          <button class="ns-btn danger send stop act shape-{stopPref.shape}" class:stopping={stopPressed} aria-label={stopPressed ? "Stopping…" : "Stop"} aria-disabled={stopPressed} use:armStop use:tip={stopPressed ? "Stopping… — the answer ends when Claude has stopped; what has arrived and your draft stay" : `Stop this answer; what has arrived stays (${stopChordLabel(isMac)})`} onclick={() => { if (aside && !stopPressed) stopAside(aside); }}
+            ><span class="stop-size" aria-hidden="true">Send</span><span class="stop-ico" aria-hidden="true">{#if stopPressed}<span class="stop-spin"></span>{:else}<Icon name="stop" size={stopPref.shape === "wide" ? 16 : 12} />{/if}{#if stopPref.shape === "labelled"}<span class="stop-word">{stopPressed ? "Stopping…" : "Stop"}</span>{/if}</span></button
           >
         {:else}
           <!-- Item 466: pressed, it stays pressed — deflated, dimmed, a

@@ -107,16 +107,18 @@
             <i class="n"></i><span>Compaction</span><b>{T.compactRow}</b>
           </div>
         {/if}
-        {#if !T.aside && app.activeSessionId}
-          <!-- Item 915: the hand-off whenever he wants, at any fill. Not for asides: an aside has no hand-off. -->
+        {#if (!T.aside && app.activeSessionId) || (T.aside && T.asideChat && T.asideChat === app.activeSessionId)}
+          <!-- Item 915: the hand-off whenever he wants, at any fill. ~~Not for asides: an aside has no hand-off.~~
+               Item 1297 (#13): beside an aside it hands off the aside's chat (while that chat is the open one), as
+               Compact beside an aside compacts its chat. -->
           {@const block = handOffBlock()}
           <button
             class="hand"
             class:sending={T.handing && !app.busy}
             type="button"
             disabled={!!block}
-            use:tip={block ?? "Send the wrap-up now, at any fill.\nThe next chat starts small."}
-            onclick={(e) => T.handOff(e.currentTarget)}>Hand off now</button
+            use:tip={block ?? (T.aside ? "Send the chat's wrap-up now, at any fill.\nIts next chat starts small." : "Send the wrap-up now, at any fill.\nThe next chat starts small.")}
+            onclick={(e) => T.handOff(e.currentTarget)}>{T.aside ? "Hand off the chat" : "Hand off now"}</button
           >
         {/if}
         {#if T.ccShown}
@@ -373,16 +375,16 @@
       </section>
     {/if}
 
-    {#if !T.aside}
-      <section class="tasks">
-        <TaskPanel column />
-      </section>
-    {/if}
+    <!-- Item 1297 (#12): ~~`{#if !T.aside}`~~ — beside an aside, its own to-do list and helpers. -->
+    <section class="tasks">
+      <TaskPanel column aside={T.aside} />
+    </section>
   </aside>
 {:else}
   <aside class="rail" use:tabPlace={`rail:pop:classic:${T.tab}`}>
     <div class="tabs" role="tablist">
-      {#each T.aside ? T.TABS.filter((t) => t.id !== "tasks") : T.TABS as t (t.id)}
+      <!-- Item 1297 (#12): an aside's Tasks tab shows its own list (was left out, item 657). -->
+      {#each T.TABS as t (t.id)}
         <button
           role="tab"
           aria-selected={T.tab === t.id}
@@ -395,10 +397,10 @@
       {/each}
     </div>
 
-    {#if T.tab === "connection" || T.aside}
+    {#if T.tab === "connection"}
       <ProviderRail aside={T.aside} asideChat={T.asideChat} />
     {:else}
-      <TaskPanel />
+      <TaskPanel aside={T.aside} />
     {/if}
   </aside>
 {/if}
