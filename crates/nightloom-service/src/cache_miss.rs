@@ -228,6 +228,29 @@ pub struct PrintLine {
     pub at_ms: i64,
     pub kind: Kind,
     pub print: BTreeMap<String, String>,
+    /// Item 1319: the Claude Code CLI binary's version when the request
+    /// was sent (`2.1.349`; from `claude-probe.json`), so a ping or an aside
+    /// — which write no request shape of their own — can be told apart
+    /// from a CLI update. Empty when unknown (older lines).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cli_version: String,
+}
+
+/// The first word of a version string: the probe records
+/// `2.1.349 (Claude Code)`, a request shape `2.1.349`.
+fn version_word(v: &str) -> &str {
+    v.split_whitespace().next().unwrap_or("")
+}
+
+/// Item 1319: the CLI binary's version as the connect probe last saw it
+/// (`<config dir>/logs/claude-probe.json`, `version`); empty when unknown.
+pub fn current_cli_version() -> String {
+    crate::project::config_dir()
+        .map(|c| c.join("logs").join("claude-probe.json"))
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v["version"].as_str().map(|s| version_word(s).to_string()))
+        .unwrap_or_default()
 }
 
 /// Record a request's print in the chat's folder, and each part's text
@@ -239,6 +262,17 @@ pub fn record_print(
     at_ms: i64,
     parts: &BTreeMap<String, String>,
 ) -> std::io::Result<()> {
+    record_print_versioned(dir, kind, at_ms, parts, &current_cli_version())
+}
+
+/// [`record_print`] with the CLI version named (item 1319).
+pub fn record_print_versioned(
+    dir: &Path,
+    kind: Kind,
+    at_ms: i64,
+    parts: &BTreeMap<String, String>,
+    cli_version: &str,
+) -> std::io::Result<()> {
     let texts = dir.join(PARTS_DIR);
     std::fs::create_dir_all(&texts)?;
     let print = print_of(parts);
@@ -248,8 +282,13 @@ pub fn record_print(
             std::fs::write(&path, text)?;
         }
     }
-    let line =
-        serde_json::to_string(&PrintLine { at_ms, kind, print }).map_err(std::io::Error::other)?;
+    let line = serde_json::to_string(&PrintLine {
+        at_ms,
+        kind,
+        print,
+        cli_version: cli_version.to_string(),
+    })
+    .map_err(std::io::Error::other)?;
     let mut f = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -827,6 +866,20 @@ fn prints_around(dir: &Path, req: &Request) -> Option<(PrintLine, PrintLine)> {
     Some((prior.clone(), lines[this_i].clone()))
 }
 
+/// Item 1319: the CLI version a ping or aside went out with, from its own
+/// print line (same matching as [`prints_around`]); empty when unrecorded.
+fn request_cli_version(dir: &Path, req: &Request) -> String {
+    read_prints(dir)
+        .iter()
+        .rfind(|l| {
+            l.kind == req.kind
+                && l.at_ms <= req.at_ms + SHAPE_GRACE_MS
+                && l.at_ms >= req.at_ms - 10 * 60_000
+        })
+        .map(|l| l.cli_version.clone())
+        .unwrap_or_default()
+}
+
 /// What a miss is put down to when the Browser switch flipped (item 1226).
 pub const BROWSER_CHOSEN: &str = "the Browser switch (Claude in Chrome) changed";
 
@@ -1170,37 +1223,62 @@ pub fn examine(req: &Request) -> Option<Record> {
             Some(d) if d.part != "unchanged" => diff = Some(d),
             other => {
                 let unchanged = other.is_some();
-                let located = parent.and_then(|s| locate_by_read(&s.shape, req.read));
-                diff = Some(match located {
-                    Some(part) => Diff {
-                        changed: vec![part.clone()],
-                        how: format!(
-                            "where the read stopped in the last request shape (estimate{}){}",
-                            if unchanged {
-                                "; Nightloom's own parts unchanged, so the CLI's side"
-                            } else {
-                                "; no prefix print to compare"
-                            },
-                            if part == "messages" {
-                                FIRST_MESSAGE_WORDS
-                            } else {
-                                ""
-                            }
-                        ),
-                        part,
-                        ..Diff::default()
-                    },
-                    None => Diff {
-                        part: "unknown".into(),
-                        changed: Vec::new(),
-                        how: if unchanged {
-                            "Nightloom's own parts unchanged; no request shape to locate the read in".into()
-                        } else {
-                            "no request shape and no prefix print".into()
+                // Item 1319 (chat c50e2ccb, 10:45 AM 2026-12-16: a ping
+                // after the CLI went 2.1.348 → 2.1.349 at 10:29 AM was
+                // filed "tools"): a ping or aside writes no shape, so
+                // compare the parent shape's version with the one its own
+                // print recorded, else the binary's now.
+                if matches!(req.kind, Kind::Ping | Kind::Aside)
+                    && let Some(dir) = req.ask_dir.as_deref()
+                    && let Some(p) = parent
+                {
+                    let mut now_v = request_cli_version(dir, req);
+                    if now_v.is_empty() {
+                        now_v = current_cli_version();
+                    }
+                    if let Some(words) =
+                        cli_update_words(version_word(&p.version), version_word(&now_v))
+                    {
+                        diff = Some(Diff {
+                            part: CLI_UPDATE.into(),
+                            how: words,
+                            ..Diff::default()
+                        });
+                    }
+                }
+                if diff.is_none() {
+                    let located = parent.and_then(|s| locate_by_read(&s.shape, req.read));
+                    diff = Some(match located {
+                        Some(part) => Diff {
+                            changed: vec![part.clone()],
+                            how: format!(
+                                "where the read stopped in the last request shape (estimate{}){}",
+                                if unchanged {
+                                    "; Nightloom's own parts unchanged, so the CLI's side"
+                                } else {
+                                    "; no prefix print to compare"
+                                },
+                                if part == "messages" {
+                                    FIRST_MESSAGE_WORDS
+                                } else {
+                                    ""
+                                }
+                            ),
+                            part,
+                            ..Diff::default()
                         },
-                        ..Diff::default()
-                    },
-                });
+                        None => Diff {
+                            part: "unknown".into(),
+                            changed: Vec::new(),
+                            how: if unchanged {
+                                "Nightloom's own parts unchanged; no request shape to locate the read in".into()
+                            } else {
+                                "no request shape and no prefix print".into()
+                            },
+                            ..Diff::default()
+                        },
+                    });
+                }
             }
         }
     }

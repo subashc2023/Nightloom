@@ -464,6 +464,46 @@ fn tonights_ping_miss_is_unexplained_in_system_block_2() {
     assert_eq!(rec.cli_session.as_deref(), Some("ping-parent-0cc14df3"));
 }
 
+/// Item 1319 (chat c50e2ccb, 10:45 AM 2026-12-16): a ping after the CLI
+/// went 2.1.348 → 2.1.349 read 13,639 of 93,338 and was filed "tools". A
+/// ping writes no shape, so the parent shape's version is compared with the
+/// one its own print recorded.
+#[test]
+fn a_ping_after_a_cli_version_change_is_filed_as_cli_update() {
+    let (ws, notes) = project("ping-cli-update");
+    let dir = scratch("ping-cli-update-ask");
+    let s = spec_for(&ws, &notes, Some("poc"));
+    // The parent session's shapes carry the CLI version 2.1.325.
+    let file = fixture("ping-parent-0cc14df3.jsonl");
+    let at = 1_794_815_683_267;
+    let ping = parts_of(&s.keep_warm_ping().unwrap());
+    let req = |ask: PathBuf| Request {
+        kind: Kind::Ping,
+        chat: "c".into(),
+        project: None,
+        at_ms: at,
+        read: 12_779,
+        context: 316_953,
+        last_ms: Some(ms("2026-11-16T06:59:40.000Z")),
+        one_hour: true,
+        cost_usd: None,
+        chosen: None,
+        cli_file: Some(file.clone()),
+        ask_dir: Some(ask),
+    };
+    record_print_versioned(&dir, Kind::Turn, at - 3_300_000, &parts_of(&s), "2.1.325").unwrap();
+    record_print_versioned(&dir, Kind::Ping, at, &ping, "2.1.349").unwrap();
+    let rec = examine(&req(dir)).expect("a miss");
+    assert_eq!(rec.part, CLI_UPDATE, "{rec:?}");
+    assert!(rec.how.contains("2.1.325 → 2.1.349"), "{}", rec.how);
+    // Same version on both: the estimate stands, not a CLI update.
+    let same = scratch("ping-cli-same-ask");
+    record_print_versioned(&same, Kind::Turn, at - 3_300_000, &parts_of(&s), "2.1.325").unwrap();
+    record_print_versioned(&same, Kind::Ping, at, &ping, "2.1.325").unwrap();
+    let rec = examine(&req(same)).expect("a miss");
+    assert_ne!(rec.part, CLI_UPDATE, "{rec:?}");
+}
+
 #[test]
 fn a_ping_names_nightlooms_own_part_when_its_print_changed() {
     let (ws, notes) = project("ping-print");
