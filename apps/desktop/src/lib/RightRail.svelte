@@ -16,6 +16,9 @@
   import { kTokens } from "./home";
   import { partsOf, setView, viewOf, wholeOf } from "./fullHistory.svelte";
   import ContextViewSwitch from "./ContextViewSwitch.svelte";
+  import { asideCompacts } from "./autoCompact";
+  import { asideEvents } from "./asideTranscript";
+  import { asideCompactOf } from "./asideCompactView.svelte";
   import { rightRailLogic, type RightRailLogicProps } from "./rightRail/logic.svelte";
 
   // Item 856: the behaviour lives once, in `rightRail/logic.svelte.ts`; this file is the look.
@@ -80,7 +83,7 @@
           unit={T.limit ? `of ${shortTokens(T.limit)}` : T.used != null ? "window unknown" : ""}
           label={T.used != null
             ? `Context ${(T.liveCtx && T.liveCtx.estimate > 0) || T.est ? "about " : ""}${T.used.toLocaleString()} tokens${T.limit ? ` of ${T.limit.toLocaleString()}` : ""}${T.liveCtx && T.liveCtx.estimate > 0 ? ", estimated since the last step" : ""}${T.est ? ", estimated" : ""}`
-            : "Context: no reading yet"}
+            : T.est === "pending" ? "Context: measured on the next reply" : "Context: no reading yet"}
         />
         </div>
       </div>
@@ -92,13 +95,10 @@
         {/if}
         {#if T.est}
           <!-- Item 639: an aside that kept no tokens — its figure is estimated, and says from what. -->
-          <div
-            class="dk est"
-            use:tip={T.est === "chat"
-              ? "Estimated: this aside kept no token counts (answered before Nov 11), so the figure is the chat's last context reading plus the thread's text (characters ÷ 4)"
-              : "Estimated, a floor: no token counts kept and no reading of the chat's context yet, so only the thread's text (characters ÷ 4)"}
-          >
-            <i class="e"></i><span>Estimated</span><b>{T.est === "chat" ? "chat + thread" : "thread only"}</b>
+          <!-- Item 1300: ~~"thread only" (a floor: the thread's text alone, "~15k" after a compaction)~~ — the measured
+               fixed prefix plus the thread or summary ("prefix + thread"), or no figure until the next reply. -->
+          <div class="dk est" data-est={T.est} use:tip={T.estTip}>
+            <i class="e"></i><span>Estimated</span><b>{T.est === "chat" ? "chat + thread" : T.est === "prefix" ? "prefix + thread" : "measured on the next reply"}</b>
           </div>
         {/if}
         {#if T.liveCtx}
@@ -155,23 +155,41 @@
               />
             </div>
           {/if}
+        {:else if T.aside && asideCompacts(T.aside)}
+          {@const asideViewKey = `aside:${T.aside.uid ?? T.aside.id}`}
+          {@const asideUsed = [...T.aside.turns].reverse().find((t) => t.context != null)?.context ?? null}
+          {@const asideParts = partsOf(asideEvents(T.aside, undefined, null, asideCompactOf(T.asideChat, T.aside.uid)).events, asideUsed)}
+          {#if asideParts.length > 0}
+            <!-- Item 1297 (#7): a compacted pinned aside, the same two ways — the Summary and the exchanges since, or
+                 every exchange; kept under the aside's fold name, as its transcript reads it. -->
+            <div class="fh-view">
+              <ContextViewSwitch
+                view={viewOf(asideViewKey)}
+                tipM={`${kTokens(asideUsed ?? 0)} · the summary and the exchanges since\nWhat the model sees now`}
+                tipW={`~${kTokens(wholeOf(asideParts))} · every exchange, ${asideParts.length} parts\nAll kept in the aside`}
+                onpick={(v) => setView(asideViewKey, v)}
+              />
+            </div>
+          {/if}
         {/if}
       </div>
-      {#if (!T.aside && app.activeSessionId) || T.ccShown}
+      {#if (!T.aside && app.activeSessionId) || T.ccShown || (T.aside && T.asideChat && T.asideChat === app.activeSessionId)}
         <!-- Item 1078 (his "placed in the most random spot possible"): the panel's actions are their own row
              under the readings, not wedged between them — a hairline, then the buttons side by side (they wrap
              when a label is long), each with a hover, a press and a scan across its whole width. -->
         <div class="acts" data-gauge-acts>
-          {#if !T.aside && app.activeSessionId}
-            <!-- Item 915: the hand-off whenever he wants, at any fill. Not for asides: an aside has no hand-off. -->
+          {#if (!T.aside && app.activeSessionId) || (T.aside && T.asideChat && T.asideChat === app.activeSessionId)}
+            <!-- Item 915: the hand-off whenever he wants, at any fill. ~~Not for asides: an aside has no hand-off.~~
+                 Item 1297 (#13): beside an aside it hands off the aside's chat (while that chat is the open one), as
+                 Compact beside an aside compacts its chat — an aside itself never hands off (item 1277: it compacts). -->
             {@const block = handOffBlock()}
             <button
               class="hand fil-go"
               class:sending={T.handing && !app.busy}
               type="button"
               disabled={!!block}
-              use:tip={block ?? "Send the wrap-up now, at any fill.\nThe next chat starts small."}
-              onclick={(e) => T.handOff(e.currentTarget)}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>Hand off now</button
+              use:tip={block ?? (T.aside ? "Send the chat's wrap-up now, at any fill.\nIts next chat starts small." : "Send the wrap-up now, at any fill.\nThe next chat starts small.")}
+              onclick={(e) => T.handOff(e.currentTarget)}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{T.aside ? "Hand off the chat" : "Hand off now"}</button
             >
           {/if}
           {#if T.ccShown}
@@ -401,17 +419,18 @@
       </section>
     {/if}
 
-    {#if !T.aside}
-      <section class="tasks">
-        <TaskPanel column />
-      </section>
-    {/if}
+    <!-- Item 1297 (#12): ~~`{#if !T.aside}`~~ — beside an aside, its own to-do list and helpers (a pinned aside runs
+         its own session, so its list is its own). -->
+    <section class="tasks">
+      <TaskPanel column aside={T.aside} />
+    </section>
   </aside>
 {:else}
   <aside class="rail" use:tabPlace={`rail:pop:${T.aside ? "aside" : T.tab}`}>
     <div class="tabs" role="tablist">
-      <!-- Item 657: an aside's card (its chip's) has no Tasks — the to-do list is the chat's session's, as in 605's column. -->
-      {#each T.aside ? T.TABS.filter((t) => t.id !== "tasks") : T.TABS as t (t.id)}
+      <!-- ~~Item 657: an aside's card (its chip's) has no Tasks — the to-do list is the chat's session's, as in 605's
+           column.~~ Item 1297 (#12): its Tasks tab shows the aside's own list. -->
+      {#each T.TABS as t (t.id)}
         <button
           role="tab"
           aria-selected={T.tab === t.id}
@@ -424,10 +443,10 @@
       {/each}
     </div>
 
-    {#if T.tab === "connection" || T.aside}
+    {#if T.tab === "connection"}
       <ProviderRail aside={T.aside} asideChat={T.asideChat} />
     {:else}
-      <TaskPanel />
+      <TaskPanel aside={T.aside} />
     {/if}
   </aside>
 {/if}

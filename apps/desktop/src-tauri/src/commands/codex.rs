@@ -377,6 +377,14 @@ pub(crate) fn ask_engine_for(
             }
             scrub
         },
+        // Item 1275: his terminal tabs, read-only, as a Claude chat reads
+        // them — never for a chat that writes nothing (incognito,
+        // ephemeral), which promised to know nothing of his.
+        terminals: if session.mode().writes_nothing() {
+            None
+        } else {
+            crate::preview::socket().cloned()
+        },
     })
 }
 

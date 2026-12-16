@@ -59,6 +59,36 @@ pub async fn save_sent_file(app: AppHandle, path: String) -> Result<Option<Strin
     Ok(Some(dest.to_string_lossy().into_owned()))
 }
 
+/// Past this size a sheet is not read into the card (item 1263); Open shows it.
+const SHEET_MAX: u64 = 16 * 1024 * 1024;
+
+/// Item 1263: a sent spreadsheet's bytes for its inline card (parsed in the page, `sheetRead.ts`). Only a copy in
+/// `send_file`'s store, as Save and the drag, and only a .csv / .tsv / .xlsx under `SHEET_MAX`.
+#[tauri::command]
+pub async fn read_sent_file(path: String) -> Result<tauri::ipc::Response, String> {
+    let src = stored(&path)?;
+    let ext = src
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "csv" | "tsv" | "xlsx") {
+        return Err(format!("{path} is not a sheet"));
+    }
+    let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let len = std::fs::metadata(&src).map_err(|e| e.to_string())?.len();
+        if len > SHEET_MAX {
+            return Err(format!(
+                "the sheet is {} MB, too big to draw here",
+                len / (1024 * 1024)
+            ));
+        }
+        std::fs::read(&src).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 /// The chip's drag out: a native file drag of the copy, started from the
 /// page's pointer move while the button is down, so it drops into the
 /// Finder, Mail or any app as the file itself. macOS only; elsewhere the

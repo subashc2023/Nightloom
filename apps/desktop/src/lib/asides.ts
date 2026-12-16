@@ -247,6 +247,8 @@ interface StoredTurn {
   limit?: LimitPause;
   /** Item 1290: a kept version's session (`AsideTurn.pinSession`). */
   pinSession?: string;
+  /** Item 1296: refused because Claude Code is signed out (`AsideTurn.signedOut`). */
+  signedOut?: boolean;
 }
 
 // ---- Backlog 283 (2026-10-02): the aside's composer is the chat's ----
@@ -375,6 +377,7 @@ function storeTurn(t: AsideTurn): StoredTurn | null {
   if (t.limit) out.limit = { ...t.limit, subagents: [...t.limit.subagents], agents: t.limit.agents.map((x) => ({ ...x })) };
   const own = cleanSession(t.pinSession);
   if (own) out.pinSession = own;
+  if (t.signedOut === true) out.signedOut = true;
   return out;
 }
 
@@ -693,6 +696,7 @@ function loadTurn(t: unknown): AsideTurn | null {
   if (limit) turn.limit = limit;
   const own = cleanSession(m.pinSession);
   if (own) turn.pinSession = own;
+  if (m.signedOut === true) turn.signedOut = true;
   return turn;
 }
 

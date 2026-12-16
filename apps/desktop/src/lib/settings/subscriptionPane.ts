@@ -68,7 +68,7 @@ export const CONTROLS: readonly Control[] = [
   { id: "bitwarden-prearm", group: "bitwarden", label: "Secrets for an away run", terms: "bitwarden pre-arm prearm overnight async away run night secrets end time touch id" },
   { id: "bitwarden-session", group: "bitwarden", label: "Locked or unlocked", terms: "bitwarden session key unlock lock forget held bw vault" },
   // Item 1246: tuning values that change without a build.
-  { id: "tuning-opus", group: "tuning", label: "Auto-compact floor, Opus", terms: "auto compact compaction floor opus tokens 150k unknown model threshold" },
+  { id: "tuning-opus", group: "tuning", label: "Auto-compact floor, Opus", terms: "auto compact compaction floor opus tokens 175k unknown model threshold" },
   { id: "tuning-fable", group: "tuning", label: "Auto-compact floor, Fable", terms: "auto compact compaction floor fable tokens 125k threshold" },
   { id: "tuning-sonnet", group: "tuning", label: "Never auto-compact Sonnet", terms: "auto compact compaction sonnet never floor" },
   { id: "tuning-cap", group: "tuning", label: "OpenRouter helper cap", terms: "openrouter helper subagent cap budget dollars money max-budget-usd estimate" },

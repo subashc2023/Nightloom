@@ -26,6 +26,7 @@
   import { asidePillOffer } from "./asidePill";
   import { ASIDE_HELD_NOTE, asideWait, quietLabel } from "./asideWait";
   import { commandLine, commandTip, commandWait } from "./commandWait";
+  import BackgroundWait from "./BackgroundWait.svelte";
   import { rewindAsideWithUndo } from "./asideRewind.svelte";
   import { RESUME_MARGIN_MS, pauseLabel, resetLabel, resumeDelayMs } from "./limit";
   import { asideAskRewound, asideEvents, asideLive } from "./asideTranscript";
@@ -50,6 +51,7 @@
   import { seedToolImages } from "./toolImages.svelte";
   import { startingNote } from "./startingNote";
   import { machine, watchLoad } from "./machineLoad.svelte";
+  import { asideCompactOf, loadAsideCompact, undoAsideCompact } from "./asideCompactView.svelte";
 
   /**
    * An aside's thread, drawn by the chat's own transcript (item 674,
@@ -115,7 +117,16 @@
   // delta rebuilds the live turn alone, never the thread's items.
   // Item 775: an answer that changed files says whether the main chat has heard.
   // Item 1272: a stopped exchange that never learned its model is drawn under the one this aside asks.
-  const ev = $derived(asideEvents(aside, noteWaiting, modelIdFor(aside.model || app.draft.agentModel, modelSeen.byAlias) ?? null));
+  // Item 1297 (#7): the thread's own compaction (a pinned aside compacts since 1265g) — its divider, Summary and Undo,
+  // as the chat draws its own; re-read when the thread is drawn and each time an exchange starts or ends.
+  const compactView = $derived(asideCompactOf(owner, aside.uid));
+  $effect(() => {
+    void aside.turns.length;
+    void asking;
+    // Only a pinned thread (its own saved session) compacts (`asideCompacts`).
+    if (aside.cli?.session) void loadAsideCompact(owner, aside.uid);
+  });
+  const ev = $derived(asideEvents(aside, noteWaiting, modelIdFor(aside.model || app.draft.agentModel, modelSeen.byAlias) ?? null, compactView));
   const live = $derived(asideLive(aside));
 
   // The clock the queued / stalled words read (item 404), ticking only
@@ -131,6 +142,14 @@
   // Item 1218: a quiet exchange that is waiting on a command (a call still
   // running, or a background Bash) is not stuck — the line names the command.
   const cmd = $derived(asking && wait?.kind === "stalled" ? commandWait(asking.segments ?? [], now) : null);
+  // Item 1285: a background step the exchange waits on (quiet 3 s, as the chat's rule) is the lit-edge card (Jarvis;
+  // Classic keeps 1218's line), shown
+  // once, here, from then on — the answer's trace hides its own (`.of-aside .bw.chat`).
+  const bgCmd = $derived.by(() => {
+    if (classic() || !asking || (wait?.kind !== "running" && wait?.kind !== "stalled") || wait.quietMs < 3000) return null;
+    const w = commandWait(asking.segments ?? [], now);
+    return w?.background ? w : null;
+  });
   // Item 1265: a pinned (Claude Code) aside waits on neither the chat's turn nor another aside — those two lines stay
   // for the engines that still queue (ChatGPT, Gemini); a pinned one is only ever held before the chat's first reply.
   // Item 1283: an exchange that has heard nothing yet says what it waits on (the Claude Code process, a busy Mac).
@@ -450,6 +469,10 @@
     rewoundAside: aside.uid ?? null,
     // Item 1192b: the 85% stop card in an aside's tab (the card frame floats over the chat, which draws it).
     budgetStop: frame === "full",
+    // Item 1297 (#7): Undo on the thread's own compaction, from its divider and Summary.
+    undoCompact: aside.uid && owner ? () => undoAsideCompact(owner, aside.uid) : null,
+    // Item 1297 (#9): the chat's "not connected" card with its Retry in an aside's tab, as budgetStop.
+    connectCard: frame === "full",
     // Item 1192c: the chat's greyed tools and reasons on a ChatGPT or Gemini chat (`off` in transcript/logic).
     offWhy: isOtherCli(app.connection?.engine)
       ? { remove: offReason(app.connection?.engine, "removeOne"), fork: offReason(app.connection?.engine, "fork") }
@@ -483,7 +506,10 @@
 
 <View {source} {lead}>
   {#snippet afterLive()}
-    {#if asking && cmd && !waiting}
+    {#if bgCmd && !waiting}
+      <!-- Item 1285 (his pick, blocker 2707): the background step's lit-edge card, its Stop stops this exchange. -->
+      <BackgroundWait w={bgCmd} {now} where="aside" onstop={() => stopAside(aside)} />
+    {:else if asking && cmd && !waiting}
       <!-- Item 1218: not stuck — waiting on a command; it says which, and for how long. -->
       <div class="aside-stalled aside-cmd" role="status">
         <span use:tip={commandTip(cmd, now)}>{commandLine(cmd, now).replace(/^waiting/, "Waiting")} — the reply goes on when it ends.</span>

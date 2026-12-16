@@ -164,13 +164,14 @@
          agent's transcript stays a click away — ~~until the next turn~~
          since backlog 160 until a later turn spawns agents: the chip reads
          the chat's latest turn that had any (`chipAgents`). -->
-    {#if !T.aside && (T.chipAgents.rows.length > 0 || T.offScreen > 0)}
+    <!-- Item 1297 (#11): ~~`!T.aside &&`~~ — over an aside, its own subagents (`asideAgents`). -->
+    {#if T.chipAgents.rows.length > 0 || T.offScreen > 0}
       <button
         class="ns-chip mono agents"
         class:live={T.chipAgents.running > 0 || T.offScreen > 0}
         class:open={app.showTasks}
         aria-expanded={app.showTasks}
-        use:tip={`${T.offScreen > 0 ? `${T.offScreen} chat${T.offScreen === 1 ? "" : "s"} running off screen · ` : ""}${T.chipAgents.rows.length} subagent${T.chipAgents.rows.length === 1 ? '' : 's'} in this chat's latest turn with agents${T.chipAgents.running > 0 ? `, ${T.chipAgents.running} running` : ', all done'} · ${T.chipAgents.tokens.toLocaleString()} tokens (the CLI's figure per agent, not in the context gauge) — click for the Running-tasks panel${app.turnBudget ? `\n${budgetTitle(app.turnBudget)}` : ''}`}
+        use:tip={`${T.offScreen > 0 ? `${T.offScreen} chat${T.offScreen === 1 ? "" : "s"} running off screen · ` : ""}${T.chipAgents.rows.length} subagent${T.chipAgents.rows.length === 1 ? '' : 's'} in ${T.aside ? "this aside's latest answer" : "this chat's latest turn"} with agents${T.chipAgents.running > 0 ? `, ${T.chipAgents.running} running` : ', all done'} · ${T.chipAgents.tokens.toLocaleString()} tokens (the CLI's figure per agent, not in the context gauge) — click for the Running-tasks panel${app.turnBudget ? `\n${budgetTitle(app.turnBudget)}` : ''}`}
         onclick={T.toggleTasks}
       >
         <span class="figure">

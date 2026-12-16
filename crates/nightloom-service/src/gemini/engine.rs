@@ -1298,8 +1298,12 @@ pub(super) async fn turn(
                 let answered = if method == "session/request_permission" {
                     let call = params.get("toolCall").unwrap_or(&Value::Null);
                     // Item 1251: a poll starts nothing — it waits on a
-                    // helper he already allowed — so it never asks him.
-                    let outcome = if translate::ask_result_args(call).is_some() {
+                    // helper he already allowed — so it never asks him;
+                    // nor does a read of his terminal tabs (item 1275),
+                    // read-only as in a Claude chat.
+                    let outcome = if translate::ask_result_args(call).is_some()
+                        || translate::own_read(call)
+                    {
                         st.announce(call, &mut sink);
                         selected(translate::option_for(
                             params.get("options").unwrap_or(&Value::Null),

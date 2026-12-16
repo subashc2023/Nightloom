@@ -41,17 +41,28 @@ describe("1198: a classifier stop", () => {
     expect([...ev.notes.values()].flat()).toEqual([{ kind: "error", text: "reply arrived whole" }]);
   });
 
-  it("refused before any text: the line is the exchange's note (nothing else to hang it on)", () => {
+  // ~~"refused before any text: the line is the exchange's note"~~ (2026-12-15) — item 1297c (a235dc29) draws an
+  // exchange with no answer as the chat does: Nightloom's stand-in "No reply: <line>", stop reason REFUSED_REASON,
+  // whose footer stays quiet (`footerStopNote(…, true)` is null) — the line said once, no note.
+  it("refused before any text: the chat's stand-in says the line once (1297c), no note", () => {
     const ev = asideEvents({ turns: [turn({ partial: "", answer: "", error: REFUSED_LINE })] });
-    expect(ev.events.map((e) => e.event)).toEqual(["user_message"]);
-    expect([...ev.notes.values()].flat()).toEqual([{ kind: "error", text: REFUSED_LINE }]);
+    expect(ev.events.map((e) => e.event)).toEqual(["user_message", "assistant_message"]);
+    const a = ev.events[1];
+    if (a?.event !== "assistant_message") throw new Error("no stand-in");
+    expect(a.stop_reason).toBe(REFUSED_REASON);
+    expect(a.blocks).toEqual([{ type: "text", text: `No reply: ${REFUSED_LINE}` }]);
+    expect(footerStopNote(a.stop_reason, true)).toBeNull();
+    expect(ev.notes.size).toBe(0);
   });
 
-  it("any other aside error stays the banner it was", () => {
+  // ~~"any other aside error stays the banner it was" (stop_reason null + a red note)~~ (2026-12-15) — item 1297c
+  // (a235dc29): an answer that ended on an error carries it as the chat's footer, "stopped · <error>", no red note.
+  it("any other aside error is the footer's stop note, as the chat's (1297c), not a banner", () => {
     const ev = asideEvents({ turns: [turn({ error: "the aside failed" })] });
     const a = ev.events.find((e) => e.event === "assistant_message");
-    expect(a && a.event === "assistant_message" ? a.stop_reason : "x").toBeNull();
-    expect([...ev.notes.values()].flat()).toEqual([{ kind: "error", text: "the aside failed" }]);
+    expect(a && a.event === "assistant_message" ? a.stop_reason : "x").toBe("error: the aside failed");
+    expect(stopNote("error: the aside failed")).toBe("stopped · the aside failed");
+    expect(ev.notes.size).toBe(0);
   });
 
   it("splits a stored error into the stop and the rest", () => {
