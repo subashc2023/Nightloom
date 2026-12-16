@@ -16,10 +16,14 @@
  *
  * Item 1292b (blocker 2717, his words: "def same project. but if it's
  * about like global memory surely it sh be all proejcts right?"): a change
- * to a global file outside any project — memory, `~/.claude/CLAUDE.md`,
- * the practices (the backend marks it `global`) — is kept apart under
+ * to a global file outside any project — `~/.claude/CLAUDE.md`, the
+ * practices (the backend marks it `global`) — is kept apart under
  * `GLOBAL_PROJECT`, and every chat hears it, in every project or none,
- * with the same switch and ×.
+ * with the same switch and ×. A project's Claude Code memory
+ * (`~/.claude/projects/<folder>/memory/**`, marked `memory: <folder>`) is
+ * that project's alone: kept under the project whose folder it is (from
+ * whichever chat wrote it), and dropped when no project maps to it — a
+ * private project's memory never reaches unrelated chats.
  */
 import { cleanChanges, type AsideChange } from "./asideNotes";
 
@@ -69,12 +73,24 @@ function reaches(note: Pick<SharedNote, "project">, project: string | null): boo
   return note.project === GLOBAL_PROJECT || (!!project && note.project === project);
 }
 
+/** Item 1292b: the folder Claude Code keeps a project's memory under
+ *  (`~/.claude/projects/<folder>/memory`): its path, each character that is
+ *  not a letter or digit a `-`. */
+export function memoryFolder(root: string): string {
+  const r = root.length > 1 ? root.replace(/\/+$/, "") : root;
+  return r.replace(/[^A-Za-z0-9]/g, "-");
+}
+
 /** A change kept for `project`'s other chats, and (item 1292b) its global
- *  files for every chat as a note of their own (`id` + `GLOBAL_SUFFIX`);
- *  project files are kept only with a project, nothing with no changes. */
+ *  files for every chat as a note of their own (`id` + `GLOBAL_SUFFIX`),
+ *  and its project-memory files for the project `memoryProject` maps their
+ *  folder to (the source's own project: in its note; another: a note
+ *  `id:mem:<project>` under it; none: not kept). Project files are kept
+ *  only with a project, nothing with no changes. */
 export function addShared(
   notes: readonly SharedNote[],
   n: { id: string; project: string | null; source: string; sourceName: string; aside: boolean; changes: AsideChange[]; at: number },
+  memoryProject: (folder: string) => string | null = () => null,
 ): SharedNote[] {
   if (!n.source || n.changes.length === 0) return [...notes];
   const make = (id: string, project: string, changes: AsideChange[]): SharedNote => ({
@@ -89,9 +105,18 @@ export function addShared(
     dropped: {},
   });
   const global = n.changes.filter((c) => c.global);
-  const local = n.changes.filter((c) => !c.global);
+  const local = n.changes.filter((c) => !c.global && !c.memory);
+  const elsewhere = new Map<string, AsideChange[]>();
+  for (const c of n.changes) {
+    if (c.global || !c.memory) continue;
+    const pid = memoryProject(c.memory);
+    if (!pid) continue;
+    if (pid === n.project) local.push(c);
+    else elsewhere.set(pid, [...(elsewhere.get(pid) ?? []), c]);
+  }
   const made: SharedNote[] = [];
   if (n.project && local.length > 0) made.push(make(n.id, n.project, local));
+  for (const [pid, cs] of elsewhere) made.push(make(`${n.id}:mem:${pid}`, pid, cs));
   if (global.length > 0) made.push(make(n.id + GLOBAL_SUFFIX, GLOBAL_PROJECT, global));
   if (made.length === 0) return [...notes];
   const ids = made.map((m) => m.id);

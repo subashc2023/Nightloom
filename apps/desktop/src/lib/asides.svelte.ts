@@ -18,7 +18,8 @@ import { adoptVersionAsides } from "./state/asides.svelte";
 import type { Aside } from "./state.svelte";
 import { asideDraftKey, cleanAsideName, isPrivateChat, markChatMode, saveAsides, setAsideHeld } from "./asides";
 import { drafts } from "./drafts.svelte";
-import { setNoteSkip } from "./asideNotes.svelte";
+import { setMemoryProject, setNoteSkip } from "./asideNotes.svelte";
+import { memoryFolder } from "./sharedChanges";
 import { setDismissSkip } from "./askDismiss.svelte";
 import { chatOfDismissKey } from "./askDismiss";
 import { foldAwayAsides, loadAsidesFromDisk, migrateAsidesToDisk, scheduleAsideDiskSave, setAwayFoldedHook } from "./asideServer.svelte";
@@ -26,6 +27,8 @@ import { listen } from "@tauri-apps/api/event";
 
 // Item 775: a private chat's pending aside notes are kept for the window only.
 setNoteSkip((chat) => isPrivateChat(chat, app.sessions));
+// Item 1292b: a project's memory folder → that project, for its chats only.
+setMemoryProject((folder) => app.projects.find((p) => !!p.root && memoryFolder(p.root) === folder)?.id ?? null);
 // Item 1032: and its dismissed question cards (item 1054: its asides' too).
 setDismissSkip((key) => isPrivateChat(chatOfDismissKey(key), app.sessions));
 

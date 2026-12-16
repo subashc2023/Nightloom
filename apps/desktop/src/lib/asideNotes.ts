@@ -29,6 +29,9 @@ export interface AsideChange {
   /** Item 1292b: a global file outside any project (memory, CLAUDE.md,
    *  practices): every chat hears it, in every project. */
   global?: true;
+  /** Item 1292b: a project's Claude Code memory file — its folder under
+   *  `~/.claude/projects/`; only that project's chats hear it. */
+  memory?: string;
 }
 
 /** One aside's changes waiting for the main chat's next message. */
@@ -154,6 +157,7 @@ function cleanChange(v: unknown): AsideChange | null {
   const n = (y: unknown) => (typeof y === "number" && Number.isFinite(y) && y >= 0 ? y : null);
   const out: AsideChange = { path: x.path, added: n(x.added), removed: n(x.removed), how };
   if (x.global === true) out.global = true;
+  if (typeof x.memory === "string" && x.memory !== "") out.memory = x.memory;
   return out;
 }
 

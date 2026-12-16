@@ -1,6 +1,7 @@
 // Item 1292b (blocker 2717): a change to a global file outside any project
-// (memory, ~/.claude/CLAUDE.md, practices) reaches every chat in every
-// project, with the same per-chat switch and per-change ×.
+// (~/.claude/CLAUDE.md, practices) reaches every chat in every project,
+// with the same per-chat switch and per-change ×; a project's memory
+// (~/.claude/projects/<folder>/memory) reaches only that project's chats.
 import { describe, expect, it } from "vitest";
 import { cleanChanges, type AsideChange } from "./asideNotes";
 import {
@@ -8,6 +9,7 @@ import {
   dropShared,
   GLOBAL_PROJECT,
   loadShared,
+  memoryFolder,
   pendingFor,
   pendingForAside,
   saveShared,
@@ -16,7 +18,7 @@ import {
 } from "./sharedChanges";
 
 const on: SharePrefs = { off: [], since: {} };
-const mem: AsideChange = { path: "~/.claude/projects/-a/memory/rule.md", added: 2, removed: null, how: "written", global: true };
+const mem: AsideChange = { path: "~/.claude/CLAUDE.md", added: 2, removed: null, how: "edited", global: true };
 const prac: AsideChange = { path: "~/.claude/practices/practices.md", added: 1, removed: 1, how: "edited", global: true };
 const local: AsideChange = { path: "src/a.ts", added: 1, removed: 0, how: "edited" };
 
@@ -73,10 +75,36 @@ describe("global file changes reach every chat (item 1292b)", () => {
     expect(pendingForAside(n, on, "far", "p2", "aside:u1", 500, 2000).map((p) => p.note.id)).toEqual(["t:global"]);
   });
 
+  it("shares a project's memory only with that project's chats", () => {
+    // Coordinator's must-fix: ~/.claude/projects/<folder>/memory is per-project.
+    const folderA = memoryFolder("/Users/me/code/proj-a");
+    expect(folderA).toBe("-Users-me-code-proj-a");
+    const projects: Record<string, string> = { [folderA]: "pA", [memoryFolder("/Users/me/code/b")]: "pB" };
+    const memA: AsideChange = { path: `~/.claude/projects/${folderA}/memory/rule.md`, added: 1, removed: null, how: "written", memory: folderA };
+    const lookup = (f: string) => projects[f] ?? null;
+    // Written from a chat of project A: rides A's own note.
+    let n = addShared([], { id: "a", project: "pA", source: "src", sourceName: "Src", aside: false, changes: [memA], at: 1000 }, lookup);
+    expect(pendingFor(n, on, "a2", "pA", 2000).map((p) => p.changes.map((c) => c.path))).toEqual([[memA.path]]);
+    expect(pendingFor(n, on, "b1", "pB", 2000)).toEqual([]);
+    expect(pendingFor(n, on, "loose", null, 2000)).toEqual([]);
+    expect(pendingForAside(n, on, "b1", "pB", "aside:u", 500, 2000)).toEqual([]);
+    // Written from a chat of project B (or none): still A's chats only.
+    n = addShared([], { id: "b", project: "pB", source: "srcB", sourceName: "B", aside: false, changes: [memA, local], at: 1000 }, lookup);
+    expect(n.map((x) => [x.id, x.project])).toEqual([
+      ["b", "pB"],
+      ["b:mem:pA", "pA"],
+    ]);
+    expect(pendingFor(n, on, "a2", "pA", 2000).map((p) => p.note.id)).toEqual(["b:mem:pA"]);
+    expect(pendingFor(n, on, "b1", "pB", 2000)[0]?.changes.map((c) => c.path)).toEqual(["src/a.ts"]);
+    // A memory folder no project maps to is not shared at all.
+    expect(addShared([], { id: "c", project: "pB", source: "s", sourceName: "S", aside: false, changes: [{ ...memA, memory: "-elsewhere" }], at: 1 }, lookup)).toEqual([]);
+  });
+
   it("keeps the global mark through the wire and the store", () => {
-    expect(cleanChanges([{ path: "x", added: 1, removed: 0, how: "edited", global: true }, { path: "y", how: "edited" }])).toEqual([
+    expect(cleanChanges([{ path: "x", added: 1, removed: 0, how: "edited", global: true }, { path: "y", how: "edited" }, { path: "z", how: "written", memory: "-a" }])).toEqual([
       { path: "x", added: 1, removed: 0, how: "edited", global: true },
       { path: "y", added: null, removed: null, how: "edited" },
+      { path: "z", added: null, removed: null, how: "written", memory: "-a" },
     ]);
     const s = store();
     saveShared(mixed(), s);

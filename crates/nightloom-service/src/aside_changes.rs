@@ -144,10 +144,15 @@ pub struct Change {
     pub added: Option<u64>,
     pub removed: Option<u64>,
     pub how: How,
-    /// Item 1292b: a global file outside any project (memory, CLAUDE.md,
-    /// practices — [`global_in`]): every chat hears it, in every project.
+    /// Item 1292b: a global file outside any project (`~/.claude/CLAUDE.md`,
+    /// the practices — [`HomeScope::Global`]): every chat hears it.
     #[serde(skip_serializing_if = "is_false")]
     pub global: bool,
+    /// Item 1292b: a project's Claude Code memory file — the folder name
+    /// under `~/.claude/projects/` it sits in ([`HomeScope::Memory`]); the
+    /// window shares it only with that project's chats.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory: Option<String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -390,9 +395,14 @@ impl Collector {
         globals: &Globals,
     ) -> Vec<Change> {
         let home = globals.home.as_deref();
-        let is_global = |abs: &Path| home.is_some_and(|h| global_in(h, abs));
+        let scope = |abs: &Path| home.and_then(|h| home_scope(h, abs));
+        let is_global = |abs: &Path| scope(abs) == Some(HomeScope::Global);
+        let memory = |abs: &Path| match scope(abs) {
+            Some(HomeScope::Memory(f)) => Some(f),
+            _ => None,
+        };
         let show = |abs: &Path| match home {
-            Some(h) if global_in(h, abs) => tilde(h, abs),
+            Some(h) if scope(abs).is_some() => tilde(h, abs),
             _ => shown(workspace, abs),
         };
         let mut out: Vec<Change> = Vec::new();
@@ -403,6 +413,7 @@ impl Collector {
             out.push(Change {
                 path: show(&abs),
                 global: is_global(&abs),
+                memory: memory(&abs),
                 added: (how != How::Deleted).then_some(added),
                 removed: if matches!(how, How::Written | How::Deleted) {
                     None
@@ -434,6 +445,7 @@ impl Collector {
                 out.push(Change {
                     path: show(&abs),
                     global: is_global(&abs),
+                    memory: memory(&abs),
                     ..c
                 });
             }
@@ -455,7 +467,8 @@ impl Collector {
                     added: None,
                     removed: None,
                     how: How::Shell,
-                    global: true,
+                    global: is_global(abs),
+                    memory: memory(abs),
                 });
             }
         }
@@ -463,25 +476,39 @@ impl Collector {
     }
 }
 
-/// Item 1292b (blocker 2717, his words: "if it's about like global memory
-/// surely it sh be all proejcts right?"): the files outside any project
-/// that every chat hears changed, under `home` — `~/.claude/CLAUDE.md`,
-/// the practices (`~/.claude/practices/**`, its logs and git folder aside)
-/// and every project's memory (`~/.claude/projects/*/memory/**`).
-pub fn global_in(home: &Path, abs: &Path) -> bool {
-    let Ok(rel) = abs.strip_prefix(home.join(".claude")) else {
-        return false;
-    };
+/// Item 1292b: what a file under `~/.claude` is to the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HomeScope {
+    /// Every chat's, in every project (blocker 2717, his words: "if it's
+    /// about like global memory surely it sh be all proejcts right?"):
+    /// `~/.claude/CLAUDE.md` and the practices (`~/.claude/practices/**`,
+    /// its logs and git folder aside).
+    Global,
+    /// One project's Claude Code memory (`~/.claude/projects/<folder>/
+    /// memory/**`; the folder is the project's path, each non-alphanumeric
+    /// character a `-`): only that project's chats hear it, so a private
+    /// project's memory stays out of unrelated chats.
+    Memory(String),
+}
+
+/// [`HomeScope`] of `abs` under `home`, `None` for any other file.
+pub fn home_scope(home: &Path, abs: &Path) -> Option<HomeScope> {
+    let rel = abs.strip_prefix(home.join(".claude")).ok()?;
     let parts: Vec<&str> = rel
         .components()
         .map(|c| c.as_os_str().to_str().unwrap_or(""))
         .collect();
     match parts.as_slice() {
-        ["CLAUDE.md"] => true,
-        ["practices", first, ..] => !matches!(*first, "logs" | ".git"),
-        ["projects", _, "memory", _, ..] => true,
-        _ => false,
+        ["CLAUDE.md"] => Some(HomeScope::Global),
+        ["practices", first, ..] if !matches!(*first, "logs" | ".git") => Some(HomeScope::Global),
+        ["projects", folder, "memory", _, ..] => Some(HomeScope::Memory((*folder).to_string())),
+        _ => None,
     }
+}
+
+/// Whether `abs` is a global file under `home` ([`HomeScope::Global`]).
+pub fn global_in(home: &Path, abs: &Path) -> bool {
+    home_scope(home, abs) == Some(HomeScope::Global)
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -729,7 +756,7 @@ impl Snapshot {
                 return None;
             }
         }
-        files.retain(|p, _| global_in(home, p));
+        files.retain(|p, _| home_scope(home, p).is_some());
         Some(Snapshot { files, git: false })
     }
 
@@ -763,6 +790,7 @@ impl Snapshot {
                 removed,
                 how: How::Shell,
                 global: false,
+                memory: None,
             });
         }
         for (p, w) in &self.files {
@@ -776,6 +804,7 @@ impl Snapshot {
                     removed: None,
                     how: How::Deleted,
                     global: false,
+                    memory: None,
                 }),
                 // In git: no longer dirty — reverted (mtime moved) or committed.
                 Some((size, mtime)) if self.git && (size != w.size || mtime != w.mtime) => out
@@ -785,6 +814,7 @@ impl Snapshot {
                         removed: None,
                         how: How::Shell,
                         global: false,
+                        memory: None,
                     }),
                 Some(_) => {}
             }
@@ -927,6 +957,7 @@ mod tests {
                     removed: None,
                     how: How::Written,
                     global: false,
+                    memory: None,
                 },
                 Change {
                     path: "src/a.ts".into(),
@@ -934,6 +965,7 @@ mod tests {
                     removed: Some(3),
                     how: How::Edited,
                     global: false,
+                    memory: None,
                 },
             ]
         );
@@ -1302,17 +1334,27 @@ mod tests {
         );
     }
 
-    /// Item 1292b: memory, CLAUDE.md and practices are global; a
-    /// project's other files, the practices' logs and its git are not.
+    /// Item 1292b: CLAUDE.md and practices are global; a project's memory
+    /// is that project's (its folder named); the practices' logs and git,
+    /// a project's session logs and settings are neither.
     #[test]
-    fn global_files_are_memory_claude_md_and_practices() {
+    fn claude_md_and_practices_are_global_and_memory_is_its_projects() {
         let h = Path::new("/h");
         let g = |p: &str| global_in(h, Path::new(p));
+        let s = |p: &str| home_scope(h, Path::new(p));
         assert!(g("/h/.claude/CLAUDE.md"));
         assert!(g("/h/.claude/practices/practices.md"));
         assert!(g("/h/.claude/practices/notes/x.md"));
-        assert!(g("/h/.claude/projects/-Users-a-b/memory/MEMORY.md"));
-        assert!(g("/h/.claude/projects/-Users-a-b/memory/sub/x.md"));
+        assert!(!g("/h/.claude/projects/-Users-a-b/memory/MEMORY.md"));
+        assert_eq!(
+            s("/h/.claude/projects/-Users-a-b/memory/MEMORY.md"),
+            Some(HomeScope::Memory("-Users-a-b".into()))
+        );
+        assert_eq!(
+            s("/h/.claude/projects/-Users-a-b/memory/sub/x.md"),
+            Some(HomeScope::Memory("-Users-a-b".into()))
+        );
+        assert_eq!(s("/h/.claude/projects/-Users-a-b/s.jsonl"), None);
         assert!(!g("/h/.claude/practices/logs/hook.log"));
         assert!(!g("/h/.claude/practices/.git/HEAD"));
         assert!(!g("/h/.claude/projects/-Users-a-b/s.jsonl"));
@@ -1322,8 +1364,9 @@ mod tests {
         assert!(!g("/other/.claude/CLAUDE.md"));
     }
 
-    /// Item 1292b: an edit call to a global file is marked global and named
-    /// from home, whatever the workspace; the workspace's own stay local.
+    /// Item 1292b: an edit call to a global file is marked global, one to a
+    /// project's memory names that project's folder; both named from home,
+    /// whatever the workspace; the workspace's own stay local.
     #[test]
     fn an_edit_to_a_global_file_is_marked_and_named_from_home() {
         let mut c = Collector::new();
@@ -1332,6 +1375,13 @@ mod tests {
             "1",
             "Write",
             json!({"file_path": "/h/.claude/projects/p/memory/m.md", "content": "x\n"}),
+            true,
+        );
+        call(
+            &mut c,
+            "3",
+            "Edit",
+            json!({"file_path": "/h/.claude/CLAUDE.md", "old_string": "a", "new_string": "b"}),
             true,
         );
         call(
@@ -1345,16 +1395,21 @@ mod tests {
             home: Some(PathBuf::from("/h")),
             seen: None,
         };
-        let got: Vec<(String, bool)> = c
+        let got: Vec<(String, bool, Option<String>)> = c
             .finish_with(Path::new("/w"), None, now_ns(), &[], &globals)
             .into_iter()
-            .map(|x| (x.path, x.global))
+            .map(|x| (x.path, x.global, x.memory))
             .collect();
         assert_eq!(
             got,
             vec![
-                ("~/.claude/projects/p/memory/m.md".into(), true),
-                ("a.rs".into(), false),
+                ("~/.claude/CLAUDE.md".into(), true, None),
+                (
+                    "~/.claude/projects/p/memory/m.md".into(),
+                    false,
+                    Some("p".into())
+                ),
+                ("a.rs".into(), false, None),
             ]
         );
     }
@@ -1390,7 +1445,8 @@ mod tests {
                 added: None,
                 removed: None,
                 how: How::Shell,
-                global: true,
+                global: false,
+                memory: Some("p".into()),
             }]
         );
         // A turn that ran no shell call credits nothing it did not edit.

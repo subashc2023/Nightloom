@@ -38,6 +38,13 @@ export function setNoteSkip(fn: (chat: string) => boolean): void {
   skipChat = fn;
 }
 
+let memoryProject: (folder: string) => string | null = () => null;
+/** Item 1292b: which project a Claude Code memory folder is (set by the
+ *  state module, which knows the projects); none → its changes are not shared. */
+export function setMemoryProject(fn: (folder: string) => string | null): void {
+  memoryProject = fn;
+}
+
 function save(): void {
   const s = store();
   if (s) saveNotes($state.snapshot(pendingNotes), s, skipChat);
@@ -68,7 +75,8 @@ function saveSharedNow(): void {
 }
 
 /** A chat's turn or aside changed files: kept for its project's other chats
- *  (item 1292b: its global files for every chat, project or none).
+ *  (item 1292b: its global files for every chat, project or none; a
+ *  project's memory files for that project's chats only).
  *  A private chat's are never shared (its own asides' notes stay its own). */
 export function addSharedChange(
   project: string | null,
@@ -80,7 +88,7 @@ export function addSharedChange(
   at = Date.now(),
 ): void {
   if (!source || changes.length === 0 || skipChat(source)) return;
-  shared.notes = addShared(prune(shared.notes, at), { id, project, source, sourceName, aside, changes, at });
+  shared.notes = addShared(prune(shared.notes, at), { id, project, source, sourceName, aside, changes, at }, memoryProject);
   saveSharedNow();
 }
 
