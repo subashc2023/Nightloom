@@ -393,6 +393,22 @@ pub fn stored_path(chat_dir: &Path, name: &str) -> Option<PathBuf> {
 
 // ---- the scrub --------------------------------------------------------------
 
+/// Every value he typed for `chat` (item 766), as a scrub — for a reader
+/// outside the chat's own turn (the Agent commands tab another chat reads,
+/// full review 2026-12-16, S4).
+pub fn chat_scrub(chat: &str) -> Scrub {
+    chat_scrub_from(&Store::default(), chat)
+}
+
+/// [`chat_scrub`] from a named store.
+pub fn chat_scrub_from(store: &Store, chat: &str) -> Scrub {
+    let scrub = Scrub::default();
+    for s in store.all(chat) {
+        scrub.add(s);
+    }
+    scrub
+}
+
 /// The values to keep out of every record, shared by the turn's agent (raw
 /// lines), its recorder (the log) and the turn's end (the CLI's files). A
 /// clone is the same list.

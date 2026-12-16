@@ -339,6 +339,11 @@ impl AgentTab {
                 .filter_map(|e| serde_json::to_value(e).ok())
                 .collect()
         });
+        // Full review S4: the secrets he typed in that chat (item 766), by
+        // its full id (the window may name it by a prefix).
+        let scrub = nightloom_service::secret::chat_scrub(
+            session.as_ref().map_or(self.chat.as_str(), |s| s.id.as_str()),
+        );
         nightloom_service::terminal_read::agent::snapshot(
             self.id,
             &self.chat,
@@ -346,6 +351,7 @@ impl AgentTab {
             &self.cwd,
             events.as_deref(),
             lines,
+            &scrub,
         )
     }
 }

@@ -393,6 +393,11 @@ pub fn commands_text(rows: &[Row]) -> String {
 
 /// One Agent commands tab with its last `lines` lines (none for the list).
 /// `events`: the chat's log as JSON; `None` when it was not found.
+/// `scrub`: the secrets he typed for that chat (item 766,
+/// [`crate::secret::chat_scrub`]) — any chat may read the tab, a ChatGPT or
+/// Gemini chat too with no card, so each value he typed on a secret card
+/// is masked here, not only what the key-shape pattern
+/// ([`super::mask_secrets`]) knows (full review 2026-12-16, S4).
 pub fn snapshot(
     id: u32,
     chat: &str,
@@ -400,8 +405,18 @@ pub fn snapshot(
     cwd: &str,
     events: Option<&[Value]>,
     lines: usize,
+    scrub: &crate::secret::Scrub,
 ) -> TabSnapshot {
-    let rows = events.map(commands_of).unwrap_or_default();
+    let mut rows = events.map(commands_of).unwrap_or_default();
+    if !scrub.is_empty() {
+        for r in &mut rows {
+            r.command = scrub.text(&r.command);
+            r.output = r.output.as_deref().map(|o| scrub.text(o));
+            for (more, _) in &mut r.later {
+                *more = scrub.text(more);
+            }
+        }
+    }
     let mut log = TabLog::new(SHELL_NAME, cwd, None, None);
     log.feed(commands_text(&rows).as_bytes());
     let mut snap = log.snapshot(id, lines);
@@ -424,6 +439,45 @@ pub fn snapshot(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn none() -> crate::secret::Scrub {
+        crate::secret::Scrub::default()
+    }
+
+    /// Full review 2026-12-16, S4: a value he typed on a secret card in
+    /// chat A (one the key-shape pattern does not know) never reaches
+    /// another chat through A's Agent commands tab — not in a command, its
+    /// output, its later output, nor the list's last line.
+    #[test]
+    fn a_typed_secret_is_masked_in_the_agent_commands_tab() {
+        let store =
+            crate::secret::Store::at(std::env::temp_dir().join(format!("nl-s4-{}", uuid::Uuid::new_v4())));
+        let pass = "correct-horse-battery-7";
+        store.put("chat-a", "DB_PASSWORD", pass).unwrap();
+        let scrub = crate::secret::chat_scrub_from(&store, "chat-a");
+        let events = vec![
+            json!({"event": "assistant_message", "blocks": [
+                call("t1", "Bash", json!({"command": format!("psql -p {pass}")})),
+                call("t2", "Bash", json!({"command": "npm run dev", "run_in_background": true})),
+            ]}),
+            result("t1", &format!("auth with {pass} ok"), false),
+            result("t2", "Command running in background with ID: bash_7", false),
+            json!({"event": "assistant_message", "blocks": [
+                call("o1", "BashOutput", json!({"bash_id": "bash_7"})),
+                call("t3", "Bash", json!({"command": format!("echo {pass}")})),
+            ]}),
+            result("o1", &format!("later {pass}"), false),
+        ];
+        let read = crate::terminal_read::render_read(&snapshot(
+            2, "chat-a", None, "/w", Some(&events), 200, &scrub,
+        ));
+        assert!(!read.contains(pass), "{read}");
+        assert!(read.contains("[secret DB_PASSWORD]"), "{read}");
+        let listed = snapshot(2, "chat-a", None, "/w", Some(&events), 0, &scrub);
+        let list = crate::terminal_read::render_list(std::slice::from_ref(&listed));
+        assert!(!list.contains(pass), "{list}");
+        let _ = std::fs::remove_dir_all(store.root());
+    }
 
     fn call(id: &str, name: &str, input: Value) -> Value {
         json!({"type": "tool_use", "id": id, "name": name, "input": input})
@@ -533,7 +587,7 @@ mod tests {
     #[test]
     fn the_tab_lists_and_reads_as_plain_lines() {
         let events = log();
-        let listed = snapshot(9, "c-1", Some("Build fix"), "/w", Some(&events), 0);
+        let listed = snapshot(9, "c-1", Some("Build fix"), "/w", Some(&events), 0, &none());
         assert!(listed.lines.is_empty());
         let list = crate::terminal_read::render_list(&[listed]);
         assert!(
@@ -551,6 +605,7 @@ mod tests {
             "/w",
             Some(&events),
             200,
+            &none(),
         ));
         for want in [
             "$ cargo build",
@@ -572,7 +627,7 @@ mod tests {
         assert!(!read.contains("Compiling\u{1b}"), "{read}");
         assert!(read.contains("Compiling x"), "{read}");
 
-        let gone = snapshot(3, "c-2", None, "/w", None, 50);
+        let gone = snapshot(3, "c-2", None, "/w", None, 50, &none());
         assert!(
             crate::terminal_read::render_list(std::slice::from_ref(&gone))
                 .contains("log was not found")
@@ -581,7 +636,7 @@ mod tests {
             crate::terminal_read::render_read(&gone)
                 .contains("No shell commands in that chat yet.")
         );
-        let empty = snapshot(4, "c-3", None, "/w", Some(&[]), 50);
+        let empty = snapshot(4, "c-3", None, "/w", Some(&[]), 50, &none());
         assert!(crate::terminal_read::render_list(&[empty]).contains("0 shell commands recorded"));
     }
 
@@ -597,7 +652,7 @@ mod tests {
             result("t2", "after", false),
         ];
         let read =
-            crate::terminal_read::render_read(&snapshot(1, "c", None, "/w", Some(&events), 50));
+            crate::terminal_read::render_read(&snapshot(1, "c", None, "/w", Some(&events), 50, &none()));
         assert!(read.contains("$ echo after"), "{read}");
         assert!(!read.contains("full-screen program"), "{read}");
     }
