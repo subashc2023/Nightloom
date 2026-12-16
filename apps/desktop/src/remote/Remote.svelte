@@ -130,7 +130,7 @@
   import { keyPicks } from "../lib/cardKeys";
   import { filterToolRows, phoneTools } from "./toolView.svelte";
   // Wave 8B F2 (item 300): replies in order, code blocks, the keyboard.
-  import { aimAction, asideSegments, checkpointAction, liveSegments, chatEngineOf, queuedNote, retryStopping, sentOf, gsheetsOf } from "./client";
+  import { aimAction, asideSegments, checkpointAction, chatEngineOf, queuedNote, retryStopping, sentOf, gsheetsOf } from "./client";
   // Item 966: the app's slash commands, the table the Mac's boxes read.
   import { effortLevel, newKind, parseCommand, pickRow, type TypedCommand } from "../lib/appCommands";
   import { retryText } from "../lib/retryLine";
