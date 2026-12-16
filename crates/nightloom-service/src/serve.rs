@@ -560,6 +560,22 @@ struct Asides {
     private: Mutex<HashMap<String, crate::aside_store::AwayDoc>>,
 }
 
+/// Item 1312: a thread's waiting continuation, as the host holds it.
+struct WaitingAside {
+    /// Which arming this is: a timer fires only for its own.
+    arm_no: u64,
+    resume: crate::aside_resume::AsideResume,
+    /// Written to disk (not a private chat's).
+    persist: bool,
+}
+
+/// Item 1312 review: the continuation was dropped because he asked in the
+/// thread on the Mac after it was set (not a failure; nothing is told).
+const MAC_ASKED: &str = "he asked in that aside on the Mac since";
+
+/// Item 1312: arming numbers, process-wide.
+static ASIDE_RESUME_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 /// How an aside exchange ended, for its record.
 #[derive(Default)]
 struct AsideEnd {
@@ -798,6 +814,15 @@ pub struct ServeHost {
     jobs: Arc<crate::jobs::Jobs>,
     /// The asides asked here (item 1044, phase 2).
     asides: Asides,
+    /// Item 1312: each thread's waiting continuation (its limit pause or
+    /// its `<continue-later>`), by (chat, thread key) — kept in
+    /// `<state>/aside-resumes.json` but a private chat's.
+    aside_resumes: Mutex<HashMap<(String, String), WaitingAside>>,
+    /// Item 1312: when each thread's last continuation went, Unix seconds
+    /// (a limit met again at once waits [`crate::aside_resume::RETRY_AFTER_SECS`]).
+    aside_went: Mutex<HashMap<(String, String), i64>>,
+    /// Item 1312 review: held across each copy-write-rename of the file.
+    aside_resume_save: Mutex<()>,
     /// The CLI's projects folder here (`~/.claude/projects`, or a test's
     /// scratch one): where a pinned aside's own session is looked for
     /// (item 1265).
@@ -894,6 +919,9 @@ impl ServeHost {
                 },
                 mac_runner,
                 asides: Asides::default(),
+                aside_resumes: Mutex::new(HashMap::new()),
+                aside_went: Mutex::new(HashMap::new()),
+                aside_resume_save: Mutex::new(()),
                 claude_projects,
                 cfg,
             }
@@ -1502,11 +1530,7 @@ impl ServeHost {
     async fn ask_aside(&self, chat: &str, req: AsideRequest) -> Result<AsideStarted, String> {
         use crate::aside_store::{self, AwayThread, AwayTurn};
         req.check()?;
-        // Item 1297c: a limit card's Continue is the Mac's (its limit entry);
-        // this server's asides never end on one.
-        if req.continue_limit {
-            return Err("Continue on an aside the usage limit stopped runs on the Mac".into());
-        }
+        let mut req = req;
         let me = self.me.upgrade().ok_or("the host is shutting down")?;
         let (project, path) = self.locate(chat)?;
         let load = path.clone();
@@ -1536,6 +1560,19 @@ impl ServeHost {
         // Blocker 217: a private chat's asides are written nowhere.
         let persist = session.mode() == ChatMode::Normal;
         let mac = self.mac_asides(project.as_ref(), &chat_id, &path);
+        // ~~Item 1297c: a limit card's Continue is the Mac's; this server's
+        // asides never end on one~~ — item 1312: they do, and Continue here
+        // is the Mac's (item 1290): held for the reset while its time waits,
+        // else the pause's continue message goes into the thread now.
+        if req.continue_limit {
+            match self.continue_aside_limit(&chat_id, persist, mac.as_ref(), req.thread)? {
+                Ok(held) => return Ok(held),
+                Err(text) => {
+                    req.text = text;
+                    req.continue_limit = false;
+                }
+            }
+        }
         let question = req.text.trim().to_string();
         // Item 1265: the main chat as it stands now, read from its log (a
         // snapshot — never the chat's agent or its turn): its finished
@@ -1581,6 +1618,11 @@ impl ServeHost {
                     });
                 }
                 return Err("that aside is still answering and is not taking messages yet — try again in a moment, or stop it".into());
+            }
+            // Item 1312: a question into the thread before its continuation's
+            // time continues it — the waiting one ends (the Mac's rule).
+            if let Some(k) = target.and_then(|t| t.away_key.clone()) {
+                self.drop_aside_resume(&chat_id, &k);
             }
             let prior = target.map(|t| t.prior()).unwrap_or_default();
             let quote = target.and_then(|t| t.quote.clone());
@@ -1953,6 +1995,7 @@ impl ServeHost {
     ) {
         use crate::aside_store;
         let now = chrono::Utc::now();
+        let mut key: Option<String> = None;
         {
             let _file = lock(&self.asides.file);
             let mut doc = self.aside_doc(chat, persist);
@@ -1961,6 +2004,7 @@ impl ServeHost {
                 .iter_mut()
                 .find(|th| th.turns.iter().any(|t| t.id == turn_id))
             {
+                key = Some(th.key.clone());
                 // Item 1265: the thread keeps the session the CLI saved for
                 // it, and where it branched. A run that saved none (it
                 // failed before the CLI started) leaves the thread's pin
@@ -2031,6 +2075,10 @@ impl ServeHost {
             );
         }
         lock(&self.asides.live).remove(&seq);
+        // Item 1312: the thread's continuation, as the Mac's turn end makes it.
+        let limit = key
+            .as_deref()
+            .and_then(|k| self.note_aside_end(chat, persist, k, &end));
         // Item 1265: the phone's tip lines — a notice when the thread lost
         // its place, and the branch point of a thread opened mid-turn.
         let notice = end.pinned.as_ref().and_then(|p| p.notice.clone());
@@ -2050,6 +2098,10 @@ impl ServeHost {
         // Item 1297c: the answer's figures, for the phone's reply line and
         // context dial (the Mac's `phoneAsideFigures`): model, tokens, what
         // the answer itself cost, the thread's context.
+        // Item 1312: the limit card, with when this server continues it.
+        if let (Some(l), Some(obj)) = (limit, event.as_object_mut()) {
+            obj.insert("limit".into(), l);
+        }
         if let (Some(o), Some(obj)) = (&end.outcome, event.as_object_mut()) {
             if let Some(m) = &o.model {
                 obj.insert("model".into(), serde_json::json!(m));
@@ -2073,6 +2125,309 @@ impl ServeHost {
             }
         }
         self.emit("aside-event", event.to_string());
+    }
+
+    /// Item 1312: an aside exchange here ended — on the usage limit its
+    /// thread gets an entry timed for the reset; a `<continue-later>` in its
+    /// answer gets an `asked` entry; any other end ends a waiting entry
+    /// (`noteAsideTurnEnd`). Returns the phone's `limit` card, if any.
+    fn note_aside_end(
+        &self,
+        chat: &str,
+        persist: bool,
+        key: &str,
+        end: &AsideEnd,
+    ) -> Option<serde_json::Value> {
+        use crate::aside_resume::{self as ar, AsideResume, PauseCard};
+        let k = (chat.to_string(), key.to_string());
+        let now = now_secs();
+        let hit = end
+            .outcome
+            .as_ref()
+            .filter(|_| !end.cancelled)
+            .and_then(|o| o.limit.clone());
+        let entry = if let Some(hit) = hit {
+            let last = lock(&self.aside_went).get(&k).copied();
+            Some(AsideResume {
+                chat: chat.to_string(),
+                key: key.to_string(),
+                why: "limit".into(),
+                at: ar::limit_resume_time(hit.resets_at, now, last),
+                text: resume_message(&hit.agents),
+                made_ms: chrono::Utc::now().timestamp_millis(),
+                limit: Some(PauseCard {
+                    resets_at: hit.resets_at,
+                    window: hit.window.clone(),
+                    text: hit.text.clone(),
+                    paused_at: Some(now),
+                    subagents: hit.subagents.clone(),
+                    agents: hit
+                        .agents
+                        .iter()
+                        .filter_map(|a| serde_json::to_value(a).ok())
+                        .collect(),
+                }),
+            })
+        } else if end.error.is_none()
+            && !end.cancelled
+            && let Some(ask) = ar::extract_continue(&end.answer)
+        {
+            let plan = crate::plan_usage::current(crate::plan_usage::MaxAge::OnHand);
+            Some(AsideResume {
+                chat: chat.to_string(),
+                key: key.to_string(),
+                why: "asked".into(),
+                at: Some(ar::continue_time(
+                    &ask.at,
+                    ar::Resets::of(&plan),
+                    now,
+                    &ar::his_zone(),
+                )),
+                text: ar::continue_message(&ask.text),
+                limit: None,
+                made_ms: chrono::Utc::now().timestamp_millis(),
+            })
+        } else {
+            None
+        };
+        match entry {
+            Some(e) => {
+                let card = e.phone_limit();
+                self.keep_aside_resume(e, persist);
+                card
+            }
+            None => {
+                self.drop_aside_resume(chat, key);
+                None
+            }
+        }
+    }
+
+    /// Item 1312: hold `e` (replacing the thread's older entry), keep it on
+    /// disk, and arm its time.
+    fn keep_aside_resume(&self, e: crate::aside_resume::AsideResume, persist: bool) {
+        let arm_no = ASIDE_RESUME_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (k, at) = ((e.chat.clone(), e.key.clone()), e.at);
+        eprintln!(
+            "aside resume: {} {}/{} at {:?}",
+            e.why,
+            &e.chat[..e.chat.len().min(8)],
+            e.key,
+            at
+        );
+        lock(&self.aside_resumes).insert(
+            k.clone(),
+            WaitingAside {
+                arm_no,
+                resume: e,
+                persist,
+            },
+        );
+        self.save_aside_resumes();
+        if let Some(at) = at {
+            self.arm_aside_resume(k, arm_no, at);
+        }
+    }
+
+    /// Item 1312: end the thread's waiting entry, if it has one.
+    fn drop_aside_resume(&self, chat: &str, key: &str) {
+        let gone = lock(&self.aside_resumes)
+            .remove(&(chat.to_string(), key.to_string()))
+            .is_some();
+        if gone {
+            self.save_aside_resumes();
+        }
+    }
+
+    /// Write the entries. One lock is held across the copy, the write and
+    /// the rename (review, item 1312): a save that copied before an entry
+    /// was taken can never land after the save that dropped it.
+    fn save_aside_resumes(&self) {
+        let _saving = lock(&self.aside_resume_save);
+        let kept: Vec<_> = lock(&self.aside_resumes)
+            .values()
+            .filter(|w| w.persist)
+            .map(|w| w.resume.clone())
+            .collect();
+        let path = crate::aside_resume::path_in(&self.sync.layout().state());
+        if let Err(e) = crate::aside_resume::save(&path, &kept) {
+            eprintln!("aside resume: not kept on disk: {e}");
+        }
+    }
+
+    /// Item 1312: at `at`, entry `k` — if it is still arming `arm_no` — goes
+    /// into its thread by this server's own aside send.
+    fn arm_aside_resume(&self, k: (String, String), arm_no: u64, at: i64) {
+        let Some(me) = self.me.upgrade() else {
+            return;
+        };
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        rt.spawn(async move {
+            let wait = (at - now_secs()).max(0) as u64;
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            let taken = {
+                let mut m = lock(&me.aside_resumes);
+                match m.get(&k) {
+                    Some(w) if w.arm_no == arm_no => m.remove(&k),
+                    _ => None,
+                }
+            };
+            let Some(w) = taken else {
+                return;
+            };
+            me.save_aside_resumes();
+            lock(&me.aside_went).insert(k.clone(), now_secs());
+            if let Err(e) = me.send_aside_resume(&w.resume, w.persist).await
+                && e != MAC_ASKED
+            {
+                eprintln!("aside resume: {}/{} did not go: {e}", k.0, k.1);
+                me.emit(
+                    "turn-notice",
+                    serde_json::to_string(&format!("an aside's continuation did not go: {e}"))
+                        .unwrap_or_default(),
+                );
+            }
+        });
+    }
+
+    /// Item 1312: the entry's message, into its thread (found by its key:
+    /// its number moves as threads close).
+    async fn send_aside_resume(
+        &self,
+        e: &crate::aside_resume::AsideResume,
+        persist: bool,
+    ) -> Result<AsideStarted, String> {
+        let (project, path) = self.locate(&e.chat)?;
+        let mac = self.mac_asides(project.as_ref(), &e.chat, &path);
+        let found = {
+            let _file = lock(&self.asides.file);
+            let doc = self.aside_doc(&e.chat, persist);
+            crate::aside_store::open_view(mac.as_ref(), &doc)
+                .iter()
+                .find(|t| t.away_key.as_deref() == Some(e.key.as_str()))
+                .map(|t| (t.number, crate::aside_resume::mac_asked_since(t, e.made_ms)))
+        };
+        let (number, his) = found.ok_or("that aside is no longer open here")?;
+        // Review (option a): he asked in it on the Mac after the entry was
+        // made — his own message continued it; nothing goes.
+        if his {
+            eprintln!(
+                "aside resume: {}/{} dropped — he asked on the Mac",
+                e.chat, e.key
+            );
+            return Err(MAC_ASKED.into());
+        }
+        self.ask_aside(
+            &e.chat,
+            AsideRequest {
+                text: e.text.clone(),
+                thread: Some(number),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    /// Item 1312: the phone's limit card's Continue on thread `thread`:
+    /// `Ok(held)` while its time waits (or set again when only a press would
+    /// send it and the reset is still ahead), answered with `seq: None`;
+    /// `Err(text)`: the pause's continue message, to go now.
+    fn continue_aside_limit(
+        &self,
+        chat: &str,
+        persist: bool,
+        mac: Option<&serde_json::Value>,
+        thread: Option<u64>,
+    ) -> Result<Result<AsideStarted, String>, String> {
+        let n = thread.ok_or("Continue needs the aside's thread")?;
+        let key = {
+            let _file = lock(&self.asides.file);
+            let doc = self.aside_doc(chat, persist);
+            crate::aside_store::open_view(mac, &doc)
+                .iter()
+                .find(|t| t.number == n)
+                .ok_or("that aside is not open here")?
+                .away_key
+                .clone()
+        };
+        let none = || "the usage limit did not stop that aside's last answer".to_string();
+        let k = (chat.to_string(), key.ok_or_else(none)?);
+        let held = AsideStarted {
+            chat: chat.to_string(),
+            thread: n,
+            seq: None,
+        };
+        let now = now_secs();
+        let mut m = lock(&self.aside_resumes);
+        let w = m
+            .get_mut(&k)
+            .filter(|w| w.resume.why == "limit")
+            .ok_or_else(none)?;
+        if w.resume.at.is_some_and(|at| at > now) {
+            return Ok(Ok(held));
+        }
+        let reset = w
+            .resume
+            .limit
+            .as_ref()
+            .and_then(|p| p.resets_at)
+            .map(|r| r + RESUME_MARGIN_SECS)
+            .filter(|at| *at > now);
+        if w.resume.at.is_none()
+            && let Some(at) = reset
+        {
+            w.resume.at = Some(at);
+            let arm_no = ASIDE_RESUME_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            w.arm_no = arm_no;
+            drop(m);
+            self.save_aside_resumes();
+            self.arm_aside_resume(k, arm_no, at);
+            return Ok(Ok(held));
+        }
+        let text = m.remove(&k).map(|w| w.resume.text).unwrap_or_default();
+        drop(m);
+        self.save_aside_resumes();
+        lock(&self.aside_went).insert(k, now);
+        Ok(Err(text))
+    }
+
+    /// Item 1312: the continuations kept on disk, re-armed (once, at start:
+    /// a restart or a redeploy loses no thread's time; one past its time
+    /// goes now).
+    pub fn arm_aside_resumes(&self) {
+        let path = crate::aside_resume::path_in(&self.sync.layout().state());
+        for e in crate::aside_resume::load(&path) {
+            let k = (e.chat.clone(), e.key.clone());
+            if lock(&self.aside_resumes).contains_key(&k) {
+                continue;
+            }
+            let arm_no = ASIDE_RESUME_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let at = e.at;
+            lock(&self.aside_resumes).insert(
+                k.clone(),
+                WaitingAside {
+                    arm_no,
+                    resume: e,
+                    persist: true,
+                },
+            );
+            if let Some(at) = at {
+                self.arm_aside_resume(k, arm_no, at);
+            }
+        }
+    }
+
+    /// Item 1312: an aside's continuation waits for its time here — the
+    /// idle exit stays its hand (`nightloom serve`).
+    pub fn aside_resume_waiting(&self) -> bool {
+        // Review (blocker default): only one that goes within 30 minutes; a
+        // longer one waits on disk for the next start.
+        let now = now_secs();
+        lock(&self.aside_resumes)
+            .values()
+            .any(|w| crate::aside_resume::keeps_up(w.resume.at, now))
     }
 
     /// Take the one turn slot for `chat`, or say what holds it.
@@ -3859,6 +4214,10 @@ case "$(cat "$D/mode")" in
 reply)
   say "hi from the stand-in"
   done_ "hi from the stand-in"
+  ;;
+later)
+  say "<continue-later>run 4 next</continue-later>"
+  done_ "<continue-later>run 4 next</continue-later>"
   ;;
 limit)
   R="$(cat "$D/resets")"
@@ -6279,6 +6638,236 @@ mod aside_away_tests {
     use std::time::{Duration, Instant};
 
     /// The aside's `done` (or `error`) event for `seq`, and its deltas.
+    /// Item 1312 review: one lock across copy, write and rename — a save that
+    /// copied while an entry was there can never land after the save that
+    /// dropped it, so a fired entry never comes back on disk.
+    #[test]
+    fn a_dropped_aside_resume_never_reappears_on_disk() {
+        // Its own home: the file is per home, and other tests share theirs.
+        let root = std::env::temp_dir().join(format!("nightloom-1312s-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("unfiled")).unwrap();
+        let cfg = ServeConfig {
+            binary: "/usr/bin/false".into(),
+            model: None,
+            hook_exe: None,
+            assets: None,
+            unfiled_dir: root.join("unfiled"),
+            home: root.clone(),
+            unfiled_workspace: root.clone(),
+            nightshift_root: None,
+        };
+        let host = ServeHost::new(cfg, Registry::load_from(root.join("projects.json")));
+        let chat = format!("save-race-{}", uuid::Uuid::new_v4().simple());
+        let k = (chat.clone(), "k".to_string());
+        let entry = crate::aside_resume::AsideResume {
+            chat: chat.clone(),
+            key: "k".into(),
+            why: "asked".into(),
+            at: Some(i64::MAX / 2),
+            text: "go".into(),
+            limit: None,
+            made_ms: 0,
+        };
+        let path = crate::aside_resume::path_in(&crate::sync::Layout::new(&root).state());
+        for _ in 0..300 {
+            lock(&host.aside_resumes).insert(
+                k.clone(),
+                WaitingAside {
+                    arm_no: 1,
+                    resume: entry.clone(),
+                    persist: true,
+                },
+            );
+            std::thread::scope(|sc| {
+                for _ in 0..3 {
+                    sc.spawn(|| {
+                        for _ in 0..5 {
+                            host.save_aside_resumes();
+                        }
+                    });
+                }
+                sc.spawn(|| {
+                    host.drop_aside_resume(&k.0, &k.1);
+                });
+            });
+            // The drop's save came last for the entry: after both, none on disk.
+            let on_disk = crate::aside_resume::load(&path);
+            assert!(on_disk.iter().all(|e| e.chat != chat), "{on_disk:?}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Item 1312: an aside asked here continues itself as the Mac's do — a
+    /// `<continue-later>` answer leaves an `asked` entry (kept on disk, the
+    /// idle exit held), a question into the thread ends it; a limit leaves
+    /// an entry timed for the reset, told to the phone on its card; Continue
+    /// before then is held; at its time the pause's message goes into the
+    /// same thread by the server's own send.
+    #[tokio::test]
+    async fn an_away_aside_schedules_its_continue_later_and_its_limit() {
+        crate::project::set_config_dir(
+            std::env::temp_dir().join(format!("nightloom-home-{}", std::process::id())),
+        );
+        let home = crate::project::config_dir().unwrap();
+        let root = std::env::temp_dir().join(format!("nightloom-1312-{}", uuid::Uuid::new_v4()));
+        let unfiled = root.join("unfiled").join("sessions");
+        let workspace = root.join("ws");
+        std::fs::create_dir_all(&unfiled).unwrap();
+        std::fs::create_dir_all(&workspace).unwrap();
+        let layout = crate::sync::Layout::new(&home);
+        let sid = uuid::Uuid::new_v4().to_string();
+        let mut mac_chat =
+            Session::start(layout.unfiled_sessions(), ChatMode::Normal, ChatKind::Build).unwrap();
+        mac_chat.record_user("asked on the mac");
+        mac_chat.record_agent_session(AGENT, sid.clone());
+        let chat = mac_chat.id.clone();
+        drop(mac_chat);
+        let node = |uuid: &str, parent: Option<&str>, kind: &str, text: &str| {
+            serde_json::json!({
+                "parentUuid": parent, "isSidechain": false, "type": kind, "uuid": uuid,
+                "timestamp": "2026-12-01T10:00:00.000Z", "userType": "external",
+                "cwd": "/Users/mac/code", "sessionId": sid,
+                "version": crate::agent::cli_session::MEASURED_VERSION,
+                "message": { "role": kind, "content": text },
+            })
+            .to_string()
+        };
+        let cli = layout
+            .claude()
+            .join("-Users-mac-code")
+            .join(format!("{sid}.jsonl"));
+        std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        std::fs::write(
+            &cli,
+            format!(
+                "{}\n{}\n",
+                node("u1", None, "user", "asked on the mac"),
+                node("a1", Some("u1"), "assistant", "answered on the mac")
+            ),
+        )
+        .unwrap();
+        let cfg = ServeConfig {
+            binary: stand_in(&root),
+            model: None,
+            hook_exe: None,
+            assets: None,
+            unfiled_dir: unfiled.clone(),
+            home: home.clone(),
+            unfiled_workspace: workspace.clone(),
+            nightshift_root: None,
+        };
+        let host = ServeHost::new_with_claude(
+            cfg,
+            Registry::load_from(root.join("projects.json")),
+            root.join("claude-projects"),
+        );
+        let mut rx = host.events();
+        let ask = |text: &str, thread: Option<u64>| AsideRequest {
+            text: text.into(),
+            thread,
+            ..Default::default()
+        };
+        let kept = || crate::aside_resume::load(&crate::aside_resume::path_in(&layout.state()));
+        let mode = |m: &str| std::fs::write(root.join("mode"), m).unwrap();
+
+        // A <continue-later> answer: an asked entry, kept on disk, holding the idle exit.
+        mode("later");
+        let first = host.aside(&chat, ask("first", None)).await.unwrap();
+        let (end, _) = ended(&mut rx, first.seq.unwrap()).await;
+        assert_eq!(end["kind"], "done", "{end}");
+        assert!(end.get("limit").is_none(), "{end}");
+        let now = chrono::Utc::now().timestamp();
+        let mine: Vec<_> = kept().into_iter().filter(|e| e.chat == chat).collect();
+        assert_eq!(mine.len(), 1, "{mine:?}");
+        assert_eq!(mine[0].why, "asked");
+        assert!(mine[0].at.unwrap() >= now + crate::aside_resume::CONTINUE_MIN_SECS - 5);
+        assert!(
+            mine[0]
+                .text
+                .contains("You said what to do next: run 4 next")
+        );
+        // Review: it holds the server up only when it goes within 30 minutes
+        // ("reset" is hours off here); a longer wait stays on disk.
+        assert_eq!(
+            host.aside_resume_waiting(),
+            crate::aside_resume::keeps_up(mine[0].at, chrono::Utc::now().timestamp())
+        );
+
+        // A question into the thread before its time: the entry ends.
+        mode("reply");
+        let second = host
+            .aside(&chat, ask("second", Some(first.thread)))
+            .await
+            .unwrap();
+        assert_eq!(second.thread, first.thread);
+        let (end, _) = ended(&mut rx, second.seq.unwrap()).await;
+        assert_eq!(end["kind"], "done", "{end}");
+        assert!(kept().iter().all(|e| e.chat != chat));
+        assert!(!host.aside_resume_waiting());
+
+        // The usage limit: an entry timed for the reset, on the phone's card.
+        mode("limit");
+        let resets = chrono::Utc::now().timestamp() + 3600;
+        std::fs::write(root.join("resets"), resets.to_string()).unwrap();
+        let third = host
+            .aside(&chat, ask("third", Some(first.thread)))
+            .await
+            .unwrap();
+        let (end, _) = ended(&mut rx, third.seq.unwrap()).await;
+        assert_eq!(end["limit"]["resets_at"], resets, "{end}");
+        assert_eq!(
+            end["limit"]["resume_at"],
+            resets + RESUME_MARGIN_SECS,
+            "{end}"
+        );
+        let entry = kept().into_iter().find(|e| e.chat == chat).unwrap();
+        assert_eq!(entry.why, "limit");
+        assert_eq!(entry.text, resume_message(&[]));
+
+        // Continue before the reset: held, nothing asked.
+        let held = host
+            .aside(
+                &chat,
+                AsideRequest {
+                    thread: Some(first.thread),
+                    continue_limit: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(held.seq, None);
+        assert_eq!(held.thread, first.thread);
+
+        // Its time comes: the pause's message goes into the same thread.
+        mode("reply");
+        let k = (chat.clone(), entry.key.clone());
+        let arm_no = lock(&host.aside_resumes).get(&k).unwrap().arm_no;
+        host.arm_aside_resume(k.clone(), arm_no, 0);
+        let start = Instant::now();
+        let went = loop {
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "the continuation goes"
+            );
+            let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await
+            else {
+                continue;
+            };
+            let v: serde_json::Value = serde_json::from_str(&ev.payload).unwrap_or_default();
+            if ev.name == "aside-event" && v["kind"] == "start" {
+                break v;
+            }
+        };
+        assert_eq!(went["thread"], first.thread, "{went}");
+        assert_eq!(went["question"], resume_message(&[]).as_str(), "{went}");
+        let (end, _) = ended(&mut rx, went["seq"].as_u64().unwrap()).await;
+        assert_eq!(end["kind"], "done", "{end}");
+        assert!(kept().iter().all(|e| e.chat != chat));
+        assert!(!lock(&host.aside_resumes).contains_key(&k));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     async fn ended(rx: &mut broadcast::Receiver<Event>, seq: u64) -> (serde_json::Value, String) {
         let start = Instant::now();
         let mut deltas = String::new();

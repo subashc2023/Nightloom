@@ -7,7 +7,8 @@ import type { MarkedExtension, Tokens } from "marked";
  * (the sanitizer drops the unknown tag and keeps the words), in the chat and in an aside alike~~ — now a small
  * labelled note, so it reads as what it is: left for the continuation, not said to him. Same place as
  * `extractContinue` reads it: a tag that starts a line outside a code block; one shown inside a fence or inline code
- * stays text. Every reply goes through `renderReply` (the chat, an aside, the phone's page), so all draw it alike.
+ * stays text. ~~Every reply goes through `renderReply` (the chat, an aside, the phone's page)~~ — the phone's replies
+ * go through `renderMarkdown`'s phone instance (item 1312 found it bare there); both instances use this, so all draw it alike.
  */
 
 interface ContinueToken extends Tokens.Generic {

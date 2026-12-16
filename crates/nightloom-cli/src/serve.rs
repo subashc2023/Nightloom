@@ -63,7 +63,11 @@ pub async fn run(args: ServeArgs) -> Result<()> {
     cfg.model = args.model.filter(|m| !m.trim().is_empty());
     cfg.hook_exe = std::env::current_exe().ok();
     cfg.assets = args.assets;
-    let host = ServeHost::new(cfg, Registry::load()) as Arc<dyn remote::Host>;
+    let concrete = ServeHost::new(cfg, Registry::load());
+    // Item 1312: an aside's continuation kept on disk goes at its time after a restart too.
+    concrete.arm_aside_resumes();
+    let host_for_asides = concrete.clone();
+    let host = concrete as Arc<dyn remote::Host>;
     let host_for_idle = host.clone();
     let host_for_door = host.clone();
     // Item 1063b: the warm kits' server, made before the listener opens so
@@ -154,6 +158,8 @@ pub async fn run(args: ServeArgs) -> Result<()> {
                         let warming = tokio::task::spawn_blocking(move || w.keeps_up(ms))
                             .await
                             .unwrap_or(false);
+                        // Item 1312: an aside's continuation waits for its time here.
+                        let keep = keep || host_for_asides.aside_resume_waiting();
                         let only_warm = warming && !keep && !busy;
                         if only_warm && !up_for_warm {
                             println!(

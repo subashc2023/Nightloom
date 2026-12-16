@@ -209,6 +209,9 @@ phoneMarked.use(askTag);
 phoneMarked.use(refTag);
 // Item 1259: the email draft card on the phone too (remote/phoneDraftEmails.ts mounts it).
 phoneMarked.use(draftEmailTag);
+// Item 1312: the phone draws a reply's `<continue-later>` as the Mac does (it showed the bare third-person words:
+// every phone reply goes through `renderMarkdown`'s phone instance, not `renderReply`).
+phoneMarked.use(continueTag);
 
 /** Render assistant markdown to sanitized HTML. `breaks` keeps a single
  *  newline as a line break (the phone's replies, nightshift 300 A32: a

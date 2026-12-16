@@ -15,6 +15,8 @@ import "./fonts";
 import "./phoneR2.css";
 // Item 1065: New chat 1, Search 2, Notifications 2 (his round-2 picks), in their own file.
 import "./screens1065.css";
+// Item 1312: a reply's note to its own later run (`<continue-later>`), drawn as on the Mac.
+import "./continueNote1312.css";
 
 // Item 352: copying a rendered formula gives its TeX, as on the desktop.
 installMathCopy();
