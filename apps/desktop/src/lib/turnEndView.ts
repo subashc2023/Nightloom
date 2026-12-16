@@ -79,3 +79,9 @@ function moves(events: readonly { event: string }[]): number {
   for (const e of events) if (!LOG_META.has(e.event) && e.event !== "user_message") n++;
   return n;
 }
+
+/** Item 1316: whether a log entry of this kind moves the conversation on (a reply, a tool result — not metadata, not
+ *  his message): what `holdsEnded` counts, for the phone's mid-turn read (`remote/midTurnRead.ts`). */
+export function movesOn(kind: string): boolean {
+  return !LOG_META.has(kind) && kind !== "user_message";
+}

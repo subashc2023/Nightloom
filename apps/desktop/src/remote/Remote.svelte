@@ -155,6 +155,8 @@
   import { arrive, launch, reducedMotion, takeLaunch } from "../lib/sendMotion";
   // Item 1311: the Mac's mid-reply send flight (924, 1084, 1286) on the phone.
   import { flyJoinedFrom, joinedCount, landJoined, midLine, PHONE_QUEUED, stillWaiting, type MidSent } from "./phoneJoinFlight";
+  import { endedMid, midShownLine, restartMid } from "./midHeld";
+  import { drawnLive, liveBaseOf, type JoinedSeen, type LiveBase } from "./midTurnRead";
   import { noteLeft } from "../lib/midBrighten";
   import { drawerDecode } from "./drawerDecode";
   import type { ApprovalRequest, AskQuestion, DocumentInput, ImageInput, SessionEvent, TurnEvent } from "../lib/types";
@@ -481,6 +483,18 @@
   /** Item 1283: the screen when the running turn's first event came (before any of its record): the base a read
    *  must move past to hold it — a mid-turn read may already have drawn part of it. */
   let turnBase: SessionEvent[] | null = null;
+  /** Item 1316 (1): the log when the live fold started (its chat's, else null), whether the fold saw the turn from
+   *  its start with no gap since, and the messages it took with when the phone heard them — what a mid-turn read
+   *  leaves out (`midTurnRead.ts`), so nothing the live reply draws is drawn twice. */
+  let liveBase = $state<LiveBase | null>(null);
+  let liveWhole = $state(false);
+  let joinedSeen = $state<JoinedSeen[]>([]);
+  /** The live fold starts here (a send from this page, or a turn's first event). */
+  function startLiveFold(whole: boolean, chat: string | null) {
+    liveBase = chatId !== null && chat === chatId ? liveBaseOf(chatId, events) : null;
+    liveWhole = whole;
+    joinedSeen = [];
+  }
   /** Item 1283: ended replies whose record had not landed when a new turn started in the chat — drawn, finished,
    *  above the new one until a read holds them (~~the new turn's first event dropped them~~), as the Mac holds its. */
   let heldEnded = $state<{ chat: string; turn: LiveTurn; shown: SessionEvent[] }[]>([]);
@@ -715,7 +729,13 @@
   /** A chat in No project on a host that cannot address it while another
    *  project is open (300 review 1): read-only, no "new chat there". */
   const unaddressable = $derived(chatProject === NO_PROJECT && !listsUnfiled);
-  const rows = $derived(transcriptRows(events));
+  // Item 1316 (1): ~~`transcriptRows(events)`~~ — a read that lands mid-turn holds what the live reply draws; those
+  // rows are left out while it is drawn (`midTurnRead.ts`). The log itself (`events`) is unchanged: every count and
+  // every action still reads it whole.
+  const liveDrawn = $derived.by(() =>
+    liveHere && live ? drawnLive(events, { chat: chatId, base: liveBase, joined: joinedSeen, whole: liveWhole, compacted: live.compacted }) : new Set<number>(),
+  );
+  const rows = $derived(transcriptRows(events, liveDrawn));
   // Item 1205: a rewind (or Remove) since the newest reply's question: its box is not the open card — his
   // rewound answer is back in the box, as on the Mac (`pendingAsk`).
   const askDropped = $derived(droppedSinceLastWord(events));
@@ -1359,7 +1379,15 @@
   async function turnEnded() {
     // Item 1311: a waiting message of the turn that ended goes — taken, it is drawn in the reply; not taken, the end's
     // read (or its own next turn) draws it.
-    if (midSent.length > 0) midSent = midSent.filter((m) => m.chat !== remote.active_chat && m.chat !== chatId);
+    // Item 1316 (2, 3): ~~`midSent.filter((m) => m.chat !== remote.active_chat && m.chat !== chatId)`~~ — every waiting
+    // message is settled (the Mac runs one turn): taken or logged ones go; one the Mac still holds stays, saying so.
+    if (midSent.length > 0)
+      midSent = endedMid(midSent, {
+        joined: live?.joined,
+        logged: (m) => m.chat === chatId && sameCount(events, m.text) > m.loggedBefore,
+        stoppedAt: stopAskedAt,
+        now: Date.now(),
+      });
     // Item 1184: ~~`live = null`~~ — the reply stays drawn until the read
     // below lands it (`refreshTranscript`); one with nothing in it goes now.
     if (live !== null && !live.text && live.tools.length === 0) live = null;
@@ -1444,6 +1472,8 @@
       case "hello":
         link = "online";
         failures = 0;
+        // Item 1316 (1): a reconnect mid-turn may have missed some of the stream — the fold is not whole any more.
+        if (live !== null && live !== endedLive) liveWhole = false;
         void everything();
         break;
       case "turn-event": {
@@ -1464,7 +1494,14 @@
         if (stale) endedLive = null;
         const first = live === null || stale;
         if (first) turnBase = events;
+        const evChatOf = (ev as { chat?: unknown }).chat;
+        // Item 1316 (1): the fold is whole only from Claude Code's first event (`agent_init`); its base is the log
+        // on screen when that is the turn's chat.
+        if (first) startLiveFold(ev.type === "agent_init", typeof evChatOf === "string" ? evChatOf : remote.active_chat);
+        // Item 1316 (2, 3): a new turn — the waiting messages of the one before are settled (`restartMid`).
+        if (first && midSent.length > 0) midSent = restartMid(midSent);
         live = foldTurnEvent(live === null || stale ? emptyTurn() : live, ev);
+        if (ev.type === "message_delivered") joinedSeen = [...joinedSeen, { text: ev.text, atMs: Date.now() }];
         if (near) scrollToEnd();
         // 300 A31: a turn sent from another device — its message is on
         // disk before the first event; read it so it shows above the reply.
@@ -1537,6 +1574,8 @@
         passStatus = passEvent(passStatus, data, Date.now());
         break;
       case "lagged":
+        // Item 1316 (1): events were dropped — the fold is not whole any more.
+        if (live !== null && live !== endedLive) liveWhole = false;
         void everything();
         break;
       case "synced":
@@ -2681,6 +2720,8 @@
           ...(documents.length > 0 ? { documents } : {}),
         },
       ];
+      // Item 1316 (1): the live fold starts here, whole, on this log.
+      startLiveFold(true, chatId);
       if (lands) pinToEnd();
     } catch (e) {
       // Nothing sent: the photos go back into the composer.
@@ -2908,7 +2949,10 @@
     }
     const lands = sendLands();
     launch(PHONE_QUEUED, from);
-    midSent = [...midSent, { id: ++midSeq, chat, text, joinedBefore, loggedBefore, line: midLine(chatEngineOf(events, remote.engine)) }];
+    midSent = [
+      ...midSent,
+      { id: ++midSeq, chat, text, joinedBefore, loggedBefore, line: midLine(chatEngineOf(events, remote.engine)), at: Date.now(), liveSeen: live !== null && live !== endedLive },
+    ];
     if (lands) pinToEnd();
   }
   /** A waiting bubble leaving: the joined one that replaces it brightens from its dim (item 1084). */
@@ -3094,6 +3138,7 @@
         unsettle(chatId, next.text);
         const lands = sendLands();
         events = [...events, { event: "user_message", text: next.text, at: new Date().toISOString() }];
+        startLiveFold(true, chatId);
         if (lands) pinToEnd();
       }
     } catch (e) {
@@ -3107,9 +3152,12 @@
     }
   }
 
+  /** Item 1316 (3): when Stop was last pressed here — a waiting message sent before it is held on the Mac. */
+  let stopAskedAt: number | null = null;
   async function stop() {
     if (!client) return;
     sheet = null;
+    stopAskedAt = Date.now();
     try {
       // A retry line says "stopping" from here (item 474, as the Mac's 441).
       live = retryStopping(live);
@@ -5453,9 +5501,10 @@
       {/if}
       {#each midHere as m (m.id)}
         <!-- Item 1311: his message waiting for the running turn, flown in from the box (the Mac's waiting bubble). -->
-        <div class="turn user mid-wait" data-mid-wait use:arrive={{ channel: PHONE_QUEUED, handOff: m.text }} use:midLeaves={m.text}>
+        <!-- Item 1316 (3): its turn ended without it — still queued on the Mac (held after a Stop), said so. -->
+        <div class="turn user mid-wait" data-mid-wait data-mid-held={m.ended !== undefined ? "" : undefined} use:arrive={{ channel: PHONE_QUEUED, handOff: m.text }} use:midLeaves={m.text}>
           <div class="bubble"><PhoneUserText text={m.text} /></div>
-          <div class="stamp">{m.line}</div>
+          <div class="stamp">{midShownLine(m, now)}</div>
         </div>
       {/each}
 

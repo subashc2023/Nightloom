@@ -24,6 +24,14 @@ export interface MidSent {
   loggedBefore: number;
   /** The short state line, as the Mac's waiting bubble's (`pendingHead`). */
   line: string;
+  /** Item 1316: when it was sent (ms), and whether a live turn was drawn then (else the turn it went into had not
+   *  reached the phone yet: its first event is that turn's, not a later one). */
+  at?: number;
+  liveSeen?: boolean;
+  /** Item 1316 (3): its turn ended without taking it (ms) — the Mac keeps it queued (it goes next, or waits there
+   *  after a Stop); `stopped` when the Stop pressed here came after it was sent (the Mac's "held" words). */
+  ended?: number;
+  stopped?: boolean;
 }
 
 const norm = (t: string) => t.replace(/\s+/g, " ").trim();

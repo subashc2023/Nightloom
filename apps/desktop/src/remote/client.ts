@@ -2404,13 +2404,16 @@ export function liveFlags(events: SessionEvent[]): boolean[] {
 
 /** The transcript as the phone draws it: one row per turn, tool calls as
  *  lines under the reply that made them, results matched by id. */
-export function transcriptRows(events: SessionEvent[]): Row[] {
+export function transcriptRows(events: SessionEvent[], skip?: ReadonlySet<number>): Row[] {
   const live = liveFlags(events);
   const mk = markers(events, live);
   const rows: Row[] = [];
   const byTool = new Map<string, ToolRow>();
   events.forEach((e, i) => {
     if (!live[i]) return;
+    // Item 1316 (1): entries a running turn's live reply already draws (`remote/midTurnRead.ts` `drawnLive`) are not
+    // drawn from the log too; every other row keeps the full log's indexes.
+    if (skip?.has(i)) return;
     switch (e.event) {
       case "user_message": {
         const edit = mk.userText.get(i);
