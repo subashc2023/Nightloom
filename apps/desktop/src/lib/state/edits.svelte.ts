@@ -3,7 +3,7 @@ import * as api from "../api";
 import { isCodex, offReason } from "../engineCaps";
 import { isMac } from "../platform";
 import { hasUsage } from "../replyFooter";
-import { liveCompaction, seedTokens } from "../autoCompact";
+import { liveCompaction } from "../autoCompact";
 import { knownPrefix, seededContext } from "../prefixEstimate";
 import { enqueueMessage, nextQueueId, nextAttachmentId } from "../drafts.svelte";
 import { contextOf } from "../chatContext.svelte";
@@ -644,7 +644,10 @@ export function contextSeed(): ReturnType<typeof seededContext> {
 
 /** Item 1252: `contextUsed` is the compaction seed's estimate (no reply since has reported usage). */
 export function contextSeeded(): boolean {
-  return app.liveUsage == null && lastAssistantUsage() == null && seedTokens(app.events) != null;
+  // Full review (mac-ui nit 9): ~~`seedTokens(app.events) != null`~~ — one rule with `contextUsed` (item 1300): an
+  // estimate is shown only when there is one (prefix + seed); with no prefix measured anywhere there is no figure.
+  const s = contextSeed();
+  return !!s && "used" in s;
 }
 
 /**
