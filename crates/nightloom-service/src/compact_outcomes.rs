@@ -215,7 +215,11 @@ fn event_at(e: &SessionEvent) -> Option<DateTime<Utc>> {
 /// A fork's copied prefix: the events before its own first new one (copied
 /// events keep their old times). 0 for a chat that is not a fork.
 pub fn fork_prefix(session: &Session) -> usize {
-    let events = session.events();
+    fork_prefix_in(session.events())
+}
+
+/// [`fork_prefix`] over a chat's events.
+fn fork_prefix_in(events: &[SessionEvent]) -> usize {
     let Some(SessionEvent::SessionCreated {
         forked_from: Some(_),
         at: born,
@@ -295,11 +299,34 @@ pub fn windows_where(
     now: DateTime<Utc>,
     keep: &dyn Fn(&str, usize) -> bool,
 ) -> Vec<WindowLine> {
-    if session.mode() != ChatMode::Normal {
+    windows_in(session.events(), chat, extra, now, keep)
+}
+
+/// A chat's mode as [`Session::mode`] reads it: its creation event's, else
+/// `Normal`.
+fn mode_of(events: &[SessionEvent]) -> ChatMode {
+    events
+        .iter()
+        .find_map(|e| match e {
+            SessionEvent::SessionCreated { mode, .. } => Some(*mode),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// [`windows_where`] over a chat's events (the turn hook hands it a copy,
+/// off the async runtime).
+fn windows_in(
+    events: &[SessionEvent],
+    chat: &str,
+    extra: &Extra,
+    now: DateTime<Utc>,
+    keep: &dyn Fn(&str, usize) -> bool,
+) -> Vec<WindowLine> {
+    if mode_of(events) != ChatMode::Normal {
         return Vec::new();
     }
-    let events = session.events();
-    let prefix = fork_prefix(session);
+    let prefix = fork_prefix_in(events);
     let sends: Vec<usize> = events
         .iter()
         .enumerate()
@@ -592,7 +619,44 @@ static SEEN: LazyLock<Mutex<Option<HashSet<Key>>>> = LazyLock::new(|| Mutex::new
 /// line when one is due. Best-effort, never fails a turn; a test build
 /// writes nothing.
 pub fn record(session: &Session, chat: &str) {
-    if cfg!(test) || session.mode() != ChatMode::Normal {
+    if session.mode() != ChatMode::Normal {
+        return;
+    }
+    record_events(session.events(), chat);
+}
+
+/// [`record`], off the async runtime (full review 2026-12-16, S7): the scan
+/// of the whole chat, the global lock and the file reads run on tokio's
+/// blocking pool over a copy of the chat's events, and the turn awaits it,
+/// so one turn's windows are written before the next turn's are counted.
+/// Not in a tokio runtime (a plain thread), it runs in place and returns
+/// `None`; otherwise the caller awaits the handle.
+pub fn record_off_runtime(session: &Session, chat: &str) -> Option<tokio::task::JoinHandle<()>> {
+    if session.mode() != ChatMode::Normal {
+        return None;
+    }
+    if tokio::runtime::Handle::try_current().is_err() {
+        record_events(session.events(), chat);
+        return None;
+    }
+    let events = session.events().to_vec();
+    let chat = chat.to_string();
+    Some(tokio::task::spawn_blocking(move || {
+        record_events(&events, &chat)
+    }))
+}
+
+/// Test probe: the thread each recording ran on, by chat.
+#[cfg(test)]
+pub(crate) static RECORDED_ON: LazyLock<Mutex<Vec<(String, std::thread::ThreadId)>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
+
+fn record_events(events: &[SessionEvent], chat: &str) {
+    #[cfg(test)]
+    if let Ok(mut on) = RECORDED_ON.lock() {
+        on.push((chat.to_string(), std::thread::current().id()));
+    }
+    if cfg!(test) || mode_of(events) != ChatMode::Normal {
         return;
     }
     let Some(dir) = crate::compact_telemetry::default_dir() else {
@@ -601,8 +665,8 @@ pub fn record(session: &Session, chat: &str) {
     let Ok(mut seen) = SEEN.lock() else { return };
     let seen = seen.get_or_insert_with(|| read_lines(&dir).iter().map(WindowLine::key).collect());
     let hash = chat_hash(chat);
-    let fresh = windows_where(
-        session,
+    let fresh = windows_in(
+        events,
         chat,
         &Extra::default(),
         Utc::now(),
