@@ -4437,7 +4437,7 @@
   {@const req = a ? asideCards[a.seq] : undefined}
   {#if asideBg}
     <!-- Item 1285: the aside's answer waiting on a background step — the same card, its Stop stops this exchange. -->
-    <BackgroundWait w={asideBg} where="aside" onstop={() => void stopAside()} />
+    <BackgroundWait w={asideBg} where="aside" compact onstop={() => void stopAside()} />
   {/if}
   {#if a && req}
     {@const sreq = { ...req, chat: req.chat ?? chatId ?? undefined }}
@@ -5176,7 +5176,7 @@
           {@render sentChips(sentOf(live.tools))}
           {#if liveBg}
             <!-- Item 1285: waiting on a background step — the Mac's lit-edge card; its Stop is the chat's Stop. -->
-            <BackgroundWait w={liveBg} onstop={() => void stop()} />
+            <BackgroundWait w={liveBg} compact onstop={() => void stop()} />
           {/if}
           {#if live.retry}
             <!-- Item 474: the CLI retrying, the Mac's line (440 + 441). -->
