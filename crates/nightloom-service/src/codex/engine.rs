@@ -2783,6 +2783,7 @@ mod tests {
             },
             scrub,
             terminals: None,
+            readers: None,
         });
         let engine = CodexEngine::new(sp);
         let mut s = Session::new();

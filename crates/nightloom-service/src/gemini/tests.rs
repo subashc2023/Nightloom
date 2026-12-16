@@ -1135,6 +1135,7 @@ async fn a_polled_helper_is_one_agent_row_closed_by_its_report() {
         },
         scrub: Default::default(),
         terminals: None,
+        readers: None,
     });
     let engine = GeminiEngine::new(sp);
     let mut s = Session::new();
@@ -1263,6 +1264,7 @@ async fn a_helpers_live_rows_are_scrubbed_of_typed_secrets() {
         },
         scrub,
         terminals: None,
+        readers: None,
     });
     let engine = GeminiEngine::new(sp);
     let mut s = Session::new();
