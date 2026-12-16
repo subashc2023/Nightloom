@@ -66,6 +66,17 @@ const WALK_LIMIT: usize = 3_000;
 const WALK_DEPTH: usize = 6;
 /// The whole look, at most; past it nothing is told and nothing recorded.
 pub const BUDGET: Duration = Duration::from_secs(3);
+
+/// [`BUDGET`], or a loaded machine's in the crate's tests (item 1313: the
+/// 45-file cap test lost its look to the 3 s budget when the whole suite ran
+/// beside other builds; no test is about the budget itself).
+fn budget() -> Duration {
+    if cfg!(test) {
+        Duration::from_secs(120)
+    } else {
+        BUDGET
+    }
+}
 /// A stored text not referenced for this long may be swept.
 const BLOB_KEEP: Duration = Duration::from_secs(30 * 24 * 3600);
 /// A referenced text is re-touched when older than this.
@@ -270,7 +281,7 @@ fn walk(
 /// The watched files as they are now, reusing `prior`'s hash where size and
 /// mtime are unchanged; each text read is kept in the store (`keep`).
 fn take(places: &Places, prior: Option<&Manifest>, keep: bool) -> Option<Manifest> {
-    let until = Instant::now() + BUDGET;
+    let until = Instant::now() + budget();
     let now = list(places, until)?;
     let mut files = BTreeMap::new();
     for (label, (path, meta)) in now {
