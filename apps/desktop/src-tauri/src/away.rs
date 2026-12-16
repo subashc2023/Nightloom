@@ -512,6 +512,29 @@ async fn pass(app: &AppHandle, away: &Away, url: &str, pull_too: bool) -> Result
     };
     let no_project = away.saved().no_project_on();
 
+    // Item 1315 (1315f: first, before the push and the pull): the change
+    // strip's events on Away (his ×, the phone's sends' notes, its copies
+    // of Mac chats), into the inbox; the window applies each once. Its
+    // answer says whether the server knows the strip's store (an older one
+    // refuses a manifest naming it, review finding 1), and a copy's events
+    // reach the window before the copy does (finding 3).
+    let strip = sync::pending::exchange(&client, &config).await;
+    let strip_words = match &strip {
+        sync::pending::Exchange::Taken(t) if t.new > 0 => {
+            let _ = app.emit("away-pending-changes", serde_json::json!({ "new": t.new }));
+            format!(
+                ", {} change-strip event{} came down",
+                t.new,
+                if t.new == 1 { "" } else { "s" }
+            )
+        }
+        sync::pending::Exchange::Taken(_) => String::new(),
+        sync::pending::Exchange::Old => {
+            ", change strip waits for the away server's update".to_string()
+        }
+        sync::pending::Exchange::Failed(_) => ", change strip not synced this time".to_string(),
+    };
+
     // Up.
     let snap = push::MacSnapshot {
         vault: nightloom_service::knowledge::vault_dir_in(&config),
@@ -524,6 +547,7 @@ async fn pass(app: &AppHandle, away: &Away, url: &str, pull_too: bool) -> Result
         claude_projects: nightloom_service::agent::cli_session::projects_dir()
             .unwrap_or_else(|| config.join("claude")),
         unfiled: no_project.then(|| config.join(sync::UNFILED_DIR).join(project::SESSIONS_DIR)),
+        pending: strip.store_known(),
     };
     let cache = away.cache.clone();
     let (outgoing, skipped) = crate::blocking(move || {
@@ -576,7 +600,14 @@ async fn pass(app: &AppHandle, away: &Away, url: &str, pull_too: bool) -> Result
         Ok(_) => summary.push_str(", approval rules in step"),
         Err(_) => summary.push_str(", approval rules not synced this time"),
     }
+    summary.push_str(&strip_words);
     if !pull_too {
+        return Ok(summary);
+    }
+    if !strip.pull_safe() {
+        // A copy made on Away must not reach the Mac before what it
+        // inherited (finding 3); the chats come down on the next pass.
+        summary.push_str("; chats not brought down this time (the change strip did not answer)");
         return Ok(summary);
     }
 
@@ -625,21 +656,6 @@ async fn pass(app: &AppHandle, away: &Away, url: &str, pull_too: bool) -> Result
         }
         Ok(_) => {}
         Err(_) => summary.push_str(", asides not brought down this time"),
-    }
-    // Item 1315: the change strip's events on Away (his ×, the phone's
-    // sends' notes, its copies of Mac chats), into the inbox; the window
-    // applies each once. Best effort, like the asides.
-    match sync::pending::exchange(&client, &config).await {
-        Ok(t) if t.new > 0 => {
-            summary.push_str(&format!(
-                ", {} change-strip event{} came down",
-                t.new,
-                if t.new == 1 { "" } else { "s" }
-            ));
-            let _ = app.emit("away-pending-changes", serde_json::json!({ "new": t.new }));
-        }
-        Ok(_) => {}
-        Err(_) => summary.push_str(", change strip not synced this time"),
     }
     // Item 1179: Home's scan pages, both ways (the morning's scan ran on
     // whichever machine held the lease). Best effort, like the asides.

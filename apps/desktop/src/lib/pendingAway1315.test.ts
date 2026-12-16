@@ -17,7 +17,7 @@ import { noteText, questionHead, type PendingAsideNote } from "./asideNotes";
 import { pendingFor, sourceWords, type SharedNote, type SharePrefs } from "./sharedChanges";
 import { applyAwayEvents, type AwayEvent } from "./pendingAway";
 
-const { addAsideNote, applyAwayPending, pendingForChat, shared, pendingNotes } = await import("./asideNotes.svelte");
+const { addAsideNote, applyAwayPending, initAwayPending, pendingForChat, shared, pendingNotes } = await import("./asideNotes.svelte");
 
 const md = (path: string) => ({ path, added: 1, removed: 0, how: "edited" as const });
 const note = (id: string, source: string, at: number, told: string[] = []): SharedNote => ({
@@ -145,5 +145,64 @@ describe("the window's side (item 1315)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("the 1315 review's findings (item 1315f)", () => {
+  beforeEach(() => {
+    invoke.mockClear();
+    shared.notes = [];
+    shared.prefs = { off: [], since: {} };
+    for (const k of Object.keys(pendingNotes)) delete pendingNotes[k];
+    localStorage.clear();
+  });
+
+  it("finding 2: a copy never hears its parent's own changes as another chat's", () => {
+    const got = applyAwayEvents(
+      { notes: [note("p1", "mac", NOW - 900), note("o1", "other", NOW - 800)], prefs: { off: [], since: {} }, own: {} },
+      [ev("c1", { kind: "copy", from: "mac", to: "away1", heard: [], heard_own: [], dropped: {}, off: false, since: null })],
+      {},
+      NOW,
+    );
+    expect(pendingFor(got.notes, got.prefs, "away1", "p", NOW).map((p) => p.note.id)).toEqual(["o1"]);
+  });
+
+  it("finding 4: the stores go up at launch, before any save", async () => {
+    vi.useFakeTimers();
+    try {
+      shared.notes = [note("n1", "other", Date.now() - 1000)];
+      initAwayPending();
+      vi.advanceTimersByTime(1100);
+      const call = invoke.mock.calls.find((c) => c[0] === "away_pending_store");
+      expect(call).toBeTruthy();
+      expect((call![1] as { store: { shared: SharedNote[] } }).store.shared.map((n) => n.id)).toEqual(["n1"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("finding 5: an applied copy is named in the store, so the Mac's switch wins on Away", async () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      const copy = ev("c9", { kind: "copy", from: "mac", to: "away1", heard: [], heard_own: [], dropped: {}, off: true, since: null }, now - 10);
+      expect(applyAwayPending([copy], now)).toBe(true);
+      expect(shared.prefs.off).toContain("away1");
+      vi.advanceTimersByTime(1100);
+      const calls = invoke.mock.calls.filter((c) => c[0] === "away_pending_store");
+      const body = (calls[calls.length - 1]![1] as { store: { applied: string[] } }).store;
+      expect(body.applied).toEqual(["c9"]);
+      // Kept past the week the event ids are let go.
+      expect(applyAwayEvents({ notes: [], prefs: { off: [], since: {} }, own: {}, copies: ["c9"] }, [], {}, now + 30 * 24 * 3600 * 1000).copies).toEqual(["c9"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("nit 10: an event older than a week is never applied", () => {
+    const old = ev("old", { kind: "told", chat: "mac", shared: ["n1"], own: [] }, NOW - 8 * 24 * 3600 * 1000);
+    const got = applyAwayEvents({ notes: [note("n1", "other", NOW - 900)], prefs: { off: [], since: {} }, own: {} }, [old], {}, NOW);
+    expect(got.changed).toBe(false);
+    expect(pendingFor(got.notes, got.prefs, "mac", "p", NOW).map((p) => p.note.id)).toEqual(["n1"]);
   });
 });

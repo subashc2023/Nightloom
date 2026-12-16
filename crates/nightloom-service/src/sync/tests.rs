@@ -175,6 +175,7 @@ fn mac(root: &Path, projects: Vec<Project>) -> Mac {
             projects,
             claude_projects: root.join("claude-projects"),
             unfiled: None,
+            pending: true,
         },
     }
 }
@@ -1335,4 +1336,53 @@ fn a_404_says_a_missing_route_only_when_the_route_is_missing() {
         "the away server found no such thing: no compaction waiting for this chat"
     );
     assert!(!crate::fly_warm::server_is_old(&gone));
+}
+
+/// Item 1315f (review finding 1): a new Mac against an OLD away server.
+/// The old server's allow-list (this build's without the change strip's
+/// file) refuses a whole manifest that names it — so until the server
+/// proves it knows the file (`pending::exchange` answered 200), the Mac's
+/// manifest leaves it out and every entry passes the old list. A new
+/// server answers the events route, and then the store goes.
+#[tokio::test]
+async fn an_old_away_still_takes_the_macs_manifest_and_a_new_one_gets_the_store() {
+    let old_allowed = |p: &str| Layout::allowed(p) && p != pending::MIRROR_FILE;
+    let root = scratch("pending-old-away");
+    let ws = root.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    let marked = project(&uuid::Uuid::new_v4().to_string(), "Marked", &ws, true);
+    let mut m = mac(&root, vec![marked.clone()]);
+    let sid = uuid::Uuid::new_v4().to_string();
+    let _chat = chat_with_cli(&marked.session_dir(), &sid);
+    let store = json!({"shared": [{"id": "n", "project": marked.id, "source": sid,
+        "changes": [{"path": "a.rs", "how": "edited"}], "at": 1}], "prefs": {}, "own": {}});
+    pending::write_mac_file(&m.snap.config, &store).unwrap();
+
+    // The probe against an old server: an empty 404.
+    let old = pending::classify(Err(not_found("http://old", "")), &m.snap.config, 1);
+    m.snap.pending = old.store_known();
+    let mut skipped = Vec::new();
+    let out = push::collect(&m.snap, &mut PushCache::default(), &mut skipped);
+    assert!(!out.is_empty());
+    for o in &out {
+        assert!(
+            old_allowed(&o.entry.path),
+            "an old server refuses {}",
+            o.entry.path
+        );
+    }
+
+    // A new server: the events route answers, the store goes up.
+    let home = root.join("server-home");
+    fs::create_dir_all(home.join("projects")).unwrap();
+    let sync = Arc::new(SyncServer::new(&home, root.join("server-claude")));
+    let (_server, client) = listen(sync.clone()).await;
+    let new = pending::exchange(&client, &m.snap.config).await;
+    assert_eq!(new, pending::Exchange::Taken(pending::Taken { new: 0 }));
+    m.snap.pending = new.store_known();
+    let out = push::collect(&m.snap, &mut PushCache::default(), &mut skipped);
+    assert!(out.iter().any(|o| o.entry.path == pending::MIRROR_FILE));
+    push::send(&client, out, Vec::new()).await.unwrap();
+    assert!(sync.layout().root().join(pending::MIRROR_FILE).is_file());
+    let _ = fs::remove_dir_all(root);
 }

@@ -8,7 +8,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { loadNotes, noteText, questionHead, saveNotes, type AsideChange, type PendingAsideNote } from "./asideNotes";
-import { applyAwayEvents, loadApplied, saveApplied, storeFile, type AwayEvent } from "./pendingAway";
+import { applyAwayEvents, loadApplied, loadCopies, saveApplied, saveCopies, storeFile, type AwayEvent } from "./pendingAway";
 import {
   addShared,
   dropShared,
@@ -42,7 +42,13 @@ function sendUp(): void {
     const own: Record<string, PendingAsideNote[]> = {};
     for (const [chat, list] of Object.entries($state.snapshot(pendingNotes) as Record<string, PendingAsideNote[]>))
       if (list.length > 0 && !skipChat(chat)) own[chat] = list;
-    const body = storeFile({ notes: $state.snapshot(shared.notes) as SharedNote[], prefs: $state.snapshot(shared.prefs) as SharePrefs, own });
+    const s = store();
+    const body = storeFile({
+      notes: $state.snapshot(shared.notes) as SharedNote[],
+      prefs: $state.snapshot(shared.prefs) as SharePrefs,
+      own,
+      copies: s ? loadCopies(s) : [],
+    });
     try {
       void invoke("away_pending_store", { store: body }).catch(() => {});
     } catch {
@@ -109,12 +115,16 @@ export function applyAwayPending(events: readonly AwayEvent[], now = Date.now())
       notes: $state.snapshot(shared.notes) as SharedNote[],
       prefs: $state.snapshot(shared.prefs) as SharePrefs,
       own: $state.snapshot(pendingNotes) as Record<string, PendingAsideNote[]>,
+      copies: s ? loadCopies(s) : [],
     },
     events,
     before,
     now,
   );
-  if (s) saveApplied(got.applied, s);
+  if (s) {
+    saveApplied(got.applied, s);
+    saveCopies(got.copies, s);
+  }
   if (!got.changed) return false;
   shared.notes = got.notes;
   shared.prefs = got.prefs;
@@ -132,6 +142,9 @@ export function initAwayPending(): void {
     invoke<AwayEvent[]>("away_pending_inbox")
       .then((events) => void applyAwayPending(Array.isArray(events) ? events : []))
       .catch(() => {});
+  // Item 1315f (review finding 4): the stores go up at launch, not only
+  // at the first save after an install — Away's strip is not empty till then.
+  sendUp();
   try {
     void pull();
     void listen("away-pending-changes", () => void pull()).catch(() => {});

@@ -112,6 +112,11 @@ pub struct Store {
     /// By chat.
     #[serde(default)]
     pub own: BTreeMap<String, Vec<OwnNote>>,
+    /// The ids of the copy events ([`Kind::Copy`]) the window has applied:
+    /// from then on the store's switch for the copy is the Mac's word, not
+    /// the event's (item 1315f, review finding 5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applied: Vec<String>,
 }
 
 /// What an event on Away was.
@@ -188,10 +193,23 @@ pub fn now_ms() -> i64 {
 
 // ---- the Mac's side: up ----
 
+/// The prefix of a note id the mirror gets in place of one that names a
+/// chat it does not mirror ([`anon_id`]).
+pub const ANON: &str = "anon:";
+
+/// A note's id as the mirror gets it when its source is a chat the server
+/// does not mirror: the id holds that chat's id (`<chat>:turn:<ms>`), so it
+/// goes as a hash; the Mac maps it back ([`merge_inbox`]).
+pub fn anon_id(id: &str) -> String {
+    let hex = super::manifest::sha256_hex(id.as_bytes());
+    format!("{ANON}{}", &hex[..32])
+}
+
 /// The store cut to what the away server may know: notes of the marked
 /// projects (`marked`) and global ones; own notes, told and dropped keys
 /// and the switch only for the chats it mirrors (`chats`). A global note
-/// from a chat it does not mirror keeps its files but not the chat's name or id.
+/// from a chat it does not mirror keeps its files but not the chat's name
+/// or id — not in its source, not in its own id ([`anon_id`]).
 pub fn for_mirror(store: &Store, marked: &BTreeSet<String>, chats: &BTreeSet<String>) -> Store {
     let keep_key = |k: &String| chats.contains(k);
     let shared = store
@@ -199,6 +217,11 @@ pub fn for_mirror(store: &Store, marked: &BTreeSet<String>, chats: &BTreeSet<Str
         .iter()
         .filter(|n| n.project == GLOBAL_PROJECT || marked.contains(&n.project))
         .map(|n| SharedNote {
+            id: if chats.contains(&n.source) {
+                n.id.clone()
+            } else {
+                anon_id(&n.id)
+            },
             // A chat it does not mirror is not named, not even by its id.
             source: if chats.contains(&n.source) {
                 n.source.clone()
@@ -244,6 +267,7 @@ pub fn for_mirror(store: &Store, marked: &BTreeSet<String>, chats: &BTreeSet<Str
             .filter(|(k, _)| keep_key(k))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
+        applied: store.applied.clone(),
     }
 }
 
@@ -287,11 +311,55 @@ pub struct Taken {
     pub new: usize,
 }
 
+/// What asking the server for its events found (item 1315f, review
+/// finding 1: the pass asks first, before its push and its pull).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Exchange {
+    /// The server knows the change strip; its events are in the inbox.
+    Taken(Taken),
+    /// A server from before item 1315 (no such route): it would refuse the
+    /// whole manifest if it named [`MIRROR_FILE`], so the push leaves the
+    /// store out and the chats sync as before.
+    Old,
+    /// The server did not answer this time (or the inbox could not be
+    /// written).
+    Failed(String),
+}
+
+impl Exchange {
+    /// May the push send [`MIRROR_FILE`]? Not to a server that lacks the
+    /// route. A failed answer is not an old server (an old one always
+    /// answers 404 here), so the store still goes.
+    pub fn store_known(&self) -> bool {
+        !matches!(self, Exchange::Old)
+    }
+
+    /// May the pull bring copies down this pass? Not when their events did
+    /// not come first (review finding 3: a copy on the Mac without what it
+    /// inherited would repeat its parent's notes).
+    pub fn pull_safe(&self) -> bool {
+        !matches!(self, Exchange::Failed(_))
+    }
+}
+
 /// Take the server's events into the Mac's inbox (each once, by id; those
 /// past [`KEEP_MS`] let go). The window applies them.
-pub async fn exchange(client: &Client, config: &Path) -> Result<Taken, String> {
-    let theirs: Vec<Event> = client.get_json("pending/events").await?;
-    merge_inbox(config, &theirs, now_ms()).map_err(|e| e.to_string())
+pub async fn exchange(client: &Client, config: &Path) -> Exchange {
+    let theirs = client.get_json::<Vec<Event>>("pending/events").await;
+    classify(theirs, config, now_ms())
+}
+
+/// [`exchange`]'s answer, sorted: a 404 with no body is a server from
+/// before the route (`fly_warm::server_is_old`).
+pub fn classify(theirs: Result<Vec<Event>, String>, config: &Path, now: i64) -> Exchange {
+    match theirs {
+        Ok(events) => match merge_inbox(config, &events, now) {
+            Ok(t) => Exchange::Taken(t),
+            Err(e) => Exchange::Failed(e.to_string()),
+        },
+        Err(e) if crate::fly_warm::server_is_old(&e) => Exchange::Old,
+        Err(e) => Exchange::Failed(e),
+    }
 }
 
 /// The inbox's events, oldest first.
@@ -299,7 +367,47 @@ pub fn read_inbox(config: &Path) -> Vec<Event> {
     read_events(&config.join(INBOX_FILE))
 }
 
-/// Add `theirs` to the inbox where it lacks them.
+/// The Mac's note ids by their [`anon_id`], from its own file.
+fn anon_map(config: &Path) -> BTreeMap<String, String> {
+    let store: Store = fs::read(config.join(MAC_FILE))
+        .ok()
+        .and_then(|raw| serde_json::from_slice(&raw).ok())
+        .unwrap_or_default();
+    store
+        .shared
+        .into_iter()
+        .map(|n| (anon_id(&n.id), n.id))
+        .collect()
+}
+
+/// An event with each hashed note id ([`anon_id`]) put back to the Mac's
+/// own; an id the Mac no longer has stays as it came (it matches nothing).
+fn unhash(mut e: Event, map: &BTreeMap<String, String>) -> Event {
+    let back = |id: &mut String| {
+        if let Some(real) = map.get(id.as_str()) {
+            *id = real.clone();
+        }
+    };
+    match &mut e.kind {
+        Kind::Told { shared, .. } => shared.iter_mut().for_each(back),
+        Kind::Drop { change, note, .. } if change != "own" => back(note),
+        Kind::Copy { heard, dropped, .. } => {
+            heard.iter_mut().for_each(back);
+            let keys: Vec<String> = dropped.keys().cloned().collect();
+            for k in keys {
+                if let Some(real) = map.get(&k)
+                    && let Some(v) = dropped.remove(&k)
+                {
+                    dropped.entry(real.clone()).or_default().extend(v);
+                }
+            }
+        }
+        _ => {}
+    }
+    e
+}
+
+/// Add `theirs` to the inbox where it lacks them, hashed note ids put back.
 pub fn merge_inbox(config: &Path, theirs: &[Event], now: i64) -> io::Result<Taken> {
     let path = config.join(INBOX_FILE);
     let mut have: Vec<Event> = read_events(&path)
@@ -308,9 +416,11 @@ pub fn merge_inbox(config: &Path, theirs: &[Event], now: i64) -> io::Result<Take
         .collect();
     let known: BTreeSet<String> = have.iter().map(|e| e.id.clone()).collect();
     let mut new = 0;
+    let mut map: Option<BTreeMap<String, String>> = None;
     for e in theirs {
         if !known.contains(&e.id) && now - e.at <= KEEP_MS {
-            have.push(e.clone());
+            let map = map.get_or_insert_with(|| anon_map(config));
+            have.push(unhash(e.clone(), map));
             new += 1;
         }
     }
@@ -338,21 +448,68 @@ pub fn read_events(path: &Path) -> Vec<Event> {
         .collect()
 }
 
-/// The server's events of the last [`KEEP_MS`].
+/// Is `e` still read? A drop or a tell lasts [`KEEP_MS`] (the notes it is
+/// about last no longer); a copy lasts as long as the log: it fixes what
+/// the copy inherited, and the notes made after it can outlive any week
+/// (item 1315f, review finding 6).
+fn kept(e: &Event, now: i64) -> bool {
+    matches!(e.kind, Kind::Copy { .. }) || now - e.at <= KEEP_MS
+}
+
+/// The server's events still in force: those of the last [`KEEP_MS`] and
+/// every copy.
 pub fn server_events(state: &Path, now: i64) -> Vec<Event> {
     read_events(&state.join(EVENTS_FILE))
+        .into_iter()
+        .filter(|e| kept(e, now))
+        .collect()
+}
+
+/// The events the Mac takes down: the last [`KEEP_MS`]'s only (it applies
+/// each once and lets their ids go after a week).
+pub fn recent_events(state: &Path, now: i64) -> Vec<Event> {
+    server_events(state, now)
         .into_iter()
         .filter(|e| now - e.at <= KEEP_MS)
         .collect()
 }
 
-/// Append one event to the server's log.
+/// One writer at a time on the server's log (appends, and the prune).
+static LOG: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Append one event to the server's log, first letting go of the lines no
+/// longer read ([`kept`]; review finding 11: it grew forever).
 pub fn append_event(state: &Path, event: &Event) -> io::Result<()> {
+    append_event_at(state, event, now_ms())
+}
+
+pub fn append_event_at(state: &Path, event: &Event, now: i64) -> io::Result<()> {
+    let _g = LOG.lock().unwrap_or_else(|p| p.into_inner());
     fs::create_dir_all(state)?;
+    let path = state.join(EVENTS_FILE);
+    if let Ok(text) = fs::read_to_string(&path) {
+        let lines: Vec<&str> = text.lines().collect();
+        let keep: Vec<&str> = lines
+            .iter()
+            .copied()
+            .filter(|l| {
+                // An unreadable line is kept: it is not ours to judge.
+                serde_json::from_str::<Event>(l.trim())
+                    .map_or(!l.trim().is_empty(), |e| kept(&e, now))
+            })
+            .collect();
+        if keep.len() < lines.len() {
+            let mut out = keep.join("\n");
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            write_whole(&path, out.as_bytes())?;
+        }
+    }
     let mut f = fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(state.join(EVENTS_FILE))?;
+        .open(&path)?;
     let mut line = serde_json::to_vec(event)?;
     line.push(b'\n');
     f.write_all(&line)
@@ -467,9 +624,14 @@ impl View<'_> {
                             .or_default()
                             .extend(v.iter().cloned());
                     }
-                    h.off |= *off;
-                    if h.since == 0 {
-                        h.since = since.unwrap_or(0);
+                    // Once the Mac applied this copy, its store's switch
+                    // for the copy is his word (review finding 5: he may
+                    // have turned it back on there).
+                    if !self.store.applied.contains(&e.id) {
+                        h.off |= *off;
+                        if h.since == 0 {
+                            h.since = since.unwrap_or(0);
+                        }
                     }
                     if depth < 16 {
                         let up = self.heard_at(from, parent, depth + 1);
@@ -508,7 +670,15 @@ impl View<'_> {
         parent: &dyn Fn(&str) -> Option<String>,
         now: i64,
     ) -> Event {
-        let h = self.heard(from, parent);
+        let mut h = self.heard(from, parent);
+        // The parent's own changes (and its parents') are the copy's own
+        // history: the Mac must not tell them to the copy as another
+        // chat's (review finding 2; Away leaves them out by the chain).
+        for n in &self.store.shared {
+            if !n.source.is_empty() && h.chain.contains(&n.source) {
+                h.shared.insert(n.id.clone());
+            }
+        }
         Event::new(
             Kind::Copy {
                 from: from.to_string(),

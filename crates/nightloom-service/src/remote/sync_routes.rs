@@ -249,7 +249,7 @@ async fn home_pages(State(sync): State<Arc<SyncServer>>) -> Response {
 async fn pending_events(State(sync): State<Arc<SyncServer>>) -> Response {
     let state = sync.layout().state();
     match blocking(move || {
-        Ok(crate::sync::pending::server_events(
+        Ok(crate::sync::pending::recent_events(
             &state,
             crate::sync::pending::now_ms(),
         ))

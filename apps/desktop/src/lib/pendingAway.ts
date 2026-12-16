@@ -38,16 +38,21 @@ export interface PendingStores {
   notes: SharedNote[];
   prefs: SharePrefs;
   own: Record<string, PendingAsideNote[]>;
+  /** Item 1315f: the copy events applied here, by id — never let go, so
+   *  Away takes this store's switch for the copy over the event's (review
+   *  finding 5). */
+  copies?: string[];
 }
 
 /** Events applied, by id → when they happened (let go past `KEEP_MS`). */
 export type Applied = Record<string, number>;
 
 export const APPLIED_KEY = "nightloom.awayPendingApplied";
+export const COPIES_KEY = "nightloom.awayCopiesApplied";
 
 /** What the window writes for the push (`sync::pending::Store`). */
-export function storeFile(s: PendingStores): { shared: SharedNote[]; prefs: SharePrefs; own: Record<string, PendingAsideNote[]> } {
-  return { shared: s.notes, prefs: s.prefs, own: s.own };
+export function storeFile(s: PendingStores): { shared: SharedNote[]; prefs: SharePrefs; own: Record<string, PendingAsideNote[]>; applied: string[] } {
+  return { shared: s.notes, prefs: s.prefs, own: s.own, applied: s.copies ?? [] };
 }
 
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
@@ -70,13 +75,16 @@ export function applyAwayEvents(
   events: readonly AwayEvent[],
   applied: Applied,
   now: number,
-): PendingStores & { applied: Applied; changed: boolean } {
+): PendingStores & { applied: Applied; changed: boolean; copies: string[] } {
   let { notes, prefs, own } = s;
+  const copies = [...(s.copies ?? [])];
   const done: Applied = {};
   for (const [id, at] of Object.entries(applied)) if (now - at <= KEEP_MS) done[id] = at;
   let changed = false;
   for (const e of [...events].sort((a, b) => a.at - b.at)) {
     if (!e || typeof e.id !== "string" || e.id in done) continue;
+    // Past the week its id is let go: never applied again (review nit 10).
+    if (typeof e.at !== "number" || now - e.at > KEEP_MS) continue;
     done[e.id] = typeof e.at === "number" ? e.at : now;
     changed = true;
     if (e.kind === "told" && typeof e.chat === "string") {
@@ -94,7 +102,18 @@ export function applyAwayEvents(
       else notes = dropShared(notes, e.recipient, e.note, e.path);
     } else if (e.kind === "copy" && typeof e.to === "string") {
       const to = e.to;
+      if (!copies.includes(e.id)) copies.push(e.id);
       notes = markTold(notes, to, strs(e.heard));
+      // The parent's own changes are the copy's own history, never
+      // "another chat's" to it (review finding 2).
+      if (typeof e.from === "string") {
+        const from = e.from;
+        notes = markTold(
+          notes,
+          to,
+          notes.filter((n) => n.source === from).map((n) => n.id),
+        );
+      }
       for (const [id, paths] of Object.entries(e.dropped ?? {})) {
         // An own note's drop is its parent's list's; the copy has none here.
         if (id.startsWith("own:")) continue;
@@ -104,7 +123,23 @@ export function applyAwayEvents(
       if (typeof e.since === "number" && e.since > 0 && prefs.since[to] === undefined) prefs = { ...prefs, since: { ...prefs.since, [to]: e.since } };
     }
   }
-  return { notes, prefs, own, applied: done, changed };
+  return { notes, prefs, own, applied: done, changed, copies };
+}
+
+export function loadCopies(storage: Pick<Storage, "getItem">): string[] {
+  try {
+    return strs(JSON.parse(storage.getItem(COPIES_KEY) ?? "null"));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCopies(copies: readonly string[], storage: Pick<Storage, "setItem">): void {
+  try {
+    storage.setItem(COPIES_KEY, JSON.stringify(copies));
+  } catch {
+    // Kept for the window; Away then takes the copy event's switch.
+  }
 }
 
 export function loadApplied(storage: Pick<Storage, "getItem">): Applied {

@@ -77,6 +77,7 @@ fn the_mirror_gets_only_marked_projects_and_mirrored_chats() {
             since: [("c2".to_string(), 5), ("u1".to_string(), 5)].into(),
         },
         own: [("c2".to_string(), vec![]), ("u1".to_string(), vec![])].into(),
+        applied: Vec::new(),
     };
     let marked: BTreeSet<String> = ["p1".to_string()].into();
     let chats: BTreeSet<String> = ["c1".to_string(), "c2".to_string()].into();
@@ -84,8 +85,8 @@ fn the_mirror_gets_only_marked_projects_and_mirrored_chats() {
     let ids: Vec<&str> = cut.shared.iter().map(|n| n.id.as_str()).collect();
     assert_eq!(
         ids,
-        ["a", "g:global"],
-        "an unmarked project's note stays on the Mac"
+        ["a".to_string(), anon_id("g:global")],
+        "an unmarked project's note stays on the Mac; an unmirrored chat's id goes hashed"
     );
     assert_eq!(cut.shared[0].told, ["c2"]);
     assert_eq!(cut.shared[0].dropped.keys().collect::<Vec<_>>(), ["c2"]);
@@ -132,6 +133,7 @@ fn store_for_events() -> Store {
         shared: vec![heard_before, n1, n2, note("mine", "p", "mac", 120)],
         prefs: Prefs::default(),
         own: [("mac".to_string(), vec![own])].into(),
+        applied: Vec::new(),
     }
 }
 
@@ -292,7 +294,10 @@ fn the_server_log_appends_and_reads_back_the_week() {
     append_event(&dir, &e).unwrap();
     append_event(&dir, &e).unwrap();
     assert_eq!(server_events(&dir, 2_000).len(), 2);
-    assert!(server_events(&dir, 1_000 + KEEP_MS + 1).is_empty());
+    // Item 1315f: a copy is read for as long as the log is (finding 6);
+    // the Mac takes down only the week's.
+    assert_eq!(server_events(&dir, 1_000 + KEEP_MS + 1).len(), 2);
+    assert!(recent_events(&dir, 1_000 + KEEP_MS + 1).is_empty());
     let raw = fs::read_to_string(dir.join(EVENTS_FILE)).unwrap();
     assert!(raw.contains("\"kind\":\"copy\""), "{raw}");
     let _ = fs::remove_dir_all(dir);
@@ -308,4 +313,200 @@ fn the_note_goes_at_the_end_of_his_words() {
 #[test]
 fn the_mirror_path_is_one_the_server_keeps() {
     assert!(super::super::Layout::allowed(MIRROR_FILE));
+}
+
+// ---- item 1315f: the review's findings (each fails on f2ad1ae6) ----
+
+fn copy_of(from: &str, to: &str, at: i64) -> Event {
+    Event::new(
+        Kind::Copy {
+            from: from.into(),
+            to: to.into(),
+            heard: vec![],
+            heard_own: vec![],
+            dropped: BTreeMap::new(),
+            off: false,
+            since: None,
+        },
+        at,
+    )
+}
+
+/// Finding 2: the copy event lists the parent's own notes as heard, so the
+/// Mac never tells the copy its own history as "another chat's".
+#[test]
+fn a_copy_event_counts_its_parent_s_own_changes_as_heard() {
+    let store = store_for_events();
+    let e = View {
+        store: &store,
+        events: &[],
+    }
+    .copy_event("mac", "away1", &no_parent, 300);
+    let Kind::Copy { heard, .. } = &e.kind else {
+        panic!("{e:?}")
+    };
+    assert!(heard.contains(&"mine".to_string()), "{heard:?}");
+    assert!(heard.contains(&"n0".to_string()), "{heard:?}");
+    assert!(!heard.contains(&"n1".to_string()), "{heard:?}");
+}
+
+/// Finding 5: once the Mac applied the copy event, its store's switch for
+/// the copy wins — he turned the copy back on there.
+#[test]
+fn the_mac_s_switch_wins_over_a_copy_event_it_applied() {
+    let mut store = store_for_events();
+    store.prefs.off = vec!["mac".into()];
+    let e = View {
+        store: &store,
+        events: &[],
+    }
+    .copy_event("mac", "away1", &no_parent, 300);
+    let events = vec![e.clone()];
+    // Not yet applied on the Mac: the event's switch (off) holds.
+    let view = View {
+        store: &store,
+        events: &events,
+    };
+    assert!(view.heard("away1", &no_parent).off);
+    // Applied, and the copy not off in the Mac's store: on.
+    store.applied = vec![e.id.clone()];
+    let view = View {
+        store: &store,
+        events: &events,
+    };
+    let h = view.heard("away1", &no_parent);
+    assert!(!h.off);
+    let p = view.pending(&h, Some("p"), 400);
+    assert!(p.sharing);
+    assert_eq!(paths(&p), ["own.md", "n1.md", "second.md", "n2.md"]);
+}
+
+/// Finding 6: a copy older than a week still fixes what it inherited — a
+/// note the parent heard after the fork is not taken from the copy.
+#[test]
+fn an_old_copy_still_guards_notes_its_parent_heard_later() {
+    let dir = std::env::temp_dir().join(format!("pending-old-copy-{}", uuid::Uuid::new_v4()));
+    let day = 24 * 3600 * 1000;
+    let base = 100 * KEEP_MS;
+    append_event_at(&dir, &copy_of("mac", "away1", base), base).unwrap();
+    let mut store = Store::default();
+    let mut n = note("late", "p", "other", base + 6 * day);
+    n.told = vec!["mac".into()];
+    store.shared.push(n);
+    let now = base + 8 * day;
+    let events = server_events(&dir, now);
+    let view = View {
+        store: &store,
+        events: &events,
+    };
+    let parent = |c: &str| (c == "away1").then(|| "mac".to_string());
+    let p = view.pending(&view.heard("away1", &parent), Some("p"), now);
+    assert_eq!(paths(&p), ["late.md"], "the copy still hears it");
+    let _ = fs::remove_dir_all(dir);
+}
+
+/// Finding 11: the log lets go of tells and drops past the week when it is
+/// next written; copies stay.
+#[test]
+fn the_server_log_prunes_old_tells_and_keeps_copies() {
+    let dir = std::env::temp_dir().join(format!("pending-prune-{}", uuid::Uuid::new_v4()));
+    let told = |at| {
+        Event::new(
+            Kind::Told {
+                chat: "c".into(),
+                shared: vec!["n".into()],
+                own: vec![],
+            },
+            at,
+        )
+    };
+    append_event_at(&dir, &told(1_000), 1_000).unwrap();
+    append_event_at(&dir, &copy_of("a", "b", 1_000), 1_000).unwrap();
+    let later = 1_000 + KEEP_MS + 5;
+    append_event_at(&dir, &told(later), later).unwrap();
+    let all = read_events(&dir.join(EVENTS_FILE));
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert!(matches!(all[0].kind, Kind::Copy { .. }));
+    assert_eq!(all[1].at, later);
+    let _ = fs::remove_dir_all(dir);
+}
+
+/// Finding 7: no id of a chat the server does not mirror leaves the Mac —
+/// a global note's id (`<chat>:turn:<ms>`) goes hashed, and the Mac maps
+/// the server's tells, drops and copies back to its own ids.
+#[test]
+fn an_unmirrored_chat_s_id_goes_hashed_and_comes_back_whole() {
+    let hidden = "5f0c1d2e-hidden-chat";
+    let id = format!("{hidden}:turn:1234");
+    let mut g = note(&id, GLOBAL_PROJECT, hidden, 10);
+    g.changes = vec![change("AGENTS.md")];
+    g.changes[0].global = Some(true);
+    let store = Store {
+        shared: vec![g],
+        ..Store::default()
+    };
+    let cut = for_mirror(&store, &BTreeSet::new(), &["c1".to_string()].into());
+    let raw = serde_json::to_string(&cut).unwrap();
+    assert!(!raw.contains(hidden), "{raw}");
+    let anon = anon_id(&id);
+    assert_eq!(cut.shared[0].id, anon);
+
+    let config = std::env::temp_dir().join(format!("pending-anon-{}", uuid::Uuid::new_v4()));
+    write_mac_file(&config, &serde_json::to_value(&store).unwrap()).unwrap();
+    let mut dropped = BTreeMap::new();
+    dropped.insert(anon.clone(), vec!["x".to_string()]);
+    let theirs = vec![
+        Event::new(
+            Kind::Told {
+                chat: "c1".into(),
+                shared: vec![anon.clone()],
+                own: vec![],
+            },
+            50,
+        ),
+        Event::new(
+            Kind::Drop {
+                recipient: "c1".into(),
+                change: "shared".into(),
+                note: anon.clone(),
+                path: "x".into(),
+            },
+            51,
+        ),
+        Event::new(
+            Kind::Copy {
+                from: "c1".into(),
+                to: "c2".into(),
+                heard: vec![anon.clone()],
+                heard_own: vec![],
+                dropped,
+                off: false,
+                since: None,
+            },
+            52,
+        ),
+    ];
+    merge_inbox(&config, &theirs, 100).unwrap();
+    let got = read_inbox(&config);
+    let raw = serde_json::to_string(&got).unwrap();
+    assert!(!raw.contains(ANON), "{raw}");
+    assert_eq!(raw.matches(&id).count(), 4, "{raw}");
+    let _ = fs::remove_dir_all(config);
+}
+
+/// Findings 1 and 3: a server from before the route (an empty 404) is an
+/// old one — the store stays out of the manifest, the pull goes on; a
+/// failed answer from a new one keeps the store but holds the pull.
+#[test]
+fn the_exchange_tells_an_old_server_from_a_failed_answer() {
+    let config = std::env::temp_dir().join(format!("pending-classify-{}", uuid::Uuid::new_v4()));
+    let old = classify(Err(super::super::not_found("http://x", "")), &config, 1);
+    assert_eq!(old, Exchange::Old);
+    assert!(!old.store_known() && old.pull_safe());
+    let failed = classify(Err("the away server answered 500: x".into()), &config, 1);
+    assert!(failed.store_known() && !failed.pull_safe());
+    let ok = classify(Ok(vec![]), &config, 1);
+    assert_eq!(ok, Exchange::Taken(Taken { new: 0 }));
+    assert!(ok.store_known() && ok.pull_safe());
+    let _ = fs::remove_dir_all(config);
 }

@@ -57,6 +57,11 @@ pub struct MacSnapshot {
     /// The Mac's no-project chats (`<config>/unfiled/sessions`) when "No
     /// project" is marked available away (item 275); `None` sends none.
     pub unfiled: Option<PathBuf>,
+    /// Item 1315f: send the change strip's store
+    /// ([`super::pending::MIRROR_FILE`]) — only once the server proved it
+    /// knows the file ([`super::pending::Exchange::store_known`]); an older
+    /// server refuses a whole manifest that names it.
+    pub pending: bool,
 }
 
 /// What one log says that the push needs, kept by (size, mtime) so a log
@@ -281,7 +286,11 @@ pub fn collect(
     // the chats sent above (an unmarked project's names and paths stay here).
     let marked: std::collections::BTreeSet<String> = listed.iter().map(|p| p.id.clone()).collect();
     let chats = super::pending::mirrored_chats(out.iter().map(|o| o.entry.path.as_str()));
-    if let Some(body) = super::pending::mirror_bytes(&snap.config, &marked, &chats) {
+    if let Some(body) = snap
+        .pending
+        .then(|| super::pending::mirror_bytes(&snap.config, &marked, &chats))
+        .flatten()
+    {
         out.push(Outgoing {
             entry: Entry {
                 path: super::pending::MIRROR_FILE.into(),
