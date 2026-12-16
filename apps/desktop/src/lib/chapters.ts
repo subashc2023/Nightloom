@@ -25,6 +25,7 @@
  */
 import { COMMIT_LINE } from "./handoffCarry";
 import type { SessionEvent } from "./types";
+import { isCommandCall } from "./agentCommands";
 
 export type ChapterKind = "start" | "hand_off" | "plan" | "wave" | "commit";
 
@@ -126,7 +127,7 @@ export function chaptersOf(evs: readonly SessionEvent[], live: readonly boolean[
     let lastAt: { index: number; at: string } | null = null;
     for (const m of turn.msgs) {
       for (const c of m.calls) {
-        if (c.name !== "Bash") continue;
+        if (!isCommandCall(c.name)) continue;
         const r = results.get(c.id);
         if (!r || r.is_error) continue;
         for (const hit of r.content.matchAll(COMMIT_LINE)) {

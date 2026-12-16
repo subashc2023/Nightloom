@@ -7,11 +7,13 @@
  * click that does nothing. No phone push: nothing needs him any more.
  */
 
+import { isCommandCall } from "./agentCommands";
+
 export const WITHDRAWN = "withdrawn";
 
 /** The note shown when a helper's card is withdrawn. */
 export function withdrawnWords(name: string): string {
-  const what = name === "Bash" ? "command" : "edit";
+  const what = isCommandCall(name) ? "command" : "edit";
   return `A helper stopped waiting for its ${what}, so it did not run.`;
 }
 

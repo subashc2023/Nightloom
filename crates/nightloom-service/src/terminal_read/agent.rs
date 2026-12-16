@@ -82,6 +82,14 @@ fn short_tool_name(name: &str) -> String {
     }
 }
 
+/// Item 1302b: whether a call runs a command, on any engine — Claude's Bash or
+/// PowerShell, the API engine's `bash`, ChatGPT's and Gemini's `shell` — by
+/// its exact name. Every "is this a command" check outside the tab asks this,
+/// never a literal "Bash".
+pub fn is_command_tool(name: &str) -> bool {
+    SHELL_TOOLS.contains(&name)
+}
+
 fn is_shell(name: &str) -> bool {
     SHELL_TOOLS.contains(&short_tool_name(name).as_str())
 }
@@ -454,6 +462,17 @@ mod tests {
             ]}),
             result("o1", "listening on :5173", false),
         ]
+    }
+
+    /// Item 1302b: the shared check names every engine's command tool.
+    #[test]
+    fn every_engines_command_tool_is_a_command() {
+        for n in ["Bash", "bash", "PowerShell", "shell"] {
+            assert!(is_command_tool(n), "{n}");
+        }
+        for n in ["Read", "apply_patch", "BashOutput", "web_search"] {
+            assert!(!is_command_tool(n), "{n}");
+        }
     }
 
     /// Item 1302: a ChatGPT or Gemini chat's commands are recorded as

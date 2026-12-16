@@ -668,7 +668,8 @@ pub fn turn_line(
                             if !args.contains(&mark.record) && !args.contains(&record_name) {
                                 continue;
                             }
-                            let shell_search = lower == "bash"
+                            // Item 1302b: any engine's command, `shell` too.
+                            let shell_search = crate::terminal_read::agent::is_command_tool(name)
                                 && input
                                     .get("command")
                                     .and_then(|c| c.as_str())

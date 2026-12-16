@@ -24,6 +24,7 @@
  * window and replayed over past chats (`notes/runner-design/747-probe/`).
  */
 import type { SessionEvent } from "./types";
+import { isCommandCall } from "./agentCommands";
 
 // ---- the wrap-up's addendum: the fixed sections ----
 
@@ -136,14 +137,14 @@ function pathOf(t: ToolUse): string {
 }
 
 /** The text a writing call put on disk, as far as its input says. */
-function writtenText(t: ToolUse): string {
+export function writtenText(t: ToolUse): string {
   if (t.name === "Write") return str(t.input.content);
   if (t.name === "Edit") return str(t.input.new_string);
   if (t.name === "NotebookEdit") return str(t.input.new_source);
   if (t.name === "MultiEdit" && Array.isArray(t.input.edits)) {
     return t.input.edits.map((x) => str((x as Record<string, unknown>)?.new_string)).join("\n");
   }
-  if (t.name === "Bash") return str(t.input.command);
+  if (isCommandCall(t.name)) return str(t.input.command);
   return "";
 }
 
@@ -396,7 +397,8 @@ export function artifactsOf(events: readonly SessionEvent[], live: readonly bool
       } else if (t.name === "Read" && p) {
         bump(read, p);
         noteItems(p);
-      } else if (t.name === "Bash") {
+      } else if (isCommandCall(t.name)) {
+        // Item 1302b: any engine's command, ChatGPT's and Gemini's `shell` too.
         noteItems(str(t.input.command));
         for (const sp of shellPaths(str(t.input.command))) bump(shell, sp);
         for (const m of (results.get(t.id) ?? "").matchAll(COMMIT_LINE)) {

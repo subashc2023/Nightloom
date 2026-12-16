@@ -24,6 +24,15 @@ const SHELL_TOOLS = new Set(["Bash", "bash", "PowerShell", "shell"]);
 /** The calls that read or end a background command (Claude Code's). */
 const BG_TOOLS = new Set(["BashOutput", "TaskOutput", "KillShell", "KillBash"]);
 
+/**
+ * Whether a call runs a command, on any engine (item 1302b): Claude's Bash or
+ * PowerShell, the API engine's `bash`, ChatGPT's and Gemini's `shell`. Every
+ * "is this a command" check in the window asks this, never a literal "Bash".
+ */
+export function isCommandCall(name: string): boolean {
+  return SHELL_TOOLS.has(shortToolName(name));
+}
+
 /** Whether a call belongs in the view: its transcript row offers the way in. */
 export function isShellCall(name: string): boolean {
   const n = shortToolName(name);
