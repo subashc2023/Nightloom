@@ -1704,6 +1704,8 @@ export interface AsideResult {
   helpers?: import("./helperSpend").HelperRun[];
   /** Item 1296: Claude Code refused it because it is signed out (backlog 409's mark); absent otherwise. */
   signed_out?: boolean;
+  /** Item 1297d: the stream ended before its result, and why (`AgentOutcome::cut_off`); absent otherwise. */
+  cut_off?: string;
   /** Item 674: the plan's usage limit stopped the answer — the shape a
    *  turn's result carries (`AgentTurnResult.limit`). */
   limit?: AgentTurnResult["limit"];

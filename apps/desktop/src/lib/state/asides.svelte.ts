@@ -114,6 +114,9 @@ export interface AsideTurn {
   /** Item 1296: Claude Code refused it because it is signed out — drawn as the chat's signed-out notice (Sign in,
    *  Retry), never the CLI's sentence twice. Kept with the exchange. */
   signedOut?: boolean;
+  /** Item 1297d: its stream ended before its result, and why — the chat's "cut off · <why>" footer (a stand-in
+   *  "No reply: <why>" when nothing was said). Kept with the exchange. */
+  cutOff?: string;
   /** When the answer ended (ISO), for the footer's time. */
   at?: string;
   /** Item 677: when the aside's request went out (ms epoch) and what its
@@ -880,6 +883,8 @@ async function runAsideInner(
     if (res.limit) t.limit = limitPauseFrom({ limit: res.limit }, null) ?? undefined;
     // Item 1296: signed out — the chat's notice, with Sign in and Retry (`asideEvents`).
     if (res.signed_out) t.signedOut = true;
+    // Item 1297d: cut off before its result — the chat's footer note (`asideEvents`).
+    if (typeof res.cut_off === "string" && res.cut_off) t.cutOff = res.cut_off;
     // Item 1192c: the ChatGPT plan's limit stopped it — the chat's plan-limit line, under this exchange (in memory,
     // as the chat keeps its own until its next message).
     if (res.codex_limit) t.planLimit = limitLine(res.codex_limit) ?? undefined;

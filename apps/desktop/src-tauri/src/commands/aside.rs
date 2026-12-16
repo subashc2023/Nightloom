@@ -91,6 +91,12 @@ pub(crate) struct AsideResult {
     /// sentence twice. Claude Code asides only.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     signed_out: bool,
+    /// Item 1297d: the stream ended before its `result` (backlog 332's
+    /// `AgentOutcome::cut_off`), and why — the window writes the chat's
+    /// `cut off: <why>` stop reason, so the footer says "cut off · <why>"
+    /// (or, with nothing said, the chat's "No reply: <why>" stand-in).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cut_off: Option<String>,
 }
 
 /// A piece of an aside's answer as it streams (nightshift backlog 128):
@@ -1256,6 +1262,8 @@ pub(crate) async fn ask_aside(
         tool_images: outcome.tool_images,
         pin: pin_out,
         signed_out: outcome.signed_out,
+        // Scrubbed as the chat's own stop reason is (`agent_turn.rs`).
+        cut_off: outcome.cut_off.map(|why| agent.scrub_list().text(&why)),
     })
 }
 
@@ -1313,6 +1321,33 @@ pub(crate) fn cancel_aside(state: State<'_, AppState>, seq: u64) {
 #[cfg(test)]
 mod tests {
     use super::{ChatHome, cached_for_chat, chat_home, same_model_aside};
+
+    /// Item 1297d: an aside whose stream ended before its `result` is told
+    /// to the window as cut off (the chat's "cut off · <why>"), by every
+    /// engine's answer — before, the Claude Code one carried it only as a
+    /// notice the window drops on an answer that is not an error.
+    #[test]
+    fn every_aside_answer_says_whether_it_was_cut_off() {
+        let src = include_str!("aside.rs");
+        // Each answer's literal, at the start of its line (this test's own pattern is in quotes).
+        let answers: Vec<&str> = src
+            .match_indices("\n    Ok(AsideResult {")
+            .map(|(at, _)| {
+                let rest = &src[at..];
+                &rest[..rest.find("\n    })").expect("its end")]
+            })
+            .collect();
+        assert_eq!(answers.len(), 3, "Claude Code, ChatGPT and Gemini");
+        for a in &answers {
+            assert!(a.contains("cut_off:"), "an answer without cut_off:\n{a}");
+        }
+        assert!(
+            answers
+                .iter()
+                .any(|a| a.contains("outcome.cut_off.map(|why| agent.scrub_list().text(&why))")),
+            "the Claude Code answer carries the agent's cut_off, scrubbed"
+        );
+    }
 
     /// Item 1304 (9:28 PM, 2026-12-15): "Moral realism and terminal goals"
     /// was compacted in place at 7:05 PM (a hand-off after its last saved
@@ -2273,6 +2308,12 @@ async fn ask_codex(
     Ok(AsideResult {
         helpers,
         signed_out: false,
+        // Item 1297d: their engines' own word for a stream that ended early.
+        cut_off: out
+            .stop_reason
+            .as_deref()
+            .and_then(|r| r.strip_prefix("cut off: "))
+            .map(str::to_string),
         answer,
         cost_usd: None,
         cache_read: 0,
@@ -2437,6 +2478,12 @@ async fn ask_gemini(
     Ok(AsideResult {
         helpers,
         signed_out: false,
+        // Item 1297d: their engines' own word for a stream that ended early.
+        cut_off: out
+            .stop_reason
+            .as_deref()
+            .and_then(|r| r.strip_prefix("cut off: "))
+            .map(str::to_string),
         answer,
         cost_usd: None,
         cache_read: 0,

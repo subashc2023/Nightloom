@@ -25,11 +25,10 @@ const KINDS: Record<string, (r: string) => boolean> = {
  */
 // ~~signedOut (1296), error and stopped (1297c, the audit's #1-#3)~~ — produced since nightshift 7e29a73d/a235dc29
 // (rows removed 2026-12-15 at the merge of eefcf19b).
-const PENDING: Record<string, string> = {
-  cutOff:
-    "no aside exchange records a stream that ended before its result as `cut off: …` (unchecked what Rust records then) — for the orchestrator",
-};
-const PENDING_MAX = 1;
+// ~~cutOff (no aside exchange recorded a stream that ended before its result)~~ — produced since item 1297d
+// (2026-12-16): Rust's `AsideResult.cut_off` → `AsideTurn.cutOff` → `cut off: <why>`.
+const PENDING: Record<string, string> = {};
+const PENDING_MAX = 0;
 
 const turn = (over: Partial<AsideTurn> & Record<string, unknown>): AsideTurn =>
   ({ seq: 1, question: "q", partial: "", answer: null, error: null, cancelled: false, cacheRead: 0, ...over }) as AsideTurn;
@@ -45,6 +44,8 @@ const ENDINGS: AsideTurn[] = [
   turn({ answer: "Part of an answer.", partial: "Part of an answer.", segments: said, cancelled: true }),
   turn({ answer: "", cancelled: true }),
   turn({ answer: "Part of an answer.", partial: "Part of an answer.", segments: said, error: "cut off: the stream ended before its result" }),
+  // Item 1297d: the stream ended before its result (`AsideResult.cut_off`).
+  turn({ answer: "Part of an answer.", partial: "Part of an answer.", segments: said, cutOff: "the CLI exited (exit status: 1)" }),
 ];
 
 function producedKinds(): Set<string> {
