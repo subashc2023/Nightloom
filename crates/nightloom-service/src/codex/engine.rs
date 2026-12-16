@@ -124,7 +124,8 @@ pub struct CodexLimit {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct CodexOutcome {
     pub interrupted: bool,
-    /// `end_turn`, `stopped`, or `error: <why>` (`error: signed out: …`
+    /// `end_turn`, `stopped`, `cut off: <why>` (its stream dropped part-way
+    /// through a reply, item 1318), or `error: <why>` (`error: signed out: …`
     /// when Codex is signed out — the mark the window offers Sign in on).
     pub stop_reason: Option<String>,
     pub usage: Usage,
@@ -1174,6 +1175,11 @@ pub(super) async fn turn(
     // How it ended, in the log's words.
     let stopped = interrupted_at.is_some();
     let mut failure: Option<(String, bool)> = None;
+    // Item 1318: a reply its stream dropped part-way (the server gone, the
+    // connection lost) is "cut off: <why>" as Claude Code's is (backlog
+    // 332) — the chat's and the aside's footer note — not an error.
+    let mid_reply = !stopped && sink.rec.said_anything();
+    let mut cut: Option<String> = None;
     let reason = match &finished {
         _ if stopped => "stopped".to_string(),
         Some(f) if f.status == "interrupted" => "stopped".to_string(),
@@ -1206,6 +1212,10 @@ pub(super) async fn turn(
                     failure = Some((message.clone(), false));
                     format!("error: {message}")
                 }
+                ErrorKind::Other if mid_reply && translate::stream_cut(&error) => {
+                    cut = Some(message.clone());
+                    format!("cut off: {message}")
+                }
                 ErrorKind::Other => {
                     failure = Some((message.clone(), false));
                     format!("error: {message}")
@@ -1217,10 +1227,18 @@ pub(super) async fn turn(
             let why = "Codex's app-server exited mid-reply. What arrived is kept; the next \
                        message restarts it and resumes this thread."
                 .to_string();
-            failure = Some((why.clone(), false));
-            format!("error: {why}")
+            if mid_reply {
+                cut = Some(why.clone());
+                format!("cut off: {why}")
+            } else {
+                failure = Some((why.clone(), false));
+                format!("error: {why}")
+            }
         }
     };
+    if let Some(why) = &cut {
+        st.notice(&format!("cut off — {why}"));
+    }
 
     // An `ask_engine` row left open (Stop, a cut stream): its steps so far.
     sink.tail_steps(true);
@@ -1248,7 +1266,12 @@ pub(super) async fn turn(
             None if reason == "stopped" => {
                 crate::agent_turn::record_unanswered(session, model, None);
             }
-            None => {}
+            // Item 1318: cut off with nothing kept — the stand-in says why.
+            None => {
+                if let Some(why) = &cut {
+                    crate::agent_turn::record_unanswered(session, model, Some(why));
+                }
+            }
         }
     }
     // Codex compacted mid-turn: its line was written when it happened
@@ -2290,6 +2313,10 @@ mod tests {
         assert_eq!(said(&session), "Hello from Codex.");
     }
 
+    /// Item 1318: a stream that dropped part-way through a reply is cut
+    /// off, as Claude Code's is (backlog 332): the words stay, the log's
+    /// stop reason is `cut off: <why>` (the footer's "cut off · <why>",
+    /// and the aside's `cut_off`), and it is not an error.
     #[tokio::test]
     async fn a_failed_turn_keeps_its_words_and_says_why() {
         let fake = Fake::new("failed");
@@ -2297,10 +2324,33 @@ mod tests {
         let mut session = Session::new();
         let cancel = CancellationToken::new();
         let (out, _) = run(&engine, &mut session, "hello", &cancel, &allow()).await;
-        assert!(out.is_error);
+        assert!(!out.is_error && !out.interrupted, "{:?}", out.stop_reason);
         assert_eq!(
             out.stop_reason.as_deref(),
-            Some("error: stream disconnected before completion")
+            Some("cut off: stream disconnected before completion")
+        );
+        assert_eq!(said(&session), "Half a");
+        assert_eq!(
+            replies(&session).last().unwrap().1.as_deref(),
+            Some("cut off: stream disconnected before completion")
+        );
+        assert!(out.notices.iter().any(|n| n.starts_with("cut off — ")));
+    }
+
+    /// Item 1318: a refusal after part of a reply (not a dropped stream)
+    /// stays an error.
+    #[tokio::test]
+    async fn a_refusal_after_part_of_a_reply_is_still_an_error() {
+        let fake = Fake::new("overflow");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let mut session = Session::new();
+        let cancel = CancellationToken::new();
+        let (out, _) = run(&engine, &mut session, "hello", &cancel, &allow()).await;
+        assert!(out.is_error);
+        let reason = out.stop_reason.unwrap();
+        assert!(
+            reason.starts_with("error: Codex ran out of room"),
+            "{reason}"
         );
         assert_eq!(said(&session), "Half a");
     }
@@ -2312,9 +2362,17 @@ mod tests {
         let mut session = Session::new();
         let cancel = CancellationToken::new();
         let (out, events) = run(&engine, &mut session, "hello", &cancel, &allow()).await;
-        assert!(out.is_error && !out.interrupted);
+        // Item 1318: killed mid-reply is cut off, not an error.
+        assert!(!out.is_error && !out.interrupted);
         let reason = out.stop_reason.unwrap();
-        assert!(reason.contains("exited mid-reply"), "{reason}");
+        assert!(
+            reason.starts_with("cut off: ") && reason.contains("exited mid-reply"),
+            "{reason}"
+        );
+        assert_eq!(
+            replies(&session).last().unwrap().1.as_deref(),
+            Some(reason.as_str())
+        );
         // What arrived stays, on the stream and in the log.
         assert_eq!(text_of(&events), "Half a reply");
         assert_eq!(said(&session), "Half a reply");

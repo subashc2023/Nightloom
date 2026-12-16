@@ -470,6 +470,17 @@ impl<'a> Recorder<'a> {
         self.wrote = true;
     }
 
+    /// Whether the turn has said anything yet — written, or still being
+    /// assembled (text, thinking, a call). Item 1318: an engine whose
+    /// stream ends early tells "cut off mid-reply" from "no reply" by it.
+    pub fn said_anything(&self) -> bool {
+        self.wrote
+            || !self.text.is_empty()
+            || !self.thinking.is_empty()
+            || !self.blocks.is_empty()
+            || !self.open.is_empty()
+    }
+
     /// Close the turn: the final assistant message, plus a result for any
     /// call left open.
     ///

@@ -236,6 +236,23 @@ def prompt(msg):
     elif sc == "exit":
         chunk(sid, "Half a")
         sys.exit(3)
+    elif sc == "max_tokens":
+        # Item 1318: ACP's token cap, after part of a reply.
+        chunk(sid, "Half a")
+        send({"id": rid, "result": {"stopReason": "max_tokens", "usage": usage(sid, 9)}})
+        return
+    elif sc == "max_tokens_empty":
+        send({"id": rid, "result": {"stopReason": "max_tokens"}})
+        return
+    elif sc == "netdrop":
+        # Item 1318: the connection lost mid-reply (Node's fetch error).
+        chunk(sid, "Half a")
+        send({"id": rid, "error": {"code": -32603, "message": "TypeError: fetch failed"}})
+        return
+    elif sc == "badreq":
+        chunk(sid, "Half a")
+        send({"id": rid, "error": {"code": -32603, "message": "Invalid argument: tool schema rejected"}})
+        return
     elif sc == "ask":
         # Item 1176, as the real one did (2026-12-05): `ask_question` goes
         # `pending`, the question is said as text, the prompt ends

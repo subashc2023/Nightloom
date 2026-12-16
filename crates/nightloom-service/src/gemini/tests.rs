@@ -94,6 +94,14 @@ fn last_reply(session: &Session) -> String {
         .unwrap_or_default()
 }
 
+/// The stop reason the log wrote on the newest reply.
+fn last_stop(session: &Session) -> Option<String> {
+    session.events().iter().rev().find_map(|e| match e {
+        nightloom_core::SessionEvent::AssistantMessage { stop_reason, .. } => stop_reason.clone(),
+        _ => None,
+    })
+}
+
 fn prompt_text(call: &Value) -> String {
     call.pointer("/params/prompt/0/text")
         .and_then(Value::as_str)
@@ -468,8 +476,14 @@ async fn signed_out_quota_and_a_dying_server_each_say_why() {
     let engine = GeminiEngine::new(spec(&fake));
     let mut s = Session::new();
     let (out, _) = run(&engine, &mut s, "hi", &ok).await;
-    assert!(out.is_error);
-    assert!(out.stop_reason.unwrap().contains("exited mid-reply"));
+    // Item 1318: killed mid-reply is cut off (the footer's note), not an error.
+    assert!(!out.is_error, "{out:?}");
+    let reason = out.stop_reason.unwrap();
+    assert!(
+        reason.starts_with("cut off: ") && reason.contains("exited mid-reply"),
+        "{reason}"
+    );
+    assert_eq!(last_stop(&s).as_deref(), Some(reason.as_str()));
     assert_eq!(last_reply(&s), "Half a");
     // The next message starts a new server and resumes the session.
     fake.set("text");
@@ -1261,4 +1275,75 @@ async fn a_helpers_live_rows_are_scrubbed_of_typed_secrets() {
     assert!(!shown.is_empty(), "the helper's steps show");
     assert!(!shown.contains("fake-secret"), "{shown}");
     assert!(shown.contains("[secret TOKEN]"), "{shown}");
+}
+
+/// Item 1318: a reply ACP's token cap or a dropped connection ended
+/// part-way is cut off, as Claude Code's is (backlog 332): the words stay,
+/// the log says `cut off: <why>` (the footer's note and the aside's
+/// `cut_off`), and it is not an error. A cap before any word leaves the
+/// stand-in saying why; a refusal after part of a reply stays an error.
+#[tokio::test]
+async fn a_capped_or_dropped_reply_says_cut_off() {
+    let ok = Scripted::new(Decision::Allow);
+
+    let fake = Fake::new("max_tokens");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    let (out, _) = run(&engine, &mut s, "hi", &ok).await;
+    assert!(!out.is_error && !out.interrupted, "{out:?}");
+    let reason = out.stop_reason.clone().unwrap();
+    assert!(
+        reason.starts_with("cut off: ") && reason.contains("max_tokens"),
+        "{reason}"
+    );
+    assert_eq!(last_stop(&s).as_deref(), Some(reason.as_str()));
+    assert_eq!(last_reply(&s), "Half a");
+    assert!(
+        out.notices.iter().any(|n| n.starts_with("cut off — ")),
+        "{out:?}"
+    );
+
+    let fake = Fake::new("max_tokens_empty");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    let (out, _) = run(&engine, &mut s, "hi", &ok).await;
+    assert!(!out.is_error, "{out:?}");
+    assert!(out.stop_reason.unwrap().starts_with("cut off: "));
+    // The stand-in under his message says why (item 896's, as Claude Code's).
+    let stand_in = s.events().iter().rev().find_map(|e| match e {
+        nightloom_core::SessionEvent::AssistantMessage { blocks, .. } => match blocks.first() {
+            Some(ContentBlock::Text { text }) => Some(text.clone()),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert!(
+        stand_in.as_deref().is_some_and(
+            |t| t.starts_with(nightloom_core::NO_REPLY_PREFIX) && t.contains("max_tokens")
+        ),
+        "{stand_in:?}"
+    );
+
+    let fake = Fake::new("netdrop");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    let (out, _) = run(&engine, &mut s, "hi", &ok).await;
+    assert!(!out.is_error, "{out:?}");
+    assert_eq!(
+        out.stop_reason.as_deref(),
+        Some("cut off: Antigravity: TypeError: fetch failed")
+    );
+    assert_eq!(last_reply(&s), "Half a");
+
+    let fake = Fake::new("badreq");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    let (out, _) = run(&engine, &mut s, "hi", &ok).await;
+    assert!(out.is_error, "{out:?}");
+    assert!(
+        out.stop_reason
+            .unwrap()
+            .starts_with("error: Antigravity: Invalid argument")
+    );
+    assert_eq!(last_reply(&s), "Half a");
 }

@@ -80,8 +80,9 @@ pub struct GeminiLimit {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct GeminiOutcome {
     pub interrupted: bool,
-    /// `end_turn`, `stopped`, ACP's other stop reasons, or `error: <why>`
-    /// (the signed-out mark when it is signed out).
+    /// `end_turn`, `stopped`, ACP's other stop reasons, `cut off: <why>`
+    /// (its stream ended part-way, or at a token or request cap, item 1318),
+    /// or `error: <why>` (the signed-out mark when it is signed out).
     pub stop_reason: Option<String>,
     pub usage: Usage,
     pub model: Option<String>,
@@ -1351,6 +1352,11 @@ pub(super) async fn turn(
 
     let stopped = cancelled_at.is_some();
     let mut failure: Option<(String, bool)> = None;
+    // Item 1318: a reply ended part-way — its stream dropped, or ACP's
+    // token or request cap — is "cut off: <why>" as Claude Code's is
+    // (backlog 332): the chat's and the aside's footer note, not an error.
+    let mid_reply = !stopped && sink.rec.said_anything();
+    let mut cut: Option<String> = None;
     let reason = match &ended {
         Some(Ok(v)) => match v.get("stopReason").and_then(Value::as_str) {
             // A prompt a Send-now steered may end `cancelled` though he
@@ -1358,7 +1364,14 @@ pub(super) async fn turn(
             Some("cancelled") if !stopped && out.steered > 0 => "end_turn".to_string(),
             Some("cancelled") => "stopped".to_string(),
             _ if stopped => "stopped".to_string(),
-            Some(other) => other.to_string(),
+            Some(other) => match translate::cap_cut(other) {
+                Some(why) => {
+                    let reason = format!("cut off: {why}");
+                    cut = Some(why);
+                    reason
+                }
+                None => other.to_string(),
+            },
             None => "end_turn".to_string(),
         },
         _ if stopped => "stopped".to_string(),
@@ -1378,6 +1391,11 @@ pub(super) async fn turn(
                     failure = Some((why.clone(), false));
                     format!("error: {why}")
                 }
+                ErrorKind::Other if mid_reply && translate::network_cut(message) => {
+                    let why = format!("Antigravity: {message}");
+                    cut = Some(why.clone());
+                    format!("cut off: {why}")
+                }
                 _ => {
                     let why = format!("Antigravity: {message}");
                     failure = Some((why.clone(), false));
@@ -1390,10 +1408,21 @@ pub(super) async fn turn(
             let why = "Antigravity exited mid-reply. What arrived is kept; the next message \
                        restarts it and resumes this conversation."
                 .to_string();
-            failure = Some((why.clone(), false));
-            format!("error: {why}")
+            if mid_reply {
+                cut = Some(why.clone());
+                format!("cut off: {why}")
+            } else {
+                failure = Some((why.clone(), false));
+                format!("error: {why}")
+            }
         }
     };
+    if let Some(why) = &cut {
+        let note = format!("cut off — {why}");
+        if !notices.contains(&note) {
+            notices.push(note);
+        }
+    }
 
     // An `ask_engine` row still waiting on its helper (item 1251), then
     // every helper row's steps so far.
@@ -1419,7 +1448,12 @@ pub(super) async fn turn(
             None if reason == "stopped" => {
                 crate::agent_turn::record_unanswered(session, model, None);
             }
-            None => {}
+            // Item 1318: a cap reached before a word — the stand-in says why.
+            None => {
+                if let Some(why) = &cut {
+                    crate::agent_turn::record_unanswered(session, model, Some(why));
+                }
+            }
         }
     }
     out.interrupted = reason == "stopped";

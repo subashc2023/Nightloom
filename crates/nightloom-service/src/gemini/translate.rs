@@ -245,9 +245,55 @@ pub fn error_kind(code: i64, message: &str) -> ErrorKind {
     }
 }
 
+/// Item 1318: a prompt's `stopReason` that means the reply was cut short by
+/// a cap, in his words; `None` for an end that is not a cut. ACP's stop
+/// reasons are `end_turn`, `max_tokens`, `max_turn_requests`, `refusal`
+/// and `cancelled` (agentclientprotocol.com, prompt turn — external).
+pub fn cap_cut(stop_reason: &str) -> Option<String> {
+    match stop_reason {
+        "max_tokens" => Some("the reply reached the model's output limit (max_tokens)".into()),
+        "max_turn_requests" => Some(
+            "the turn reached Antigravity's limit of model requests (max_turn_requests)".into(),
+        ),
+        _ => None,
+    }
+}
+
+/// Item 1318: whether a failed prompt's words say its connection dropped
+/// (Node's fetch and socket errors, which the CLI runs on) rather than the
+/// request being refused — what, after part of a reply, is a cut-off.
+/// Inferred from Node's own messages, not from a recorded Antigravity run.
+pub fn network_cut(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    [
+        "fetch failed",
+        "terminated",
+        "econnreset",
+        "etimedout",
+        "socket hang up",
+        "network",
+        "stream disconnected",
+        "premature close",
+    ]
+    .iter()
+    .any(|w| m.contains(w))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_capped_or_dropped_reply_is_a_cut_off() {
+        assert!(cap_cut("max_tokens").unwrap().contains("max_tokens"));
+        assert!(cap_cut("max_turn_requests").is_some());
+        for end in ["end_turn", "refusal", "cancelled"] {
+            assert_eq!(cap_cut(end), None, "{end}");
+        }
+        assert!(network_cut("TypeError: fetch failed"));
+        assert!(network_cut("read ECONNRESET"));
+        assert!(!network_cut("Invalid argument: model not found"));
+    }
 
     #[test]
     fn kinds_map_onto_the_rows_the_window_draws() {
