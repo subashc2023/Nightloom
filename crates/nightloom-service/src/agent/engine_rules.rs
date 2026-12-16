@@ -172,12 +172,83 @@ pub fn codex_calls(name: &str, input: &Value) -> Vec<(String, Value)> {
 ///
 /// A request whose call carries no `kind` (only its id) is read from the
 /// row already announced: `row` and `row_input`, named as Codex's are.
+///
+/// Item 1305b: a connector call (agy's `call_mcp_tool`, `rawInput
+/// {ServerName, ToolName, Arguments}`) is `mcp__server__tool` with its
+/// arguments; a web search (`search_web`, or a `search`/`fetch` call naming
+/// a query) is `WebSearch`; a `fetch` naming an address is `WebFetch`.
 pub fn gemini_calls(tool_call: &Value, row: &str, row_input: &Value) -> Vec<(String, Value)> {
-    if tool_call.get("kind").and_then(Value::as_str).is_none() {
+    let raw = tool_call.get("rawInput").unwrap_or(&Value::Null);
+    let field = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| raw.get(*k).and_then(Value::as_str))
+            .map(String::from)
+    };
+    if let (Some(server), Some(tool)) = (field(&["ServerName"]), field(&["ToolName"])) {
+        let args = raw.get("Arguments").cloned().unwrap_or_else(|| json!({}));
+        return vec![(format!("mcp__{server}__{tool}"), args)];
+    }
+    let kind = tool_call.get("kind").and_then(Value::as_str);
+    let name = tool_call.get("name").and_then(Value::as_str).unwrap_or("");
+    let query = field(&["query", "Query"]);
+    let url = field(&["url", "Url", "URL"]);
+    if name == "search_web"
+        || (matches!(kind, Some("search" | "fetch")) && url.is_none() && query.is_some())
+    {
+        return vec![(
+            "WebSearch".into(),
+            json!({ "query": query.unwrap_or_default() }),
+        )];
+    }
+    if kind == Some("fetch") {
+        let url = url.or_else(|| {
+            tool_call
+                .get("title")
+                .and_then(Value::as_str)
+                .map(String::from)
+        });
+        return vec![("WebFetch".into(), json!({ "url": url.unwrap_or_default() }))];
+    }
+    if kind.is_none() {
         return codex_calls(row, row_input);
     }
     let (name, input) = super::cross_drive_agy::card_call(tool_call);
     vec![(name, input)]
+}
+
+/// Item 1305b: the keys an "always" answer is kept under in Nightloom
+/// (never in the CLI, whose session-wide "always" would stop asking — and
+/// so stop any later block rule from reaching the call): one per subject,
+/// within one thread (`scope`), so a command is remembered as that exact
+/// command and a patch as its files.
+pub fn always_keys(scope: &str, calls: &[(String, Value)]) -> Vec<String> {
+    calls
+        .iter()
+        .map(|(tool, input)| {
+            format!(
+                "{scope}\u{1f}{tool}\u{1f}{}",
+                approval_rules::subject(tool, input)
+            )
+        })
+        .collect()
+}
+
+/// "Always" answers kept for a CLI process's life — as long as the CLI's
+/// own session cache would have kept them.
+pub type Always = std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>;
+
+/// Whether he already said "always" to every subject of this call.
+pub fn kept(always: &Always, keys: &[String]) -> bool {
+    let set = always.lock().unwrap_or_else(|p| p.into_inner());
+    !keys.is_empty() && keys.iter().all(|k| set.contains(k))
+}
+
+/// Keep his "always" for these subjects.
+pub fn keep(always: &Always, keys: Vec<String>) {
+    always
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .extend(keys);
 }
 
 /// Nightloom's own API engine's call ([`crate::turn`]) in Claude Code's
@@ -288,6 +359,61 @@ mod tests {
             json!({}),
         )];
         assert_eq!(decide(&places, &secret), Ruled::Card);
+    }
+
+    #[test]
+    fn gemini_connector_search_and_fetch_calls_meet_their_rules() {
+        let mcp = json!({ "kind": "other", "name": "call_mcp_tool", "rawInput": {
+            "ServerName": "github", "ToolName": "create_issue", "Arguments": { "title": "x" } } });
+        assert_eq!(
+            gemini_calls(&mcp, "tool", &json!({})),
+            vec![(
+                "mcp__github__create_issue".to_string(),
+                json!({ "title": "x" })
+            )]
+        );
+        let search =
+            json!({ "kind": "search", "name": "search_web", "rawInput": { "query": "acp" } });
+        assert_eq!(gemini_calls(&search, "tool", &json!({}))[0].0, "WebSearch");
+        let fetch = json!({ "kind": "fetch", "rawInput": { "Url": "https://example.com/a" } });
+        assert_eq!(
+            gemini_calls(&fetch, "tool", &json!({})),
+            vec![(
+                "WebFetch".to_string(),
+                json!({ "url": "https://example.com/a" })
+            )]
+        );
+        let (_d, places) = with_rules(&[
+            ("block", "mcp__github__*", ""),
+            ("block", "WebFetch", "example.com"),
+        ]);
+        assert!(matches!(
+            decide(&places, &gemini_calls(&mcp, "tool", &json!({}))),
+            Ruled::Block(_)
+        ));
+        assert!(matches!(
+            decide(&places, &gemini_calls(&fetch, "tool", &json!({}))),
+            Ruled::Block(_)
+        ));
+        // A secret asked for through agy's connector call keeps its own gate.
+        let secret = json!({ "kind": "other", "rawInput": {
+            "ServerName": "nightloom", "ToolName": crate::secret::TOOL_NAME } });
+        let (_d2, all) = with_rules(&[("allow", "mcp__nightloom__*", "")]);
+        assert_eq!(
+            decide(&all, &gemini_calls(&secret, "tool", &json!({}))),
+            Ruled::Card
+        );
+    }
+
+    #[test]
+    fn an_always_is_kept_per_exact_subject_and_thread() {
+        let always = Always::default();
+        let push = codex_calls("shell", &json!({ "command": "git push" }));
+        keep(&always, always_keys("t1", &push));
+        assert!(kept(&always, &always_keys("t1", &push)));
+        assert!(!kept(&always, &always_keys("t2", &push)));
+        let force = codex_calls("shell", &json!({ "command": "git push --force" }));
+        assert!(!kept(&always, &always_keys("t1", &force)));
     }
 
     #[test]

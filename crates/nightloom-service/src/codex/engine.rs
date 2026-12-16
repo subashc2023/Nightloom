@@ -548,6 +548,10 @@ struct Stream {
     helpers: super::helpers::Helpers,
     /// His approval rules for this chat (item 1305): read at each card.
     rules: crate::approval_rules::Places,
+    /// His "always" answers, kept by Nightloom for the process's life
+    /// (item 1305b), and the thread they are kept within.
+    always: crate::agent::engine_rules::Always,
+    scope: String,
 }
 
 impl Stream {
@@ -1050,6 +1054,8 @@ pub(super) async fn turn(
             .map(String::from),
         helpers: super::helpers::Helpers::new(&thread_id),
         rules,
+        always: client.always.clone(),
+        scope: thread_id.clone(),
         ..Stream::default()
     };
     if let Some(note) = &fell_back {
@@ -1321,10 +1327,17 @@ async fn ask(
     // them — a block refuses without a card, an allow runs it unasked where
     // the card is his, an ask shows the card whatever "always" stood.
     use crate::agent::engine_rules::{self, Ruled};
-    let ruled = engine_rules::decide(&st.rules, &engine_rules::codex_calls(name, &input));
+    let calls = engine_rules::codex_calls(name, &input);
+    let ruled = engine_rules::decide(&st.rules, &calls);
+    // Item 1305b: his "always" is Nightloom's to keep, after the rules: a
+    // block added later still refuses a command he once said "always" to.
+    let keys = engine_rules::always_keys(&st.scope, &calls);
     let decision = match &ruled {
         Ruled::Block(why) => Some(Decision::Deny(why.clone())),
         Ruled::Allow if approver.follows_rules() => Some(Decision::Allow),
+        Ruled::Card | Ruled::Allow if engine_rules::kept(&st.always, &keys) => {
+            Some(Decision::Allow)
+        }
         Ruled::Ask => tokio::select! {
             d = approver.approve_asked(&call) => Some(d),
             _ = cancel.cancelled() => None,
@@ -1339,7 +1352,13 @@ async fn ask(
         // An ask rule's call is never remembered for the session: the
         // next one must come to the card again.
         Some(Decision::AllowAlways) if ruled == Ruled::Ask => "accept",
-        Some(Decision::AllowAlways) => "acceptForSession",
+        // Item 1305b: never Codex's `acceptForSession` — its session cache
+        // would stop asking, and no later rule would reach the call. The
+        // "always" is kept here instead, read after the rules.
+        Some(Decision::AllowAlways) => {
+            engine_rules::keep(&st.always, keys);
+            "accept"
+        }
         Some(Decision::Deny(reason)) if matches!(ruled, Ruled::Block(_)) => {
             (sink.on_event)(TurnEvent::ToolDenied {
                 tool_use_id: item_id.clone(),
@@ -1811,7 +1830,9 @@ mod tests {
     async fn an_accepted_command_runs_and_always_is_for_the_session() {
         for (answer, word) in [
             (Decision::Allow, "accept"),
-            (Decision::AllowAlways, "acceptForSession"),
+            // Item 1305b: "always" is kept by Nightloom, so Codex is told
+            // `accept` — never its session-wide `acceptForSession`.
+            (Decision::AllowAlways, "accept"),
         ] {
             let fake = Fake::new("approval");
             let engine = CodexEngine::new(spec(&fake, true));
@@ -1962,6 +1983,63 @@ mod tests {
                 .iter()
                 .any(|c| c["decision"] == "acceptForSession")
         );
+    }
+
+    /// Item 1305b: an "always" is kept by Nightloom, never handed to Codex
+    /// as `acceptForSession` — so the same command later runs without a
+    /// card, yet a block rule added since still refuses it. Before, Codex
+    /// kept the "always" and asked no more, and no rule reached the call.
+    #[tokio::test]
+    async fn always_is_kept_by_nightloom_so_a_later_block_rule_still_refuses() {
+        let fake = Fake::new("approval");
+        let engine = CodexEngine::new(spec(&fake, true));
+        let mut session = ruled_session(&fake, &[]);
+        let cancel = CancellationToken::new();
+        let first = Scripted::new(Decision::AllowAlways);
+        run(&engine, &mut session, "make it", &cancel, &first).await;
+        assert_eq!(first.asked.lock().unwrap().len(), 1);
+        assert!(
+            !fake
+                .calls()
+                .iter()
+                .any(|c| c["decision"] == "acceptForSession"),
+            "never the CLI's session-wide always"
+        );
+
+        // The same command again: his "always" answers it, no card.
+        let again = Scripted::new(Decision::Deny("should not be asked".into()));
+        run(&engine, &mut session, "make it", &cancel, &again).await;
+        assert!(again.asked.lock().unwrap().is_empty(), "kept always");
+        let accepts = fake
+            .calls()
+            .iter()
+            .filter(|c| c["decision"] == "accept")
+            .count();
+        assert_eq!(accepts, 2);
+
+        // A block rule added since: refused, whatever "always" stood.
+        let places = crate::approval_rules::Places {
+            all: None,
+            chat: Some(crate::approval_rules::ask_dir_of_log(session.log_path().unwrap()).unwrap()),
+        };
+        crate::approval_rules::edit(
+            &places,
+            crate::approval_rules::Edit::Add {
+                scope: "chat".into(),
+                action: "block".into(),
+                tool: "Bash".into(),
+                text: "touch".into(),
+            },
+        )
+        .unwrap();
+        let third = allow();
+        let (_, events) = run(&engine, &mut session, "make it", &cancel, &third).await;
+        assert!(third.asked.lock().unwrap().is_empty());
+        assert!(fake.calls().iter().any(|c| c["decision"] == "decline"));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            TurnEvent::ToolDenied { reason, .. } if reason.contains("A rule the user set blocks")
+        )));
     }
 
     #[tokio::test]
