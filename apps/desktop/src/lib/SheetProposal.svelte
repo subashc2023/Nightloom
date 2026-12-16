@@ -13,7 +13,7 @@
   const blank = (v: string) => (v === "" ? "empty" : v);
 </script>
 
-<div class="sp" role="group" aria-label="Proposed edits to {p.file.name}" data-sheet-proposal>
+<div class="sp" role="group" aria-label="Proposed edits to {p.file.name}" data-sheet-proposal data-corner-avoid>
   <div class="sp-head">
     <span class="sp-mark"><Icon name="sheet" size={11} /></span>
     <span class="sp-k">Proposed edits</span>

@@ -347,7 +347,7 @@
            the note, then a row: Tell main chat, the hint (the whole of it
            on the "?"), Send. Pinned to the bottom of the tab as the main
            box is. The half-typed note is `agentAsk.drafts` (kept). -->
-      <div class="ask-card" class:live>
+      <div class="ask-card" data-corner-avoid class:live>
         <textarea
           class="ask-box"
           rows="1"

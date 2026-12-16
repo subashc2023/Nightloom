@@ -1401,7 +1401,7 @@
     </div>
   {:else}
     {#if pasting}
-      <div class="paste-progress" role="status">
+      <div class="paste-progress" data-corner-avoid role="status">
         Saving {pasting.total} pasted images… {pasting.done} of {pasting.total}{pasting.failed
           ? ` (${pasting.failed} could not be saved)`
           : ""}
@@ -1463,7 +1463,7 @@
   <!-- Save / Revert while there is a draft (item 496); ⌘S unchanged. The
        panes pad under it, so it never covers the last lines. -->
   {#if dirty && !media}
-    <div class="draftpill" class:above-actions={!!reviewing && !streamed && !marks} role="group" aria-label="Unsaved draft">
+    <div class="draftpill" data-corner-avoid class:above-actions={!!reviewing && !streamed && !marks} role="group" aria-label="Unsaved draft">
       <span class="d" use:tip={"Unsaved changes — kept as a draft until you save or revert"}>Unsaved draft</span>
       <button
         class="revert"

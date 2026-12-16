@@ -4849,6 +4849,7 @@
 
 <div
   bind:this={root}
+  data-corner-avoid
   class="composer"
   class:floating
   class:aside={aside !== null}
