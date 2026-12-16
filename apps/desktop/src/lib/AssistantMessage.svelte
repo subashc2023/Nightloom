@@ -37,6 +37,10 @@
   import { removeTip } from "./removeAsk";
   import MemoryHits from "./MemoryHits.svelte";
   import { sentExt } from "./sentFiles";
+  // Item 1263: a sent spreadsheet draws as the sheet card (S2 Instrument) in place of the chip.
+  import SheetCard from "./SheetCard.svelte";
+  import { sheetKind } from "./sheetRead";
+  import { readSentFile } from "./api";
   import { memoryRefs, openMemoryEdit } from "./memoryOpen";
   import { footerStopNote, hasUsage, isSignedOut } from "./replyFooter";
   import EditDiffView from "./EditDiffView.svelte";
@@ -345,7 +349,7 @@
               {@const running = T.streaming && !seg.call.result && !seg.call.denied}
               {@const bornW = T.births.of(T.ids[i] || `tool:${i}`, T.streaming, !running)}
               {@const editDiff = editDiffOf(seg.call.name, seg.call.input)}
-              {@const hm = helperMark(seg.call, app.subagents, app.activeSessionId, T.streaming)}
+              {@const hm = helperMark(seg.call, app.subagents, T.replyChat, T.streaming)}
               {@const kind = toolKind(seg.call.name)}
               {@const remnant = !running && kind === "shell" && passingEnded(seg.call.id)}
               <div class="row-wrap tool" class:running class:rm-born={bornW} class:rm-finished={bornW && !running}
@@ -583,11 +587,11 @@
       {:else}
         <!-- Item 452: patched in place (liveHtml), not replaced whole per
              streamed delta, so a selection in its written part survives. -->
-        <div class="markdown" use:replyPages={{ copy: (t) => void copyText(t) }} use:replyMediaInline={{ chat: app.activeSessionId, roots: T.roots, label: (c) => displayPath(c.path, T.roots), onopen: (p, e) => void T.openFile(p, e) }} use:replyFileInline={T.fileInline} use:askSettled use:liveHtml={T.replyHtml(g.i, g.seg.text)} use:memoryRefs={{ hits: T.memHits, text: g.seg.text }} use:codeCopy={T.runBlocks(g.seg.text)} use:handoffGo={T.nextChat}></div>
+        <div class="markdown" use:replyPages={{ copy: (t) => void copyText(t) }} use:replyMediaInline={{ chat: T.replyChat, roots: T.roots, label: (c) => displayPath(c.path, T.roots), onopen: (p, e) => void T.openFile(p, e) }} use:replyFileInline={T.fileInline} use:askSettled use:liveHtml={T.replyHtml(g.i, g.seg.text)} use:memoryRefs={{ hits: T.memHits, text: g.seg.text }} use:codeCopy={T.runBlocks(g.seg.text)} use:handoffGo={T.nextChat}></div>
         {#if !T.streaming}
           <!-- Item 820: a picture or a video this text names, right under it
                (once the reply has stopped: a half-typed path is not a file). -->
-          <ReplyMedia items={stripMedia(g.seg.text, T.roots)} chat={app.activeSessionId} label={(c) => displayPath(c.path, T.roots)} onopen={(p, e) => void T.openFile(p, e)} />
+          <ReplyMedia items={stripMedia(g.seg.text, T.roots)} chat={T.replyChat} label={(c) => displayPath(c.path, T.roots)} onopen={(p, e) => void T.openFile(p, e)} />
         {/if}
       {/if}
     {:else if g.seg.kind === "removed_tool" || g.seg.kind === "removed_text"}
@@ -655,6 +659,20 @@
          goes where it is dropped. -->
     <div class="cards sent-files">
       {#each T.sent as f (f.id)}
+        {#if sheetKind(f.name)}
+          <SheetCard
+            file={f}
+            load={() => readSentFile(f.path)}
+            acts={{
+              open: () => void T.openSent(f),
+              reveal: () => void T.revealFile(f.path),
+              save: () => void T.saveSent(f),
+              copy: (t) => void copyText(t),
+              dragDown: (e) => T.sentDown(e, f),
+              dragMove: T.sentMove,
+            }}
+          />
+        {:else}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="card file sent"
@@ -674,6 +692,7 @@
           <button class="ns-btn ghost small" use:tip={"Save a copy where you choose"} onclick={() => void T.saveSent(f)}>Save</button>
           <button class="ns-btn ghost small" use:tip={"Show in the Finder"} onclick={() => void T.revealFile(f.path)}>Reveal</button>
         </div>
+        {/if}
       {/each}
     </div>
   {/if}

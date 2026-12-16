@@ -19,7 +19,7 @@ describe("924: the mid-reply send flies", () => {
   });
 
   it("enqueue measures the box before it clears", () => {
-    const body = composerRaw.slice(composerRaw.indexOf("async function enqueue()"), composerRaw.indexOf("async function unsend("));
+    const body = composerRaw.slice(composerRaw.indexOf("async function enqueue("), composerRaw.indexOf("async function unsend("));
     const at = body.indexOf("launch(QUEUED_CHANNEL, boxElement(ta))");
     expect(at).toBeGreaterThan(0);
     expect(at).toBeLessThan(body.indexOf("clearDraft(key, true)"));

@@ -3,8 +3,9 @@
 // one look binds to something the other does not. Moved verbatim from RightRail.svelte's script.
 import { codexRailRows, enginePlan } from "../codexPlan";
 import { ContextDrive } from "../contextDrive.svelte";
-import { addToast, app, asideReads, chatMode, asidesOf, chatAgentSession, contextSeeded, contextUsed, currentTodos, type Aside } from "../state.svelte";
+import { addToast, app, asideReads, chatMode, asidesOf, chatAgentSession, contextSeed, contextUsed, currentTodos, type Aside } from "../state.svelte";
 import * as api from "../api";
+import { fixedPrefixOf, knownPrefix, prefixTip, rememberPrefix } from "../prefixEstimate";
 import { reloadOpen } from "../state/sessions.svelte";
 import { figuresOf, trackOpenChatFigures } from "../chatFigures.svelte";
 import { modelName, spenderName, stackParts, type ScopedLimits, type SessionFigures } from "../usageFigures";
@@ -13,6 +14,7 @@ import { activeCompact, compactBlock, compactLabel, compactNow, compactShown, co
 import { autoCompactDefaults, autoCompactNever, loadAutoCompactDefault, loadNever, setNever, startAutoCompactNotices } from "../autoCompact.svelte";
 import { NEVER_LABEL, asideCompacts, asideFloorModel, compactLine, compactMark, floorForModel, neverTip, undoGoesTo, undoLabel, undoTip } from "../autoCompact";
 import { touchedUntil } from "../keepWarm";
+import { asideTodos } from "../asideAgents";
 import { keepWarm } from "../keepWarm.svelte";
 import { asideOwnCache, cacheState, chipFace, newestReplySentAt, nextTickMs, ownModelCache, remainingText, sideCacheFor, stoppedUnsure } from "../cache";
 import { pinnedEstimate } from "../asideUpdates";
@@ -63,8 +65,9 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
   const asideChat = $derived(props().asideChat ?? null);
   let tab = $state<Tab>("connection");
 
+  // Item 1297 (#12): beside an aside, its own list's open items.
   const open = $derived(
-    currentTodos().filter((t) => t.status !== "completed").length,
+    (aside ? asideTodos(aside.turns) : currentTodos()).filter((t) => t.status !== "completed").length,
   );
 
   /**
@@ -97,7 +100,10 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
     if (asideChat === app.activeSessionId) return contextUsed() ?? contextOf(asideChat)?.used ?? null;
     return contextOf(asideChat)?.used ?? null;
   });
-  const af = $derived(column && aside ? asideFigures(aside, now, asideBase) : null);
+  // Item 1300: the measured fixed prefix (the aside's chat's own reading, else the newest kept), for an aside with no
+  // chat reading — never the thread's text alone.
+  const asidePrefix = $derived(column && aside && asideChat ? knownPrefix(asideChat, asideChat === app.activeSessionId ? app.events : null) : null);
+  const af = $derived(column && aside ? asideFigures(aside, now, asideBase, asidePrefix) : null);
   const liveCtx = $derived(
     column && !aside && app.busy && app.live != null
       ? liveFor(liveContextOf(app.activeSessionId), lastLoggedTurn(app.events)?.startedAt ?? null)
@@ -105,7 +111,25 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
   );
   /** Item 639: the dial's figure is an estimate (no turn kept its tokens). */
   // Item 1252: the main chat's figure is the compaction seed's estimate until its first reply.
-  const est = $derived(af ? af.estimated : column && !liveCtx ? contextSeeded() : null);
+  // ~~`contextSeeded()` (a boolean: "thread only" on the legend)~~ — item 1300: `prefix` (measured prefix + the
+  // summary) or `pending` (no prefix reading anywhere: no figure, "measured on the next reply").
+  const seed = $derived(column && !aside && !liveCtx ? contextSeed() : null);
+  const est = $derived(af ? af.estimated : seed ? ("used" in seed ? ("prefix" as const) : ("pending" as const)) : null);
+  /** Item 1300: the legend's tooltip for an estimated figure — from what. */
+  const estTip = $derived.by((): string => {
+    if (est === "chat")
+      return "Estimated: this aside kept no token counts, so the figure is the chat's last context reading plus the thread's text (characters ÷ 4)";
+    if (est === "prefix") {
+      const p = af ? af.prefix : seed && "used" in seed ? seed.prefix : null;
+      return p ? prefixTip(p, af ? "the thread" : "the summary") : "";
+    }
+    if (est === "pending") return "No reply has measured this context yet, and no chat has measured the fixed prefix (system prompt, tools, CLAUDE.md, memory) — the next reply measures it";
+    return "";
+  });
+  // Item 1300: keep the open chat's measured fixed prefix, for the chats and asides that have none.
+  $effect(() => {
+    if (column && app.activeSessionId) rememberPrefix(app.activeSessionId, fixedPrefixOf(app.events));
+  });
   /** Context: the next request's prefix over the window (the top bar's gauge's figures). */
   const used = $derived(column ? (af ? af.used : liveCtx ? liveTokens(liveCtx) : contextUsed()) : null);
   const limit = $derived(app.connection?.contextLimit ?? (aside && asideChat ? contextOf(asideChat)?.limit || null : null));
@@ -392,6 +416,7 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
    *  aside compacts by itself too (the chat's "never" covers it), so its column has the row; other asides none. */
   const rowShown = $derived(aside ? asideCompacts(aside) : ccShown);
   const compactRow = $derived(rowShown ? compactLine(ccNever, ccFloor, autoCompactDefaults.on) : null);
+
   /** Item 1277: the dial's tick at the compaction floor (item 1265g: a pinned aside's too). */
   const compactTick = $derived(rowShown ? compactMark(ccNever, ccFloor, autoCompactDefaults.on, limit) : null);
   $effect(() => {
@@ -506,6 +531,9 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
     },
     get est() {
       return est;
+    },
+    get estTip() {
+      return estTip;
     },
     get estShare() {
       return estShare;

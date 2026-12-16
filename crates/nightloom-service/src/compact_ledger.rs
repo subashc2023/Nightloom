@@ -226,7 +226,7 @@ const REMINDER_CLOSE: &str = " before then.)";
 /// shape of `hand_off::wire_with`), and later ones carry [`reminder`].
 /// Without this a second compaction recorded the whole ledger as a HIM turn
 /// and listed it, cut, among his messages.
-fn uncarried(txt: &str) -> String {
+pub(crate) fn uncarried(txt: &str) -> String {
     let mut t = txt;
     let head = RULE_HEADER.lines().next().unwrap_or("");
     if !head.is_empty()

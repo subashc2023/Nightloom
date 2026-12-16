@@ -18,7 +18,8 @@
  * Filament IV header reads from the chat's log.
  */
 import type { SessionEvent } from "../lib/types";
-import { liveCompaction, SEED_CHARS_PER_TOKEN } from "../lib/autoCompact";
+import { liveCompaction } from "../lib/autoCompact";
+import { knownPrefix, seededContext, type Prefix } from "../lib/prefixEstimate";
 
 export type Look = "filament" | "classic";
 export const LOOK_KEY = "nightloom.remote.look";
@@ -92,16 +93,27 @@ export interface ContextLine {
   warmUntil: number | null;
   /** Item 1252: `used` is the live compaction seed's estimate (no reply since reported usage). */
   estimated?: boolean;
+  /** Item 1300: the measured fixed prefix the estimate adds to the seed. */
+  prefix?: Prefix;
+  /** Item 1300: no prefix reading anywhere — no figure; measured on the next reply. */
+  pending?: boolean;
 }
 
 const TTL_MS: Record<string, number> = { "5m": 5 * 60_000, "1h": 60 * 60_000 };
 
-export function contextLine(events: readonly SessionEvent[], live: readonly boolean[]): ContextLine {
+export function contextLine(events: readonly SessionEvent[], live: readonly boolean[], chat: string | null = null): ContextLine {
   // Item 1252: a reply before the live compaction measured the full chat, not what the next request
   // carries — stop there and read the seed's size, as the desktop's `contextUsed` does.
+  // ~~`brief.length / SEED_CHARS_PER_TOKEN`~~ — item 1300: the seed alone left out the fixed prefix (system prompt,
+  // tools, CLAUDE.md — "~15k", his "this has to be a lie"): the measured prefix plus the seed, or no figure
+  // (`pending`: measured on the next reply).
   const compacted = liveCompaction(events);
   for (let i = events.length - 1; i >= 0; i--) {
-    if (compacted && i === compacted.index) return { used: Math.ceil(compacted.brief.length / SEED_CHARS_PER_TOKEN), warmUntil: null, estimated: true };
+    if (compacted && i === compacted.index) {
+      const s = seededContext(events, knownPrefix(chat, events));
+      if (s && "used" in s) return { used: s.used, warmUntil: null, estimated: true, prefix: s.prefix };
+      return { used: null, warmUntil: null, estimated: true, pending: true };
+    }
     if (live[i] === false) continue;
     const e = events[i] as SessionEvent & {
       usage?: { input_tokens: number; output_tokens: number } | null;

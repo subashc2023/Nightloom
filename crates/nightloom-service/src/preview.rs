@@ -1138,15 +1138,23 @@ pub async fn answer(previews: &Arc<Previews>, req: Request) -> Reply {
                 text: None,
             }
         }
-        Request::Terminals => terminal_reply(previews, |src| {
-            Ok(crate::terminal_read::render_list(&src.list()))
-        }),
-        Request::ReadTerminal { id, lines } => terminal_reply(previews, |src| {
-            let lines = lines.clamp(1, crate::terminal_read::READ_CAP);
-            src.read(id, lines)
-                .map(|t| crate::terminal_read::render_read(&t))
-                .ok_or_else(|| crate::terminal_read::no_such_tab(id))
-        }),
+        // Off the runtime: an Agent commands tab is read from its chat's
+        // log on disk (item 1275's follow-up).
+        Request::Terminals => {
+            terminal_reply_blocking(previews, |src| {
+                Ok(crate::terminal_read::render_list(&src.list()))
+            })
+            .await
+        }
+        Request::ReadTerminal { id, lines } => {
+            terminal_reply_blocking(previews, move |src| {
+                let lines = lines.clamp(1, crate::terminal_read::READ_CAP);
+                src.read(id, lines)
+                    .map(|t| crate::terminal_read::render_read(&t))
+                    .ok_or_else(|| crate::terminal_read::no_such_tab(id))
+            })
+            .await
+        }
         Request::Reminder { change } => {
             let done = tokio::task::spawn_blocking(move || {
                 let Some(config) = crate::project::config_dir() else {
@@ -1173,6 +1181,24 @@ pub async fn answer(previews: &Arc<Previews>, req: Request) -> Reply {
             }
         }
     }
+}
+
+/// [`terminal_reply`] on the blocking pool.
+async fn terminal_reply_blocking(
+    previews: &Arc<Previews>,
+    read: impl FnOnce(&dyn crate::terminal_read::TerminalSource) -> Result<String, String>
+    + Send
+    + 'static,
+) -> Reply {
+    let previews = previews.clone();
+    tokio::task::spawn_blocking(move || terminal_reply(&previews, read))
+        .await
+        .unwrap_or_else(|e| Reply {
+            ok: false,
+            preview: None,
+            error: Some(format!("the terminals could not be read: {e}")),
+            text: None,
+        })
 }
 
 /// A terminal request's reply (item 1275): `read` over the app's tabs, or

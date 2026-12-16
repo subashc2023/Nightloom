@@ -1244,9 +1244,10 @@ pub fn cap_from_message(text: &str) -> Option<StatedCap> {
         ))
         .expect("the cap pattern compiles")
     });
+    let typed = typed_part(text);
     let mut fenced = false;
     let mut own = String::new();
-    for line in text.lines() {
+    for line in typed.lines() {
         let t = line.trim_start();
         if t.starts_with("```") {
             fenced = !fenced;
@@ -1277,6 +1278,29 @@ pub fn cap_from_message(text: &str) -> Option<StatedCap> {
         mode,
         window,
     })
+}
+
+/// Item 1301 (his words: "where the fuck did it get this cap from tf"):
+/// only what he typed can state a cap. The text a turn carries holds much
+/// that is not his: the compaction seed before his first message after a
+/// compact (the ledger quoted "at most 10% false alarms" from a research
+/// plan and the chip read "CAP 10% week"), Nightloom's wire blocks after it
+/// (`<nightloom-aside-changes>`, `<nightloom-notes-changed>`,
+/// `<recently-edited>`, `<prompt-layer-update>`, relay and hand-back
+/// notes), the compact reminder, and passages he pasted or quoted
+/// (`<pasted_content>`, “curly-quoted” text, long "straight-quoted" text).
+fn typed_part(text: &str) -> String {
+    static BLOCKS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let blocks = BLOCKS.get_or_init(|| {
+        regex::Regex::new(concat!(
+            r"(?s)<(task-notification|system-reminder|prompt-layer-update|tools-used-before-summary|recently-edited|pasted_content|pasted-content|nightloom-[a-z-]+|engine-note|relay-note|hand-?off[a-z-]*)\b[^>]*>.*?</(?:task-notification|system-reminder|prompt-layer-update|tools-used-before-summary|recently-edited|pasted_content|pasted-content|nightloom-[a-z-]+|engine-note|relay-note|hand-?off[a-z-]*)>",
+            r"|(?s)“[^”]*”",
+            r#"|(?s)"[^"\n][^"]{58,}""#,
+        ))
+        .expect("the carried-block pattern compiles")
+    });
+    let his = crate::compact_ledger::uncarried(text);
+    blocks.replace_all(&his, " ").into_owned()
 }
 
 /// The sentence around `[start, end)`: from the last stop before it to the
@@ -1357,7 +1381,45 @@ fn stated_here(own: &str, c: &regex::Captures) -> Option<u8> {
             return None;
         }
     }
+    if !firm_names_usage(c, sentence) {
+        return None;
+    }
     about_usage(after, loose).then_some(n)
+}
+
+/// Item 1301: a generic lead-in ("up to", "at most", "within", "no more
+/// than", "until", "max", "finish in") is a cap on the plan only when its
+/// sentence is about usage or the budget (a window word, or using, spending,
+/// stopping, wrapping or finishing) — "at most 10% false alarms" is not. The
+/// lead-ins that already speak of stopping or of usage need nothing more.
+fn firm_names_usage(c: &regex::Captures, sentence: &str) -> bool {
+    let Some(firm) = c.name("firm").map(|m| m.as_str().to_ascii_lowercase()) else {
+        return true;
+    };
+    const GENERIC: &[&str] = &[
+        "up to",
+        "within",
+        "finish in",
+        "no more than",
+        "at most",
+        "until",
+        "till",
+        "max",
+        "maximum",
+        "maximum of",
+        "max of",
+    ];
+    if !GENERIC.contains(&firm.as_str()) {
+        return true;
+    }
+    static CUE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    CUE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)\b(?:5\s*-?\s*h(?:(?:ou)?rs?)?|five[- ]hours?|weekly|week|usage|limits?|budget|plan|quota|window|use|using|spend|burn|stop|wrap|pause|halt|quit|finish|done|urgent|it all|working|subagents?|helpers?)\b",
+        )
+        .expect("the usage cue compiles")
+    })
+    .is_match(sentence)
 }
 
 /// A percent of something other than the plan's usage is not a cap
@@ -1816,6 +1878,30 @@ mod tests {
         assert!(with_budget_dir(&dream, Path::new("/ask/c1")).is_none());
     }
 
+    /// Item 1301: only his typed words can state a cap — not the carried
+    /// compaction ledger (which quoted "at most 10% false alarms"), not
+    /// Nightloom's wire blocks after his message, not what he pasted.
+    #[test]
+    fn a_carried_block_never_sets_a_cap() {
+        use crate::compact_ledger::{HIS_HEAD, RULE_HEADER};
+        let ledger = format!(
+            "{RULE_HEADER}## 3. Topics\n- Threshold-freeze rule: at most 10% false alarms on \"n\" rows, then maximize catches.\n- stop at 50% of the week\n{HIS_HEAD}- ok\n\n---\n\n"
+        );
+        let his = "Okay, labeling is done. Go through what changed since we last talked.";
+        let blocks = "\n\n<nightloom-aside-changes>\n- aside \"q\": `plan.md` (+1 −1)\n  + use up to 60% of the 5h\n</nightloom-aside-changes>\n\n<nightloom-notes-changed>\nstop at 70% weekly\n</nightloom-notes-changed>\n\n<recently-edited>x: up to 80% of the week</recently-edited>";
+        assert!(cap_from_message(&format!("{ledger}{his}{blocks}")).is_none());
+        assert!(cap_from_message(&format!("{his}{blocks}")).is_none());
+        // His own words after the same carried text still count.
+        let c = cap_from_message(&format!("{ledger}stop at 85% of the week{blocks}")).unwrap();
+        assert_eq!((c.percent, c.window), (85, CapWindow::Weekly));
+        // Pasted and quoted passages are not his ask.
+        assert!(cap_from_message("he wrote “use up to 60% of the 5h” and I disagree").is_none());
+        assert!(
+            cap_from_message("<pasted_content>stop at 60% of the week</pasted_content> thoughts?")
+                .is_none()
+        );
+    }
+
     /// Task 2: the pattern in his message is only a backstop — written at
     /// the turn's start, replaced by the model's call; and his correction
     /// in the window holds against the model's later calls.
@@ -1845,6 +1931,14 @@ mod tests {
                 Some((60, B)),
             ),
             ("you can use up to 40% of my 5-hour limit", Some((40, B))),
+            // Item 1301: his exact sentence in a carried ledger, and a
+            // generic lead-in with no word about usage or the budget.
+            (
+                "- Threshold-freeze rule: at most 10% false alarms on \"n\" rows, then maximize catches.",
+                None,
+            ),
+            ("at most 10% false alarms", None),
+            ("keep it within 5% noise", None),
         ] {
             assert_eq!(
                 cap_from_message(text).map(|c| (c.percent, c.mode)),

@@ -156,6 +156,12 @@ export interface TranscriptSource {
   /** Item 1192b: the 85% stop card is drawn here too (an aside tab is a screen he may be on while the chat's call
    *  waits). Absent: the open chat's alone. */
   budgetStop?: boolean;
+  /** Item 1297 (#7): Undo on this source's own compaction (a pinned aside's, from its divider and Summary). Absent:
+   *  the chat's, by its log (`undoFromDivider`). */
+  undoCompact?: (() => void) | null;
+  /** Item 1297 (#9): the chat's "not connected" card with Retry (and Open Accounts) is drawn here too — an aside tab
+   *  (the card and the side panel sit by the chat, which draws its own). Absent: the chat's alone. */
+  connectCard?: boolean;
   /** Item 1192c: the ‹ n/N › of a message asked again in place, for a source whose versions live outside the chat's
    *  log (an aside's exchanges): the place of the message at `index`, and showing version `m`. Absent: the chat's. */
   versionsAt?: (index: number) => { n: number; total: number; show: (m: number) => void } | null;
