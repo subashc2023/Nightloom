@@ -698,9 +698,13 @@ impl ClaudeCodeAgent {
         // as the turn's are, and its final text too. Before, the caller
         // joined the raw deltas into the answer it showed and kept.
         let mut hold = crate::secret::DeltaHold::new(self.scrub.clone());
+        // Full review 2026-12-16, S3: its calls, results and compaction are
+        // scrubbed too, as a helper's tail is (`cross_tail::scrub_event`) —
+        // they reach the window, and the phone (item 1297a).
+        let scrub = self.scrub.clone();
         let mut held = |e: TurnEvent| {
             for shown in hold.pass(&e) {
-                on_event(shown);
+                on_event(super::cross_tail::scrub_event(&scrub, shown));
             }
         };
         // Item 1192d: the fork keeps no session file, so the screenshots its

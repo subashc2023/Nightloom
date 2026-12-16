@@ -143,72 +143,30 @@ pub(crate) fn aside_turn_key(seq: u64) -> String {
     format!("aside-{seq}")
 }
 
+/// Which events an aside draws: [`nightloom_service::aside_route`], an
+/// exhaustive match in `TurnEvent`'s own crate, so a new variant must be
+/// drawn or said why before it compiles (item 1297a; full review
+/// 2026-12-16, S1, replaced a test that read the sources as text).
 pub(crate) fn aside_drawn(e: &TurnEvent) -> bool {
-    matches!(
-        e,
-        TurnEvent::ThinkingDelta { .. }
-            | TurnEvent::RedactedThinking
-            | TurnEvent::ToolCall { .. }
-            | TurnEvent::ToolResult { .. }
-            | TurnEvent::ToolDenied { .. }
-            // Item 649: an aside's running command passes its output too.
-            | TurnEvent::ToolOutput { .. }
-            // Item 1091: a message reaching it mid-answer ends its text.
-            | TurnEvent::TextBoundary
-            // Item 1195: its subagents — their rows in the Running-tasks
-            // panel and their calls under the spawning call — as the chat's.
-            | TurnEvent::Subagent { .. }
-            | TurnEvent::SubagentStatus { .. }
-            // Item 1273: his message joined the running answer.
-            | TurnEvent::MessageDelivered { .. }
-            // Item 1297a: the chat's live lines, drawn by the same
-            // `applyLiveNotice` (`lib/state/liveNotices.ts`): the CLI
-            // retrying, helpers still running at the reply's end, a message
-            // passed on to a helper, Nightloom waking the main agent, the
-            // tool round limit, the model's own compaction.
-            | TurnEvent::Retry { .. }
-            | TurnEvent::StillRunning { .. }
-            | TurnEvent::Relayed { .. }
-            | TurnEvent::Woke { .. }
-            | TurnEvent::BudgetWake { .. }
-            | TurnEvent::RoundLimit { .. }
-            | TurnEvent::Compacted { .. }
-    )
+    nightloom_service::aside_route::aside_drawn(e)
 }
 
-/// Item 1297a: every `TurnEvent` variant `aside_drawn` does not forward,
-/// and why — the test (`every_turn_event_reaches_an_aside_or_says_why`)
-/// reads the enum's source, so a new variant fails it until it is either
-/// forwarded or given a row here. None of these is a blocker of his; each
-/// is the chat's own reading, which an aside's fork would overwrite.
-/// Read by the test alone (the list is the rule, `aside_drawn` the code).
-#[cfg(test)]
-pub(crate) const ASIDE_NOT_FORWARDED: &[(&str, &str)] = &[
-    (
-        "TextDelta",
-        "sent on its own as `aside-delta` (item 128; the phone relay reads it)",
-    ),
-    (
-        "PromptSuggestion",
-        "taken in `ask_aside` as the aside's own ghost line (item 1056)",
-    ),
-    (
-        "Usage",
-        "the chat's live usage; a fork's CLI figure is the whole chat's (asides.svelte.ts, the cost note)",
-    ),
-    (
-        "FirstRound",
-        "read by the chat's router alone (item 1260); nothing drawn",
-    ),
-    (
-        "ContextLive",
-        "the chat's context dial (item 590); a fork's reading would overwrite the chat's",
-    ),
-    (
-        "AgentInit",
-        "the chat's init line, Context page and model (item 077); a fork's would overwrite the chat's",
-    ),
-];
+/// Item 1297d: a Claude Code aside's cut-off reason, scrubbed as the
+/// chat's own stop reason is (`agent_turn.rs`).
+pub(crate) fn claude_cut_off(
+    why: Option<String>,
+    scrub: &nightloom_service::secret::Scrub,
+) -> Option<String> {
+    why.map(|w| scrub.text(&w))
+}
+
+/// Item 1297d: a ChatGPT or Gemini aside's cut-off reason, from its
+/// engine's stop reason (`cut off: <why>`), if it gave one.
+pub(crate) fn engine_cut_off(stop_reason: Option<&str>) -> Option<String> {
+    stop_reason
+        .and_then(|r| r.strip_prefix("cut off: "))
+        .map(str::to_string)
+}
 
 /// Item 1297a (the 1297c phone report's #20): the model's own compaction
 /// inside an aside's answer, told to the phone too — as the relayed
@@ -1263,7 +1221,7 @@ pub(crate) async fn ask_aside(
         pin: pin_out,
         signed_out: outcome.signed_out,
         // Scrubbed as the chat's own stop reason is (`agent_turn.rs`).
-        cut_off: outcome.cut_off.map(|why| agent.scrub_list().text(&why)),
+        cut_off: claude_cut_off(outcome.cut_off, &agent.scrub_list()),
     })
 }
 
@@ -1323,30 +1281,34 @@ mod tests {
     use super::{ChatHome, cached_for_chat, chat_home, same_model_aside};
 
     /// Item 1297d: an aside whose stream ended before its `result` is told
-    /// to the window as cut off (the chat's "cut off · <why>"), by every
-    /// engine's answer — before, the Claude Code one carried it only as a
-    /// notice the window drops on an answer that is not an error.
+    /// to the window as cut off (the chat's "cut off · <why>") — the Claude
+    /// Code answer's reason scrubbed of his secrets, the other engines' from
+    /// their stop reason. (Full review 2026-12-16, S1: this replaced a test
+    /// that read this file's text for `cut_off:`.)
     #[test]
-    fn every_aside_answer_says_whether_it_was_cut_off() {
-        let src = include_str!("aside.rs");
-        // Each answer's literal, at the start of its line (this test's own pattern is in quotes).
-        let answers: Vec<&str> = src
-            .match_indices("\n    Ok(AsideResult {")
-            .map(|(at, _)| {
-                let rest = &src[at..];
-                &rest[..rest.find("\n    })").expect("its end")]
-            })
-            .collect();
-        assert_eq!(answers.len(), 3, "Claude Code, ChatGPT and Gemini");
-        for a in &answers {
-            assert!(a.contains("cut_off:"), "an answer without cut_off:\n{a}");
+    fn an_asides_cut_off_reason_reaches_the_window() {
+        use super::{claude_cut_off, engine_cut_off};
+        let dir = std::env::temp_dir().join(format!("nightloom-s1-{}", uuid::Uuid::new_v4()));
+        let store = nightloom_service::secret::Store::at(&dir);
+        store.put("c1", "PW", "hunter2-secret").unwrap();
+        let scrub = nightloom_service::secret::Scrub::default();
+        for s in store.all("c1") {
+            scrub.add(s);
         }
-        assert!(
-            answers
-                .iter()
-                .any(|a| a.contains("outcome.cut_off.map(|why| agent.scrub_list().text(&why))")),
-            "the Claude Code answer carries the agent's cut_off, scrubbed"
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            claude_cut_off(Some("stream ended near hunter2-secret".into()), &scrub)
+                .as_deref()
+                .map(|w| w.contains("hunter2-secret")),
+            Some(false)
         );
+        assert_eq!(claude_cut_off(None, &scrub), None);
+        assert_eq!(
+            engine_cut_off(Some("cut off: the connection dropped")).as_deref(),
+            Some("the connection dropped")
+        );
+        assert_eq!(engine_cut_off(Some("end_turn")), None);
+        assert_eq!(engine_cut_off(None), None);
     }
 
     /// Item 1304 (9:28 PM, 2026-12-15): "Moral realism and terminal goals"
@@ -2327,11 +2289,7 @@ async fn ask_codex(
         helpers,
         signed_out: false,
         // Item 1297d: their engines' own word for a stream that ended early.
-        cut_off: out
-            .stop_reason
-            .as_deref()
-            .and_then(|r| r.strip_prefix("cut off: "))
-            .map(str::to_string),
+        cut_off: engine_cut_off(out.stop_reason.as_deref()),
         answer,
         cost_usd: None,
         cache_read: 0,
@@ -2497,11 +2455,7 @@ async fn ask_gemini(
         helpers,
         signed_out: false,
         // Item 1297d: their engines' own word for a stream that ended early.
-        cut_off: out
-            .stop_reason
-            .as_deref()
-            .and_then(|r| r.strip_prefix("cut off: "))
-            .map(str::to_string),
+        cut_off: engine_cut_off(out.stop_reason.as_deref()),
         answer,
         cost_usd: None,
         cache_read: 0,
