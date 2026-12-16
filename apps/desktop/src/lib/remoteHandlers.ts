@@ -103,6 +103,7 @@ import { indexOfAim, type Aim } from "./aim";
 import { dismissAsk, reopenAsk } from "./askDismiss.svelte";
 import { replacesInPlace } from "./inPlaceEdit";
 import { floorForModel } from "./autoCompact";
+import { ASIDE_COMPACTING, compactHolds } from "./compactHold.svelte";
 
 // ---- the wire shapes (design §4; 1A's `remote/api.rs` is the contract) ----
 
@@ -1003,6 +1004,8 @@ export async function runAsideOp(
     const a = app.asides.find((x) => x.id === op.thread);
     if (!a) throw new Error("that aside is not open on the Mac");
     if (asideAsking(a)) throw new Error("that aside is still answering — wait for it, or stop it");
+    // Item 1299: a pinned aside being compacted takes nothing until it lands (the send would abort it).
+    if (a.uid && compactHolds(here, a.uid)) throw new Error(ASIDE_COMPACTING);
     pending = a.draft ? askAside(text, a.quote, a) : followUpAside(text, a);
   } else {
     pending = askAside(text);

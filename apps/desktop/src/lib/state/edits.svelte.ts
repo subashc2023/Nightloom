@@ -4,6 +4,7 @@ import { isCodex, offReason } from "../engineCaps";
 import { isMac } from "../platform";
 import { hasUsage } from "../replyFooter";
 import { liveCompaction, seedTokens } from "../autoCompact";
+import { knownPrefix, seededContext } from "../prefixEstimate";
 import { enqueueMessage, nextQueueId, nextAttachmentId } from "../drafts.svelte";
 import { contextOf } from "../chatContext.svelte";
 import { aimOf, indexOfAim, type Aim } from "../aim";
@@ -626,7 +627,19 @@ export function contextUsed(): number | null {
   const u = app.liveUsage ?? lastAssistantUsage();
   // Item 1252: right after a compaction no reply has measured the new prefix — read the seed's size
   // (an estimate, `contextSeeded`) rather than nothing; the first reply's real figure replaces it.
-  return u ? u.input_tokens + u.output_tokens : seedTokens(app.events);
+  // ~~`seedTokens(app.events)`~~ — item 1300: the seed alone left out the fixed prefix (system prompt, tools,
+  // CLAUDE.md, memory), so it read "~15k" (his "this has to be a lie"): the measured prefix plus the seed, or
+  // nothing when no prefix was ever measured (the rail says "measured on the next reply").
+  if (u) return u.input_tokens + u.output_tokens;
+  const s = contextSeed();
+  return s && "used" in s ? s.used : null;
+}
+
+/** Item 1300: the open chat's seeded figure — prefix + seed, `pending` (no prefix reading anywhere), or null
+ *  (not seeded). */
+export function contextSeed(): ReturnType<typeof seededContext> {
+  if (app.liveUsage != null || lastAssistantUsage() != null) return null;
+  return seededContext(app.events, knownPrefix(app.activeSessionId, app.events));
 }
 
 /** Item 1252: `contextUsed` is the compaction seed's estimate (no reply since has reported usage). */

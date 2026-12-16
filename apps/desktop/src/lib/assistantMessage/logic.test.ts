@@ -26,6 +26,9 @@ const JARVIS_ONLY = [
   // Item 700: the edge light while the turn waits on its agents; Classic
   // takes the "waiting on 2 agents" label alone.
   "waitAgents",
+  // Item 1285: the background-step card (Jarvis only); Classic keeps the moon row's "waiting on … in the background".
+  "bgWait",
+  "nowMs",
 ];
 const CLASSIC_ONLY: string[] = [];
 

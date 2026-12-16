@@ -308,14 +308,29 @@ fn instructions_for(tools: &[Box<dyn Tool>]) -> String {
     if tools.len() == 1 && tools[0].def().name == "propose_instructions" {
         return DREAM_INSTRUCTIONS.to_string();
     }
-    if tools.len() == 1 && tools[0].def().name == crate::agent::ask_engine::TOOL_NAME {
-        return ASK_ENGINE_INSTRUCTIONS.to_string();
-    }
-    if tools.len() == 2
-        && tools[0].def().name == crate::agent::ask_engine::TOOL_NAME
-        && tools[1].def().name == crate::agent::ask_engine::RESULT_TOOL
+    // A ChatGPT or Gemini chat's server: `ask_engine` first, then
+    // `ask_engine_result` (poll mode), then the terminal readers when
+    // served (item 1275), whose sentence follows.
+    if tools
+        .first()
+        .is_some_and(|t| t.def().name == crate::agent::ask_engine::TOOL_NAME)
     {
-        return ASK_ENGINE_POLL_INSTRUCTIONS.to_string();
+        let polls = tools
+            .iter()
+            .any(|t| t.def().name == crate::agent::ask_engine::RESULT_TOOL);
+        let mut out = if polls {
+            ASK_ENGINE_POLL_INSTRUCTIONS
+        } else {
+            ASK_ENGINE_INSTRUCTIONS
+        }
+        .to_string();
+        if tools
+            .iter()
+            .any(|t| t.def().name == crate::terminal_read::LIST_TOOL)
+        {
+            out.push_str(crate::terminal_read::INSTRUCTION);
+        }
+        return out;
     }
     // The door's server (item 767): the four chat tools and nothing else.
     if tools
@@ -1263,6 +1278,13 @@ pub async fn serve(
         let mut tools: Vec<Box<dyn Tool>> = vec![Box::new(ask)];
         if let Some(result) = result {
             tools.push(Box::new(result));
+        }
+        // Item 1275: his terminal tabs, read-only, when the app named its
+        // socket (`Attach::terminals`, never for a chat that writes
+        // nothing); last, so the tools above keep their places, and a warm
+        // chat meets them at its cold moment (`tool_hold` below).
+        if let (Some(sock), false) = (&args.preview, args.incognito) {
+            tools.extend(crate::terminal_read::tools(sock.clone()));
         }
         // A warm chat keeps the definitions its cache holds (slice 3 added
         // `mode`; `tool_hold`): its log is `<logs>/<chat>.jsonl`, its
@@ -3044,6 +3066,69 @@ mod tests {
         send(&mut w, r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask_engine_result","arguments":{"ticket":"h9"}}}"#).await;
         let refused = recv(&mut lines).await;
         assert_eq!(refused["result"]["isError"], true);
+    }
+
+    /// Item 1275: a ChatGPT or Gemini chat's server given the app's socket
+    /// serves the terminal readers after its own tools, and its sentence
+    /// after theirs; `--incognito` keeps them out.
+    #[tokio::test]
+    async fn an_ask_engine_server_with_the_socket_serves_the_terminal_readers_last() {
+        async fn listed(args: ServeArgs) -> (Vec<String>, String) {
+            let (client_side, server_side) = tokio::io::duplex(1 << 16);
+            let (sr, sw) = tokio::io::split(server_side);
+            tokio::spawn(async move { serve(PathBuf::new(), args, sr, sw).await.unwrap() });
+            let (r, mut w) = tokio::io::split(client_side);
+            let mut lines = BufReader::new(r).lines();
+            send(&mut w, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await;
+            let list = recv(&mut lines).await;
+            send(
+                &mut w,
+                r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}"#,
+            )
+            .await;
+            let init = recv(&mut lines).await;
+            (
+                list["result"]["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| t["name"].as_str().unwrap().to_string())
+                    .collect(),
+                init["result"]["instructions"].as_str().unwrap().to_string(),
+            )
+        }
+        for poll in [false, true] {
+            let serve_arg = crate::agent::ask_engine::AskEngineServe {
+                dir: std::env::temp_dir(),
+                cwd: std::env::temp_dir(),
+                wall_s: None,
+                poll,
+            };
+            let mut flags = vec![
+                "--ask-engine".to_string(),
+                serve_arg.to_arg(),
+                "--preview".into(),
+                "/nonexistent/s.sock".into(),
+            ];
+            let (names, said) = listed(parse_args(&flags).unwrap()).await;
+            let mut want = vec![crate::agent::ask_engine::TOOL_NAME];
+            let mut base = ASK_ENGINE_INSTRUCTIONS;
+            if poll {
+                want.push(crate::agent::ask_engine::RESULT_TOOL);
+                base = ASK_ENGINE_POLL_INSTRUCTIONS;
+            }
+            want.extend([
+                crate::terminal_read::LIST_TOOL,
+                crate::terminal_read::READ_TOOL,
+            ]);
+            assert_eq!(names, want);
+            assert_eq!(said, format!("{base}{}", crate::terminal_read::INSTRUCTION));
+
+            flags.push("--incognito".into());
+            let (names, said) = listed(parse_args(&flags).unwrap()).await;
+            assert!(!names.iter().any(|n| n.contains("terminal")));
+            assert_eq!(said, base);
+        }
     }
 
     #[test]

@@ -305,23 +305,70 @@ pub struct Terminals {
     /// `terminals` and `read_terminal` ([`Terminals::source`]). Fed by the
     /// reader and title threads; a tab leaves it when it is closed.
     tabs: Tabs,
+    /// Item 1275's follow-up: the window's open Agent commands tabs (no
+    /// pty; each a chat's recorded shell calls), as it last said them
+    /// ([`terminal_agent_tabs`]). Read from the chat's log at each read.
+    agents: AgentTabs,
 }
 
 type Tabs = Arc<Mutex<BTreeMap<u32, Arc<Mutex<TabLog>>>>>;
+type AgentTabs = Arc<Mutex<Vec<AgentTab>>>;
+
+/// One open Agent commands tab, as the socket reads it.
+#[derive(Debug, Clone)]
+struct AgentTab {
+    /// From the shells' own counter, so ids never collide and the list's
+    /// order is the order the tabs were opened.
+    id: u32,
+    chat: String,
+    /// The chat's log, found when the window named the tab; `None` when
+    /// it was not (then the read says so).
+    log: Option<PathBuf>,
+    cwd: String,
+}
+
+impl AgentTab {
+    fn snapshot(&self, lines: usize) -> TabSnapshot {
+        let session = self
+            .log
+            .as_ref()
+            .and_then(|p| nightloom_core::Session::load(p).ok());
+        let events: Option<Vec<serde_json::Value>> = session.as_ref().map(|s| {
+            s.events()
+                .iter()
+                .filter_map(|e| serde_json::to_value(e).ok())
+                .collect()
+        });
+        nightloom_service::terminal_read::agent::snapshot(
+            self.id,
+            &self.chat,
+            session.as_ref().and_then(|s| s.title()),
+            &self.cwd,
+            events.as_deref(),
+            lines,
+        )
+    }
+}
 
 /// The tabs as the preview socket reads them (item 1275).
-struct TabsSource(Tabs);
+struct TabsSource(Tabs, AgentTabs);
 
 impl TerminalSource for TabsSource {
     fn list(&self) -> Vec<TabSnapshot> {
-        let tabs = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        tabs.iter()
-            .map(|(id, log)| {
-                log.lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .snapshot(*id, 0)
-            })
-            .collect()
+        let mut out: Vec<TabSnapshot> = {
+            let tabs = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            tabs.iter()
+                .map(|(id, log)| {
+                    log.lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .snapshot(*id, 0)
+                })
+                .collect()
+        };
+        let agents = self.1.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        out.extend(agents.iter().map(|a| a.snapshot(0)));
+        out.sort_by_key(|t| t.id);
+        out
     }
 
     fn read(&self, id: u32, lines: usize) -> Option<TabSnapshot> {
@@ -330,7 +377,17 @@ impl TerminalSource for TabsSource {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get(&id)
-            .cloned()?;
+            .cloned();
+        let Some(log) = log else {
+            let agent = self
+                .1
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .iter()
+                .find(|a| a.id == id)
+                .cloned()?;
+            return Some(agent.snapshot(lines));
+        };
         let snap = log
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -343,7 +400,26 @@ impl Terminals {
     /// Item 1275: what a chat's server reads the tabs through, over the
     /// preview socket. Read-only: nothing here writes to a tab.
     pub fn source(&self) -> Arc<dyn TerminalSource> {
-        Arc::new(TabsSource(self.tabs.clone()))
+        Arc::new(TabsSource(self.tabs.clone(), self.agents.clone()))
+    }
+
+    /// Item 1275's follow-up: the window's Agent commands tabs, in strip
+    /// order, each `(chat, its log if found, the tab's folder)`. A chat
+    /// already open keeps its id; one no longer named leaves.
+    fn set_agent_tabs(&self, tabs: Vec<(String, Option<PathBuf>, String)>) {
+        let mut agents = self.agents.lock().unwrap_or_else(|p| p.into_inner());
+        let next: Vec<AgentTab> = tabs
+            .into_iter()
+            .map(|(chat, log, cwd)| {
+                let id = agents
+                    .iter()
+                    .find(|a| a.chat == chat)
+                    .map(|a| a.id)
+                    .unwrap_or_else(|| self.next.fetch_add(1, Ordering::Relaxed) + 1);
+                AgentTab { id, chat, log, cwd }
+            })
+            .collect();
+        *agents = next;
     }
 
     /// Open a shell in `cwd` at `cols`×`rows` and start streaming it to
@@ -1122,6 +1198,39 @@ impl Terminals {
     }
 }
 
+/// One Agent commands tab as the window names it (item 1275's follow-up).
+#[derive(Debug, serde::Deserialize)]
+pub struct AgentTabArg {
+    chat: String,
+    #[serde(default)]
+    cwd: String,
+}
+
+/// Item 1275's follow-up: the Agent commands tabs the window has open, all
+/// of them each time (`terminal.svelte.ts`, `syncAgentTabs`), so a chat's
+/// `terminals` lists them and `read_terminal` reads a chat's recorded
+/// shell calls. Each chat's log is found in the open project's folder now.
+#[tauri::command]
+pub async fn terminal_agent_tabs(
+    state: State<'_, crate::AppState>,
+    terminals: State<'_, Terminals>,
+    tabs: Vec<AgentTabArg>,
+) -> Result<(), String> {
+    let dir = state.log_dir().await;
+    let named = tauri::async_runtime::spawn_blocking(move || {
+        tabs.into_iter()
+            .map(|t| {
+                let log = nightloom_service::store::find_by_prefix(&dir, &t.chat).ok();
+                (t.chat, log, t.cwd)
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    terminals.set_agent_tabs(named);
+    Ok(())
+}
+
 /// The folder an ended block's shell was in, once; `None` when it left
 /// none (backlog 529: typing into the ended tab opens a shell there).
 #[tauri::command]
@@ -1657,6 +1766,33 @@ mod tests {
         );
         t.close(info.id);
         assert!(src.read(info.id, 1).is_none());
+        assert!(src.list().is_empty());
+    }
+
+    /// Item 1275's follow-up: the window's Agent commands tabs are listed
+    /// beside the shells, oldest first; a chat named again keeps its id,
+    /// one no longer named leaves; a missing log reads as said, not as an
+    /// error.
+    #[test]
+    fn agent_commands_tabs_list_and_read_and_keep_their_ids() {
+        let t = Terminals::default();
+        let src = t.source();
+        let tab = |chat: &str| (chat.to_string(), None, "/w".to_string());
+        t.set_agent_tabs(vec![tab("a"), tab("b")]);
+        let listed = src.list();
+        assert_eq!(listed.len(), 2);
+        let (a, b) = (listed[0].id, listed[1].id);
+        assert!(a < b);
+        assert_eq!(listed[0].agent.as_ref().unwrap().chat, "a");
+        t.set_agent_tabs(vec![tab("b")]);
+        let listed = src.list();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, b);
+        assert!(src.read(a, 10).is_none());
+        let read = nightloom_service::terminal_read::render_read(&src.read(b, 10).unwrap());
+        assert!(read.contains("Agent commands of the chat b"), "{read}");
+        assert!(read.contains("log was not found"), "{read}");
+        t.set_agent_tabs(Vec::new());
         assert!(src.list().is_empty());
     }
 

@@ -45,7 +45,9 @@ describe("item 1218: what the turn waits on", () => {
     expect(mod!.commandWait([bash("t1", "ls", "a b")], 5_000, at)).toBeNull();
   });
   it("the aside's notice names the command instead of calling it stuck; the stuck words stay for silence", () => {
-    const i = asideSrc.indexOf("{#if asking && cmd && !waiting}");
+    // Item 1285: a background step is the lit-edge card first; a foreground command keeps 1218's named line.
+    expect(asideSrc.indexOf("{#if bgCmd && !waiting}")).toBeGreaterThan(-1);
+    const i = asideSrc.indexOf("{:else if asking && cmd && !waiting}");
     expect(i).toBeGreaterThan(-1);
     expect(asideSrc.indexOf("may be stuck")).toBeGreaterThan(i);
     expect(asideSrc).toMatch(/\{:else if asking && wait\?\.kind === "stalled" && !waiting\}/);
