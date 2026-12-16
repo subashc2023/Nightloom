@@ -344,7 +344,7 @@
               {@const running = T.streaming && !seg.call.result && !seg.call.denied}
               {@const bornW = T.births.of(T.ids[i] || `tool:${i}`, T.streaming, !running)}
               {@const editDiff = editDiffOf(seg.call.name, seg.call.input)}
-              {@const hm = helperMark(seg.call, app.subagents, app.activeSessionId, T.streaming)}
+              {@const hm = helperMark(seg.call, app.subagents, T.replyChat, T.streaming)}
               {@const kind = toolKind(seg.call.name)}
               {@const remnant = !running && kind === "shell" && passingEnded(seg.call.id)}
               <div class="row-wrap tool" class:running class:rm-born={bornW} class:rm-finished={bornW && !running}
@@ -582,11 +582,11 @@
       {:else}
         <!-- Item 452: patched in place (liveHtml), not replaced whole per
              streamed delta, so a selection in its written part survives. -->
-        <div class="markdown" use:replyPages={{ copy: (t) => void copyText(t) }} use:replyMediaInline={{ chat: app.activeSessionId, roots: T.roots, label: (c) => displayPath(c.path, T.roots), onopen: (p, e) => void T.openFile(p, e) }} use:replyFileInline={T.fileInline} use:askSettled use:liveHtml={T.replyHtml(g.i, g.seg.text)} use:memoryRefs={{ hits: T.memHits, text: g.seg.text }} use:codeCopy={T.runBlocks(g.seg.text)} use:handoffGo={T.nextChat}></div>
+        <div class="markdown" use:replyPages={{ copy: (t) => void copyText(t) }} use:replyMediaInline={{ chat: T.replyChat, roots: T.roots, label: (c) => displayPath(c.path, T.roots), onopen: (p, e) => void T.openFile(p, e) }} use:replyFileInline={T.fileInline} use:askSettled use:liveHtml={T.replyHtml(g.i, g.seg.text)} use:memoryRefs={{ hits: T.memHits, text: g.seg.text }} use:codeCopy={T.runBlocks(g.seg.text)} use:handoffGo={T.nextChat}></div>
         {#if !T.streaming}
           <!-- Item 820: a picture or a video this text names, right under it
                (once the reply has stopped: a half-typed path is not a file). -->
-          <ReplyMedia items={stripMedia(g.seg.text, T.roots)} chat={app.activeSessionId} label={(c) => displayPath(c.path, T.roots)} onopen={(p, e) => void T.openFile(p, e)} />
+          <ReplyMedia items={stripMedia(g.seg.text, T.roots)} chat={T.replyChat} label={(c) => displayPath(c.path, T.roots)} onopen={(p, e) => void T.openFile(p, e)} />
         {/if}
       {/if}
     {:else if g.seg.kind === "removed_tool" || g.seg.kind === "removed_text"}

@@ -1798,6 +1798,7 @@ fn main() {
             auto_compact::auto_compact_chat_set,
             auto_compact::auto_compact_queued,
             auto_compact_aside::aside_compact_undo,
+            auto_compact_aside::aside_compact_state,
             busy_stretch::busy_swap_offer,
             busy_stretch::busy_swap_accept,
             busy_stretch::busy_swap_dismiss,

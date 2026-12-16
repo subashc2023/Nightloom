@@ -146,7 +146,7 @@
     <!-- Item 882: only the drawn window is walked (keyed by the item's index in the chat), as in Transcript.svelte. -->
     {#each T.items.slice(T.drawFrom) as item, k (k + T.drawFrom)}
       {@const i = k + T.drawFrom}
-      {#if i >= T.drawFrom && T.dividerPlaces.before.has(i)}<ChatDividers dividers={T.dividerPlaces.before.get(i) ?? []} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} chat={T.chatId} codex={app.connection?.engine === "codex"} />{/if}
+      {#if i >= T.drawFrom && T.dividerPlaces.before.has(i)}<ChatDividers dividers={T.dividerPlaces.before.get(i) ?? []} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} chat={T.viewKey} codex={app.connection?.engine === "codex"} />{/if}
       {#if i >= T.drawFrom && T.chapterPlaces.before.has(i)}<ChapterRule chapters={T.chapterPlaces.before.get(i) ?? []} chat={T.chapterScope} classic />{/if}
       {#if i >= T.drawFrom && T.cutPlaces.before.has(i)}<SessionCutNotice cuts={T.cutPlaces.before.get(i) ?? []} resumed />{/if}
       <!-- Item 482: only the render window is drawn. -->
@@ -805,7 +805,7 @@
          turn's end and the re-synced log (backlog 131), so the reply never
          leaves the DOM under a reader. -->
     {#if T.cutPlaces.tail.length > 0}<SessionCutNotice cuts={T.cutPlaces.tail} resumed={false} />{/if}
-    {#if T.dividerPlaces.tail.length > 0}<ChatDividers dividers={T.dividerPlaces.tail} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} chat={T.chatId} codex={app.connection?.engine === "codex"} />{/if}
+    {#if T.dividerPlaces.tail.length > 0}<ChatDividers dividers={T.dividerPlaces.tail} foldKey={(ix) => T.turnFold(ix, "hand_off")} classic liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} chat={T.viewKey} codex={app.connection?.engine === "codex"} />{/if}
     {#if T.chapterPlaces.tail.length > 0}<ChapterRule chapters={T.chapterPlaces.tail} chat={T.chapterScope} classic />{/if}
     <!-- Item 1282: replies a new turn started over before their record
          landed — finished, above the live one, until a read holds them. -->
@@ -933,7 +933,7 @@
     <!-- Not connected, and why (item 261): a failed connect used to leave
          every chat saying "not connected" with nothing to press but a
          relaunch. One Retry connects again with the rail as it is. -->
-    {#if T.isChat && !app.connection && app.connectError && !app.connecting}
+    {#if (T.isChat || T.src.connectCard) && !app.connection && app.connectError && !app.connecting}
       <div class="limit-card" role="status">
         <div class="limit-head">
           <span class="ns-chip mono">not connected</span>

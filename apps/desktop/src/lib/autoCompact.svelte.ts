@@ -14,13 +14,14 @@ import type { SessionEvent } from "./types";
 import { listenCompact, onCompactEvent, onCompactUndone, undoCompact } from "./compactCc.svelte";
 import { noteCompacted, noteRewound } from "./handoff.svelte";
 import { contextUsed } from "./state/edits.svelte";
-import { asideCompactToast, asideUndoToast, autoCompactNotice, waitingChats } from "./autoCompact";
+import { asideCompactToast, autoCompactNotice, waitingChats } from "./autoCompact";
 import { listen } from "@tauri-apps/api/event";
 import { listenBusySwap } from "./busySwap.svelte";
 import { drafts } from "./drafts.svelte";
 import { scheduled } from "./scheduled.svelte";
 import { resumes } from "./state/resumes.svelte";
 import { chatName } from "./notify";
+import { loadAsideCompact, undoAsideCompact } from "./asideCompactView.svelte";
 
 /** Re-read `chat`'s log wherever the window draws it. */
 export async function reloadChat(chat: string): Promise<void> {
@@ -71,16 +72,13 @@ async function listenAsideCompact(): Promise<void> {
   try {
     await listen<{ chat: string; thread: string; stage: string; title?: string | null; trigger?: string | null }>("aside-compact", (e) => {
       const { chat, thread, stage, title, trigger } = e.payload;
+      // Item 1297 (#7): the thread draws its compaction's divider and Summary — re-read it.
+      void loadAsideCompact(chat, thread);
       const toast = asideCompactToast(stage, title, trigger);
       if (!toast) return;
       addToast(toast, {
         label: "Undo",
-        run: () => {
-          api.asideCompactUndo(chat, thread).then(
-            (u) => addToast(asideUndoToast(u)),
-            (err) => addToast(`Undo: ${String(err)}`),
-          );
-        },
+        run: () => undoAsideCompact(chat, thread),
       });
     });
   } catch {

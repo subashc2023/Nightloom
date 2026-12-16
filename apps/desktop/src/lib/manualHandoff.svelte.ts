@@ -5,9 +5,10 @@
  * `/handoff` sent from the main chat's box. Moved here from Composer's
  * `sendWrapUpNow` so none of them copies it.
  *
- * Not for asides: an aside has no hand-off of its own, so no control calls
- * this from one (the rail button hides in an aside; the composer ignores the
- * slash there).
+ * Not for asides: an aside has no hand-off of its own (the composer ignores
+ * the slash there). ~~the rail button hides in an aside~~ — item 1297 (#13):
+ * beside an aside the rail's button hands off the aside's chat while it is
+ * the open one (as Compact there compacts the chat), through this same path.
  */
 import { app, addToast, send } from "./state.svelte";
 import { abortWrapUp, beginWrapUp, message, noteActivity, wrapUpToSend } from "./handoff.svelte";

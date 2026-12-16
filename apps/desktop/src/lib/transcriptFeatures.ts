@@ -154,7 +154,8 @@ export const TRANSCRIPT_PIECES: Record<string, Where> = {
   BudgetStopCard: TRANSCRIPT_FEATURES["budget stop card"]!,
   SessionCutNotice: TRANSCRIPT_FEATURES["session-cut notice (item 703), resumed"]!,
   // Item 763 (H3): the date and hand-off dividers and the scan card are drawn from the events, so an
-  // aside's thread gets its date lines too (it has no hand-offs or scans to draw).
+  // aside's thread gets its date lines too (~~it has no hand-offs or scans to draw~~ item 1297 #7: a pinned aside's
+  // compaction is projected as a `hand_off`, so its divider, Summary and Undo are drawn too; no scans).
   ChatDividers: shared,
   ScanCard: shared,
   // Item 799: chapters are read from the events in every kind of transcript; an aside keeps its renames under
@@ -193,7 +194,9 @@ export const KIND_GUARDS = {
   // aside cards", shared.
   // 21 since item 1283: the starting line skips an aside, whose moon has its own wait note (classified: "a slow start
   // says what it waits on", shared).
-  inAside: 21,
+  // 25 since item 1297 (#7): an aside's own compaction — its live divider (Undo), its Undo going to the source's
+  // `undoCompact`, its Undo never waiting on the chat's turn, and its view key (classified: ChatDividers, shared).
+  inAside: 25,
   // 12 since item 1120: the greyed Fork button and the message tools' reasons on a ChatGPT chat, classified above.
   // 13 since the 1121 review: a ChatGPT chat's messages sent into a running reply (Rewind, Edit, Redo greyed), classified above.
   "src.chatActions": 13,

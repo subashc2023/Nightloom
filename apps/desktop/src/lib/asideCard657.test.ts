@@ -37,10 +37,13 @@ describe("657: the aside chip opens the settings card", () => {
     expect(topBar).toMatch(/if \(aside \? !showAsideCard : !app\.showRail\) return;\n\s+placePop\(\);/);
   });
 
-  it("the card's ProviderRail is the aside's; no Tasks tab for an aside", () => {
+  it("the card's ProviderRail is the aside's; ~~no Tasks tab for an aside~~ its Tasks tab is the aside's own (1297 #12)", () => {
     // test-change: item 856 — the logic's members are written out, so no shorthand.
     expect(rightRail).toMatch(/<ProviderRail aside=\{aside\} asideChat=\{asideChat\} \/>/);
-    expect(rightRail).toMatch(/aside \? TABS\.filter\(\(t\) => t\.id !== "tasks"\) : TABS/);
+    // test-change: item 1297 (#12, his rule "every main-chat surface exists in asides too") — the Tasks tab is shown
+    // beside an aside and draws the aside's own list.
+    expect(rightRail).not.toMatch(/TABS\.filter\(\(t\) => t\.id !== "tasks"\)/);
+    expect(rightRail).toMatch(/<TaskPanel aside=\{aside\} \/>/);
   });
 
   it("model and effort are the aside's own; every other row is the chat's, disabled", () => {

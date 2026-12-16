@@ -107,6 +107,13 @@ pub struct Live {
     /// His Undo after the seed was sent: the next question goes back.
     #[serde(default)]
     pub undo: bool,
+    /// Item 1297 (#7): the summary the seed carried and when it was made,
+    /// for the thread's divider and Summary (as a chat's `hand_off` keeps its
+    /// brief). Empty / 0 on a compaction that went live before 1297.
+    #[serde(default)]
+    pub seed: String,
+    #[serde(default)]
+    pub at_ms: i64,
 }
 
 /// The thread's file.
@@ -241,6 +248,8 @@ pub fn after_send(file: &mut ThreadFile, used: &Use, new_session: Option<&str>, 
                 turn: p.turn.clone(),
                 trigger: p.trigger.clone(),
                 undo,
+                seed: p.seed.clone(),
+                at_ms: p.at_ms,
             });
             file.pending = None;
             true
@@ -287,6 +296,57 @@ pub fn undo(file: &mut ThreadFile) -> Result<Undone, String> {
         }
         _ => Err("This aside has no compaction to undo".into()),
     }
+}
+
+/// Item 1297 (#7): the thread's newest compaction as its window draws it —
+/// the divider, the Summary under it, and whether Undo still applies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct View {
+    /// `pending`: written, its seed not yet sent; `live`: the thread lives
+    /// on it (its seed answered).
+    pub stage: &'static str,
+    pub at_ms: i64,
+    /// The summary the seed carries (the ledger and where the record is).
+    pub seed: String,
+    pub trigger: String,
+    pub from_session: String,
+    pub record: String,
+    pub turn: String,
+    /// His Undo took it back (the next question goes back to the full
+    /// session); a pending seed his Undo dropped is no compaction at all.
+    pub undone: bool,
+    /// Its seeded question is running now.
+    pub in_flight: bool,
+}
+
+/// The view of `file`'s newest compaction, or `None` (none, or a live one
+/// from before 1297 that kept no time to place it by).
+pub fn view(file: &ThreadFile) -> Option<View> {
+    if let Some(p) = &file.pending {
+        return Some(View {
+            stage: "pending",
+            at_ms: p.at_ms,
+            seed: p.seed.clone(),
+            trigger: p.trigger.clone(),
+            from_session: p.from_session.clone(),
+            record: p.record.clone(),
+            turn: p.turn.clone(),
+            undone: p.undo,
+            in_flight: p.in_flight,
+        });
+    }
+    let l = file.live.as_ref().filter(|l| l.at_ms > 0)?;
+    Some(View {
+        stage: "live",
+        at_ms: l.at_ms,
+        seed: l.seed.clone(),
+        trigger: l.trigger.clone(),
+        from_session: l.from_session.clone(),
+        record: l.record.clone(),
+        turn: l.turn.clone(),
+        undone: l.undo,
+        in_flight: false,
+    })
 }
 
 /// The question's words with the compaction applied ([`Use::Seed`]: the
@@ -562,5 +622,40 @@ mod tests {
     fn the_folder_is_the_chats_with_the_thread_named() {
         let d = folder_dir(Path::new("/w"), "chat-1", "t/2");
         assert_eq!(d, Path::new("/w/.nightloom/compact/chat-1__aside-t_2"));
+    }
+
+    /// Item 1297 (#7): the thread's window draws its compaction from the file —
+    /// pending, then live with the same summary and time, then undone.
+    #[test]
+    fn the_view_follows_the_compaction_from_written_to_live_to_undone() {
+        let mut f = ThreadFile {
+            pending: Some(pending()),
+            ..Default::default()
+        };
+        let v = view(&f).unwrap();
+        assert_eq!(
+            (v.stage, v.at_ms, v.seed.as_str(), v.undone),
+            ("pending", 1, "SEED", false)
+        );
+        let (used, _) = on_send(&mut f, Some("s-old"), Some("u-9"), 0);
+        assert!(view(&f).unwrap().in_flight);
+        assert!(after_send(&mut f, &used, Some("s-new"), true));
+        let v = view(&f).unwrap();
+        assert_eq!(
+            (v.stage, v.at_ms, v.seed.as_str(), v.undone),
+            ("live", 1, "SEED", false)
+        );
+        assert_eq!(undo(&mut f), Ok(Undone::NextQuestion));
+        assert!(view(&f).unwrap().undone);
+        // A live compaction from before 1297 kept no time: nothing to place.
+        f.live.as_mut().unwrap().at_ms = 0;
+        assert!(view(&f).is_none());
+        // A pending seed his Undo dropped is no compaction.
+        let mut g = ThreadFile {
+            pending: Some(pending()),
+            ..Default::default()
+        };
+        assert_eq!(undo(&mut g), Ok(Undone::Dropped));
+        assert!(view(&g).is_none());
     }
 }

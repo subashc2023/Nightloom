@@ -50,6 +50,7 @@
   import { seedToolImages } from "./toolImages.svelte";
   import { startingNote } from "./startingNote";
   import { machine, watchLoad } from "./machineLoad.svelte";
+  import { asideCompactOf, loadAsideCompact, undoAsideCompact } from "./asideCompactView.svelte";
 
   /**
    * An aside's thread, drawn by the chat's own transcript (item 674,
@@ -115,7 +116,16 @@
   // delta rebuilds the live turn alone, never the thread's items.
   // Item 775: an answer that changed files says whether the main chat has heard.
   // Item 1272: a stopped exchange that never learned its model is drawn under the one this aside asks.
-  const ev = $derived(asideEvents(aside, noteWaiting, modelIdFor(aside.model || app.draft.agentModel, modelSeen.byAlias) ?? null));
+  // Item 1297 (#7): the thread's own compaction (a pinned aside compacts since 1265g) — its divider, Summary and Undo,
+  // as the chat draws its own; re-read when the thread is drawn and each time an exchange starts or ends.
+  const compactView = $derived(asideCompactOf(owner, aside.uid));
+  $effect(() => {
+    void aside.turns.length;
+    void asking;
+    // Only a pinned thread (its own saved session) compacts (`asideCompacts`).
+    if (aside.cli?.session) void loadAsideCompact(owner, aside.uid);
+  });
+  const ev = $derived(asideEvents(aside, noteWaiting, modelIdFor(aside.model || app.draft.agentModel, modelSeen.byAlias) ?? null, compactView));
   const live = $derived(asideLive(aside));
 
   // The clock the queued / stalled words read (item 404), ticking only
@@ -450,6 +460,10 @@
     rewoundAside: aside.uid ?? null,
     // Item 1192b: the 85% stop card in an aside's tab (the card frame floats over the chat, which draws it).
     budgetStop: frame === "full",
+    // Item 1297 (#7): Undo on the thread's own compaction, from its divider and Summary.
+    undoCompact: aside.uid && owner ? () => undoAsideCompact(owner, aside.uid) : null,
+    // Item 1297 (#9): the chat's "not connected" card with its Retry in an aside's tab, as budgetStop.
+    connectCard: frame === "full",
     // Item 1192c: the chat's greyed tools and reasons on a ChatGPT or Gemini chat (`off` in transcript/logic).
     offWhy: isOtherCli(app.connection?.engine)
       ? { remove: offReason(app.connection?.engine, "removeOne"), fork: offReason(app.connection?.engine, "fork") }

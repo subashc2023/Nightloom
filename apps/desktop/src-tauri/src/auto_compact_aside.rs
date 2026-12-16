@@ -501,3 +501,24 @@ pub async fn aside_compact_undo(
     file.save(&dir)?;
     Ok(undone)
 }
+
+/// Item 1297 (#7): the thread's newest compaction, for its divider and
+/// Summary in the window (as a chat's `hand_off` draws its own). `None`:
+/// none, or the thread has no folder.
+#[tauri::command]
+pub async fn aside_compact_state(
+    state: State<'_, AppState>,
+    holder: State<'_, crate::keep_warm::Holder>,
+    chat: String,
+    thread: String,
+) -> Result<Option<aside_compact::View>, String> {
+    let key = keep_warm::aside_key(&chat, &thread);
+    let Some(dir) = crate::keep_warm::aside_dir(&state, &holder, &key).await else {
+        return Ok(None);
+    };
+    Ok(
+        tokio::task::spawn_blocking(move || aside_compact::view(&ThreadFile::load(&dir)))
+            .await
+            .map_err(|e| e.to_string())?,
+    )
+}

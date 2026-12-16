@@ -4,6 +4,7 @@
 import { paceWarn, WARN_PCT } from "../pace";
 import { dialWindow, staleTag, stopLine, type DialFigures } from "../planDials";
 import { codexChip, engineDials, enginePlan } from "../codexPlan";
+import { asideAgents } from "../asideAgents";
 import { addToast, app, chatMode, contextSeeded, contextUsed, currentTodos, liveFlags, latestSubagents, subagentsOfTurn, liveChats, openSession, chatThread, asideReads, type Aside } from "../state.svelte";
 import { touchedUntil } from "../keepWarm";
 import { keepWarm } from "../keepWarm.svelte";
@@ -470,7 +471,8 @@ export function topBarLogic(props: () => TopBarLogicProps) {
   const agents = $derived(subagentsOfTurn());
   /** The chip's own rows (backlog 160): the chat's latest turn that had
    *  agents, so `1 agent · done · 31k` stays after the turn and the next. */
-  const chipAgents = $derived(latestSubagents());
+  // Item 1297 (#11): over an aside, the aside's own subagents (told apart by the calls that spawned them).
+  const chipAgents = $derived(aside ? asideAgents(aside.turns, app.subagents) : latestSubagents());
   /** Chats whose turns run off screen (nightshift backlog 159, A4): the
    *  chip shows while any does, so the Running-tasks panel that lists
    *  them is a click away even in a chat with no subagents. */

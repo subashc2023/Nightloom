@@ -197,6 +197,10 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
   const cliSession = $derived(props().cliSession ?? null);
   const folds = $derived(props().folds ?? null);
   const runFrom = $derived(props().runFrom ?? null);
+  /** Item 1297 (#14): the chat this reply belongs to — the one it was drawn in (an aside's own chat, a pane's), never
+   *  whichever chat is open; the open one when the surface names none. */
+  const replyChat = $derived(runFrom?.chat ?? app.activeSessionId);
+  const inAsideReply = $derived(runFrom?.aside != null);
   const nextChat = $derived(props().nextChat ?? null);
   const motion = $derived(props().motion ?? null);
   /** The turn's text segments, for Copy — thinking and tool traffic are not
@@ -445,8 +449,8 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
   // The Agent call's row as a drag source (nightshift backlog 160): the
   // transcript on screen is the open chat's, so its id names the tab.
   function agentTabOf(call: { id: string; name: string; input: unknown }) {
-    if (!isAgentCall(call.name) || !app.activeSessionId) return null;
-    return agentCallContent(app.activeSessionId, call);
+    if (!isAgentCall(call.name) || !replyChat) return null;
+    return agentCallContent(replyChat, call);
   }
   function rowOf(id: string): SubagentRow | null {
     return app.subagents.find((r) => r.tool_use_id === id) ?? null;
@@ -511,7 +515,10 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
   const phase = $derived.by(() => {
     if (!streaming) return null;
     const sent = since ?? startedAt;
-    return gapPhase(liveFor(liveContextOf(app.activeSessionId), sent), { sentAt: sent, ...stepMarksOf(app.activeSessionId), gap: tailIsGap(segs) });
+    // Item 1297 (#14): an aside's reply never reads the chat's live reading or step marks (keyed by the chat: another
+    // turn's) — its own gaps only, from what it streamed.
+    if (inAsideReply) return gapPhase(null, { sentAt: sent, callAt: null, resultAt: null, gap: tailIsGap(segs) });
+    return gapPhase(liveFor(liveContextOf(replyChat), sent), { sentAt: sent, ...stepMarksOf(replyChat), gap: tailIsGap(segs) });
   });
   // Item 1218: a command the turn waits on is named, with how long it has
   // run — a call still running, or a background Bash once the reply has
@@ -863,7 +870,7 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
       await openContent({ kind: "note", ...note });
       return;
     }
-    const chat = app.activeSessionId;
+    const chat = replyChat;
     try {
       const f = await api.readFileTab(path, chat);
       if (f.kind === "other") {
@@ -1048,6 +1055,9 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
     rowOf,
     replyHtml,
     runBlocks,
+    get replyChat() {
+      return replyChat;
+    },
     get runFrom() {
       return runFrom;
     },
