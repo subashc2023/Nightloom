@@ -61,6 +61,10 @@
   const foldKey = $derived(`limit|${where}|${p.hitAtMs}`);
   const open = $derived(keptGet(foldKey, false));
   const flip = () => keptSet(foldKey, !open, false);
+  // Fullreview (mac-ui #1): the message Continue really sends — the source's (`L.sends`); a limit pause's own resume
+  // message when it names none. A continue-later card ("asked") sends the chat's continue message, never the limit's:
+  // with no `sends` it shows none rather than the wrong one.
+  const sends = $derived(L.sends ?? (asked ? null : resumeMessage(p)));
 </script>
 
 {#snippet act()}
@@ -96,11 +100,13 @@
   </div>
   {#if open}
     <div class="lm3-detail" transition:slide={{ duration: 220 }} data-limit-detail>
-      <div class="lm3-line"><span class="lm3-k">{reset ? "The window" : "The CLI said"}</span><span>{limitSentence(p, now)}</span></div>
+      <div class="lm3-line"><span class="lm3-k">{asked ? "It asked" : reset ? "The window" : "The CLI said"}</span><span>{limitSentence(p, now)}</span></div>
       <div class="lm3-line"><span class="lm3-k">Paused at</span><span>{hit}</span></div>
       {#if stoppedLine}<div class="lm3-line"><span class="lm3-k">Subagents</span><span use:tip={agentsTip}>{stoppedLine}</span></div>{/if}
-      <div class="lm3-k">What {verb} sends</div>
-      <pre class="lm3-msg">{resumeMessage(p)}</pre>
+      {#if sends !== null}
+        <div class="lm3-k">What {verb} sends</div>
+        <pre class="lm3-msg">{sends}</pre>
+      {/if}
     </div>
   {/if}
 </div>

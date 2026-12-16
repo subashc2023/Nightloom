@@ -230,7 +230,10 @@ function readQueue(v: unknown): QueuedMessage[] {
     if (!text && attachments.length === 0) continue;
     // Item 1160: its staged answers, still owed to the blocker file when it goes.
     const staged = readStaged(JSON.stringify({ q: m.staged }))["q"] ?? [];
-    out.push({ id: typeof m.id === "number" ? m.id : 0, text, attachments, ...(staged.length ? { staged } : {}), ...(m.compactWait === true ? { compactWait: true as const } : {}) });
+    // ~~`compactWait` kept across a restart~~ — full review 2026-12-16 (mac-ui nit 8): the compaction it waited on is
+    // gone with the run, and a kept mark sent it by itself as soon as the chat was shown. Read back as an ordinary held
+    // message: shown in the queue, sent by his Send next or the next turn's end — never by itself at launch.
+    out.push({ id: typeof m.id === "number" ? m.id : 0, text, attachments, ...(staged.length ? { staged } : {}) });
   }
   return out;
 }
@@ -1336,6 +1339,20 @@ export function hasEdit(key: string): boolean {
 export const EDIT_DRAFT_PREFIX = "edit:";
 export function editDraftKey(chatKey: string): string {
   return `${EDIT_DRAFT_PREFIX}${chatKey}`;
+}
+
+/** Full review 2026-12-16 (mac-ui #2): the compaction ended — the first row it held (the one he sent first while it
+ *  was written) moves, whole, to the head of the queue, so the release sends it and nothing a Stop or a wrap-up was
+ *  holding ahead of it. Its id, or null when no row was marked. Call before `releaseCompactWaits`. */
+export function frontCompactWait(key: string): number | null {
+  const d = drafts[key];
+  if (!d) return null;
+  const i = d.queue.findIndex((q) => q.compactWait);
+  if (i < 0) return null;
+  const [q] = d.queue.splice(i, 1);
+  d.queue.unshift(q!);
+  schedule();
+  return q!.id;
 }
 
 /** Item 1299: the compaction ended — every row it held is an ordinary held message again (the line goes). True when
