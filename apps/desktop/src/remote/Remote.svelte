@@ -235,7 +235,7 @@
   import { UNFILED, lastActive as chatWhen, projectSummaries, recentRows } from "./recents";
   import ProjectsSheet from "./ProjectsSheet.svelte";
   // Item 572 (Filament IV stage 11): the phone's own look, the context dial.
-  import { applyLook, cacheLeft, contextLine, hostLook, kTokens, loadLook, saveLook, type Look } from "./look";
+  import { applyLook, cacheLeft, contextLine, hostLook, kTokens, loadLook, saveLook, type ContextLine, type Look } from "./look";
   // Wave O: the cache chip's price and tooltip, as the Mac's.
   import { newestReply, phoneCache } from "./cacheChip";
   import { phoneCarryTokens } from "../lib/asideCarry";
@@ -243,6 +243,7 @@
   import { draftSendTokens } from "../lib/draftCost";
   import type { CacheRatesWire } from "../lib/cachePrice";
   import ContextDial from "../lib/ContextDial.svelte";
+  import { fixedPrefixOf, MEASURED_NEXT, rememberPrefix } from "../lib/prefixEstimate";
   import ProjectPage from "./ProjectPage.svelte";
   import {
     PROBE_MS,
@@ -865,7 +866,11 @@
   });
   /** The header's context line: the newest reply's prompt size and the
    *  cache's time left, from the chat's own log. */
-  const ctxLine = $derived(chatId ? contextLine(events, liveFlags(events)) : { used: null, warmUntil: null });
+  const ctxLine = $derived<ContextLine>(chatId ? contextLine(events, liveFlags(events), chatId) : { used: null, warmUntil: null });
+  // Item 1300: keep the open chat's measured fixed prefix, for a compacted chat with none of its own.
+  $effect(() => {
+    if (chatId) rememberPrefix(chatId, fixedPrefixOf(events));
+  });
   /** Item 786: the desktop's reckoning of the open chat's cache (its
    *  reply, keep-warm pings, asides' reads), when it has told one; the
    *  later of it and the log's reply. */
@@ -4694,8 +4699,13 @@
       <Hosts mode="chip" {hosts} {active} {link} onopen={() => (sheet = "hosts")} />
       {#if fil && chatId && ctxLimit && ctxLine.used !== null}
         <!-- Item 572: the context dial, once the window is known. -->
-        <button class="hdr-dial" onclick={openDials} aria-label="Context: {kTokens(ctxLine.used)} of {kTokens(ctxLimit)}">
+        <button class="hdr-dial" onclick={openDials} aria-label="Context: {ctxLine.estimated ? 'about ' : ''}{kTokens(ctxLine.used)} of {kTokens(ctxLimit)}{ctxLine.prefix ? ', estimated: prefix + summary' : ''}">
           <ContextDial size={30} stroke={3} pad={5} minor={40} major={8} share={ctxLine.used / ctxLimit} mark={Math.min(1, 300_000 / ctxLimit)} value={String(Math.round((ctxLine.used / ctxLimit) * 100))} label="Context used" />
+        </button>
+      {:else if fil && chatId && ctxLimit && ctxLine.pending}
+        <!-- Item 1300: no prefix measured anywhere — no small number; the next reply measures it. -->
+        <button class="hdr-dial" data-ctx-pending onclick={openDials} aria-label="Context: {MEASURED_NEXT}">
+          <ContextDial size={30} stroke={3} pad={5} minor={40} major={8} share={0} mark={Math.min(1, 300_000 / ctxLimit)} value="—" label="Context {MEASURED_NEXT}" />
         </button>
       {/if}
       <!-- One button in this slot (wave 3 B2): the title had lost the
@@ -4711,7 +4721,7 @@
         <button class="icon-btn" onclick={() => startNew(chatProject ?? newProject)} aria-label="New chat">{@render icon("new")}</button>
       {/if}
     </header>
-    {#if chatId && (ctxLine.used !== null || fiveHour !== null || chip)}
+    {#if chatId && (ctxLine.used !== null || ctxLine.pending || fiveHour !== null || chip)}
       <!-- Item 572 (f4-phone-390): the chat's context, the cache's time
            left and the 5-hour window, under the title. Tap: the Context sheet.
            Wave O (776's left-out): the cache chip as the Mac's — cold too, the
@@ -4729,6 +4739,9 @@
           <span class="ctx-k">Context</span>
           <b class="ctx-v">{ctxLine.estimated ? "~" : ""}{kTokens(ctxLine.used)}</b>
           {#if ctxLimit}<span class="ctx-k">of {kTokens(ctxLimit)}</span>{/if}
+        {:else if ctxLine.pending}
+          <!-- Item 1300: no prefix measured anywhere — said, not a small number. -->
+          <span class="ctx-k">Context</span> <span class="ctx-k" data-ctx-pending>{MEASURED_NEXT}</span>
         {/if}
         <span class="spacer"></span>
         {#if chip}<span class="ctx-k ctx-cache" class:cold={chip.cold} title={chip.tip}>cache <b class="ctx-v sig">{chip.cold ? "cold" : chip.left}</b></span>{/if}
