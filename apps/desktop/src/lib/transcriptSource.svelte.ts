@@ -13,7 +13,7 @@
  * guard with its reason, checked by a test.
  */
 import type { AsideQuote } from "./asideQuote";
-import { app, chatAgentSession, openChatKey, paneChat, resumeAfterLimit, type Segment } from "./state.svelte";
+import { app, chatAgentSession, openChatKey, paneChat, resumeAfterLimit, resumes, type Segment } from "./state.svelte";
 import { pauseLabel, resetLabel, resumeDelayMs, type LimitPause } from "./limit";
 import type { AsideNote } from "./asideTranscript";
 import { scrollKey } from "./scroll.svelte";
@@ -203,6 +203,9 @@ export interface LimitCard {
   can: boolean;
   go: () => void;
   cancel: () => void;
+  /** Fullreview (mac-ui #1): the exact message Continue sends (the resume entry's text — a continue-later's is the
+   *  chat's continue message, not the limit's). Absent: the pause's limit resume message (`resumeMessage`). */
+  sends?: string;
 }
 
 /** The open chat's limit card: its turn paused, Resume schedules or goes. */
@@ -220,6 +223,8 @@ function chatLimit(id: string | null): LimitCard | null {
     can: !!app.connection,
     go: resumeAfterLimit,
     cancel: resumeAfterLimit,
+    // Fullreview (mac-ui #1): what `goResume` sends — the entry's text (a continue-later's continue message).
+    ...(resumes[p.session ?? ""]?.text ? { sends: resumes[p.session ?? ""]!.text } : {}),
   };
 }
 

@@ -326,6 +326,8 @@
         can: onClaudeCode,
         go: () => asideResumeClick(aside),
         cancel: () => asideResumeClick(aside),
+        // Fullreview (mac-ui #1): its continue message, as `goAsideResume` sends it.
+        sends: r.text,
       };
     }
     const p = t.limit;
