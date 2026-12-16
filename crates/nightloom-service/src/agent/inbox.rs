@@ -43,6 +43,10 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
 /// How long a Take back waits for the CLI's answer before saying it went.
+/// A Send now waits on the same clock for its cancel's answer, but never
+/// for the clock itself (item 1309): it re-sends the moment the CLI answers
+/// `cancelled`, and an answer that comes after this wait still re-sends it
+/// at once — the wait only decides what the button is told meanwhile.
 const TAKE_BACK_WAIT: Duration = Duration::from_secs(5);
 
 /// How long the main thread must sit idle after a subagent's completion it
@@ -185,6 +189,15 @@ pub enum TakeBack {
     Delivered,
 }
 
+/// A Send now whose cancel the CLI has not answered yet (item 1309).
+struct Promotion {
+    /// The window's id of the row.
+    id: String,
+    /// A Take back was pressed meanwhile: a `cancelled` answer takes the
+    /// row back (his last word), never re-sends it.
+    back: bool,
+}
+
 #[derive(Default)]
 struct State {
     /// The writer's feed; `None` when no turn takes messages. Dropping it
@@ -202,6 +215,10 @@ struct State {
     /// idle, and only a waiting message keeps it open.
     idle: bool,
     replies: HashMap<String, oneshot::Sender<bool>>,
+    /// A Send now's cancel still out (item 1309), by its request id: the
+    /// row it promotes. Its answer re-sends the row with `priority: "now"`
+    /// whenever it comes — inside TAKE_BACK_WAIT or after it.
+    promotions: HashMap<String, Promotion>,
     seq: u64,
     /// Subagents running now (backlog 329): `task_id` and description,
     /// from the CLI's `task_started` (`task_type: "local_agent"`) to its
@@ -324,8 +341,16 @@ impl Inbox {
     /// Send a waiting message now (backlog 339): cancel its queued line,
     /// then write it again under a fresh uuid with `priority: "now"`, which
     /// stops the running step and delivers it at once (measured).
+    ///
+    /// Item 1309: the re-send happens where the CLI's answer is read
+    /// ([`on_line`](Self::on_line)), the moment it comes — so an answer
+    /// that comes after TAKE_BACK_WAIT (a CLI slow to read its stdin under
+    /// load) still hurries the row, where before the row lost its place
+    /// and went only after the turn's end. `NotHurried` after the wait
+    /// means "not yet": it goes at the next step, or at once when the CLI
+    /// answers.
     pub async fn send_now(&self, id: &str) -> SendNow {
-        let rx = {
+        let (rx, request_id) = {
             let mut s = self.lock();
             if s.left.iter().any(|l| l == id) {
                 return SendNow::NotRunning;
@@ -343,12 +368,23 @@ impl Inbox {
             let Some(tx) = s.tx.clone() else {
                 return SendNow::NotRunning;
             };
+            // A Send now already out for it: wait on that one's answer.
+            if s.waiting[i].promoting {
+                return SendNow::NotHurried;
+            }
             s.waiting[i].promoting = true;
             let wire = s.waiting[i].wire.clone();
             s.seq += 1;
             let request_id = format!("nightloom-send-now-{}", s.seq);
             let (rtx, rrx) = oneshot::channel();
             s.replies.insert(request_id.clone(), rtx);
+            s.promotions.insert(
+                request_id.clone(),
+                Promotion {
+                    id: id.to_string(),
+                    back: false,
+                },
+            );
             let line = serde_json::json!({
                 "type": "control_request",
                 "request_id": request_id,
@@ -356,14 +392,16 @@ impl Inbox {
             });
             if tx.send(format!("{line}\n")).is_err() {
                 s.replies.remove(&request_id);
+                s.promotions.remove(&request_id);
                 s.waiting[i].promoting = false;
                 return SendNow::NotRunning;
             }
-            rrx
+            (rrx, request_id)
         };
-        let answer = tokio::time::timeout(TAKE_BACK_WAIT, rx).await;
+        let _ = tokio::time::timeout(TAKE_BACK_WAIT, rx).await;
         let mut s = self.lock();
         let Some(i) = s.waiting.iter().position(|w| w.id == id) else {
+            s.promotions.remove(&request_id);
             // Taken, taken back, or the turn closed while the cancel was out.
             return if s.left.iter().any(|l| l == id) {
                 SendNow::NotRunning
@@ -373,26 +411,48 @@ impl Inbox {
                 SendNow::Delivered
             };
         };
-        s.waiting[i].promoting = false;
-        if !matches!(answer, Ok(Ok(true))) {
-            // Not cancelled: it is still queued (or about to be taken) at
-            // the next step — nothing lost, it just was not hurried.
-            return SendNow::NotHurried;
+        if s.waiting[i].now {
+            // Re-sent by the answer (`on_line`).
+            return SendNow::Sent;
+        }
+        // Not cancelled (or no answer yet): it is still queued at the next
+        // step — nothing lost; a late `cancelled` still hurries it.
+        if !s.promotions.contains_key(&request_id) {
+            s.waiting[i].promoting = false;
+        }
+        SendNow::NotHurried
+    }
+
+    /// A Send now's cancel was answered (item 1309): `cancelled` re-sends
+    /// the row under a fresh uuid with `priority: "now"` — or, with a Take
+    /// back pressed meanwhile, takes it back; anything else leaves it
+    /// queued as it was.
+    fn promote(s: &mut State, p: Promotion, cancelled: bool) {
+        let Some(i) = s.waiting.iter().position(|w| w.id == p.id) else {
+            return;
+        };
+        if !cancelled {
+            s.waiting[i].promoting = false;
+            return;
+        }
+        if p.back {
+            let w = s.waiting.remove(i);
+            s.back.push(w.id);
+            return;
         }
         let Some(tx) = s.tx.clone() else {
             let w = s.waiting.remove(i);
             s.left.push(w.id);
-            return SendNow::NotRunning;
+            return;
         };
         s.waiting[i].wire = uuid::Uuid::new_v4().to_string();
         s.waiting[i].now = true;
+        s.waiting[i].promoting = false;
         let line = user_line(&s.waiting[i], &s.agents);
         if tx.send(line).is_err() {
             let w = s.waiting.remove(i);
             s.left.push(w.id);
-            return SendNow::NotRunning;
         }
-        SendNow::Sent
     }
 
     /// Take a waiting message back. `Cancelled` also when the turn ended
@@ -414,6 +474,11 @@ impl Inbox {
             let Some(tx) = s.tx.clone() else {
                 return TakeBack::Cancelled;
             };
+            // Item 1309: a Send now still waiting on its answer takes the
+            // row back on `cancelled`, never re-sends it — his last word.
+            for p in s.promotions.values_mut().filter(|p| p.id == id) {
+                p.back = true;
+            }
             s.seq += 1;
             let request_id = format!("nightloom-take-back-{}", s.seq);
             let (rtx, rrx) = oneshot::channel();
@@ -431,10 +496,19 @@ impl Inbox {
         };
         let answer = tokio::time::timeout(TAKE_BACK_WAIT, rx).await;
         let mut s = self.lock();
+        // A Send now's cancel took it out of the CLI's queue first, and its
+        // answer took it back (item 1309).
+        let answer = if s.back.iter().any(|b| b == id) && !s.waiting.iter().any(|w| w.id == id) {
+            Ok(Ok(true))
+        } else {
+            answer
+        };
         match answer {
             Ok(Ok(true)) => {
                 s.waiting.retain(|w| w.id != id);
-                s.back.push(id.to_string());
+                if !s.back.iter().any(|b| b == id) {
+                    s.back.push(id.to_string());
+                }
                 // An idle process kept open only for this message ends now
                 // — not while subagents run: their stdin carries Stop them
                 // and the nested-spawn notes (329).
@@ -525,12 +599,17 @@ impl Inbox {
             1 => {
                 let r = v.get("response")?;
                 let id = r.get("request_id")?.as_str()?;
-                let tx = s.replies.remove(id)?;
                 let cancelled = r
                     .get("response")
                     .and_then(|x| x.get("cancelled"))
                     .and_then(|c| c.as_bool())
                     .unwrap_or(false);
+                // Item 1309: a Send now's answer re-sends the row here, at
+                // once, however late it comes.
+                if let Some(p) = s.promotions.remove(id) {
+                    Self::promote(&mut s, p, cancelled);
+                }
+                let tx = s.replies.remove(id)?;
                 let _ = tx.send(cancelled);
                 None
             }
@@ -674,6 +753,7 @@ impl Inbox {
         let left = std::mem::take(&mut s.waiting);
         s.left = left.iter().map(|w| w.id.clone()).collect();
         s.replies.clear();
+        s.promotions.clear();
         s.wakes.clear();
         left
     }
@@ -1528,6 +1608,81 @@ mod tests {
         assert_eq!(now.await.unwrap(), SendNow::TakenBack);
         assert!(rx.try_recv().is_err(), "nothing re-sent");
         // And a Send now pressed after it says the same.
+        assert_eq!(inbox.send_now(ID).await, SendNow::TakenBack);
+    }
+
+    /// Item 1309: a CLI slow to answer the cancel (under load) — its
+    /// answer comes after TAKE_BACK_WAIT. The row is re-sent with
+    /// `priority: "now"` the moment the answer comes; before, the
+    /// `cancelled` line moved it to the turn's leftovers and it went only
+    /// after the turn ended.
+    #[tokio::test(start_paused = true)]
+    async fn send_now_answered_after_the_wait_is_still_hurried_at_once() {
+        let inbox = Inbox::default();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        inbox.open(tx);
+        inbox.send(ID, "stop and do this").unwrap();
+        let _ = rx.try_recv();
+        let i2 = inbox.clone();
+        let answer = tokio::spawn(async move { i2.send_now(ID).await });
+        let req = next_line(&mut rx).await;
+        tokio::time::advance(TAKE_BACK_WAIT + Duration::from_millis(10)).await;
+        assert_eq!(answer.await.unwrap(), SendNow::NotHurried);
+        assert!(rx.try_recv().is_err(), "nothing re-sent before the answer");
+        // The late answer, in the measured order: lifecycle, then response.
+        assert_eq!(inbox.on_line(&lifecycle("cancelled")), None);
+        answer_cancel(&inbox, &req, true);
+        let line = rx.try_recv().expect("re-sent at the answer");
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["priority"], "now");
+        let wire = v["uuid"].as_str().unwrap().to_string();
+        assert_ne!(wire, ID);
+        assert!(inbox.close().iter().any(|w| w.id == ID && w.now));
+    }
+
+    /// Item 1309: an answer inside the wait re-sends at once — the button
+    /// is told `Sent` without waiting out TAKE_BACK_WAIT.
+    #[tokio::test(start_paused = true)]
+    async fn send_now_answered_at_once_is_sent_without_the_wait() {
+        let inbox = Inbox::default();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        inbox.open(tx);
+        inbox.send(ID, "x").unwrap();
+        let _ = rx.try_recv();
+        let i2 = inbox.clone();
+        let t0 = tokio::time::Instant::now();
+        let answer = tokio::spawn(async move { i2.send_now(ID).await });
+        let req = next_line(&mut rx).await;
+        answer_cancel(&inbox, &req, true);
+        assert_eq!(answer.await.unwrap(), SendNow::Sent);
+        assert!(t0.elapsed() < Duration::from_millis(100));
+        let v: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(v["priority"], "now");
+    }
+
+    /// Item 1309: a Take back pressed while a Send now's cancel is still
+    /// unanswered wins — the cancel's `cancelled` takes the row back and
+    /// nothing is re-sent, whichever cancel the CLI honoured.
+    #[tokio::test(start_paused = true)]
+    async fn take_back_while_a_late_send_now_is_out_takes_it_back() {
+        let inbox = Inbox::default();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        inbox.open(tx);
+        inbox.send(ID, "x").unwrap();
+        let _ = rx.try_recv();
+        let i2 = inbox.clone();
+        let now = tokio::spawn(async move { i2.send_now(ID).await });
+        let now_req = next_line(&mut rx).await;
+        tokio::time::advance(TAKE_BACK_WAIT + Duration::from_millis(10)).await;
+        assert_eq!(now.await.unwrap(), SendNow::NotHurried);
+        let i3 = inbox.clone();
+        let back = tokio::spawn(async move { i3.take_back(ID).await });
+        let back_req = next_line(&mut rx).await;
+        // The CLI honoured the Send now's cancel first.
+        answer_cancel(&inbox, &now_req, true);
+        answer_cancel(&inbox, &back_req, false);
+        assert_eq!(back.await.unwrap(), TakeBack::Cancelled);
+        assert!(rx.try_recv().is_err(), "nothing re-sent");
         assert_eq!(inbox.send_now(ID).await, SendNow::TakenBack);
     }
 

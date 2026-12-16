@@ -62,7 +62,8 @@ export function sendNowToast(r: SendNowResult): string | null {
     case "delivered":
       return "already reached the turn";
     case "not_hurried":
-      return "Claude Code did not stop the current step — it goes at the next step";
+      // Item 1309: a cancel answered after Nightloom's wait still hurries it (inbox.rs `promote`).
+      return "Claude Code has not cut the current step yet — it goes at the next step, or at once if it still does";
     case "taken_back":
       return "it was taken back, so it was not sent";
     case "not_running":
