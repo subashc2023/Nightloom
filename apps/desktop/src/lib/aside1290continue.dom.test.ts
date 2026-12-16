@@ -123,6 +123,31 @@ describe("1290: an aside's limit card continues the thread, never re-asks backwa
     expect(a.cli?.session).toBe("sess-own");
   });
 
+  it("full review should-fix 1: Continue never goes into a compaction being written for the thread (the 1299 rule)", async () => {
+    const { noteHold, holds } = await import("./compactHold.svelte");
+    const { continueAsideAfterLimit } = await import("./state/resumes.svelte");
+    const a = thread();
+    app.asides = [a];
+    noteHold(CHAT, "uid-1290", true);
+    try {
+      // The Mac card's Continue: nothing sent, the thread untouched, he is told why.
+      root = mount(AsideTranscript, { target: document.body, props: { aside: a, open: true, owner: CHAT, frame: "full", scrollKey: "t1290h" } as never });
+      await settle();
+      document.querySelector<HTMLButtonElement>("[data-limit-card] button.lm-go")!.click();
+      await settle();
+      expect(asks()).toHaveLength(0);
+      expect(a.turns).toHaveLength(2);
+      expect(app.toasts.map((t) => (t as { text?: string }).text ?? String(t)).join(" ")).toMatch(/being compacted/);
+      expect(await continueAsideAfterLimit(a, a.turns[1]!.limit!)).toBe(false);
+      expect(asks()).toHaveLength(0);
+    } finally {
+      for (const k of Object.keys(holds)) delete holds[k];
+    }
+    // Landed: the same Continue goes.
+    expect(await continueAsideAfterLimit(a, a.turns[1]!.limit!)).toBe(true);
+    expect(asks()).toHaveLength(1);
+  });
+
   it("‹ › back to a kept version pins the thread to that version's session again", () => {
     const a = thread();
     const gone = rewindAside(a, 1, false);

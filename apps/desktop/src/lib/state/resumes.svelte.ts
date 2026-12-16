@@ -7,7 +7,8 @@ import { limitPauseFrom, resumeDelayMs, resumeMessage, type LimitPause } from ".
 import { askedResume, asideResumeKey, dueResumes, extractContinue, limitResumeTime, nextResumeAt, readResumes, RESUMES_KEY, writeResumes, type ChatResume } from "../chatResume";
 import { liveHost } from "../browse";
 import type { AgentTurnResult, AsideResult, SessionEvent, Usage } from "../types";
-import { chatHome, asideAsking, asideHost, asideStash, followUpAside, type Aside, type AsideHost } from "./asides.svelte";
+import { chatHome, asideAsking, asideChatOf, asideHost, asideStash, followUpAside, type Aside, type AsideHost } from "./asides.svelte";
+import { ASIDE_CONTINUE_COMPACTING, asideCompactHolds } from "../compactHold.svelte";
 import { ensureAsideUid } from "../asides";
 import { releaseSpec } from "../scheduled.svelte";
 import { offReason } from "../engineCaps";
@@ -348,6 +349,16 @@ export function findAsideByUid(uid: string): Aside | null {
   return null;
 }
 
+/** The chat aside `a` belongs to, by its stable uid (the object handed in may be the store's proxy or not, so identity
+ *  is not trusted — `asideChatOf`'s `includes` is), else by identity. */
+function chatOfAside(a: Aside): string | null {
+  if (a.uid) {
+    if (app.asides.some((x) => x.uid === a.uid)) return app.activeSessionId;
+    for (const [chat, list] of asideStash) if (list.some((x) => x.uid === a.uid)) return chat;
+  }
+  return asideChatOf(a);
+}
+
 /** The thread's waiting entry, if any (its card reads it). */
 export function asideResumeOf(a: Pick<Aside, "uid"> | null): ChatResume | null {
   return a?.uid ? (resumes[asideResumeKey(a.uid)] ?? null) : null;
@@ -442,6 +453,12 @@ export function dropAsideResume(a: Pick<Aside, "uid"> | null): void {
  * and the thread's own entry (1287) do. Nothing is rewound or re-sent. False when nothing was sent.
  */
 export async function continueAsideAfterLimit(a: Aside, p: LimitPause): Promise<boolean> {
+  // The full review's should-fix 1 (the 1299 rule): a compaction being written for this thread is never aborted by its
+  // Continue — nothing goes, its entry stays, and he is told to press again when it lands.
+  if (asideCompactHolds(chatOfAside(a), a)) {
+    addToast(`${ASIDE_CONTINUE_COMPACTING[0].toUpperCase()}${ASIDE_CONTINUE_COMPACTING.slice(1)}.`);
+    return false;
+  }
   dropAsideResume(a);
   if (asideAsking(a) || a.draft) return false;
   const last = a.turns[a.turns.length - 1];
@@ -474,6 +491,8 @@ async function goAsideResume(key: string, r: ChatResume, clicked: boolean): Prom
   };
   if (asideAsking(a)) return wait("its aside is answering", "The aside is answering — press Continue again when it ends.");
   if (a.draft) return wait("its aside has no exchange yet", "The aside has nothing to continue yet.");
+  // The full review's should-fix 1 (the 1299 rule): kept while its compaction is written; the clock tries again.
+  if (asideCompactHolds(ref.chat ?? chatOfAside(a), a)) return wait("its aside is being compacted", "The aside is being compacted — it continues when that lands.");
   const host = asideHost(a);
   if (offReason(host.engine, "asides") !== null) return wait("its chat's engine has no asides", "This aside's chat has no engine that runs asides.");
   const n = a.turns.length;
