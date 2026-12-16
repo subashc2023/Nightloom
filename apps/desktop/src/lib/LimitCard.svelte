@@ -89,7 +89,7 @@
       <span class="lm2-head">{asked ? (reset ? "Its time has come" : "Asked to be continued") : reset ? "The window has reset" : `Paused by the ${which} limit`}<span class="lm2-chev" aria-hidden="true"><Icon name="chev" size={10} /></span></span>
       <span class="lm2-big" class:ready={reset}>{reset ? "Ready to go on" : left || at}</span>
       <span class="lm2-sub">
-        {reset ? `reset at ${at}` : `resets at ${at}`}<span class="lm2-hit"> · paused at {hit}</span>{#if stoppedLine}<span use:tip={agentsTip}> · {agents.length === 1 ? "1 subagent" : `${agents.length} subagents`} waiting</span>{/if}
+        {reset ? `reset at ${at}` : `resets at ${at}`}<span class="lm2-hit"><i class="lm2-dot" aria-hidden="true">·</i>paused at {hit}</span>{#if stoppedLine}<span use:tip={agentsTip}><i class="lm2-dot" aria-hidden="true">·</i>{agents.length === 1 ? "1 subagent" : `${agents.length} subagents`} waiting</span>{/if}
       </span>
     </button>
     <div class="lm2-acts">{@render act()}</div>
@@ -267,6 +267,10 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .lm2-dot {
+    font-style: normal;
+    margin: 0 0.4em;
   }
   .lm2-acts {
     display: flex;
