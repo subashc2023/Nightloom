@@ -388,11 +388,11 @@ pub(crate) async fn ask_aside(
             // project gets its agent's spec built from its own project
             // ([`own_project_spec`]), so it is refused only when its log
             // cannot be found or read.
-            let foreign = match chat.as_deref() {
+            let placed = match chat.as_deref() {
                 Some(id) => own_project_spec(&state, id).await,
-                None => false,
+                None => Placed::Here,
             };
-            let (agent, seed) = match pinned_agent(&state, &target, foreign) {
+            let (agent, seed) = match pinned_agent(&state, &target, placed) {
                 Ok(found) => found,
                 Err(e) => {
                     ended("error");
@@ -1693,7 +1693,7 @@ fn aside_target_log(line: &str) {
 pub(crate) fn pinned_agent(
     state: &AppState,
     target: &crate::chats::Target,
-    foreign: bool,
+    placed: Placed,
 ) -> Result<(nightloom_service::agent::ClaudeCodeAgent, Option<String>), String> {
     let none = || NO_SESSION.to_string();
     let chat = target.id().ok_or_else(none)?;
@@ -1708,10 +1708,18 @@ pub(crate) fn pinned_agent(
                 .and_then(crate::commands::sessions::resume_of);
             if state.agents.reserved(chat) {
                 state.agents.make_reserved(chat, resume).ok_or_else(none)?;
-            } else if foreign {
-                return Err(FOREIGN_PROJECT.to_string());
             } else {
-                state.agents.make(Some(chat), resume).ok_or_else(none)?;
+                match placed {
+                    Placed::Foreign => return Err(FOREIGN_PROJECT.to_string()),
+                    // Item 1295: its own project's settings, kept on its
+                    // agent alone — never as a reservation (M2).
+                    Placed::Own(spec) => {
+                        state.agents.make_own(chat, *spec, resume);
+                    }
+                    Placed::Here => {
+                        state.agents.make(Some(chat), resume).ok_or_else(none)?;
+                    }
+                }
             }
             state.agents.published(chat).ok_or_else(none)?
         }
@@ -1774,17 +1782,30 @@ pub(crate) fn chat_home(chat: &str, open_dir: &Path, others: &[PathBuf]) -> Chat
     }
 }
 
+/// Where a pinned aside's chat's agent comes from (item 1295).
+pub(crate) enum Placed {
+    /// The open project's chat, or one with an agent or a kept spec: the
+    /// rail's settings (or what is kept).
+    Here,
+    /// Another project's chat: its agent from this spec, its own project's.
+    Own(Box<nightloom_service::agent::AgentSpec>),
+    /// No log found, or no spec could be built: refused in words.
+    Foreign,
+}
+
 /// Item 1295 (his chat refused with [`FOREIGN_PROJECT`] while its tab was
-/// open): whether a pinned aside's chat `chat` must be refused as foreign.
-/// A chat with an agent or a kept spec is never foreign; one whose log is
-/// in the open project's folder runs on the rail's settings; one of another
-/// project (or the unfiled folder while a project is open) gets a spec
-/// built from its own project and log, as a job's chat in a closed project
-/// does (`jobs::chat_spec`), kept for it. `true` only when no log is found
-/// or no spec can be built from it.
-async fn own_project_spec(state: &AppState, chat: &str) -> bool {
+/// open): where a pinned aside's chat `chat` gets its agent. A chat with an
+/// agent or a kept spec is [`Placed::Here`]; one whose log is in the open
+/// project's folder runs on the rail's settings; one of another project (or
+/// the unfiled folder while a project is open) gets a spec built from its
+/// own project and log, as a job's chat in a closed project does
+/// (`jobs::chat_spec`) — ~~kept for it~~ (2026-12-16, M2: a kept spec reads
+/// as a queued message and held its auto-compaction off) made into its
+/// agent alone. [`Placed::Foreign`] only when no log is found or no spec can
+/// be built from it.
+async fn own_project_spec(state: &AppState, chat: &str) -> Placed {
     if state.agents.published(chat).is_some() || state.agents.reserved(chat) {
-        return false;
+        return Placed::Here;
     }
     let (active, projects) = {
         let ws = state.workspaces.lock().await;
@@ -1814,12 +1835,12 @@ async fn own_project_spec(state: &AppState, chat: &str) -> bool {
             .unwrap_or(ChatHome::Nowhere)
     };
     let (project, dir) = match home {
-        ChatHome::Open => return false,
+        ChatHome::Open => return Placed::Here,
         ChatHome::Nowhere => {
             aside_target_log(&format!(
                 "aside 1295: chat {chat} has no log in the open folder or any project's"
             ));
-            return true;
+            return Placed::Foreign;
         }
         ChatHome::Other(i) => places.swap_remove(i),
     };
@@ -1829,16 +1850,13 @@ async fn own_project_spec(state: &AppState, chat: &str) -> bool {
         .ok()
         .flatten();
     match spec {
-        Some(spec) => {
-            state.agents.keep_for_job(chat, spec);
-            false
-        }
+        Some(spec) => Placed::Own(Box::new(spec)),
         None => {
             aside_target_log(&format!(
                 "aside 1295: chat {chat}'s own project settings could not be built from {}",
                 dir.display()
             ));
-            true
+            Placed::Foreign
         }
     }
 }
