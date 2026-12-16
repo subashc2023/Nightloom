@@ -40,9 +40,9 @@ describe("the limit pause (backlog 164)", () => {
 
   it("marks the turn paused, not failed, and says when", () => {
     const p = limitPauseFrom(res, null, now)!;
-    expect(pauseLabel(p, now)).toMatch(/^paused by the 5-hour limit · resumes at /);
+    expect(pauseLabel(p, now)).toMatch(/^paused by the 5-hour limit · continues at /);
     expect(pauseLabel(p, resets * 1000 + RESUME_MARGIN_MS)).toBe("paused by the 5-hour limit · the window has reset");
-    expect(pauseLabel({ resetsAtMs: null, window: null }, now)).toBe("paused by the usage limit · resumes at later");
+    expect(pauseLabel({ resetsAtMs: null, window: null }, now)).toBe("paused by the usage limit · continues at later");
   });
 
   it("names the subagents that died and says to resume, not relaunch", () => {

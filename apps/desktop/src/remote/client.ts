@@ -2829,12 +2829,12 @@ export interface LimitCard {
 export function limitCard(p: LimitPauseWire, nowMs: number = Date.now()): LimitCard {
   const which = p.window === "seven_day" ? "weekly" : p.window === "five_hour" ? "5-hour" : "usage";
   const at = resetMs(p.resets_at);
-  if (at == null) return { label: `Paused by the ${which} limit`, button: "Resume", early: false, at: null };
+  if (at == null) return { label: `Paused by the ${which} limit`, button: "Continue", early: false, at: null };
   const early = at + RESUME_MARGIN_MS > nowMs;
   const when = clock12(at, nowMs);
   return early
-    ? { label: `Paused by the ${which} limit · resumes at ${when}`, button: `Resume at ${when}`, early, at }
-    : { label: `Paused by the ${which} limit · the window has reset`, button: "Resume", early, at };
+    ? { label: `Paused by the ${which} limit · continues at ${when}`, button: `Continue at ${when}`, early, at }
+    : { label: `Paused by the ${which} limit · the window has reset`, button: "Continue", early, at };
 }
 
 /** What Resume sends: always the host's own resume, which schedules it

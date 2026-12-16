@@ -84,7 +84,7 @@ export function resumeDelayMs(p: Pick<LimitPause, "resetsAtMs">, nowMs: number =
 /** The line the transcript's card shows. `then` (item 674's follow-up):
  *  what happens at the reset — the chat's turn `resumes`; an aside's
  *  question is `asked again`. */
-export function pauseLabel(p: Pick<LimitPause, "resetsAtMs" | "window">, nowMs: number = Date.now(), then = "resumes"): string {
+export function pauseLabel(p: Pick<LimitPause, "resetsAtMs" | "window">, nowMs: number = Date.now(), then = "continues"): string {
   // The chat asked to be continued later (backlog 543b, `chatResume.ts`):
   // not a limit pause, the same card.
   if (p.window === "asked") {

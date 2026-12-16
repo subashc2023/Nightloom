@@ -769,15 +769,15 @@ describe("wave 3 B2: the missing buttons, the limit card, speak the reply", () =
     const at = new Date(2026, 8, 30, 3, 10).getTime();
     const p = { chat: "c1", resets_at: at / 1000, window: "five_hour" };
     const before = limitCard(p, at - 40 * 60_000);
-    expect(before).toEqual({ label: "Paused by the 5-hour limit · resumes at 3:10 AM", button: "Resume at 3:10 AM", early: true, at });
+    expect(before).toEqual({ label: "Paused by the 5-hour limit · continues at 3:10 AM", button: "Continue at 3:10 AM", early: true, at });
     // Inside the margin after the reset it is still early: the host's clock may lag.
     expect(limitCard(p, at + RESUME_MARGIN_MS - 1).early).toBe(true);
     const after = limitCard(p, at + RESUME_MARGIN_MS + 1);
     expect(after.label).toBe("Paused by the 5-hour limit · the window has reset");
-    expect(after.button).toBe("Resume");
+    expect(after.button).toBe("Continue");
     expect(after.early).toBe(false);
-    expect(limitCard({ ...p, window: "seven_day" }, at - 1).label).toBe("Paused by the weekly limit · resumes at 3:10 AM");
-    expect(limitCard({ chat: "c1", resets_at: null }, at)).toEqual({ label: "Paused by the usage limit", button: "Resume", early: false, at: null });
+    expect(limitCard({ ...p, window: "seven_day" }, at - 1).label).toBe("Paused by the weekly limit · continues at 3:10 AM");
+    expect(limitCard({ chat: "c1", resets_at: null }, at)).toEqual({ label: "Paused by the usage limit", button: "Continue", early: false, at: null });
     // Early or not, Resume is the host's resume — it schedules; the page sends no message of its own.
     expect(resumeAction()).toEqual({ op: "resume_limit" });
   });
