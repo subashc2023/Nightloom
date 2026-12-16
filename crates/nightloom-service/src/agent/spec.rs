@@ -455,7 +455,8 @@ impl AgentSpec {
     }
 
     /// [`Self::aside_with`] with no session to fork (item 1304, see
-    /// [`Self::side`]): only for a [`super::aside_pin::AsidePin::Fresh`] pin.
+    /// [`Self::side`]): for a pin that names its own session
+    /// ([`super::aside_pin::pinned_spec`]).
     pub fn fresh_aside_with(&self, model: Option<&str>, effort: Option<&str>) -> AgentSpec {
         self.side_with(model, effort)
     }

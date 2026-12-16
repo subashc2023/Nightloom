@@ -14,6 +14,7 @@ pub mod approval_rules;
 pub mod aside_changes;
 pub mod aside_compact;
 pub mod aside_resume;
+pub mod aside_route;
 pub mod aside_store;
 pub mod attach;
 pub mod auto_compact;

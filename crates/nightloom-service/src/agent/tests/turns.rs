@@ -1554,3 +1554,109 @@ exit 0
     let argv = std::fs::read_to_string(&ran).unwrap();
     assert!(argv.contains("--resume\n0e1-own"), "{argv}");
 }
+
+/// Item 1304 follow-up (full review 2026-12-16, M1): a chat compacted in
+/// place has no saved session until its next reply. A new thread started
+/// from its brief (`Fresh`); that thread's follow-up continues the thread's
+/// own session and a child thread branches from its parent aside — neither
+/// needs the chat's session. Before, both came back `None` ("send a message
+/// first") on the Mac and on Away, and only the thread's first question ran.
+/// A fork of the chat's tip still needs the chat's session.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_thread_on_a_chat_compacted_in_place_takes_its_follow_up() {
+    use crate::agent::aside_pin::{self, AsidePin};
+    let dir = std::env::temp_dir().join(format!("nightloom-1304m1-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let argv = dir.join("argv");
+    let body = format!(
+        r##"printf '%s\n' "$@" > '{argv}'
+printf '%s\n' '{{"type":"system","subtype":"init","cwd":"x","tools":[],"mcp_servers":[],"model":"claude-haiku-4-5","permissionMode":"default","session_id":"thread-1"}}'
+read -r line
+printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"ok","session_id":"thread-1","stop_reason":"end_turn","usage":{{"input_tokens":1,"output_tokens":1}}}}'
+cat >/dev/null
+"##,
+        argv = argv.display()
+    );
+    let mut s = AgentSpec::new(&dir);
+    s.binary = stand_in(&dir, &body);
+    s.resume = None;
+    let agent = ClaudeCodeAgent::new(s.clone());
+    let cancel = CancellationToken::new();
+    let args = || std::fs::read_to_string(&argv).unwrap();
+    let resumed = |a: &str| {
+        let lines: Vec<&str> = a.lines().collect();
+        lines
+            .iter()
+            .position(|l| *l == "--resume")
+            .map(|i| lines[i + 1].to_string())
+    };
+    for (pin, want, forked) in [
+        (
+            AsidePin::Continue {
+                session: "thread-1".into(),
+            },
+            "thread-1",
+            false,
+        ),
+        (
+            AsidePin::Start {
+                from: Some("parent-1".into()),
+                at: None,
+            },
+            "parent-1",
+            true,
+        ),
+    ] {
+        let out = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            agent.ask_aside_pinned(
+                "and then?".into(),
+                None,
+                None,
+                None,
+                &pin,
+                None,
+                None,
+                &cancel,
+                &mut |_| {},
+            ),
+        )
+        .await
+        .unwrap()
+        .expect("asked, though the chat has no session")
+        .expect("answered");
+        assert_eq!(out.session_id.as_deref(), Some("thread-1"));
+        let a = args();
+        assert_eq!(resumed(&a).as_deref(), Some(want), "{a}");
+        assert_eq!(a.lines().any(|l| l == "--fork-session"), forked, "{a}");
+        assert!(!a.lines().any(|l| l == "--no-session-persistence"), "{a}");
+        // The keep-warm and cache-print specs follow the same rule.
+        assert!(aside_pin::sent_spec(&s, None, None, None, &pin).is_some());
+    }
+    assert!(aside_pin::followup_spec(&s, None, None, "thread-1").is_some());
+    // A fork of the chat's tip, or the legacy aside, still needs it.
+    let tip = AsidePin::Start {
+        from: None,
+        at: None,
+    };
+    for pin in [tip, AsidePin::Legacy] {
+        assert!(
+            agent
+                .ask_aside_pinned(
+                    "q".into(),
+                    None,
+                    None,
+                    None,
+                    &pin,
+                    None,
+                    None,
+                    &cancel,
+                    &mut |_| {}
+                )
+                .await
+                .is_none()
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

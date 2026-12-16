@@ -203,6 +203,11 @@ pub fn scrub_event(scrub: &crate::secret::Scrub, event: TurnEvent) -> TurnEvent 
             content: scrub.text(&content),
             is_error,
         },
+        // Full review 2026-12-16, S3: the model's own compaction may restate
+        // a value; an aside's goes to the phone too (item 1297a).
+        TurnEvent::Compacted { summary } => TurnEvent::Compacted {
+            summary: scrub.text(&summary),
+        },
         other => other,
     }
 }
@@ -749,6 +754,31 @@ mod tests {
         );
         assert!(!shown.contains("fake-secret"), "{shown}");
         assert!(shown.contains("[secret TOKEN]"), "{shown}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Full review 2026-12-16, S3: the model's own compaction summary is
+    /// scrubbed of a value he typed — an aside's goes to the phone.
+    #[test]
+    fn a_compaction_summary_is_scrubbed_of_typed_secrets() {
+        let (dir, _) = temp_forks("scrub-compacted");
+        let store = crate::secret::Store::at(dir.join("s"));
+        store.put("c", "TOKEN", "fake-secret-value-s3").unwrap();
+        let scrub = crate::secret::Scrub::default();
+        scrub.add(store.get("c", "TOKEN").unwrap());
+        let out = scrub_event(
+            &scrub,
+            TurnEvent::Compacted {
+                summary: "he gave fake-secret-value-s3 for the login".into(),
+            },
+        );
+        match out {
+            TurnEvent::Compacted { summary } => {
+                assert!(!summary.contains("fake-secret-value-s3"), "{summary}");
+                assert!(summary.contains("for the login"), "{summary}");
+            }
+            other => panic!("{other:?}"),
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

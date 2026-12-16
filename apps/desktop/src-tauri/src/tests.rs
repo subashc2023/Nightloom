@@ -64,41 +64,12 @@ fn a_mac_asides_compaction_is_told_to_the_phone() {
     );
 }
 
-/// The variant names of `TurnEvent`, read from its source: the enum is
-/// `#[non_exhaustive]` in another crate, so no `match` here can be made to
-/// fail on a new variant; its source can (item 1297a).
-fn turn_event_variants() -> Vec<String> {
-    let src = include_str!("../../../../crates/nightloom-service/src/turn.rs");
-    let start = src
-        .find("pub enum TurnEvent {")
-        .expect("TurnEvent in turn.rs");
-    let body = &src[start..];
-    let end = body.find("\n}\n").expect("the enum's closing brace");
-    body[..end]
-        .lines()
-        .filter_map(|l| {
-            let name = l.strip_prefix("    ")?;
-            if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
-                return None;
-            }
-            let name: String = name
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric())
-                .collect();
-            Some(name)
-        })
-        .collect()
-}
-
-/// Item 1297a (the 1297 audit's blind spot): every `TurnEvent` the chat
-/// gets either reaches an aside too or has a row in `ASIDE_NOT_FORWARDED`
-/// saying why. Before, `aside_drawn` dropped eleven of them silently and
-/// the aside lacked the chat's retry line, still-running line and notices.
+/// Item 1297a (the 1297 audit's blind spot): the chat's live lines reach
+/// an aside too. Which event goes where is an exhaustive match in
+/// `nightloom_service::aside_route` (full review 2026-12-16, S1: this test
+/// read `turn.rs` and `aside.rs` as text before).
 #[test]
-fn every_turn_event_reaches_an_aside_or_says_why() {
-    let variants = turn_event_variants();
-    // 23 on 2026-12-15 (the audit's "24" was a miscount).
-    assert!(variants.len() >= 23, "read {variants:?}");
+fn the_chats_live_lines_reach_an_aside() {
     let s = || String::from("x");
     let forwarded: Vec<(&str, TurnEvent)> = vec![
         ("ThinkingDelta", TurnEvent::ThinkingDelta { text: s() }),
@@ -169,44 +140,6 @@ fn every_turn_event_reaches_an_aside_or_says_why() {
     ];
     for (name, e) in &forwarded {
         assert!(aside_drawn(e), "{name} is meant to reach an aside");
-    }
-    // Variants whose fields this test does not build: forwarded by name,
-    // checked against `aside_drawn`'s own source below.
-    let by_source = [
-        "ToolResult",
-        "ToolDenied",
-        "SubagentStatus",
-        "MessageDelivered",
-        "Compacted",
-    ];
-    let drawn_src = include_str!("commands/aside.rs");
-    let drawn_src = &drawn_src[drawn_src
-        .find("pub(crate) fn aside_drawn")
-        .expect("aside_drawn")..];
-    let drawn_src = &drawn_src[..drawn_src.find("\n}\n").expect("its end")];
-    for name in by_source {
-        assert!(
-            drawn_src.contains(&format!("TurnEvent::{name} ")),
-            "{name} is meant to reach an aside"
-        );
-    }
-    for v in &variants {
-        let fwd = forwarded.iter().any(|(n, _)| n == v) || by_source.contains(&v.as_str());
-        let exempt = ASIDE_NOT_FORWARDED.iter().find(|(n, _)| n == v);
-        assert!(
-            fwd ^ exempt.is_some(),
-            "TurnEvent::{v}: forward it to asides in `aside_drawn` (and draw it in `asideTurnEvent`), \
-             or add a row to `ASIDE_NOT_FORWARDED` saying why it is the chat's alone"
-        );
-        if let Some((_, why)) = exempt {
-            assert!(!why.trim().is_empty(), "{v}: say why");
-        }
-    }
-    for (n, _) in ASIDE_NOT_FORWARDED {
-        assert!(
-            variants.iter().any(|v| v == n),
-            "{n} is no longer a TurnEvent"
-        );
     }
 }
 

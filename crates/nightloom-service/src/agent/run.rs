@@ -690,27 +690,27 @@ impl ClaudeCodeAgent {
         cancel: &CancellationToken,
         on_event: &mut (dyn FnMut(TurnEvent) + Send),
     ) -> Option<Result<AgentOutcome, AgentError>> {
-        // Item 1304: a fresh pin needs no chat session to fork (a chat
-        // compacted in place, no reply since); every other pin does.
-        let mut spec = match pin {
-            super::aside_pin::AsidePin::Fresh if self.spec.resume.is_none() => {
-                let mut spec = self.spec.fresh_aside_with(model, effort);
-                if let Some(seat) = seat {
-                    spec.seat_aside(seat);
-                }
-                spec
-            }
-            _ => self.aside_spec(model, effort, seat)?,
-        };
+        // Item 1304: a pin that names its own session (a fresh one, the
+        // thread's own, a parent aside's branch) needs no chat session — a
+        // chat compacted in place has none until its next reply; only a
+        // fork of the chat's tip does ([`super::aside_pin::pinned_spec`]).
+        let mut spec = super::aside_pin::pinned_spec(&self.spec, model, effort, pin)?;
+        if let Some(seat) = seat {
+            spec.seat_aside(seat);
+        }
         spec.pin_aside(pin);
         // Item 766 (merge round T review, 2026-11-17): the aside's card is
         // a live view like the window's — its deltas are held and scrubbed
         // as the turn's are, and its final text too. Before, the caller
         // joined the raw deltas into the answer it showed and kept.
         let mut hold = crate::secret::DeltaHold::new(self.scrub.clone());
+        // Full review 2026-12-16, S3: its calls, results and compaction are
+        // scrubbed too, as a helper's tail is (`cross_tail::scrub_event`) —
+        // they reach the window, and the phone (item 1297a).
+        let scrub = self.scrub.clone();
         let mut held = |e: TurnEvent| {
             for shown in hold.pass(&e) {
-                on_event(shown);
+                on_event(super::cross_tail::scrub_event(&scrub, shown));
             }
         };
         // Item 1192d: the fork keeps no session file, so the screenshots its
