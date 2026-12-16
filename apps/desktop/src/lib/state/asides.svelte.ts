@@ -24,6 +24,7 @@ import { deliveredNotice } from "../midTurn";
 import { type Segment, app, closeThinking, applyToSegments, chatNameFor } from "../state.svelte";
 import { findCall } from "./segments.svelte";
 import { applyLiveNotice, contentArrived, subagentSpawnNotice } from "./liveNotices";
+import { markRetryStopping } from "../retryLine";
 import { limitPauseFrom, type LimitPause } from "../limit";
 import { addToast } from "./toasts.svelte";
 import { isMiss, lastPrompt, missToastFor } from "../cacheCost";
@@ -1503,9 +1504,16 @@ export function stopAside(a: Aside): void {
   if (!t) return;
   // Item 1297 (#10): pressed, its Stop stays pressed ("Stopping…") until the exchange's process has ended.
   if (asideRuns.has(t.seq) && asideStops[t.seq] === undefined) asideStops[t.seq] = performance.now();
-  void api.cancelAside(t.seq).catch(() => {});
+  // Full review (mac-ui #5): the Stop's own call failed — the button is a Stop again (the chat's `releaseStop`), so a
+  // hung ask never leaves the box with a pressed Stop and no Send.
+  const seq = t.seq;
+  void api.cancelAside(seq).catch(() => {
+    delete asideStops[seq];
+  });
   t.cancelled = true;
   if (t.segments) closeThinking(t.segments);
+  // Full review (mac-ui nit 7): a retry line says "stopping" from here, as the chat's does (item 441).
+  markRetryStopping(t.segments);
 }
 
 /** Item 1297 (#10): exchanges whose ask is awaited now (`runAside`), and when his Stop was pressed on one
