@@ -351,6 +351,94 @@ pub fn rows_with_away(
     out
 }
 
+/// Item 1317: the phone's limit card (`PhoneAsideLimit` in `asidePhone.ts`)
+/// from a limit pause the Mac stored on an exchange (`asides.ts`
+/// `LimitPause`: ms times). `resume_at` is null: the Mac's own continuation
+/// is the Mac's, and this server does not hold it. `None` when malformed.
+pub fn mac_limit_card(chat: &str, limit: &serde_json::Value) -> Option<serde_json::Value> {
+    use serde_json::{Value, json};
+    let text = limit.get("text").and_then(Value::as_str)?;
+    let secs = |k: &str| {
+        limit
+            .get(k)
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(|v| (v / 1000.0).floor() as i64)
+    };
+    let list = |k: &str| {
+        limit
+            .get(k)
+            .filter(|v| v.is_array())
+            .cloned()
+            .unwrap_or_else(|| json!([]))
+    };
+    Some(json!({
+        "chat": limit.get("session").and_then(Value::as_str).unwrap_or(chat),
+        "resets_at": secs("resetsAtMs"),
+        "window": limit.get("window").and_then(Value::as_str),
+        "text": text,
+        "resume_at": null,
+        "paused_at": secs("hitAtMs"),
+        "subagents": list("subagents"),
+        "agents": list("agents"),
+    }))
+}
+
+/// Item 1317: the limit card on each open thread's last exchange the usage
+/// limit stopped, as the Mac's rows carry it (`remoteHandlers.ts`
+/// `asideRows`, full review should-fix 2) — so a phone reload on this
+/// server shows the card, not a bare stopped answer. `away_card` is this
+/// server's own continuation for a thread (by its key), when the limit
+/// stopped an exchange asked here; else the Mac's stored pause on the
+/// thread's last exchange, when that exchange is the Mac's. Nothing for an
+/// exchange still answering or one he stopped.
+pub fn attach_limit_cards(
+    rows: &mut [serde_json::Value],
+    mac: Option<&serde_json::Value>,
+    view: &[ViewThread],
+    chat: &str,
+    away_card: impl Fn(&str) -> Option<serde_json::Value>,
+) {
+    use serde_json::Value;
+    let mac_open: Vec<&Value> = mac
+        .and_then(|d| d.get("open"))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().collect())
+        .unwrap_or_default();
+    for thread in view {
+        let Some(last) = thread.turns.last() else {
+            continue;
+        };
+        if last.asking || last.cancelled || !last.listed {
+            continue;
+        }
+        let from_away = thread.away_key.as_deref().and_then(&away_card);
+        let card = from_away.or_else(|| {
+            let uid = thread.mac_uid.as_deref()?;
+            let t = mac_open
+                .iter()
+                .find(|t| t.get("uid").and_then(Value::as_str) == Some(uid))?;
+            let turns = turns_of(t);
+            // Only when the thread's last exchange is the Mac's own.
+            if turns.len() != thread.turns.len() {
+                return None;
+            }
+            let limit = turns.last()?.get("limit").filter(|l| l.is_object())?;
+            mac_limit_card(chat, limit)
+        });
+        let Some(card) = card else {
+            continue;
+        };
+        let n = Value::from(thread.number);
+        if let Some(row) = rows.iter_mut().rev().find(|r| {
+            r.get("open").and_then(Value::as_bool) == Some(true) && r.get("thread") == Some(&n)
+        }) && let Some(obj) = row.as_object_mut()
+        {
+            obj.insert("limit".into(), card);
+        }
+    }
+}
+
 // ---- Item 1044, phase 2: the away server's own threads ----
 
 /// `<chat ask dir>/away-asides.json` on the Mac: the away server's
@@ -2230,5 +2318,81 @@ mod away_pin_tests {
         assert_eq!((c.base_at.as_deref(), c.sync), (Some("u-7"), Some(4)));
         assert_eq!(AwayCli::of_mac(Some(&serde_json::json!({"cli": {}}))), None);
         assert_eq!(AwayCli::of_mac(Some(&serde_json::json!({}))), None);
+    }
+}
+
+#[cfg(test)]
+mod limit_cards_1317 {
+    use super::*;
+    use serde_json::json;
+
+    fn mac_doc(limit: bool) -> serde_json::Value {
+        let mut last = json!({"question": "go on", "answer": "part", "cancelled": false});
+        if limit {
+            last["limit"] = json!({
+                "session": "chat-1", "resetsAtMs": 1_900_000_000_000_i64, "window": "five_hour",
+                "text": "You've hit your limit", "subagents": ["t9"], "hitAtMs": 1_899_990_000_000_i64,
+                "agents": [{"tool_use_id": "t9", "agent_id": "a9", "description": "scan", "status": "running"}],
+            });
+        }
+        json!({
+            "open": [
+                {"uid": "u1", "turns": [{"question": "first", "answer": "one"}, last]},
+                {"uid": "u2", "turns": [{"question": "other", "answer": "fine"}]},
+            ],
+            "past": [],
+        })
+    }
+
+    #[test]
+    fn a_mac_stopped_exchange_carries_its_card_after_a_reload() {
+        let mac = mac_doc(true);
+        let away = AwayDoc::default();
+        let mut rows = rows_with_away(Some(&mac), &away, &Default::default());
+        let view = open_view(Some(&mac), &away);
+        attach_limit_cards(&mut rows, Some(&mac), &view, "chat-1", |_| None);
+        let carded: Vec<_> = rows.iter().filter(|r| r.get("limit").is_some()).collect();
+        assert_eq!(carded.len(), 1, "{rows:?}");
+        let r = carded[0];
+        assert_eq!(r["thread"], 1);
+        assert_eq!(r["question"], "go on");
+        let l = &r["limit"];
+        assert_eq!(l["chat"], "chat-1");
+        assert_eq!(l["resets_at"], 1_900_000_000);
+        assert_eq!(l["paused_at"], 1_899_990_000);
+        assert_eq!(l["window"], "five_hour");
+        assert_eq!(l["resume_at"], serde_json::Value::Null);
+        assert_eq!(l["agents"][0]["agent_id"], "a9");
+    }
+
+    #[test]
+    fn no_card_without_a_pause_and_the_away_entry_wins() {
+        let mac = mac_doc(false);
+        let away = AwayDoc::default();
+        let mut rows = rows_with_away(Some(&mac), &away, &Default::default());
+        let view = open_view(Some(&mac), &away);
+        attach_limit_cards(&mut rows, Some(&mac), &view, "chat-1", |_| None);
+        assert!(rows.iter().all(|r| r.get("limit").is_none()), "{rows:?}");
+        // This server's own continuation for a thread (by its key) is its card.
+        let mut view = view;
+        view[1].away_key = Some("k2".into());
+        attach_limit_cards(&mut rows, Some(&mac), &view, "chat-1", |k| {
+            (k == "k2").then(|| json!({"chat": "chat-1", "resume_at": 5}))
+        });
+        let carded: Vec<_> = rows.iter().filter(|r| r.get("limit").is_some()).collect();
+        assert_eq!(carded.len(), 1);
+        assert_eq!(carded[0]["thread"], 2);
+        assert_eq!(carded[0]["limit"]["resume_at"], 5);
+    }
+
+    #[test]
+    fn a_stopped_or_answering_exchange_carries_none() {
+        let mut mac = mac_doc(true);
+        mac["open"][0]["turns"][1]["cancelled"] = json!(true);
+        let away = AwayDoc::default();
+        let mut rows = rows_with_away(Some(&mac), &away, &Default::default());
+        let view = open_view(Some(&mac), &away);
+        attach_limit_cards(&mut rows, Some(&mac), &view, "chat-1", |_| None);
+        assert!(rows.iter().all(|r| r.get("limit").is_none()));
     }
 }

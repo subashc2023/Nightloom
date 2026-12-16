@@ -2353,6 +2353,63 @@ impl ServeHost {
                 .clone()
         };
         let none = || "the usage limit did not stop that aside's last answer".to_string();
+        // Item 1317: the card on a thread whose last exchange the Mac asked
+        // (its stored pause): this server holds no continuation for it, so
+        // Continue sends the pause's message into the thread once the window
+        // has reset; before then it says when.
+        let held_here = key.as_ref().is_some_and(|k| {
+            lock(&self.aside_resumes)
+                .get(&(chat.to_string(), k.clone()))
+                .is_some_and(|w| w.resume.why == "limit")
+        });
+        if !held_here {
+            let card = {
+                let _file = lock(&self.asides.file);
+                let doc = self.aside_doc(chat, persist);
+                let view = crate::aside_store::open_view(mac, &doc);
+                let mut rows = vec![serde_json::json!({"open": true, "thread": n})];
+                crate::aside_store::attach_limit_cards(&mut rows, mac, &view, chat, |_| None);
+                rows.pop().and_then(|r| r.get("limit").cloned())
+            };
+            if let Some(card) = card {
+                let resets = card.get("resets_at").and_then(serde_json::Value::as_i64);
+                if let Some(r) = resets.filter(|r| r + RESUME_MARGIN_SECS > now_secs()) {
+                    let at = chrono::DateTime::from_timestamp(r + RESUME_MARGIN_SECS, 0)
+                        .map(|d| {
+                            d.with_timezone(&chrono::Local)
+                                .format("%-I:%M %p")
+                                .to_string()
+                        })
+                        .unwrap_or_default();
+                    return Err(format!(
+                        "the usage window has not reset yet — Continue sends it from {at}"
+                    ));
+                }
+                let agents: Vec<crate::agent::StoppedAgent> = card
+                    .get("agents")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .map(|x| {
+                                let f = |k: &str| {
+                                    x.get(k)
+                                        .and_then(serde_json::Value::as_str)
+                                        .unwrap_or_default()
+                                        .to_string()
+                                };
+                                crate::agent::StoppedAgent {
+                                    tool_use_id: f("tool_use_id"),
+                                    agent_id: f("agent_id"),
+                                    description: f("description"),
+                                    status: f("status"),
+                                }
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                return Ok(Err(resume_message(&agents)));
+            }
+        }
         let k = (chat.to_string(), key.ok_or_else(none)?);
         let held = AsideStarted {
             chat: chat.to_string(),
@@ -3758,6 +3815,17 @@ impl Host for ServeHost {
         // composer's), and the main-chat replies it could add — the
         // sheet's "add main chat updates" tick shows only when there are.
         let view = crate::aside_store::open_view(mac.as_ref(), &away);
+        // Item 1317: an open thread's last exchange the usage limit stopped
+        // carries its card, as the Mac's rows do (a phone reload keeps it).
+        {
+            let waits = lock(&self.aside_resumes);
+            crate::aside_store::attach_limit_cards(&mut rows, mac.as_ref(), &view, &id, |k| {
+                waits
+                    .get(&(id.clone(), k.to_string()))
+                    .filter(|w| w.resume.why == "limit")
+                    .and_then(|w| w.resume.phone_limit())
+            });
+        }
         if let Some(next) = crate::aside_store::composer_thread(&view) {
             let sync = next
                 .away_key
