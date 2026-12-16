@@ -7,6 +7,9 @@
    * Reply into the step. His changes: full width (its edges are the thinking block's; ~~the email card's 680 px cap
    * and a 12 px inset~~ made it stop short on a wide page), and B's line. One component for the Mac's chat and aside
    * and the phone's chat and aside (asides mirror the main chat). Motion is Jarvis-only and none under reduced motion.
+   * Item 1285b (his review: the phone's card "looks kind of packed … way too much stuff going on in that small ass
+   * box"): `compact` (the phone) is one line — the lit top edge, the step's name (no mark, no BACKGROUND tag), the amber clock, Stop as an icon —
+   * and B's stations become one thin line along the bottom edge with the packet running along it.
    */
   import Icon from "./Icon.svelte";
   import { tip } from "./tip";
@@ -17,12 +20,15 @@
     w,
     now = undefined,
     where = "chat",
+    compact = false,
     onstop,
   }: {
     w: CommandWait;
     /** The caller's clock (ms); without one the card ticks its own, each second. */
     now?: number;
     where?: "chat" | "aside";
+    /** The phone's one-line form (item 1285b). */
+    compact?: boolean;
     onstop?: () => void;
   } = $props();
 
@@ -79,27 +85,39 @@
   }
 </script>
 
-<div class="bw dcr {where}" role="status" aria-label="Waiting on {w.label}{more} in the background" data-bg-wait out:leave>
-  <i class="bw-run" aria-hidden="true"></i>
-  <div class="bw-row">
-    <span class="dcr-mark bw-mark"><Icon name="term" size={11} /></span>
-    <span class="bw-k">Background</span>
-    <span class="bw-label" use:tip={w.command || w.label}>{w.label}{more}</span>
-    <button type="button" class="bw-stop" use:tip={stopTip} onclick={() => onstop?.()}><Icon name="stop" size={10} />Stop</button>
+{#if compact}
+  <div class="bw dcr {where} compact" role="status" aria-label="Waiting on {w.label}{more} in the background" data-bg-wait out:leave>
+    <i class="bw-run" aria-hidden="true"></i>
+    <div class="bw-row">
+      <span class="bw-label">{w.label}{more}</span>
+      <span class="bw-clock" use:tip={tipText}>{clock}</span>
+      <button type="button" class="bw-stop icon" aria-label="Stop" use:tip={stopTip} onclick={() => onstop?.()}><Icon name="stop" size={11} /></button>
+    </div>
+    <i class="bw-track" aria-hidden="true"></i>
   </div>
-  <div class="bw-bus" bind:this={busEl} style:--from="{from}px" style:--to="{to}px">
-    <i class="bw-line" aria-hidden="true"></i>
-    <i class="bw-packet" aria-hidden="true"></i>
-    <span class="bw-stn done" bind:this={replyEl}><span class="bw-lab"><b>1</b>Reply</span><i class="bw-node" aria-hidden="true"></i></span>
-    <span class="bw-arrow" aria-hidden="true">→</span>
-    <span class="bw-stn step" bind:this={stepEl} use:tip={tipText}
-      ><span class="bw-lab"><b>2</b>Running<em class="bw-clock">{clock}</em></span><i class="bw-node" aria-hidden="true"></i></span
-    >
-    <span class="bw-arrow" aria-hidden="true">→</span>
-    <span class="bw-stn next"><span class="bw-lab"><b>3</b>Goes on</span><i class="bw-node" aria-hidden="true"></i></span>
-    <span class="bw-since">since {started}</span>
+{:else}
+  <div class="bw dcr {where}" role="status" aria-label="Waiting on {w.label}{more} in the background" data-bg-wait out:leave>
+    <i class="bw-run" aria-hidden="true"></i>
+    <div class="bw-row">
+      <span class="dcr-mark bw-mark"><Icon name="term" size={11} /></span>
+      <span class="bw-k">Background</span>
+      <span class="bw-label" use:tip={w.command || w.label}>{w.label}{more}</span>
+      <button type="button" class="bw-stop" use:tip={stopTip} onclick={() => onstop?.()}><Icon name="stop" size={10} />Stop</button>
+    </div>
+    <div class="bw-bus" bind:this={busEl} style:--from="{from}px" style:--to="{to}px">
+      <i class="bw-line" aria-hidden="true"></i>
+      <i class="bw-packet" aria-hidden="true"></i>
+      <span class="bw-stn done" bind:this={replyEl}><span class="bw-lab"><b>1</b>Reply</span><i class="bw-node" aria-hidden="true"></i></span>
+      <span class="bw-arrow" aria-hidden="true">→</span>
+      <span class="bw-stn step" bind:this={stepEl} use:tip={tipText}
+        ><span class="bw-lab"><b>2</b>Running<em class="bw-clock">{clock}</em></span><i class="bw-node" aria-hidden="true"></i></span
+      >
+      <span class="bw-arrow" aria-hidden="true">→</span>
+      <span class="bw-stn next"><span class="bw-lab"><b>3</b>Goes on</span><i class="bw-node" aria-hidden="true"></i></span>
+      <span class="bw-since">since {started}</span>
+    </div>
   </div>
-</div>
+{/if}
 
 <style>
   /* The card: the email card's lit-edge ground (`.dcr`), slim, and full width — no 680 px cap, no inset, so its
@@ -297,6 +315,41 @@
     }
   }
 
+  /* ---------- compact: the phone's one line (item 1285b) ---------- */
+  .bw.dcr.compact {
+    padding: 3px 6px 6px 10px;
+  }
+  .compact .bw-row {
+    gap: 8px;
+    min-height: 32px;
+  }
+  .compact .bw-label {
+    font-size: 12.5px;
+  }
+  .compact .bw-clock {
+    font-size: 12.5px;
+    margin: 0;
+  }
+  /* Stop as an icon: a 30 px square, the same danger edge, for a thumb. */
+  .bw-stop.icon {
+    width: 30px;
+    height: 30px;
+    min-height: 0;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+  }
+  /* B's line, reduced: one thin dashed line along the bottom edge; the packet runs along all of it. */
+  .bw-track {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 3px;
+    height: 1px;
+    background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--sig) 35%, transparent) 0 6px, transparent 6px 12px);
+    overflow: hidden;
+  }
+
   /* In an aside the card shows once, under the answer beside the aside's own Stop (AsideTranscript), not also in
      the answer's trace (today showed the wait twice). */
   :global(.of-aside) .bw.chat {
@@ -335,6 +388,18 @@
       box-shadow: 0 0 8px var(--accent);
       pointer-events: none;
       animation: bw-busloop 1800ms cubic-bezier(0.5, 0, 0.5, 1) infinite;
+    }
+    :global(:root:not([data-layout="classic"])) .bw .bw-track::after {
+      content: "";
+      position: absolute;
+      top: -1px;
+      left: 0;
+      width: 28px;
+      height: 3px;
+      border-radius: 2px;
+      background: linear-gradient(90deg, transparent, var(--accent-ink));
+      box-shadow: 0 0 8px var(--accent);
+      animation: bw-trackloop 2200ms cubic-bezier(0.5, 0, 0.5, 1) infinite;
     }
     :global(:root:not([data-layout="classic"])) .bw .bw-stn.step .bw-node {
       animation: bw-breathe 1800ms ease-in-out infinite;
@@ -386,6 +451,22 @@
     }
     100% {
       left: var(--to, 34%);
+      opacity: 0;
+    }
+  }
+  @keyframes bw-trackloop {
+    0% {
+      left: -28px;
+      opacity: 0;
+    }
+    15% {
+      opacity: 1;
+    }
+    85% {
+      opacity: 1;
+    }
+    100% {
+      left: 100%;
       opacity: 0;
     }
   }

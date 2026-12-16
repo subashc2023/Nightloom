@@ -770,9 +770,12 @@ async function runAside(
   if (told) tellPhoneAside(phoneAsideStart(told.chat, told.thread, turn));
   // Item 1134: a restart (`joinAsideAsking`) asks again as this was asked.
   if (council) askedCouncil.set(turn.seq, council);
+  asideRuns.add(turn.seq);
   try {
     await runAsideInner(turn, sent, thread, chips, council, live, pin, host);
   } finally {
+    asideRuns.delete(turn.seq);
+    delete asideStops[turn.seq];
     askedCouncil.delete(turn.seq);
     if (told) tellPhoneAside(phoneAsideEnd(told.chat, told.thread, turn.seq, live()));
   }
@@ -1481,9 +1484,23 @@ export function joinAsideQuestions(first: string, then: string): string {
 export function stopAside(a: Aside): void {
   const t = asideAsking(a);
   if (!t) return;
+  // Item 1297 (#10): pressed, its Stop stays pressed ("Stopping…") until the exchange's process has ended.
+  if (asideRuns.has(t.seq) && asideStops[t.seq] === undefined) asideStops[t.seq] = performance.now();
   void api.cancelAside(t.seq).catch(() => {});
   t.cancelled = true;
   if (t.segments) closeThinking(t.segments);
+}
+
+/** Item 1297 (#10): exchanges whose ask is awaited now (`runAside`), and when his Stop was pressed on one
+ *  (`performance.now()`), until its ask returns. */
+const asideRuns = new Set<number>();
+const asideStops = $state<Record<number, number>>({});
+
+/** Item 1297 (#10): when his Stop on the thread's newest exchange was pressed, while its process still runs; null
+ *  otherwise — the aside's Stop is the chat's pressed "Stopping…" until then (item 466). */
+export function asideStoppingSince(a: Pick<Aside, "turns"> | null | undefined): number | null {
+  const t = a?.turns[a.turns.length - 1];
+  return t ? (asideStops[t.seq] ?? null) : null;
 }
 
 /**

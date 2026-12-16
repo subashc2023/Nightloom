@@ -1,15 +1,14 @@
 <script lang="ts">
   import { silentLabel } from "./silentHelper";
   import { tip } from "./tip";
-  import { app, currentTodos, openChatSubagents } from "./state.svelte";
+  import { app, currentTodos, openChatSubagents, type Aside } from "./state.svelte";
+  import { asideAgents, asideTodos } from "./asideAgents";
   import { allRunning } from "./running.svelte";
   import { openTasksOn } from "./tasksFocus.svelte";
   import { helperRows } from "./railTasks";
 
   // Projected from the log rather than tracked separately, so the panel and
   // the copy the model sees in its sidecar can never drift apart.
-  const todos = $derived(currentTodos());
-  const done = $derived(todos.filter((t) => t.status === "completed").length);
 
   const mark = (status: string) =>
     status === "completed" ? "✓" : status === "in_progress" ? "▸" : "○";
@@ -19,8 +18,13 @@
      *  the list as drawn (f4x-chat.png): done ticked green, the step under
      *  way in the signal blue, the rest dim. */
     column?: boolean;
+    /** Item 1297 (#12): the aside this panel is beside — its to-do list and its helpers, not the chat's. */
+    aside?: Aside | null;
   }
-  let { column = false }: Props = $props();
+  let { column = false, aside = null }: Props = $props();
+  // Item 1297 (#12): beside an aside, the aside's own list (its answers' TodoWrite) and its own helpers.
+  const todos = $derived(aside ? asideTodos(aside.turns) : currentTodos());
+  const done = $derived(todos.filter((t) => t.status === "completed").length);
 
   /**
    * Item 600: this chat's helpers beside its to-do list — every subagent,
@@ -29,8 +33,8 @@
    * tasks panel does.
    */
   let now = $state(Date.now());
-  const subs = $derived(column ? openChatSubagents() : []);
-  const runs = $derived(column ? allRunning(now) : []);
+  const subs = $derived(column ? (aside ? asideAgents(aside.turns, app.subagents).rows : openChatSubagents()) : []);
+  const runs = $derived(column && !aside ? allRunning(now) : []);
   const helpers = $derived(helperRows(subs, runs, app.activeSessionId, now));
   $effect(() => {
     if (!column || helpers.running === 0) return;
@@ -68,7 +72,7 @@
     {/if}
     {#if helpers.rows.length > 0}
       {#if todos.length > 0}<div class="tsub">Helpers</div>{/if}
-      <ul class="thelp" aria-label="This chat's helpers">
+      <ul class="thelp" aria-label={aside ? "This aside's helpers" : "This chat's helpers"}>
         {#each helpers.rows as h (h.id)}
           <li class={h.state}>
             <button

@@ -77,7 +77,7 @@
           unit={T.limit ? `of ${shortTokens(T.limit)}` : T.used != null ? "window unknown" : ""}
           label={T.used != null
             ? `Context ${(T.liveCtx && T.liveCtx.estimate > 0) || T.est ? "about " : ""}${T.used.toLocaleString()} tokens${T.limit ? ` of ${T.limit.toLocaleString()}` : ""}${T.liveCtx && T.liveCtx.estimate > 0 ? ", estimated since the last step" : ""}${T.est ? ", estimated" : ""}`
-            : "Context: no reading yet"}
+            : T.est === "pending" ? "Context: measured on the next reply" : "Context: no reading yet"}
         />
         </div>
       </div>
@@ -89,13 +89,10 @@
         {/if}
         {#if T.est}
           <!-- Item 639: an aside that kept no tokens — its figure is estimated, and says from what. -->
-          <div
-            class="dk est"
-            use:tip={T.est === "chat"
-              ? "Estimated: this aside kept no token counts (answered before Nov 11), so the figure is the chat's last context reading plus the thread's text (characters ÷ 4)"
-              : "Estimated, a floor: no token counts kept and no reading of the chat's context yet, so only the thread's text (characters ÷ 4)"}
-          >
-            <i class="e"></i><span>Estimated</span><b>{T.est === "chat" ? "chat + thread" : "thread only"}</b>
+          <!-- Item 1300: ~~"thread only" (a floor: the thread's text alone, "~15k" after a compaction)~~ — the measured
+               fixed prefix plus the thread or summary ("prefix + thread"), or no figure until the next reply. -->
+          <div class="dk est" data-est={T.est} use:tip={T.estTip}>
+            <i class="e"></i><span>Estimated</span><b>{T.est === "chat" ? "chat + thread" : T.est === "prefix" ? "prefix + thread" : "measured on the next reply"}</b>
           </div>
         {/if}
         {#if T.liveCtx}
@@ -110,16 +107,18 @@
             <i class="n"></i><span>Compaction</span><b>{T.compactRow}</b>
           </div>
         {/if}
-        {#if !T.aside && app.activeSessionId}
-          <!-- Item 915: the hand-off whenever he wants, at any fill. Not for asides: an aside has no hand-off. -->
+        {#if (!T.aside && app.activeSessionId) || (T.aside && T.asideChat && T.asideChat === app.activeSessionId)}
+          <!-- Item 915: the hand-off whenever he wants, at any fill. ~~Not for asides: an aside has no hand-off.~~
+               Item 1297 (#13): beside an aside it hands off the aside's chat (while that chat is the open one), as
+               Compact beside an aside compacts its chat. -->
           {@const block = handOffBlock()}
           <button
             class="hand"
             class:sending={T.handing && !app.busy}
             type="button"
             disabled={!!block}
-            use:tip={block ?? "Send the wrap-up now, at any fill.\nThe next chat starts small."}
-            onclick={(e) => T.handOff(e.currentTarget)}>Hand off now</button
+            use:tip={block ?? (T.aside ? "Send the chat's wrap-up now, at any fill.\nIts next chat starts small." : "Send the wrap-up now, at any fill.\nThe next chat starts small.")}
+            onclick={(e) => T.handOff(e.currentTarget)}>{T.aside ? "Hand off the chat" : "Hand off now"}</button
           >
         {/if}
         {#if T.ccShown}
@@ -376,16 +375,16 @@
       </section>
     {/if}
 
-    {#if !T.aside}
-      <section class="tasks">
-        <TaskPanel column />
-      </section>
-    {/if}
+    <!-- Item 1297 (#12): ~~`{#if !T.aside}`~~ — beside an aside, its own to-do list and helpers. -->
+    <section class="tasks">
+      <TaskPanel column aside={T.aside} />
+    </section>
   </aside>
 {:else}
   <aside class="rail" use:tabPlace={`rail:pop:classic:${T.tab}`}>
     <div class="tabs" role="tablist">
-      {#each T.aside ? T.TABS.filter((t) => t.id !== "tasks") : T.TABS as t (t.id)}
+      <!-- Item 1297 (#12): an aside's Tasks tab shows its own list (was left out, item 657). -->
+      {#each T.TABS as t (t.id)}
         <button
           role="tab"
           aria-selected={T.tab === t.id}
@@ -398,10 +397,10 @@
       {/each}
     </div>
 
-    {#if T.tab === "connection" || T.aside}
+    {#if T.tab === "connection"}
       <ProviderRail aside={T.aside} asideChat={T.asideChat} />
     {:else}
-      <TaskPanel />
+      <TaskPanel aside={T.aside} />
     {/if}
   </aside>
 {/if}

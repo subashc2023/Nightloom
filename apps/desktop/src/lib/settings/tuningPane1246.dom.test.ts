@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, tick, unmount } from "svelte";
 import type { Tuning } from "../api";
 
-const D: Tuning = { opus_floor: 150_000, fable_floor: 125_000, sonnet_never: true, openrouter_cap_usd: 2.5, openrouter_max_turns: 40, openrouter_model: "z-ai/glm-5.3", batch_cap_usd: 5 };
+const D: Tuning = { opus_floor: 175_000, fable_floor: 125_000, sonnet_never: true, openrouter_cap_usd: 2.5, openrouter_max_turns: 40, openrouter_model: "z-ai/glm-5.3", batch_cap_usd: 5 };
 const calls: { cmd: string; args: unknown }[] = [];
 let current: Tuning = { ...D };
 vi.mock("@tauri-apps/api/core", () => ({

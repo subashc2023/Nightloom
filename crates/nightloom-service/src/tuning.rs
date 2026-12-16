@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn the_defaults_are_todays_numbers() {
         let t = Tuning::default();
-        assert_eq!(t.opus_floor, 150_000);
+        assert_eq!(t.opus_floor, 175_000);
         assert_eq!(t.fable_floor, 125_000);
         assert!(t.sonnet_never);
         assert_eq!(t.cap_words(), "2.50");
@@ -351,17 +351,17 @@ mod tests {
         let d = dir("live");
         assert_eq!(
             load(Some(&d)).floor_for(Some("claude-opus-5-5")),
-            Some(150_000)
+            Some(175_000)
         );
         let t = Tuning {
-            opus_floor: 200_000,
+            opus_floor: 150_000,
             openrouter_max_turns: 12,
             ..Tuning::default()
         };
         save(&d, &t).unwrap();
         let now = load(Some(&d));
-        assert_eq!(now.floor_for(Some("claude-opus-5-5")), Some(200_000));
-        assert_eq!(now.floor_for(None), Some(200_000));
+        assert_eq!(now.floor_for(Some("claude-opus-5-5")), Some(150_000));
+        assert_eq!(now.floor_for(None), Some(150_000));
         assert_eq!(now.floor_for(Some("claude-fable-5-2")), Some(125_000));
         assert_eq!(now.openrouter_max_turns, 12);
         // Written by hand (another process, an editor): read the same way.
@@ -372,8 +372,8 @@ mod tests {
         .unwrap();
         let now = load(Some(&d));
         assert_eq!(now.floor_for(Some("claude-fable-5-2")), Some(90_000));
-        assert_eq!(now.floor_for(Some("claude-opus-5-5")), Some(150_000));
-        assert_eq!(now.floor_for(Some("claude-sonnet-5-5")), Some(150_000));
+        assert_eq!(now.floor_for(Some("claude-opus-5-5")), Some(175_000));
+        assert_eq!(now.floor_for(Some("claude-sonnet-5-5")), Some(175_000));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -486,7 +486,7 @@ mod tests {
         let d = dir("readerr");
         assert_eq!(read_error(Some(&d)), None);
         assert_eq!(read_error(None), None);
-        std::fs::write(d.join(FILE), r#"{"opus_floor": 200000}"#).unwrap();
+        std::fs::write(d.join(FILE), r#"{"opus_floor": 150000}"#).unwrap();
         assert_eq!(read_error(Some(&d)), None);
         std::fs::write(d.join(FILE), "{not json").unwrap();
         let e = read_error(Some(&d)).unwrap();
@@ -549,7 +549,7 @@ mod tests {
         )
         .unwrap();
         let t = load(Some(&d));
-        assert_eq!(t.opus_floor, 150_000);
+        assert_eq!(t.opus_floor, 175_000);
         assert_eq!(t.openrouter_max_turns, 30);
         assert_eq!(t.openrouter_cap_usd, 2.5);
         save(&d, &t).unwrap();
