@@ -16,7 +16,9 @@ export function numCols(head: string[], body: string[][]): boolean[] {
     let any = false;
     for (const r of body) {
       const v = r[c] ?? "";
-      if (v === "") continue;
+      // A formula not yet computed (item 1308: "=SUM(B2:B9)") is neither text nor number: it does not turn a
+      // number column into text.
+      if (v === "" || v.startsWith("=")) continue;
       if (num(v) === null) return false;
       any = true;
     }

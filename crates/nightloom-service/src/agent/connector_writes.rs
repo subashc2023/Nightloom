@@ -39,7 +39,7 @@ macro_rules! read_verbs {
 /// about ([`HOME_GATED_MATCHER`]) and every other refuses.
 macro_rules! nightloom_writes {
     () => {
-        "move_notes|make_note_folder|rename_note|update_reminders"
+        "move_notes|make_note_folder|rename_note|update_reminders|make_sheet"
     };
 }
 
@@ -551,6 +551,8 @@ pub const TABLE: &[(&str, &str, Class)] = {
         ("Nightloom", "mcp__nightloom__notion_read_page", R),
         ("Nightloom", "mcp__nightloom__list_notes", R),
         ("Nightloom", "mcp__nightloom__send_file", R),
+        // Item 1308: writes a file in his folder, as rename_note does.
+        ("Nightloom", "mcp__nightloom__make_sheet", W),
         ("Nightloom", "mcp__nightloom__mark_file", R),
         ("Nightloom", "mcp__nightloom__set_budget", R),
         ("Nightloom", "mcp__nightloom__send_feedback", R),

@@ -26,8 +26,11 @@ export const SENT_MARKER = "nightloom-sent-file: ";
  *  `mcp__<server>__send_file` is not Nightloom's, and a chip drawn from its
  *  result would point Open and Reveal wherever that server said. */
 export function isSendFile(name: string): boolean {
-  return name === "send_file" || name === "mcp__nightloom__send_file";
+  return SENDERS.has(name);
 }
+/** Item 1308: `make_sheet` writes a spreadsheet and sends it with `send_file`'s marker line, so its result is a sent
+ *  file too (the sheet card). Nightloom's own names only, as above. */
+const SENDERS = new Set(["send_file", "mcp__nightloom__send_file", "make_sheet", "mcp__nightloom__make_sheet"]);
 
 /** The file one result carries, or null for anything else. The marker
  *  must be the result's last non-empty line, as `result_text` writes it —
