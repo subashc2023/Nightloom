@@ -362,6 +362,13 @@ pub(crate) fn build_chat(
             chat.tools
                 .push(Box::new(nightloom_service::tools::SendFile::new(
                     spec.workspace.clone(),
+                    store.clone(),
+                )));
+            // `make_sheet` (item 1308): a spreadsheet with no package to
+            // install, written in the chat's folder and sent the same way.
+            chat.tools
+                .push(Box::new(nightloom_service::tools::MakeSheet::new(
+                    spec.workspace.clone(),
                     store,
                 )));
         }

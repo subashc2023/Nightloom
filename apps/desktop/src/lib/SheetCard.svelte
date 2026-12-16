@@ -32,24 +32,36 @@
    *
    * Five rows, then Show all (the grid scrolls inside). Open / Reveal / Save / Copy, and the file's path (drag it out,
    * on the Mac). The fold, the sort, the sheet tab and Show all are kept per file across reloads (practices §7).
+   *
+   * Item 1308: a Google Sheet the reply wrote or read (`googleSheet.ts`) draws the same card from `google` — its cells
+   * from the connector's calls, no file read — with "Open in Google Sheets" in amber in place of Open / Reveal / Save
+   * (the design round's rule), Copy kept, and the sheet's link where a file's path would be.
    */
   import { onMount, tick } from "svelte";
   import { fly, slide } from "svelte/transition";
   import Icon from "./Icon.svelte";
   import { tip } from "./tip";
   import type { SentFile } from "./sentFiles";
+  import type { GoogleSheet } from "./googleSheet";
   import { MAX_ROWS } from "./sheetRead";
   import { barPct, colLetter, extents, nextSort, numCols, sortOrder, stats as statsOf, statCol, tsv, type SheetActs, type Sort } from "./sheetCard";
   import "./draftEmailCard.css";
 
 
-  let { file, load, acts }: { file: SentFile; load: () => Promise<ArrayBuffer>; acts: SheetActs } = $props();
+  let {
+    file,
+    load = () => Promise.reject(new Error("nothing to read")),
+    acts,
+    google = null,
+  }: { file: SentFile; load?: () => Promise<ArrayBuffer>; acts: SheetActs; google?: GoogleSheet | null } = $props();
 
   const FEW = 5;
   type Kept = { open: boolean; all: boolean; tab: number; sorts: Record<number, Sort> };
   const KEY = $derived(`nightloom.sheetCard.${file.id}`);
   let kept = $state<Kept>({ open: true, all: false, tab: 0, sorts: {} });
-  let data = $state<SheetData | null>(null);
+  let loaded = $state<SheetData | null>(null);
+  // A Google Sheet's cells come with the card (and grow as the reply's calls land); a file's are read once.
+  const data = $derived<SheetData | null>(google ? google.data : loaded);
   let err = $state<string | null>(null);
   onMount(() => {
     try {
@@ -58,8 +70,9 @@
     } catch {
       /* no storage: defaults */
     }
+    if (google) return;
     readOnce(file.id, file.name, load).then(
-      (d) => (data = d),
+      (d) => (loaded = d),
       (e) => (err = String(e instanceof Error ? e.message : e)),
     );
   });
@@ -83,7 +96,7 @@
   const sc = $derived(statCol(sort, isNum, ext));
   const figures = $derived(statsOf(body, sc));
   const rowsWord = (n: number) => `${n.toLocaleString("en-US")} row${n === 1 ? "" : "s"}`;
-  const kindLabel = $derived(data?.kind === "xlsx" ? "XLSX" : /\.tsv$/i.test(file.name) ? "TSV" : "CSV");
+  const kindLabel = $derived(google ? "Google Sheet" : data?.kind === "xlsx" ? "XLSX" : /\.tsv$/i.test(file.name) ? "TSV" : "CSV");
   const total = $derived(body.length + (sheet?.cut ?? 0));
 
   // The lit tile and packet live in the sorted station; when the sort moves to another column they glide there from
@@ -162,6 +175,7 @@
     <div class="dcr-in" transition:slide={{ duration: 240 }}>
       <i class="dcr-sweep" aria-hidden="true"></i>
       {#if file.caption}<div class="sc-cap">{file.caption}</div>{/if}
+      {#if google}<div class="sc-cap">The cells this reply wrote or read · Open in Google Sheets shows the whole sheet.</div>{/if}
       {#if err}
         <div class="sc-note err" role="alert">Could not read the sheet: {err}. Open shows it.</div>
       {:else if !data}
@@ -247,12 +261,16 @@
       {/if}
 
       <div class="de-row sc-acts">
+        {#if google}
+          <button type="button" class="ns-btn accent small" onclick={() => acts.open()} use:tip={"The sheet itself, in your browser"}><Icon name="ext" size={12} />Open in Google Sheets</button>
+        {:else}
         <button type="button" class="ns-btn small" onclick={() => acts.open()} use:tip={acts.reveal ? (data?.kind === "xlsx" ? "Open in Numbers or Excel" : "Open with its application") : "Open the file"}><Icon name="ext" size={12} />Open</button>
+        {/if}
         {#if acts.reveal}<button type="button" class="ns-btn small" onclick={() => acts.reveal?.()} use:tip={"Show in the Finder"}><Icon name="folder" size={12} />Reveal</button>{/if}
         {#if acts.save}<button type="button" class="ns-btn ghost small" onclick={() => acts.save?.()} use:tip={"Save a copy where you choose"}><Icon name="download" size={12} />Save</button>{/if}
         {#if data && head.length}<button type="button" class="ns-btn ghost small" onclick={copy} use:tip={"Copy as a table, in this order (pastes into Sheets, Numbers, Excel)"}><Icon name="copy" size={12} />{copied ? "Copied" : "Copy"}</button>{/if}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <span class="sc-path" class:drag={!!acts.dragDown} use:tip={acts.dragDown ? `${file.path}\nDrag it into the Finder or another app` : file.path} onpointerdown={(e) => acts.dragDown?.(e)} onpointermove={(e) => acts.dragMove?.(e)}>{home(file.path)}</span>
+        <span class="sc-path" class:drag={!!acts.dragDown} use:tip={acts.dragDown ? `${file.path}\nDrag it into the Finder or another app` : file.path} onpointerdown={(e) => acts.dragDown?.(e)} onpointermove={(e) => acts.dragMove?.(e)}>{google ? file.path.replace(/^https:\/\//, "").replace(/\/edit$/, "") : home(file.path)}</span>
       </div>
     </div>
   {/if}

@@ -81,6 +81,8 @@
     pending?: Snippet;
     /** Item 1297c: the main chat's sent-file chips (Remote.svelte's `sentChips`, backlog 343). */
     sentChips?: Snippet<[SentFile[]]>;
+    /** Item 1308: the main chat's Google Sheet cards (Remote.svelte's `gsheetCards`), from the aside's calls. */
+    gsheetCards?: Snippet<[ToolRow[]]>;
     /** Item 1297c: the main chat's Changes row (item 742), keyed `aside:<chat>:<seq>` / `aside-past:<chat>:<i>`. */
     changes?: Snippet<[FileChange[], string]>;
     /** Item 1297c: the main chat's live reply head (item 572), with the model — only in the look that draws it. */
@@ -97,7 +99,7 @@
     /** Item 1297c (1285's open note): the wait card is up with its own Stop — the sheet's Stop would be a second. */
     stopOnCard?: boolean;
   }
-  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, updates = null, onask, onstop, batches = [], onbatchstop = async () => {}, oncopy, toolBox = undefined, waitCard = undefined, pending = undefined, sentChips = undefined, changes = undefined, replyHead = undefined, model = null, limitCard = undefined, budget = undefined, ctxLimit = null, stopOnCard = false }: Props = $props();
+  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, updates = null, onask, onstop, batches = [], onbatchstop = async () => {}, oncopy, toolBox = undefined, waitCard = undefined, pending = undefined, sentChips = undefined, gsheetCards = undefined, changes = undefined, replyHead = undefined, model = null, limitCard = undefined, budget = undefined, ctxLimit = null, stopOnCard = false }: Props = $props();
 
   // Item 1297c: the thread's context dial — its newest answer's, else the newest earlier one's (the thread it continues).
   const ctx = $derived(asideContext(aside?.figures ?? past?.[0]?.figures, ctxLimit));
@@ -271,6 +273,7 @@
         {/each}
         {#if media && !asking && aside.answer}<ReplyMedia items={stripMedia(aside.answer, [])} {chat} />{/if}
         {#if sentChips}{@render sentChips(sentOf(aside.tools ?? []))}{/if}
+        {#if gsheetCards}{@render gsheetCards(aside.tools ?? [])}{/if}
         {#if changes && !asking}{@render changes(turnChanges(aside.tools ?? []), `aside:${chat}:${aside.seq}`)}{/if}
       {:else if asking}
         <span class="as-thinking"><i></i><i></i><i></i></span>
@@ -364,6 +367,7 @@
           {/each}
           {#if media}<ReplyMedia items={stripMedia(p.answer, [])} {chat} />{/if}
           {#if sentChips}{@render sentChips(sentOf(p.tools ?? []))}{/if}
+          {#if gsheetCards}{@render gsheetCards(p.tools ?? [])}{/if}
           {#if changes}{@render changes(turnChanges(p.tools ?? []), `aside-past:${chat}:${i}`)}{/if}
           <div class="as-actions">
             {#if asideReplyLine(p.figures)}<span class="as-line" data-aside-line>{asideReplyLine(p.figures)}</span>{/if}

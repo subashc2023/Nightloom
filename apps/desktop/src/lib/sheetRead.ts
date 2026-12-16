@@ -17,7 +17,8 @@ export interface SheetTab {
 }
 
 export interface SheetData {
-  kind: "csv" | "xlsx";
+  /** "gsheet": a Google Sheet's cells from the connector's calls (item 1308, `googleSheet.ts`). */
+  kind: "csv" | "xlsx" | "gsheet";
   tabs: SheetTab[];
 }
 
@@ -194,6 +195,12 @@ function sheetRows(doc: Document, shared: string[]): { rows: string[][]; beyond:
         if (t === "s") val = shared[Number(v)] ?? "";
         else if (t === "b") val = v === "1" ? "TRUE" : "FALSE";
         else val = v;
+        // Item 1308: a formula with no cached value (`make_sheet` writes none; the app computes it on open) shows
+        // as its formula, not as a blank.
+        if (val === "" && !tags(c, "v").length) {
+          const f = tags(c, "f")[0]?.textContent ?? "";
+          if (f) val = `=${f}`;
+        }
       }
       if (ci >= 0 && ci < MAX_COLS) row[ci] = val;
     }

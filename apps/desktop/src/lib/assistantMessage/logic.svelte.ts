@@ -34,6 +34,7 @@ import { textId } from "../listen";
 import { COPIED_MS } from "../copyIcon";
 import { hitsOfCalls } from "../memoryHits";
 import { isDragMove, sentFilesOfCalls, type SentFile } from "../sentFiles";
+import { googleSheetsOfCalls, type GoogleSheet } from "../googleSheet";
 import { memoryEditOf, type MemoryEdit } from "../memoryEdits";
 import { type ReplyUsageView } from "../replyUsage";
 import { isStandIn } from "../replyFooter";
@@ -750,6 +751,15 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
   // turn, as a chip under the reply — from the recorded results, so a
   // reload draws them again; live too, as soon as a call answers.
   const sent = $derived(sentFilesOfCalls(segs.flatMap((s) => (s.kind === "tool" ? [s.call] : []))));
+  // Google Sheets the reply wrote or read (item 1308): each a sheet card, from the connector's recorded calls.
+  const gsheets = $derived(googleSheetsOfCalls(segs.flatMap((s) => (s.kind === "tool" ? [s.call] : []))));
+  async function openGoogleSheet(g: GoogleSheet): Promise<void> {
+    try {
+      await api.openUrl(g.link);
+    } catch (e) {
+      addToast(`Could not open: ${String(e)}`);
+    }
+  }
   async function openSent(f: SentFile): Promise<void> {
     try {
       await api.openFile(f.path);
@@ -1068,6 +1078,10 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
     get sent() {
       return sent;
     },
+    get gsheets() {
+      return gsheets;
+    },
+    openGoogleSheet,
     sentDown,
     sentMove,
     setOverride,
