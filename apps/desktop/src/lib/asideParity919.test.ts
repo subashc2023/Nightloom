@@ -65,6 +65,10 @@ const DECISIONS: Record<string, string> = {
     "counterpart: lib/RightRail.svelte :: (T.aside && T.asideChat && T.asideChat === app.activeSessionId)",
   "lib/RightRail.svelte: (!T.aside && app.activeSessionId) || (T.aside && T.asideChat && T.asideChat === app.activeSessionId)":
     'counterpart: lib/RightRail.svelte :: {T.aside ? "Hand off the chat" : "Hand off now"}',
+  // Item 1297d (re-scan 2026-12-16): the Context view switch (#7) — built by 1297b as its own branch beside the chat's.
+  "lib/RightRail.svelte: !T.aside && app.activeSessionId": "branch",
+  "lib/RightRail.svelte: !T.aside && app.activeSessionId > ContextViewSwitch":
+    "counterpart: lib/RightRail.svelte :: {:else if T.aside && asideCompacts(T.aside)}",
   // --- the composer (Composer.svelte) ---
   "lib/Composer.svelte: !aside && app.activeSessionId": "counterpart: lib/Composer.svelte :: {:else if aside && app.activeSessionId}",
   // ~~"n/a: the preview is the chat's dev server (430); an aside's `preview` tool reaches the same chat's preview, whose chip the chat shows"~~ — item 1192
@@ -160,7 +164,9 @@ const DECISIONS: Record<string, string> = {
 
 /** Every chat-only branch of a Svelte file's markup: its condition and the components inside it. */
 export function chatOnlyBranches(src: string): { cond: string; components: string[] }[] {
-  const markup = src.slice(src.lastIndexOf("</script>") + 1);
+  // Item 1297d: markup comments out first — a struck gate quoted in one (RightRail's "~~`{#if !T.aside}`~~", 1297b's
+  // note on the to-do panel) opened a branch that never closed, and kept the panel "chat-only" after it was built.
+  const markup = src.slice(src.lastIndexOf("</script>") + 1).replace(/<!--[\s\S]*?-->/g, "");
   const out: { cond: string; components: string[] }[] = [];
   const stack: { cond: string; chatOnly: boolean; at: number }[] = [];
   const tok = /\{#if\s+([^}]*)\}|\{:else\s+if\s+([^}]*)\}|\{:else\}|\{\/if\}|<([A-Z][A-Za-z0-9]*)\b/g;
@@ -277,14 +283,13 @@ export function chatOnlyKeys(): string[] {
  */
 const PENDING_1297: Record<string, string> = {
   // ~~the agents chip (#11)~~ — built by 1297b (f63c4a6c), row removed at the merge 2026-12-15.
-  "lib/RightRail.svelte: !T.aside && app.activeSessionId": "the Context view switch (#7) and Hand off now (#13) — w-1297b",
-  "lib/RightRail.svelte: !T.aside && app.activeSessionId > ContextViewSwitch": "the Context view switch — 1297 audit #7, w-1297b",
-  "lib/RightRail.svelte: !T.aside": "the to-do panel — 1297 audit #12, w-1297b",
-  "lib/RightRail.svelte: !T.aside > TaskPanel": "the to-do panel — 1297 audit #12, w-1297b",
+  // ~~the Context view switch (#7) and Hand off now (#13)~~ — built by 1297b; decided above as counterparts (1297d, 2026-12-16).
+  // ~~the to-do panel (#12)~~ — built by 1297b (`<TaskPanel column aside={T.aside} />`); the scan saw its gate only in
+  // the comment that strikes it (rows removed 1297d, 2026-12-16).
   'lib/TopBar.svelte: !T.aside && (T.runSign !== "idle" || T.modeText || T.continuedFrom || T.threadChipShown || T.mainable) > ThreadChip':
     "the research-thread chip (281) — reads the open chat's events; found by this scan, not in the audit's table; for the orchestrator",
 };
-const PENDING_1297_MAX = 5;
+const PENDING_1297_MAX = 1;
 
 describe("1297a: the top bar's and right rail's pending gaps only shrink", () => {
   it("each pending row is still a chat-only gate, and the list does not grow", () => {

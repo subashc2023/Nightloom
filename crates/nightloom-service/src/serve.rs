@@ -514,6 +514,35 @@ struct LiveAside {
     inbox: crate::agent::inbox::Inbox,
 }
 
+/// Item 1297d: the model an aside asked here runs on, as its start tells
+/// the phone — the chat's spec's pick (rail, `--model`, the project's),
+/// else what the chat's newest reply ran on (no pick: the CLI's default,
+/// which that reply resolved). `None` when neither is known.
+fn away_aside_model(spec_model: Option<&str>, session: &Session) -> Option<String> {
+    spec_model
+        .filter(|m| !m.is_empty())
+        .map(str::to_string)
+        .or_else(|| crate::agent_turn::last_model(session))
+}
+
+/// Item 1297d: the `aside-event` that says an exchange started — the
+/// shape the Mac's `phoneAsideStart` sends, its model left out when unknown.
+fn aside_start_event(
+    chat: &str,
+    thread: u64,
+    seq: u64,
+    question: &str,
+    model: Option<&str>,
+) -> serde_json::Value {
+    let mut v = serde_json::json!({
+        "kind": "start", "chat": chat, "thread": thread, "seq": seq, "question": question,
+    });
+    if let Some(m) = model {
+        v["model"] = serde_json::json!(m);
+    }
+    v
+}
+
 /// The asides asked on this host (item 1044, phase 2): the exchanges
 /// answering now by their number, and the two locks that keep one writer
 /// on a thread file and one aside's process at a time.
@@ -876,6 +905,18 @@ impl ServeHost {
             name: name.into(),
             payload,
         });
+    }
+
+    /// Item 1297d: an aside asked here, as the phones are told it started
+    /// (`{kind: "start", chat, thread, seq, question, model}`, the shape the
+    /// Mac's `phoneAsideStart` sends). Nothing when the exchange is gone.
+    fn tell_aside_start(&self, seq: u64, model: Option<String>) {
+        let event = {
+            let live = lock(&self.asides.live);
+            let Some(l) = live.get(&seq) else { return };
+            aside_start_event(&l.chat, l.thread, seq, &l.question, model.as_deref())
+        };
+        self.emit("aside-event", event.to_string());
     }
 
     /// Tell the subscribed phones what happened in `chat` (item 739): its
@@ -1656,6 +1697,10 @@ impl ServeHost {
             return stopped();
         }
         let mut spec = self.spec_for(project, session);
+        // Item 1297d: the phone's start, with the model this aside runs on —
+        // its 202 names no model, so the live head read the chat's until
+        // the end (the Mac's `phoneAsideStart` does the same for its own).
+        self.tell_aside_start(seq, away_aside_model(spec.model.as_deref(), session));
         // Item 1304: a chat compacted in place with no reply since has no
         // session to fork or copy; a new thread starts from its brief.
         let chat_seed = match spec.resume {
@@ -6252,9 +6297,69 @@ mod aside_away_tests {
             }
             match v["kind"].as_str() {
                 Some("delta") => deltas.push_str(v["text"].as_str().unwrap_or("")),
+                // Item 1297d: the start comes first (`begun`), never an end.
+                Some("start") => {}
                 _ => return (v, deltas),
             }
         }
+    }
+
+    /// Item 1297d: the first `aside-event` for `seq` — its start.
+    async fn begun(rx: &mut broadcast::Receiver<Event>, seq: u64) -> serde_json::Value {
+        let start = Instant::now();
+        loop {
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "the aside starts"
+            );
+            let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await
+            else {
+                continue;
+            };
+            if ev.name != "aside-event" {
+                continue;
+            }
+            let v: serde_json::Value = serde_json::from_str(&ev.payload).unwrap();
+            if v["seq"] == seq {
+                return v;
+            }
+        }
+    }
+
+    /// Item 1297d: an aside asked here tells the phone its model at its
+    /// start — the chat's pick, else the model its newest reply ran on.
+    #[test]
+    fn an_away_asides_start_names_the_model_it_runs_on() {
+        let dir = std::env::temp_dir().join(format!("nightloom-1297d-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Session::start(&dir, ChatMode::Normal, ChatKind::Build).unwrap();
+        assert_eq!(away_aside_model(None, &s), None, "nothing known");
+        s.record_user("hi");
+        s.record_assistant("claude-opus-4-7", Vec::new(), None, Default::default());
+        assert_eq!(
+            away_aside_model(None, &s).as_deref(),
+            Some("claude-opus-4-7")
+        );
+        assert_eq!(
+            away_aside_model(Some(""), &s).as_deref(),
+            Some("claude-opus-4-7")
+        );
+        assert_eq!(
+            away_aside_model(Some("sonnet"), &s).as_deref(),
+            Some("sonnet")
+        );
+        let v = aside_start_event("c1", 2, 7, "why?", Some("sonnet"));
+        assert_eq!(
+            v,
+            serde_json::json!({"kind": "start", "chat": "c1", "thread": 2, "seq": 7, "question": "why?", "model": "sonnet"})
+        );
+        assert!(
+            aside_start_event("c1", 2, 7, "why?", None)
+                .get("model")
+                .is_none()
+        );
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The spec's check: an aside asked on the server of a chat the Mac
@@ -6353,6 +6458,12 @@ mod aside_away_tests {
         assert_eq!(started.chat, chat);
         assert_eq!(started.thread, 1, "it continues the Mac's composer thread");
         let seq = started.seq.unwrap();
+        // Item 1297d: the phone is told it started (it had only the 202).
+        let start = begun(&mut rx, seq).await;
+        assert_eq!(start["kind"], "start", "{start}");
+        assert_eq!(start["chat"], chat.as_str(), "{start}");
+        assert_eq!(start["thread"], 1, "{start}");
+        assert_eq!(start["question"], "and on the server?", "{start}");
         let (end, deltas) = ended(&mut rx, seq).await;
         assert_eq!(end["kind"], "done", "{end}");
         assert_eq!(end["answer"], "hi from the stand-in");

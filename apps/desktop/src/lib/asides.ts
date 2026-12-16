@@ -249,6 +249,8 @@ interface StoredTurn {
   pinSession?: string;
   /** Item 1296: refused because Claude Code is signed out (`AsideTurn.signedOut`). */
   signedOut?: boolean;
+  /** Item 1297d: its stream ended before its result, and why (`AsideTurn.cutOff`). */
+  cutOff?: string;
 }
 
 // ---- Backlog 283 (2026-10-02): the aside's composer is the chat's ----
@@ -378,6 +380,7 @@ function storeTurn(t: AsideTurn): StoredTurn | null {
   const own = cleanSession(t.pinSession);
   if (own) out.pinSession = own;
   if (t.signedOut === true) out.signedOut = true;
+  if (typeof t.cutOff === "string" && t.cutOff) out.cutOff = t.cutOff;
   return out;
 }
 
@@ -697,6 +700,7 @@ function loadTurn(t: unknown): AsideTurn | null {
   const own = cleanSession(m.pinSession);
   if (own) turn.pinSession = own;
   if (m.signedOut === true) turn.signedOut = true;
+  if (typeof m.cutOff === "string" && m.cutOff) turn.cutOff = m.cutOff.slice(0, 2000);
   return turn;
 }
 

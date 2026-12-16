@@ -250,8 +250,11 @@ export function asideEvents(
     // `stop_reason`, so the shared transcript draws what the chat draws — an answer that ended on an error gets the
     // footer's "stopped · <error>" (202) ~~and a red note under it~~; one with no answer gets Nightloom's stand-in
     // ("No reply: …" / "Stopped before any reply arrived.", 361/407/665); a signed-out one its notice (above).
-    const error = refusedHere ? refusal.rest : t.error;
-    const endReason = refusedHere ? REFUSED_REASON : error && !limitHere ? `error: ${error}` : null;
+    // Item 1297d: a stream that ended before its result says "cut off · <why>" under what it said, as the chat's
+    // reply does (backlog 332); with nothing said, the chat's stand-in "No reply: <why>" (item 896, `record_unanswered`).
+    const cutOff = !t.cancelled && typeof t.cutOff === "string" && t.cutOff ? t.cutOff : null;
+    const error = refusedHere ? refusal.rest : (t.error ?? (blocks.length === 0 ? cutOff : null));
+    const endReason = refusedHere ? REFUSED_REASON : error && !limitHere ? `error: ${error}` : cutOff && !limitHere ? `cut off: ${cutOff}` : null;
     if (blocks.length === 0 && !limitHere && (t.cancelled || error)) {
       const stopped = t.cancelled && !error;
       last = put(
