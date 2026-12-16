@@ -3148,9 +3148,13 @@
   });
   // Item 1299: the compaction ended (done or failed): the messages it held go — to the compacted session when it
   // landed, to the old one when it failed. Also when this box is shown again after it ended (a switch away).
-  let releasing = false;
+  // Pre-merge review 2026-12-16 (w-fr-mac must-fix): state, so a release that stood down (a chat switch during its
+  // reload) runs again once it is over; and only while this box's chat is the open one (tracked, so the switch back
+  // runs it).
+  let releasing = $state(false);
   $effect(() => {
     if (compactHeldNow || releasing || (aside ? asideBusy : app.busy)) return;
+    if (!aside && openChatKey() !== key) return;
     if (!queue.some((q) => q.compactWait)) return;
     const [k, chat] = [key, aside ? null : app.activeSessionId];
     untrack(() => {
@@ -3161,9 +3165,13 @@
           // a wrap-up or not. Only what this compaction held goes: its first row, moved to the head, then sent; the
           // rest it held wait behind as ordinary held messages; nothing else is sent unasked.
           const first = frontCompactWait(k);
-          releaseCompactWaits(k);
           // The compacted transcript is read before the message goes into it.
           if (chat && compacting[chat]?.stage === "done") await reloadChat(chat).catch(() => {});
+          // Pre-merge review 2026-12-16 (w-fr-mac must-fix): a chat's `drain` takes the OPEN chat's head
+          // (`takeQueued`), so a switch during the await would send another chat's held row. Then nothing goes:
+          // the marks stay, and this release runs again when this chat is shown again.
+          if (chat && openChatKey() !== k) return;
+          releaseCompactWaits(k);
           // The chat's box and an aside's alike (`drain` sends an aside's head by `asideDrain`).
           if (first !== null && readDraft(k).queue[0]?.id === first) await drain(true);
         } finally {

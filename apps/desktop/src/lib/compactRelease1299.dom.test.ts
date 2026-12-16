@@ -14,6 +14,9 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: async () => Promise.reject(new 
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {}, emit: async () => {} }));
 const sendMock = vi.hoisted(() => ({ fn: vi.fn() }));
 vi.mock("./state.svelte", async (orig) => ({ ...(await orig<typeof import("./state.svelte")>()), send: (...a: unknown[]) => sendMock.fn(...a) }));
+// Pre-merge review 2026-12-16 (w-fr-mac must-fix): the compacted transcript's reload, where a test can switch chats.
+const reloadMock = vi.hoisted(() => ({ fn: async (_chat: string): Promise<void> => {} }));
+vi.mock("./autoCompact.svelte", async (orig) => ({ ...(await orig<typeof import("./autoCompact.svelte")>()), reloadChat: (c: string) => reloadMock.fn(c) }));
 
 await import("./asides.svelte");
 const { app } = await import("./state.svelte");
@@ -48,6 +51,7 @@ beforeEach(() => {
   app.limitPause = null;
   document.body.innerHTML = "";
   sendMock.fn.mockReset();
+  reloadMock.fn = async () => {};
   // The message's turn starts and runs: nothing else leaves behind it (the turn's end would drain, by its own rule).
   sendMock.fn.mockImplementation(async () => {
     app.busy = true;
@@ -88,6 +92,33 @@ describe("1299: a message sent while the chat compacts", () => {
     await settle();
     expect(sentTexts()).toEqual(["sent while it compacted"]);
     expect(readDraft(CHAT).queue.map((q) => q.text)).toEqual(["held by his Stop"]);
+  });
+
+  it("a chat switch while the compacted transcript reloads never sends the other chat's held row", async () => {
+    const OTHER = "chat-1299r-other";
+    enqueueMessage(OTHER, "the other chat's held row", []);
+    mounted.push(mount(Composer, { target: document.body, props: {} as never }));
+    compacting[CHAT] = { stage: "running", message: "" } as never;
+    setDraftText(CHAT, "sent while it compacted");
+    await settle();
+    document.querySelector<HTMLButtonElement>("button.send")!.click();
+    await settle();
+    expect(sendMock.fn).not.toHaveBeenCalled();
+    // He switches chats while the reload is in flight.
+    reloadMock.fn = async () => {
+      app.activeSessionId = OTHER;
+    };
+    compacting[CHAT] = { stage: "done", message: "" } as never;
+    await settle();
+    expect(sentTexts()).toEqual([]);
+    expect(readDraft(OTHER).queue.map((q) => q.text)).toEqual(["the other chat's held row"]);
+    // His compaction-held message is kept, still marked, for when the chat is shown again.
+    expect(readDraft(CHAT).queue.map((q) => [q.text, q.compactWait ?? false])).toEqual([["sent while it compacted", true]]);
+    // Back on the chat: it goes then.
+    reloadMock.fn = async () => {};
+    app.activeSessionId = CHAT;
+    await settle();
+    await vi.waitFor(() => expect(sentTexts()).toEqual(["sent while it compacted"]));
   });
 
   it("a compaction that ends with nothing it held sends nothing", async () => {

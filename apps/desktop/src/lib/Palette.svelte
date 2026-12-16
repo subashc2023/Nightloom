@@ -1,6 +1,6 @@
 <script lang="ts">
   import { codexPaletteRows, geminiPaletteRows } from "./pickerGroups";
-  import { openLayer } from "./escapeLayers";
+  import { imeEscape, layerAbove, openLayer } from "./escapeLayers";
   import { gemini } from "./geminiState.svelte";
   import { codex } from "./codexState.svelte";
   import { switchCodexModel, switchGeminiModel } from "./state/menu.svelte";
@@ -513,13 +513,21 @@
   }
 
   // Full review (mac-ui #4): an Escape layer while open — a find bar opened before it yields Escape to it.
+  // Pre-merge review 2026-12-16 (nit): and it yields Escape to a layer opened over it (a ConfirmDialog), as they do.
+  let layer: number | null = null;
   $effect(() => {
     if (!mode) return;
-    return openLayer("palette").release;
+    const l = openLayer("palette");
+    layer = l.id;
+    return () => {
+      l.release();
+      layer = null;
+    };
   });
   function onKey(e: KeyboardEvent) {
     if (!mode) return;
     if (e.key === "Escape") {
+      if (imeEscape(e) || layerAbove(layer)) return;
       e.preventDefault();
       close();
       return;

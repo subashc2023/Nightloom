@@ -7,7 +7,7 @@
   // Close leaves. The zoom is `zoomable` (pictureZoomAction.ts); each opening
   // starts at fit.
   import type { Snippet } from "svelte";
-  import { openLayer } from "./escapeLayers";
+  import { imeEscape, layerAbove, openLayer } from "./escapeLayers";
   import { zoomable } from "./pictureZoomAction";
   import { keyCloses } from "./pictureZoom";
   // Item 879: a transparent picture with dark ink sits on white paper.
@@ -46,9 +46,19 @@
   }
 
   // Full review (mac-ui #4): an Escape layer while shown — a find bar opened before it yields Escape to it.
-  $effect(() => openLayer("viewer").release);
+  // Pre-merge review 2026-12-16 (nit): and it yields Escape to a layer opened over it, as the others do.
+  let layer: number | null = null;
+  $effect(() => {
+    const l = openLayer("viewer");
+    layer = l.id;
+    return () => {
+      l.release();
+      layer = null;
+    };
+  });
   function onkey(e: KeyboardEvent): void {
     if (keyCloses(e.key)) {
+      if (e.key === "Escape" && (imeEscape(e) || layerAbove(layer))) return;
       e.preventDefault();
       e.stopPropagation();
       onclose();
