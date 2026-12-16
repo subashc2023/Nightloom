@@ -53,6 +53,10 @@ import { requestComposerFocus } from "./rewindDraft.svelte";
 import { addToast, app, handReason, injectIntoTurn, replyToPending, sendNowAny, sendNowPlan, type HandReason, type SendNowPlan } from "./state.svelte";
 import { mainNow } from "./interruptLit";
 import { forgoHandOff } from "./sendMotion"; // item 1286b
+import { asideCompactHolds, compactHolds } from "./compactHold.svelte"; // item 1314b
+import { ASIDE_DRAFT_PREFIX } from "./asides";
+import { asideChatOf } from "./state/asides.svelte";
+import { findAsideByUid } from "./state/resumes.svelte";
 
 export type PendingState = "next-step" | "now" | "turn-end" | "waiting" | "replying";
 
@@ -265,6 +269,14 @@ export async function editPending(key: string, qid: number): Promise<boolean> {
   return true;
 }
 
+/** Item 1314b: whether a send from box `key` waits for a compaction now — the composer's rule (`compactHeldNow`):
+ *  a chat's box on its chat, an aside's on its own session's (pinned) or its chat's. An aside not found: false. */
+export function compactionStillHolds(key: string): boolean {
+  if (!key.startsWith(ASIDE_DRAFT_PREFIX)) return compactHolds(key);
+  const a = findAsideByUid(key.slice(ASIDE_DRAFT_PREFIX.length));
+  return a ? asideCompactHolds(asideChatOf(a), a) : false;
+}
+
 /** *Cancel*: the row leaves the queue unsent; its words go to the box's
  *  draft history first, so nothing is lost. ~~After its confirm~~ — item
  *  925 (his words 2026-11-23: "it shoudln't do that, it should jus delete
@@ -286,6 +298,9 @@ export async function cancelPending(key: string, qid: number): Promise<boolean> 
   addToast("Cancelled — not sent. Its words are in the message box's history too.", {
     label: "Undo",
     run: () => {
+      // Item 1314b: the compaction's hold comes back only while that compaction still runs — after it ended, a
+      // stale hold would make the release step send the queue's head at once, past a Stop's hold.
+      if (kept.compactWait && !compactionStillHolds(key)) delete kept.compactWait;
       restoreQueued(key, kept, at);
       // A turn still running takes it at its next step again (backlog 328);
       // `injectIntoTurn` checks the turn is this chat's and says why not.
