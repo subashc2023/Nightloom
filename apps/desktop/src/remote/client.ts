@@ -6,6 +6,7 @@
  * is under `client.test.ts`; `Remote.svelte` is the screen over it.
  */
 import { signedOutWords } from "../lib/replyFooter";
+import { resumeMessage } from "../lib/limit";
 import { gatewayDown, stalls } from "./stall";
 import type { Source } from "../lib/listen";
 import type { RefActItem, RefActReceipt, RefHeads } from "../lib/api";
@@ -978,6 +979,42 @@ export interface AsideRow {
   added?: number | null;
   context?: number | null;
   helpers?: AsideFigures["helpers"];
+  /** Full review should-fix 2: the open thread's last exchange the usage limit stopped (the end event's shape). */
+  limit?: unknown;
+}
+
+/**
+ * Full review should-fix 2: the newest exchange in the list, when the usage limit stopped it and nothing asks now — the
+ * sheet's card again after a reload, with its limit card and Continue (a host before the rows carried `limit`: null).
+ */
+export function limitedFromList(chat: string, list: (AsideThread | AsideRow)[]): Aside | null {
+  if (!Array.isArray(list)) return null;
+  let newest: AsideRow | null = null;
+  for (const x of list) {
+    if ("turns" in x && Array.isArray(x.turns)) continue;
+    const r = x as AsideRow;
+    if (typeof r.seq !== "number") continue;
+    if (r.asking) return null;
+    if (!newest || r.seq > (newest.seq as number)) newest = r;
+  }
+  const limit = newest ? asideLimitOf(newest.limit) : undefined;
+  if (!newest || !limit || newest.cancelled || newest.open === false) return null;
+  const answer = newest.answer ?? "";
+  const tools = answer ? segsTools(newest.segs, answer) : [];
+  const figures = asideFiguresOf(newest as unknown as Record<string, unknown>);
+  return {
+    chat,
+    seq: newest.seq as number,
+    thread: newest.thread ?? null,
+    question: newest.question,
+    answer,
+    state: newest.error ? "failed" : "done",
+    ...(newest.error ? { error: newest.error } : {}),
+    mac: true,
+    ...(tools.length > 0 ? { tools } : {}),
+    ...(figures ? { figures } : {}),
+    limit,
+  };
 }
 
 /** The exchanges, newest first, without `skip` (the one on the sheet's
@@ -2828,6 +2865,12 @@ export function phoneLimitPause(p: LimitPauseWire, seenAt: number): import("../l
     agents: Array.isArray(p.agents) ? stoppedAgentsOf(p.agents) : [],
     hitAtMs: resetMs(p.paused_at) ?? seenAt,
   };
+}
+
+/** The full review's nit 5: the words an aside's limit Continue sends, as the phone shows them before the Mac's own
+ *  start arrives — the Mac's `resumeMessage` of the same pause, stopped agents' ids included. */
+export function asideContinueWords(p: LimitPauseWire): string {
+  return resumeMessage(phoneLimitPause(p, 0));
 }
 
 /** The margin after the reset before a resume may go — the desktop's

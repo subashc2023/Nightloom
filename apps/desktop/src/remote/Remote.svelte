@@ -60,6 +60,8 @@
     parseAsideAsk,
     parseAsideStart,
     takeAsideStart,
+    limitedFromList,
+    asideContinueWords,
     askingFromList,
     phoneCardExtras,
     parseCacheEvent,
@@ -99,7 +101,6 @@
     limitCard,
     nonceFor,
     resetMs,
-    phoneLimitPause,
     replyLine,
     replySizes,
     liveFlags,
@@ -213,13 +214,13 @@
   import { parseResumeMessage } from "../lib/resumeBubble";
   import type { LimitCard as MacLimitCard } from "../lib/transcriptSource.svelte";
   import { liveGrowth, phoneBgWait } from "./bgWaitPhone";
+  import { OLDER_MAC_CONTINUE, phoneAsideLimitModel, phoneChatLimitModel, phoneLimitNote } from "./limitModel"; // full review should-fix 3
   import PendingPhone from "./PendingPhone.svelte";
   import BatchRows from "./BatchRows.svelte";
   import { asideRunsOf, runsFor, type BatchRun } from "../lib/batchRun";
   import CouncilSheet from "./CouncilSheet.svelte";
   import ChangesSheet from "./ChangesSheet.svelte";
   import { changesLine, turnChanges, type FileChange } from "./turnChanges";
-  import { resumeMessage } from "../lib/limit"; // Item 1297c: what an aside's limit Continue asks, as the Mac's
   import ChatMenu from "./ChatMenu.svelte";
   import { readNever, setNeverOn } from "./autoCompactPhone"; // item 1063
   import { answerSwap, readSwap } from "./busySwapPhone"; // item 1271
@@ -564,9 +565,27 @@
     return r && r.kind === "assistant" ? turnChanges(r.tools) : [];
   });
   function openChanges(key: string) {
+    // Full review should-fix 4: an aside's Changes comes back to the aside where he was (every view keeps its place).
+    if (sheet === "aside") asideReturn = { tall: sheetTall, top: sheetEl?.scrollTop ?? 0 };
     changesKey = key;
     sheet = "changes";
     sheetTall = true;
+  }
+  /** The `.sheet` scroller (its content swaps; the element stays while a sheet is up). */
+  let sheetEl = $state<HTMLElement | null>(null);
+  /** Full review should-fix 4: the aside sheet's height and scroll when its Changes was opened, put back on return. */
+  let asideReturn: { tall: boolean; top: number } | null = null;
+  /** Back from an aside's Changes: the same sheet, its lists as they were (no blank re-read), at the same scroll. */
+  async function backToAside(): Promise<void> {
+    const back = asideReturn;
+    asideReturn = null;
+    changesKey = null;
+    sheetTall = back?.tall ?? false;
+    sheet = "aside";
+    await tick();
+    if (back && sheetEl) sheetEl.scrollTop = back.top;
+    // Fresh rows after (the place is kept: the re-read only changes what moved).
+    if (chatId) void readAsidePast(chatId);
   }
   /** Item 1297c: the calls behind an aside's Changes row, by its key; null for a chat reply's key. */
   function asideChangesTools(key: string): ToolRow[] | null {
@@ -887,45 +906,21 @@
   const limitL = $derived.by((): MacLimitCard | null => {
     const p = limitHere;
     if (!p || !fil) return null;
-    const lc = limitCard(p, now);
-    const k = `${p.chat}|${String(p.resets_at)}`;
-    if (!limitSeen.has(k)) limitSeen.set(k, Date.now());
-    const set = (chatId ? limitSet[chatId] : undefined) ?? resetMs(p.resume_at) ?? undefined;
-    const missing = opMissing("resume_limit", "This Mac's Nightloom is older than the phone page: press Continue on the Mac.");
-    return {
-      // Item 1294c: the Mac's own pause time and stopped agents (a host before them: when this page first saw it).
-      pause: phoneLimitPause(p, limitSeen.get(k) ?? Date.now()),
-      label: lc.label,
-      scheduled: set ? `will continue at ${clock12(set)}` : null,
-      button: lc.button,
-      tip: missing || "",
+    return phoneChatLimitModel(p, {
+      nowMs: now,
+      seen: limitSeen,
+      setAt: chatId ? limitSet[chatId] : undefined,
+      missing: opMissing("resume_limit", OLDER_MAC_CONTINUE),
       can: opOk("resume_limit") && !limitBusy && link === "online",
       go: () => void resumeLimit(),
-      cancel: () => {},
-    };
+    });
   });
   /** Item 1294c: the aside sheet's pause as the Mac's card reads it (Jarvis) — the same L2 ring, countdown and fold as
    *  the chat's and the Mac aside's; Continue is `continueAside` (the Mac's 1290), held by the Mac once set (no cancel
    *  op on the phone). */
-  const asideLimitL = $derived.by((): MacLimitCard | null => {
-    const a = chatId ? asides[chatId] : null;
-    if (!fil || !a?.limit || a.state === "asking") return null;
-    const p = a.limit;
-    const lc = limitCard(p, now);
-    const k = `aside|${a.chat}|${a.seq}|${String(p.resets_at)}`;
-    if (!limitSeen.has(k)) limitSeen.set(k, Date.now());
-    const set = a.limitSet ?? resetMs(p.resume_at) ?? undefined;
-    return {
-      pause: phoneLimitPause(p, limitSeen.get(k) ?? Date.now()),
-      label: lc.label,
-      scheduled: set ? `will continue at ${clock12(set)}` : null,
-      button: lc.button.replace(/^Resume/, "Continue"),
-      tip: a.thread === null ? "This aside's thread is not known here\nPress Continue on the Mac" : "",
-      can: !asideContinuing && a.thread !== null && link === "online",
-      go: () => void continueAside(),
-      cancel: () => {},
-    };
-  });
+  const asideLimitL = $derived.by((): MacLimitCard | null =>
+    fil ? phoneAsideLimitModel(chatId ? asides[chatId] : null, { nowMs: now, seen: limitSeen, busy: asideContinuing, online: link === "online", go: () => void continueAside() }) : null,
+  );
   let budgetBusy = $state(false);
   const sizes = $derived(replySizes(events));
   // ---- item 572: Filament IV on the phone ----------------------------------
@@ -3808,6 +3803,12 @@
       if (!cur || cur.state !== "asking") {
         const live = askingFromList(chat, list);
         if (live && live.seq !== cur?.seq) asides = { ...asides, [chat]: live };
+        // Full review should-fix 2: an answer the usage limit stopped comes back as the card with its limit card (a
+        // reload, or an aside the page never saw end); one this page has keeps its own, taking the Mac's set time.
+        const stopped = live ? null : limitedFromList(chat, list);
+        if (stopped && (!cur || stopped.seq > cur.seq)) asides = { ...asides, [chat]: stopped };
+        else if (stopped && cur && stopped.seq === cur.seq)
+          asides = { ...asides, [chat]: { ...cur, limit: stopped.limit, ...(stopped.limit?.resume_at != null ? { limitSet: null } : {}) } };
       }
       if (chatId === chat) {
         asidePast = pastAsides(list, asides[chat]?.seq ?? null);
@@ -3873,6 +3874,8 @@
         const at = resetMs(a.limit.resets_at);
         const cur = asides[chat];
         if (cur && cur.seq === a.seq) asides = { ...asides, [chat]: { ...cur, limitSet: at === null ? null : at + RESUME_MARGIN_MS } };
+        // The full review's nit 6: the Mac's own time for it (it may hold one already), from its rows.
+        void readAsidePast(chat);
         return;
       }
       // The Mac's start can come before the 202 — then it is this one, continued here.
@@ -3880,7 +3883,7 @@
       let b: Aside =
         told && told.seq === started.seq
           ? { ...told, mac: false }
-          : { chat, seq: started.seq, thread: started.thread, question: resumeMessage({ subagents: a.limit.subagents ?? [] }), answer: "", state: "asking" };
+          : { chat, seq: started.seq, thread: started.thread, question: asideContinueWords(a.limit), answer: "", state: "asking" };
       for (const e of asideEarly) b = foldAside(b, e.ev);
       asideEarly = asideEarly.filter((e) => e.ev.seq !== started.seq);
       asides = { ...asides, [chat]: b };
@@ -4260,9 +4263,7 @@
   function closeSheet() {
     // Item 1297c: an aside's Changes goes back to its aside (every view keeps its place), not to the chat.
     if (sheet === "changes" && changesKey?.startsWith("aside") && chatId) {
-      changesKey = null;
-      sheetTall = false;
-      void openAside();
+      void backToAside();
       return;
     }
     sheet = null;
@@ -4655,13 +4656,10 @@
   {:else if a?.limit && a.state !== "asking"}
     {@const lc = limitCard(a.limit, now)}
     {@const set = a.limitSet ?? resetMs(a.limit.resume_at) ?? undefined}
+    {@const note = phoneLimitNote(set, lc.early, "Mac")}
     <section class="card" data-card="aside-limit" in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}>
       <div class="card-head">{lc.label}</div>
-      {#if set}
-        <p class="card-note">Continue is set on the Mac for {clock12(set)} — it goes then, never sooner.</p>
-      {:else if lc.early}
-        <p class="card-note">Continue now and it waits on the Mac until the window opens.</p>
-      {/if}
+      {#if note}<p class="card-note">{note}</p>{/if}
       {#if a.thread === null}<p class="card-note">This aside's thread is not known here: press Continue on the Mac.</p>{/if}
       <div class="actions end">
         <button class="btn accent" data-act="aside-continue" disabled={!!set || asideContinuing || a.thread === null || link !== "online"} onclick={continueAside}>
@@ -5453,15 +5451,12 @@
         <!-- Item 164 on the phone: the turn the usage limit paused. -->
         {@const lc = limitCard(limitHere, now)}
         {@const set = (chatId ? limitSet[chatId] : undefined) ?? resetMs(limitHere.resume_at) ?? undefined}
+        {@const note = phoneLimitNote(set, lc.early, chatRole === "away" ? "away server" : "Mac")}
         <section class="card" data-card="limit" in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}>
           <div class="card-head">{lc.label}</div>
-          {#if set}
-            <p class="card-note">Continue is set on the {chatRole === "away" ? "away server" : "Mac"} for {clock12(set)} — it goes then, never sooner.</p>
-          {:else if lc.early}
-            <p class="card-note">Continue now and it waits on the {chatRole === "away" ? "away server" : "Mac"} until the window opens.</p>
-          {/if}
-          {#if opMissing("resume_limit", "This Mac's Nightloom is older than the phone page: press Continue on the Mac.")}
-            <p class="card-note">{opMissing("resume_limit", "This Mac's Nightloom is older than the phone page: press Continue on the Mac.")}</p>
+          {#if note}<p class="card-note">{note}</p>{/if}
+          {#if opMissing("resume_limit", OLDER_MAC_CONTINUE)}
+            <p class="card-note">{opMissing("resume_limit", OLDER_MAC_CONTINUE)}</p>
           {/if}
           <div class="actions end">
             <button class="btn accent" data-act="resume" disabled={!opOk("resume_limit") || !!set || limitBusy || link !== "online"} onclick={resumeLimit}>
@@ -5800,6 +5795,7 @@
       <div class="scrim" transition:fade={{ duration: motion(200) }} onclick={closeSheet} role="presentation"></div>
       <div
         class="sheet"
+        bind:this={sheetEl}
         class:tall={sheetTall}
         class:dragging={sheetDy !== 0}
         style:transform={sheetDy ? `translateY(${sheetDy}px)` : null}

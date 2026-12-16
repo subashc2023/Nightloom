@@ -7,7 +7,7 @@ import { asideLimitOf, phoneLimitPause, type LimitPauseWire } from "./client";
 import { phoneAsideEnd, phoneAsideLimit } from "../lib/asidePhone";
 import { resumeMessage, type LimitPause } from "../lib/limit";
 import card from "../lib/LimitCard.svelte?raw";
-import remote from "./Remote.svelte?raw";
+import { phoneAsideLimitModel, phoneChatLimitModel } from "./limitModel";
 
 const agents = [{ tool_use_id: "toolu_a", agent_id: "ag1", description: "half one", status: "running" }];
 const macPause: LimitPause = {
@@ -76,9 +76,28 @@ describe("1294c (2): the pause reaches the phone whole", () => {
   });
 
   it("the phone chat card and the aside sheet's card both use it; the aside's is the Mac's L2 card (Jarvis)", () => {
-    expect(remote).toContain("pause: phoneLimitPause(p, limitSeen.get(k) ?? Date.now()),");
-    expect(remote).toMatch(/\{#if asideLimitL\}[\s\S]{0,300}<LimitCardView L=\{asideLimitL\} where="aside" noCancel \/>/);
-    expect(remote).toMatch(/const asideLimitL = \$derived\.by[\s\S]{0,300}if \(!fil \|\| !a\?\.limit \|\| a\.state === "asking"\) return null;/);
-    expect(remote).toMatch(/asideLimitL[\s\S]{0,1200}go: \(\) => void continueAside\(\),/);
+    // Full review should-fix 3 (item 980): the card models, called — not Remote.svelte's text.
+    const w: LimitPauseWire = { chat: "c1", resets_at: 1_800_000_000, window: "five_hour", text: "x", subagents: ["toolu_a"], agents, paused_at: 1_799_990_000 };
+    const seen = new Map<string, number>();
+    let went = 0;
+    const chat = phoneChatLimitModel(w, { nowMs: 1_799_999_000_000, seen, can: true, go: () => went++ });
+    expect(chat.pause.hitAtMs).toBe(1_799_990_000_000);
+    expect(resumeMessage(chat.pause)).toBe(resumeMessage(macPause));
+    const a = { chat: "c1", seq: 7, thread: 3, question: "q", answer: "", state: "failed" as const, limit: w };
+    const aside = phoneAsideLimitModel(a, { nowMs: 1_799_999_000_000, seen, busy: false, online: true, go: () => went++ })!;
+    expect(aside.pause.hitAtMs).toBe(1_799_990_000_000);
+    expect(aside.can).toBe(true);
+    aside.go();
+    chat.go();
+    expect(went).toBe(2);
+    // Not while it asks, nor with no limit; a thread unknown here cannot Continue (the Mac can).
+    expect(phoneAsideLimitModel({ ...a, state: "asking" }, { nowMs: 0, seen, busy: false, online: true, go: () => {} })).toBeNull();
+    expect(phoneAsideLimitModel({ ...a, limit: undefined }, { nowMs: 0, seen, busy: false, online: true, go: () => {} })).toBeNull();
+    expect(phoneAsideLimitModel({ ...a, thread: null }, { nowMs: 0, seen, busy: false, online: true, go: () => {} })!.can).toBe(false);
+    // A host before paused_at: the ring starts when this page first saw it, and stays there.
+    const old = { chat: "c-old", resets_at: 1_800_000_000 };
+    const fresh = new Map<string, number>();
+    expect(phoneChatLimitModel(old, { nowMs: 5_000, seen: fresh, can: true, go: () => {} }).pause.hitAtMs).toBe(5_000);
+    expect(phoneChatLimitModel(old, { nowMs: 9_000, seen: fresh, can: true, go: () => {} }).pause.hitAtMs).toBe(5_000);
   });
 });

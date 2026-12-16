@@ -42,6 +42,18 @@ export function compactHolds(chat: string | null | undefined, thread?: string | 
   return !thread && compacting[chat]?.stage === "running";
 }
 
+/** An aside's Continue after the usage limit, held while its compaction runs (the full review's should-fix 1). */
+export const ASIDE_CONTINUE_COMPACTING = "that aside is being compacted — press Continue again when it lands (about a minute)";
+
+/**
+ * Whether a send into aside `a` of `chat` must wait for a compaction — the composer's rule for that aside (Composer's
+ * `asidePinnedOwn`): a thread with its own session waits on its own compaction, one without on its chat's. Used by
+ * every aside Continue (the Mac card's, its held entry at the reset, the phone's) — a send there aborts the compaction.
+ */
+export function asideCompactHolds(chat: string | null | undefined, a: { uid?: string | null; cli?: { session?: string | null } | null }, now = Date.now()): boolean {
+  return a.cli?.session ? compactHolds(chat, a.uid ?? null, now) : compactHolds(chat, null, now);
+}
+
 let listening = false;
 
 /** Keep `holds` in step with Rust (once per window). */

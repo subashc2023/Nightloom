@@ -33,6 +33,7 @@
   import { MID_TURN_TIP } from "./asideUpdates";
   import { startingNote } from "../lib/startingNote";
   import BatchRows from "./BatchRows.svelte";
+  import { keptOpen } from "../lib/keptFolds.svelte";
   import type { BatchRun } from "../lib/batchRun";
   // Item 1297c: the main chat's pieces around a reply — its line, sent files, Changes, live head, context dial.
   import { sentOf, shortModel } from "./client";
@@ -348,7 +349,8 @@
     <div class="as-label">Earlier asides</div>
     <div class="as-past">
       {#each past as p, i (i)}
-        <details>
+        <!-- Full review should-fix 4: an earlier aside's fold is kept (session), so back from its Changes it is still open. -->
+        <details use:keptOpen={{ key: `aside-past|${chat}|${past.length - i}|${p.question.slice(0, 80)}` }}>
           <summary><MathText text={p.question} /></summary>
           <small class="as-thread">{p.thread}</small>
           {#each segsOf(p.answer, p.tools, p.joined) as s, k (k)}
@@ -702,6 +704,9 @@
     background: var(--paper);
     border-radius: 16px;
     overflow: hidden;
+    /* Full review should-fix 4 (measured in WebKit, 390 px): the sheet is a flex column, and a child with overflow
+       hidden may shrink to nothing — the list was cut at the sheet's foot and the sheet had nothing to scroll. */
+    flex-shrink: 0;
   }
   .as-past details {
     padding: 10px 16px;
