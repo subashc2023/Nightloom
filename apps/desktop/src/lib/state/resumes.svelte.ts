@@ -166,6 +166,10 @@ export function noteTurnLimit(
     if (resumes[key]) {
       delete resumes[key];
       armResumes();
+      // The chat sent: the spec kept for its entry goes (full review
+      // 2026-12-16 — a kept spec reads as "queued" and stops its
+      // auto-compaction for good).
+      releaseChatSpec(key);
     }
     return;
   }
@@ -175,7 +179,17 @@ export function noteTurnLimit(
   // Its agent spec is kept for the time, so it runs in its own project
   // whatever is open then (535).
   if (chat && at !== null && app.connection?.engine === "claude-code") void api.reserveChatAgent(chat, true).catch(() => {});
+  // No time (his click): an older entry's kept spec goes.
+  else if (at === null) releaseChatSpec(key);
   armResumes();
+}
+
+/** Full review 2026-12-16: a chat entry that went (sent, cancelled, replaced by one with no time, dropped) lets its
+ *  kept agent spec go — the Rust side reads a kept spec as "queued" (`auto_compact::queued_for`), so a chat that once
+ *  had a limit resume never auto-compacted again. Kept while something else wants it (`releaseSpec` asks `wantSpec`:
+ *  a scheduled message, another waiting entry). The fire itself releases in `sendInChat`. */
+function releaseChatSpec(key: string): void {
+  if (key !== NO_CHAT) releaseSpec(key);
 }
 
 /** The Mac's idle time, read now for the hand-off's away rule (544). */
@@ -308,6 +322,7 @@ async function goResume(key: string, clicked: boolean): Promise<void> {
       delete resumes[key];
       resumeLog(`dropped ${key.slice(0, 8)} ${why}`);
       armResumes();
+      releaseChatSpec(key);
     } else wait(why, `The paused chat could not be resumed (${why}) — open it and press Continue.`);
     if (clicked && !resumes[key]) addToast(`The paused chat could not be resumed (${why}).`);
     return;
@@ -539,6 +554,8 @@ export function resumeAfterLimit(): void {
     r.at = null;
     delete r.note;
     armResumes();
+    // Cancelled: only another press sends it, so its kept spec goes.
+    releaseChatSpec(key);
     return;
   }
   const delay = resumeDelayMs(p);
