@@ -68,6 +68,23 @@ pub trait Approver: Send + Sync {
         let _ = call;
         Err(NO_ONE_TO_ASK.to_string())
     }
+
+    /// Item 1305: whether this policy is his own card, so that an **allow**
+    /// rule may answer for it ([`crate::agent::engine_rules`]). A policy
+    /// with an answer of its own — a job's hold, an incognito chat's
+    /// every-read card, a council's no-asks — keeps the default `false`:
+    /// a rule never runs what it would refuse. A block rule applies either
+    /// way.
+    fn follows_rules(&self) -> bool {
+        false
+    }
+
+    /// Item 1305: a call an **ask** rule covers — the card, even where an
+    /// "always" answer stands. A policy with no memory of its own keeps
+    /// the default, [`approve`](Self::approve).
+    async fn approve_asked(&self, call: &PendingCall<'_>) -> Decision {
+        self.approve(call).await
+    }
 }
 
 /// Why a call was refused when the window could not show its card — the
@@ -155,6 +172,16 @@ impl Approver for AutoApprove {
     /// no "always" answers it.
     async fn ask_user(&self, call: &PendingCall<'_>) -> Result<Value, String> {
         self.inner.ask_user(call).await
+    }
+
+    fn follows_rules(&self) -> bool {
+        self.inner.follows_rules()
+    }
+
+    /// An ask rule's call (item 1305): straight to the prompt — no effect
+    /// and no remembered "always" answers it.
+    async fn approve_asked(&self, call: &PendingCall<'_>) -> Decision {
+        self.inner.approve_asked(call).await
     }
 }
 

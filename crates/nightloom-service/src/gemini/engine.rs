@@ -701,6 +701,8 @@ struct Stream {
     /// `ask_engine_result` calls for a waiting row, drawn as no row of
     /// their own: call id → ticket.
     polls: HashMap<String, String>,
+    /// His approval rules for this chat (item 1305): read at each card.
+    rules: crate::approval_rules::Places,
 }
 
 impl Stream {
@@ -1118,6 +1120,8 @@ pub(super) async fn turn(
         }
     };
 
+    // Item 1305: this chat's rule files, for its approval cards.
+    let rules = crate::agent::engine_rules::places(session.log_path());
     let model = label(spec, out.model.as_deref());
     let mut rec = Recorder::new(&mut *session, model.clone());
     rec.default_cache_ttl(None);
@@ -1136,7 +1140,10 @@ pub(super) async fn turn(
     };
     let mut tails_tick = tokio::time::interval(crate::agent::cross_tail::TICK);
     tails_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut st = Stream::default();
+    let mut st = Stream {
+        rules,
+        ..Stream::default()
+    };
     let mut notices = std::mem::take(&mut out.notices);
 
     let mut cancelled_at: Option<tokio::time::Instant> = None;
@@ -1466,15 +1473,52 @@ async fn ask(
         input: &input,
         effect: Effect::Mutating,
     };
-    let decision = tokio::select! {
-        d = approver.approve(&pending) => Some(d),
-        _ = cancel.cancelled() => None,
+    // Item 1305: his approval rules first, as a Claude chat's hook reads
+    // them — a block refuses without a card, an allow runs it unasked where
+    // the card is his, an ask shows the card whatever "always" stood.
+    use crate::agent::engine_rules::{self, Ruled};
+    let ruled = engine_rules::decide(&st.rules, &engine_rules::gemini_calls(call, &name, &input));
+    let decision = match &ruled {
+        Ruled::Block(why) => Some(Decision::Deny(why.clone())),
+        Ruled::Allow if approver.follows_rules() => Some(Decision::Allow),
+        Ruled::Ask => tokio::select! {
+            d = approver.approve_asked(&pending) => Some(d),
+            _ = cancel.cancelled() => None,
+        },
+        _ => tokio::select! {
+            d = approver.approve(&pending) => Some(d),
+            _ = cancel.cancelled() => None,
+        },
     };
     match decision {
         Some(Decision::Allow) => selected(translate::option_for(
             options,
             &["allow_once", "allow_always"],
         )),
+        // An ask rule's call is allowed once: the next comes to the card.
+        Some(Decision::AllowAlways) if ruled == Ruled::Ask => selected(translate::option_for(
+            options,
+            &["allow_once", "allow_always"],
+        )),
+        Some(Decision::Deny(reason)) if matches!(ruled, Ruled::Block(_)) => {
+            (sink.on_event)(TurnEvent::ToolDenied {
+                tool_use_id: id.clone(),
+                name: name.clone(),
+                reason: reason.clone(),
+            });
+            // A rule refused it, not he: the model reads the rule's words.
+            sink.rec.push(&TurnEvent::ToolResult {
+                tool_use_id: id.clone(),
+                name,
+                content: reason,
+                is_error: true,
+            });
+            st.declined.insert(id);
+            selected(translate::option_for(
+                options,
+                &["reject_once", "reject_always"],
+            ))
+        }
         Some(Decision::AllowAlways) => {
             st.always_once = translate::option_for(options, &["allow_always"]).is_none();
             selected(translate::option_for(

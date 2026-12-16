@@ -966,7 +966,9 @@ impl Chat {
             // result in the session; just don't go back to the provider.
             // Approval is asked for on this round too, for the same reason:
             // the call runs, so the user gets to stop it.
-            let plan = self.plan_round(calls, on_event).await;
+            // Item 1305: this chat's approval rules, read at each call.
+            let rules = crate::agent::engine_rules::places(session.log_path());
+            let plan = self.plan_round(calls, &rules, on_event).await;
             for result in self.execute(plan, cancel, on_event).await {
                 session.record_tool_result(&result);
             }
@@ -1002,11 +1004,12 @@ impl Chat {
     async fn plan_round(
         &self,
         calls: Vec<(String, String, serde_json::Value)>,
+        rules: &crate::approval_rules::Places,
         on_event: &mut (dyn FnMut(TurnEvent) + Send),
     ) -> Vec<PlannedCall> {
         let mut plan = Vec::with_capacity(calls.len());
         for (id, name, input) in calls {
-            let denial = self.decide(&id, &name, &input).await;
+            let denial = self.decide(&id, &name, &input, rules).await;
             if let Some(reason) = &denial {
                 on_event(TurnEvent::ToolDenied {
                     tool_use_id: id.clone(),
@@ -1146,18 +1149,34 @@ impl Chat {
     /// A name that matches no registered tool is never asked about: there is
     /// nothing to consent to, and [`run_tool`] already tells the model it
     /// hallucinated the tool.
-    async fn decide(&self, id: &str, name: &str, input: &serde_json::Value) -> Option<String> {
+    ///
+    /// His approval rules come first (item 1305), as a Claude chat's hook
+    /// reads them: a block refuses in the rule's words without a card, an
+    /// allow runs it unasked where the card is his, an ask goes to the card
+    /// past any remembered "always".
+    async fn decide(
+        &self,
+        id: &str,
+        name: &str,
+        input: &serde_json::Value,
+        rules: &crate::approval_rules::Places,
+    ) -> Option<String> {
+        use crate::agent::engine_rules::{self, Ruled};
         let approver = self.approver.as_ref()?;
         let effect = effect_of(&self.tools, name)?;
-        match approver
-            .approve(&PendingCall {
-                id,
-                name,
-                input,
-                effect,
-            })
-            .await
-        {
+        let call = PendingCall {
+            id,
+            name,
+            input,
+            effect,
+        };
+        let decision = match engine_rules::decide(rules, &engine_rules::api_calls(name, input)) {
+            Ruled::Block(why) => return Some(why),
+            Ruled::Allow if approver.follows_rules() => return None,
+            Ruled::Ask => approver.approve_asked(&call).await,
+            _ => approver.approve(&call).await,
+        };
+        match decision {
             // `AllowAlways` is a promise about later calls that only the
             // policy can keep; here it is simply a yes.
             Decision::Allow | Decision::AllowAlways => None,
@@ -2567,6 +2586,77 @@ pub(crate) mod tests {
                 .count(),
             3
         );
+    }
+
+    /// A logged chat whose own rule file holds `rules` (item 1305), written
+    /// as stored so a test tool's name may be ruled.
+    fn ruled_session(dir: &std::path::Path, rules: serde_json::Value) -> Session {
+        let session = Session::with_log(dir).unwrap();
+        let ask = crate::approval_rules::ask_dir_of_log(session.log_path().unwrap()).unwrap();
+        std::fs::create_dir_all(&ask).unwrap();
+        std::fs::write(
+            ask.join(crate::approval_rules::FILE),
+            json!({ "rules": rules, "next": 9 }).to_string(),
+        )
+        .unwrap();
+        session
+    }
+
+    /// Item 1305: on the API engine too, a block rule refuses without a
+    /// card and an ask rule takes back a remembered "always".
+    #[tokio::test]
+    async fn approval_rules_decide_before_the_card_on_the_api_engine() {
+        let dir = std::env::temp_dir().join(format!("nightloom-1305-{}", uuid::Uuid::new_v4()));
+        let (gate, asked) = Gate::new(|_| Decision::Allow);
+        let provider = Scripted::provider(vec![
+            tool_call("echo", json!({ "msg": "pong" })),
+            says("ok"),
+        ]);
+        let mut chat = Chat::new(provider, "test-model");
+        chat.tools = vec![Box::new(Echo)];
+        chat.approver = Some(Arc::new(AutoApprove::new(gate)));
+        let mut session = ruled_session(
+            &dir,
+            json!([{ "id": "c1", "action": "block", "tool": "echo", "text": "pong" }]),
+        );
+        let (_, events) = run(&chat, &mut session, "call echo").await;
+        assert!(asked.lock().unwrap().is_empty(), "no card");
+        assert!(events.iter().any(|e| matches!(
+            e,
+            TurnEvent::ToolDenied { reason, .. } if reason.contains("A rule the user set blocks")
+        )));
+
+        let dir = std::env::temp_dir().join(format!("nightloom-1305-{}", uuid::Uuid::new_v4()));
+        let (gate, asked) = Gate::new(|_| Decision::AllowAlways);
+        let provider = Scripted::provider(vec![
+            vec![
+                StreamEvent::ToolUse {
+                    id: "c1".into(),
+                    name: "echo".into(),
+                    input: json!({ "msg": "one" }),
+                    signature: None,
+                },
+                StreamEvent::ToolUse {
+                    id: "c2".into(),
+                    name: "echo".into(),
+                    input: json!({ "msg": "two" }),
+                    signature: None,
+                },
+                StreamEvent::End {
+                    stop_reason: Some("tool_use".into()),
+                },
+            ],
+            says("done"),
+        ]);
+        let mut chat = Chat::new(provider, "test-model");
+        chat.tools = vec![Box::new(Echo)];
+        chat.approver = Some(Arc::new(AutoApprove::new(gate)));
+        let mut session = ruled_session(
+            &dir,
+            json!([{ "id": "c1", "action": "ask", "tool": "echo", "text": "two" }]),
+        );
+        let _ = run(&chat, &mut session, "call them").await;
+        assert_eq!(*asked.lock().unwrap(), ["echo", "echo"], "asked again");
     }
 
     /// Prompting on reads is how a user learns to answer without reading —

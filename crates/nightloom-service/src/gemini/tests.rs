@@ -170,6 +170,44 @@ async fn a_tool_call_is_a_row_with_its_result() {
     assert_eq!(last_reply(&s), "Done.");
 }
 
+/// Item 1305: a block rule refuses a Gemini chat's command without a card,
+/// and the model reads the rule's words — before, the card went up (and an
+/// allow ran it) whatever the rule said.
+#[tokio::test]
+async fn a_block_rule_refuses_a_gemini_command_without_a_card() {
+    let fake = Fake::new("approve");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::with_log(fake.dir.join("sessions")).unwrap();
+    let places = crate::approval_rules::Places {
+        all: None,
+        chat: Some(crate::approval_rules::ask_dir_of_log(s.log_path().unwrap()).unwrap()),
+    };
+    crate::approval_rules::edit(
+        &places,
+        crate::approval_rules::Edit::Add {
+            scope: "chat".into(),
+            action: "block".into(),
+            tool: "Bash".into(),
+            text: "rm build".into(),
+        },
+    )
+    .unwrap();
+    let approver = Scripted::new(Decision::Allow);
+    let (out, events) = run(&engine, &mut s, "clean up", &approver).await;
+    assert!(!out.is_error, "{out:?}");
+    assert!(approver.asked.lock().unwrap().is_empty(), "no card");
+    let decision = fake
+        .calls()
+        .into_iter()
+        .find_map(|c| c.get("decision").cloned())
+        .unwrap();
+    assert_eq!(decision["optionId"], "deny");
+    assert!(events.iter().any(|e| matches!(
+        e,
+        TurnEvent::ToolDenied { reason, .. } if reason.contains("A rule the user set blocks this call")
+    )));
+}
+
 #[tokio::test]
 async fn an_approval_is_his_card_and_each_answer_reaches_the_cli() {
     // The real CLI offers Allow and Deny only (1125 live check): an
