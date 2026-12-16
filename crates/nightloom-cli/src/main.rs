@@ -78,6 +78,15 @@ enum Command {
         #[arg(long)]
         since: Option<String>,
     },
+    /// Real-use compaction outcomes (nightshift item 1298): scans every
+    /// chat log on this Mac, records content-free counts per window of his
+    /// sends after a compaction and in matched baselines, and prints the
+    /// table (rates, bootstrap 95% intervals, sample size)
+    CompactOutcomes {
+        /// Print only: record nothing, write no weekly line
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Write the GitHub workflow that wakes the away server before each
     /// job it keeps a copy of (item 781), from the Mac's job list.
     JobsKnock(serve::KnockArgs),
@@ -169,6 +178,15 @@ async fn main() -> Result<()> {
                 .transpose()
                 .map_err(|e| anyhow::anyhow!(e))?;
             print!("{}", t::report(&dir, since));
+            Ok(())
+        }
+        Some(Command::CompactOutcomes { dry_run }) => {
+            use nightloom_service::compact_outcomes as o;
+            let config = nightloom_service::project::config_dir()
+                .ok_or_else(|| anyhow::anyhow!("no Nightloom home — set HOME or NIGHTLOOM_HOME"))?;
+            let dir = nightloom_service::compact_telemetry::default_dir()
+                .ok_or_else(|| anyhow::anyhow!("no Nightloom home — set HOME or NIGHTLOOM_HOME"))?;
+            print!("{}", o::report(&config, &dir, !dry_run, chrono::Utc::now()));
             Ok(())
         }
         Some(Command::PermissionHook {
