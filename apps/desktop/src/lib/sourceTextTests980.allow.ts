@@ -253,5 +253,8 @@ export const MARKUP_TESTS: Readonly<Record<string, string>> = {
   // Item 1294d: the phone's card CSS (brackets, stroked icons; layout happy-dom cannot draw — measured in WebKit stills)
   // and the button's one word in the chat's card source.
   "remote/limit1294d.dom.test.ts": "the phone limit card's bracket/icon CSS and its button wording are markup (item 1294d)",
+  // Item 1294e: which ns-btn kinds the card's markup uses, so the phone's copy of app.css's button rules covers them
+  // (corners, hover, press, disabled — drawn by WebKit, measured in stills).
+  "remote/limit1294e.dom.test.ts": "the limit card's button kinds are markup; the phone's twin of app.css's ns-btn rules is CSS (item 1294e)",
   "remote/limit1294c.dom.test.ts": "the L2 card's narrow-width CSS and its mount in the phone's aside sheet are markup (item 1294c)",
 };
