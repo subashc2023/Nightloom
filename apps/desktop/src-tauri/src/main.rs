@@ -703,6 +703,11 @@ impl WindowApprover {
 
 #[async_trait::async_trait]
 impl Approver for WindowApprover {
+    /// His own card (item 1305): an allow rule may answer for it.
+    fn follows_rules(&self) -> bool {
+        true
+    }
+
     async fn approve(&self, call: &PendingCall<'_>) -> Decision {
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.pending.lock().unwrap().insert(call.id.to_string(), tx);

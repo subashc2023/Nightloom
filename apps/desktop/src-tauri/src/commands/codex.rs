@@ -547,6 +547,11 @@ where
         self.card(call).await.1
     }
 
+    /// His own card (item 1305): an allow rule may answer for it.
+    fn follows_rules(&self) -> bool {
+        true
+    }
+
     /// The model's question (item 1176): the same card and gate, drawn as
     /// Claude Code's question card by its tool name; the answers are what
     /// the card sent with its allow.

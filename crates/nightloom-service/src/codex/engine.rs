@@ -546,6 +546,8 @@ struct Stream {
     steered: Vec<super::steer::Taken>,
     /// Codex's own helpers and their threads (item 1183).
     helpers: super::helpers::Helpers,
+    /// His approval rules for this chat (item 1305): read at each card.
+    rules: crate::approval_rules::Places,
 }
 
 impl Stream {
@@ -1015,6 +1017,8 @@ pub(super) async fn turn(
         }
     };
 
+    // Item 1305: this chat's rule files, for its approval cards.
+    let rules = crate::agent::engine_rules::places(session.log_path());
     // Item 1121: which thread and turn this is, in the log before the reply.
     if let Some(id) = started.pointer("/turn/id").and_then(Value::as_str) {
         super::thread_sync::record_turn(session, &thread_id, id);
@@ -1045,6 +1049,7 @@ pub(super) async fn turn(
             .and_then(Value::as_str)
             .map(String::from),
         helpers: super::helpers::Helpers::new(&thread_id),
+        rules,
         ..Stream::default()
     };
     if let Some(note) = &fell_back {
@@ -1312,13 +1317,45 @@ async fn ask(
         input: &input,
         effect: Effect::Mutating,
     };
-    let decision = tokio::select! {
-        d = approver.approve(&call) => Some(d),
-        _ = cancel.cancelled() => None,
+    // Item 1305: his approval rules first, as a Claude chat's hook reads
+    // them — a block refuses without a card, an allow runs it unasked where
+    // the card is his, an ask shows the card whatever "always" stood.
+    use crate::agent::engine_rules::{self, Ruled};
+    let ruled = engine_rules::decide(&st.rules, &engine_rules::codex_calls(name, &input));
+    let decision = match &ruled {
+        Ruled::Block(why) => Some(Decision::Deny(why.clone())),
+        Ruled::Allow if approver.follows_rules() => Some(Decision::Allow),
+        Ruled::Ask => tokio::select! {
+            d = approver.approve_asked(&call) => Some(d),
+            _ = cancel.cancelled() => None,
+        },
+        _ => tokio::select! {
+            d = approver.approve(&call) => Some(d),
+            _ = cancel.cancelled() => None,
+        },
     };
     match decision {
         Some(Decision::Allow) => "accept",
+        // An ask rule's call is never remembered for the session: the
+        // next one must come to the card again.
+        Some(Decision::AllowAlways) if ruled == Ruled::Ask => "accept",
         Some(Decision::AllowAlways) => "acceptForSession",
+        Some(Decision::Deny(reason)) if matches!(ruled, Ruled::Block(_)) => {
+            (sink.on_event)(TurnEvent::ToolDenied {
+                tool_use_id: item_id.clone(),
+                name: name.to_string(),
+                reason: reason.clone(),
+            });
+            // A rule refused it, not he: the model reads the rule's words.
+            sink.rec.push(&TurnEvent::ToolResult {
+                tool_use_id: item_id.clone(),
+                name: name.to_string(),
+                content: reason,
+                is_error: true,
+            });
+            st.declined.insert(item_id);
+            "decline"
+        }
         Some(Decision::Deny(reason)) => {
             (sink.on_event)(TurnEvent::ToolDenied {
                 tool_use_id: item_id.clone(),
@@ -1401,9 +1438,20 @@ async fn mcp_approval(
         input: &input,
         effect: Effect::Mutating,
     };
-    let decision = tokio::select! {
-        d = approver.approve(&call) => Some(d),
-        _ = cancel.cancelled() => None,
+    // Item 1305: his approval rules first, as for a command.
+    use crate::agent::engine_rules::{self, Ruled};
+    let ruled = engine_rules::decide(&st.rules, &engine_rules::codex_calls(&name, &input));
+    let decision = match ruled {
+        Ruled::Block(why) => Some(Decision::Deny(why)),
+        Ruled::Allow if approver.follows_rules() => Some(Decision::Allow),
+        Ruled::Ask => tokio::select! {
+            d = approver.approve_asked(&call) => Some(d),
+            _ = cancel.cancelled() => None,
+        },
+        _ => tokio::select! {
+            d = approver.approve(&call) => Some(d),
+            _ = cancel.cancelled() => None,
+        },
     };
     let action = match decision {
         Some(Decision::Allow) | Some(Decision::AllowAlways) => "accept",
@@ -1818,6 +1866,102 @@ mod tests {
             assert_eq!(logged[0].1.as_deref(), Some("tool_use"));
             assert_eq!(said(&session), "Done.");
         }
+    }
+
+    /// A logged chat with these rules in its own rule file (item 1305).
+    fn ruled_session(fake: &Fake, rules: &[(&str, &str, &str)]) -> Session {
+        let session = Session::with_log(fake.dir.join("sessions")).unwrap();
+        let places = crate::approval_rules::Places {
+            all: None,
+            chat: Some(crate::approval_rules::ask_dir_of_log(session.log_path().unwrap()).unwrap()),
+        };
+        for (action, tool, text) in rules {
+            crate::approval_rules::edit(
+                &places,
+                crate::approval_rules::Edit::Add {
+                    scope: "chat".into(),
+                    action: (*action).into(),
+                    tool: (*tool).into(),
+                    text: (*text).into(),
+                },
+            )
+            .unwrap();
+        }
+        session
+    }
+
+    /// His card, which an allow rule may answer for (item 1305).
+    struct Card(Scripted);
+
+    #[async_trait::async_trait]
+    impl Approver for Card {
+        async fn approve(&self, call: &PendingCall<'_>) -> Decision {
+            self.0.approve(call).await
+        }
+        fn follows_rules(&self) -> bool {
+            true
+        }
+    }
+
+    /// Item 1305: a block rule refuses a ChatGPT chat's command without a
+    /// card, and the model reads the rule's words — before, the card went
+    /// up (and an allow ran it) whatever the rule said.
+    #[tokio::test]
+    async fn a_block_rule_refuses_a_codex_command_without_a_card() {
+        let fake = Fake::new("approval");
+        let engine = CodexEngine::new(spec(&fake, true));
+        let mut session = ruled_session(&fake, &[("block", "Bash", "touch")]);
+        let approver = allow();
+        let cancel = CancellationToken::new();
+        let (out, events) = run(&engine, &mut session, "make it", &cancel, &approver).await;
+        assert!(!out.is_error);
+        assert!(approver.asked.lock().unwrap().is_empty(), "no card");
+        assert!(fake.calls().iter().any(|c| c["decision"] == "decline"));
+        assert!(!fake.dir.join("made-by-codex.txt").exists());
+        assert!(events.iter().any(|e| matches!(
+            e,
+            TurnEvent::ToolDenied { name, reason, .. }
+                if name == "shell" && reason.contains("A rule the user set blocks this call (Bash \"touch\")")
+        )));
+        let logged = results(&session);
+        assert_eq!(logged.len(), 1);
+        assert!(logged[0].2 && logged[0].1.contains("A rule the user set blocks"));
+    }
+
+    /// Item 1305: an allow rule runs it unasked on his card; an ask rule
+    /// shows the card and his "always" is taken as once; a policy that is
+    /// not his card (a job's hold) is still asked under an allow rule.
+    #[tokio::test]
+    async fn allow_and_ask_rules_answer_a_codex_card_as_in_a_claude_chat() {
+        let fake = Fake::new("approval");
+        let engine = CodexEngine::new(spec(&fake, true));
+        let mut session = ruled_session(&fake, &[("allow", "Bash", "touch")]);
+        let card = Card(allow());
+        let cancel = CancellationToken::new();
+        run(&engine, &mut session, "make it", &cancel, &card).await;
+        assert!(card.0.asked.lock().unwrap().is_empty(), "allowed unasked");
+        assert!(fake.calls().iter().any(|c| c["decision"] == "accept"));
+
+        let fake = Fake::new("approval");
+        let engine = CodexEngine::new(spec(&fake, true));
+        let mut session = ruled_session(&fake, &[("allow", "Bash", "touch")]);
+        let held = allow();
+        run(&engine, &mut session, "make it", &cancel, &held).await;
+        assert_eq!(held.asked.lock().unwrap().len(), 1, "not his card: asked");
+
+        let fake = Fake::new("approval");
+        let engine = CodexEngine::new(spec(&fake, true));
+        let mut session = ruled_session(&fake, &[("ask", "Bash", "touch")]);
+        let card = Card(Scripted::new(Decision::AllowAlways));
+        run(&engine, &mut session, "make it", &cancel, &card).await;
+        assert_eq!(card.0.asked.lock().unwrap().len(), 1);
+        assert!(fake.calls().iter().any(|c| c["decision"] == "accept"));
+        assert!(
+            !fake
+                .calls()
+                .iter()
+                .any(|c| c["decision"] == "acceptForSession")
+        );
     }
 
     #[tokio::test]
