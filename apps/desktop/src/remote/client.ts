@@ -5,6 +5,7 @@
  * while the Mac is unreachable. Nothing here touches the DOM, so all of it
  * is under `client.test.ts`; `Remote.svelte` is the screen over it.
  */
+import { signedOutWords } from "../lib/replyFooter";
 import { gatewayDown, stalls } from "./stall";
 import type { Source } from "../lib/listen";
 import type { RefActItem, RefActReceipt, RefHeads } from "../lib/api";
@@ -496,6 +497,8 @@ export interface Aside {
   midTurn?: boolean;
   /** Item 1273: his messages that joined the running answer, each where the model read it. */
   joined?: JoinedRow[];
+  /** Item 1296: Claude Code on the Mac refused it because it is signed out — one notice, not the sentence twice. */
+  signedOut?: boolean;
 }
 
 /** Item 1273: a message he sent into a pinned aside's running answer — its words, and where it was read: after
@@ -697,6 +700,11 @@ export function foldAside(a: Aside, ev: AsideEvent): Aside {
     ...(ev.midTurn ? { midTurn: true } : {}),
   };
   if (ev.cancelled) return { ...a, ...t, answer, state: "failed", error: "Stopped — what had arrived is kept." };
+  // Item 1296: signed out — the CLI's sentence once, in the notice; not as the answer too.
+  if (ev.error && (signedOutWords(ev.error) || signedOutWords(answer)) && !(a.tools?.length ?? 0)) {
+    const why = signedOutWords(ev.error) ? ev.error : answer.trim();
+    return { ...a, ...t, answer: "", state: "failed", error: why, signedOut: true };
+  }
   if (ev.error) return { ...a, ...t, answer, state: "failed", error: ev.error };
   return { ...a, ...t, answer, state: "done" };
 }

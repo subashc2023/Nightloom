@@ -19,6 +19,32 @@ const segs: Segment[] = [
   { kind: "text", text: "Then." },
 ];
 
+describe("1296: an exchange refused because Claude Code is signed out", () => {
+  const why = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login`";
+  it("is the chat's signed-out stand-in, once — no answer text, no error note", () => {
+    for (const t of [
+      turn({ partial: why, answer: why, error: why, signedOut: true, segments: [{ kind: "text", text: why }], usage: { input_tokens: 0, output_tokens: 0 } }),
+      // Kept before the mark: its error in the CLI's sign-in words, no output.
+      turn({ partial: why, answer: why, error: why }),
+    ]) {
+      const ev = asideEvents({ turns: [t] });
+      expect(ev.events.map((e) => e.event)).toEqual(["user_message", "assistant_message"]);
+      const a = ev.events[1]!;
+      if (a.event !== "assistant_message") throw new Error("not a reply");
+      expect(a.stop_reason).toBe(`error: signed out: ${why}`);
+      expect(a.blocks).toEqual([{ type: "text", text: `No reply: ${why}` }]);
+      expect(ev.notes.size).toBe(0);
+    }
+  });
+  it("a stopped exchange or one with output is not", () => {
+    expect(asideEvents({ turns: [turn({ answer: why, partial: why, error: why, cancelled: true })] }).notes.size).toBe(1);
+    const said = asideEvents({ turns: [turn({ answer: "x", partial: "x", error: why, usage: { input_tokens: 5, output_tokens: 3 } })] });
+    const a = said.events[1]!;
+    if (a.event !== "assistant_message") throw new Error("not a reply");
+    expect(a.stop_reason).toBeNull();
+  });
+});
+
 describe("674: an aside's exchanges as the chat's events", () => {
   it("a settled exchange is his message, then the reply with its thinking, text and calls in order", () => {
     const t = turn({ seq: 7, question: "why?", partial: "First.Then.", answer: "First.Then.", segments: segs, model: "opus", usage: { input_tokens: 10, output_tokens: 4, cache_read_tokens: 8 }, at: "2026-11-12T01:00:10.000Z", tookMs: 10_000 });

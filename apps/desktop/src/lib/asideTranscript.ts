@@ -32,7 +32,7 @@ import type { ContentBlock, DocumentInput, ImageInput, SessionEvent } from "./ty
 import type { TurnSize } from "./tokens";
 import { exchangeSizes } from "./asideFigures";
 import { estimateView, type ReplyUsageView } from "./replyUsage";
-import { REFUSED_REASON, refusedError } from "./replyFooter";
+import { NO_REPLY_PREFIX, REFUSED_REASON, SIGNED_OUT_REASON, asideSignedOut, refusedError, signedOutWords } from "./replyFooter";
 
 export interface AsideNote {
   /** Item 775: `changes` — the files the answer changed, and whether the
@@ -157,6 +157,25 @@ export function asideEvents(
       at: askedAt(t),
     }, fig[i]?.question ?? null);
     if (t === asking) return;
+    // Item 1296: refused because Claude Code is signed out — the chat's stand-in (backlog 409: `record_signed_out`'s
+    // "No reply: …" with the signed-out mark), so the shared transcript draws its signed-out notice with Sign in and
+    // Retry; never the CLI's sentence as the answer and again as the error note.
+    if (asideSignedOut(t)) {
+      const why = (signedOutWords(t.error) ? t.error : t.answer?.trim() || t.error || "").trim();
+      last = put(
+        {
+          event: "assistant_message",
+          model: t.model ?? model ?? "aside",
+          blocks: [{ type: "text", text: `${NO_REPLY_PREFIX}${why}` }],
+          stop_reason: `${SIGNED_OUT_REASON}${why}`,
+          usage: { input_tokens: 0, output_tokens: 0 },
+          at: t.at ?? "",
+        },
+        fig[i]?.answer ?? null,
+      );
+      bare.add(last);
+      return;
+    }
     const segs = segsOfTurn(t);
     const blocks: ContentBlock[] = [];
     const results: SessionEvent[] = [];

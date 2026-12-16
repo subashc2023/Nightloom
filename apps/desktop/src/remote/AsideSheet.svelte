@@ -240,7 +240,15 @@
         {#if startLine}<p class="as-tip" data-aside-starting>{startLine}</p>{/if}
       {/if}
       {#if asking && waitCard}{@render waitCard()}{/if}
-      {#if aside.state === "failed"}<p class="as-problem">{aside.error ?? "The aside failed."}</p>{/if}
+      {#if aside.state === "failed" && aside.signedOut}
+        <!-- Item 1296: the chat's signed-out notice, as the phone can give it: Sign in is the Mac's (a terminal there). -->
+        <div class="as-signed-out" role="status" data-aside-signed-out>
+          <b>Claude Code is signed out</b>
+          <span>Sign in on the Mac (its aside shows Sign in), then ask again.</span>
+          {#if !asking}<button class="as-btn" disabled={sending} onclick={() => void askAgain(aside!.question)}>Ask again</button>{/if}
+          {#if aside.error}<small>{aside.error}</small>{/if}
+        </div>
+      {:else if aside.state === "failed"}<p class="as-problem">{aside.error ?? "The aside failed."}</p>{/if}
       <!-- Item 1265: where a pinned aside branched, when it matters. -->
       {#if aside.midTurn}<p class="as-tip" data-aside-tip="mid-turn">{MID_TURN_TIP}</p>{/if}
       {#if aside.notice}<p class="as-tip" data-aside-tip="notice">{aside.notice}</p>{/if}
@@ -366,6 +374,22 @@
     opacity: 1;
     color: var(--accent);
     border-color: var(--accent);
+  }
+  /* Item 1296: the Mac's signed-out notice's amber, as a block. */
+  .as-signed-out {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--partial, #d9a441);
+    border-left-width: 3px;
+    border-radius: 6px;
+    font-size: 14px;
+  }
+  .as-signed-out small {
+    font-size: 12px;
+    opacity: 0.75;
   }
   .as-problem {
     font-size: 14px;
