@@ -13,6 +13,13 @@
  * this chat"), and any one pending change can be dropped (its ×) before
  * the next message carries it. A chat never hears its own changes here:
  * its own asides' reach it through 775's notes, its own turns it made.
+ *
+ * Item 1292b (blocker 2717, his words: "def same project. but if it's
+ * about like global memory surely it sh be all proejcts right?"): a change
+ * to a global file outside any project — memory, `~/.claude/CLAUDE.md`,
+ * the practices (the backend marks it `global`) — is kept apart under
+ * `GLOBAL_PROJECT`, and every chat hears it, in every project or none,
+ * with the same switch and ×.
  */
 import { cleanChanges, type AsideChange } from "./asideNotes";
 
@@ -52,24 +59,43 @@ export const PREFS_KEY = "nightloom.sharedChangesPrefs";
 /** A change older than this is never carried (and is let go from the store). */
 export const KEEP_MS = 7 * 24 * 3600 * 1000;
 
-/** A change kept for `project`'s other chats; none kept with no project or no changes. */
+/** Item 1292b: the "project" global changes are kept under — every chat's. */
+export const GLOBAL_PROJECT = "*global*";
+/** A global note's id beside its project note's. */
+export const GLOBAL_SUFFIX = ":global";
+
+/** Whether `note` reaches a chat of `project` (its own, or a global one). */
+function reaches(note: Pick<SharedNote, "project">, project: string | null): boolean {
+  return note.project === GLOBAL_PROJECT || (!!project && note.project === project);
+}
+
+/** A change kept for `project`'s other chats, and (item 1292b) its global
+ *  files for every chat as a note of their own (`id` + `GLOBAL_SUFFIX`);
+ *  project files are kept only with a project, nothing with no changes. */
 export function addShared(
   notes: readonly SharedNote[],
   n: { id: string; project: string | null; source: string; sourceName: string; aside: boolean; changes: AsideChange[]; at: number },
 ): SharedNote[] {
-  if (!n.project || !n.source || n.changes.length === 0) return [...notes];
-  const note: SharedNote = {
-    id: n.id,
-    project: n.project,
+  if (!n.source || n.changes.length === 0) return [...notes];
+  const make = (id: string, project: string, changes: AsideChange[]): SharedNote => ({
+    id,
+    project,
     source: n.source,
     sourceName: n.sourceName,
     aside: n.aside,
-    changes: n.changes.map((c) => ({ ...c })),
+    changes: changes.map((c) => ({ ...c })),
     at: n.at,
     told: [],
     dropped: {},
-  };
-  return [...notes.filter((x) => x.id !== n.id), note];
+  });
+  const global = n.changes.filter((c) => c.global);
+  const local = n.changes.filter((c) => !c.global);
+  const made: SharedNote[] = [];
+  if (n.project && local.length > 0) made.push(make(n.id, n.project, local));
+  if (global.length > 0) made.push(make(n.id + GLOBAL_SUFFIX, GLOBAL_PROJECT, global));
+  if (made.length === 0) return [...notes];
+  const ids = made.map((m) => m.id);
+  return [...notes.filter((x) => !ids.includes(x.id)), ...made];
 }
 
 /** Whether the switch for `chat` is on (sharing is on by default). */
@@ -87,7 +113,8 @@ export function setSharing(prefs: SharePrefs, chat: string, on: boolean, now: nu
   return { off, since };
 }
 
-/** What `chat` (in `project`) would hear with its next message, oldest first. */
+/** What `chat` (in `project`; global changes reach it in any project or
+ *  none) would hear with its next message, oldest first. */
 export function pendingFor(
   notes: readonly SharedNote[],
   prefs: SharePrefs,
@@ -95,11 +122,11 @@ export function pendingFor(
   project: string | null,
   now: number,
 ): PendingShared[] {
-  if (!chat || !project || !sharingOn(prefs, chat)) return [];
+  if (!chat || !sharingOn(prefs, chat)) return [];
   const since = prefs.since[chat] ?? 0;
   const out: PendingShared[] = [];
   for (const note of notes) {
-    if (note.project !== project || note.source === chat || note.told.includes(chat)) continue;
+    if (!reaches(note, project) || note.source === chat || note.told.includes(chat)) continue;
     if (note.at < since || now - note.at > KEEP_MS) continue;
     const dropped = note.dropped[chat] ?? [];
     const changes = note.changes.filter((c) => !dropped.includes(c.path));
@@ -127,10 +154,10 @@ export function pendingForAside(
   since: number,
   now: number,
 ): PendingShared[] {
-  if (!chat || !project || !sharingOn(prefs, chat)) return [];
+  if (!chat || !sharingOn(prefs, chat)) return [];
   const out: PendingShared[] = [];
   for (const note of notes) {
-    if (note.project !== project || note.source === chat || now - note.at > KEEP_MS) continue;
+    if (!reaches(note, project) || note.source === chat || now - note.at > KEEP_MS) continue;
     if (key && note.told.includes(key)) continue;
     if (!(key && note.at >= since) && note.told.includes(chat)) continue;
     if (note.at < (prefs.since[chat] ?? 0)) continue;

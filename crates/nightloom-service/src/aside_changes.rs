@@ -75,6 +75,22 @@ impl ShellRun {
             .any(|a| cmd.contains(a.to_string_lossy().as_ref()))
     }
 
+    /// Item 1292b: whether this call wrote the global file `abs` (last
+    /// changed at `mtime`): inside the call's window, and named by its
+    /// command — a global file is anyone's, so time alone credits nothing.
+    fn wrote_named(&self, abs: &Path, mtime: u128, finish: u128) -> bool {
+        let end = if self.background {
+            finish
+        } else {
+            self.end.unwrap_or(finish)
+        };
+        let inside = mtime + SLACK >= self.start && mtime <= end + SLACK;
+        inside
+            && abs
+                .file_name()
+                .is_some_and(|n| self.command.contains(n.to_string_lossy().as_ref()))
+    }
+
     /// Whether this call plausibly wrote `abs`, last changed at `mtime`.
     /// `busy`: other chats' turns in the same workspace (start, end ns) —
     /// a call that overlapped one is credited only with files it names
@@ -128,6 +144,14 @@ pub struct Change {
     pub added: Option<u64>,
     pub removed: Option<u64>,
     pub how: How,
+    /// Item 1292b: a global file outside any project (memory, CLAUDE.md,
+    /// practices — [`global_in`]): every chat hears it, in every project.
+    #[serde(skip_serializing_if = "is_false")]
+    pub global: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// Item 1292: the file tools of every engine — Claude Code's, the API
@@ -349,13 +373,36 @@ impl Collector {
         now: u128,
         busy: &[(u128, u128)],
     ) -> Vec<Change> {
+        self.finish_with(workspace, shell, now, busy, &Globals::home())
+    }
+
+    /// [`Collector::finish_beside`], with the global files (item 1292b):
+    /// an edit call's path under them is marked [`Change::global`], and a
+    /// file of `globals`' look (taken after the turn) that one of its shell
+    /// calls wrote is listed — only when the command names the file, since
+    /// every chat in every folder may write there.
+    pub fn finish_with(
+        self,
+        workspace: &Path,
+        shell: Option<(&Snapshot, &Snapshot)>,
+        now: u128,
+        busy: &[(u128, u128)],
+        globals: &Globals,
+    ) -> Vec<Change> {
+        let home = globals.home.as_deref();
+        let is_global = |abs: &Path| home.is_some_and(|h| global_in(h, abs));
+        let show = |abs: &Path| match home {
+            Some(h) if global_in(h, abs) => tilde(h, abs),
+            _ => shown(workspace, abs),
+        };
         let mut out: Vec<Change> = Vec::new();
         let mut seen: Vec<PathBuf> = Vec::new();
         for (path, (added, removed, how)) in self.edits {
             let abs = absolute(workspace, &path);
             seen.push(abs.clone());
             out.push(Change {
-                path: shown(workspace, &abs),
+                path: show(&abs),
+                global: is_global(&abs),
                 added: (how != How::Deleted).then_some(added),
                 removed: if matches!(how, How::Written | How::Deleted) {
                     None
@@ -383,13 +430,100 @@ impl Collector {
                 {
                     continue;
                 }
+                seen.push(abs.clone());
                 out.push(Change {
-                    path: shown(workspace, &abs),
+                    path: show(&abs),
+                    global: is_global(&abs),
                     ..c
                 });
             }
         }
+        if let Some(look) = &globals.seen {
+            for (abs, l) in &look.files {
+                if seen.contains(abs) {
+                    continue;
+                }
+                if !self
+                    .runs
+                    .iter()
+                    .any(|(_, r)| r.wrote_named(abs, l.mtime, now))
+                {
+                    continue;
+                }
+                out.push(Change {
+                    path: show(abs),
+                    added: None,
+                    removed: None,
+                    how: How::Shell,
+                    global: true,
+                });
+            }
+        }
         out
+    }
+}
+
+/// Item 1292b (blocker 2717, his words: "if it's about like global memory
+/// surely it sh be all proejcts right?"): the files outside any project
+/// that every chat hears changed, under `home` — `~/.claude/CLAUDE.md`,
+/// the practices (`~/.claude/practices/**`, its logs and git folder aside)
+/// and every project's memory (`~/.claude/projects/*/memory/**`).
+pub fn global_in(home: &Path, abs: &Path) -> bool {
+    let Ok(rel) = abs.strip_prefix(home.join(".claude")) else {
+        return false;
+    };
+    let parts: Vec<&str> = rel
+        .components()
+        .map(|c| c.as_os_str().to_str().unwrap_or(""))
+        .collect();
+    match parts.as_slice() {
+        ["CLAUDE.md"] => true,
+        ["practices", first, ..] => !matches!(*first, "logs" | ".git"),
+        ["projects", _, "memory", _, ..] => true,
+        _ => false,
+    }
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+/// A global file as every chat reads it: `~/.claude/…`.
+fn tilde(home: &Path, abs: &Path) -> String {
+    abs.strip_prefix(home)
+        .map(|r| format!("~/{}", r.display()))
+        .unwrap_or_else(|_| abs.display().to_string())
+}
+
+/// Item 1292b: the home the global files sit under, and (when the turn ran
+/// a shell command) a look at them after it.
+#[derive(Debug, Default)]
+pub struct Globals {
+    pub home: Option<PathBuf>,
+    pub seen: Option<Snapshot>,
+}
+
+impl Globals {
+    /// The real home, no look (no shell command ran).
+    pub fn home() -> Self {
+        Self {
+            home: home_dir(),
+            seen: None,
+        }
+    }
+
+    /// The real home and, when `ran_shell`, a look at its global files
+    /// (taken after the turn; blocking — call off the async runtime).
+    pub fn after(ran_shell: bool) -> Self {
+        let home = home_dir();
+        let seen = if ran_shell {
+            home.as_deref().and_then(Snapshot::take_global)
+        } else {
+            None
+        };
+        Self { home, seen }
     }
 }
 
@@ -568,44 +702,41 @@ impl Snapshot {
         Snapshot { files, git: true }
     }
 
-    fn take_walk(ws: &Path) -> Option<Snapshot> {
+    /// Item 1292b: the global files under `home` ([`global_in`]) — sizes
+    /// and mtimes, capped as a walk is; `None` past the cap.
+    pub fn take_global(home: &Path) -> Option<Snapshot> {
         let started = Instant::now();
+        let root = home.join(".claude");
         let mut files = BTreeMap::new();
-        let mut stack = vec![ws.to_path_buf()];
-        while let Some(dir) = stack.pop() {
-            let Ok(rd) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for e in rd.flatten() {
-                if files.len() >= WALK_MAX || started.elapsed() > WALK_TIME {
-                    return None;
-                }
-                let name = e.file_name();
-                let name = name.to_string_lossy();
-                if name.starts_with('.') {
-                    continue;
-                }
-                let Ok(ft) = e.file_type() else { continue };
-                if ft.is_dir() {
-                    if !SKIP_DIRS.contains(&name.as_ref()) {
-                        stack.push(e.path());
-                    }
-                } else if ft.is_file()
-                    && let Some((size, mtime)) = stat(&e.path())
-                {
-                    files.insert(
-                        e.path(),
-                        Look {
-                            size,
-                            mtime,
-                            numstat: None,
-                            untracked: false,
-                        },
-                    );
-                }
+        let md = root.join("CLAUDE.md");
+        if let Some((size, mtime)) = stat(&md) {
+            files.insert(
+                md,
+                Look {
+                    size,
+                    mtime,
+                    numstat: None,
+                    untracked: false,
+                },
+            );
+        }
+        let mut dirs = vec![root.join("practices")];
+        if let Ok(rd) = std::fs::read_dir(root.join("projects")) {
+            dirs.extend(rd.flatten().map(|e| e.path().join("memory")));
+        }
+        for d in dirs {
+            if !walk_into(&mut files, d, started) {
+                return None;
             }
         }
+        files.retain(|p, _| global_in(home, p));
         Some(Snapshot { files, git: false })
+    }
+
+    fn take_walk(ws: &Path) -> Option<Snapshot> {
+        let mut files = BTreeMap::new();
+        walk_into(&mut files, ws.to_path_buf(), Instant::now())
+            .then_some(Snapshot { files, git: false })
     }
 
     /// What moved between `self` (before) and `after`, paths absolute.
@@ -631,6 +762,7 @@ impl Snapshot {
                 added,
                 removed,
                 how: How::Shell,
+                global: false,
             });
         }
         for (p, w) in &self.files {
@@ -643,6 +775,7 @@ impl Snapshot {
                     added: None,
                     removed: None,
                     how: How::Deleted,
+                    global: false,
                 }),
                 // In git: no longer dirty — reverted (mtime moved) or committed.
                 Some((size, mtime)) if self.git && (size != w.size || mtime != w.mtime) => out
@@ -651,12 +784,53 @@ impl Snapshot {
                         added: None,
                         removed: None,
                         how: How::Shell,
+                        global: false,
                     }),
                 Some(_) => {}
             }
         }
         out
     }
+}
+
+/// Walk `top` into `files` (hidden and [`SKIP_DIRS`] folders aside); false
+/// past [`WALK_MAX`] / [`WALK_TIME`], counted from `started`.
+fn walk_into(files: &mut BTreeMap<PathBuf, Look>, top: PathBuf, started: Instant) -> bool {
+    let mut stack = vec![top];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            if files.len() >= WALK_MAX || started.elapsed() > WALK_TIME {
+                return false;
+            }
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                if !SKIP_DIRS.contains(&name.as_ref()) {
+                    stack.push(e.path());
+                }
+            } else if ft.is_file()
+                && let Some((size, mtime)) = stat(&e.path())
+            {
+                files.insert(
+                    e.path(),
+                    Look {
+                        size,
+                        mtime,
+                        numstat: None,
+                        untracked: false,
+                    },
+                );
+            }
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -751,13 +925,15 @@ mod tests {
                     path: "new.md".into(),
                     added: Some(2),
                     removed: None,
-                    how: How::Written
+                    how: How::Written,
+                    global: false,
                 },
                 Change {
                     path: "src/a.ts".into(),
                     added: Some(3),
                     removed: Some(3),
-                    how: How::Edited
+                    how: How::Edited,
+                    global: false,
                 },
             ]
         );
@@ -1032,6 +1208,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&ws);
     }
 
+    /// Item 1292b (1292's leftover): a long Codex shell call, its command an
+    /// argv list as the app-server may send it, is credited with the file
+    /// it names — the row's input is the joined line, which `names` reads —
+    /// and not with one it does not name.
+    #[test]
+    fn a_long_codex_argv_call_credits_the_file_it_names() {
+        let ws = scratch("codex-long");
+        std::fs::write(ws.join("named.txt"), "a").unwrap();
+        std::fs::write(ws.join("stranger.txt"), "a").unwrap();
+        let before = Snapshot::take(&ws).unwrap();
+        std::fs::write(ws.join("named.txt"), "ab").unwrap();
+        std::fs::write(ws.join("stranger.txt"), "ab").unwrap();
+        let after = Snapshot::take(&ws).unwrap();
+        let at = stat(&ws.join("named.txt")).unwrap().1;
+        let item = json!({"type": "commandExecution", "id": "c1",
+            "command": ["bash", "-lc", "sleep 900; echo b >> named.txt"]});
+        let mut c = Collector::new();
+        c.on_event_at(
+            &TurnEvent::ToolCall {
+                id: "c1".into(),
+                name: crate::codex::translate::SHELL.into(),
+                input: crate::codex::translate::tool_input(&item),
+            },
+            at - LONG_CALL,
+        );
+        c.on_event_at(
+            &TurnEvent::ToolResult {
+                tool_use_id: "c1".into(),
+                name: crate::codex::translate::SHELL.into(),
+                content: String::new(),
+                is_error: false,
+            },
+            at + 1_000_000_000,
+        );
+        let out = c.finish_at(&ws, Some((&before, &after)), at + 2_000_000_000);
+        let got: Vec<(&str, How)> = out.iter().map(|x| (x.path.as_str(), x.how)).collect();
+        assert_eq!(got, vec![("named.txt", How::Shell)]);
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
     /// Item 1292: the API engine's, Codex's and Gemini's file calls count.
     #[test]
     fn other_engines_file_calls_are_listed() {
@@ -1084,5 +1300,101 @@ mod tests {
                 ("gone.ts".into(), How::Deleted, None, None),
             ]
         );
+    }
+
+    /// Item 1292b: memory, CLAUDE.md and practices are global; a
+    /// project's other files, the practices' logs and its git are not.
+    #[test]
+    fn global_files_are_memory_claude_md_and_practices() {
+        let h = Path::new("/h");
+        let g = |p: &str| global_in(h, Path::new(p));
+        assert!(g("/h/.claude/CLAUDE.md"));
+        assert!(g("/h/.claude/practices/practices.md"));
+        assert!(g("/h/.claude/practices/notes/x.md"));
+        assert!(g("/h/.claude/projects/-Users-a-b/memory/MEMORY.md"));
+        assert!(g("/h/.claude/projects/-Users-a-b/memory/sub/x.md"));
+        assert!(!g("/h/.claude/practices/logs/hook.log"));
+        assert!(!g("/h/.claude/practices/.git/HEAD"));
+        assert!(!g("/h/.claude/projects/-Users-a-b/s.jsonl"));
+        assert!(!g("/h/.claude/projects/-Users-a-b/memory"));
+        assert!(!g("/h/.claude/settings.json"));
+        assert!(!g("/h/code/CLAUDE.md"));
+        assert!(!g("/other/.claude/CLAUDE.md"));
+    }
+
+    /// Item 1292b: an edit call to a global file is marked global and named
+    /// from home, whatever the workspace; the workspace's own stay local.
+    #[test]
+    fn an_edit_to_a_global_file_is_marked_and_named_from_home() {
+        let mut c = Collector::new();
+        call(
+            &mut c,
+            "1",
+            "Write",
+            json!({"file_path": "/h/.claude/projects/p/memory/m.md", "content": "x\n"}),
+            true,
+        );
+        call(
+            &mut c,
+            "2",
+            "Edit",
+            json!({"file_path": "/w/a.rs", "old_string": "a", "new_string": "b"}),
+            true,
+        );
+        let globals = Globals {
+            home: Some(PathBuf::from("/h")),
+            seen: None,
+        };
+        let got: Vec<(String, bool)> = c
+            .finish_with(Path::new("/w"), None, now_ns(), &[], &globals)
+            .into_iter()
+            .map(|x| (x.path, x.global))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("~/.claude/projects/p/memory/m.md".into(), true),
+                ("a.rs".into(), false),
+            ]
+        );
+    }
+
+    /// Item 1292b: a global file a shell call wrote is listed only when the
+    /// command names it; one written beside it unnamed, and a log, are not.
+    #[test]
+    fn a_shell_write_to_a_global_file_needs_the_command_to_name_it() {
+        let home = scratch("global-home");
+        let mem = home.join(".claude/projects/p/memory");
+        let practices = home.join(".claude/practices");
+        std::fs::create_dir_all(&mem).unwrap();
+        std::fs::create_dir_all(practices.join("logs")).unwrap();
+        let mut c = Collector::new();
+        bash_open(
+            &mut c,
+            "1",
+            json!({"command": "echo hi >> ~/.claude/projects/p/memory/note.md"}),
+        );
+        std::fs::write(mem.join("note.md"), "hi\n").unwrap();
+        std::fs::write(practices.join("practices.md"), "other chat\n").unwrap();
+        std::fs::write(practices.join("logs/hook.log"), "log\n").unwrap();
+        bash_close(&mut c, "1");
+        let globals = Globals {
+            home: Some(home.clone()),
+            seen: Snapshot::take_global(&home),
+        };
+        let out = c.finish_with(&scratch("global-ws"), None, now_ns(), &[], &globals);
+        assert_eq!(
+            out,
+            vec![Change {
+                path: "~/.claude/projects/p/memory/note.md".into(),
+                added: None,
+                removed: None,
+                how: How::Shell,
+                global: true,
+            }]
+        );
+        // A turn that ran no shell call credits nothing it did not edit.
+        let none = Collector::new().finish_with(&home, None, now_ns(), &[], &globals);
+        assert!(none.is_empty());
     }
 }

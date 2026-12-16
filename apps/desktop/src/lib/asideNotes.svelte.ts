@@ -67,7 +67,8 @@ function saveSharedNow(): void {
   savePrefs($state.snapshot(shared.prefs) as SharePrefs, s);
 }
 
-/** A chat's turn or aside changed files: kept for its project's other chats.
+/** A chat's turn or aside changed files: kept for its project's other chats
+ *  (item 1292b: its global files for every chat, project or none).
  *  A private chat's are never shared (its own asides' notes stay its own). */
 export function addSharedChange(
   project: string | null,
@@ -78,7 +79,7 @@ export function addSharedChange(
   id = `${source}:${aside ? "aside" : "turn"}:${Date.now()}`,
   at = Date.now(),
 ): void {
-  if (!project || !source || changes.length === 0 || skipChat(source)) return;
+  if (!source || changes.length === 0 || skipChat(source)) return;
   shared.notes = addShared(prune(shared.notes, at), { id, project, source, sourceName, aside, changes, at });
   saveSharedNow();
 }

@@ -26,6 +26,9 @@ export interface AsideChange {
   added: number | null;
   removed: number | null;
   how: "edited" | "written" | "shell" | "deleted";
+  /** Item 1292b: a global file outside any project (memory, CLAUDE.md,
+   *  practices): every chat hears it, in every project. */
+  global?: true;
 }
 
 /** One aside's changes waiting for the main chat's next message. */
@@ -149,7 +152,9 @@ function cleanChange(v: unknown): AsideChange | null {
   if (typeof x.path !== "string" || x.path === "") return null;
   const how = x.how === "written" || x.how === "shell" || x.how === "deleted" ? x.how : "edited";
   const n = (y: unknown) => (typeof y === "number" && Number.isFinite(y) && y >= 0 ? y : null);
-  return { path: x.path, added: n(x.added), removed: n(x.removed), how };
+  const out: AsideChange = { path: x.path, added: n(x.added), removed: n(x.removed), how };
+  if (x.global === true) out.global = true;
+  return out;
 }
 
 /** The changes an answer came back with, cleaned (an older backend sends none). */
