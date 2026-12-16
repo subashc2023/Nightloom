@@ -161,7 +161,7 @@ export function asideEvents(
     // "No reply: …" with the signed-out mark), so the shared transcript draws its signed-out notice with Sign in and
     // Retry; never the CLI's sentence as the answer and again as the error note.
     if (asideSignedOut(t)) {
-      const why = (signedOutWords(t.error) ? t.error : t.answer?.trim() || t.error || "").trim();
+      const why = (t.error && signedOutWords(t.error) ? t.error : t.answer?.trim() || t.error || "").trim();
       last = put(
         {
           event: "assistant_message",
