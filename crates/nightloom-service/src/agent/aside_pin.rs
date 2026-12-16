@@ -412,11 +412,38 @@ pub fn followup_spec(
     effort: Option<&str>,
     session: &str,
 ) -> Option<super::AgentSpec> {
-    let mut spec = chat.aside_with(model, effort)?;
-    spec.pin_aside(&AsidePin::Continue {
+    let pin = AsidePin::Continue {
         session: session.to_string(),
-    });
+    };
+    let mut spec = pinned_spec(chat, model, effort, &pin)?;
+    spec.pin_aside(&pin);
     Some(spec)
+}
+
+/// Whether a pinned aside's request needs the chat's own saved session:
+/// only one that forks the chat at its tip ([`AsidePin::Start`] with no
+/// parent) or the legacy fork. A thread's own session, a parent aside's
+/// branch and a fresh session name their own (item 1304 follow-up: a chat
+/// compacted in place has none until its next reply, and its threads'
+/// follow-ups were refused).
+pub fn needs_chat_session(pin: &AsidePin) -> bool {
+    matches!(pin, AsidePin::Legacy | AsidePin::Start { from: None, .. })
+}
+
+/// The chat's aside spec on `model` / `effort` for `pin`, before
+/// [`super::AgentSpec::pin_aside`]: `None` only when the pin forks the
+/// chat's session and the chat has none.
+pub fn pinned_spec(
+    chat: &super::AgentSpec,
+    model: Option<&str>,
+    effort: Option<&str>,
+    pin: &AsidePin,
+) -> Option<super::AgentSpec> {
+    match chat.aside_with(model, effort) {
+        Some(spec) => Some(spec),
+        None if !needs_chat_session(pin) => Some(chat.fresh_aside_with(model, effort)),
+        None => None,
+    }
 }
 
 /// Item 1265 follow-up (review): the spec a pinned aside's request was
@@ -430,7 +457,7 @@ pub fn sent_spec(
     seat: Option<&super::AsideSeat>,
     pin: &AsidePin,
 ) -> Option<super::AgentSpec> {
-    let mut spec = chat.aside_with(model, effort)?;
+    let mut spec = pinned_spec(chat, model, effort, pin)?;
     if let Some(seat) = seat {
         spec.seat_aside(seat);
     }
