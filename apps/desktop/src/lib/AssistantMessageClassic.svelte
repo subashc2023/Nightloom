@@ -49,6 +49,9 @@
   import { removeTip } from "./removeAsk";
   import MemoryHits from "./MemoryHits.svelte";
   import { sentExt } from "./sentFiles";
+  // Item 1308: a Google Sheet the reply wrote or read draws as the sheet card in this look too.
+  import SheetCard from "./SheetCard.svelte";
+  import { googleFile } from "./googleSheet";
   import { memoryRefs, openMemoryEdit } from "./memoryOpen";
   import { footerStopNote, hasUsage, isSignedOut } from "./replyFooter";
   import EditDiffView from "./EditDiffView.svelte";
@@ -575,6 +578,14 @@
           <button class="ns-btn ghost small" use:tip={"Save a copy where you choose"} onclick={() => void T.saveSent(f)}>Save</button>
           <button class="ns-btn ghost small" use:tip={"Show in the Finder"} onclick={() => void T.revealFile(f.path)}>Reveal</button>
         </div>
+      {/each}
+    </div>
+  {/if}
+  {#if T.gsheets.length > 0}
+    <!-- Item 1308: a Google Sheet the reply wrote or read — the sheet card, with Open in Google Sheets. -->
+    <div class="cards sent-files">
+      {#each T.gsheets as g (g.id)}
+        <SheetCard file={googleFile(g)} google={g} acts={{ open: () => void T.openGoogleSheet(g), copy: (t) => void copyText(t) }} />
       {/each}
     </div>
   {/if}
