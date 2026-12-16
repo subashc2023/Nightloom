@@ -1112,6 +1112,13 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
     get waitAgents() {
       return waitAgents;
     },
+    /** Item 1285: the background command the turn waits on (its card), and the live clock. */
+    get bgWait() {
+      return cmdWait?.background ? cmdWait : null;
+    },
+    get nowMs() {
+      return now;
+    },
     get who() {
       return who;
     },

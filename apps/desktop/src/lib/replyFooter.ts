@@ -86,6 +86,35 @@ export function isSignedOut(stopReason: string | null | undefined): boolean {
   return !!stopReason?.startsWith(SIGNED_OUT_REASON);
 }
 
+/** Item 1296: the CLI's sign-in failure words — `nightloom_service::cli_auth::is_sign_in_failure`'s backstop list,
+ *  verbatim. Read only on what already failed (an exchange's error), never the model's prose. */
+const SIGN_IN_WORDS = [
+  "Failed to authenticate",
+  "Not logged in",
+  "Please run /login",
+  "OAuth session expired",
+  "OAuth access token has expired",
+  "reached its time limit and cannot be renewed",
+];
+
+/** Item 1296: whether a failure's words are Claude Code's sign-in failure. */
+export function signedOutWords(text: string | null | undefined): boolean {
+  return !!text && SIGN_IN_WORDS.some((w) => text.includes(w));
+}
+
+/** Item 1296: an aside exchange Claude Code refused because it is signed out — the backend's mark, or (an exchange
+ *  kept before the mark) its error in the CLI's sign-in words with no output. Never a stopped one. */
+export function asideSignedOut(t: {
+  signedOut?: boolean;
+  error: string | null;
+  cancelled: boolean;
+  usage?: { output_tokens: number };
+}): boolean {
+  if (t.cancelled) return false;
+  if (t.signedOut) return true;
+  return signedOutWords(t.error) && !(t.usage?.output_tokens ?? 0);
+}
+
 /** The CLI's own sentence behind a signed-out stop, for the notice's detail. */
 export function signedOutDetail(stopReason: string | null | undefined): string {
   return isSignedOut(stopReason) ? stopReason!.slice(SIGNED_OUT_REASON.length) : "";

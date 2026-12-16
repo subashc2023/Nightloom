@@ -1,4 +1,5 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
+import { asideSignedOut } from "../replyFooter";
 import { limitLine } from "../pickerGroups";
 import type { AsideSize } from "../asideFit";
 import * as api from "../api";
@@ -109,6 +110,9 @@ export interface AsideTurn {
   /** Item 1290: on a kept version's first exchange (`versions.tails[k][0]`): the CLI session that held that tail, so
    *  ‹ › back to it pins the thread to it again (a switch used to let every session go). */
   pinSession?: string;
+  /** Item 1296: Claude Code refused it because it is signed out — drawn as the chat's signed-out notice (Sign in,
+   *  Retry), never the CLI's sentence twice. Kept with the exchange. */
+  signedOut?: boolean;
   /** When the answer ended (ISO), for the footer's time. */
   at?: string;
   /** Item 677: when the aside's request went out (ms epoch) and what its
@@ -376,6 +380,9 @@ export function forgetAsideSession(a: Aside, gone?: readonly AsideTurn[]): strin
 /** Item 1295: an exchange the backend refused before its CLI ran — an error, nothing streamed or answered, no usage,
  *  not stopped by him (a stopped one may have reached the session). */
 export function neverReachedSession(t: AsideTurn): boolean {
+  // Item 1296: refused at sign-in. Measured 2026-12-15 4:26 PM: the CLI did write his question and its failure line
+  // to the session (5cde5bca), but no answer — the thread's place is kept; Retry asks again on it.
+  if (asideSignedOut(t)) return true;
   return t.error !== null && !t.cancelled && t.answer === null && !t.partial.trim() && !t.usage && t.added == null;
 }
 
@@ -859,6 +866,8 @@ async function runAsideInner(
     if (res.plan_est) t.planEst = { ...res.plan_est };
     if (res.helpers && res.helpers.length > 0) t.helpers = res.helpers.map((r) => ({ ...r }));
     if (res.limit) t.limit = limitPauseFrom({ limit: res.limit }, null) ?? undefined;
+    // Item 1296: signed out — the chat's notice, with Sign in and Retry (`asideEvents`).
+    if (res.signed_out) t.signedOut = true;
     // Item 1192c: the ChatGPT plan's limit stopped it — the chat's plan-limit line, under this exchange (in memory,
     // as the chat keeps its own until its next message).
     if (res.codex_limit) t.planLimit = limitLine(res.codex_limit) ?? undefined;

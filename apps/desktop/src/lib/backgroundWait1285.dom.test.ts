@@ -1,0 +1,31 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from "vitest";
+import { flushSync, mount, unmount } from "svelte";
+import src from "./BackgroundWait.svelte?raw";
+import msg from "./AssistantMessage.svelte?raw";
+import BackgroundWait from "./BackgroundWait.svelte";
+
+const w = { label: "Gloss actions 48 to 110 with GLM 5.3", background: true, since: 1_000_000, more: 0, command: "uv run label" };
+
+describe("item 1285: the background-step card", () => {
+  it("names the step, runs Reply → the step with its clock → Goes on, and its Stop calls back", () => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const onstop = vi.fn();
+    const c = mount(BackgroundWait, { target, props: { w, now: 1_000_000 + 246_000, onstop } });
+    flushSync();
+    const card = target.querySelector("[data-bg-wait]")!;
+    expect(card.querySelector(".bw-k")!.textContent).toBe("Background");
+    expect(card.querySelector(".bw-label")!.textContent).toBe(w.label);
+    expect([...card.querySelectorAll(".bw-stn")].map((e) => e.textContent!.replace(/\s+/g, " ").trim())).toEqual(["1Reply", "2Running4:06", "3Goes on"]);
+    (card.querySelector(".bw-stop") as HTMLButtonElement).click();
+    expect(onstop).toHaveBeenCalledOnce();
+    unmount(c);
+  });
+  it("is full width (no email card cap) and shows once in an aside", () => {
+    expect(src).toMatch(/\.bw\.dcr \{[^}]*max-width: none;[^}]*width: 100%;[^}]*margin: 6px 0;/s);
+    expect(src).toMatch(/:global\(\.of-aside\) \.bw\.chat \{\s*display: none;/);
+    expect(msg).toMatch(/\{#if last && !T\.bgWait\}/);
+    expect(msg).toMatch(/\{#if T\.moonAlone && !T\.bgWait\}/);
+  });
+});

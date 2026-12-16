@@ -77,7 +77,7 @@
           unit={T.limit ? `of ${shortTokens(T.limit)}` : T.used != null ? "window unknown" : ""}
           label={T.used != null
             ? `Context ${(T.liveCtx && T.liveCtx.estimate > 0) || T.est ? "about " : ""}${T.used.toLocaleString()} tokens${T.limit ? ` of ${T.limit.toLocaleString()}` : ""}${T.liveCtx && T.liveCtx.estimate > 0 ? ", estimated since the last step" : ""}${T.est ? ", estimated" : ""}`
-            : "Context: no reading yet"}
+            : T.est === "pending" ? "Context: measured on the next reply" : "Context: no reading yet"}
         />
         </div>
       </div>
@@ -89,13 +89,10 @@
         {/if}
         {#if T.est}
           <!-- Item 639: an aside that kept no tokens — its figure is estimated, and says from what. -->
-          <div
-            class="dk est"
-            use:tip={T.est === "chat"
-              ? "Estimated: this aside kept no token counts (answered before Nov 11), so the figure is the chat's last context reading plus the thread's text (characters ÷ 4)"
-              : "Estimated, a floor: no token counts kept and no reading of the chat's context yet, so only the thread's text (characters ÷ 4)"}
-          >
-            <i class="e"></i><span>Estimated</span><b>{T.est === "chat" ? "chat + thread" : "thread only"}</b>
+          <!-- Item 1300: ~~"thread only" (a floor: the thread's text alone, "~15k" after a compaction)~~ — the measured
+               fixed prefix plus the thread or summary ("prefix + thread"), or no figure until the next reply. -->
+          <div class="dk est" data-est={T.est} use:tip={T.estTip}>
+            <i class="e"></i><span>Estimated</span><b>{T.est === "chat" ? "chat + thread" : T.est === "prefix" ? "prefix + thread" : "measured on the next reply"}</b>
           </div>
         {/if}
         {#if T.liveCtx}
