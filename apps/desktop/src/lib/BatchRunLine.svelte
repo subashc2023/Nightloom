@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tip } from "./tip";
   import Icon from "./Icon.svelte";
-  import { batchLine, runsFor } from "./batchRun";
+  import { asideKey, batchLine, runsFor } from "./batchRun";
   import { batches, stopBatch } from "./batchRuns.svelte";
 
   /**
@@ -19,10 +19,10 @@
   let stopping = $state<Record<string, boolean>>({});
 
   async function stop(id: string): Promise<void> {
-    if (stopping[id]) return;
+    if (stopping[id] || !chat) return;
     stopping[id] = true;
     try {
-      await stopBatch(id);
+      await stopBatch(id, chat, aside === null ? null : asideKey(aside));
     } catch {
       stopping[id] = false;
     }

@@ -277,6 +277,44 @@ pub fn mark_notified(dir: &Path, id: &str) -> Result<(), String> {
 /// `batch stop` does).
 pub fn stop(dir: &Path, id: &str) -> Result<String, String> {
     let e = entry(dir, id)?;
+    stop_entry(&e)
+}
+
+fn stop_entry(e: &Entry) -> Result<String, String> {
     let p = read_progress(&e.progress).ok_or("the batch has no progress file")?;
     super::cli::stop(&p.out)
+}
+
+/// Whose runs a caller may list and stop (1278c): a chat — its own runs
+/// and its asides' (the phone's aside sheet is the chat's) — or, with
+/// `aside`, only the runs that one aside started. The aside is its folder
+/// key (`AsideSeat::dir_for`), as the registry holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scope<'a> {
+    pub chat: &'a str,
+    pub aside: Option<&'a str>,
+}
+
+impl Scope<'_> {
+    fn holds(&self, chat: &str, aside: Option<&str>) -> bool {
+        chat == self.chat && self.aside.is_none_or(|a| aside == Some(a))
+    }
+}
+
+/// [`list`], only the runs `scope` may see.
+pub fn list_for(dir: &Path, scope: Scope<'_>) -> Vec<Row> {
+    list(dir)
+        .into_iter()
+        .filter(|r| scope.holds(&r.chat, r.aside.as_deref()))
+        .collect()
+}
+
+/// [`stop`], only for a run `scope` may stop; another chat's run reads as
+/// no such batch (its id says nothing to this caller).
+pub fn stop_for(dir: &Path, id: &str, scope: Scope<'_>) -> Result<String, String> {
+    let e = entry(dir, id)?;
+    if !scope.holds(&e.chat, e.aside.as_deref()) {
+        return Err("no such batch".into());
+    }
+    stop_entry(&e)
 }

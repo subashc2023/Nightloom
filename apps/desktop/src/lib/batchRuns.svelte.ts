@@ -67,10 +67,11 @@ export function startBatchWatch(): void {
   timer = setTimeout(() => void loop(), 0);
 }
 
-/** Stop a run (its rows in flight finish), then read again. */
-export async function stopBatch(id: string): Promise<void> {
+/** Stop a run (its rows in flight finish), then read again. `chat` (and an
+ *  aside's key) is the line asking: the backend stops only its own (1278c). */
+export async function stopBatch(id: string, chat: string, aside: string | null = null): Promise<void> {
   try {
-    await api.batchStop(id);
+    await api.batchStop(id, chat, aside);
   } finally {
     await refreshBatches();
   }

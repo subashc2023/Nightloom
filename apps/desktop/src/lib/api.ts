@@ -2296,9 +2296,10 @@ export function toastHistory(limit = 300): Promise<ToastLogEntry[]> {
 export function batchRuns(): Promise<import("./batchRun").BatchRun[]> {
   return invoke("batch_runs");
 }
-/** Item 1278b: ask a batch to send no more rows. */
-export function batchStop(id: string): Promise<string> {
-  return invoke("batch_stop", { id });
+/** Item 1278b: ask a batch to send no more rows. 1278c: only the asking
+ *  chat's run (with `aside`, that aside's key: only its own) is stopped. */
+export function batchStop(id: string, chat: string, aside: string | null = null): Promise<string> {
+  return invoke("batch_stop", { id, chat, aside });
 }
 /** Item 1278b: a batch's end was told — never again for this run. */
 export function batchNotified(id: string): Promise<null> {
