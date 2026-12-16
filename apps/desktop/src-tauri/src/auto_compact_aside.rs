@@ -266,9 +266,11 @@ pub async fn tick(app: &AppHandle, policy: &keep_warm::Policy, now: i64) {
         };
         let sends = a.sends_of(&key);
         let app = app.clone();
+        crate::busy_stretch::emit_hold(&app, &t.chat, Some(&t.thread), true);
         tauri::async_runtime::spawn(async move {
             let out = compact(&app, &key, &t, sends).await;
             drop(claim);
+            crate::busy_stretch::emit_hold(&app, &t.chat, Some(&t.thread), false);
             crate::wake::log(
                 "auto-compact",
                 &match &out {

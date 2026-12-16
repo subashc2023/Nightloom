@@ -138,6 +138,8 @@
   import { SWAP_GO_TIP, SWAP_NOT_NOW_TIP, swapDetail, swapTip, swapTitle } from "./busySwap"; // item 1271
   import { acceptOffer, busyActing, dismissOffer as dismissSwap, offerFor, readOffer } from "./busySwap.svelte";
   import { offerKey } from "./busySwap";
+  import { compactHolds, WAITS_LINE } from "./compactHold.svelte";
+  import { reloadChat } from "./autoCompact.svelte";
   import { actedOn, keepCold, keptCold, markActed, warmWrap } from "./warmWrap.svelte";
   // Item 618b: the row's look (Settings → Appearance → Composer row), stamped on the root; rules in src/composerRow.css.
   import { composerRow } from "./composerRow.svelte";
@@ -207,6 +209,7 @@
     readDraft,
     removeAttachment,
     requeueFront,
+    releaseCompactWaits,
     restoreDraft,
     setDraftAttachments,
     restoreComments,
@@ -582,6 +585,10 @@
   });
   /** An answer is coming in this thread: Send queues, Stop stops it. */
   const asideBusy = $derived(!!aside && asideAsking(aside) !== null);
+  /** Item 1299: a compaction is being written for this box's chat (or pinned aside): Send waits in the queue. */
+  const compactHeldNow = $derived(
+    floating ? false : aside ? (asidePinnedOwn ? compactHolds(asideOwner, aside.uid ?? null) : compactHolds(asideOwner)) : compactHolds(app.activeSessionId),
+  );
   /**
    * Item 1265 (his decision, 2026-12-14): the main chat's replies since this pinned aside's mark (`cli.sync`) —
    * what "add main chat updates" would put before his words, labelled. Only on the open chat's Claude Code aside
@@ -2741,6 +2748,8 @@
    */
   async function drain(explicit = false, from?: string): Promise<void> {
     if (aside) return asideDrain();
+    // Item 1299: nothing leaves for the session being compacted (Send next included); the hold's end drains.
+    if (compactHeldNow) return;
     // A provider turn off screen holds the engine (backlog 159, A4).
     if (app.busy || !app.connection || providerElsewhereName()) return;
     // A forced send is on its way and its turn has not started yet (item
@@ -2848,7 +2857,7 @@
   /** Hold what is in the box for the next turn (the turn is running). In
    *  a chat that is not the running one (backlog 159), the toast says
    *  where the turn is; the message goes here when it ends. */
-  async function enqueue(): Promise<void> {
+  async function enqueue(compactWait = false): Promise<void> {
     if (openComment !== null) dropIfUnsaved(key, openComment);
     const t = text.trim();
     if (!t && attachments.length === 0 && sentCount === 0 && stagedCount === 0) return;
@@ -2856,7 +2865,7 @@
     if (!(await conversionsDone(key))) return;
     // Item 754: the comments go with it, as one message. Item 1151: and his staged answers, at their places.
     const st = withStaged(readDraft(key).text, readDraft(key).comments);
-    const held = enqueueMessage(key, sendWithComments(st.comments, st.words), readDraft(key).attachments.slice(), st.list);
+    const held = enqueueMessage(key, sendWithComments(st.comments, st.words), readDraft(key).attachments.slice(), st.list, compactWait);
     // Item 924: a message sent mid-reply flies from the box into its
     // waiting bubble, as a plain send flies into its turn (backlog 194);
     // measured before the box clears. No bubble takes it (Classic's tray
@@ -2977,6 +2986,11 @@
       return;
     }
     recordText("sent", text);
+    if (compactHeldNow && !asideBusy) {
+      // Item 1299: a compaction is being written: the message waits in the queue.
+      await enqueue(true);
+      return;
+    }
     if (asideBusy) {
       // Item 1134: before the answer has shown any text it takes this message too — it restarts with both
       // questions, in order (nothing queued, nothing lost). Once text has arrived: queued, with Send now, as before.
@@ -3063,7 +3077,7 @@
   /** The thread's oldest held message, once its answer has ended. */
   async function asideDrain(): Promise<void> {
     const a = aside;
-    if (!a || asideBusy || asideBlock) return;
+    if (!a || asideBusy || asideBlock || compactHeldNow) return;
     const head = queue[0];
     if (head)
       launch(
@@ -3098,6 +3112,27 @@
         else await asideDrain();
       }),
     );
+  });
+  // Item 1299: the compaction ended (done or failed): the messages it held go — to the compacted session when it
+  // landed, to the old one when it failed. Also when this box is shown again after it ended (a switch away).
+  let releasing = false;
+  $effect(() => {
+    if (compactHeldNow || releasing || (aside ? asideBusy : app.busy)) return;
+    if (!queue.some((q) => q.compactWait)) return;
+    const [k, chat] = [key, aside ? null : app.activeSessionId];
+    untrack(() => {
+      releasing = true;
+      void (async () => {
+        try {
+          releaseCompactWaits(k);
+          // The compacted transcript is read before the message goes into it.
+          if (chat && compacting[chat]?.stage === "done") await reloadChat(chat).catch(() => {});
+          await drain(true);
+        } finally {
+          releasing = false;
+        }
+      })();
+    });
   });
   // An answer that ends while a message is held sends the next (283).
   let wasBusy = untrack(() => asideBusy);
@@ -3404,8 +3439,9 @@
     // list too (blocker 282's default).
     recordText("sent", text);
     // Or a provider turn off screen (A4): one runs at a time.
-    if (app.busy || providerElsewhereName()) {
-      await enqueue();
+    if (app.busy || providerElsewhereName() || compactHeldNow) {
+      // Item 1299: while a compaction is being written the message waits too, and says so.
+      await enqueue(compactHeldNow && !app.busy);
       return;
     }
     // Not on the old settings while the rail's new ones connect (item
@@ -4832,7 +4868,7 @@
         {#if classic()}
         <div class="queue-row" role="listitem" data-queue-id={q.id}>
           <span class="queue-n mono">{i + 1}</span>
-          <span class="queue-text" use:tip={q.text} data-find-text={q.text}>{#if handoffHere && q.id === handoff.queuedId}<span class="ns-chip mono" use:tip={"Put here by Nightloom: the window crossed this chat's hand-off mark while you were away. × takes it back."}>wrap-up · queued while you were away</span> {/if}<MathText text={firstLine(q.text) || "(no text)"} />{#if q.attachments.length > 0} <span class="ns-chip mono">{q.attachments.length} {q.attachments.length === 1 ? "file" : "files"}</span>{/if}</span>
+          <span class="queue-text" use:tip={q.text} data-find-text={q.text}>{#if handoffHere && q.id === handoff.queuedId}<span class="ns-chip mono" use:tip={"Put here by Nightloom: the window crossed this chat's hand-off mark while you were away. × takes it back."}>wrap-up · queued while you were away</span> {/if}{#if q.compactWait}<span class="ns-chip mono" data-compact-wait>{WAITS_LINE}</span> {/if}<MathText text={firstLine(q.text) || "(no text)"} />{#if q.attachments.length > 0} <span class="ns-chip mono">{q.attachments.length} {q.attachments.length === 1 ? "file" : "files"}</span>{/if}</span>
           {#if q.inject}{@const chip = injectChip(q.inject)}<span class="ns-chip mono" data-inject={chip.state} use:tip={chip.tip}>{chip.label}</span>{/if}
           {#if q.inject && q.inject.after === undefined && !q.inject.now}
             <!-- Item 1039: the bubble's Send now, the same path (no confirm). -->
@@ -4854,6 +4890,7 @@
             <span class="queue-n mono">{i + 1}</span>
             <span class="queue-text" data-find-text={q.text}
               >{#if handoffHere && q.id === handoff.queuedId}<span class="ns-chip mono" use:tip={"Put here by Nightloom: the window crossed this chat's hand-off mark while you were away. × takes it back."}>wrap-up · queued while you were away</span>
+              {/if}{#if q.compactWait}<span class="ns-chip mono" data-compact-wait>{WAITS_LINE}</span>
               {/if}{#if rowOpen[q.id]}<span class="queue-whole"><MathText text={q.text} links /></span>{:else}<MathText text={firstLine(q.text) || "(no text)"} />{/if}{#if q.attachments.length > 0}
                 <span class="ns-chip mono">{q.attachments.length} {q.attachments.length === 1 ? "file" : "files"}</span>{/if}</span
             >
