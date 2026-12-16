@@ -516,9 +516,7 @@ pub async fn aside_compact_state(
     let Some(dir) = crate::keep_warm::aside_dir(&state, &holder, &key).await else {
         return Ok(None);
     };
-    Ok(
-        tokio::task::spawn_blocking(move || aside_compact::view(&ThreadFile::load(&dir)))
-            .await
-            .map_err(|e| e.to_string())?,
-    )
+    tokio::task::spawn_blocking(move || aside_compact::view(&ThreadFile::load(&dir)))
+        .await
+        .map_err(|e| e.to_string())
 }
