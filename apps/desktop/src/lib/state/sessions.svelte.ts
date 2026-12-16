@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { untrack } from "svelte";
 import { isCodex, isGemini, offReason } from "../engineCaps";
 import { compactNow } from "../compactCc.svelte";
+import { compactHolds } from "../compactHold.svelte";
 import { enqueueMessage, moveDraft, nextAttachmentId } from "../drafts.svelte";
 import { noteMade, type ChatChoice } from "../chatChoice";
 import { LIST_SCOPE } from "../undo";
@@ -600,17 +601,19 @@ export async function remoteSend(
       throw new Error(app.error ? `the desktop could not open that chat: ${app.error}` : "the desktop could not open that chat");
     }
   }
-  if (app.busy || providerElsewhere()) {
+  // Item 1299: a compaction being written for the chat holds the phone's message in the Mac's queue as it holds his own.
+  const compactHeld = !app.busy && compactHolds(app.activeSessionId);
+  if (app.busy || providerElsewhere() || compactHeld) {
     // ~~The Mac's queue holds `Attachment`s, not the phone's `ImageInput`s:
     // a message with files or a council stays on the phone until the turn ends.~~
     // Backlog 339: into the running turn at its next step, as a typed
     // one goes — files too, as queue chips. A council, or files while the
     // engine is busy in another chat, still wait on the phone.
     const chips = chipsFromInputs(images, documents, nextAttachmentId);
-    if (council !== null || (chips.length > 0 && (!app.busy || app.parked)))
+    if (council !== null || (chips.length > 0 && !compactHeld && (!app.busy || app.parked)))
       throw new Error("this chat is running a turn on the Mac — the message and its files are held on the phone until it ends");
     const key = openChatKey();
-    const row = enqueueMessage(key, text, chips);
+    const row = enqueueMessage(key, text, chips, [], compactHeld);
     if (app.busy && !app.parked) void injectIntoTurn(key, row);
     return "queued";
   }

@@ -48,6 +48,10 @@ pub fn is_sign_in_failure(error: Option<&str>, status: Option<u16>, text: &str) 
         "Please run /login",
         "OAuth session expired",
         "OAuth access token has expired",
+        // Item 1296 (2026-12-15, 4:26 PM, his PoC 7 aside): a login past
+        // its time limit, said without "Failed to authenticate" by a
+        // `result` or stderr.
+        "reached its time limit and cannot be renewed",
     ]
     .iter()
     .any(|p| text.contains(p))
@@ -129,6 +133,9 @@ mod tests {
             "Failed to authenticate: OAuth session expired and could not be refreshed",
             "Failed to authenticate. API Error: 401 OAuth access token has expired. Re-authenticate to continue.",
             "Not logged in · Please run /login",
+            // Item 1296: 2026-12-15 4:26 PM, the aside's session 5cde5bca (abridged after the second sentence).
+            "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login`",
+            "this login reached its time limit and cannot be renewed. Run `claude auth login`",
         ] {
             assert!(is_sign_in_failure(None, None, text), "{text}");
             assert!(is_sign_in_failure(

@@ -9,6 +9,8 @@
 import { emit } from "@tauri-apps/api/event";
 import { storeSegs } from "./asides";
 import type { Segment } from "./state.svelte";
+import type { HelperRun } from "./helperSpend";
+import type { LimitPause } from "./limit";
 
 /** The part of an exchange these read. */
 export interface PhoneAsideTurn {
@@ -19,6 +21,52 @@ export interface PhoneAsideTurn {
   error: string | null;
   cancelled: boolean;
   segments?: Segment[];
+  /** Item 1297c: the answer's figures, for the phone's reply line and context dial (all absent while asking). */
+  model?: string | null;
+  usage?: { input_tokens: number; output_tokens: number; cache_read_tokens?: number };
+  added?: number;
+  context?: number;
+  helpers?: HelperRun[];
+  /** Item 1297c: the usage limit stopped it — the phone draws the chat's limit card, with Continue. */
+  limit?: LimitPause;
+}
+
+/** Item 1297c: what the phone's aside reads of an answer beside its words — model, tokens, its own cost, the
+ *  thread's context, its helpers (none of them while asking, nor on a turn that had none). */
+export interface PhoneAsideFigures {
+  model?: string;
+  usage?: { input_tokens: number; output_tokens: number; cache_read_tokens?: number };
+  added?: number;
+  context?: number;
+  helpers?: HelperRun[];
+}
+
+/** The limit pause as the phone reads it (`/api/state`'s `limit_pause` shape, Unix seconds). */
+export interface PhoneAsideLimit {
+  chat: string | null;
+  resets_at: number | null;
+  window: string | null;
+  text: string;
+  /** Set while the Mac holds a continue for the reset (its thread's entry, item 1287). */
+  resume_at: number | null;
+}
+
+export function phoneAsideFigures(t: PhoneAsideTurn | null): PhoneAsideFigures {
+  if (!t) return {};
+  return {
+    ...(t.model ? { model: t.model } : {}),
+    ...(t.usage ? { usage: t.usage } : {}),
+    ...(typeof t.added === "number" && Number.isFinite(t.added) ? { added: t.added } : {}),
+    ...(typeof t.context === "number" && t.context > 0 ? { context: t.context } : {}),
+    ...(t.helpers && t.helpers.length > 0 ? { helpers: t.helpers } : {}),
+  };
+}
+
+const secs = (ms: number | null | undefined): number | null => (ms == null ? null : Math.floor(ms / 1000));
+
+/** `resumeAt`: when the Mac's own entry continues the thread (ms), if it holds one. */
+export function phoneAsideLimit(p: LimitPause, resumeAt: number | null = null): PhoneAsideLimit {
+  return { chat: p.session, resets_at: secs(p.resetsAtMs), window: p.window, text: p.text, resume_at: secs(resumeAt) };
 }
 
 export interface PhoneAsideStart {
@@ -30,8 +78,8 @@ export interface PhoneAsideStart {
 }
 
 export type PhoneAsideEnd =
-  | { kind: "done"; chat: string; thread: number; seq: number; answer: string; is_error: false; cost_usd: null; segs?: unknown[] }
-  | { kind: "error"; chat: string; thread: number; seq: number; error: string; answer: string; cancelled: boolean; segs?: unknown[] };
+  | ({ kind: "done"; chat: string; thread: number; seq: number; answer: string; is_error: false; cost_usd: null; segs?: unknown[]; limit?: PhoneAsideLimit } & PhoneAsideFigures)
+  | ({ kind: "error"; chat: string; thread: number; seq: number; error: string; answer: string; cancelled: boolean; segs?: unknown[]; limit?: PhoneAsideLimit } & PhoneAsideFigures);
 
 /** An exchange started on the Mac, as the phone is told it. */
 export function phoneAsideStart(chat: string, thread: number, turn: Pick<PhoneAsideTurn, "seq" | "question">): PhoneAsideStart {
@@ -39,15 +87,19 @@ export function phoneAsideStart(chat: string, thread: number, turn: Pick<PhoneAs
 }
 
 /** How exchange `seq` ended, as the card shows it; `null` (gone: dismissed or
- *  its thread closed meanwhile) reads as cancelled with nothing. */
-export function phoneAsideEnd(chat: string, thread: number, seq: number, t: PhoneAsideTurn | null): PhoneAsideEnd {
+ *  its thread closed meanwhile) reads as cancelled with nothing. Item 1297c: with its figures, and its limit pause
+ *  (`resumeAt`: when the thread's own entry continues it, if the caller knows). */
+export function phoneAsideEnd(chat: string, thread: number, seq: number, t: PhoneAsideTurn | null, resumeAt: number | null = null): PhoneAsideEnd {
   const answer = t ? (t.answer ?? t.partial) : "";
   // Item 1201: the answer's calls go with its end, so the phone's sheet draws them as the chat's.
   const kept = t ? storeSegs(t.segments, answer) : null;
   const segs = kept && kept.length > 0 ? { segs: kept } : {};
-  if (t && !t.cancelled && t.error === null) return { kind: "done", chat, thread, seq, answer, is_error: false, cost_usd: null, ...segs };
+  const figures = phoneAsideFigures(t);
   const cancelled = !t || t.cancelled;
-  return { kind: "error", chat, thread, seq, error: t?.error ?? "the aside was cancelled", answer, cancelled, ...segs };
+  // A limit pause goes with the end either way (the CLI's limit reply may or may not be marked an error).
+  const limit = t?.limit && !cancelled ? { limit: phoneAsideLimit(t.limit, resumeAt) } : {};
+  if (t && !t.cancelled && t.error === null) return { kind: "done", chat, thread, seq, answer, is_error: false, cost_usd: null, ...segs, ...figures, ...limit };
+  return { kind: "error", chat, thread, seq, error: t?.error ?? "the aside was cancelled", answer, cancelled, ...segs, ...figures, ...limit };
 }
 
 /** Out on the relayed stream; outside the app (the suite) nothing. */

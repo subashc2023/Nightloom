@@ -1,4 +1,5 @@
 // Moved out of state.svelte.ts by item 641 (pure move; state.svelte.ts re-exports every name it exported).
+import { asideSignedOut } from "../replyFooter";
 import { limitLine } from "../pickerGroups";
 import type { AsideSize } from "../asideFit";
 import * as api from "../api";
@@ -109,6 +110,9 @@ export interface AsideTurn {
   /** Item 1290: on a kept version's first exchange (`versions.tails[k][0]`): the CLI session that held that tail, so
    *  ‹ › back to it pins the thread to it again (a switch used to let every session go). */
   pinSession?: string;
+  /** Item 1296: Claude Code refused it because it is signed out — drawn as the chat's signed-out notice (Sign in,
+   *  Retry), never the CLI's sentence twice. Kept with the exchange. */
+  signedOut?: boolean;
   /** When the answer ended (ISO), for the footer's time. */
   at?: string;
   /** Item 677: when the aside's request went out (ms epoch) and what its
@@ -376,6 +380,9 @@ export function forgetAsideSession(a: Aside, gone?: readonly AsideTurn[]): strin
 /** Item 1295: an exchange the backend refused before its CLI ran — an error, nothing streamed or answered, no usage,
  *  not stopped by him (a stopped one may have reached the session). */
 export function neverReachedSession(t: AsideTurn): boolean {
+  // Item 1296: refused at sign-in. Measured 2026-12-15 4:26 PM: the CLI did write his question and its failure line
+  // to the session (5cde5bca), but no answer — the thread's place is kept; Retry asks again on it.
+  if (asideSignedOut(t)) return true;
   return t.error !== null && !t.cancelled && t.answer === null && !t.partial.trim() && !t.usage && t.added == null;
 }
 
@@ -763,9 +770,12 @@ async function runAside(
   if (told) tellPhoneAside(phoneAsideStart(told.chat, told.thread, turn));
   // Item 1134: a restart (`joinAsideAsking`) asks again as this was asked.
   if (council) askedCouncil.set(turn.seq, council);
+  asideRuns.add(turn.seq);
   try {
     await runAsideInner(turn, sent, thread, chips, council, live, pin, host);
   } finally {
+    asideRuns.delete(turn.seq);
+    delete asideStops[turn.seq];
     askedCouncil.delete(turn.seq);
     if (told) tellPhoneAside(phoneAsideEnd(told.chat, told.thread, turn.seq, live()));
   }
@@ -856,6 +866,8 @@ async function runAsideInner(
     if (res.plan_est) t.planEst = { ...res.plan_est };
     if (res.helpers && res.helpers.length > 0) t.helpers = res.helpers.map((r) => ({ ...r }));
     if (res.limit) t.limit = limitPauseFrom({ limit: res.limit }, null) ?? undefined;
+    // Item 1296: signed out — the chat's notice, with Sign in and Retry (`asideEvents`).
+    if (res.signed_out) t.signedOut = true;
     // Item 1192c: the ChatGPT plan's limit stopped it — the chat's plan-limit line, under this exchange (in memory,
     // as the chat keeps its own until its next message).
     if (res.codex_limit) t.planLimit = limitLine(res.codex_limit) ?? undefined;
@@ -1472,9 +1484,23 @@ export function joinAsideQuestions(first: string, then: string): string {
 export function stopAside(a: Aside): void {
   const t = asideAsking(a);
   if (!t) return;
+  // Item 1297 (#10): pressed, its Stop stays pressed ("Stopping…") until the exchange's process has ended.
+  if (asideRuns.has(t.seq) && asideStops[t.seq] === undefined) asideStops[t.seq] = performance.now();
   void api.cancelAside(t.seq).catch(() => {});
   t.cancelled = true;
   if (t.segments) closeThinking(t.segments);
+}
+
+/** Item 1297 (#10): exchanges whose ask is awaited now (`runAside`), and when his Stop was pressed on one
+ *  (`performance.now()`), until its ask returns. */
+const asideRuns = new Set<number>();
+const asideStops = $state<Record<number, number>>({});
+
+/** Item 1297 (#10): when his Stop on the thread's newest exchange was pressed, while its process still runs; null
+ *  otherwise — the aside's Stop is the chat's pressed "Stopping…" until then (item 466). */
+export function asideStoppingSince(a: Pick<Aside, "turns"> | null | undefined): number | null {
+  const t = a?.turns[a.turns.length - 1];
+  return t ? (asideStops[t.seq] ?? null) : null;
 }
 
 /**

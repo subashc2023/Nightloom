@@ -1702,6 +1702,8 @@ export interface AsideResult {
   plan_est?: { five_hour: number | null; seven_day: number | null; replies: number } | null;
   /** Blocker 2694: the helpers this answer called; absent when none ran. */
   helpers?: import("./helperSpend").HelperRun[];
+  /** Item 1296: Claude Code refused it because it is signed out (backlog 409's mark); absent otherwise. */
+  signed_out?: boolean;
   /** Item 674: the plan's usage limit stopped the answer — the shape a
    *  turn's result carries (`AgentTurnResult.limit`). */
   limit?: AgentTurnResult["limit"];

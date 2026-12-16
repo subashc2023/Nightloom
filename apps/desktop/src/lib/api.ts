@@ -1021,6 +1021,22 @@ export function asideCompactUndo(chat: string, thread: string): Promise<"dropped
   return invoke("aside_compact_undo", { chat, thread });
 }
 
+/** Item 1297 (#7): a pinned aside's newest compaction (`aside_compact::View`), for its divider and Summary. */
+export interface AsideCompactView {
+  stage: "pending" | "live";
+  at_ms: number;
+  seed: string;
+  trigger: string;
+  from_session: string;
+  record: string;
+  turn: string;
+  undone: boolean;
+  in_flight: boolean;
+}
+export function asideCompactState(chat: string, thread: string): Promise<AsideCompactView | null> {
+  return invoke("aside_compact_state", { chat, thread });
+}
+
 /** Delete a session log; returns the deleted session's full id. */
 export function deleteSession(id: string, active: string | null = null): Promise<string> {
   return invoke("delete_session", { id, active });
@@ -2096,6 +2112,11 @@ export function saveSentFile(path: string): Promise<string | null> {
   return invoke("save_sent_file", { path });
 }
 
+/** Item 1263: a sent spreadsheet's bytes (.csv / .tsv / .xlsx, a copy in `send_file`'s store) for its inline card. */
+export function readSentFile(path: string): Promise<ArrayBuffer> {
+  return invoke("read_sent_file", { path });
+}
+
 /** A sent file's drag out (backlog 343): a native file drag from the
  *  pointer, while the button is down. macOS only. */
 export function dragSentFile(path: string): Promise<null> {
@@ -2385,6 +2406,11 @@ export function terminalResize(id: number, cols: number, rows: number): Promise<
 }
 export function terminalClose(id: number): Promise<null> {
   return invoke("terminal_close", { id });
+}
+/** Item 1275's follow-up: every open Agent commands tab, in strip order,
+ *  so a chat's `terminals` tool lists them and `read_terminal` reads them. */
+export function terminalAgentTabs(tabs: { chat: string; cwd: string }[]): Promise<null> {
+  return invoke("terminal_agent_tabs", { tabs });
 }
 /** xterm.js has drawn `bytes` more of a shell's output (backlog 135's
  *  flow control): past 256 KB unacknowledged the shell's output waits. */

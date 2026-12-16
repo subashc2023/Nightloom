@@ -32,8 +32,10 @@ describe("674: an aside's limit card", () => {
     const err = "You've hit your session limit";
     const last = asideEvents({ turns: [turn({ seq: 1 }), turn({ seq: 2, error: err, limit: pause })] });
     expect([...last.notes.values()].flat().filter((n) => n.kind === "error")).toEqual([]);
+    // ~~an earlier one keeps its note~~ (item 1297 #3): an earlier one says it in its reply's footer, as the chat's.
     const earlier = asideEvents({ turns: [turn({ seq: 1, error: err, limit: pause }), turn({ seq: 2 })] });
-    expect([...earlier.notes.values()].flat().map((n) => n.text)).toEqual([err]);
+    expect([...earlier.notes.values()].flat()).toEqual([]);
+    expect(earlier.events[1]).toMatchObject({ event: "assistant_message", stop_reason: `error: ${err}` });
   });
 
   it("one card in the transcript, read from the source; the aside builds its own with Ask again", () => {

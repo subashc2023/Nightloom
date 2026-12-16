@@ -138,6 +138,8 @@
   import { SWAP_GO_TIP, SWAP_NOT_NOW_TIP, swapDetail, swapTip, swapTitle } from "./busySwap"; // item 1271
   import { acceptOffer, busyActing, dismissOffer as dismissSwap, offerFor, readOffer } from "./busySwap.svelte";
   import { offerKey } from "./busySwap";
+  import { compactHolds, WAITS_LINE } from "./compactHold.svelte";
+  import { reloadChat } from "./autoCompact.svelte";
   import { actedOn, keepCold, keptCold, markActed, warmWrap } from "./warmWrap.svelte";
   // Item 618b: the row's look (Settings → Appearance → Composer row), stamped on the root; rules in src/composerRow.css.
   import { composerRow } from "./composerRow.svelte";
@@ -207,6 +209,7 @@
     readDraft,
     removeAttachment,
     requeueFront,
+    releaseCompactWaits,
     restoreDraft,
     setDraftAttachments,
     restoreComments,
@@ -315,6 +318,8 @@
   import { asideWire, forkAsideAt } from "./state/asides.svelte";
   // Item 1134: a message sent before the answer shows text joins it.
   import { asideRestartable, joinAsideAsking } from "./state/asides.svelte";
+  // Item 1297 (#10): the aside's Stop, pressed, stays pressed until its exchange has ended.
+  import { asideStoppingSince } from "./state/asides.svelte";
   // Item 1274: an aside's own chat, whatever is open.
   import { asideHost, asideHostEvents } from "./state/asides.svelte";
   import { composerShows } from "./asideControls";
@@ -606,8 +611,21 @@
   // moves once, at the slow mark, for the quiet line; the clock is let go
   // of when the turn ends however it ends.
   let stopNow = $state(0);
-  const stopState = $derived(aside ? "idle" : stopPhase(app.busy, stopClock, stopNow));
+  // Item 1297 (#10): ~~`aside ? "idle"`~~ — an aside's Stop is the chat's too: pressed until its exchange's process
+  // has ended (`asideStoppingSince`), quiet line past 3 s.
+  const asideStopSince = $derived(aside ? asideStoppingSince(aside) : null);
+  const asideStopPressed = $derived(asideStopSince !== null);
+  const stopState = $derived(
+    aside ? (asideStopSince !== null ? stopPhase(true, { since: asideStopSince }, stopNow) : asideBusy ? "running" : "idle") : stopPhase(app.busy, stopClock, stopNow),
+  );
   const stopPressed = $derived(stopState === "stopping" || stopState === "slow");
+  $effect(() => {
+    if (asideStopSince === null) return;
+    const due = slowDueIn({ since: asideStopSince }, performance.now());
+    if (due === null) return;
+    const t = setTimeout(() => (stopNow = performance.now()), due + 16);
+    return () => clearTimeout(t);
+  });
   $effect(() => {
     const due = slowDueIn(stopClock, performance.now());
     if (due === null || !app.busy) return;
@@ -2741,6 +2759,8 @@
    */
   async function drain(explicit = false, from?: string): Promise<void> {
     if (aside) return asideDrain();
+    // Item 1299: nothing leaves for the session being compacted (Send next included); the hold's end drains.
+    if (compactHeldNow) return;
     // A provider turn off screen holds the engine (backlog 159, A4).
     if (app.busy || !app.connection || providerElsewhereName()) return;
     // A forced send is on its way and its turn has not started yet (item
@@ -2848,7 +2868,8 @@
   /** Hold what is in the box for the next turn (the turn is running). In
    *  a chat that is not the running one (backlog 159), the toast says
    *  where the turn is; the message goes here when it ends. */
-  async function enqueue(): Promise<void> {
+  // Item 1299: `compactWait` only when passed `true` — as a click handler this gets the MouseEvent.
+  async function enqueue(compactWait: unknown = false): Promise<void> {
     if (openComment !== null) dropIfUnsaved(key, openComment);
     const t = text.trim();
     if (!t && attachments.length === 0 && sentCount === 0 && stagedCount === 0) return;
@@ -2856,7 +2877,7 @@
     if (!(await conversionsDone(key))) return;
     // Item 754: the comments go with it, as one message. Item 1151: and his staged answers, at their places.
     const st = withStaged(readDraft(key).text, readDraft(key).comments);
-    const held = enqueueMessage(key, sendWithComments(st.comments, st.words), readDraft(key).attachments.slice(), st.list);
+    const held = enqueueMessage(key, sendWithComments(st.comments, st.words), readDraft(key).attachments.slice(), st.list, compactWait === true);
     // Item 924: a message sent mid-reply flies from the box into its
     // waiting bubble, as a plain send flies into its turn (backlog 194);
     // measured before the box clears. No bubble takes it (Classic's tray
@@ -2977,6 +2998,11 @@
       return;
     }
     recordText("sent", text);
+    if (compactHeldNow && !asideBusy) {
+      // Item 1299: a compaction is being written: the message waits in the queue.
+      await enqueue(true);
+      return;
+    }
     if (asideBusy) {
       // Item 1134: before the answer has shown any text it takes this message too — it restarts with both
       // questions, in order (nothing queued, nothing lost). Once text has arrived: queued, with Send now, as before.
@@ -3063,7 +3089,7 @@
   /** The thread's oldest held message, once its answer has ended. */
   async function asideDrain(): Promise<void> {
     const a = aside;
-    if (!a || asideBusy || asideBlock) return;
+    if (!a || asideBusy || asideBlock || compactHeldNow) return;
     const head = queue[0];
     if (head)
       launch(
@@ -3098,6 +3124,27 @@
         else await asideDrain();
       }),
     );
+  });
+  // Item 1299: the compaction ended (done or failed): the messages it held go — to the compacted session when it
+  // landed, to the old one when it failed. Also when this box is shown again after it ended (a switch away).
+  let releasing = false;
+  $effect(() => {
+    if (compactHeldNow || releasing || (aside ? asideBusy : app.busy)) return;
+    if (!queue.some((q) => q.compactWait)) return;
+    const [k, chat] = [key, aside ? null : app.activeSessionId];
+    untrack(() => {
+      releasing = true;
+      void (async () => {
+        try {
+          releaseCompactWaits(k);
+          // The compacted transcript is read before the message goes into it.
+          if (chat && compacting[chat]?.stage === "done") await reloadChat(chat).catch(() => {});
+          await drain(true);
+        } finally {
+          releasing = false;
+        }
+      })();
+    });
   });
   // An answer that ends while a message is held sends the next (283).
   let wasBusy = untrack(() => asideBusy);
@@ -3404,8 +3451,9 @@
     // list too (blocker 282's default).
     recordText("sent", text);
     // Or a provider turn off screen (A4): one runs at a time.
-    if (app.busy || providerElsewhereName()) {
-      await enqueue();
+    if (app.busy || providerElsewhereName() || compactHeldNow) {
+      // Item 1299: while a compaction is being written the message waits too, and says so.
+      await enqueue(compactHeldNow && !app.busy);
       return;
     }
     // Not on the old settings while the rail's new ones connect (item
@@ -4394,6 +4442,10 @@
   /** Item 1265: a pinned aside with its own saved session: its cache is its own thread's, timed from its own newest
    *  answer — the chat's moving on does not touch it. */
   const asidePinnedOwn = $derived(!!aside?.cli?.session);
+  /** Item 1299: a compaction is being written for this box's chat (or pinned aside): Send waits in the queue. */
+  const compactHeldNow = $derived(
+    floating ? false : aside ? (asidePinnedOwn ? compactHolds(asideOwner, aside.uid ?? null) : compactHolds(asideOwner)) : compactHolds(app.activeSessionId),
+  );
   // Item 1265 follow-up: a pinned thread's switch is its own run (`asideWarmKey`), pinging its own session — the
   // chat's switch keeps the chat's cache, which that thread no longer reads.
   const kwChat = $derived(
@@ -4832,7 +4884,7 @@
         {#if classic()}
         <div class="queue-row" role="listitem" data-queue-id={q.id}>
           <span class="queue-n mono">{i + 1}</span>
-          <span class="queue-text" use:tip={q.text} data-find-text={q.text}>{#if handoffHere && q.id === handoff.queuedId}<span class="ns-chip mono" use:tip={"Put here by Nightloom: the window crossed this chat's hand-off mark while you were away. × takes it back."}>wrap-up · queued while you were away</span> {/if}<MathText text={firstLine(q.text) || "(no text)"} />{#if q.attachments.length > 0} <span class="ns-chip mono">{q.attachments.length} {q.attachments.length === 1 ? "file" : "files"}</span>{/if}</span>
+          <span class="queue-text" use:tip={q.text} data-find-text={q.text}>{#if handoffHere && q.id === handoff.queuedId}<span class="ns-chip mono" use:tip={"Put here by Nightloom: the window crossed this chat's hand-off mark while you were away. × takes it back."}>wrap-up · queued while you were away</span> {/if}{#if q.compactWait}<span class="ns-chip mono" data-compact-wait>{WAITS_LINE}</span> {/if}<MathText text={firstLine(q.text) || "(no text)"} />{#if q.attachments.length > 0} <span class="ns-chip mono">{q.attachments.length} {q.attachments.length === 1 ? "file" : "files"}</span>{/if}</span>
           {#if q.inject}{@const chip = injectChip(q.inject)}<span class="ns-chip mono" data-inject={chip.state} use:tip={chip.tip}>{chip.label}</span>{/if}
           {#if q.inject && q.inject.after === undefined && !q.inject.now}
             <!-- Item 1039: the bubble's Send now, the same path (no confirm). -->
@@ -4854,6 +4906,7 @@
             <span class="queue-n mono">{i + 1}</span>
             <span class="queue-text" data-find-text={q.text}
               >{#if handoffHere && q.id === handoff.queuedId}<span class="ns-chip mono" use:tip={"Put here by Nightloom: the window crossed this chat's hand-off mark while you were away. × takes it back."}>wrap-up · queued while you were away</span>
+              {/if}{#if q.compactWait}<span class="ns-chip mono" data-compact-wait>{WAITS_LINE}</span>
               {/if}{#if rowOpen[q.id]}<span class="queue-whole"><MathText text={q.text} links /></span>{:else}<MathText text={firstLine(q.text) || "(no text)"} />{/if}{#if q.attachments.length > 0}
                 <span class="ns-chip mono">{q.attachments.length} {q.attachments.length === 1 ? "file" : "files"}</span>{/if}</span
             >
@@ -5508,10 +5561,11 @@
           >
         {/if}
       {/if}
-      {#if busy}
+      {#if busy || asideStopPressed}
         <!-- Item 1069: ~~`fit > 0`~~ — a small aside's box keeps only ⋯ and Send / Stop in its line at fit 1 too; Queue is
-             in the ⋯ menu there. -->
-        {#if fit === 2}
+             in the ⋯ menu there. Item 1297 (#10): an aside's pressed Stop keeps this row (Stop alone) until it has
+             stopped. -->
+        {#if fit === 2 && !asideStopPressed}
           <!-- Item 1185: Ask aside stays beside Queue while a reply runs (his "why cant i send an aside while a reply is
                running"); the aside's card opens at once and answers when the turn ends (blocker 2273). Council stays
                hidden: it sends a turn, and the queue holds plain messages only (backlog 149, blocker 243). -->
@@ -5540,8 +5594,9 @@
              row keeps its height when a turn starts. Armed after 400 ms, so
              a double-click on Send cannot stop the turn it started. -->
         {#if aside}
-          <button class="ns-btn danger send stop act shape-{stopPref.shape}" aria-label="Stop" use:armStop use:tip={`Stop this answer; what has arrived stays (${stopChordLabel(isMac)})`} onclick={() => aside && stopAside(aside)}
-            ><span class="stop-size" aria-hidden="true">Send</span><span class="stop-ico" aria-hidden="true"><Icon name="stop" size={stopPref.shape === "wide" ? 16 : 12} />{#if stopPref.shape === "labelled"}<span class="stop-word">Stop</span>{/if}</span></button
+          <!-- Item 1297 (#10): pressed, it stays pressed (item 466's look) until the exchange's process has ended. -->
+          <button class="ns-btn danger send stop act shape-{stopPref.shape}" class:stopping={stopPressed} aria-label={stopPressed ? "Stopping…" : "Stop"} aria-disabled={stopPressed} use:armStop use:tip={stopPressed ? "Stopping… — the answer ends when Claude has stopped; what has arrived and your draft stay" : `Stop this answer; what has arrived stays (${stopChordLabel(isMac)})`} onclick={() => { if (aside && !stopPressed) stopAside(aside); }}
+            ><span class="stop-size" aria-hidden="true">Send</span><span class="stop-ico" aria-hidden="true">{#if stopPressed}<span class="stop-spin"></span>{:else}<Icon name="stop" size={stopPref.shape === "wide" ? 16 : 12} />{/if}{#if stopPref.shape === "labelled"}<span class="stop-word">{stopPressed ? "Stopping…" : "Stop"}</span>{/if}</span></button
           >
         {:else}
           <!-- Item 466: pressed, it stays pressed — deflated, dimmed, a

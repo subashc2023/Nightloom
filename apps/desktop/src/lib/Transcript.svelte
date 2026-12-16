@@ -2,6 +2,7 @@
   import { swapInField } from "./typedSwap";
   import { connectErrorAction } from "./pickerGroups";
   import { codexLimitOf } from "./codexState.svelte";
+  import LimitCardView from "./LimitCard.svelte";
   import { openAccounts } from "./crossSwitch.svelte";
   import { HOW_RESTORE, shown } from "./rewindRestore";
   // Item 703: where a turn's end cut running agents.
@@ -150,7 +151,7 @@
          above keeps the rows below), not every item of a long chat — 600 empty rows cost a switch ~40 ms. -->
     {#each T.items.slice(T.drawFrom) as item, k (k + T.drawFrom)}
       {@const i = k + T.drawFrom}
-      {#if i >= T.drawFrom && T.dividerPlaces.before.has(i)}<ChatDividers dividers={T.dividerPlaces.before.get(i) ?? []} foldKey={(ix) => T.turnFold(ix, "hand_off")} liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} chat={T.chatId} codex={app.connection?.engine === "codex"} />{/if}
+      {#if i >= T.drawFrom && T.dividerPlaces.before.has(i)}<ChatDividers dividers={T.dividerPlaces.before.get(i) ?? []} foldKey={(ix) => T.turnFold(ix, "hand_off")} liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} chat={T.viewKey} codex={app.connection?.engine === "codex"} />{/if}
       {#if i >= T.drawFrom && T.chapterPlaces.before.has(i)}<ChapterRule chapters={T.chapterPlaces.before.get(i) ?? []} chat={T.chapterScope} />{/if}
       {#if i >= T.drawFrom && T.cutPlaces.before.has(i)}<SessionCutNotice cuts={T.cutPlaces.before.get(i) ?? []} resumed />{/if}
       <!-- Item 482: only the render window is drawn. -->
@@ -810,7 +811,7 @@
          turn's end and the re-synced log (backlog 131), so the reply never
          leaves the DOM under a reader. -->
     {#if T.cutPlaces.tail.length > 0}<SessionCutNotice cuts={T.cutPlaces.tail} resumed={false} />{/if}
-    {#if T.dividerPlaces.tail.length > 0}<ChatDividers dividers={T.dividerPlaces.tail} foldKey={(ix) => T.turnFold(ix, "hand_off")} liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} chat={T.chatId} codex={app.connection?.engine === "codex"} />{/if}
+    {#if T.dividerPlaces.tail.length > 0}<ChatDividers dividers={T.dividerPlaces.tail} foldKey={(ix) => T.turnFold(ix, "hand_off")} liveCompact={T.liveCompactIndex} undoBusy={T.undoBusy} undoEarlier={T.undoEarlier} onundo={T.undoCompaction} chat={T.viewKey} codex={app.connection?.engine === "codex"} />{/if}
     {#if T.chapterPlaces.tail.length > 0}<ChapterRule chapters={T.chapterPlaces.tail} chat={T.chapterScope} />{/if}
     <!-- Item 1282: replies a new turn started over before their record
          landed — finished, above the live one, until a read holds them. -->
@@ -938,7 +939,7 @@
     <!-- Not connected, and why (item 261): a failed connect used to leave
          every chat saying "not connected" with nothing to press but a
          relaunch. One Retry connects again with the rail as it is. -->
-    {#if T.isChat && !app.connection && app.connectError && !app.connecting}
+    {#if (T.isChat || T.src.connectCard) && !app.connection && app.connectError && !app.connecting}
       <div class="limit-card" role="status">
         <div class="limit-head">
           <span class="ns-chip mono">not connected</span>
@@ -976,27 +977,9 @@
          an exhausted window), naming the subagents that died so they are
          resumed rather than relaunched. -->
     {#if T.src.limit}
-      {@const L = T.src.limit}
-      {@const pause = L.pause}
-      <div class="limit-card" role="status">
-        <div class="limit-head">
-          <span class="ns-chip mono">{L.label}</span>
-          {#if pause.agents.length > 0}
-            <span class="limit-sub" use:tip={pause.agents.map((a) => a.description || a.agent_id || a.tool_use_id).join(" · ")}>{pause.agents.length === 1 ? "one subagent" : `${pause.agents.length} subagents`} stopped before returning · resumed, not relaunched</span>
-          {/if}
-        </div>
-        <div class="limit-text">{pause.text}</div>
-        <div class="limit-actions">
-          {#if L.scheduled !== null}
-            <span class="limit-sub">{L.scheduled}</span>
-            <button class="ns-btn ghost small" onclick={L.cancel}>Cancel</button>
-          {:else}
-            <button class="ns-btn accent small" disabled={!L.can} use:tip={L.tip} onclick={L.go}>
-              {L.button}
-            </button>
-          {/if}
-        </div>
-      </div>
+      <!-- Item 1294b (his pick L2, blocker 2722): the Lock-on gauge — a ring to the reset, the countdown, Continue; a
+           click on its words shows what Continue sends. One card for the chat and an aside (asides mirror the chat). -->
+      <LimitCardView L={T.src.limit} where={T.src.kind === "aside" ? "aside" : "chat"} />
     {/if}
     <!-- The floating aside cards (backlog 141; several since 176): the
          column's last children, absolute under their passages, stuck

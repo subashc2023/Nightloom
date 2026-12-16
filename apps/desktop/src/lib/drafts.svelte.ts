@@ -148,6 +148,9 @@ export interface QueuedMessage {
    *  no `after` when the turn ends goes back to being an ordinary held
    *  message, sent as the next turn; nothing is lost. */
   inject?: { id: string; turn: string; after?: string; now?: boolean; reply?: boolean; nowAt?: number };
+  /** Item 1299: sent while the chat (or pinned aside) was being compacted — held, with its line, until the
+   *  compaction ends; then it goes to the compacted session (or the old one, if the compaction failed). */
+  compactWait?: true;
 }
 
 /**
@@ -227,7 +230,7 @@ function readQueue(v: unknown): QueuedMessage[] {
     if (!text && attachments.length === 0) continue;
     // Item 1160: its staged answers, still owed to the blocker file when it goes.
     const staged = readStaged(JSON.stringify({ q: m.staged }))["q"] ?? [];
-    out.push({ id: typeof m.id === "number" ? m.id : 0, text, attachments, ...(staged.length ? { staged } : {}) });
+    out.push({ id: typeof m.id === "number" ? m.id : 0, text, attachments, ...(staged.length ? { staged } : {}), ...(m.compactWait === true ? { compactWait: true as const } : {}) });
   }
   return out;
 }
@@ -350,7 +353,7 @@ export function serializeDrafts(map: Record<string, Draft>): string {
     out[k] = {
       text: d.text,
       attachments: keep(d.attachments),
-      queue: queue.map((q) => ({ id: q.id, text: q.text, attachments: keep(q.attachments), ...(q.staged?.length ? { staged: q.staged } : {}) })),
+      queue: queue.map((q) => ({ id: q.id, text: q.text, attachments: keep(q.attachments), ...(q.staged?.length ? { staged: q.staged } : {}), ...(q.compactWait ? { compactWait: true } : {}) })),
       ...(d.sel ? { sel: { start: d.sel.start, end: d.sel.end } } : {}),
       ...(d.scroll ? { scroll: d.scroll } : {}),
       ...(comments.length > 0 ? { comments } : {}),
@@ -376,7 +379,7 @@ export function saveDrafts(
         bare[k] = {
           text: d.text,
           attachments: pastedOnly(d.attachments),
-          queue: (d.queue ?? []).map((q) => ({ id: q.id, text: q.text, attachments: pastedOnly(q.attachments), ...(q.staged?.length ? { staged: q.staged } : {}) })),
+          queue: (d.queue ?? []).map((q) => ({ id: q.id, text: q.text, attachments: pastedOnly(q.attachments), ...(q.staged?.length ? { staged: q.staged } : {}), ...(q.compactWait ? { compactWait: true } : {}) })),
           ...(d.sel ? { sel: d.sel } : {}),
           ...(d.scroll ? { scroll: d.scroll } : {}),
           ...(d.comments?.length ? { comments: d.comments } : {}),
@@ -845,8 +848,8 @@ export function discardDraft(key: string, ring: string = key): void {
 }
 
 /** Hold a message for the next turn, after any already held. */
-export function enqueueMessage(key: string, text: string, attachments: Attachment[], staged: StagedAnswer[] = []): QueuedMessage {
-  const q: QueuedMessage = { id: nextQueueId(), text, attachments, ...(staged.length ? { staged } : {}) };
+export function enqueueMessage(key: string, text: string, attachments: Attachment[], staged: StagedAnswer[] = [], compactWait = false): QueuedMessage {
+  const q: QueuedMessage = { id: nextQueueId(), text, attachments, ...(staged.length ? { staged } : {}), ...(compactWait ? { compactWait: true as const } : {}) };
   draftFor(key).queue.push(q);
   recordDraft(key, text);
   schedule();
@@ -1333,4 +1336,20 @@ export function hasEdit(key: string): boolean {
 export const EDIT_DRAFT_PREFIX = "edit:";
 export function editDraftKey(chatKey: string): string {
   return `${EDIT_DRAFT_PREFIX}${chatKey}`;
+}
+
+/** Item 1299: the compaction ended — every row it held is an ordinary held message again (the line goes). True when
+ *  any row was marked, so the caller sends the head. */
+export function releaseCompactWaits(key: string): boolean {
+  const d = drafts[key];
+  if (!d) return false;
+  let any = false;
+  for (const q of d.queue) {
+    if (q.compactWait) {
+      delete q.compactWait;
+      any = true;
+    }
+  }
+  if (any) schedule();
+  return any;
 }
