@@ -1,6 +1,7 @@
 // Item 856 (2026-11-19): the behaviour of TopBar, once. `TopBar.svelte` (Jarvis) and
 // `TopBarClassic.svelte` mount this and keep only their markup and CSS; `logic.test.ts` beside it fails when
 // one look binds to something the other does not. Moved verbatim from TopBar.svelte's script.
+import { knownPrefix } from "../prefixEstimate";
 import { paceWarn, WARN_PCT } from "../pace";
 import { dialWindow, staleTag, stopLine, type DialFigures } from "../planDials";
 import { codexChip, engineDials, enginePlan } from "../codexPlan";
@@ -324,7 +325,10 @@ export function topBarLogic(props: () => TopBarLogicProps) {
     if (asideChat === app.activeSessionId) return contextUsed() ?? contextOf(asideChat)?.used ?? null;
     return contextOf(asideChat)?.used ?? null;
   });
-  const af = $derived(aside ? asideFigures(aside, now, asideBase) : null);
+  // Item 1300: the measured fixed prefix (the aside's chat's own reading, else the newest kept), for an aside with no
+  // chat reading — never the thread's text alone.
+  const asidePrefix = $derived(aside && asideChat ? knownPrefix(asideChat, asideChat === app.activeSessionId ? app.events : null) : null);
+  const af = $derived(aside ? asideFigures(aside, now, asideBase, asidePrefix) : null);
   /** Item 1057: the parts changed since the main chat's newest reply (its figure's reading). */
   const stale = $derived(!aside && !liveCtx ? staleParts(app.activeSessionId) : []);
   /** The aside's chat by name (item 605), for the chip's and card's words. */

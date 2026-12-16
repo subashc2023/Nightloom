@@ -32,7 +32,7 @@ import type { ContentBlock, DocumentInput, ImageInput, SessionEvent } from "./ty
 import type { TurnSize } from "./tokens";
 import { exchangeSizes } from "./asideFigures";
 import { estimateView, type ReplyUsageView } from "./replyUsage";
-import { REFUSED_REASON, refusedError } from "./replyFooter";
+import { NO_REPLY_PREFIX, REFUSED_REASON, SIGNED_OUT_REASON, STOPPED_BEFORE_REPLY, asideSignedOut, refusedError, signedOutWords } from "./replyFooter";
 
 export interface AsideNote {
   /** Item 775: `changes` — the files the answer changed, and whether the
@@ -157,6 +157,25 @@ export function asideEvents(
       at: askedAt(t),
     }, fig[i]?.question ?? null);
     if (t === asking) return;
+    // Item 1296: refused because Claude Code is signed out — the chat's stand-in (backlog 409: `record_signed_out`'s
+    // "No reply: …" with the signed-out mark), so the shared transcript draws its signed-out notice with Sign in and
+    // Retry; never the CLI's sentence as the answer and again as the error note.
+    if (asideSignedOut(t)) {
+      const why = (t.error && signedOutWords(t.error) ? t.error : t.answer?.trim() || t.error || "").trim();
+      last = put(
+        {
+          event: "assistant_message",
+          model: t.model ?? model ?? "aside",
+          blocks: [{ type: "text", text: `${NO_REPLY_PREFIX}${why}` }],
+          stop_reason: `${SIGNED_OUT_REASON}${why}`,
+          usage: { input_tokens: 0, output_tokens: 0 },
+          at: t.at ?? "",
+        },
+        fig[i]?.answer ?? null,
+      );
+      bare.add(last);
+      return;
+    }
     const segs = segsOfTurn(t);
     const blocks: ContentBlock[] = [];
     const results: SessionEvent[] = [];
@@ -199,12 +218,39 @@ export function asideEvents(
     // banner, which drew the reply a second time.
     const refusal = refusedError(t.error);
     const refusedHere = refusal.refused && blocks.length > 0;
+    // Item 674's follow-up: the limit that stopped the last answer is the
+    // transcript's limit card (`AsideTranscript`), not a stop note as well.
+    const limitHere = !!t.limit && i === aside.turns.length - 1;
+    // Item 1297 #1-#3 (his rule: every main-chat surface in asides): the exchange's end written as the chat's
+    // `stop_reason`, so the shared transcript draws what the chat draws — an answer that ended on an error gets the
+    // footer's "stopped · <error>" (202) ~~and a red note under it~~; one with no answer gets Nightloom's stand-in
+    // ("No reply: …" / "Stopped before any reply arrived.", 361/407/665); a signed-out one its notice (above).
+    const error = refusedHere ? refusal.rest : t.error;
+    const endReason = refusedHere ? REFUSED_REASON : error && !limitHere ? `error: ${error}` : null;
+    if (blocks.length === 0 && !limitHere && (t.cancelled || error)) {
+      const stopped = t.cancelled && !error;
+      last = put(
+        {
+          event: "assistant_message",
+          model: t.model ?? model ?? "aside",
+          blocks: [{ type: "text", text: stopped ? STOPPED_BEFORE_REPLY : `${NO_REPLY_PREFIX}${error}` }],
+          stop_reason: stopped ? "stopped" : `error: ${error}`,
+          usage: { input_tokens: 0, output_tokens: 0 },
+          at: t.at ?? "",
+        },
+        fig[i]?.answer ?? null,
+      );
+      bare.add(last);
+      if (t.changes && t.changes.length > 0 && t.noteId)
+        notes.set(last, [{ kind: "changes", text: changesLine(t.changes, waiting(t.noteId)) }]);
+      return;
+    }
     if (blocks.length > 0) {
       last = put({
         event: "assistant_message",
         model: t.model ?? model ?? "aside",
         blocks,
-        stop_reason: refusedHere ? REFUSED_REASON : null,
+        stop_reason: endReason,
         usage: {
           input_tokens: t.usage?.input_tokens ?? 0,
           output_tokens: t.usage?.output_tokens ?? 0,
@@ -223,10 +269,9 @@ export function asideEvents(
     if (t.cancelled) ns.push({ kind: "stopped", text: "stopped here" });
     if (t.changes && t.changes.length > 0 && t.noteId)
       ns.push({ kind: "changes", text: changesLine(t.changes, waiting(t.noteId)) });
-    // Item 674's follow-up: the limit that stopped the last answer is the
-    // transcript's limit card (`AsideTranscript`), not a note as well.
-    const error = refusedHere ? refusal.rest : t.error;
-    if (error && !(t.limit && i === aside.turns.length - 1)) ns.push({ kind: "error", text: error });
+    // Item 1297: an error rides the reply's stop reason (its footer) now; a note only for the classifier's other words
+    // beside its own line (1198), which the footer's one line does not carry.
+    if (refusedHere && error) ns.push({ kind: "error", text: error });
     if (ns.length) notes.set(last, ns);
   });
   return { events, turnOf, seqOf, notes, bare, sizes, planUse };

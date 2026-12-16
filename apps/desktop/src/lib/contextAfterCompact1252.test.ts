@@ -26,9 +26,11 @@ describe("1252: context right after a compaction", () => {
     expect(seedTokens([sess("a"), reply(299_000), comp("a"), sess("b"), sess("a")])).toBeNull();
   });
 
-  it("the phone: the seed, marked estimated, until the first reply; then the real figure", () => {
+  // ~~the seed alone (10_000)~~ — item 1300: the seed (÷ 4) plus the measured fixed prefix, or pending with none.
+  it("the phone: an estimate, marked so, until the first reply; then the real figure", () => {
     const fresh = [sess("a"), reply(299_000), comp("a"), sess("b")];
-    expect(contextLine(fresh, all(fresh))).toEqual({ used: 10_000, warmUntil: null, estimated: true });
+    // This log's only reply carried no blocks, so its whole context reads as the prefix (300_000); the seed ÷ 4 on top.
+    expect(contextLine(fresh, all(fresh))).toMatchObject({ used: 300_000 + 7_500, warmUntil: null, estimated: true });
     const after = [...fresh, reply(40_000)];
     expect(contextLine(after, all(after)).used).toBe(41_000);
     expect(contextLine(after, all(after)).estimated).toBeFalsy();

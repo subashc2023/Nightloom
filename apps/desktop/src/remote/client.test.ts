@@ -542,6 +542,13 @@ describe("asides (wave 2C, 2A's shapes)", () => {
     expect(foldAside(done, { kind: "delta", seq: 4, text: "late" }).answer).toBe("The answer");
   });
 
+  it("1296: a signed-out failure is one notice, not the sentence as the answer too", () => {
+    const why = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login`";
+    const out = foldAside(asking, { kind: "done", seq: 4, answer: why, error: why, cancelled: false });
+    expect(out).toMatchObject({ state: "failed", answer: "", error: why, signedOut: true });
+    expect(foldAside(asking, { kind: "done", seq: 4, answer: null, error: "no session yet", cancelled: false }).signedOut).toBeUndefined();
+  });
+
   it("marks a failure with the Mac's sentence, and a stop keeps what arrived", () => {
     const failed = foldAside(asking, { kind: "done", seq: 4, answer: null, error: "no session yet", cancelled: false });
     expect(failed).toMatchObject({ state: "failed", error: "no session yet" });
