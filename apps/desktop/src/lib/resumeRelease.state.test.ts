@@ -22,7 +22,7 @@ vi.mock("./api", async (importOriginal) => ({
 }));
 
 const api = await import("./api");
-const { app, clearResumes, resumeAfterLimit, resumes, sendInChat } = await import("./state.svelte");
+const { app, clearResumes, resumeAfterLimit, resumes, send: sendTyped, sendInChat } = await import("./state.svelte");
 const { reloadScheduled } = await import("./scheduled.svelte");
 
 const COLLEGE = { id: "p-college", name: "College" };
@@ -85,10 +85,11 @@ describe("full review 2026-12-16 — a limit resume's kept spec is let go", () =
     expect(reserveCalls(false).length).toBe(1);
   });
 
-  it("when the chat sends before the resume's time", async () => {
+  it("when he sends in the chat before the resume's time", async () => {
     await pausedOnScreen();
     turns.clear();
-    sendInChat(A, COLLEGE, "I'm back, go on", [], () => {});
+    app.busy = false;
+    void sendTyped("I'm back, go on");
     await settle();
     (turns.get(A) ?? turns.get("screen"))!(ok);
     await settle();
