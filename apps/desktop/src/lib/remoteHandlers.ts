@@ -35,7 +35,7 @@ import { layout } from "./layout.svelte";
 import * as api from "./api";
 import { reloadOpen } from "./state/sessions.svelte";
 import { pastOf } from "./asideHistory.svelte";
-import { phoneAsideEnd, phoneAsideFigures, type PhoneAsideEnd } from "./asidePhone"; // Items 1201 + 1228: an aside's end (and its calls), for the phone
+import { phoneAsideEnd, phoneAsideFigures, phoneAsideLimit, type PhoneAsideEnd } from "./asidePhone"; // Items 1201 + 1228: an aside's end (and its calls), for the phone
 // Item 1297c: the phone aside's limit card — Continue as the Mac's card does it (item 1290).
 import { asideResumeClick, asideResumeOf, continueAsideAfterLimit } from "./state/resumes.svelte";
 import { resumeDelayMs } from "./limit";
@@ -104,7 +104,7 @@ import { indexOfAim, type Aim } from "./aim";
 import { dismissAsk, reopenAsk } from "./askDismiss.svelte";
 import { replacesInPlace } from "./inPlaceEdit";
 import { floorForModel } from "./autoCompact";
-import { ASIDE_COMPACTING, compactHolds } from "./compactHold.svelte";
+import { ASIDE_COMPACTING, ASIDE_CONTINUE_COMPACTING, asideCompactHolds, compactHolds } from "./compactHold.svelte";
 
 // ---- the wire shapes (design §4; 1A's `remote/api.rs` is the contract) ----
 
@@ -921,6 +921,9 @@ export interface AsideRow {
   added?: number;
   context?: number;
   helpers?: import("./helperSpend").HelperRun[];
+  /** Full review should-fix 2: the open thread's last exchange the usage limit stopped — its pause, with when the Mac
+   *  continues it (`resume_at`). */
+  limit?: import("./asidePhone").PhoneAsideLimit;
 }
 
 const stillAsking = (t: AsideTurn): boolean => t.answer === null && t.error === null && !t.cancelled;
@@ -966,7 +969,13 @@ function endOf(chat: string, thread: number, seq: number): AsideEvent {
   // Item 1228: one reading for the phone's asides and the Mac's own (`asidePhone.ts`). Item 1297c: with when the
   // thread's own entry continues it after a limit, so the phone's card says "Set for …".
   const a = asidesOf(chat).find((x) => x.id === thread);
-  return phoneAsideEnd(chat, thread, seq, t ?? null, a ? (asideResumeOf(a)?.at ?? null) : null);
+  return phoneAsideEnd(chat, thread, seq, t ?? null, asideGoesAt(a ?? null, t ?? null));
+}
+
+/** When the Mac continues a limit-stopped exchange by itself (ms): the thread's entry (item 1287), else the Mac card's
+ *  early Continue (`limitAskAt`); null when nothing is set — what the phone's card says "Set for …" from. */
+function asideGoesAt(a: Aside | null, t: AsideTurn | null): number | null {
+  return (a ? asideResumeOf(a)?.at : null) ?? t?.limitAskAt ?? null;
 }
 
 /**
@@ -1058,6 +1067,8 @@ async function continueAsideOp(chat: string, project: string | null, thread: num
     if (asideResumeOf(a)?.at == null) asideResumeClick(a);
     return { chat: here, thread: a.id, seq: null };
   }
+  // The full review's should-fix 1 (the 1299 rule): never into a compaction being written — the phone is told why.
+  if (asideCompactHolds(here, a)) throw new Error(ASIDE_CONTINUE_COMPACTING);
   const before = newestSeq(app.asides);
   const pending = continueAsideAfterLimit(a, p);
   const opened = openedSince(app.asides, before);
@@ -1121,6 +1132,9 @@ export function asideRows(chat: string): AsideRow[] {
         ...(t.answer === null ? {} : rowSegs(t.segments, t.answer)),
         // Item 1297c: its figures, for the reply line under it on the phone.
         ...phoneAsideFigures(t),
+        // Full review should-fix 2: the thread's limit pause and when the Mac continues it, so the phone's limit card
+        // (with Continue) is back after a reload, not only from the live end event.
+        ...(i === a.turns.length - 1 && t.limit && !t.cancelled && !stillAsking(t) ? { limit: phoneAsideLimit(t.limit, asideGoesAt(a, t)) } : {}),
       })),
     );
   return [...past, ...open];

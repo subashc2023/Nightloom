@@ -75,8 +75,9 @@ describe("item 1228: wired where every Mac exchange runs", () => {
     expect(body).toContain("tellPhoneAside(phoneAsideStart(");
     expect(body).toContain("tellPhoneAside(phoneAsideEnd(");
     const handlers = readFileSync(new URL("../lib/remoteHandlers.ts", import.meta.url), "utf8");
-    // Item 1297c: the end also passes the thread's resume time (a limit-stopped answer's Continue).
-    expect(handlers).toContain("return phoneAsideEnd(chat, thread, seq, t ?? null");
+    // Item 1297c: the end also passes when the Mac continues it (a limit-stopped answer's Continue) — the exact call
+    // again (the full review's should-fix 3), with the one reading the rows share.
+    expect(handlers).toContain("return phoneAsideEnd(chat, thread, seq, t ?? null, asideGoesAt(a ?? null, t ?? null));");
     const page = readFileSync(new URL("./Remote.svelte", import.meta.url), "utf8");
     expect(page).toContain("parseAsideStart(data)");
     expect(page).toContain("askingFromList(chat, list)");

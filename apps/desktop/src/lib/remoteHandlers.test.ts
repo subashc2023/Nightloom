@@ -626,6 +626,45 @@ describe("an aside from the phone (wave 2, 2A)", () => {
     expect(fake.app.asides[0]!.turns).toHaveLength(1);
   });
 
+  it("full review should-fix 1: a limit Continue is refused while that aside is being compacted (the 1299 rule)", async () => {
+    const { noteHold, holds } = await import("./compactHold.svelte");
+    const first = await runAsideOp("c1", null, { text: "one" }, () => {});
+    fake.aside.finish.shift()!();
+    await vi.waitFor(() => expect(fake.app.asides[0]!.turns[0]!.answer).not.toBeNull());
+    const a = fake.app.asides[0]! as (typeof fake.app.asides)[number] & { cli?: { session?: string } };
+    a.uid = "u-fr1";
+    a.cli = { session: "sess-own" };
+    const last = a.turns[0]! as (typeof a.turns)[number] & { limit?: unknown };
+    last.limit = { session: null, resetsAtMs: Date.now() - 3_600_000, window: "five_hour", text: "limit", subagents: [], agents: [], hitAtMs: Date.now() - 7_200_000 };
+    noteHold("c1", "u-fr1", true);
+    try {
+      await expect(runAsideOp("c1", null, { text: "", thread: first.thread, continue_limit: true }, () => {})).rejects.toThrow(/being compacted/);
+      // Nothing went into the thread.
+      expect(a.turns).toHaveLength(1);
+    } finally {
+      for (const k of Object.keys(holds)) delete holds[k];
+    }
+  });
+
+  it("full review should-fix 2: the rows carry the open thread's limit pause and when the Mac continues it", () => {
+    const resets = Date.UTC(2026, 11, 16, 12, 0);
+    const limit = { session: "c1", resetsAtMs: resets, window: "five_hour", text: "limit", subagents: [], agents: [], hitAtMs: resets - 3_600_000 };
+    fake.app.asides.push({
+      id: 7,
+      quote: null,
+      draft: false,
+      anchor: null,
+      turns: [
+        { seq: 70, question: "q", partial: "a", answer: "a", error: null, cancelled: false, cacheRead: 0, limit },
+        { seq: 71, question: "go on", partial: "", answer: "", error: "limit", cancelled: false, cacheRead: 0, limit, limitAskAt: resets + 30_000 },
+      ],
+    } as never);
+    const rows = asideRows("c1").filter((r) => r.thread === 7);
+    // Only the thread's last exchange (an earlier one cannot be continued), with the Mac card's early Continue time.
+    expect(rows.map((r) => !!r.limit)).toEqual([false, true]);
+    expect(rows[1]!.limit).toMatchObject({ resets_at: Math.floor(resets / 1000), resume_at: Math.floor((resets + 30_000) / 1000), paused_at: Math.floor((resets - 3_600_000) / 1000) });
+  });
+
   it("is refused in words off Claude Code, and with no question", async () => {
     await expect(runAsideOp("c1", null, { text: "  " })).rejects.toThrow(/needs a question/);
     fake.app.connection = { engine: "api" };
