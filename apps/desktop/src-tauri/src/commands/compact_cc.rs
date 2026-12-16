@@ -922,6 +922,34 @@ fn spend_logged(app: &AppHandle, chat: &str) {
 /// the same reply again.
 pub(crate) const FOLD_HELD: &str = "held";
 
+/// Item 1271r (re-review A): the longest a fold's ledger requests may take
+/// (a one-shot ledger of a long chat takes a few minutes; four attempts at
+/// most).
+const FOLD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// Run a fold's `ask` for at most `limit`; past it, `cancel` stops the
+/// request and the fold counts as failed (it waits 3 sends).
+async fn fold_deadline(
+    limit: Duration,
+    cancel: &CancellationToken,
+    ask: impl std::future::Future<Output = auto_compact::Asked>,
+) -> auto_compact::Asked {
+    match tokio::time::timeout(limit, ask).await {
+        Ok(asked) => asked,
+        Err(_) => {
+            cancel.cancel();
+            auto_compact::Asked {
+                reply: Err(format!(
+                    "the fold's ledger request took over {} minutes — stopped",
+                    limit.as_secs() / 60
+                )),
+                attempts: Vec::new(),
+                sections_ok: false,
+            }
+        }
+    }
+}
+
 /// What one fold did.
 pub(crate) struct Folded {
     /// Its requests (one, or more on a retry).
@@ -1023,30 +1051,35 @@ pub(crate) async fn fold(
     let figures: Mutex<Vec<telemetry::Request>> = Mutex::default();
     let cancel = CancellationToken::new();
     // Strict, as an automatic compaction: all five sections or nothing.
-    let asked = auto_compact::ask_ledger(true, |n| {
-        let (spec, figures, cancel) = (ledger_spec.clone(), &figures, &cancel);
-        let request = compact_ledger::request_for(&request, n);
-        async move {
-            let sent = Instant::now();
-            let outcome = ClaudeCodeAgent::new(spec)
-                .run_turn(request.as_str(), cancel, &mut |_| {})
-                .await
-                .map_err(|e| e.to_string())?;
-            figures
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .push(telemetry::Request::from_usage(
-                    outcome.model.clone(),
-                    &outcome.usage,
-                    outcome.cost_usd,
-                    sent.elapsed().as_millis() as u64,
-                ));
-            if outcome.is_error {
-                return Err(outcome.text.trim().to_string());
+    // Re-review A: bounded, so a hung CLI request cannot hold the one-fold
+    // slot (every chat's folds) until the app quits.
+    let asked = fold_deadline(
+        FOLD_TIMEOUT,
+        &cancel,
+        auto_compact::ask_ledger(true, |n| {
+            let (spec, figures, cancel) = (ledger_spec.clone(), &figures, &cancel);
+            let request = compact_ledger::request_for(&request, n);
+            async move {
+                let sent = Instant::now();
+                let outcome = ClaudeCodeAgent::new(spec)
+                    .run_turn(request.as_str(), cancel, &mut |_| {})
+                    .await
+                    .map_err(|e| e.to_string())?;
+                figures.lock().unwrap_or_else(|p| p.into_inner()).push(
+                    telemetry::Request::from_usage(
+                        outcome.model.clone(),
+                        &outcome.usage,
+                        outcome.cost_usd,
+                        sent.elapsed().as_millis() as u64,
+                    ),
+                );
+                if outcome.is_error {
+                    return Err(outcome.text.trim().to_string());
+                }
+                Ok(outcome.text)
             }
-            Ok(outcome.text)
-        }
-    })
+        }),
+    )
     .await;
     let figures = figures.into_inner().unwrap_or_else(|p| p.into_inner());
     let runs: Vec<HelperRun> = figures
@@ -1529,6 +1562,29 @@ mod tests {
             "cleared once logged"
         );
         let _ = std::fs::remove_dir_all(held);
+    }
+
+    /// Item 1271r (re-review A): a hung fold request is stopped at the
+    /// deadline — its token cancelled, a failure returned — so the slot is
+    /// given back.
+    #[tokio::test]
+    async fn a_hung_fold_is_stopped_at_its_deadline() {
+        let cancel = CancellationToken::new();
+        let hung = std::future::pending::<auto_compact::Asked>();
+        let asked = fold_deadline(Duration::from_millis(50), &cancel, hung).await;
+        assert!(asked.reply.is_err());
+        assert!(cancel.is_cancelled(), "the request is stopped");
+        let cancel = CancellationToken::new();
+        let quick = async {
+            auto_compact::Asked {
+                reply: Ok("ledger".into()),
+                attempts: Vec::new(),
+                sections_ok: true,
+            }
+        };
+        let asked = fold_deadline(FOLD_TIMEOUT, &cancel, quick).await;
+        assert_eq!(asked.reply.as_deref(), Ok("ledger"));
+        assert!(!cancel.is_cancelled());
     }
 
     /// Item 1271r (review 4): one fold at a time across every chat.

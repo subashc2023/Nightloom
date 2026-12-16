@@ -201,6 +201,13 @@ fn reseed(real: &Folder, session: &str) -> Result<Meta, CompactError> {
         std::fs::remove_dir_all(&d).map_err(io)?;
     }
     std::fs::create_dir_all(&d).map_err(io)?;
+    // Re-review B: ignored by git before any of his history is copied in.
+    if let Some(root) = d.parent() {
+        let ignore = root.join(".gitignore");
+        if !ignore.exists() {
+            std::fs::write(&ignore, "*\n").map_err(io)?;
+        }
+    }
     let shadow = Folder::new(&d);
     let base = real.base();
     let state = real.state();
@@ -702,6 +709,11 @@ mod tests {
     fn an_outdated_summary_cannot_reach_the_compacted_chat() {
         let (tmp, real) = folded();
         assert!(!dir(&real).starts_with(&real), "{:?}", dir(&real));
+        assert_eq!(
+            std::fs::read_to_string(tmp.join("rolling/.gitignore")).unwrap(),
+            "*\n",
+            "ignored by git from the first copy"
+        );
         assert_eq!(dir(&real), tmp.join("rolling/c"));
         // He rewinds to before exchange 3 (a new session) and goes on with
         // other words; the compaction is one-shot and the old copy is gone.
@@ -809,6 +821,15 @@ mod tests {
         )
         .unwrap()
         .unwrap();
+        // Re-review B: the copy of his record is git-ignored before any
+        // fold has finished.
+        assert!(dir(&real).join("record.txt").exists() || tmp.join("rolling").is_dir());
+        assert_eq!(
+            std::fs::read_to_string(tmp.join("rolling/.gitignore"))
+                .ok()
+                .as_deref(),
+            Some("*\n")
+        );
         let b = plan_fold(
             &Folder::new(&real),
             "s-1",
