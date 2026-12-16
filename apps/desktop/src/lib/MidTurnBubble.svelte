@@ -143,8 +143,9 @@
    * message is it), that place is where the delivered bubble flies from.
    */
   let bubbleEl = $state<HTMLElement | null>(null);
+  // Item 1311: ~~Jarvis only (`|| !filament`)~~ — Classic's Send now lands the same way.
   $effect(() => {
-    if (!row || !filament) return;
+    if (!row) return;
     const qid = row.id;
     const text = row.text;
     const key = chatKey;
@@ -175,7 +176,8 @@
     if (pending && row) noteLeft(row.text);
   });
   function lift(): void {
-    if (row && filament && !reducedMotion()) flying[row.id] = true;
+    // Item 1311: ~~`row && filament && …`~~ — Classic's Send now flies too.
+    if (row && !reducedMotion()) flying[row.id] = true;
   }
 
   /**
@@ -381,9 +383,18 @@
     {/if}
     <span class="ns-k">You</span>
   </div>
-  <div class="mt-bubble" use:arriveFrom={{ channel: QUEUED_CHANNEL, bubble: ".user-bubble", active: pending }}>
-    <Bubble text={row?.text ?? delivered?.text ?? ""} {images} {documents} {sending} />
-  </div>
+  <!-- Item 1311: Classic's send flight as Jarvis's (item 1286): the waiting bubble hands a flight the turn took
+       mid-way on, and the delivered one lands (Send now's flight, the hand-off, else the brighten from the dim).
+       ~~one bubble with `active: pending`, the delivered one never moving~~ -->
+  {#if pending && row}
+    <div class="mt-bubble" bind:this={bubbleEl} use:arriveFrom={{ channel: QUEUED_CHANNEL, bubble: ".user-bubble", handOff: row.text }}>
+      <Bubble text={row.text} {images} {documents} {sending} />
+    </div>
+  {:else}
+    <div class="mt-bubble" use:landMid={delivered?.text ?? ""}>
+      <Bubble text={delivered?.text ?? ""} {images} {documents} {sending} />
+    </div>
+  {/if}
   {#if pending && row && st}
     <div class="mt-actions" role="group" aria-label="this message is not sent yet">
       <!-- Item 925: no "Cancel message / Keep it" ask — Cancel goes at once;
@@ -395,7 +406,10 @@
             data-mt="send-reply"
             disabled={working}
             use:tip={"Send this now, in place of an answer: Claude reads your message instead of waiting on the card above, and carries on from it."}
-            onclick={() => void run(() => sendAsReply(chatKey, row!.id))}>Send now</button
+            onclick={() => {
+              lift();
+              void run(() => sendAsReply(chatKey, row!.id));
+            }}>Send now</button
           >
         {/if}
         {#if !aside && plan && offersSendNow(st, plan.plan)}
@@ -405,7 +419,10 @@
             data-plan={plan.plan}
             disabled={working}
             use:tip={waitTip(st, wait, plan.plan, plan.why, agents)}
-            onclick={() => void run(() => sendNow(chatKey, row!.id))}>Send now</button
+            onclick={() => {
+              lift();
+              void run(() => sendNow(chatKey, row!.id));
+            }}>Send now</button
           >
         {/if}
         {#if aside}
@@ -415,7 +432,10 @@
             data-aside=""
             disabled={working || asideSend !== null}
             use:tip={asideSend ?? (aside.joins ? "Into this answer at once: the step it is in is cut and it reads this; the answer goes on" : "Stop this answer (what arrived stays) and ask this next")}
-            onclick={() => void run(() => asideSendNow(chatKey, row!.id))}>Send now</button
+            onclick={() => {
+              lift();
+              void run(() => asideSendNow(chatKey, row!.id));
+            }}>Send now</button
           >
         {/if}
         {#if st !== "replying"}

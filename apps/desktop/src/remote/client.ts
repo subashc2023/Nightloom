@@ -2040,6 +2040,9 @@ export interface LiveTurn {
    *  440 + 441): one line, updated per try, gone at the first word or call;
    *  "stopping" once Stop was pressed here (`retryLine.ts`). */
   retry?: RetrySegment | null;
+  /** Item 1311: his messages the running turn took (`message_delivered`), each where the model read it — drawn in the
+   *  live reply as the Mac draws them (~~not drawn until the turn's end re-read~~). */
+  joined?: JoinedRow[];
 }
 
 /** Stop pressed here while the CLI retried (item 474): the line says
@@ -2170,6 +2173,10 @@ export function foldTurnEvent(live: LiveTurn, ev: TurnEvent): LiveTurn {
     }
     case "compacted":
       return { ...live, compacted: true };
+    case "message_delivered":
+      // Item 1311: his message, taken mid-reply — where the model read it (after the words and calls so far).
+      if (typeof ev.text !== "string" || !ev.text.trim()) return live;
+      return { ...live, joined: [...(live.joined ?? []), { text: ev.text, textAt: live.text.length, tools: live.tools.length }] };
     case "subagent": {
       const tools = cloneRows(live.tools);
       const parent = findTool(tools, ev.parent_tool_use_id);

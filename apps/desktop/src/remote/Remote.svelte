@@ -129,7 +129,7 @@
   import { keyPicks } from "../lib/cardKeys";
   import { filterToolRows, phoneTools } from "./toolView.svelte";
   // Wave 8B F2 (item 300): replies in order, code blocks, the keyboard.
-  import { aimAction, checkpointAction, liveSegments, chatEngineOf, queuedNote, retryStopping, sentOf } from "./client";
+  import { aimAction, asideSegments, checkpointAction, chatEngineOf, queuedNote, retryStopping, sentOf } from "./client";
   // Item 966: the app's slash commands, the table the Mac's boxes read.
   import { effortLevel, newKind, parseCommand, pickRow, type TypedCommand } from "../lib/appCommands";
   import { retryText } from "../lib/retryLine";
@@ -150,7 +150,10 @@
   import { isSend } from "../lib/sendGuard";
   import { isIncognitoRead } from "../lib/incognitoRead";
   import { subagentCalls } from "../lib/subagent";
-  import { arrive, launch, reducedMotion } from "../lib/sendMotion";
+  import { arrive, launch, reducedMotion, takeLaunch } from "../lib/sendMotion";
+  // Item 1311: the Mac's mid-reply send flight (924, 1084, 1286) on the phone.
+  import { flyJoinedFrom, joinedCount, landJoined, midLine, PHONE_QUEUED, stillWaiting, type MidSent } from "./phoneJoinFlight";
+  import { noteLeft } from "../lib/midBrighten";
   import { drawerDecode } from "./drawerDecode";
   import type { ApprovalRequest, AskQuestion, DocumentInput, ImageInput, SessionEvent, TurnEvent } from "../lib/types";
   import { badgeOf, extOf, looksLikeText, MAX_TEXT_BYTES, notebookText, routeOf } from "../lib/attachKinds";
@@ -1358,6 +1361,9 @@
   /** The turn is over: the log on disk is whole, the live fold can go, and
    *  anything held in the queue can leave. */
   async function turnEnded() {
+    // Item 1311: a waiting message of the turn that ended goes — taken, it is drawn in the reply; not taken, the end's
+    // read (or its own next turn) draws it.
+    if (midSent.length > 0) midSent = midSent.filter((m) => m.chat !== remote.active_chat && m.chat !== chatId);
     // Item 1184: ~~`live = null`~~ — the reply stays drawn until the read
     // below lands it (`refreshTranscript`); one with nothing in it goes now.
     if (live !== null && !live.text && live.tools.length === 0) live = null;
@@ -2637,6 +2643,9 @@
     photos = [];
     // Item 1014: shown at once as "sending…" (never nowhere), and held after a deadline when the host is gone.
     const flying = startSending(text);
+    // Item 1311: what the live reply and the log held of these words before it went.
+    const joinedAt = liveHere ? joinedCount(live?.joined, text) : 0;
+    const loggedAt = sameCount(events, text);
     try {
       const sentTo = chatId;
       const { status, chat: into } = await chatClient!.send(sentTo, text, { project, images, documents, nonce: attempt.nonce, ...textDeadline(images, documents) });
@@ -2654,6 +2663,8 @@
         // yet — a row drawn now would vanish on the re-read.
         // Item 1121 wave 2 (d): a ChatGPT reply takes no message mid-reply from here; it goes when the reply ends.
         note(queuedNote(chatEngineOf(events, remote.engine)));
+        // Item 1311: and his message waits under the reply, flown in from the box, as on the Mac.
+        midJoin(chatId, text, joinedAt, loggedAt, box);
         return;
       }
       live = emptyTurn();
@@ -2871,6 +2882,44 @@
     }
   }
 
+  /**
+   * Item 1311: his messages the host took into its running turn (`queued`), drawn as the Mac's waiting bubble under
+   * the live reply — flown into from where the words were — until the turn takes them (drawn where the model read
+   * them, `LiveTurn.joined`), the log holds them, or the turn ends. ~~a toast, and nothing drawn until the turn's end~~
+   */
+  let midSent = $state<MidSent[]>([]);
+  let midSeq = 0;
+  const midHere = $derived(midSent.filter((m) => m.chat === chatId));
+  $effect(() => {
+    const joined = liveHere ? live?.joined : undefined;
+    const ev = events;
+    const chat = chatId;
+    untrack(() => {
+      if (midSent.length === 0) return;
+      const next = stillWaiting(midSent, chat, joined, (t) => sameCount(ev, t));
+      if (next.length !== midSent.length) midSent = next;
+    });
+  });
+  /** The host answered `queued`: a waiting bubble flies in from `from` — or, when the turn took it before the answer
+   *  came back, its joined bubble flies from there. */
+  function midJoin(chat: string | null, text: string, joinedBefore: number, loggedBefore: number, from: Element | null) {
+    if (!chat || chat !== chatId) return;
+    if (liveHere && joinedCount(live?.joined, text) > joinedBefore) {
+      launch(PHONE_QUEUED, from);
+      const l = takeLaunch(PHONE_QUEUED);
+      void tick().then(() => flyJoinedFrom(scroller ?? document, text, l));
+      return;
+    }
+    const lands = sendLands();
+    launch(PHONE_QUEUED, from);
+    midSent = [...midSent, { id: ++midSeq, chat, text, joinedBefore, loggedBefore, line: midLine(chatEngineOf(events, remote.engine)) }];
+    if (lands) pinToEnd();
+  }
+  /** A waiting bubble leaving: the joined one that replaces it brightens from its dim (item 1084). */
+  function midLeaves(_node: HTMLElement, text: string) {
+    return { destroy: () => noteLeft(text) };
+  }
+
   /** Item 1014: messages on their way (the send not yet answered), drawn above the held ones. */
   let sending = $state<{ id: number; text: string }[]>([]);
   let sendingSeq = 0;
@@ -2949,6 +2998,8 @@
       note(status === "queued" ? (chatRole === "away" ? "Sent to Away — it goes when its turn ends" : "Sent to the Mac mid-turn — Claude takes it as soon as it can") : `Sent to ${chatRole === "away" ? "Away" : "the Mac"}`);
       if (status !== "queued") unsettle(chatId, text);
       const lands = sendLands();
+      // Item 1311: it flies up from the box, as a send to the answering host does (backlog 194).
+      launch("phone", box);
       events = [
         ...events,
         {
@@ -3022,8 +3073,13 @@
     // waits for it (a chat from Away is never sent to the Mac).
     const next = nextHeldFor(triable(queue), active);
     if (!next) return;
+    // Item 1311: what the live reply and the log held of these words before it went.
+    const joinedAt = liveHere && next.chat === chatId ? joinedCount(live?.joined, next.text) : 0;
+    const loggedAt = next.chat === chatId ? sameCount(events, next.text) : 0;
     try {
       const { status, chat: into } = await client.send(next.chat, next.text, { project: next.project ?? null, nonce: next.nonce ?? next.id });
+      // Item 1311: where the held row was, read before it leaves — the message flies from there (the Mac's held bubble's Send now).
+      const heldEl = document.querySelector(`[data-held-id="${CSS.escape(next.id)}"]`);
       queue = queue.filter((q) => q.id !== next.id);
       saveQueue(queue);
       remote = { ...remote, busy: true };
@@ -3033,9 +3089,11 @@
       if (status !== "queued") turnChat = went;
       if (status === "queued") {
         note("The Mac is mid-turn — the held message goes when it ends");
+        midJoin(went, next.text, joinedAt, loggedAt, heldEl);
         return;
       }
       if (went === chatId) {
+        launch("phone", heldEl);
         live = emptyTurn();
         unsettle(chatId, next.text);
         const lands = sendLands();
@@ -5337,14 +5395,18 @@
       {#each heldEnded.filter((h) => h.chat === chatId) as h, hk (hk)}
         <!-- Item 1283: a reply that ended before its record landed, held while the next turn runs (the Mac's 1282). -->
         <div class="turn reply held" data-held-ended>
-          {#each liveSegments(h.turn) as s, k (k)}
+          <!-- Item 1311: with his joined messages where they were (no landing motion: it was drawn already). -->
+          {#each asideSegments(h.turn.text, h.turn.tools, h.turn.joined) as s, k (k)}
             {#if s.kind === "tools"}{@render toolBox(s.tools, `held${hk}-${k}`, false)}
+            {:else if s.kind === "joined"}<div class="turn user joined" data-joined-held><div class="bubble"><PhoneUserText text={s.text} /></div><div class="stamp">sent mid-reply</div></div>
             {:else}<div class="md" use:codeBlocks={copy}>{@html renderMarkdown(s.text, { breaks: true, localImagesAsText: true })}</div>{/if}
           {/each}
         </div>
       {/each}
       {#if liveHere && live}
-        {@const liveShown = shownHandoffTexts(liveSegments(live).map((s) => (s.kind === "tools" ? null : s.text)))}
+        <!-- Item 1311: and his messages the turn took, where the model read them (~~`liveSegments`~~: not drawn till the end). -->
+        {@const liveParts = asideSegments(live.text, live.tools, live.joined)}
+        {@const liveShown = shownHandoffTexts(liveParts.map((s) => (s.kind === "text" ? s.text : null)))}
         <div class="turn reply live" class:enter={!still}>
           {#if fil}
             <!-- Item 572: the reply's header, Claude working in blue. -->
@@ -5352,9 +5414,15 @@
           {/if}
           <!-- Item 837: the reply's unfinished tail is drawn as the Mac draws it (`streamingTail`): a formula
                still arriving is held until it closes, a table row until it is whole. -->
-          {#each liveSegments(live) as s, k (k)}
+          {#each liveParts as s, k (k)}
             {#if s.kind === "tools"}{@render toolBox(s.tools, `live${k}`, true)}
-            {:else}<div class="md" use:codeBlocks={copy} use:replyMediaInline={{ chat: chatId, off: !canMedia }}>{@html k === liveSegments(live).length - 1 ? renderStreamingMarkdown(liveShown[k] ?? s.text, { breaks: true, localImagesAsText: true }) : renderMarkdown(liveShown[k] ?? s.text, { breaks: true, localImagesAsText: true })}</div>{/if}
+            {:else if s.kind === "joined"}
+              <!-- Item 1311: lands as the Mac's delivered bubble — the flight handed on, else the brighten. -->
+              <div class="turn user joined" data-joined={s.text} use:landJoined={s.text}>
+                <div class="bubble"><PhoneUserText text={s.text} /></div>
+                <div class="stamp">sent mid-reply</div>
+              </div>
+            {:else}<div class="md" use:codeBlocks={copy} use:replyMediaInline={{ chat: chatId, off: !canMedia }}>{@html k === liveParts.length - 1 ? renderStreamingMarkdown(liveShown[k] ?? s.text, { breaks: true, localImagesAsText: true }) : renderMarkdown(liveShown[k] ?? s.text, { breaks: true, localImagesAsText: true })}</div>{/if}
           {/each}
           {@render sentChips(sentOf(live.tools))}
           {#if liveBg}
@@ -5370,6 +5438,13 @@
         <!-- Item 1283: a slow start says what it waits on (~~only "A turn is running" for 70 s~~). -->
         <div class="turn note" data-starting={startingHere ? "" : undefined}>{startingHere ?? `A turn is running on ${hostWord}`}</div>
       {/if}
+      {#each midHere as m (m.id)}
+        <!-- Item 1311: his message waiting for the running turn, flown in from the box (the Mac's waiting bubble). -->
+        <div class="turn user mid-wait" data-mid-wait use:arrive={{ channel: PHONE_QUEUED, handOff: m.text }} use:midLeaves={m.text}>
+          <div class="bubble"><PhoneUserText text={m.text} /></div>
+          <div class="stamp">{m.line}</div>
+        </div>
+      {/each}
 
       {#if limitL}
         <!-- Item 1294b: the Mac's L2 Lock-on card on the phone (Jarvis); its words unfold what Resume sends. -->
@@ -5445,7 +5520,7 @@
             </div>
           {/each}
           {#each queue as q (q.id)}
-            <div class="held" class:failed={!!q.failed} transition:fly={{ y: 8, duration: motion(180) }}>
+            <div class="held" class:failed={!!q.failed} data-held-id={q.id} transition:fly={{ y: 8, duration: motion(180) }}>
               <span class="held-text"><MathText text={q.text} /></span>
               {#if heldAsk === q.id}
                 <span class="held-ask">
@@ -6555,6 +6630,18 @@
   .turn.reply {
     align-self: stretch;
     font-size: 16px;
+  }
+  /* Item 1311: his message the turn took, inside the live reply, at the right edge as his own sit. */
+  .turn.reply .turn.user.joined {
+    width: fit-content;
+    margin: 10px 0 10px auto;
+    font-size: 15.5px;
+  }
+  /* Item 1311: waiting for the running turn — the Mac's waiting bubble's dim and dashed edge. */
+  .turn.user.mid-wait .bubble {
+    opacity: 0.55;
+    filter: saturate(0.5);
+    border: 1px dashed var(--line2, var(--line));
   }
   /* Item 842: a chapter's divider, as the Mac's ChapterRule draws it: a thin
      rule, the kind word small and upper-case in mono, the name; Classic in sans. */
