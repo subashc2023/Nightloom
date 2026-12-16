@@ -350,7 +350,8 @@ pub(crate) async fn ask_aside(
                 Some(id) => own_project_spec(&state, id).await,
                 None => Placed::Here,
             };
-            let (agent, seed) = match pinned_agent(&state, &target, placed) {
+            let own = pin.as_ref().and_then(|p| p.session.as_deref());
+            let (agent, seed) = match pinned_agent(&state, &target, placed, own) {
                 Ok(found) => found,
                 Err(e) => {
                     ended("error");
@@ -1341,21 +1342,49 @@ mod tests {
         let resume = crate::commands::sessions::resume_of(&s);
         assert_eq!(resume, None, "the hand-off ends the saved session");
         assert_eq!(
-            side_base(resume.as_deref(), Some(Some(&s))),
+            side_base(resume.as_deref(), Some(Some(&s)), false),
             Ok(Some("THE BRIEF".to_string()))
         );
         // A reply landed since: its session is forked as before.
         s.record_agent_session("claude-code", "after");
         let resume = crate::commands::sessions::resume_of(&s);
-        assert_eq!(side_base(resume.as_deref(), Some(Some(&s))), Ok(None));
+        assert_eq!(
+            side_base(resume.as_deref(), Some(Some(&s)), false),
+            Ok(None)
+        );
         // Never sent, New chat, or the log held by a running turn: words.
         let fresh = nightloom_core::session::Session::new();
         assert_eq!(
-            side_base(None, Some(Some(&fresh))),
+            side_base(None, Some(Some(&fresh)), false),
             Err(NO_SESSION.to_string())
         );
-        assert_eq!(side_base(None, Some(None)), Err(NO_SESSION.to_string()));
-        assert_eq!(side_base(None, None), Err(NO_SESSION_TURN_RUNS.to_string()));
+        assert_eq!(
+            side_base(None, Some(None), false),
+            Err(NO_SESSION.to_string())
+        );
+        assert_eq!(
+            side_base(None, None, false),
+            Err(NO_SESSION_TURN_RUNS.to_string())
+        );
+    }
+
+    /// Full review 2026-12-16 (aside.rs:1690): a follow-up in a thread that
+    /// continues its own saved session is not refused while the compacted
+    /// chat's first new reply runs (its log held, no chat session yet) —
+    /// nor on a chat that never had one. A new thread still is.
+    #[test]
+    fn a_thread_continuing_its_own_session_is_not_refused_while_the_chat_runs() {
+        use super::{NO_SESSION, NO_SESSION_TURN_RUNS, side_base};
+        assert_eq!(side_base(None, None, true), Ok(None));
+        assert_eq!(side_base(None, Some(None), true), Ok(None));
+        assert_eq!(
+            side_base(None, None, false),
+            Err(NO_SESSION_TURN_RUNS.to_string())
+        );
+        assert_eq!(
+            side_base(None, Some(None), false),
+            Err(NO_SESSION.to_string())
+        );
     }
 
     /// Item 1295 (2:19 PM, 2026-12-15): the window named no project for the
@@ -1670,38 +1699,66 @@ pub(crate) fn pinned_agent(
     state: &AppState,
     target: &crate::chats::Target,
     placed: Placed,
+    own_session: Option<&str>,
 ) -> Result<(nightloom_service::agent::ClaudeCodeAgent, Option<String>), String> {
-    let none = || NO_SESSION.to_string();
-    let chat = target.id().ok_or_else(none)?;
+    let chat = target.id().ok_or_else(|| NO_SESSION.to_string())?;
     // Read without waiting: `Busy` while the chat's turn runs.
     let open = target.try_lock().ok();
     let session = open.as_ref().map(|o| o.as_ref());
-    let published = match state.agents.published(chat) {
+    // A thread that continues its own saved session needs nothing of the
+    // chat's (full review 2026-12-16, aside.rs:1690): its follow-up is not
+    // refused while a compacted chat's first new reply runs.
+    let own = own_session.filter(|s| !s.trim().is_empty());
+    let continues_own = |workspace: &std::path::Path| {
+        own.is_some_and(|s| {
+            nightloom_service::agent::cli_session::projects_dir().is_some_and(|p| {
+                nightloom_service::agent::aside_pin::session_exists(&p, workspace, s)
+            })
+        })
+    };
+    pinned_agent_in(&state.agents, chat, session, placed, &continues_own)
+}
+
+/// [`pinned_agent`] on `agents`, for chat `chat` whose log is `session`
+/// (`None` while its turn holds it). Synchronous and lock-free: it reads
+/// the chat's published settings, never its agent's lock or busy state, so
+/// it returns while the chat's turn runs (items 1265 + 1266).
+/// `continues_own(workspace)`: the thread's own saved session is there.
+pub(crate) fn pinned_agent_in(
+    agents: &crate::agents::Agents,
+    chat: &str,
+    session: Option<Option<&nightloom_core::session::Session>>,
+    placed: Placed,
+    continues_own: &dyn Fn(&std::path::Path) -> bool,
+) -> Result<(nightloom_service::agent::ClaudeCodeAgent, Option<String>), String> {
+    let none = || NO_SESSION.to_string();
+    let published = match agents.published(chat) {
         Some(p) => p,
         None => {
             let resume = session
                 .flatten()
                 .and_then(crate::commands::sessions::resume_of);
-            if state.agents.reserved(chat) {
-                state.agents.make_reserved(chat, resume).ok_or_else(none)?;
+            if agents.reserved(chat) {
+                agents.make_reserved(chat, resume).ok_or_else(none)?;
             } else {
                 match placed {
                     Placed::Foreign => return Err(FOREIGN_PROJECT.to_string()),
                     // Item 1295: its own project's settings, kept on its
                     // agent alone — never as a reservation (M2).
                     Placed::Own(spec) => {
-                        state.agents.make_own(chat, *spec, resume);
+                        agents.make_own(chat, *spec, resume);
                     }
                     Placed::Here => {
-                        state.agents.make(Some(chat), resume).ok_or_else(none)?;
+                        agents.make(Some(chat), resume).ok_or_else(none)?;
                     }
                 }
             }
-            state.agents.published(chat).ok_or_else(none)?
+            agents.published(chat).ok_or_else(none)?
         }
     };
     let agent = published.side_agent().ok_or_else(none)?;
-    let seed = side_base(agent.spec().resume.as_deref(), session)?;
+    let own = continues_own(&agent.spec().workspace);
+    let seed = side_base(agent.spec().resume.as_deref(), session, own)?;
     Ok((agent, seed))
 }
 
@@ -1717,12 +1774,15 @@ pub(crate) const NO_SESSION_TURN_RUNS: &str = "this chat has no saved Claude Cod
 /// compacted or handed off in place and no reply has landed since — a fresh
 /// session seeded with the brief its next turn sends. `Err` in words when
 /// there is nothing at all. `session`: the chat's log, `None` while its turn
-/// holds it; `Some(None)` on New chat.
+/// holds it; `Some(None)` on New chat. `continues_own`: the thread resumes
+/// its own saved session, which needs nothing of the chat's — `Ok(None)`
+/// whatever the chat's log says or whether a turn holds it.
 pub(crate) fn side_base(
     resume: Option<&str>,
     session: Option<Option<&nightloom_core::session::Session>>,
+    continues_own: bool,
 ) -> Result<Option<String>, String> {
-    if resume.is_some() {
+    if resume.is_some() || continues_own {
         return Ok(None);
     }
     match session {
