@@ -230,6 +230,7 @@ class Server:
         self.answers = {}  # server request id -> Queue
         self.interrupts = {}  # turn id -> Event
         self.windows = {}  # thread id -> the window its config asked for
+        self.ready = {}  # thread id -> its MCP servers ready (item 1323c)
         self.running = set()  # turn ids in progress
         self.steers = {}  # turn id -> steered inputs not yet put into the thread
 
@@ -316,11 +317,32 @@ class Server:
     def servers_up(self, thread, params):
         # Item 1323b: each MCP server in the thread's config comes up after
         # the answer, as the real server's do (`startupStatus/updated`).
-        for key in (params.get("config") or {}):
-            if key.startswith("mcp_servers."):
-                notify("mcpServer/startupStatus/updated", {
-                    "threadId": thread, "name": key.split(".", 1)[1], "environmentId": None,
-                    "status": "ready", "error": None, "failureReason": None})
+        # Item 1323c: as on the real 0.173, a turn sees only the servers
+        # ready when it starts (`turn_tools` in the log); scenario
+        # `slow_servers` holds each one back 1.5 s.
+        names = [k.split(".", 1)[1] for k in (params.get("config") or {})
+                 if k.startswith("mcp_servers.")]
+        ready = self.ready.setdefault(thread, set())
+
+        def status(name, what):
+            notify("mcpServer/startupStatus/updated", {
+                "threadId": thread, "name": name, "environmentId": None,
+                "status": what, "error": None, "failureReason": None})
+
+        for name in names:
+            status(name, "starting")
+        if scenario() != "slow_servers":
+            for name in names:
+                ready.add(name)
+                status(name, "ready")
+            return
+
+        def later():
+            time.sleep(1.5)
+            for name in names:
+                ready.add(name)
+                status(name, "ready")
+        threading.Thread(target=later, daemon=True).start()
 
     def run_turn(self, thread, turn, kind):
         stop = self.interrupts[turn]
@@ -645,6 +667,7 @@ class Server:
             if not thread:
                 return err("threadId is required")
             unwritten(drop=thread)
+            log({"turn_tools": sorted(self.ready.get(thread, set()))})
             self.turns += 1
             turn = new_turn(thread, kept=kind != "unkept")
             self.interrupts[turn] = threading.Event()
@@ -681,10 +704,11 @@ class Server:
             thread = "thr_fork_%d_%d" % (os.getpid(), self.threads)
             store(lambda st: st["threads"].__setitem__(thread, turns))
             self.windows[thread] = (params.get("config") or {}).get("model_context_window")
-            return ok({"thread": {"id": thread, "sessionId": thread, "forkedFromId": parent,
+            ok({"thread": {"id": thread, "sessionId": thread, "forkedFromId": parent,
                                   "ephemeral": bool(params.get("ephemeral")),
                                   "turns": [{"id": t, "status": "completed", "items": []} for t in turns]},
                        "model": params.get("model") or "gpt-fake-large", "modelProvider": "openai"})
+            return self.servers_up(thread, params)
         if method == "thread/compact/start":
             thread = params.get("threadId")
             if not thread:

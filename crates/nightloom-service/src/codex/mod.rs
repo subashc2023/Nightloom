@@ -160,6 +160,10 @@ mod tests_1121;
 #[cfg(all(test, unix))]
 mod tests_1121c;
 
+/// Item 1323c: Nightloom's own MCP servers reach a thread's first turn.
+#[cfg(all(test, unix))]
+mod tests_1323c;
+
 /// Item 1121: live runs on his login, `#[ignore]` and env-gated.
 #[cfg(all(test, unix))]
 mod live_1121;

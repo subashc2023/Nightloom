@@ -407,8 +407,17 @@ pub(super) fn unanswered(
 }
 
 /// How long a just-opened thread's first turn waits for Nightloom's own MCP
-/// servers to come up (item 1323b).
-pub const OWN_SERVERS_WAIT: Duration = Duration::from_secs(8);
+/// servers to come up (item 1323b). Item 1323c: Codex 0.173 leaves out of a
+/// turn every server not yet ready when it starts (measured with a server
+/// held back 1–35 s: absent from the first turn, present in the next), so
+/// the wait must outlast a slow start — a busy Mac, a binary's first run.
+/// The release binary is ready in well under a second, and a `failed`
+/// server ends its wait at once, so the ceiling is rarely reached.
+pub const OWN_SERVERS_WAIT: Duration = Duration::from_secs(30);
+
+/// How long the wait lasts when Codex says nothing of Nightloom's servers
+/// (0.173 announces each `starting` with the `thread/start` answer).
+pub const ANNOUNCE_WAIT: Duration = Duration::from_secs(2);
 
 /// Item 1323b: wait for Nightloom's servers on a thread just started or
 /// resumed — measured 2026-12-16 on 0.173.0: a turn started at once after
@@ -424,21 +433,33 @@ pub(super) async fn await_own_servers(client: &mut Client, spec: &CodexSpec) {
     if a.browser.is_some() {
         waiting.push(crate::agent::own_browser::SERVER_NAME);
     }
-    let until = tokio::time::Instant::now() + OWN_SERVERS_WAIT;
+    let start = tokio::time::Instant::now();
+    let until = start + OWN_SERVERS_WAIT;
+    // Item 1323c: a Codex that never announces its servers (an older one)
+    // must not hold every new thread for the whole wait.
+    let mut announced = false;
     while !waiting.is_empty() {
-        let next = tokio::time::timeout_at(until, client.next()).await;
+        let limit = if announced {
+            until
+        } else {
+            start + ANNOUNCE_WAIT
+        };
+        let next = tokio::time::timeout_at(limit, client.next()).await;
         let Ok(Some(msg)) = next else {
             return;
         };
         if let Incoming::Notification { method, params } = msg
             && method == "mcpServer/startupStatus/updated"
-            && matches!(
+            && let Some(name) = params.get("name").and_then(Value::as_str)
+            && waiting.contains(&name)
+        {
+            announced = true;
+            if matches!(
                 params.get("status").and_then(Value::as_str),
                 Some("ready" | "failed")
-            )
-            && let Some(name) = params.get("name").and_then(Value::as_str)
-        {
-            waiting.retain(|w| *w != name);
+            ) {
+                waiting.retain(|w| *w != name);
+            }
         }
     }
 }
@@ -925,6 +946,7 @@ pub(super) async fn turn(
     // Item 1121: the thread follows the log — after a rewind, an undone
     // compaction or in a forked chat, the thread is forked where the log's
     // newest live mark stands and the chat carries on in the fork.
+    let before_sync = loaded.clone();
     let fell_back = match super::thread_sync::follow_log(client, loaded, spec, session).await {
         Ok(fell_back) => fell_back,
         Err(e) => {
@@ -942,8 +964,9 @@ pub(super) async fn turn(
     // The thread: the one the log names, resumed when this process has not
     // loaded it (a new process after a restart or a crash); else a new one,
     // its id written down before the turn starts.
-    // Item 1323b: a thread opened in this call starts its MCP servers anew.
-    let mut opened = false;
+    // Item 1323b: a thread opened in this call starts its MCP servers anew —
+    // here, or by `follow_log` (a fork, or a resume where the log stands).
+    let mut opened = *loaded != before_sync;
     let resumable = match thread_of(session) {
         Some(id) if loaded.as_deref() == Some(id.as_str()) => Some(id),
         Some(id) => {
