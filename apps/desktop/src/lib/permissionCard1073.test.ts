@@ -21,7 +21,9 @@ describe("item 1073: the permission card's answers are one or two words", () => 
     for (const w of [">Always</button", ">Deny</button>", ">Later</button>", ">Allow + keep access</button", ">Allow + whole project</button"]) expect(prompt).toContain(w);
   });
   it("Later's meaning rides on its hover, the same on every card", () => {
-    const tip = (src: string) => src.match(/const LATER_TIP = "([^"]+)";/)?.[1];
+    // 1323b/1323c: the Playwright card names the chat's engine (`${who}`); on a Claude chat it reads as the prompt's.
+    const tip = (src: string) =>
+      (src.match(/const LATER_TIP = "([^"]+)";/)?.[1] ?? src.match(/const LATER_TIP = \$derived\(`([^`]+)`\);/)?.[1])?.replace("${who}", "Claude");
     expect(tip(prompt)).toMatch(/^Later: Claude does the rest of the task without this/);
     expect(tip(playwright)).toBe(tip(prompt));
   });

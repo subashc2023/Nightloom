@@ -17,7 +17,9 @@ describe("743: Not now — carry on on the Mac's Playwright card", () => {
   });
 
   it("same hover text as the approval card's", () => {
-    const tipOf = (src: string) => src.match(/const LATER_TIP = "([^"]+)";/)?.[1];
+    // 1323b/1323c: the Playwright card names the chat's engine (`${who}`); on a Claude chat it reads as the prompt's.
+    const tipOf = (src: string) =>
+      (src.match(/const LATER_TIP = "([^"]+)";/)?.[1] ?? src.match(/const LATER_TIP = \$derived\(`([^`]+)`\);/)?.[1])?.replace("${who}", "Claude");
     expect(tipOf(playwrightSource)).toBeDefined();
     expect(tipOf(playwrightSource)).toBe(tipOf(promptSource));
   });
