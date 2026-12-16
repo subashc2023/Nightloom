@@ -352,7 +352,9 @@
 
   /* In an aside the card shows once, under the answer beside the aside's own Stop (AsideTranscript), not also in
      the answer's trace (today showed the wait twice). */
-  :global(.of-aside) .bw.chat {
+  /* Full review (mac-ui nit 6): ~~`.of-aside .bw.chat { display: none }`~~ — the reply no longer draws a card in an
+     aside (`bgWait`); its working row says the wait until the aside's own card is up, then gives way to it. */
+  :global(.of-aside:has(.bw.aside) .working) {
     display: none;
   }
 

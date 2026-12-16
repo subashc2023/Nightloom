@@ -24,7 +24,9 @@ describe("item 1285: the background-step card", () => {
   });
   it("is full width (no email card cap) and shows once in an aside", () => {
     expect(src).toMatch(/\.bw\.dcr \{[^}]*max-width: none;[^}]*width: 100%;[^}]*margin: 6px 0;/s);
-    expect(src).toMatch(/:global\(\.of-aside\) \.bw\.chat \{\s*display: none;/);
+    // Full review (mac-ui nit 6): the reply draws no card in an aside (aside1285wait.dom.test.ts); the working row
+    // gives way to the aside's own card.
+    expect(src).toMatch(/:global\(\.of-aside:has\(\.bw\.aside\) \.working\) \{\s*display: none;/);
     expect(msg).toMatch(/\{#if last && !T\.bgWait\}/);
     expect(msg).toMatch(/\{#if T\.moonAlone && !T\.bgWait\}/);
   });

@@ -1114,7 +1114,10 @@ export function assistantMessageLogic(props: () => AssistantMessageLogicProps) {
     },
     /** Item 1285: the background command the turn waits on (its card), and the live clock. */
     get bgWait() {
-      return cmdWait?.background ? cmdWait : null;
+      // Full review (mac-ui nit 6): ~~drawn in an aside's reply too, hidden there by CSS~~ — an aside draws the card
+      // once, beside its own Stop (AsideTranscript), on its own clock; here it hid the working row for the seconds
+      // before that card came, and its Stop was the chat's (`cancelTurn`). In an aside's reply: the working row.
+      return cmdWait?.background && !inAsideReply ? cmdWait : null;
     },
     get nowMs() {
       return now;
