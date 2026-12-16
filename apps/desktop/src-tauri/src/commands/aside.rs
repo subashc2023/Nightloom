@@ -301,6 +301,9 @@ pub(crate) async fn ask_aside(
     // its agent's lock — so it neither waits for a running turn nor reads
     // its state; a new thread branches at the chat's last finished reply,
     // read from the session file (`aside_pin::finished_leaf`).
+    // Item 1304: the brief a chat compacted in place sends with its next
+    // turn, when it has no saved session yet — a new thread starts from it.
+    let mut chat_seed: Option<String> = None;
     let side = match &pin {
         Some(_) => {
             // Item 1274: a chat named from another project than the open one
@@ -317,7 +320,15 @@ pub(crate) async fn ask_aside(
                 Some(id) => own_project_spec(&state, id).await,
                 None => false,
             };
-            Some(pinned_agent(&state, &target, foreign)?)
+            let (agent, seed) = match pinned_agent(&state, &target, foreign) {
+                Ok(found) => found,
+                Err(e) => {
+                    ended("error");
+                    return Err(e);
+                }
+            };
+            chat_seed = seed;
+            Some(agent)
         }
         None => None,
     };
@@ -525,12 +536,21 @@ pub(crate) async fn ask_aside(
         }
         compact_use = used;
     }
+    // Item 1304: a new thread on a chat compacted in place, no reply since:
+    // a fresh saved session, its first question carrying the chat's brief.
+    let chat_seeded = match (resolved.as_mut(), &chat_seed) {
+        (Some(r), Some(_)) => nightloom_service::agent::aside_pin::seed_from_chat_brief(&mut r.pin),
+        _ => false,
+    };
     // Council seats fork the chat itself: they get the thread as text.
     let seat_words = pin.as_ref().and_then(|p| p.carry.clone());
     let mut text = match (&resolved, pin.as_ref().and_then(|p| p.carry.as_ref())) {
         (Some(r), Some(carry)) if r.use_carry => carry.clone(),
         _ => text,
     };
+    if chat_seeded && let Some(brief) = &chat_seed {
+        text = nightloom_service::hand_off::wire_with(brief, &text);
+    }
     // Item 1272: continuing its own session, a question stopped before any
     // reply text may never have been written there (stopped as the CLI
     // started): any the session lacks goes before his new words.
@@ -1034,7 +1054,8 @@ pub(crate) async fn ask_aside(
     // request what the legacy fork would have paid for the same question.
     let pin_mode = match (&resolved, &pin) {
         (Some(_), Some(_))
-            if matches!(compact_use, nightloom_service::aside_compact::Use::Seed(_)) =>
+            if chat_seeded
+                || matches!(compact_use, nightloom_service::aside_compact::Use::Seed(_)) =>
         {
             nightloom_service::agent::aside_pin::MODE_SEEDED
         }
@@ -1225,6 +1246,39 @@ pub(crate) fn cancel_aside(state: State<'_, AppState>, seq: u64) {
 #[cfg(test)]
 mod tests {
     use super::{ChatHome, cached_for_chat, chat_home, same_model_aside};
+
+    /// Item 1304 (9:28 PM, 2026-12-15): "Moral realism and terminal goals"
+    /// was compacted in place at 7:05 PM (a hand-off after its last saved
+    /// session); his 9:25 PM message was stopped before a reply landed, so
+    /// it had no session and every aside was refused ("send a message
+    /// first"). It now starts from the brief the chat's next turn sends;
+    /// a chat with a session forks it; one with neither says why in words.
+    #[test]
+    fn an_aside_on_a_chat_compacted_in_place_starts_from_its_brief() {
+        use super::{NO_SESSION, NO_SESSION_TURN_RUNS, side_base};
+        let mut s = nightloom_core::session::Session::new();
+        s.record_user_message("q", vec![], vec![], false);
+        s.record_agent_session("claude-code", "before-compaction");
+        s.record_hand_off("THE BRIEF".into(), 170_638, "compact");
+        let resume = crate::commands::sessions::resume_of(&s);
+        assert_eq!(resume, None, "the hand-off ends the saved session");
+        assert_eq!(
+            side_base(resume.as_deref(), Some(Some(&s))),
+            Ok(Some("THE BRIEF".to_string()))
+        );
+        // A reply landed since: its session is forked as before.
+        s.record_agent_session("claude-code", "after");
+        let resume = crate::commands::sessions::resume_of(&s);
+        assert_eq!(side_base(resume.as_deref(), Some(Some(&s))), Ok(None));
+        // Never sent, New chat, or the log held by a running turn: words.
+        let fresh = nightloom_core::session::Session::new();
+        assert_eq!(
+            side_base(None, Some(Some(&fresh))),
+            Err(NO_SESSION.to_string())
+        );
+        assert_eq!(side_base(None, Some(None)), Err(NO_SESSION.to_string()));
+        assert_eq!(side_base(None, None), Err(NO_SESSION_TURN_RUNS.to_string()));
+    }
 
     /// Item 1295 (2:19 PM, 2026-12-15): the window named no project for the
     /// aside's chat after a relaunch; the old rule (`open project's id !=
@@ -1527,22 +1581,29 @@ fn aside_target_log(line: &str) {
 /// other than the open one — its agent is made only from a spec kept for it,
 /// never the rail's (another project's folder and settings); with neither,
 /// the refusal says why in words.
+///
+/// Item 1304 (his "the fuck i it now bro", 2026-12-15): a chat compacted in
+/// place (a [`SessionEvent::HandOff`](nightloom_core::session::SessionEvent)
+/// after its last saved session) has no session to fork until its next reply
+/// lands — ~~refused as "no session yet"~~. Its aside starts a fresh side
+/// session seeded with the hand-off's brief, what the chat's next turn
+/// sends ([`side_base`]); the second value is that brief.
 pub(crate) fn pinned_agent(
     state: &AppState,
     target: &crate::chats::Target,
     foreign: bool,
-) -> Result<nightloom_service::agent::ClaudeCodeAgent, String> {
-    let none = || {
-        "this chat has no Claude Code session to ask beside yet — send a message first".to_string()
-    };
+) -> Result<(nightloom_service::agent::ClaudeCodeAgent, Option<String>), String> {
+    let none = || NO_SESSION.to_string();
     let chat = target.id().ok_or_else(none)?;
+    // Read without waiting: `Busy` while the chat's turn runs.
+    let open = target.try_lock().ok();
+    let session = open.as_ref().map(|o| o.as_ref());
     let published = match state.agents.published(chat) {
         Some(p) => p,
         None => {
-            let resume = target
-                .try_lock()
-                .ok()
-                .and_then(|open| open.as_ref().and_then(crate::commands::sessions::resume_of));
+            let resume = session
+                .flatten()
+                .and_then(crate::commands::sessions::resume_of);
             if state.agents.reserved(chat) {
                 state.agents.make_reserved(chat, resume).ok_or_else(none)?;
             } else if foreign {
@@ -1554,8 +1615,37 @@ pub(crate) fn pinned_agent(
         }
     };
     let agent = published.side_agent().ok_or_else(none)?;
-    agent.spec().resume.as_ref().ok_or_else(none)?;
-    Ok(agent)
+    let seed = side_base(agent.spec().resume.as_deref(), session)?;
+    Ok((agent, seed))
+}
+
+/// A pinned aside asked of a chat with no saved Claude Code session.
+pub(crate) const NO_SESSION: &str =
+    "this chat has no Claude Code session to ask beside yet — send a message first";
+/// Item 1304: no saved session, and the chat's log is held by its running
+/// turn, so whether it was compacted cannot be read without waiting.
+pub(crate) const NO_SESSION_TURN_RUNS: &str = "this chat has no saved Claude Code session yet and its reply is still running — ask again when that reply ends";
+
+/// Item 1304: what a pinned aside branches from. `Ok(None)`: the chat's
+/// saved session (`resume`). `Ok(Some(brief))`: none, because the chat was
+/// compacted or handed off in place and no reply has landed since — a fresh
+/// session seeded with the brief its next turn sends. `Err` in words when
+/// there is nothing at all. `session`: the chat's log, `None` while its turn
+/// holds it; `Some(None)` on New chat.
+pub(crate) fn side_base(
+    resume: Option<&str>,
+    session: Option<Option<&nightloom_core::session::Session>>,
+) -> Result<Option<String>, String> {
+    if resume.is_some() {
+        return Ok(None);
+    }
+    match session {
+        None => Err(NO_SESSION_TURN_RUNS.to_string()),
+        Some(s) => s
+            .and_then(|s| s.pending_hand_off())
+            .map(|brief| Some(brief.to_string()))
+            .ok_or_else(|| NO_SESSION.to_string()),
+    }
 }
 
 /// Item 1295: where an aside's chat's log is — in the open project's folder
