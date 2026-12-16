@@ -46,3 +46,15 @@ describe("reply footer (backlog 332)", () => {
     expect(isStandIn(["Something else"], "stopped")).toBe(false);
   });
 });
+
+describe("1296: the CLI's sign-in failure words", () => {
+  it("match the 4:26 PM wording and the earlier ones, never an ordinary error", async () => {
+    const { signedOutWords } = await import("./replyFooter");
+    expect(signedOutWords("Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login`")).toBe(true);
+    expect(signedOutWords("this login reached its time limit and cannot be renewed.")).toBe(true);
+    expect(signedOutWords("Failed to authenticate: OAuth session expired and could not be refreshed")).toBe(true);
+    expect(signedOutWords("Not logged in · Please run /login")).toBe(true);
+    expect(signedOutWords("API Error: 500 overloaded")).toBe(false);
+    expect(signedOutWords(null)).toBe(false);
+  });
+});
