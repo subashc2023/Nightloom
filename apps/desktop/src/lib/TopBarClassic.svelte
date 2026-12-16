@@ -64,7 +64,8 @@
   {/if}
 
   <div class="right" bind:this={T.rightEl}>
-    {#if !T.aside}<ZoomChip />{/if}
+    <!-- ~~The zoom chip in the chat's bar alone~~ — item 1297a: the zoom is the whole app's, so an aside's tab says it too. -->
+    <ZoomChip />
     {#if T.aside}
       <!-- Item 856 (from Jarvis's items 605, 657): an aside's bar — its kind
            chip opens the settings card scoped to the aside. -->

@@ -22,6 +22,7 @@ import { carriedExchanges, endedEmpty, possiblyUnheard } from "../asideStopped";
 import { deliveredNotice } from "../midTurn";
 import { type Segment, app, closeThinking, applyToSegments, chatNameFor } from "../state.svelte";
 import { findCall } from "./segments.svelte";
+import { applyLiveNotice, contentArrived, subagentSpawnNotice } from "./liveNotices";
 import { limitPauseFrom, type LimitPause } from "../limit";
 import { addToast } from "./toasts.svelte";
 import { isMiss, lastPrompt, missToastFor } from "../cacheCost";
@@ -1487,10 +1488,18 @@ export function stopAside(a: Aside): void {
 export function asideTurnEvent(t: AsideTurn, ev: TurnEvent, now = Date.now()): void {
   if (t.answer !== null || t.cancelled) return;
   if (!t.segments) t.segments = [];
+  // Item 1297a: the chat's live lines — retry, still running, relayed, woke, budget wake, round limit, the model's
+  // compaction — by the chat's own `applyLiveNotice`. No `turn` on the still-running line: its Stop would tell the
+  // open chat's session (`stop_subagents`); the aside box's Stop ends the answer.
+  const chat = findAsideChat(t.seq) ?? app.activeSessionId; // its helper rows' key (`asideSubagentEvent`)
+  contentArrived(t.segments, ev);
   // Item 1195: a subagent's event goes under the call that spawned it, as in the chat's live reply.
   if (ev.type === "subagent") {
+    subagentSpawnNotice(t.segments, ev, chat);
     const parent = findCall(t.segments, ev.parent_tool_use_id);
     if (parent) applyToSegments((parent.children ??= []), ev.event);
+  } else if (applyLiveNotice(t.segments, ev, { chat })) {
+    // Drawn above.
   } else if (ev.type === "message_delivered") {
     // Item 1273: his message joined the running answer (a pinned aside's own session, as the chat's turn takes
     // one): its queue row leaves, and the reply shows it in place — where the model read it.

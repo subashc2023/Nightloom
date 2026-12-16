@@ -92,11 +92,10 @@ import {
 import * as tabs from "./tabs";
 import { CODEX_DELIVERED_AFTER, deliveredNotice } from "./midTurn";
 import { answerLanded, clearHandBack, handedHow, noteAnswered } from "./handBack.svelte";
-import { recordRelay } from "./relay.svelte";
 import { closeRunningRows, rowsOf } from "./subagentRows";
 import { recordTurnEnd } from "./sessionCut.svelte";
-import { lineText, lineView, matchTasks, type StillRunningSegment } from "./stillRunning";
-import { applyRetry, clearRetry, markRetryStopping, turnNotices, type RetrySegment } from "./retryLine";
+import { lineText, lineView, type StillRunningSegment } from "./stillRunning";
+import { markRetryStopping, turnNotices, type RetrySegment } from "./retryLine";
 import { pressStop, releaseStop, type StopClock } from "./stopState";
 import { cli, startCliClock } from "./cliUpdate.svelte";
 import { noteResolved } from "./modelSeen.svelte";
@@ -187,6 +186,7 @@ import { refreshDreamStatus, refreshCaptureStatus, maybeAutoDream, maybeHandoffP
 import { refreshPlanUsage, refreshPlanPace, readPlanAtReplyEnd, planUsageFromTurn, readTurnBudget, readCheckpoint, startBudgetPoll, ensureBudgetPoll, startPlanUsageClock, PLAN_USAGE_LIVE_EVERY_MS, TURN_BUDGET_EVERY_MS, setCheckpoint, refreshCodexPlan, refreshGeminiPlan } from "./state/usage.svelte";
 import { refreshProjects, refreshNotes, refreshKnowledge, refreshProjectsFolder, useProject, openProjectFolder, showNewProject, importFromClaude, restoreTabs, refreshProposals, useProjectsFolder, useKnowledgeDir, offerPracticesClaudeMd, closeNewProject, discardNewProject, pickNewProjectFolder, resolveNewProjectPath, createNewProject, renameProject, forgetProject, revealFolder, tabsOwner } from "./state/projects.svelte";
 import { layersBeforeTurn, refreshLayerVersions, updateLayerNow, chooseLayerVersion, setAutoLayers, promptLayersOff, sameLayers, setPromptLayer, promptLayerEdits, sameEdits, setPromptLayerText, promoteLayerText, syncPromptLayers, retryConnect } from "./state/layers.svelte";
+import { applyLiveNotice, contentArrived, subagentSpawnNotice } from "./state/liveNotices";
 import { subagentRow, upsertSubagentRow, subagentRunning, findCall, applyToSegments, openChatSubagents, latestSubagents, subagentsOfTurn, denialReason, currentTodos, asideSubagentEvent } from "./state/segments.svelte";
 import { resumes, showResume, armResumes, liveText, homeFor, noteTurnLimit, readIdle, approvalWaits, bannerChat, notifyTurnEnded, notifyEnd, clearResumes, limitWakeDue, resumeAfterLimit } from "./state/resumes.svelte";
 import { pendingChatKey, clearPendingThread, bindPendingThread, showBoundChat, defaultKind, firstTurnChat, chatMode, chatKind, bornKind, declaredKind, kindSwitchCost, switchChatKind, kindWorkspace, adoptCreatedChat, chatFolders, setChatFolders, chatThread, setChatThread, startPendingChat, moveChatToThread, backToNewChat, pendingThreadDeleted, writePendingThread, newChatInThread, createThread, refreshThreadFlags, promoteThreadText, setProjectFolders, kindLabel, KIND_LINES, newChatSelected, threadPlusSelected, chatSelected, threadSelected, newChatLabel, MODE_LINES, MODE_GLYPH } from "./state/threads.svelte";
@@ -3557,11 +3557,8 @@ export function applyTurnEventTo(host: TurnHost, ev: TurnEvent & { chat?: string
       addToast(`context compacted by the model in ${backgroundName(host.bg!.session, host.bg!.events)}`);
     }
     if (s.live) {
-      closeThinking(s.live.segments);
-      s.live.segments.push({
-        kind: "notice",
-        text: "context compacted — earlier turns replaced by a summary",
-      });
+      // Item 1297a: the notice itself is the shared `applyLiveNotice`, as an aside's.
+      applyLiveNotice(s.live.segments, ev, { chat: host.chat });
       if (onScreen) app.liveVersion++;
       else app.paneVersion++;
     }
@@ -3613,14 +3610,12 @@ export function applyTurnEventTo(host: TurnHost, ev: TurnEvent & { chat?: string
       // His answer reached the turn (item 522): the hand-back line goes.
       if (ev.type === "tool_result" || ev.type === "tool_denied") answerLanded(ev.tool_use_id);
       // The reply is coming (items 440 + 441): the retry line goes.
-      clearRetry(segments);
+      contentArrived(segments, ev);
       applyToSegments(segments, ev);
       break;
     case "retry":
-      // The CLI retrying (items 440 + 441): one line, updated in place —
-      // never a toast; a Stop's line is left saying "stopping".
-      if (!segments.some((g) => g.kind === "retry")) closeThinking(segments);
-      applyRetry(segments, ev);
+      // Item 1297a: the line itself is the shared `applyLiveNotice`, as an aside's.
+      applyLiveNotice(segments, ev, { chat: host.chat });
       break;
     case "subagent": {
       // A subagent's event (backlog 075) goes under the row of the call
@@ -3633,17 +3628,8 @@ export function applyTurnEventTo(host: TurnHost, ev: TurnEvent & { chat?: string
       const parent = findCall(segments, ev.parent_tool_use_id);
       // A subagent starting one of its own (backlog 329): said in the main
       // reply — who, its task, how many run — as the main agent is told.
-      if (ev.event.type === "tool_call" && (ev.event.name === "Agent" || ev.event.name === "Task")) {
-        const who = subagentRow(ev.parent_tool_use_id)?.description ?? "a subagent";
-        const input = ev.event.input as { description?: unknown; prompt?: unknown } | null;
-        const task = typeof input?.description === "string" ? input.description : typeof input?.prompt === "string" ? input.prompt.split("\n")[0] : "";
-        const running = rowsOf(app.subagents, host.chat).filter((r) => subagentRunning(r)).length;
-        closeThinking(segments);
-        segments.push({
-          kind: "notice",
-          text: `subagent “${who}” started a subagent of its own${task ? `: “${task}”` : ""} — ${running + 1} running · the main agent is told`,
-        });
-      }
+      // Item 1297a: shared with an aside's reply (`liveNotices.ts`).
+      subagentSpawnNotice(segments, ev, host.chat);
       if (!parent) break;
       parent.children ??= [];
       applyToSegments(parent.children, ev.event);
@@ -3651,21 +3637,10 @@ export function applyTurnEventTo(host: TurnHost, ev: TurnEvent & { chat?: string
     }
     case "still_running": {
       // The main reply ended with its subagents still running (backlog
-      // 329): the turn waits for them — the CLI wakes the main agent as
-      // each ends — unless he stops them.
-      // ~~A notice worded as a question, Stop on a toast~~ — backlog 357:
-      // a status line of its own, Stop on it, each name opening the
-      // Running-tasks panel on its row, turning to done or stopped as the
-      // rows end (`StillRunningLine.svelte`).
+      // 329): the line, with Stop by the turn's key on screen (357) — item
+      // 1297a: the shared `applyLiveNotice`, as an aside's.
       const key = onScreen ? fg?.key : undefined;
-      const seg: StillRunningSegment = {
-        kind: "still_running",
-        tasks: [...ev.tasks],
-        ids: matchTasks(ev.tasks, rowsOf(app.subagents, host.chat)),
-        ...(key ? { turn: key } : {}),
-      };
-      closeThinking(segments);
-      segments.push(seg);
+      const seg = applyLiveNotice(segments, ev, { chat: host.chat, ...(key ? { turn: key } : {}) }) as StillRunningSegment;
       // The toast only for a chat off screen (357): on screen the line is in
       // view and carries Stop, so the toast said the same thing twice. Off
       // screen there is no line to see and no key to stop by — the toast is
@@ -3679,32 +3654,20 @@ export function applyTurnEventTo(host: TurnHost, ev: TurnEvent & { chat?: string
       break;
     }
     case "woke": {
-      // A subagent's end the main agent was never told of (backlog 406):
-      // Nightloom wrote it a line of its own, and the reply says so in
-      // place — Nightloom's words, not his, so a notice and not a message.
+      // Backlog 406; item 1297a: the notice is the shared `applyLiveNotice`.
+      applyLiveNotice(segments, ev, { chat: host.chat });
       const names = ev.agents.map((a) => `“${a}”`).join(", ");
-      closeThinking(segments);
-      segments.push({
-        kind: "notice",
-        text: `${names} finished but its report never reached the main agent — Nightloom told it to continue`,
-      });
       if (!onScreen) addToast(`Nightloom woke ${backgroundName(host.bg!.session, host.bg!.events)}: ${names} finished`);
       break;
     }
     case "budget_wake": {
-      // Nightloom woke the main agent for the message's usage cap (item
-      // 538): its words, not his — a notice, as for `woke`.
-      closeThinking(segments);
-      segments.push({ kind: "notice", text: wakeNotice(ev.kind, ev.pct, ev.cap, ev.window) });
+      // Item 538; item 1297a: the notice is the shared `applyLiveNotice`.
+      applyLiveNotice(segments, ev, { chat: host.chat });
       if (!onScreen) addToast(`Nightloom woke ${backgroundName(host.bg!.session, host.bg!.events)}: ${wakeNotice(ev.kind, ev.pct, ev.cap, ev.window)}`);
       break;
     }
     case "round_limit":
-      closeThinking(segments);
-      segments.push({
-        kind: "notice",
-        text: `tool round limit reached (${ev.rounds} rounds)`,
-      });
+      applyLiveNotice(segments, ev, { chat: host.chat });
       break;
     case "agent_init":
       // The CLI's init line (nightshift backlog 077): kept whole for the
@@ -3728,23 +3691,10 @@ export function applyTurnEventTo(host: TurnHost, ev: TurnEvent & { chat?: string
       // chat on screen's composer only.
       if (onScreen) app.suggestion = ev.text;
       break;
-    case "relayed": {
-      // The main model passed his words on to a running subagent (backlog
-      // 339): the agent's box shows it, and the reply says so in place.
-      const row = ev.agent_id ? app.subagents.find((r) => r.task_id === ev.agent_id) : undefined;
-      if (row && ev.agent_id)
-        recordRelay(ev.agent_id, { text: ev.text, at: Date.now(), ok: ev.ok, detail: ev.detail, segAt: row.segments.length });
-      closeThinking(segments);
-      const first = ev.text.split("\n")[0] ?? "";
-      const what = `“${first.length > 100 ? first.slice(0, 99) + "…" : first}”`;
-      segments.push({
-        kind: "notice",
-        text: ev.ok
-          ? `passed on to the subagent ${row ? `“${row.description}”` : ev.to}: ${what} — it reaches it at its next step`
-          : `could not pass it on to ${ev.to}: ${ev.detail.slice(0, 160)}`,
-      });
+    case "relayed":
+      // Backlog 339; item 1297a: the shared `applyLiveNotice`, as an aside's.
+      applyLiveNotice(segments, ev, { chat: host.chat });
       break;
-    }
     case "message_delivered": {
       // His mid-turn message reached the turn (backlog 328): ~~its queue row
       // says where~~ its queue row leaves (366), and the reply shows it in

@@ -53,6 +53,14 @@ const readOr = (rel: string) => {
  *  for a gated branch, `<file>: <condition> > <Component>` for a component in
  *  one, `source.<field>` for a TranscriptSource field. */
 const DECISIONS: Record<string, string> = {
+  // --- the top bar and the right rail (item 1297a: scanned since 2026-12-15) ---
+  'lib/TopBar.svelte: !T.aside && (T.runSign !== "idle" || T.modeText || T.continuedFrom || T.threadChipShown || T.mainable)': "branch",
+  'lib/TopBar.svelte: !T.aside && (T.runSign !== "idle" || T.modeText || T.continuedFrom || T.threadChipShown || T.mainable) > ChatRunSign':
+    "counterpart: lib/TopBar.svelte :: <ChatRunSign aside={T.aside} session={T.asideChat} />",
+  // The chat's kind chip; an aside's bar has its own (item 605/657), opening the same card scoped to the aside.
+  "lib/TopBar.svelte: else of T.aside": 'counterpart: lib/TopBar.svelte :: class="ns-chip model aside-kind"',
+  // His Compact beside an aside compacts the aside's chat (item 1058): the panel's actions row shows for it too.
+  "lib/RightRail.svelte: (!T.aside && app.activeSessionId) || T.ccShown": "counterpart: lib/RightRail.svelte :: {#if T.ccShown}",
   // --- the composer (Composer.svelte) ---
   "lib/Composer.svelte: !aside && app.activeSessionId": "counterpart: lib/Composer.svelte :: {:else if aside && app.activeSessionId}",
   // ~~"n/a: the preview is the chat's dev server (430); an aside's `preview` tool reaches the same chat's preview, whose chip the chat shows"~~ — item 1192
@@ -149,9 +157,11 @@ export function chatOnlyBranches(src: string): { cond: string; components: strin
   const out: { cond: string; components: string[] }[] = [];
   const stack: { cond: string; chatOnly: boolean; at: number }[] = [];
   const tok = /\{#if\s+([^}]*)\}|\{:else\s+if\s+([^}]*)\}|\{:else\}|\{\/if\}|<([A-Z][A-Za-z0-9]*)\b/g;
-  const chatOnly = (c: string) => /\bT\.isChat\b/.test(c) || /(^|[^\w.!])!aside\b/.test(c);
+  // Item 1297a: `!T.aside` too — TopBar's and RightRail's gate (the 1297 audit found the agents chip and the to-do
+  // panel missing there, where this scan never looked).
+  const chatOnly = (c: string) => /\bT\.isChat\b/.test(c) || /(^|[^\w.!])!(T\.)?aside\b/.test(c);
   // Only a bare `aside` makes its else the chat's alone (`aside && x`'s else holds asides too).
-  const positiveAside = (c: string) => /^\s*aside\s*$/.test(c);
+  const positiveAside = (c: string) => /^\s*(T\.)?aside\s*$/.test(c);
   for (let m = tok.exec(markup); m; m = tok.exec(markup)) {
     if (m[1] !== undefined) {
       const cond = m[1].trim();
@@ -237,6 +247,12 @@ export function chatOnlyKeys(): string[] {
       keys.push(b.cond);
       for (const c of b.components) keys.push(`${b.cond} > ${c}`);
     }
+  // Item 1297a: the chat's views outside the transcript — the top bar and the right rail.
+  for (const f of ["lib/TopBar.svelte", "lib/RightRail.svelte"])
+    for (const b of chatOnlyBranches(read(f))) {
+      keys.push(`${f}: ${b.cond}`);
+      for (const c of b.components) keys.push(`${f}: ${b.cond} > ${c}`);
+    }
   const sources = read("lib/transcriptSource.svelte.ts");
   const chat = objectFields(sources.slice(sources.indexOf("export function chatSource()")), "return {");
   const aside = objectFields(read("lib/AsideTranscript.svelte"), "const source = $derived<TranscriptSource>(");
@@ -247,6 +263,31 @@ export function chatOnlyKeys(): string[] {
   return [...new Set(keys)];
 }
 
+/**
+ * Item 1297a (2026-12-15): gaps the first scan of TopBar and RightRail found that an agent is building in the same
+ * wave (w-1297b, from the 1297 audit's table) or that wait on the orchestrator — NOT a write-off: each row fails the
+ * suite once its gate is gone ("remove the row"), and the list may only shrink (pinned below). Never add a row.
+ */
+const PENDING_1297: Record<string, string> = {
+  "lib/TopBar.svelte: !T.aside && (T.chipAgents.rows.length > 0 || T.offScreen > 0)": "the agents chip — 1297 audit #11, w-1297b",
+  "lib/RightRail.svelte: !T.aside && app.activeSessionId": "the Context view switch (#7) and Hand off now (#13) — w-1297b",
+  "lib/RightRail.svelte: !T.aside && app.activeSessionId > ContextViewSwitch": "the Context view switch — 1297 audit #7, w-1297b",
+  "lib/RightRail.svelte: !T.aside": "the to-do panel — 1297 audit #12, w-1297b",
+  "lib/RightRail.svelte: !T.aside > TaskPanel": "the to-do panel — 1297 audit #12, w-1297b",
+  'lib/TopBar.svelte: !T.aside && (T.runSign !== "idle" || T.modeText || T.continuedFrom || T.threadChipShown || T.mainable) > ThreadChip':
+    "the research-thread chip (281) — reads the open chat's events; found by this scan, not in the audit's table; for the orchestrator",
+};
+const PENDING_1297_MAX = 6;
+
+describe("1297a: the top bar's and right rail's pending gaps only shrink", () => {
+  it("each pending row is still a chat-only gate, and the list does not grow", () => {
+    const keys = new Set(chatOnlyKeys());
+    const stale = Object.keys(PENDING_1297).filter((k) => !keys.has(k) || k in DECISIONS);
+    expect(stale, "built or decided: remove its PENDING_1297 row and lower PENDING_1297_MAX").toEqual([]);
+    expect(Object.keys(PENDING_1297).length).toBeLessThanOrEqual(PENDING_1297_MAX);
+  });
+});
+
 describe("919: every chat-only thing in the window has its aside behaviour decided", () => {
   it("the scan reads the code (it finds the gates it must)", () => {
     const keys = chatOnlyKeys();
@@ -256,7 +297,7 @@ describe("919: every chat-only thing in the window has its aside behaviour decid
   });
 
   it("every chat-only branch, component and source field has a row", () => {
-    const missing = chatOnlyKeys().filter((k) => !(k in DECISIONS));
+    const missing = chatOnlyKeys().filter((k) => !(k in DECISIONS) && !(k in PENDING_1297));
     expect(missing, `decide each in DECISIONS (asideParity919.test.ts): a counterpart in asides, an ASIDE_GAPS key, or his answered blocker`).toEqual([]);
   });
 
