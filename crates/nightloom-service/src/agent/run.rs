@@ -105,6 +105,11 @@ pub struct ClaudeCodeAgent {
     pub(super) silent_resume: Duration,
     /// [`LIMIT_GRACE`]; a field so a test can shorten it.
     pub(super) limit_grace: Duration,
+    /// [`INTERRUPT_GRACE`]; a field so a test of the interrupt's own path
+    /// (the CLI closing the turn on SIGINT) can lengthen it — under a
+    /// loaded machine the stand-in's trap missed the 5 s and the test saw
+    /// the kill instead (item 1307).
+    pub(super) interrupt_grace: Duration,
     /// The next message's process, started while he types (item 256,
     /// [`warm`]); taken by [`Self::run_turn`] when it is the same command.
     pub(super) warm: warm::WarmSlot,
@@ -131,6 +136,7 @@ impl ClaudeCodeAgent {
             timing: None,
             silent_resume: SILENT_RESUME,
             limit_grace: LIMIT_GRACE,
+            interrupt_grace: INTERRUPT_GRACE,
             warm: warm::WarmSlot::default(),
             aside_warm: warm::WarmSlot::default(),
             inbox: inbox::Inbox::default(),
@@ -1443,7 +1449,7 @@ impl ClaudeCodeAgent {
             // translated here, into the same events as the rest of the
             // turn.
             let ended = if interrupt(&child).await {
-                tokio::time::timeout(INTERRUPT_GRACE, async {
+                tokio::time::timeout(self.interrupt_grace, async {
                     // Until the end of the stream (or a broken pipe): the
                     // process is on its way out either way.
                     while let Ok(Some(line)) = lines.next_line().await {

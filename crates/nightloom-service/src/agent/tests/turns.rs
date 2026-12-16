@@ -265,17 +265,33 @@ async fn a_silent_deferred_resume_ends_instead_of_waiting_on_stdin() {
     assert!(!agent.inbox().is_open());
 }
 
+///
+/// Item 1307: the trap is set before the first line, so a Stop that lands
+/// the moment the call is read is never lost: bash drops a SIGINT that
+/// comes before its `trap` and carries on (measured on macOS's bash 3.2),
+/// and under load the turn then waited out the grace for the kill.
 #[cfg(unix)]
-const ENDS_ON_INTERRUPT: &str = r##"printf '%s\n' '{"type":"system","subtype":"init","cwd":"x","tools":["Bash"],"mcp_servers":[],"model":"claude-haiku-4-5","permissionMode":"bypassPermissions","session_id":"stop-1"}'
-printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_stop","name":"Bash","input":{"command":"python3 -c ..."}}]},"parent_tool_use_id":null}'
-trap 'kill $child 2>/dev/null
+const ENDS_ON_INTERRUPT: &str = r##"trap 'kill $child 2>/dev/null
 printf "%s\n" "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"The user doesn'"'"'t want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.\",\"is_error\":true,\"tool_use_id\":\"toolu_stop\"}]},\"parent_tool_use_id\":null}"
 printf "%s\n" "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"[Request interrupted by user for tool use]\"}]},\"parent_tool_use_id\":null}"
 printf "%s\n" "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"terminal_reason\":\"aborted_tools\",\"num_turns\":3,\"session_id\":\"stop-1\",\"stop_reason\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}"
 exit 0' INT
+printf '%s\n' '{"type":"system","subtype":"init","cwd":"x","tools":["Bash"],"mcp_servers":[],"model":"claude-haiku-4-5","permissionMode":"bypassPermissions","session_id":"stop-1"}'
+printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_stop","name":"Bash","input":{"command":"python3 -c ..."}}]},"parent_tool_use_id":null}'
 sleep 30 >/dev/null 2>&1 & child=$!
 wait
 "##;
+
+/// Item 1307: the interrupt's grace for a test of the interrupt's own path
+/// (the CLI closes the turn on SIGINT). Long, so a loaded machine never
+/// turns it into the kill; the test's notice and its bound well under
+/// this tell the two apart.
+#[cfg(unix)]
+const LOADED_GRACE: Duration = Duration::from_secs(60);
+/// Item 1307: well under [`LOADED_GRACE`] — the trap path ends by this,
+/// however loaded the machine; the kill path cannot.
+#[cfg(unix)]
+const UNDER_GRACE: Duration = Duration::from_secs(20);
 
 /// Stop sends the interrupt first and takes what the CLI writes on
 /// its way out: the open call is closed by the CLI's own error result
@@ -289,7 +305,8 @@ async fn stop_interrupts_first_and_keeps_what_the_cli_writes_on_the_way_out() {
     std::fs::create_dir_all(&dir).unwrap();
     let mut s = AgentSpec::new(&dir);
     s.binary = stand_in(&dir, ENDS_ON_INTERRUPT);
-    let agent = ClaudeCodeAgent::new(s);
+    let mut agent = ClaudeCodeAgent::new(s);
+    agent.interrupt_grace = LOADED_GRACE;
     let cancel = CancellationToken::new();
     let trigger = cancel.clone();
     let mut events = Vec::new();
@@ -304,7 +321,7 @@ async fn stop_interrupts_first_and_keeps_what_the_cli_writes_on_the_way_out() {
         .await
         .unwrap();
     assert!(
-        started.elapsed() < INTERRUPT_GRACE,
+        started.elapsed() < UNDER_GRACE,
         "the CLI ended the turn; nothing waited for the kill"
     );
     let result = events.iter().find_map(|e| match e {
@@ -358,7 +375,9 @@ async fn stop_during_offline_retries_leaves_one_notice_and_live_retries() {
     std::fs::create_dir_all(&dir).unwrap();
     let mut s = AgentSpec::new(&dir);
     s.binary = stand_in(&dir, RETRIES_UNTIL_INTERRUPT);
-    let agent = ClaudeCodeAgent::new(s);
+    let mut agent = ClaudeCodeAgent::new(s);
+    // Item 1307: the CLI's way out is the trap's; never the kill under load.
+    agent.interrupt_grace = LOADED_GRACE;
     let cancel = CancellationToken::new();
     let trigger = cancel.clone();
     let mut tries = Vec::new();
@@ -439,15 +458,19 @@ async fn server_after_turn(how: &str, stop: bool) -> (bool, bool, Duration, Opti
     let pidfile = dir.join("server.pid");
     let started = dir.join("started");
     let tail = if stop {
-        // Parks in a call until the interrupt, as ENDS_ON_INTERRUPT does.
-        "trap 'exit 0' INT\nsleep 30 >/dev/null 2>&1 & wait\n"
+        // Parks in a call until the interrupt, as ENDS_ON_INTERRUPT does
+        // (its trap is set first: `head`, item 1307).
+        "sleep 30 >/dev/null 2>&1 & wait\n"
     } else {
         r#"printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"ok","session_id":"p-430","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}'
 cat >/dev/null
 "#
     };
+    // Item 1307: the trap before anything the Stop can land after (bash
+    // drops a SIGINT that comes before its `trap`).
+    let head = if stop { "trap 'exit 0' INT\n" } else { "" };
     let body = format!(
-        r##"printf '%s\n' '{{"type":"system","subtype":"init","cwd":"x","tools":["Bash"],"mcp_servers":[],"model":"claude-haiku-4-5","permissionMode":"bypassPermissions","session_id":"p-430"}}'
+        r##"{head}printf '%s\n' '{{"type":"system","subtype":"init","cwd":"x","tools":["Bash"],"mcp_servers":[],"model":"claude-haiku-4-5","permissionMode":"bypassPermissions","session_id":"p-430"}}'
 printf '%s\n' '{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"tool_use","id":"toolu_srv","name":"Bash","input":{{"command":"serve"}}}}]}},"parent_tool_use_id":null}}'
 cd '{dir}'
 {how}
@@ -893,7 +916,7 @@ fn path_leads_the_places_that_are_searched() {
 /// - `slow_ack`: it takes 3 s to write its `result` and exit (a CLI
 ///   whose abort waits on a stalled connection);
 /// - `lingers`: it writes its `result` at once but its process stays up
-///   8 s, holding stdout (an exit held up on the network); `lingers_322`
+///   ~~8 s~~ 30 s (item 1307: past [`UNDER_GRACE`]), holding stdout (an exit held up on the network); `lingers_322`
 ///   the same with 2.1.322's `result` line, `type` not first (658);
 /// - `ignores`: it ignores the interrupt (a stalled CLI);
 /// - `ignores_orphan`: as `ignores`, and a child it started holds its
@@ -910,24 +933,29 @@ fn stop_stand_in(kind: &str) -> String {
     let on_int = match kind {
         "prompt" => "trap 'res; exit 0' INT",
         "slow_ack" => "trap 'sleep 3; res; exit 0' INT",
-        "lingers" | "lingers_322" => "trap 'res; sleep 8; exit 0' INT",
+        "lingers" | "lingers_322" => "trap 'res; sleep 30; exit 0' INT",
         // Ignores it, and a process it started holds its stdout and
         // stderr 8 s past its kill (an MCP server, a hook).
         "ignores_orphan" => "trap '' INT\nsleep 8 &",
         _ => "trap '' INT",
     };
-    format!("res() {{ {result}; }}\n{init}\n{on_int}\nsleep 30 >/dev/null 2>&1 & wait\nwait\n")
+    // Item 1307: the trap before the init line the Stop lands on (a SIGINT
+    // before its `trap` is dropped by bash, and the turn waited for the kill).
+    format!("res() {{ {result}; }}\n{on_int}\n{init}\nsleep 30 >/dev/null 2>&1 & wait\nwait\n")
 }
 
 /// Click-to-ended for each stand-in: the Stop lands on the init line,
 /// the clock runs until `run_turn` returns (what the window waits on).
 #[cfg(unix)]
-async fn time_stop(kind: &str) -> (Duration, Vec<String>) {
+async fn time_stop(kind: &str, grace: Option<Duration>) -> (Duration, Vec<String>) {
     let dir = std::env::temp_dir().join(format!("nightloom-466-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut s = AgentSpec::new(&dir);
     s.binary = stand_in(&dir, &stop_stand_in(kind));
-    let agent = ClaudeCodeAgent::new(s);
+    let mut agent = ClaudeCodeAgent::new(s);
+    if let Some(g) = grace {
+        agent.interrupt_grace = g;
+    }
     let cancel = CancellationToken::new();
     let trigger = cancel.clone();
     let mut at: Option<std::time::Instant> = None;
@@ -956,11 +984,11 @@ async fn a_turn_idle_on_helpers_the_limit_stopped_ends_paused_by_itself() {
     let dir = std::env::temp_dir().join(format!("nightloom-543-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let body = r#"res() { printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming","num_turns":1,"session_id":"lim-543","stop_reason":null,"usage":{"input_tokens":0,"output_tokens":0}}'; }
+trap 'res; exit 0' INT
 printf '%s\n' '{"type":"system","subtype":"init","cwd":"x","tools":[],"mcp_servers":[],"model":"m","permissionMode":"auto","session_id":"lim-543"}'
 printf '%s\n' '{"type":"system","subtype":"task_started","task_id":"a8bb","tool_use_id":"toolu_HELPER","description":"funding scan","task_type":"local_agent"}'
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Three helpers are running.","session_id":"lim-543","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}'
 printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1794321000,"rateLimitType":"five_hour","overageStatus":"rejected","isUsingOverage":false}}'
-trap 'res; exit 0' INT
 sleep 30 >/dev/null 2>&1 & wait
 wait
 "#;
@@ -968,11 +996,15 @@ wait
     s.binary = stand_in(&dir, body);
     let mut agent = ClaudeCodeAgent::new(s);
     agent.limit_grace = Duration::from_millis(300);
+    // Item 1307: the trap is set before the first line and the interrupt's
+    // grace is long, so a loaded machine never turns its way out into the
+    // kill; ~~under 5 s~~ under a bound the kill cannot meet.
+    agent.interrupt_grace = LOADED_GRACE;
     let cancel = CancellationToken::new();
     let began = std::time::Instant::now();
     let outcome = agent.run_turn("go", &cancel, &mut |_| {}).await.unwrap();
     let took = began.elapsed();
-    assert!(took < Duration::from_secs(5), "the turn hung: {took:?}");
+    assert!(took < UNDER_GRACE, "the turn hung: {took:?}");
     let hit = outcome.limit.expect("the limit is on the outcome");
     assert_eq!(hit.resets_at, Some(1794321000));
     assert_eq!(hit.window.as_deref(), Some("five_hour"));
@@ -1118,8 +1150,10 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"num_turns":
 #[cfg(unix)]
 #[tokio::test]
 async fn a_stop_ends_at_the_result_line_not_at_the_slow_exit() {
-    let (t, notices) = time_stop("lingers").await;
-    assert!(t < Duration::from_secs(1), "{t:?}");
+    // Item 1307: ~~under 1 s~~ — under a bound the slow exit (30 s) and the
+    // kill (the 60 s grace) both pass, so a loaded machine cannot fail it.
+    let (t, notices) = time_stop("lingers", Some(LOADED_GRACE)).await;
+    assert!(t < UNDER_GRACE, "{t:?}");
     assert_eq!(
         notices,
         vec!["interrupted — Claude Code ended the turn".to_string()]
@@ -1131,7 +1165,7 @@ async fn a_stop_ends_at_the_result_line_not_at_the_slow_exit() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_killed_cli_s_orphan_does_not_hold_the_stop() {
-    let (t, _) = time_stop("ignores_orphan").await;
+    let (t, _) = time_stop("ignores_orphan", None).await;
     assert!(t >= INTERRUPT_GRACE);
     assert!(
         t < INTERRUPT_GRACE + KILLED_DRAIN + Duration::from_millis(700),
@@ -1352,8 +1386,9 @@ async fn a_result_line_whose_type_is_not_first_still_ends_the_turn() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_stop_ends_at_a_result_line_whose_type_is_not_first() {
-    let (t, notices) = time_stop("lingers_322").await;
-    assert!(t < Duration::from_secs(1), "{t:?}");
+    // Item 1307: as `a_stop_ends_at_the_result_line_not_at_the_slow_exit`.
+    let (t, notices) = time_stop("lingers_322", Some(LOADED_GRACE)).await;
+    assert!(t < UNDER_GRACE, "{t:?}");
     assert_eq!(
         notices,
         vec!["interrupted — Claude Code ended the turn".to_string()]
@@ -1409,11 +1444,11 @@ async fn a_turn_idle_on_helpers_ends_paused_at_a_result_whose_type_is_not_first(
     let dir = std::env::temp_dir().join(format!("nightloom-658b-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let body = r#"res() { printf '%s\n' '{"duration_api_ms":0,"stop_reason":null,"session_id":"lim-658","usage":{"input_tokens":0,"output_tokens":0},"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming","num_turns":1}'; }
+trap 'res; exit 0' INT
 printf '%s\n' '{"type":"system","subtype":"init","cwd":"x","tools":[],"mcp_servers":[],"model":"m","permissionMode":"auto","session_id":"lim-658"}'
 printf '%s\n' '{"type":"system","subtype":"task_started","task_id":"a8bb","tool_use_id":"toolu_HELPER","description":"funding scan","task_type":"local_agent"}'
 printf '%s\n' '{"duration_api_ms":2219,"stop_reason":"end_turn","session_id":"lim-658","usage":{"input_tokens":1,"output_tokens":1},"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Three helpers are running."}'
 printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1794321000,"rateLimitType":"five_hour","overageStatus":"rejected","isUsingOverage":false}}'
-trap 'res; exit 0' INT
 sleep 30 >/dev/null 2>&1 & wait
 wait
 "#;
@@ -1421,11 +1456,15 @@ wait
     s.binary = stand_in(&dir, body);
     let mut agent = ClaudeCodeAgent::new(s);
     agent.limit_grace = Duration::from_millis(300);
+    // Item 1307: the trap is set before the first line and the interrupt's
+    // grace is long, so a loaded machine never turns its way out into the
+    // kill; ~~under 5 s~~ under a bound the kill cannot meet.
+    agent.interrupt_grace = LOADED_GRACE;
     let cancel = CancellationToken::new();
     let began = std::time::Instant::now();
     let outcome = agent.run_turn("go", &cancel, &mut |_| {}).await.unwrap();
     let took = began.elapsed();
-    assert!(took < Duration::from_secs(5), "the turn hung: {took:?}");
+    assert!(took < UNDER_GRACE, "the turn hung: {took:?}");
     let hit = outcome.limit.expect("the limit is on the outcome");
     assert_eq!(hit.resets_at, Some(1794321000));
     assert_eq!(
@@ -1444,7 +1483,7 @@ wait
 #[ignore]
 async fn measure_466_stop_latency_claude_code() {
     for kind in ["prompt", "slow_ack", "lingers", "ignores", "ignores_orphan"] {
-        let (t, notices) = time_stop(kind).await;
+        let (t, notices) = time_stop(kind, None).await;
         println!("466 cli {kind}: {:.2} s {notices:?}", t.as_secs_f64());
     }
 }

@@ -2963,6 +2963,7 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"num_turns
         let body = format!(
             r##"#!/bin/sh
 D="{d}"
+trap 'exit 130' INT
 printf '%s\n' '{{"type":"system","subtype":"init","cwd":"x","tools":[],"mcp_servers":[],"model":"claude-haiku-4-5","permissionMode":"default","session_id":"s-1"}}'
 N=$(cat "$D/n" 2>/dev/null || echo 0)
 if [ "$N" -gt 0 ]; then
@@ -2977,6 +2978,11 @@ fi
 M=$((N+1))
 echo "$M" > "$D/n"
 printf '%s\n' '{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"tool_use","id":"toolu_'"$M"'","name":"{t}","input":{{"id":"r-7"}}}}]}},"parent_tool_use_id":null}}'
+# Item 1307: from the third refusal on, the guard's interrupt is due; a CLI
+# defers its call only after the hook answers, so this one waits for it
+# (30 s, then defers) — deferring at once raced the interrupt under load,
+# and the turn resumed past the trip (refused 5 times, not 3).
+if [ "$N" -ge 3 ]; then sleep 30 >/dev/null 2>&1 & wait; fi
 printf '%s\n' '{{"type":"result","subtype":"success","stop_reason":"tool_deferred","terminal_reason":"tool_deferred","is_error":false,"num_turns":1,"result":"","permission_denials":[],"session_id":"s-1","deferred_tool_use":{{"id":"toolu_'"$M"'","name":"{t}","input":{{"id":"r-7"}}}}}}'
 "##,
             d = root.display(),
@@ -3790,6 +3796,10 @@ while [ $i -lt 8 ]; do
   echo $i > "$D/calls"
   i=$((i+1))
   if [ "$mode" = loop ]; then n=0; while [ $n -lt 10 ]; do sleep 0.05; n=$((n+1)); done; fi
+  # Item 1307: after the third identical call a CLI is still thinking when
+  # the guard's interrupt lands; an unattended run's waits for it (30 s,
+  # then goes on), where its 0.5 s steps raced the guard on a loaded machine.
+  if [ "$mode" = loop ] && [ $i -eq 3 ] && [ -f "$D/guarded" ]; then sleep 30 >/dev/null 2>&1 & wait; fi
 done
 printf '%s\n' '{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":"all done"}}]}},"parent_tool_use_id":null}}'
 printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"all done","session_id":"s-1","stop_reason":"end_turn","usage":{{"input_tokens":3,"output_tokens":2}}}}'
@@ -3845,6 +3855,11 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"num_turns
         let logs = root.join("sessions");
         std::fs::create_dir_all(&logs).unwrap();
         std::fs::write(root.join("mode"), mode).unwrap();
+        // Item 1307: an unattended run is the one the guard interrupts; the
+        // stand-in waits for that interrupt (a watched run is never paused).
+        if unattended {
+            std::fs::write(root.join("guarded"), "").unwrap();
+        }
         let mut session = Session::start(&logs, ChatMode::Normal, ChatKind::Build).unwrap();
         let ask_dir = root.join("ask").join(&session.id);
         let mut spec = AgentSpec::new(&root);
