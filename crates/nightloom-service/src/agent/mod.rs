@@ -61,6 +61,7 @@ pub mod send_guard;
 mod spec;
 pub mod stagger;
 pub mod steer;
+mod step_interrupt;
 mod translate;
 pub mod warm;
 

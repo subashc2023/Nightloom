@@ -254,6 +254,16 @@ struct State {
     /// The command running began with a replayed hand-back from this agent.
     about: Option<String>,
     last_result: Option<std::time::Instant>,
+    /// The turn's `claude` process (item 1322): whose descendants a Send
+    /// now's interrupt searches.
+    pid: Option<u32>,
+    /// Bash calls running now (item 1322), from their `tool_use` to their
+    /// `tool_result`: call id, command, and whether it is the main
+    /// thread's (a subagent's call is never interrupted).
+    bash_open: Vec<(String, String, bool)>,
+    /// Every `run_in_background` Bash command seen this turn (item 1322):
+    /// a shell running one of these is never interrupted.
+    bash_background: Vec<String>,
 }
 
 /// The chat's inbox, shared between its agent (which runs the turn) and the
@@ -294,6 +304,11 @@ impl Inbox {
             busy: true,
             ..State::default()
         };
+    }
+
+    /// The turn's `claude` process id (item 1322), set after [`open`](Self::open).
+    pub fn set_pid(&self, pid: Option<u32>) {
+        self.lock().pid = pid;
     }
 
     /// Whether a turn takes messages now.
@@ -452,6 +467,89 @@ impl Inbox {
         if tx.send(line).is_err() {
             let w = s.waiting.remove(i);
             s.left.push(w.id);
+            return;
+        }
+        // Item 1322: the CLI cuts a running Bash step only when the
+        // command ends (2.1.349) — end it now.
+        if let Some((pid, foreground, excluded)) = Self::step_to_interrupt(s) {
+            super::step_interrupt::interrupt(pid, foreground, excluded);
+        }
+    }
+
+    /// What a Send now's interrupt targets (item 1322): the `claude` pid,
+    /// the main thread's open foreground Bash commands, and the commands
+    /// it must never touch (subagents' open calls, background commands).
+    /// `None` when no main-thread Bash call is open, or no pid is known.
+    fn step_to_interrupt(s: &State) -> Option<(u32, Vec<String>, Vec<String>)> {
+        let pid = s.pid?;
+        let foreground: Vec<String> = s
+            .bash_open
+            .iter()
+            .filter(|(_, _, main)| *main)
+            .map(|(_, c, _)| c.clone())
+            .collect();
+        if foreground.is_empty() {
+            return None;
+        }
+        let mut excluded = s.bash_background.clone();
+        excluded.extend(
+            s.bash_open
+                .iter()
+                .filter(|(_, _, main)| !*main)
+                .map(|(_, c, _)| c.clone()),
+        );
+        Some((pid, foreground, excluded))
+    }
+
+    /// [`step_to_interrupt`](Self::step_to_interrupt) now, for the tests.
+    #[cfg(test)]
+    pub(crate) fn interrupt_target(&self) -> Option<(u32, Vec<String>, Vec<String>)> {
+        Self::step_to_interrupt(&self.lock())
+    }
+
+    /// Bash calls opened and closed by this stdout line (item 1322).
+    fn track_bash(&self, line: &str, ty: Option<&str>) {
+        let opens = ty == Some("assistant") && line.contains(r#""name":"Bash""#);
+        let closes = ty == Some("user") && line.contains(r#""tool_result""#);
+        if !opens && !closes {
+            return;
+        }
+        if closes && self.lock().bash_open.is_empty() {
+            return;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            return;
+        };
+        let Some(blocks) = v.pointer("/message/content").and_then(|c| c.as_array()) else {
+            return;
+        };
+        let main = v.get("parent_tool_use_id").is_none_or(|p| p.is_null());
+        let mut s = self.lock();
+        for b in blocks {
+            let kind = b.get("type").and_then(|t| t.as_str());
+            if opens
+                && kind == Some("tool_use")
+                && b.get("name").and_then(|n| n.as_str()) == Some("Bash")
+            {
+                let (Some(id), Some(input)) =
+                    (b.get("id").and_then(|i| i.as_str()), b.get("input"))
+                else {
+                    continue;
+                };
+                let Some(cmd) = input.get("command").and_then(|c| c.as_str()) else {
+                    continue;
+                };
+                if input.get("run_in_background").and_then(|x| x.as_bool()) == Some(true) {
+                    s.bash_background.push(cmd.to_string());
+                } else {
+                    s.bash_open.push((id.to_string(), cmd.to_string(), main));
+                }
+            } else if closes
+                && kind == Some("tool_result")
+                && let Some(id) = b.get("tool_use_id").and_then(|i| i.as_str())
+            {
+                s.bash_open.retain(|(o, _, _)| o != id);
+            }
         }
     }
 
@@ -539,6 +637,7 @@ impl Inbox {
         // Item 658: the line's own `type`, wherever the key sits.
         let ty = super::protocol::line_type(line);
         self.track_wake(line, ty, now);
+        self.track_bash(line, ty);
         if line.contains(r#""subtype":"background_tasks_changed""#) {
             self.track_commands(line);
             return None;

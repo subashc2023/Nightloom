@@ -969,7 +969,12 @@ impl ClaudeCodeAgent {
                 let _ = tx.send(protocol::user_line(input));
             }
             match &inbox {
-                Some(inbox) => inbox.open(tx),
+                Some(inbox) => {
+                    inbox.open(tx);
+                    // Item 1322: a Send now interrupts a running Bash call
+                    // among this process's descendants.
+                    inbox.set_pid(child.id());
+                }
                 // Any other process takes its one message, and the EOF once
                 // its `result` is read (backlog 332): a CLI whose stdin ends
                 // exits after its reply, and on its way out it drops what
@@ -1656,8 +1661,14 @@ pub(super) fn delivered_after(
 /// on 2.1.296 (`339-measurements/timeline-promote2.txt`): a Send now's
 /// Bash came back `is_error: true`, "Command was aborted before
 /// completion".
+///
+/// Item 1322: Nightloom now interrupts that Bash command itself (SIGINT,
+/// measured on 2.1.349, `2725-report-2026-12-16.md` run C), and the call
+/// comes back `is_error: true`, "Exit code 130" — a stopped step too.
 pub(super) fn is_aborted(content: &str, is_error: bool) -> bool {
-    is_error && content.to_ascii_lowercase().contains("aborted")
+    is_error
+        && (content.to_ascii_lowercase().contains("aborted")
+            || content.trim_start().starts_with("Exit code 130"))
 }
 
 /// The notice on a reply that arrived whole rather than streamed (item 723).
