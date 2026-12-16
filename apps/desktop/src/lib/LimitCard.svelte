@@ -310,6 +310,13 @@
       gap: 0;
     }
   }
+  /* Item 1294c: the narrowest (a floating aside at its 260 px minimum): the button starts at the card's edge, not under
+     the words, so it is never cut. */
+  @container (max-width: 300px) {
+    .lm2-acts {
+      padding-left: 0;
+    }
+  }
 
   .lm3-detail {
     padding: 2px 12px 10px 28px;
