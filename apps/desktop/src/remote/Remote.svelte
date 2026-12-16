@@ -825,7 +825,7 @@
     const read = async (): Promise<void> => {
       let fast = false;
       try {
-        const rows = await via.batches();
+        const rows = await via.batches(id);
         if (!alive) return;
         batchAll = rows;
         batchNow = Date.now();
@@ -845,10 +845,11 @@
   const batchAsides = $derived(asideRunsOf(batchAll, chatId, batchNow));
   async function stopBatchHere(id: string): Promise<void> {
     const via = batchVia;
-    if (!via) return;
-    await via.batchStop(id);
+    const chat = chatId;
+    if (!via || !chat) return;
+    await via.batchStop(id, chat);
     try {
-      batchAll = await via.batches();
+      batchAll = await via.batches(chat);
       batchNow = Date.now();
     } catch {
       // The next read has it.

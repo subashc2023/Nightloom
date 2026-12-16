@@ -207,7 +207,7 @@ fn event_at(e: &SessionEvent) -> Option<DateTime<Utc>> {
         | SessionEvent::Compaction { at, .. }
         | SessionEvent::Edit { at, .. }
         | SessionEvent::HandOff { at, .. }
-        | SessionEvent::AgentSession { at, .. } => *at,
+        | SessionEvent::AgentSession { at, .. } => *at, // any-engine: its time only
         _ => return None,
     })
 }
@@ -334,6 +334,7 @@ pub fn windows_where(
         let next = handoffs.get(hi + 1).copied().unwrap_or(events.len());
         let undo_at = (h + 1..next).find(|&i| {
             matches!(&events[i], SessionEvent::AgentSession { id, .. } if *id == mark.from_session)
+            // any-engine: an id equal to the compaction's `from_session` is his Undo, whichever engine; nothing is resumed.
         });
         let stop = undo_at.unwrap_or(next);
         let after: Vec<usize> = sends

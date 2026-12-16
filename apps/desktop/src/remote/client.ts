@@ -1463,19 +1463,21 @@ export class Client {
   }
 
   /** Item 1278b: the batches chats on this host started (`GET /api/batches`);
-   *  an older host without the route has none. */
-  async batches(): Promise<import("../lib/batchRun").BatchRun[]> {
+   *  an older host without the route has none. 1278c: only `chat`'s own runs
+   *  and its asides' (the host refuses a list with no chat). */
+  async batches(chat: string): Promise<import("../lib/batchRun").BatchRun[]> {
     try {
-      return await (await this.call("/batches")).json();
+      return await (await this.call(`/batches?chat=${encodeURIComponent(chat)}`)).json();
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) return [];
       throw e;
     }
   }
 
-  /** Item 1278b: ask a batch to send no more rows (rows in flight finish). */
-  async batchStop(id: string): Promise<void> {
-    await this.call(`/batches/${encodeURIComponent(id)}/stop`, { method: "POST" });
+  /** Item 1278b: ask a batch to send no more rows (rows in flight finish).
+   *  1278c: `chat` is the asking chat; the host stops only its runs (and its asides'). */
+  async batchStop(id: string, chat: string): Promise<void> {
+    await this.call(`/batches/${encodeURIComponent(id)}/stop?chat=${encodeURIComponent(chat)}`, { method: "POST" });
   }
 
   async usage(): Promise<Usage> {

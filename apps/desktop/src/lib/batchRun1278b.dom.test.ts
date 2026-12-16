@@ -125,7 +125,21 @@ describe("the line in the chat", () => {
     const btn = host.querySelector<HTMLButtonElement>('button[aria-label="Stop this batch"]');
     btn!.click();
     await new Promise((r) => setTimeout(r, 0));
-    expect(calls).toContainEqual(["batch_stop", { id: "a1" }]);
+    // 1278c: the line names its chat, so the backend stops only that chat's run.
+    expect(calls).toContainEqual(["batch_stop", { id: "a1", chat: CHAT, aside: null }]);
+    unmount(c);
+  });
+
+  it("1278c: an aside's line stops with its own aside key", async () => {
+    batches.runs = [run({ id: "a2", aside: "u1" })];
+    batches.now = NOW;
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const c = mount(BatchRunLine, { target: host, props: { chat: CHAT, aside: "u1" } });
+    flushSync();
+    host.querySelector<HTMLButtonElement>('button[aria-label="Stop this batch"]')!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toContainEqual(["batch_stop", { id: "a2", chat: CHAT, aside: "u1" }]);
     unmount(c);
   });
 });
