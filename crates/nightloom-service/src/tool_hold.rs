@@ -131,6 +131,24 @@ fn log_facts(log: &Path) -> Option<LogFacts> {
     Some(facts)
 }
 
+/// Item 1323b: whether the chat whose log is `log` is warm at `now_ms` —
+/// [`hold`]'s rule without a hold (a compaction counts as cold only when
+/// none came after its newest reply, which the reply's time already says).
+pub fn is_warm(log: &Path, now_ms: i64) -> bool {
+    let Some(chat) = log.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+        return false;
+    };
+    let Some(logs) = log.parent() else {
+        return false;
+    };
+    let facts = log_facts(log);
+    warm(
+        facts.and_then(|f| f.reply),
+        &logs.join("ask").join(chat),
+        now_ms,
+    )
+}
+
 /// Whether the chat's cache is warm at `now_ms`, by its log, its keep-warm
 /// pings and its newest aside — `prompt_hold::log_warm` and
 /// `touched_warm`'s rule, read from the files alone.

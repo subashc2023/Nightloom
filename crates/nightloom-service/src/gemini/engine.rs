@@ -524,6 +524,16 @@ pub(super) async fn open_session(
 /// `session/new` in `cwd`; the id, its options kept.
 pub(super) async fn new_session(live: &mut Live, cwd: &str) -> Result<String, Fail> {
     let mcp = live.mcp_servers();
+    new_session_with(live, cwd, mcp).await
+}
+
+/// `session/new` with `mcp` as its servers (item 1323b: an aside's, whose
+/// browser is its own).
+pub(super) async fn new_session_with(
+    live: &mut Live,
+    cwd: &str,
+    mcp: Value,
+) -> Result<String, Fail> {
     let client = live.client.as_mut().expect("started");
     let answer = client
         .request_within(
@@ -1321,6 +1331,19 @@ pub(super) async fn turn(
                             params.get("options").unwrap_or(&Value::Null),
                             &["allow_once", "allow_always"],
                         ))
+                    } else if let Some(b) = spec
+                        .ask_engine
+                        .as_ref()
+                        .and_then(|a| a.browser.as_ref())
+                        .filter(|_| {
+                            translate::mcp_call(call).is_some_and(|(server, _, _)| {
+                                crate::agent::engine_browser::is_browser(Some(server))
+                            })
+                        })
+                    {
+                        // Item 1323b: the chat's browser, carded in every
+                        // position, as on Claude.
+                        browser_ask(&params, b, &mut st, &mut sink, approver, cancel).await
                     } else if spec.approval {
                         ask(&params, &mut st, &mut sink, approver, cancel).await
                     } else {
@@ -1469,6 +1492,60 @@ fn selected(option: Option<&str>) -> Value {
     match option {
         Some(id) => json!({ "outcome": "selected", "optionId": id }),
         None => json!({ "outcome": "cancelled" }),
+    }
+}
+
+/// Item 1323b: a Playwright call agy asks about. What the chat's rules
+/// settle — and every call of an aside — is let through to the browser's
+/// gate, which runs it or refuses it in Nightloom's words; anything else
+/// gets Playwright's own card (in every position: agy asks for each MCP
+/// call), his answer kept as a Claude chat's is. Never `allow_always`,
+/// which agy would keep past the chat's switch.
+async fn browser_ask(
+    params: &Value,
+    browser: &crate::agent::engine_browser::EngineBrowser,
+    st: &mut Stream,
+    sink: &mut Sink<'_, '_>,
+    approver: &dyn Approver,
+    cancel: &CancellationToken,
+) -> Value {
+    use crate::agent::engine_browser::{self as eb, Check};
+    let call = params.get("toolCall").unwrap_or(&Value::Null);
+    let options = params.get("options").unwrap_or(&Value::Null);
+    let (_, tool, args) = translate::mcp_call(call).unwrap_or(("", "", json!({})));
+    let tool = tool.to_string();
+    let id = st.announce(call, sink);
+    if browser.side || eb::check(&browser.ask_dir, &tool) != Check::Card {
+        return selected(translate::option_for(options, &["allow_once"]));
+    }
+    let name = eb::card_name(&tool);
+    let pending = PendingCall {
+        id: &id,
+        name: &name,
+        input: &args,
+        effect: Effect::Mutating,
+    };
+    let decision = tokio::select! {
+        d = approver.approve(&pending) => Some(d),
+        _ = cancel.cancelled() => None,
+    };
+    if let Some(d) = &decision {
+        eb::answered(&browser.ask_dir, d);
+    }
+    match decision {
+        Some(Decision::Allow | Decision::AllowAlways) => {
+            selected(translate::option_for(options, &["allow_once"]))
+        }
+        Some(Decision::Deny(reason)) => {
+            (sink.on_event)(TurnEvent::ToolDenied {
+                tool_use_id: id.clone(),
+                name: name.clone(),
+                reason: reason.clone(),
+            });
+            st.declined.insert(id);
+            selected(translate::option_for(options, &["reject_once"]))
+        }
+        None => selected(None),
     }
 }
 

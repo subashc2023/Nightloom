@@ -61,6 +61,11 @@ impl CodexEngine {
         on_event: &mut (dyn FnMut(TurnEvent) + Send),
     ) -> Result<CodexOutcome, String> {
         let mut spec = self.spec();
+        // Item 1323b: an aside's browser is its own throwaway one, and its
+        // calls run only where the chat or the reply allowed them.
+        if let Some(a) = spec.ask_engine.as_mut() {
+            a.browser = a.browser.as_ref().map(|b| b.for_side());
+        }
         if ask.model.is_some() {
             spec.model = ask.model.clone();
         }

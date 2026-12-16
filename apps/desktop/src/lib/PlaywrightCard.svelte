@@ -18,6 +18,10 @@
   let { req }: { req: ApprovalRequest } = $props();
 
   const action = $derived(playwrightAction(req.name, req.input));
+  // Item 1323b: a ChatGPT or Gemini chat has the same browser and card.
+  const who = $derived(
+    app.connection?.engine === "codex" ? "ChatGPT" : app.connection?.engine === "gemini" ? "Gemini" : "Claude",
+  );
   let note = $state("");
   let box = $state<HTMLDivElement | null>(null);
   let done = $state(false);
@@ -29,7 +33,7 @@
   });
 
   // Item 743: the same set-aside as ApprovalPrompt's call cards, the phone's note as its hover text.
-  const LATER_TIP = "Later: Claude does the rest of the task without this, then asks you again at the end.";
+  const LATER_TIP = $derived(`Later: ${who} does the rest of the task without this, then asks you again at the end.`);
 
   function decide(decision: ApprovalDecision) {
     if (done) return;
@@ -57,10 +61,10 @@
   }
 </script>
 
-<div class="ask" bind:this={box} use:trackCard={req.id} use:keyPicks tabindex="-1" role="group" aria-label="Claude wants to use its own browser (Playwright)">
+<div class="ask" bind:this={box} use:trackCard={req.id} use:keyPicks tabindex="-1" role="group" aria-label="{who} wants to use its own browser (Playwright)">
   <div class="head">
     <span class="mark" aria-hidden="true">◎</span>
-    <span>Claude wants to use its own browser <span class="dim">(Playwright)</span></span>
+    <span>{who} wants to use its own browser <span class="dim">(Playwright)</span></span>
     <span class="sp"></span>
     <span class="effect">paused · waiting for you</span>
   </div>

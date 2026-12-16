@@ -82,6 +82,14 @@ impl GeminiEngine {
         let key = key.as_str();
         let question = input.text.as_str();
         let mut spec = self.spec();
+        // The server, when this aside starts it, is the chat's: started
+        // with the chat's own servers, never the aside's.
+        let chat_spec = spec.clone();
+        // Item 1323b: an aside's browser is its own throwaway one, and its
+        // calls run only where the chat or the reply allowed them.
+        if let Some(a) = spec.ask_engine.as_mut() {
+            a.browser = a.browser.as_ref().map(|b| b.for_side());
+        }
         if model.is_some() {
             spec.model = model;
         }
@@ -99,7 +107,7 @@ impl GeminiEngine {
             input.images.clone(),
             input.documents.clone(),
         );
-        if let Err(why) = self.ensure_server(&mut live, &spec).await {
+        if let Err(why) = self.ensure_server(&mut live, &chat_spec).await {
             unanswered(scratch, &spec, &mut out, &why, false);
             return Ok(out);
         }
@@ -117,7 +125,11 @@ impl GeminiEngine {
             Some(sid) => (sid, question.to_string()),
             None => {
                 let cwd = spec.workspace.to_string_lossy().into_owned();
-                match engine::new_session(&mut live, &cwd).await {
+                let mcp = spec
+                    .ask_engine
+                    .as_ref()
+                    .map_or(serde_json::json!([]), |a| a.acp_servers());
+                match engine::new_session_with(&mut live, &cwd, mcp).await {
                     Ok(sid) => {
                         self.asides
                             .lock()

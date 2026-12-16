@@ -390,7 +390,64 @@ pub(crate) fn ask_engine_for(
         // whole text, where in memory a belief lives, his Notion — for the
         // chat's project; none for a chat that writes nothing.
         readers: (!session.mode().writes_nothing()).then_some(project),
+        // Item 1323b: set per turn by [`browser_for`], a main turn's only.
+        browser: None,
     })
+}
+
+/// Item 1323b: the chat's Playwright browser for a ChatGPT or Gemini turn
+/// — the app's browser for the chat (its tab shows it, as a Claude chat's),
+/// behind the gate (`agent::engine_browser`). `None` for a job (Home's jobs
+/// run without it, as on Claude), a chat that writes nothing, Playwright
+/// not installed, or a warm chat that has not met it yet (the prefix
+/// changes only at its cold moment, his rule 2026-12-14).
+pub(crate) fn browser_for(
+    app: &AppHandle,
+    session: &Session,
+    chat_id: &str,
+    ask_dir: &std::path::Path,
+    job: bool,
+) -> Option<nightloom_service::agent::engine_browser::EngineBrowser> {
+    use nightloom_service::agent::engine_browser;
+    if job || session.mode().writes_nothing() {
+        return None;
+    }
+    let log = session.log_path()?;
+    if !engine_browser::may_attach(log, chrono::Utc::now().timestamp_millis()) {
+        return None;
+    }
+    #[cfg(unix)]
+    let endpoint = app
+        .try_state::<crate::claude_browser::Host>()
+        .and_then(|h| h.browsers.endpoint(chat_id, ask_dir).ok());
+    #[cfg(not(unix))]
+    let endpoint: Option<std::path::PathBuf> = {
+        let _ = (app, chat_id);
+        None
+    };
+    engine_browser::EngineBrowser::locate(ask_dir, endpoint)
+}
+
+/// Item 1323b: Playwright's *Allow once* and *Deny* last one reply — cleared
+/// as the turn starts (a crash may have left one) and as it ends, on every
+/// way out, as a Claude chat's (`AskDir::end_reply`).
+pub(crate) struct BrowserReply(Option<std::path::PathBuf>);
+
+impl BrowserReply {
+    pub(crate) fn begin(dir: Option<std::path::PathBuf>) -> Self {
+        if let Some(d) = &dir {
+            nightloom_service::agent::ask::AskDir::new(d).end_reply();
+        }
+        Self(dir)
+    }
+}
+
+impl Drop for BrowserReply {
+    fn drop(&mut self) {
+        if let Some(d) = &self.0 {
+            nightloom_service::agent::ask::AskDir::new(d).end_reply();
+        }
+    }
 }
 
 /// Item 1216 (review of 0735e416, finding 1): Stop in a ChatGPT or Gemini
@@ -770,6 +827,16 @@ pub(crate) async fn send_codex(
         &log_dir,
         &spec.workspace,
         changes_project.clone(),
+    );
+    // Item 1323b: the chat's Playwright browser, behind its gate.
+    if let Some(a) = spec.ask_engine.as_mut() {
+        a.browser = browser_for(&app, session, &chat_id, &a.serve.dir, job);
+    }
+    let _browser_reply = BrowserReply::begin(
+        spec.ask_engine
+            .as_ref()
+            .filter(|a| a.browser.is_some())
+            .map(|a| a.serve.dir.clone()),
     );
     let _helpers = spec
         .ask_engine

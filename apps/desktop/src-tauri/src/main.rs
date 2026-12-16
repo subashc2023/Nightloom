@@ -1470,6 +1470,17 @@ fn main() {
         }
         return;
     }
+    // `nightloom-desktop --browser-gate <ask dir> <mode> -- <server…>`: a
+    // ChatGPT or Gemini chat's Playwright server behind its gate (nightshift
+    // item 1323b, `agent::engine_browser`) — Codex and agy run no hook, so
+    // the gate answers a refused call itself. Same reason for living here.
+    if argv.first().map(String::as_str) == Some(nightloom_service::agent::engine_browser::FLAG) {
+        if let Err(e) = nightloom_service::agent::engine_browser::run(&argv[1..]) {
+            eprintln!("nightloom-desktop --browser-gate: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if argv.first().map(String::as_str) == Some("--permission-hook") {
         if let Err(e) = nightloom_service::agent::ask::run_hook(&argv[1..]) {
             eprintln!("nightloom-desktop --permission-hook: {e}");

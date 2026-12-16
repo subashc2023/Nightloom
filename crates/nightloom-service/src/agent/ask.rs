@@ -650,6 +650,12 @@ impl AskDir {
         read_rules(&self.dir).playwright_chat
     }
 
+    /// Playwright's answer for the running reply (`allow` or `deny`), item
+    /// 1323b: read by a ChatGPT or Gemini chat's browser gate.
+    pub fn playwright_reply(&self) -> Option<String> {
+        read_rules(&self.dir).playwright_reply
+    }
+
     /// Playwright's answer for the running reply, or `None` to clear it.
     pub fn set_playwright_reply(&self, word: Option<&str>) -> std::io::Result<()> {
         let mut rules = read_rules(&self.dir);
@@ -838,7 +844,7 @@ pub const SECRET_PAGE_FILE: &str = "browser-secret-page.json";
 pub const SECRET_PAGE_REFUSED: &str = "This page holds a password the user filled from their saved logins; scripts cannot run on it until the page changes. Click, type and take snapshots as usual.";
 
 /// Playwright's tools that run the model's own script in the page.
-fn runs_script(tool: &str) -> bool {
+pub(crate) fn runs_script(tool: &str) -> bool {
     let t = tool.trim_start_matches(super::own_browser::TOOL_PREFIX);
     t.contains("evaluate") || t.contains("run_code")
 }

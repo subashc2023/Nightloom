@@ -74,6 +74,8 @@ pub mod layer_note;
 pub mod lift;
 #[cfg(all(test, unix))]
 mod live_1251;
+#[cfg(all(test, unix))]
+mod live_1323b;
 pub mod mcp_server;
 pub mod memory_where;
 pub mod model_list;

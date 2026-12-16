@@ -518,8 +518,9 @@
 {:else if deferred && isLoginRequest(req.name)}
   <!-- 1204: the model asks to sign in with one of his saved logins; Nightloom fills it, the model sees the username only. -->
   <LoginCard {req} />
-{:else if deferred && isPlaywright(req.name)}
-  <!-- Playwright, Claude's own browser (backlog 367): its own card. -->
+{:else if isPlaywright(req.name)}
+  <!-- Playwright, the chat's own browser (backlog 367): its own card — on ChatGPT and Gemini too (item 1323b),
+       whose engines name the call by Claude's tool name for this card. -->
   <PlaywrightCard {req} />
 {:else if kind === "question" && formDismissed.ids[req.id]}
   <!-- Item 1056 (blocker 2407): the dismissed form's line, 1032's look; Show brings the card back while its answer

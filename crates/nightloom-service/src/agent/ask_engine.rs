@@ -113,6 +113,10 @@ pub struct Attach {
     /// (`Some(None)`: unfiled). `None`: a chat that writes nothing, which
     /// promised to know nothing of his, gets none.
     pub readers: Option<Option<String>>,
+    /// Item 1323b: the chat's Playwright browser, behind its gate
+    /// ([`super::engine_browser`]). `None`: not installed, a chat that
+    /// writes nothing, a job, or a warm chat that has not met it yet.
+    pub browser: Option<super::engine_browser::EngineBrowser>,
 }
 
 impl Attach {
@@ -169,12 +173,24 @@ impl Attach {
             poll: true,
             ..self.serve.clone()
         };
-        json!([{
+        let mut servers = vec![json!({
             "name": crate::mcp_server::SERVER_NAME,
             "command": self.command,
             "args": self.args_for(&serve),
             "env": [],
-        }])
+        })];
+        if let Some(b) = &self.browser {
+            servers.push(b.acp_entry(&self.command));
+        }
+        Value::Array(servers)
+    }
+
+    /// Item 1323b: the Codex thread's browser entry, under
+    /// [`super::engine_browser::CODEX_KEY`].
+    pub fn codex_browser_entry(&self, asks: bool) -> Option<Value> {
+        self.browser
+            .as_ref()
+            .map(|b| b.codex_entry(&self.command, asks))
     }
 }
 
@@ -724,6 +740,7 @@ mod tests {
             scrub: Default::default(),
             terminals: None,
             readers: None,
+            browser: None,
         };
         assert_eq!(
             a.codex_entry(false)["default_tools_approval_mode"],
@@ -788,6 +805,7 @@ mod tests {
             scrub: crate::secret::Scrub::default(),
             terminals: None,
             readers: Some(Some("p1".into())),
+            browser: None,
         };
         for args in [&a.codex_entry(true)["args"], &a.acp_servers()[0]["args"]] {
             let args: Vec<&str> = args

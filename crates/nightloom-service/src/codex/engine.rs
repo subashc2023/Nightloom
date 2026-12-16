@@ -406,6 +406,43 @@ pub(super) fn unanswered(
     out.is_error = true;
 }
 
+/// How long a just-opened thread's first turn waits for Nightloom's own MCP
+/// servers to come up (item 1323b).
+pub const OWN_SERVERS_WAIT: Duration = Duration::from_secs(8);
+
+/// Item 1323b: wait for Nightloom's servers on a thread just started or
+/// resumed — measured 2026-12-16 on 0.173.0: a turn started at once after
+/// `thread/start` had neither `mcp__nightloom` nor `mcp__playwright` among
+/// its tools (each came up 0.1–0.6 s later, `mcpServer/startupStatus/
+/// updated`); started 4 s later, it had both. Each server's `ready` or
+/// `failed` ends its wait; at most [`OWN_SERVERS_WAIT`] in all.
+pub(super) async fn await_own_servers(client: &mut Client, spec: &CodexSpec) {
+    let Some(a) = &spec.ask_engine else {
+        return;
+    };
+    let mut waiting: Vec<&str> = vec![crate::mcp_server::SERVER_NAME];
+    if a.browser.is_some() {
+        waiting.push(crate::agent::own_browser::SERVER_NAME);
+    }
+    let until = tokio::time::Instant::now() + OWN_SERVERS_WAIT;
+    while !waiting.is_empty() {
+        let next = tokio::time::timeout_at(until, client.next()).await;
+        let Ok(Some(msg)) = next else {
+            return;
+        };
+        if let Incoming::Notification { method, params } = msg
+            && method == "mcpServer/startupStatus/updated"
+            && matches!(
+                params.get("status").and_then(Value::as_str),
+                Some("ready" | "failed")
+            )
+            && let Some(name) = params.get("name").and_then(Value::as_str)
+        {
+            waiting.retain(|w| *w != name);
+        }
+    }
+}
+
 /// The context window asked of every thread: more than any model has, so
 /// each runs at its own maximum.
 ///
@@ -439,6 +476,10 @@ pub(super) fn thread_config(spec: &CodexSpec) -> Value {
     if let Some(attach) = &spec.ask_engine {
         config[crate::agent::ask_engine::CODEX_KEY] =
             attach.codex_entry(spec.approval_policy() != "never");
+        // Item 1323b: the chat's Playwright browser, behind its gate.
+        if let Some(b) = attach.codex_browser_entry(spec.approval_policy() != "never") {
+            config[crate::agent::engine_browser::CODEX_KEY] = b;
+        }
     }
     config
 }
@@ -901,6 +942,8 @@ pub(super) async fn turn(
     // The thread: the one the log names, resumed when this process has not
     // loaded it (a new process after a restart or a crash); else a new one,
     // its id written down before the turn starts.
+    // Item 1323b: a thread opened in this call starts its MCP servers anew.
+    let mut opened = false;
     let resumable = match thread_of(session) {
         Some(id) if loaded.as_deref() == Some(id.as_str()) => Some(id),
         Some(id) => {
@@ -918,6 +961,7 @@ pub(super) async fn turn(
             match resumed {
                 Ok(_) => {
                     *loaded = Some(id.clone());
+                    opened = true;
                     Some(id)
                 }
                 // A thread that never ran a turn was never written to disk
@@ -974,6 +1018,7 @@ pub(super) async fn turn(
                     }
                     session.record_agent_session(AGENT, id.clone());
                     *loaded = Some(id.clone());
+                    opened = true;
                     id
                 }
                 Err(why) => {
@@ -987,6 +1032,10 @@ pub(super) async fn turn(
             }
         }
     };
+
+    if opened {
+        await_own_servers(client, spec).await;
+    }
 
     // The turn. The model, the effort and the approval switch ride on each
     // one, so a change on the rail needs no new thread.
@@ -1139,8 +1188,10 @@ pub(super) async fn turn(
                             .and_then(Value::as_str)
                             == Some("mcp_tool_call") =>
                     {
+                        let browser = spec.ask_engine.as_ref().and_then(|a| a.browser.as_ref());
                         let reply =
-                            mcp_approval(&params, &mut st, &mut sink, approver, cancel).await;
+                            mcp_approval(&params, &mut st, &mut sink, approver, cancel, browser)
+                                .await;
                         client.respond(id, reply).await
                     }
                     "mcpServer/elicitation/request" => {
@@ -1432,13 +1483,26 @@ async fn mcp_approval(
     sink: &mut Sink<'_, '_>,
     approver: &dyn Approver,
     cancel: &CancellationToken,
+    browser: Option<&crate::agent::engine_browser::EngineBrowser>,
 ) -> Value {
+    use crate::agent::engine_browser::{self as eb, Check};
     let meta = params.get("_meta").unwrap_or(&Value::Null);
     let server = params.get("serverName").and_then(Value::as_str);
     let tool = meta.get("tool_name").and_then(Value::as_str);
     // Item 1275: Nightloom's own read-only tools (his terminal tabs, read)
     // run unasked, as in a Claude chat; the call's row stays Codex's own.
     if crate::agent::ask_engine::is_own_read(server, tool) {
+        return json!({ "action": "accept", "content": {} });
+    }
+    // Item 1323b: the chat's Playwright browser. What its rules settle
+    // (the chat's switch, this reply's answer, his hold) — and every call
+    // of an aside — goes to its gate, which runs it or refuses it in
+    // Nightloom's words; anything else gets Playwright's own card, and his
+    // answer is kept as a Claude chat's is, not by his approval rules.
+    let browser = browser.filter(|_| eb::is_browser(server));
+    if let Some(b) = browser
+        && (b.side || eb::check(&b.ask_dir, tool.unwrap_or("")) != Check::Card)
+    {
         return json!({ "action": "accept", "content": {} });
     }
     let args = meta
@@ -1474,16 +1538,37 @@ async fn mcp_approval(
         st.announce(&id, &name, input.clone(), sink);
         id
     });
+    let card_name = match browser {
+        Some(_) => eb::card_name(tool.unwrap_or("")),
+        None => name.clone(),
+    };
+    let card_input = match browser {
+        Some(_) => args.clone(),
+        None => input.clone(),
+    };
     let call = PendingCall {
         id: &item_id,
-        name: &name,
-        input: &input,
+        name: &card_name,
+        input: &card_input,
         effect: Effect::Mutating,
     };
     // Item 1305: his approval rules first, as for a command.
     use crate::agent::engine_rules::{self, Ruled};
-    let ruled = engine_rules::decide(&st.rules, &engine_rules::codex_calls(&name, &input));
+    let ruled = match browser {
+        Some(_) => Ruled::Card,
+        None => engine_rules::decide(&st.rules, &engine_rules::codex_calls(&name, &input)),
+    };
     let decision = match ruled {
+        _ if browser.is_some() => {
+            let d = tokio::select! {
+                d = approver.approve(&call) => Some(d),
+                _ = cancel.cancelled() => None,
+            };
+            if let (Some(b), Some(d)) = (browser, &d) {
+                eb::answered(&b.ask_dir, d);
+            }
+            d
+        }
         Ruled::Block(why) => Some(Decision::Deny(why)),
         Ruled::Allow if approver.follows_rules() => Some(Decision::Allow),
         Ruled::Ask => tokio::select! {
@@ -2660,6 +2745,68 @@ mod tests {
         assert_eq!(answers[1]["result"]["action"], "accept");
     }
 
+    /// Item 1323b: a ChatGPT chat's Playwright call in an asking position
+    /// shows Playwright's own card (Claude's tool name), past his approval
+    /// rules; *Allow once* is kept for the reply, so the next call runs
+    /// without a card; the thread's config wraps the server in its gate.
+    #[tokio::test]
+    async fn a_browser_call_shows_playwrights_card_once_per_reply() {
+        let fake = Fake::new("browserapproval");
+        let ask_dir = fake.dir.join("ask-c1");
+        let mut sp = spec(&fake, true);
+        let b = crate::agent::engine_browser::EngineBrowser {
+            install: crate::agent::own_browser::Install {
+                node: "/opt/node".into(),
+                cli: "/x/cli.js".into(),
+            },
+            ask_dir: ask_dir.clone(),
+            endpoint: None,
+            output_dir: "/o".into(),
+            side: false,
+        };
+        sp.ask_engine = Some(crate::agent::ask_engine::Attach {
+            command: "/nonexistent/nightloom".into(),
+            serve: crate::agent::ask_engine::AskEngineServe {
+                dir: ask_dir.clone(),
+                cwd: fake.dir.clone(),
+                wall_s: None,
+                poll: false,
+            },
+            scrub: Default::default(),
+            terminals: None,
+            readers: None,
+            browser: Some(b),
+        });
+        let config = thread_config(&sp);
+        let entry = &config[crate::agent::engine_browser::CODEX_KEY];
+        assert_eq!(entry["default_tools_approval_mode"], "prompt");
+        assert_eq!(entry["args"][0], crate::agent::engine_browser::FLAG);
+        assert_eq!(entry["args"][2], "card");
+        let engine = CodexEngine::new(sp);
+        let mut session = Session::new();
+        let approver = allow();
+        let cancel = CancellationToken::new();
+        let (out, _) = run(&engine, &mut session, "browse", &cancel, &approver).await;
+        assert!(!out.is_error);
+        let asked = approver.asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1, "only the first call asks: {asked:?}");
+        assert_eq!(asked[0].1, "mcp__playwright__browser_navigate");
+        assert_eq!(asked[0].2["url"], "https://example.com");
+        let answers = fake
+            .calls()
+            .into_iter()
+            .find_map(|c| c.get("mcp_answers").cloned())
+            .expect("the fake logged the answers");
+        assert_eq!(answers[0]["result"]["action"], "accept");
+        assert_eq!(answers[1]["result"]["action"], "accept");
+        assert_eq!(
+            crate::agent::ask::AskDir::new(&ask_dir)
+                .playwright_reply()
+                .as_deref(),
+            Some("allow")
+        );
+    }
+
     #[tokio::test]
     async fn requests_this_build_does_not_answer_are_declined_with_a_notice() {
         let fake = Fake::new("questions");
@@ -2784,6 +2931,7 @@ mod tests {
             scrub,
             terminals: None,
             readers: None,
+            browser: None,
         });
         let engine = CodexEngine::new(sp);
         let mut s = Session::new();

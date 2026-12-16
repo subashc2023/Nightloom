@@ -52,6 +52,7 @@ fn attach(server: &str, chat: &std::path::Path, ws: &std::path::Path) -> Attach 
         scrub: Default::default(),
         terminals: None,
         readers: None,
+        browser: None,
     }
 }
 

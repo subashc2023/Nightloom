@@ -87,7 +87,7 @@ pub fn is_playwright(tool: &str) -> bool {
 }
 
 /// Where the package and node live.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Install {
     /// The node binary that runs the server.
     pub node: PathBuf,

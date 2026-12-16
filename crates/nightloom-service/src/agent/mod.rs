@@ -46,6 +46,7 @@ pub mod cross_drive_codex;
 pub mod cross_gate;
 pub mod cross_tail;
 pub mod dev_guard;
+pub mod engine_browser;
 pub mod engine_rules;
 pub mod flat;
 pub mod fork;

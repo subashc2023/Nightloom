@@ -1136,6 +1136,7 @@ async fn a_polled_helper_is_one_agent_row_closed_by_its_report() {
         scrub: Default::default(),
         terminals: None,
         readers: None,
+        browser: None,
     });
     let engine = GeminiEngine::new(sp);
     let mut s = Session::new();
@@ -1265,6 +1266,7 @@ async fn a_helpers_live_rows_are_scrubbed_of_typed_secrets() {
         scrub,
         terminals: None,
         readers: None,
+        browser: None,
     });
     let engine = GeminiEngine::new(sp);
     let mut s = Session::new();
@@ -1348,4 +1350,58 @@ async fn a_capped_or_dropped_reply_says_cut_off() {
             .starts_with("error: Antigravity: Invalid argument")
     );
     assert_eq!(last_reply(&s), "Half a");
+}
+
+/// Item 1323b: a Gemini chat's Playwright call shows Playwright's own card
+/// even in Auto (agy asks for every MCP call), as a Claude chat's does in
+/// every position; *Allow once* lets the reply's next call run unasked,
+/// and agy is never told "always".
+#[tokio::test]
+async fn a_browser_call_is_carded_in_auto_too_and_once_covers_the_reply() {
+    let fake = Fake::new("browser");
+    let ask_dir = fake.dir.join("ask-c1");
+    let mut sp = spec(&fake);
+    sp.approval = false;
+    sp.ask_engine = Some(crate::agent::ask_engine::Attach {
+        command: "/nonexistent/nightloom".into(),
+        serve: crate::agent::ask_engine::AskEngineServe {
+            dir: ask_dir.clone(),
+            cwd: fake.dir.clone(),
+            wall_s: None,
+            poll: false,
+        },
+        scrub: Default::default(),
+        terminals: None,
+        readers: None,
+        browser: Some(crate::agent::engine_browser::EngineBrowser {
+            install: crate::agent::own_browser::Install {
+                node: "/opt/node".into(),
+                cli: "/x/cli.js".into(),
+            },
+            ask_dir: ask_dir.clone(),
+            endpoint: None,
+            output_dir: "/o".into(),
+            side: false,
+        }),
+    });
+    let servers = sp.ask_engine.as_ref().unwrap().acp_servers();
+    assert_eq!(servers[1]["name"], "playwright");
+    assert_eq!(servers[1]["args"][2], "card");
+    let engine = GeminiEngine::new(sp);
+    let mut s = Session::new();
+    let asker = Scripted::new(Decision::Allow);
+    let (out, _) = run(&engine, &mut s, "browse", &asker).await;
+    assert!(!out.is_error, "{out:?}");
+    let asked = asker.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0].0, "mcp__playwright__browser_navigate");
+    assert_eq!(asked[0].1["url"], "https://example.com");
+    let answers = fake
+        .calls()
+        .into_iter()
+        .find_map(|c| c.get("browser_answers").cloned())
+        .expect("the fake logged its answers");
+    for a in answers.as_array().unwrap() {
+        assert_eq!(a["optionId"], "once", "{a}");
+    }
 }

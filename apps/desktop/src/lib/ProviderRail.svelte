@@ -220,7 +220,8 @@
   $effect(() => {
     void playwrightTick;
     const chat = app.activeSessionId;
-    if (!agentMode || !chat) {
+    // Item 1323b: ChatGPT and Gemini chats have the same browser and switch.
+    if (!(agentMode || codexMode || geminiMode) || !chat) {
       playwright = null;
       return;
     }
@@ -687,6 +688,24 @@
      hold one. The popover closes and comes back on Save, the same round
      trip as the system-prompt pencil. On the Claude Code engine the file
      is named after the alias, and *default* names nothing. -->
+{#snippet enginePlaywrightRow(who: string)}
+  <!-- Item 1323b: a ChatGPT or Gemini chat's Playwright switch — the same per-chat switch a Claude chat has. -->
+  <label class="swq" data-engine-playwright>
+    <span class="t">Playwright for this chat</span>
+    <Hint
+      text={`Nightloom's own browser — a separate, invisible WebKit with no logins, not your Chrome. ${who} gets it too: when the model reaches for it, a card asks you: Allow once (until that reply ends), Always for this chat, or Deny.${who === "ChatGPT" ? " In Auto, ChatGPT cannot show a card, so there it runs only while this is on, and is refused otherwise." : ""} An aside gets a throwaway browser of its own and never asks. On here is Always for this chat; turn it off and the next call asks again. Off and greyed when Playwright is not installed.`}
+    />
+    <input
+      type="checkbox"
+      class="sw"
+      checked={playwright?.on ?? false}
+      onchange={(e) => togglePlaywright((e.currentTarget as HTMLInputElement).checked)}
+      disabled={!playwright?.installed || !app.activeSessionId}
+      aria-label="Playwright for this chat"
+    />
+  </label>
+{/snippet}
+
 {#snippet instructionsRow()}
   <div class="row mi">
     <span class="lbl">Instructions</span>
@@ -1251,6 +1270,7 @@
           {#each geminiOff as line (line)}<li>{line}</li>{/each}
         </ul>
       </div>
+      {@render enginePlaywrightRow("Gemini")}
       <button class="ns-btn ghost small" onclick={openAccounts}>Open Settings → Accounts</button>
     </section>
   {:else if codexMode}
@@ -1265,6 +1285,7 @@
           {#each codexOff as line (line)}<li>{line}</li>{/each}
         </ul>
       </div>
+      {@render enginePlaywrightRow("ChatGPT")}
       <button class="ns-btn ghost small" onclick={openAccounts}>Open Settings → Accounts</button>
     </section>
   {:else}

@@ -352,6 +352,16 @@ pub(crate) async fn send_gemini(
         &spec.workspace,
         changes_project.clone(),
     );
+    // Item 1323b: the chat's Playwright browser, behind its gate.
+    if let Some(a) = spec.ask_engine.as_mut() {
+        a.browser = super::codex::browser_for(&app, session, &chat_id, &a.serve.dir, job);
+    }
+    let _browser_reply = super::codex::BrowserReply::begin(
+        spec.ask_engine
+            .as_ref()
+            .filter(|a| a.browser.is_some())
+            .map(|a| a.serve.dir.clone()),
+    );
     let _helpers = spec
         .ask_engine
         .as_ref()

@@ -272,6 +272,31 @@ def prompt(msg):
             update(sid, dict(call, sessionUpdate="tool_call_update", status="in_progress"))
             update(sid, dict(call, sessionUpdate="tool_call_update", status="completed"))
             chunk(sid, "You chose " + said + ".")
+    elif sc == "browser":
+        # Item 1323b: two Playwright calls, each asking permission as agy
+        # asks for every MCP call: a navigate, then a snapshot.
+        answers = []
+        for cid, tool, args in (("b1", "browser_navigate", {"url": "https://example.com"}),
+                                ("b2", "browser_snapshot", {})):
+            raw = {"ServerName": "playwright", "ToolName": tool, "Arguments": args}
+            call = {"sessionUpdate": "tool_call", "toolCallId": cid, "name": "call_mcp_tool",
+                    "kind": "execute", "title": "MCP Tool " + tool, "status": "pending", "rawInput": raw}
+            update(sid, call)
+            PERM[0] += 1
+            pid = str(PERM[0])
+            send({"id": pid, "method": "session/request_permission", "params": {
+                "sessionId": sid, "toolCall": call,
+                "options": [{"optionId": "once", "name": "Allow", "kind": "allow_once"},
+                            {"optionId": "always", "name": "Always", "kind": "allow_always"},
+                            {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}})
+            while True:
+                m = next_msg()
+                if m.get("id") == pid and "method" not in m:
+                    break
+            answers.append(m.get("result", {}).get("outcome", {}))
+            update(sid, dict(call, sessionUpdate="tool_call_update", status="completed"))
+        log({"browser_answers": answers})
+        chunk(sid, "Done.")
     elif sc in ("ask-poll", "ask-poll-unfinished", "ask-poll-failed"):
         # Item 1251: a poll-mode `ask_engine` (shapes as the real agy's,
         # 2026-12-11): the start answers with a ticket; each poll is a

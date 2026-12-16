@@ -313,6 +313,15 @@ class Server:
         notify("thread/compacted", {"threadId": thread, "turnId": turn})
         self.done(thread, turn)
 
+    def servers_up(self, thread, params):
+        # Item 1323b: each MCP server in the thread's config comes up after
+        # the answer, as the real server's do (`startupStatus/updated`).
+        for key in (params.get("config") or {}):
+            if key.startswith("mcp_servers."):
+                notify("mcpServer/startupStatus/updated", {
+                    "threadId": thread, "name": key.split(".", 1)[1], "environmentId": None,
+                    "status": "ready", "error": None, "failureReason": None})
+
     def run_turn(self, thread, turn, kind):
         stop = self.interrupts[turn]
         notify("turn/started", {"threadId": thread,
@@ -471,6 +480,23 @@ class Server:
             self.agent_message(thread, turn, "msg_1", [said])
             self.usage(thread, turn)
             return self.done(thread, turn)
+        if kind == "browserapproval":
+            # Item 1323b: two Playwright calls Codex asks about (an asking
+            # chat's tools are `prompt`): a navigate, then a snapshot.
+            meta = lambda tool, args: {"codex_approval_kind": "mcp_tool_call", "tool_name": tool,
+                                       "tool_params": args}
+            a = self.ask("mcpServer/elicitation/request",
+                         {"threadId": thread, "turnId": turn, "serverName": "playwright", "mode": "form",
+                          "message": "Allow browser_navigate?", "requestedSchema": {"type": "object"},
+                          "_meta": meta("browser_navigate", {"url": "https://example.com"})})
+            b = self.ask("mcpServer/elicitation/request",
+                         {"threadId": thread, "turnId": turn, "serverName": "playwright", "mode": "form",
+                          "message": "Allow browser_snapshot?", "requestedSchema": {"type": "object"},
+                          "_meta": meta("browser_snapshot", {})})
+            log({"mcp_answers": [a, b]})
+            self.agent_message(thread, turn, "msg_1", ["Done."])
+            self.usage(thread, turn)
+            return self.done(thread, turn)
         if kind == "mcpapproval":
             # Item 1216 (review of 0735e416, finding 5): one call announced
             # with its arguments spelled apart from `tool_params` (null vs
@@ -603,7 +629,8 @@ class Server:
             ok({"thread": {"id": thread, "sessionId": thread, "preview": "", "ephemeral": False,
                            "modelProvider": "openai", "forkedFromId": None, "turns": []},
                 "model": params.get("model") or "gpt-fake-large", "modelProvider": "openai"})
-            return notify("thread/started", {"thread": {"id": thread}})
+            notify("thread/started", {"thread": {"id": thread}})
+            return self.servers_up(thread, params)
         if method == "thread/resume":
             thread = params.get("threadId")
             if not thread:
@@ -611,7 +638,8 @@ class Server:
             if thread in unwritten():
                 return err("no rollout found for thread id %s" % thread)
             self.windows[thread] = (params.get("config") or {}).get("model_context_window")
-            return ok({"thread": {"id": thread, "ephemeral": False}})
+            ok({"thread": {"id": thread, "ephemeral": False}})
+            return self.servers_up(thread, params)
         if method == "turn/start":
             thread = params.get("threadId")
             if not thread:

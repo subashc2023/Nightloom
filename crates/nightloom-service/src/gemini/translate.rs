@@ -33,6 +33,17 @@ pub fn ask_result_args(call: &Value) -> Option<&Value> {
         .then(|| raw.get("Arguments").unwrap_or(&Value::Null))
 }
 
+/// Item 1323b: an MCP call's server, tool and arguments, read as
+/// [`ask_engine_args`] reads a call (`call_mcp_tool`'s `rawInput`).
+pub fn mcp_call(call: &Value) -> Option<(&str, &str, Value)> {
+    let raw = call.get("rawInput").or_else(|| call.get("args"))?;
+    Some((
+        text(raw, "ServerName")?,
+        text(raw, "ToolName")?,
+        raw.get("Arguments").cloned().unwrap_or_else(|| json!({})),
+    ))
+}
+
 /// Item 1275: whether a call agy asks about is one of Nightloom's own
 /// read-only tools (the terminal readers, a poll), read as
 /// [`ask_engine_args`] reads a call: it runs without a card.
