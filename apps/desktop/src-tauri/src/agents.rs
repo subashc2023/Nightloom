@@ -755,7 +755,11 @@ mod tests {
         agents.connect(agent("rail"), Some("open"));
         let made = agents.make_own("other", own_spec("its-own"), Some("s-9".into()));
         assert!(!agents.reserved("other"), "nothing waits to go in it");
-        let side = agents.published("other").expect("its agent").spec().unwrap();
+        let side = agents
+            .published("other")
+            .expect("its agent")
+            .spec()
+            .unwrap();
         assert_eq!(side.model.as_deref(), Some("its-own"), "its own project's");
         assert_eq!(side.resume.as_deref(), Some("s-9"));
         // An agent it already has wins.
