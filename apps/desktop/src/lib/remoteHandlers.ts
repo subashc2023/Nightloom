@@ -96,7 +96,7 @@ import {
 } from "./state.svelte";
 import { EDITABLE_LAYERS } from "./types";
 import { MAX_SEATS, MIN_SEATS, type CouncilPrefs, type CouncilRequest } from "./council";
-import type { ApprovalDecision, ChatKind, DocumentInput, EditableLayer, ImageInput, LayerChoice, PromptLayer, SessionEvent } from "./types";
+import type { ApprovalDecision, ChatKind, DocumentInput, EditableLayer, ImageInput, LayerChoice, PromptLayer, SessionEvent, StoppedAgent } from "./types";
 import type { SubagentLimits } from "./catalog";
 import { modelList } from "./modelList.svelte";
 import { indexOfAim, type Aim } from "./aim";
@@ -779,6 +779,10 @@ export interface LimitPauseWire {
   text: string;
   subagents: string[];
   resume_at: number | null;
+  /** Item 1294c: when the limit stopped the turn — the phone's ring fills from it. */
+  paused_at: number | null;
+  /** Item 1294c: every child that had not returned, with its agent id — so the phone's card shows what Resume sends. */
+  agents: StoppedAgent[];
 }
 
 /** The window's palette and pause as `remote.rs` keeps them. */
@@ -797,6 +801,8 @@ export function windowState(): { palette: string | null; look: "filament" | "cla
           text: p.text,
           subagents: p.subagents,
           resume_at: secs(app.limitResumeAt),
+          paused_at: secs(p.hitAtMs),
+          agents: p.agents,
         }
       : null,
   };

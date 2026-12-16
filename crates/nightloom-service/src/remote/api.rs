@@ -186,6 +186,16 @@ pub struct LimitPause {
     /// when none is.
     #[serde(default)]
     pub resume_at: Option<i64>,
+    /// When the limit stopped the turn (item 1294c): the phone's ring
+    /// fills from the real pause, not from when its page first saw it.
+    /// `None` from a host before the field.
+    #[serde(default)]
+    pub paused_at: Option<i64>,
+    /// Every child that had not returned, with the agent id SendMessage
+    /// takes (`{tool_use_id, agent_id, description, status}`, item
+    /// 1294c): the phone's card shows the exact message Resume sends.
+    #[serde(default)]
+    pub agents: Vec<serde_json::Value>,
 }
 
 fn mac() -> String {

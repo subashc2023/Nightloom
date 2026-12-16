@@ -421,6 +421,8 @@ struct Pause {
     seq: u64,
     chat: String,
     hit: crate::agent::LimitHit,
+    /// Unix seconds when the limit stopped the turn (item 1294c).
+    at: i64,
 }
 
 /// A resume waiting for the reset.
@@ -2162,6 +2164,7 @@ impl ServeHost {
                     seq,
                     chat: chat.to_string(),
                     hit,
+                    at: now_secs(),
                 });
                 drop(pause);
                 self.emit(
@@ -3664,8 +3667,15 @@ impl Host for ServeHost {
             resets_at: p.hit.resets_at,
             window: p.hit.window,
             text: p.hit.text,
+            agents: p
+                .hit
+                .agents
+                .iter()
+                .filter_map(|a| serde_json::to_value(a).ok())
+                .collect(),
             subagents: p.hit.subagents,
             resume_at,
+            paused_at: Some(p.at),
         })
     }
 
@@ -6007,6 +6017,12 @@ esac
         assert_eq!(st["limit_pause"]["resets_at"], past);
         assert_eq!(st["limit_pause"]["window"], "five_hour");
         assert_eq!(st["limit_pause"]["resume_at"], serde_json::Value::Null);
+        // Item 1294c: the pause's own time, not absent (the phone's ring starts there).
+        let at = st["limit_pause"]["paused_at"].as_i64().expect("paused_at");
+        assert!(
+            (past..=chrono::Utc::now().timestamp()).contains(&at),
+            "{at}"
+        );
         assert!(
             st["limit_pause"]["text"]
                 .as_str()

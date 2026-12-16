@@ -2528,6 +2528,8 @@ mod tests {
                 text: "You've hit your session limit".into(),
                 subagents: vec![],
                 resume_at: None,
+                paused_at: Some(1_789_696_200),
+                agents: vec![],
             })
         }
         async fn dream(&self) -> Result<(), String> {
@@ -5651,6 +5653,8 @@ mod tests {
         assert_eq!(st["look"], "classic");
         assert_eq!(st["limit_pause"]["chat"], "abc");
         assert_eq!(st["limit_pause"]["window"], "five_hour");
+        // Item 1294c: when it paused, so the phone's ring fills from the real pause.
+        assert_eq!(st["limit_pause"]["paused_at"], 1_789_696_200);
 
         let (code, v) = get_json(&c, format!("{base}/api/nightshift"), &token).await;
         assert_eq!(code, 200, "{v}");

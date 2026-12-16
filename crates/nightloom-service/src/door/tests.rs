@@ -190,6 +190,7 @@ impl Host for FakeHost {
             text: String::new(),
             subagents: Vec::new(),
             resume_at: None,
+            ..Default::default()
         })
     }
     async fn job_prepare(&self, prep: Prep) -> Result<String, String> {

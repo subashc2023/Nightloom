@@ -769,12 +769,14 @@ describe("what the window tells remote.rs (palette 577, the pause 164)", () => {
   it("maps the pause to Unix seconds and the scheduled resume beside it", () => {
     expect(windowState()).toEqual({ palette: "A", look: "filament", limit_pause: null });
     fake.app.palette = "C";
-    fake.app.limitPause = { session: "c1", resetsAtMs: 1_789_714_200_000, window: "five_hour", text: "t", subagents: ["toolu_a"], hitAtMs: 0 };
+    const agents = [{ tool_use_id: "toolu_a", agent_id: "ag1", description: "half one", status: "running" }];
+    fake.app.limitPause = { session: "c1", resetsAtMs: 1_789_714_200_000, window: "five_hour", text: "t", subagents: ["toolu_a"], agents, hitAtMs: 1_789_696_200_500 } as typeof fake.app.limitPause;
     fake.app.limitResumeAt = 1_789_714_230_000;
+    // Item 1294c: the pause's own time and its stopped agents go too (the phone's ring and fold).
     expect(windowState()).toEqual({
       palette: "C",
       look: "filament",
-      limit_pause: { chat: "c1", resets_at: 1_789_714_200, window: "five_hour", text: "t", subagents: ["toolu_a"], resume_at: 1_789_714_230 },
+      limit_pause: { chat: "c1", resets_at: 1_789_714_200, window: "five_hour", text: "t", subagents: ["toolu_a"], resume_at: 1_789_714_230, paused_at: 1_789_696_200, agents },
     });
   });
 
