@@ -587,6 +587,18 @@ describe("an aside from the phone (wave 2, 2A)", () => {
     expect(told[0]).toMatchObject({ kind: "error", seq: r.seq, cancelled: true, error: "the aside was cancelled" });
   });
 
+  it("item 1297c: a limit Continue names its thread, and only continues one the limit stopped", async () => {
+    await expect(runAsideOp("c1", null, { text: "", continue_limit: true })).rejects.toThrow(/needs the aside's thread/);
+    await expect(runAsideOp("c1", null, { text: "", thread: 999, continue_limit: true })).rejects.toThrow(/not open/);
+    const first = await runAsideOp("c1", null, { text: "one" }, () => {});
+    await expect(runAsideOp("c1", null, { text: "", thread: first.thread, continue_limit: true })).rejects.toThrow(/answering already/);
+    fake.aside.finish.shift()!();
+    await vi.waitFor(() => expect(fake.app.asides[0]!.turns[0]!.answer).not.toBeNull());
+    // Answered, not stopped by the limit: nothing is sent (never his question again).
+    await expect(runAsideOp("c1", null, { text: "", thread: first.thread, continue_limit: true })).rejects.toThrow(/did not stop/);
+    expect(fake.app.asides[0]!.turns).toHaveLength(1);
+  });
+
   it("is refused in words off Claude Code, and with no question", async () => {
     await expect(runAsideOp("c1", null, { text: "  " })).rejects.toThrow(/needs a question/);
     fake.app.connection = { engine: "api" };

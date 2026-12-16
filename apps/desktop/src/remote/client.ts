@@ -499,6 +499,57 @@ export interface Aside {
   joined?: JoinedRow[];
   /** Item 1296: Claude Code on the Mac refused it because it is signed out — one notice, not the sentence twice. */
   signedOut?: boolean;
+  /** Item 1297c: the answer's figures as the host kept them at its end — the reply line under it (model · tokens ·
+   *  $ · helpers, as under a chat's reply) and the thread's context dial. Absent from a host before 1297c. */
+  figures?: AsideFigures;
+  /** Item 1297c: the usage limit stopped this answer — the chat's limit card, with Continue (the Mac's item 1290). */
+  limit?: LimitPauseWire;
+  /** Item 1297c: Continue was pressed here before the reset and the Mac holds it for then (ms epoch). */
+  limitSet?: number | null;
+}
+
+/** Item 1297c: an aside answer's figures, as the host's end event carries them (all optional). */
+export interface AsideFigures {
+  model?: string | null;
+  usage?: { input_tokens: number; output_tokens: number; cache_read_tokens?: number } | null;
+  /** What this answer itself cost at API prices (the Mac's `added`, item 675) — never the fork's whole-chat figure. */
+  added?: number | null;
+  /** The newest round's prompt plus output: the thread's context, what the next question carries. */
+  context?: number | null;
+  /** Blocker 2694: the helpers this answer called. */
+  helpers?: import("../lib/helperSpend").HelperRun[] | null;
+}
+
+/** Item 1297c: the figures an end event or a row carries, or none. */
+export function asideFiguresOf(v: Record<string, unknown>): AsideFigures | undefined {
+  const out: AsideFigures = {};
+  if (typeof v.model === "string" && v.model) out.model = v.model;
+  const u = v.usage as Record<string, unknown> | null | undefined;
+  if (u && typeof u === "object" && typeof u.input_tokens === "number" && typeof u.output_tokens === "number")
+    out.usage = {
+      input_tokens: u.input_tokens,
+      output_tokens: u.output_tokens,
+      ...(typeof u.cache_read_tokens === "number" ? { cache_read_tokens: u.cache_read_tokens } : {}),
+    };
+  if (typeof v.added === "number" && Number.isFinite(v.added)) out.added = v.added;
+  if (typeof v.context === "number" && Number.isFinite(v.context) && v.context > 0) out.context = v.context;
+  if (Array.isArray(v.helpers) && v.helpers.length > 0) out.helpers = v.helpers as AsideFigures["helpers"];
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** Item 1297c: an end event's limit pause (the `/api/state` `limit_pause` shape), or none. */
+function asideLimitOf(v: unknown): LimitPauseWire | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const l = v as Record<string, unknown>;
+  const at = l.resets_at;
+  if (at !== null && at !== undefined && typeof at !== "number" && typeof at !== "string") return undefined;
+  return {
+    chat: typeof l.chat === "string" ? l.chat : null,
+    resets_at: (at as number | string | null | undefined) ?? null,
+    window: typeof l.window === "string" ? l.window : null,
+    ...(typeof l.text === "string" ? { text: l.text } : {}),
+    ...(typeof l.resume_at === "number" || typeof l.resume_at === "string" ? { resume_at: l.resume_at } : {}),
+  };
 }
 
 /** Item 1273: a message he sent into a pinned aside's running answer — its words, and where it was read: after
@@ -524,7 +575,7 @@ export type AsideEvent =
   | { kind: "delta"; seq: number; text: string }
   /** Item 1201: a call, its result or a subagent's call, as the chat's turn events. */
   | { kind: "turn"; seq: number; event: TurnEvent }
-  | { kind: "done"; seq: number; answer: string | null; error: string | null; cancelled: boolean; segs?: unknown; notice?: string | null; midTurn?: boolean };
+  | { kind: "done"; seq: number; answer: string | null; error: string | null; cancelled: boolean; segs?: unknown; notice?: string | null; midTurn?: boolean; figures?: AsideFigures; limit?: LimitPauseWire };
 // (An `error` event — `{kind: "error", seq, error, answer, cancelled}` — is
 // read as a `done` with its `error` set.)
 
@@ -664,6 +715,15 @@ export function parseAsideEvent(data: string): AsideEvent | null {
       // Item 1265: the pinned aside's tip lines.
       ...(typeof v.notice === "string" && v.notice.trim() ? { notice: v.notice } : {}),
       ...(v.mid_turn === true ? { midTurn: true } : {}),
+      // Item 1297c: the answer's figures and, when the usage limit stopped it, its pause.
+      ...(() => {
+        const f = asideFiguresOf(v);
+        return f ? { figures: f } : {};
+      })(),
+      ...(() => {
+        const l = v.cancelled !== true ? asideLimitOf(v.limit) : undefined;
+        return l ? { limit: l } : {};
+      })(),
     };
   return null;
 }
@@ -698,6 +758,10 @@ export function foldAside(a: Aside, ev: AsideEvent): Aside {
     ...(joined && joined.length > 0 ? { joined } : {}),
     ...(ev.notice ? { notice: ev.notice } : {}),
     ...(ev.midTurn ? { midTurn: true } : {}),
+    // Item 1297c: the end's figures; a limit pause only on the end that names it (a later end of the same exchange
+    // without one — the Mac tells some twice — keeps it).
+    ...(ev.figures ? { figures: { ...a.figures, ...ev.figures } } : {}),
+    ...(ev.limit ? { limit: ev.limit } : {}),
   };
   if (ev.cancelled) return { ...a, ...t, answer, state: "failed", error: "Stopped — what had arrived is kept." };
   // Item 1296: signed out — the CLI's sentence once, in the notice; not as the answer too.
@@ -829,7 +893,7 @@ export interface AsideThread {
   open: boolean;
   name?: string | null;
   quote?: string | null;
-  turns: { seq: number | null; question: string; answer: string; error?: string | null; cancelled?: boolean; asking?: boolean; segs?: unknown }[];
+  turns: { seq: number | null; question: string; answer: string; error?: string | null; cancelled?: boolean; asking?: boolean; segs?: unknown; figures?: AsideFigures }[];
 }
 
 /** Item 1292: one pending change (the Mac window's `PendingRow`). */
@@ -856,6 +920,8 @@ export interface PastAside {
   tools?: ToolRow[];
   /** Item 1273: his messages that joined its answer, from the row's kept segments. */
   joined?: JoinedRow[];
+  /** Item 1297c: its figures, for the reply line under it (rows from a host before 1297c carry none). */
+  figures?: AsideFigures;
 }
 
 /** One row of the flat list 2A serves (current version): Past threads
@@ -879,6 +945,12 @@ export interface AsideRow {
   next?: boolean;
   updates?: number;
   updates_tokens?: number;
+  /** Item 1297c: the answer's figures (`AsideFigures`), on a Mac from 1297c. */
+  model?: string | null;
+  usage?: AsideFigures["usage"];
+  added?: number | null;
+  context?: number | null;
+  helpers?: AsideFigures["helpers"];
 }
 
 /** The exchanges, newest first, without `skip` (the one on the sheet's
@@ -901,6 +973,7 @@ export function pastAsides(list: (AsideThread | AsideRow)[], skip: number | null
               error: (x as AsideRow).error ?? null,
               asking: (x as AsideRow).asking,
               segs: (x as AsideRow).segs,
+              figures: asideFiguresOf(x as unknown as Record<string, unknown>),
             },
           ],
         },
@@ -914,7 +987,7 @@ export function pastAsides(list: (AsideThread | AsideRow)[], skip: number | null
       const answer = turn.answer || turn.error || "";
       const tools = turn.answer ? segsTools(turn.segs, turn.answer) : [];
       const joined = segsJoined(turn.segs, turn.answer ?? "");
-      out.push({ seq: turn.seq, question: turn.question, answer, thread: label, ...(tools.length > 0 ? { tools } : {}), ...(joined.length > 0 ? { joined } : {}) });
+      out.push({ seq: turn.seq, question: turn.question, answer, thread: label, ...(tools.length > 0 ? { tools } : {}), ...(joined.length > 0 ? { joined } : {}), ...(turn.figures ? { figures: turn.figures } : {}) });
     }
   });
   return out.reverse();
@@ -1663,6 +1736,16 @@ export class Client {
     // Item 1265: his "add main chat updates" tick on this message (sent only when on).
     if (addUpdates) body.add_updates = true;
     const r = await this.call(`/chats/${encodeURIComponent(chat)}/aside${q}`, { method: "POST", body: JSON.stringify(body) });
+    const v = (await r.json()) as Partial<AsideStarted>;
+    return { chat: typeof v.chat === "string" ? v.chat : chat, thread: typeof v.thread === "number" ? v.thread : null, seq: typeof v.seq === "number" ? v.seq : null };
+  }
+
+  /** Item 1297c: the aside limit card's Continue — the Mac sends the pause's continue message into thread `thread`'s
+   *  own session (its `continueAsideAfterLimit`, item 1290), never his question again. 202 with the new exchange's
+   *  number; `seq: null` when the window has not reset yet and the Mac holds it for the reset. */
+  async continueAside(chat: string, thread: number, project: string | null = null): Promise<AsideStarted> {
+    const q = project ? `?project=${encodeURIComponent(project)}` : "";
+    const r = await this.call(`/chats/${encodeURIComponent(chat)}/aside${q}`, { method: "POST", body: JSON.stringify({ text: "", thread, continue_limit: true }) });
     const v = (await r.json()) as Partial<AsideStarted>;
     return { chat: typeof v.chat === "string" ? v.chat : chat, thread: typeof v.thread === "number" ? v.thread : null, seq: typeof v.seq === "number" ? v.seq : null };
   }

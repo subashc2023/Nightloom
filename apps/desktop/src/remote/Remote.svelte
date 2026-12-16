@@ -92,6 +92,8 @@
     budgetAction,
     budgetCard,
     budgetHeld,
+    type BudgetLedger,
+    RESUME_MARGIN_MS,
     canOp,
     clock12,
     limitCard,
@@ -199,7 +201,8 @@
   import { asideRunsOf, runsFor, type BatchRun } from "../lib/batchRun";
   import CouncilSheet from "./CouncilSheet.svelte";
   import ChangesSheet from "./ChangesSheet.svelte";
-  import { changesLine, turnChanges } from "./turnChanges";
+  import { changesLine, turnChanges, type FileChange } from "./turnChanges";
+  import { resumeMessage } from "../lib/limit"; // Item 1297c: what an aside's limit Continue asks, as the Mac's
   import ChatMenu from "./ChatMenu.svelte";
   import { readNever, setNeverOn } from "./autoCompactPhone"; // item 1063
   import { answerSwap, readSwap } from "./busySwapPhone"; // item 1271
@@ -536,6 +539,9 @@
   let changesAll = $state<Record<string, string[]>>({});
   const changesFiles = $derived.by(() => {
     if (sheet !== "changes" || !changesKey) return [];
+    // Item 1297c: an aside's Changes row (its key `aside:<chat>:<seq>`, an earlier aside's `aside-past:<chat>:<i>`).
+    const ak = asideChangesTools(changesKey);
+    if (ak) return turnChanges(ak);
     const r = rows.find((x) => x.kind === "assistant" && `${chatId}:${x.indexes[0]}` === changesKey);
     return r && r.kind === "assistant" ? turnChanges(r.tools) : [];
   });
@@ -543,6 +549,17 @@
     changesKey = key;
     sheet = "changes";
     sheetTall = true;
+  }
+  /** Item 1297c: the calls behind an aside's Changes row, by its key; null for a chat reply's key. */
+  function asideChangesTools(key: string): ToolRow[] | null {
+    const live = /^aside:(.+):(\d+)$/.exec(key);
+    if (live) {
+      const a = asides[live[1]];
+      return a && String(a.seq) === live[2] ? (a.tools ?? []) : [];
+    }
+    const past = /^aside-past:(.+):(\d+)$/.exec(key);
+    if (past) return past[1] === chatId ? (asidePast?.[Number(past[2])]?.tools ?? []) : [];
+    return null;
   }
   // ---- wave 2C: notes, asides, council, new project, search, gestures ----
   /** The notes sheet opens on this note (a search hit), else its list. */
@@ -3687,6 +3704,48 @@
     }
   }
 
+  /** Item 1297c: the aside limit card's Continue is pressed here (per chat) — waiting on the Mac's answer. */
+  let asideContinuing = $state(false);
+  /**
+   * Item 1297c: the phone aside's limit card's Continue — the Mac's own (item 1290): the pause's continue message into
+   * the thread's session, never his question again. Before the reset the Mac holds it for then (`seq: null`), and the
+   * card says when, as the chat's limit card does.
+   */
+  async function continueAside() {
+    const a = chatId ? asides[chatId] : null;
+    if (!chatClient || !a || !a.limit || a.thread === null || a.state === "asking" || asideContinuing) return;
+    if (link !== "online") {
+      asideProblem = `${HostWord} is unreachable — press Continue again when it is back.`;
+      return;
+    }
+    const chat = a.chat;
+    asideProblem = null;
+    asideContinuing = true;
+    try {
+      const started = await chatClient.continueAside(chat, a.thread, sendProject);
+      if (started.seq === null) {
+        const at = resetMs(a.limit.resets_at);
+        const cur = asides[chat];
+        if (cur && cur.seq === a.seq) asides = { ...asides, [chat]: { ...cur, limitSet: at === null ? null : at + RESUME_MARGIN_MS } };
+        return;
+      }
+      // The Mac's start can come before the 202 — then it is this one, continued here.
+      const told = asides[chat];
+      let b: Aside =
+        told && told.seq === started.seq
+          ? { ...told, mac: false }
+          : { chat, seq: started.seq, thread: started.thread, question: resumeMessage({ subagents: a.limit.subagents ?? [] }), answer: "", state: "asking" };
+      for (const e of asideEarly) b = foldAside(b, e.ev);
+      asideEarly = asideEarly.filter((e) => e.ev.seq !== started.seq);
+      asides = { ...asides, [chat]: b };
+      void readAsidePast(chat);
+    } catch (e) {
+      asideProblem = e instanceof Unreachable ? `${HostWord} is unreachable — press Continue again when it is back.` : String(e instanceof Error ? e.message : e);
+    } finally {
+      asideContinuing = false;
+    }
+  }
+
   async function stopAside() {
     const a = chatId ? asides[chatId] : null;
     if (!chatClient || !a || a.state !== "asking") return;
@@ -4053,6 +4112,13 @@
   };
 
   function closeSheet() {
+    // Item 1297c: an aside's Changes goes back to its aside (every view keeps its place), not to the chat.
+    if (sheet === "changes" && changesKey?.startsWith("aside") && chatId) {
+      changesKey = null;
+      sheetTall = false;
+      void openAside();
+      return;
+    }
     sheet = null;
     menuOn = null;
     sheetTall = false;
@@ -4390,6 +4456,65 @@
         </button>
       {/each}
     </div>
+  {/if}
+{/snippet}
+
+{#snippet changesRow(changed: FileChange[], key: string)}
+  {#if changed.length > 0}
+    <!-- Item 742: what the reply changed, a file a page. Item 1297c: an aside's too (its key `aside:…`). -->
+    <button class="changes-row" data-changes onclick={() => openChanges(key)}>
+      <span class="changes-word">Changes</span>
+      <span class="changes-sum">{changesLine(changed)}</span>
+      <span class="spacer"></span>
+      {@render icon("chev")}
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet replyHead(model: string | null)}
+  <!-- Item 572: the reply's header, Claude working in blue. Item 1297c: an aside's answering head too. -->
+  <div class="reply-head"><span class="rh-ring" aria-hidden="true"></span><b>Claude</b>{#if model}<span class="rh-model">{model}</span>{/if}<span class="rh-sep">·</span><span class="rh-st">Replying</span></div>
+{/snippet}
+
+{#snippet budgetCardView(held: BudgetLedger)}
+  <!-- Item 1297c: one card for the chat and its aside sheet (the Mac draws the chat's stop card in an aside's tab). -->
+  {@const bc = budgetCard(held, now)}
+  <section class="card" data-card="budget" in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}>
+    <div class="card-head">{bc.title}</div>
+    {#if bc.detail}<p class="card-note">{bc.detail}</p>{/if}
+    <p class="card-note">A call is waiting for your answer. Continue lets this chat run past the line while you are here; Wrap up has it finish and write its hand-off; Stop refuses the call.</p>
+    {#if opMissing("budget", "This Mac's Nightloom is older than the phone page: answer on the Mac.")}
+      <p class="card-note">{opMissing("budget", "This Mac's Nightloom is older than the phone page: answer on the Mac.")}</p>
+    {/if}
+    <div class="actions">
+      <button class="btn" data-act="budget-stop" disabled={!opOk("budget") || budgetBusy} onclick={() => answerBudget("stop")}>Stop here</button>
+      <button class="btn" data-act="budget-wrap" disabled={!opOk("budget") || budgetBusy} onclick={() => answerBudget("wrap")}>Wrap up</button>
+      <button class="btn accent" data-act="budget-continue" disabled={!opOk("budget") || budgetBusy} onclick={() => answerBudget("continue")}>Continue anyway</button>
+    </div>
+  </section>
+{/snippet}
+
+{#snippet asideLimitCard()}
+  <!-- Item 1297c: the chat's limit card (item 164) under an aside's answer the usage limit stopped, with the Mac
+       aside card's Continue (item 1290): the pause's continue message into the thread, never his question again. -->
+  {@const a = chatId ? asides[chatId] : null}
+  {#if a?.limit && a.state !== "asking"}
+    {@const lc = limitCard(a.limit, now)}
+    {@const set = a.limitSet ?? resetMs(a.limit.resume_at) ?? undefined}
+    <section class="card" data-card="aside-limit" in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}>
+      <div class="card-head">{lc.label}</div>
+      {#if set}
+        <p class="card-note">Continue is set on the Mac for {clock12(set)} — it goes then, never sooner.</p>
+      {:else if lc.early}
+        <p class="card-note">Continue now and it waits on the Mac until the window opens.</p>
+      {/if}
+      {#if a.thread === null}<p class="card-note">This aside's thread is not known here: press Continue on the Mac.</p>{/if}
+      <div class="actions end">
+        <button class="btn accent" data-act="aside-continue" disabled={!!set || asideContinuing || a.thread === null || link !== "online"} onclick={continueAside}>
+          {set ? `Set for ${clock12(set)}` : lc.button.replace(/^Resume/, "Continue")}
+        </button>
+      </div>
+    </section>
   {/if}
 {/snippet}
 
@@ -5076,15 +5201,7 @@
               {/if}
             {/each}
             {@render sentChips(sentOf(r.tools))}
-            {#if changed.length > 0}
-              <!-- Item 742: what the reply changed, a file a page. -->
-              <button class="changes-row" data-changes onclick={() => openChanges(`${chatId}:${r.indexes[0]}`)}>
-                <span class="changes-word">Changes</span>
-                <span class="changes-sum">{changesLine(changed)}</span>
-                <span class="spacer"></span>
-                {@render icon("chev")}
-              </button>
-            {/if}
+            {@render changesRow(changed, `${chatId}:${r.indexes[0]}`)}
             {#if r.removed}<div class="stamp">removed from the context — long-press to restore</div>
             {:else if fil}
               <!-- Item 1048 (finish), mock phone 9: under a whole reply, Copy, More (the long-press menu: Rewind,
@@ -5116,7 +5233,7 @@
         <div class="turn reply live" class:enter={!still}>
           {#if fil}
             <!-- Item 572: the reply's header, Claude working in blue. -->
-            <div class="reply-head"><span class="rh-ring" aria-hidden="true"></span><b>Claude</b>{#if lastModel}<span class="rh-model">{lastModel}</span>{/if}<span class="rh-sep">·</span><span class="rh-st">Replying</span></div>
+            {@render replyHead(lastModel)}
           {/if}
           <!-- Item 837: the reply's unfinished tail is drawn as the Mac draws it (`streamingTail`): a formula
                still arriving is held until it closes, a table row until it is whole. -->
@@ -5159,20 +5276,7 @@
       {#if heldHere}
         <!-- The Mac's stop card (backlog 189) on the phone: a call is held
              at the stop line for his answer. -->
-        {@const bc = budgetCard(heldHere, now)}
-        <section class="card" data-card="budget" in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}>
-          <div class="card-head">{bc.title}</div>
-          {#if bc.detail}<p class="card-note">{bc.detail}</p>{/if}
-          <p class="card-note">A call is waiting for your answer. Continue lets this chat run past the line while you are here; Wrap up has it finish and write its hand-off; Stop refuses the call.</p>
-          {#if opMissing("budget", "This Mac's Nightloom is older than the phone page: answer on the Mac.")}
-            <p class="card-note">{opMissing("budget", "This Mac's Nightloom is older than the phone page: answer on the Mac.")}</p>
-          {/if}
-          <div class="actions">
-            <button class="btn" data-act="budget-stop" disabled={!opOk("budget") || budgetBusy} onclick={() => answerBudget("stop")}>Stop here</button>
-            <button class="btn" data-act="budget-wrap" disabled={!opOk("budget") || budgetBusy} onclick={() => answerBudget("wrap")}>Wrap up</button>
-            <button class="btn accent" data-act="budget-continue" disabled={!opOk("budget") || budgetBusy} onclick={() => answerBudget("continue")}>Continue anyway</button>
-          </div>
-        </section>
+        {@render budgetCardView(heldHere)}
       {/if}
       {#if phoneSwap && !liveHere}
         <!-- Item 1271: the Mac's busy-stretch card — the summary is made; the swap is his tap (Undo in the ⋯ menu). -->

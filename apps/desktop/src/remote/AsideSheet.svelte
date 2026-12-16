@@ -34,6 +34,12 @@
   import { startingNote } from "../lib/startingNote";
   import BatchRows from "./BatchRows.svelte";
   import type { BatchRun } from "../lib/batchRun";
+  // Item 1297c: the main chat's pieces around a reply — its line, sent files, Changes, live head, context dial.
+  import { sentOf, shortModel } from "./client";
+  import type { SentFile } from "../lib/sentFiles";
+  import { turnChanges, type FileChange } from "./turnChanges";
+  import { asideContext, asideReplyLine } from "./asideReply";
+  import ContextDial from "../lib/ContextDial.svelte";
 
   interface Props {
     chat: string;
@@ -72,8 +78,26 @@
     waitCard?: Snippet;
     /** Item 1292: what the next question tells the aside changed beside it (Remote.svelte's `PendingPhone`). */
     pending?: Snippet;
+    /** Item 1297c: the main chat's sent-file chips (Remote.svelte's `sentChips`, backlog 343). */
+    sentChips?: Snippet<[SentFile[]]>;
+    /** Item 1297c: the main chat's Changes row (item 742), keyed `aside:<chat>:<seq>` / `aside-past:<chat>:<i>`. */
+    changes?: Snippet<[FileChange[], string]>;
+    /** Item 1297c: the main chat's live reply head (item 572), with the model — only in the look that draws it. */
+    replyHead?: Snippet<[string | null]>;
+    /** Item 1297c: the chat's model, for the head until the answer names its own. */
+    model?: string | null;
+    /** Item 1297c: the chat's limit card under an answer the usage limit stopped, with Continue (Remote's). */
+    limitCard?: Snippet;
+    /** Item 1297c: the chat's 85% stop card while a call waits at the line (passed only then; the Mac draws it in an
+     *  aside's tab too). */
+    budget?: Snippet;
+    /** Item 1297c: the chat's context window, for the aside thread's dial. */
+    ctxLimit?: number | null;
   }
-  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, updates = null, onask, onstop, batches = [], onbatchstop = async () => {}, oncopy, toolBox = undefined, waitCard = undefined, pending = undefined }: Props = $props();
+  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, updates = null, onask, onstop, batches = [], onbatchstop = async () => {}, oncopy, toolBox = undefined, waitCard = undefined, pending = undefined, sentChips = undefined, changes = undefined, replyHead = undefined, model = null, limitCard = undefined, budget = undefined, ctxLimit = null }: Props = $props();
+
+  // Item 1297c: the thread's context dial — its newest answer's, else the newest earlier one's (the thread it continues).
+  const ctx = $derived(asideContext(aside?.figures ?? past?.[0]?.figures, ctxLimit));
 
 
   /** Item 1201: an answer's words and calls in the order they happened (the chat's `liveSegments`). Item 1273: and
@@ -204,7 +228,15 @@
   </div>
 {/snippet}
 
-<div class="as-title">Ask aside</div>
+<div class="as-head">
+  <div class="as-title">Ask aside</div>
+  {#if available && ctx}
+    <!-- Item 1297c: the context dial, as the chat's header's — this aside's thread. -->
+    <span class="as-dial" role="img" aria-label={ctx.words} title={ctx.words}>
+      <ContextDial size={26} stroke={3} pad={4} minor={40} major={8} share={ctx.share} mark={ctxLimit ? Math.min(1, 300_000 / ctxLimit) : 1} value={ctx.value} label="Aside context" />
+    </span>
+  {/if}
+</div>
 <div class="as-sub">Beside “{title}” — the answer stays out of the chat.</div>
 <!-- Item 786: the chat's cache, as its header line reads it — the aside reads the same. -->
 {#if available && cache}<div class="as-cache" class:cold={cache === "cold"}>cache <b>{cache === "cold" ? "cold" : cache}</b>{cache === "cold" ? " · the ask writes it again" : " left"}{#if price}<span class="as-price">{" · "}{price}</span>{/if}{#if carry && carry > 0}<span class="as-price">{" · incl. this aside's own ~"}{carry >= 1000 ? `${(carry / 1000).toFixed(carry >= 10_000 ? 0 : 1)}k` : carry}{", re-sent each ask"}</span>{/if}</div>{/if}
@@ -214,6 +246,7 @@
   {#if aside}
     <div class="as-card">
       <div class="as-q"><PhoneUserText text={aside.question} /></div>
+      {#if asking && replyHead}{@render replyHead(shortModel(aside.figures?.model) || model)}{/if}
       {#if aside.answer || (aside.tools?.length ?? 0) > 0 || (aside.joined?.length ?? 0) > 0}
         {@const parts = segsOf(aside.answer, aside.tools, aside.joined)}
         {@const lastText = parts.map((x) => x.kind).lastIndexOf("text")}
@@ -234,6 +267,8 @@
           {/if}
         {/each}
         {#if media && !asking && aside.answer}<ReplyMedia items={stripMedia(aside.answer, [])} {chat} />{/if}
+        {#if sentChips}{@render sentChips(sentOf(aside.tools ?? []))}{/if}
+        {#if changes && !asking}{@render changes(turnChanges(aside.tools ?? []), `aside:${chat}:${aside.seq}`)}{/if}
       {:else if asking}
         <span class="as-thinking"><i></i><i></i><i></i></span>
         <!-- Item 1283: a slow start says what it waits on. -->
@@ -248,7 +283,8 @@
           {#if !asking}<button class="as-btn" disabled={sending} onclick={() => void askAgain(aside!.question)}>Ask again</button>{/if}
           {#if aside.error}<small>{aside.error}</small>{/if}
         </div>
-      {:else if aside.state === "failed"}<p class="as-problem">{aside.error ?? "The aside failed."}</p>{/if}
+      {:else if aside.state === "failed" && !(aside.limit && limitCard)}<p class="as-problem">{aside.error ?? "The aside failed."}</p>{/if}
+      {#if limitCard && aside.limit && !asking}{@render limitCard()}{/if}
       <!-- Item 1265: where a pinned aside branched, when it matters. -->
       {#if aside.midTurn}<p class="as-tip" data-aside-tip="mid-turn">{MID_TURN_TIP}</p>{/if}
       {#if aside.notice}<p class="as-tip" data-aside-tip="notice">{aside.notice}</p>{/if}
@@ -258,6 +294,9 @@
           <span class="as-grow"></span>
           <button class="as-btn" onclick={onstop}>Stop</button>
         {:else if aside.answer}
+          <!-- Item 1297c: the line under a chat's reply — model · tokens · $ · helpers. -->
+          {@const line = asideReplyLine(aside.figures)}
+          {#if line}<span class="as-line" data-aside-line>{line}</span>{/if}
           <span class="as-grow"></span>
           <button
             class="as-btn icon"
@@ -272,6 +311,7 @@
       {#if !asking && menuFor === "now"}{@render menu("now", aside.question)}{/if}
     </div>
   {/if}
+  {#if budget}{@render budget()}{/if}
   {#if batches.length > 0}<BatchRows runs={batches} onstop={onbatchstop} />{/if}
   {#if pending}{@render pending()}{/if}
   <textarea
@@ -312,7 +352,10 @@
             {/if}
           {/each}
           {#if media}<ReplyMedia items={stripMedia(p.answer, [])} {chat} />{/if}
+          {#if sentChips}{@render sentChips(sentOf(p.tools ?? []))}{/if}
+          {#if changes}{@render changes(turnChanges(p.tools ?? []), `aside-past:${chat}:${i}`)}{/if}
           <div class="as-actions">
+            {#if asideReplyLine(p.figures)}<span class="as-line" data-aside-line>{asideReplyLine(p.figures)}</span>{/if}
             <span class="as-grow"></span>
             <button class="as-btn icon" aria-label={copiedQ === `a${i}` ? "Copied" : "Copy the answer"} onclick={() => copyWith(`a${i}`, p.answer)}
               >{@html copyIconSvg(copiedQ === `a${i}`, 20)}</button
@@ -327,6 +370,30 @@
 {/if}
 
 <style>
+  /* Item 1297c: the title row holds the thread's context dial at its right, as the chat's header does. */
+  .as-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .as-head .as-title {
+    flex: 1;
+    min-width: 0;
+  }
+  .as-dial {
+    display: inline-grid;
+    place-items: center;
+  }
+  /* Item 1297c: the line under a chat's reply (Remote.svelte's `.reply-line`): small, dim, one line. */
+  .as-line {
+    font-size: 12px;
+    color: var(--dim);
+    font-variant-numeric: tabular-nums;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .as-cache {
     font-size: 12px;
     color: var(--dim);

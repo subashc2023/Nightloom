@@ -35,7 +35,10 @@ import { layout } from "./layout.svelte";
 import * as api from "./api";
 import { reloadOpen } from "./state/sessions.svelte";
 import { pastOf } from "./asideHistory.svelte";
-import { phoneAsideEnd } from "./asidePhone"; // Items 1201 + 1228: an aside's end (and its calls), for the phone
+import { phoneAsideEnd, phoneAsideFigures, type PhoneAsideEnd } from "./asidePhone"; // Items 1201 + 1228: an aside's end (and its calls), for the phone
+// Item 1297c: the phone aside's limit card — Continue as the Mac's card does it (item 1290).
+import { asideResumeClick, asideResumeOf, continueAsideAfterLimit } from "./state/resumes.svelte";
+import { resumeDelayMs } from "./limit";
 import { storeSegs } from "./asides"; // Item 1201: an aside's calls, for the phone's rows
 import {
   app,
@@ -868,7 +871,9 @@ export async function runProject(p: ProjectOp): Promise<unknown> {
 
 /** `remote-aside`'s body: a question (`POST …/aside`), or a stop of the
  *  exchange numbered `cancel` (`POST …/aside/cancel {seq}`). */
-export type AsideOp = { text: string; thread?: number | null } | { cancel: number };
+export type AsideOp =
+  | { text: string; thread?: number | null; continue_limit?: boolean }
+  | { cancel: number };
 
 /** The 202's body: the chat, the thread asked in, and the exchange's
  *  number, which its `aside-event`s carry (`null` for a stop). */
@@ -882,10 +887,7 @@ export interface AsideStarted {
  *  `remote.rs` from the backend's `aside-delta` (no `chat`: the backend
  *  does not know it); `done` and `error` are told from here when an
  *  exchange the phone asked ends. */
-export type AsideEvent =
-  | { kind: "delta"; seq: number; text: string }
-  | { kind: "done"; chat: string; thread: number; seq: number; answer: string; is_error: false; cost_usd: null; segs?: unknown[] }
-  | { kind: "error"; chat: string; thread: number; seq: number; error: string; answer: string; cancelled: boolean; segs?: unknown[] };
+export type AsideEvent = { kind: "delta"; seq: number; text: string } | PhoneAsideEnd;
 
 /** One exchange as `GET /api/chats/{id}/asides` lists it, newest last:
  *  the closed threads' (Past) first, then the open cards'. */
@@ -905,6 +907,12 @@ export interface AsideRow {
   at: string | null;
   /** Item 1201: the answer's thinking and calls, in the store's shape (`storeSegs`), for the phone's rows. */
   segs?: unknown[];
+  /** Item 1297c: the answer's figures (`phoneAsideFigures`), for the phone's reply line. */
+  model?: string;
+  usage?: { input_tokens: number; output_tokens: number; cache_read_tokens?: number };
+  added?: number;
+  context?: number;
+  helpers?: import("./helperSpend").HelperRun[];
 }
 
 const stillAsking = (t: AsideTurn): boolean => t.answer === null && t.error === null && !t.cancelled;
@@ -947,8 +955,10 @@ function endOf(chat: string, thread: number, seq: number): AsideEvent {
   const t = asidesOf(chat)
     .find((a) => a.id === thread)
     ?.turns.find((u) => u.seq === seq);
-  // Item 1228: one reading for the phone's asides and the Mac's own (`asidePhone.ts`).
-  return phoneAsideEnd(chat, thread, seq, t ?? null);
+  // Item 1228: one reading for the phone's asides and the Mac's own (`asidePhone.ts`). Item 1297c: with when the
+  // thread's own entry continues it after a limit, so the phone's card says "Set for …".
+  const a = asidesOf(chat).find((x) => x.id === thread);
+  return phoneAsideEnd(chat, thread, seq, t ?? null, a ? (asideResumeOf(a)?.at ?? null) : null);
 }
 
 /**
@@ -976,6 +986,7 @@ export async function runAsideOp(
     dismissAside(a);
     return { chat, thread: a.id, seq: null };
   }
+  if (op.continue_limit) return continueAsideOp(chat, project, op.thread ?? null, tell);
   const text = (op.text ?? "").trim();
   if (!text) throw new Error("an aside needs a question");
   await ensureChat(chat, project);
@@ -1007,6 +1018,42 @@ export async function runAsideOp(
   const end = () => tell(endOf(here, thread, seq));
   void pending.then(end, end);
   return { chat: here, thread, seq };
+}
+
+/**
+ * Item 1297c: the phone aside's limit card's Continue — the Mac's own (item 1290, `continueAsideAfterLimit`): the
+ * pause's continue message as thread `thread`'s next message, in its own session; never his question again. Before
+ * the window resets it is held for the reset instead (the thread's entry, item 1287 — what Continue early does on the
+ * Mac's card too), answered with `seq: null`.
+ */
+async function continueAsideOp(chat: string, project: string | null, thread: number | null, tell: (e: AsideEvent) => void): Promise<AsideStarted> {
+  if (thread === null) throw new Error("Continue needs the aside's thread");
+  await ensureChat(chat, project);
+  await settleEngine();
+  if (app.connection?.engine !== "claude-code") throw new Error("an aside continues on the Claude Code engine — switch the Mac to it first");
+  const here = app.activeSessionId ?? chat;
+  const a = app.asides.find((x) => x.id === thread);
+  if (!a) throw new Error("that aside is not open on the Mac");
+  if (asideAsking(a)) throw new Error("that aside is answering already");
+  const last = a.turns[a.turns.length - 1];
+  const p = last?.limit;
+  if (!p) throw new Error("the usage limit did not stop that aside's last answer");
+  if (resumeDelayMs(p) > 0) {
+    // Early: held for the reset, as the thread's own entry (Cancel on the Mac's card takes it back).
+    if (asideResumeOf(a)?.at == null) asideResumeClick(a);
+    return { chat: here, thread: a.id, seq: null };
+  }
+  const before = newestSeq(app.asides);
+  const pending = continueAsideAfterLimit(a, p);
+  const opened = openedSince(app.asides, before);
+  if (!opened) {
+    await pending;
+    throw new Error("the Mac did not continue the aside");
+  }
+  const seq = opened.turn.seq;
+  const end = () => tell(endOf(here, opened.thread.id, seq));
+  void pending.then(end, end);
+  return { chat: here, thread: opened.thread.id, seq };
 }
 
 /** Item 1201: a row's kept segments (none for a text-only answer). */
@@ -1057,6 +1104,8 @@ export function asideRows(chat: string): AsideRow[] {
         asking: i === a.turns.length - 1 && stillAsking(t),
         at: null,
         ...(t.answer === null ? {} : rowSegs(t.segments, t.answer)),
+        // Item 1297c: its figures, for the reply line under it on the phone.
+        ...phoneAsideFigures(t),
       })),
     );
   return [...past, ...open];

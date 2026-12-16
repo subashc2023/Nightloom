@@ -1459,6 +1459,11 @@ impl ServeHost {
     async fn ask_aside(&self, chat: &str, req: AsideRequest) -> Result<AsideStarted, String> {
         use crate::aside_store::{self, AwayThread, AwayTurn};
         req.check()?;
+        // Item 1297c: a limit card's Continue is the Mac's (its limit entry);
+        // this server's asides never end on one.
+        if req.continue_limit {
+            return Err("Continue on an aside the usage limit stopped runs on the Mac".into());
+        }
         let me = self.me.upgrade().ok_or("the host is shutting down")?;
         let (project, path) = self.locate(chat)?;
         let load = path.clone();
@@ -1957,7 +1962,7 @@ impl ServeHost {
         // its place, and the branch point of a thread opened mid-turn.
         let notice = end.pinned.as_ref().and_then(|p| p.notice.clone());
         let mid_turn = end.pinned.as_ref().is_some_and(|p| p.mid_turn);
-        let event = match &end.error {
+        let mut event = match &end.error {
             None => serde_json::json!({
                 "kind": "done", "chat": chat, "thread": thread, "seq": seq,
                 "answer": end.answer, "is_error": false, "cost_usd": null,
@@ -1969,6 +1974,31 @@ impl ServeHost {
                 "segs": end.segs, "notice": notice, "mid_turn": mid_turn,
             }),
         };
+        // Item 1297c: the answer's figures, for the phone's reply line and
+        // context dial (the Mac's `phoneAsideFigures`): model, tokens, what
+        // the answer itself cost, the thread's context.
+        if let (Some(o), Some(obj)) = (&end.outcome, event.as_object_mut()) {
+            if let Some(m) = &o.model {
+                obj.insert("model".into(), serde_json::json!(m));
+            }
+            obj.insert(
+                "usage".into(),
+                serde_json::json!({
+                    "input_tokens": o.usage.input_tokens,
+                    "output_tokens": o.usage.output_tokens,
+                    "cache_read_tokens": o.usage.cache_read_tokens.unwrap_or(0),
+                }),
+            );
+            if let Some(c) = o.cost_usd {
+                obj.insert("added".into(), serde_json::json!(c));
+            }
+            if let Some(u) = o.last_round {
+                obj.insert(
+                    "context".into(),
+                    serde_json::json!(u.input_tokens + u.output_tokens),
+                );
+            }
+        }
         self.emit("aside-event", event.to_string());
     }
 
@@ -6285,6 +6315,9 @@ mod aside_away_tests {
         assert_eq!(end["kind"], "done", "{end}");
         assert_eq!(end["answer"], "hi from the stand-in");
         assert_eq!(deltas, "hi from the stand-in");
+        // Item 1297c: the answer's figures ride its end (the phone's reply line).
+        assert_eq!(end["usage"]["output_tokens"], 2, "{end}");
+        assert_eq!(end["usage"]["input_tokens"], 3, "{end}");
 
         // It forked a copy of the Mac's session, rewritten for this
         // server's folder — saved now, the thread's own session (item
