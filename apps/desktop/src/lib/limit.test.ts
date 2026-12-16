@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RESUME_MARGIN_MS, limitPauseFrom, pauseLabel, resetLabel, resumeDelayMs, resumeMessage } from "./limit";
+import { RESUME_MARGIN_MS, limitPauseFrom, limitSentence, pauseLabel, resetLabel, resumeDelayMs, resumeMessage, untilReset } from "./limit";
 
 // Item 611b: the reset reads 12-hour AM/PM whatever the locale (was "02:05 PM" / "14:05").
 describe("resetLabel (item 611b)", () => {
@@ -71,5 +71,22 @@ describe("the limit pause (backlog 164)", () => {
     expect(resumeMessage({ subagents: [], agents: [agents[0]] })).toContain(
       " One subagent stopped on the limit before returning: `a1` (law scan; spawned by `toolu_a`). Resume it with",
     );
+  });
+});
+
+describe("the card's sentence and countdown (item 1294)", () => {
+  const resetsAtMs = new Date(2026, 11, 15, 3, 10).getTime();
+  const text = "You've hit your 5-hour limit · resets 3:10am (America/Los_Angeles)";
+  it("keeps the CLI's sentence until the reset, then says when it reset instead of quoting a passed time", () => {
+    expect(limitSentence({ resetsAtMs, window: "five_hour", text }, resetsAtMs - 60_000)).toBe(text);
+    expect(limitSentence({ resetsAtMs, window: "five_hour", text }, resetsAtMs + RESUME_MARGIN_MS + 11 * 3600_000)).toBe("The window reset at 3:10 AM.");
+    expect(limitSentence({ resetsAtMs: null, window: null, text }, resetsAtMs + 3600_000)).toBe(text);
+    expect(limitSentence({ resetsAtMs, window: "asked", text: "x" }, resetsAtMs + 3600_000)).toBe("x");
+  });
+  it("counts down to the reset", () => {
+    expect(untilReset({ resetsAtMs }, resetsAtMs - (3600 + 47 * 60 + 12) * 1000)).toBe("1:47:12");
+    expect(untilReset({ resetsAtMs }, resetsAtMs - 245_000)).toBe("4:05");
+    expect(untilReset({ resetsAtMs }, resetsAtMs)).toBe("");
+    expect(untilReset({ resetsAtMs: null }, resetsAtMs)).toBe("");
   });
 });
