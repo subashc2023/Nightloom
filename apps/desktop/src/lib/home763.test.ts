@@ -94,7 +94,7 @@ describe("the hand-off divider (H3)", () => {
     expect(hs[0]).toMatchObject({ index: 2, context: 212345, reason: "soft", brief: "Carry on with the scan." });
   });
   it("says what happened in one line, and a two-line tooltip", () => {
-    expect(handOffLine({ context: 212345, at: at(2026, 11, 17, 4, 12) })).toBe("Handed off in place · 212k → fresh · 4:12 AM");
+    expect(handOffLine({ context: 212345, at: at(2026, 11, 17, 4, 12) }, new Date(2026, 10, 17, 9))).toBe("Handed off in place · 212k → fresh · 4:12 AM");
     const t = handOffTip({ context: 212345, reason: "hard" });
     expect(t.split("\n")).toHaveLength(2);
     expect(t.startsWith("212k")).toBe(true);

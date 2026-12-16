@@ -26,7 +26,7 @@ describe("the divider's line", () => {
     const [fly] = handOffsOf([sess("a"), comp("a", "fly")]);
     expect(click.trigger).toBe("click");
     expect(handOffLine(click)).toMatch(/^Compacted · 212k → summary · /);
-    expect(handOffLine(cold)).toMatch(/^Compacted automatically while idle · 212k → summary · \d{1,2}:\d{2} [AP]M$/);
+    expect(handOffLine(cold, new Date(at))).toMatch(/^Compacted automatically while idle · 212k → summary · \d{1,2}:\d{2} [AP]M$/);
     expect(handOffLine(fly)).toMatch(/^Compacted automatically while your Mac was closed · 212k → summary · /);
   });
 
