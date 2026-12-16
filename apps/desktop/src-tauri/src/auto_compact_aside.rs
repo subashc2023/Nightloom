@@ -194,26 +194,50 @@ fn facts_of(
     let warm = holder.0.status(key, Some(&t.dir), policy, now);
     // Item 1293: its pings on disk too (a relaunch forgets them).
     let touched_ms = crate::auto_compact::touched(warm.touched_ms, &t.dir, &t.reply);
+    facts_for(
+        &t.chat_dir,
+        t.reply,
+        touched_ms,
+        warm.scheduled,
+        running(key),
+        ThreadFile::load(&t.dir).tried_reply_ms == Some(t.reply.sent_ms),
+        tuning::load(nightloom_service::project::config_dir().as_deref())
+            .floor_for(t.model.as_deref()),
+    )
+}
+
+/// The aside's facts from its chat's `ask/<id>` folder `chat_dir` (what
+/// the chat says of all its asides) and what this tick read of the thread.
+fn facts_for(
+    chat_dir: &Path,
+    reply: Reply,
+    touched_ms: Option<i64>,
+    kept_warm: bool,
+    busy: bool,
+    tried: bool,
+    floor: Option<u64>,
+) -> Facts {
     Facts {
         on: true,
         // His "never auto-compact this chat" covers its asides.
-        never: ChatFile::load(&t.chat_dir).never,
-        // An aside never hands off (item 1277).
-        handed_off: false,
+        never: ChatFile::load(chat_dir).never,
+        // Item 1324 (his rule 2026-12-16: never compact a chat that has
+        // been handed off): an aside never hands off itself (item 1277),
+        // but its chat's hand-off covers it — ~~`false` always~~.
+        handed_off: keep_warm::handed_off_once(chat_dir),
         claude_code: true,
         // Read from the chat's log at the attempt ([`compact`]): a private
         // chat's aside is refused there, before anything is asked.
         ordinary: true,
-        reply: Some(t.reply),
+        reply: Some(reply),
         touched_ms,
-        kept_warm: warm.scheduled,
-        busy: running(key),
+        kept_warm,
+        busy,
         // A question queued in an aside waits only behind a running one,
         // and a running one is not remembered ([`sent`]).
         queued: false,
-        tried: ThreadFile::load(&t.dir).tried_reply_ms == Some(t.reply.sent_ms),
-        floor: tuning::load(nightloom_service::project::config_dir().as_deref())
-            .floor_for(t.model.as_deref()),
+        tried,
+        floor,
     }
 }
 
@@ -521,4 +545,54 @@ pub async fn aside_compact_state(
     tokio::task::spawn_blocking(move || aside_compact::view(&ThreadFile::load(&dir)))
         .await
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod handed_off_1324 {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "nl-1324-{name}-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// An aside over its floor whose cache is about to go cold.
+    fn facts(chat_dir: &Path, now: i64) -> Facts {
+        let reply = Reply {
+            sent_ms: now - 58 * 60_000,
+            context: 300_000,
+            one_hour: true,
+        };
+        facts_for(chat_dir, reply, None, false, false, false, Some(175_000))
+    }
+
+    #[test]
+    fn an_aside_of_a_handed_off_chat_is_never_compacted() {
+        let now = 1_800_000_000_000;
+        let d = dir("handed");
+        std::fs::write(d.join(keep_warm::HANDOFF_FILE), "{\"ms\":1}").unwrap();
+        let f = facts(&d, now);
+        assert!(f.handed_off);
+        assert_eq!(
+            auto_compact::decide(&f, now),
+            Decision::No(auto_compact::Why::HandedOff)
+        );
+        assert!(!auto_compact::will_compact(&f, now));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_aside_of_a_chat_not_handed_off_still_compacts() {
+        let now = 1_800_000_000_000;
+        let d = dir("live");
+        let f = facts(&d, now);
+        assert!(!f.handed_off);
+        assert_eq!(auto_compact::decide(&f, now), Decision::Compact);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
