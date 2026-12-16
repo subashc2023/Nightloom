@@ -110,6 +110,27 @@ fn emit(app: &AppHandle, chat: &str, thread: Option<&str>, offer: Option<Offer>)
     );
 }
 
+/// Item 1299: a pinned aside's automatic compaction is being written for `chat` / `thread` (`on`), or has ended
+/// (`!on`, whatever came of it): the window holds a Send in its queue meanwhile. Not for this module's own summary:
+/// it is made unseen in the background and a send is meant to cancel it (see the module doc).
+#[derive(Debug, Clone, Serialize)]
+struct HoldEvent {
+    chat: String,
+    thread: Option<String>,
+    on: bool,
+}
+
+pub(crate) fn emit_hold(app: &AppHandle, chat: &str, thread: Option<&str>, on: bool) {
+    let _ = app.emit(
+        "compact-hold",
+        HoldEvent {
+            chat: chat.into(),
+            thread: thread.map(str::to_string),
+            on,
+        },
+    );
+}
+
 /// The `(chat, thread)` a key names: an aside's key is the keep-warm one.
 fn names(job: &Job, key: &str) -> (String, Option<String>) {
     match job {

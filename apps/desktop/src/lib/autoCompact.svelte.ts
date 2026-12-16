@@ -18,6 +18,7 @@ import { asideCompactToast, asideUndoToast, autoCompactNotice, waitingChats } fr
 import { listen } from "@tauri-apps/api/event";
 import { listenBusySwap } from "./busySwap.svelte";
 import { drafts } from "./drafts.svelte";
+import { listenCompactHold } from "./compactHold.svelte";
 import { scheduled } from "./scheduled.svelte";
 import { resumes } from "./state/resumes.svelte";
 import { chatName } from "./notify";
@@ -59,6 +60,8 @@ export function startAutoCompactNotices(): void {
   void listenAsideCompact();
   // Item 1271: the busy-stretch cards.
   void listenBusySwap();
+  // Item 1299: a send waits while a compaction is being written.
+  void listenCompactHold();
 }
 
 let asideListening = false;
