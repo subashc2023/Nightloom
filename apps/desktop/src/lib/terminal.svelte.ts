@@ -592,6 +592,26 @@ function saveAgentTabs(): void {
   }
 }
 
+/**
+ * Item 1275's follow-up: the open Agent commands tabs, told to the app once
+ * per change (a restore opens several in one go), so a chat's `terminals`
+ * lists them and `read_terminal` reads a chat's recorded shell calls.
+ */
+let agentSyncQueued = false;
+export function syncAgentTabs(): void {
+  if (agentSyncQueued) return;
+  agentSyncQueued = true;
+  queueMicrotask(() => {
+    agentSyncQueued = false;
+    const tabs = term.shells.filter((s) => s.agentChat).map((s) => ({ chat: s.agentChat!, cwd: s.cwd }));
+    try {
+      void Promise.resolve(api.terminalAgentTabs(tabs)).catch(() => {});
+    } catch {
+      /* no app behind the window (a test's mock) */
+    }
+  });
+}
+
 /** The chat a pane shows now. */
 export function chatOfPane(pane: string | null | undefined): string | null {
   const p = app.tabs.panes.find((x) => x.id === pane);
@@ -633,6 +653,7 @@ export function openAgentTab(chat: string, pane?: string | null, front = true, s
   // The restore passes false: a save part way through would overwrite the
   // entries of the docks it has not reached.
   if (save) saveAgentTabs();
+  syncAgentTabs();
   return term.shells.find((s) => s.id === row.id)!;
 }
 
@@ -742,6 +763,7 @@ export function closeShell(id: number): void {
   // Gone with its pane (a project switch) it is still wanted on the way back.
   if (gone.agentChat) {
     if (app.tabs.panes.some((p) => p.id === pane)) saveAgentTabs();
+    syncAgentTabs();
   } else void api.terminalClose(id).catch(() => {});
   // Nothing is asked (blocker 041), but nothing goes half-way unsaid either.
   if (gone.run && !runEnded(gone)) addToast(`Closed "${gone.run.title}" while it ran: it was ended, and nothing was sent to the chat.`);

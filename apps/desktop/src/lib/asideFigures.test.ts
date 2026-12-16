@@ -134,11 +134,20 @@ describe("the dial's figure for an old and a new aside (639)", () => {
     expect(f.used).toBe(180_000 + thread);
   });
 
-  it("falls back to the thread alone, marked a floor, when the chat has no reading — never null", () => {
-    const f = asideFigures(old(), Date.now(), null);
-    expect(f.estimated).toBe("thread");
-    expect(f.used).toBe(threadTokens(old()));
-    expect(f.used).toBeGreaterThan(0);
+  // ~~"falls back to the thread alone, marked a floor"~~ — item 1300: the thread alone read "~15k" after a
+  // compaction (his "this has to be a lie"); it is now the measured prefix plus the thread, or no figure.
+  it("with no chat reading, adds the measured fixed prefix to the thread (item 1300)", () => {
+    const p = { tokens: 38_000, from: "this chat's first reply" };
+    const f = asideFigures(old(), Date.now(), null, p);
+    expect(f.estimated).toBe("prefix");
+    expect(f.used).toBe(38_000 + threadTokens(old()));
+    expect(f.prefix).toEqual(p);
+  });
+
+  it("with no reading anywhere, draws no figure — measured on the next reply (item 1300)", () => {
+    const f = asideFigures(old(), Date.now(), null, null);
+    expect(f.estimated).toBe("pending");
+    expect(f.used).toBeNull();
   });
 
   it("reads a new aside's own usage exactly, whatever the chat's reading", () => {

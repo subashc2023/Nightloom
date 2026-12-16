@@ -19,6 +19,34 @@ const segs: Segment[] = [
   { kind: "text", text: "Then." },
 ];
 
+describe("1296: an exchange refused because Claude Code is signed out", () => {
+  const why = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login`";
+  it("is the chat's signed-out stand-in, once — no answer text, no error note", () => {
+    for (const t of [
+      turn({ partial: why, answer: why, error: why, signedOut: true, segments: [{ kind: "text", text: why }], usage: { input_tokens: 0, output_tokens: 0 } }),
+      // Kept before the mark: its error in the CLI's sign-in words, no output.
+      turn({ partial: why, answer: why, error: why }),
+    ]) {
+      const ev = asideEvents({ turns: [t] });
+      expect(ev.events.map((e) => e.event)).toEqual(["user_message", "assistant_message"]);
+      const a = ev.events[1]!;
+      if (a.event !== "assistant_message") throw new Error("not a reply");
+      expect(a.stop_reason).toBe(`error: signed out: ${why}`);
+      expect(a.blocks).toEqual([{ type: "text", text: `No reply: ${why}` }]);
+      expect(ev.notes.size).toBe(0);
+    }
+  });
+  it("a stopped exchange or one with output is not", () => {
+    expect(asideEvents({ turns: [turn({ answer: why, partial: why, error: why, cancelled: true })] }).notes.size).toBe(1);
+    const said = asideEvents({ turns: [turn({ answer: "x", partial: "x", error: why, usage: { input_tokens: 5, output_tokens: 3 } })] });
+    const a = said.events[1]!;
+    if (a.event !== "assistant_message") throw new Error("not a reply");
+    // Item 1297 #3: an answer that ended on an error says so in its footer, as the chat's does (not the signed-out card).
+    expect(a.stop_reason).toBe(`error: ${why}`);
+    expect(a.blocks).toEqual([{ type: "text", text: "x" }]);
+  });
+});
+
 describe("674: an aside's exchanges as the chat's events", () => {
   it("a settled exchange is his message, then the reply with its thinking, text and calls in order", () => {
     const t = turn({ seq: 7, question: "why?", partial: "First.Then.", answer: "First.Then.", segments: segs, model: "opus", usage: { input_tokens: 10, output_tokens: 4, cache_read_tokens: 8 }, at: "2026-11-12T01:00:10.000Z", tookMs: 10_000 });
@@ -71,10 +99,22 @@ describe("674: an aside's exchanges as the chat's events", () => {
     expect(asideLive({ turns: [turn({ partial: "half", cancelled: true })] })).toBeNull();
   });
 
-  it("an error with no answer is noted under his question", () => {
+  // ~~"an error with no answer is noted under his question"~~ (2026-12-15, item 1297 #2: the chat's stand-in instead).
+  it("an error with no answer is Nightloom's stand-in reply, as the chat's (361/407), with no note", () => {
     const ev = asideEvents({ turns: [turn({ error: "usage limit reached" })] });
-    expect(ev.events).toHaveLength(1);
-    expect(ev.notes.get(0)).toEqual([{ kind: "error", text: "usage limit reached" }]);
+    expect(ev.events).toHaveLength(2);
+    expect(ev.events[1]).toMatchObject({ event: "assistant_message", blocks: [{ type: "text", text: "No reply: usage limit reached" }], stop_reason: "error: usage limit reached", usage: { input_tokens: 0, output_tokens: 0 } });
+    expect(ev.notes.size).toBe(0);
+    // Stopped before a word: the chat's "Stopped before any reply arrived."
+    const stopped = asideEvents({ turns: [turn({ cancelled: true })] });
+    expect(stopped.events[1]).toMatchObject({ blocks: [{ type: "text", text: "Stopped before any reply arrived." }], stop_reason: "stopped" });
+    expect(stopped.notes.size).toBe(0);
+  });
+
+  it("1297 #3: an answer that ended on an error carries it as its stop reason, not a red note", () => {
+    const ev = asideEvents({ turns: [turn({ partial: "half", answer: "half", error: "API Error: 529 overloaded", usage: { input_tokens: 5, output_tokens: 2 } })] });
+    expect(ev.events[1]).toMatchObject({ event: "assistant_message", stop_reason: "error: API Error: 529 overloaded" });
+    expect(ev.notes.size).toBe(0);
   });
 
   it("his attachments: images with bytes in the bubble, the rest as chips", () => {

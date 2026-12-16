@@ -103,9 +103,26 @@ pub struct Attach {
     /// The secrets he typed in this chat (item 766): the helper's live
     /// rows are scrubbed of them as the main stream is.
     pub scrub: crate::secret::Scrub,
+    /// Item 1275: the app's preview socket, for `terminals` and
+    /// `read_terminal` (his terminal tabs, read-only) beside `ask_engine`.
+    /// `None`: no socket, or a chat that writes nothing (incognito,
+    /// ephemeral), which promised to know nothing of his.
+    pub terminals: Option<PathBuf>,
 }
 
 impl Attach {
+    /// The server's arguments for `serve`: `--mcp-serve --ask-engine
+    /// <json>`, then `--preview <socket>` when the chat reads his terminal
+    /// tabs (item 1275).
+    fn args_for(&self, serve: &AskEngineServe) -> Vec<String> {
+        let mut args = serve.server_args();
+        if let Some(sock) = &self.terminals {
+            args.push("--preview".into());
+            args.push(sock.to_string_lossy().into_owned());
+        }
+        args
+    }
+
     /// The Codex thread's `config` entry, under the key [`CODEX_KEY`]
     /// (dotted, so his own `mcp_servers` stay). `asks`: the thread's
     /// approval policy puts calls to him. Measured 2026-12-11 (0.173.0):
@@ -117,7 +134,7 @@ impl Attach {
     pub fn codex_entry(&self, asks: bool) -> Value {
         let mut e = json!({
             "command": self.command,
-            "args": self.serve.server_args(),
+            "args": self.args_for(&self.serve),
             "tool_timeout_sec": TOOL_TIMEOUT_S,
         });
         if !asks {
@@ -143,10 +160,21 @@ impl Attach {
         json!([{
             "name": crate::mcp_server::SERVER_NAME,
             "command": self.command,
-            "args": serve.server_args(),
+            "args": self.args_for(&serve),
             "env": [],
         }])
     }
+}
+
+/// Item 1275: whether an MCP call Codex or agy asks about is one of
+/// Nightloom's own read-only tools (the terminal readers, a poll): it reads
+/// and changes nothing, as a Claude chat's table classes it
+/// ([`crate::mcp_server::effect_of`]), so it runs without a card.
+pub fn is_own_read(server: Option<&str>, tool: Option<&str>) -> bool {
+    server == Some(crate::mcp_server::SERVER_NAME)
+        && tool.is_some_and(|t| {
+            crate::mcp_server::effect_of(&crate::mcp_server::mcp_name(t)) == Effect::ReadOnly
+        })
 }
 
 /// The key a Codex thread's `config` carries the server under.
@@ -682,6 +710,7 @@ mod tests {
                 poll: false,
             },
             scrub: Default::default(),
+            terminals: None,
         };
         assert_eq!(
             a.codex_entry(false)["default_tools_approval_mode"],
@@ -705,6 +734,48 @@ mod tests {
             AskEngineServe::parse(a.codex_entry(true)["args"][2].as_str().unwrap()).unwrap();
         assert_eq!(codex.wall_s, None);
         assert!(!codex.poll);
+        // Item 1275: no socket, no `--preview`; with one, both entries
+        // carry it after the chat's argument.
+        assert!(
+            !a.codex_entry(true)["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "--preview")
+        );
+        let t = Attach {
+            terminals: Some("/s.sock".into()),
+            ..a.clone()
+        };
+        for args in [&t.codex_entry(true)["args"], &t.acp_servers()[0]["args"]] {
+            let args: Vec<&str> = args
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+            assert_eq!(args[3..], ["--preview", "/s.sock"]);
+        }
+    }
+
+    /// Item 1275: the terminal readers run without a card on both engines;
+    /// `ask_engine` and another server's tool of the same name still ask.
+    #[test]
+    fn only_nightlooms_own_reads_skip_the_card() {
+        for tool in [
+            crate::terminal_read::LIST_TOOL,
+            crate::terminal_read::READ_TOOL,
+        ] {
+            assert!(is_own_read(Some("nightloom"), Some(tool)));
+            assert!(!is_own_read(Some("docs"), Some(tool)));
+            let call = json!({"name": "call_mcp_tool", "rawInput": {"ServerName": "nightloom",
+                "ToolName": tool, "Arguments": {}}});
+            assert!(crate::gemini::translate::own_read(&call));
+        }
+        assert!(!is_own_read(Some("nightloom"), Some(TOOL_NAME)));
+        assert!(!is_own_read(Some("nightloom"), None));
+        let call = json!({"rawInput": {"ServerName": "nightloom", "ToolName": TOOL_NAME}});
+        assert!(!crate::gemini::translate::own_read(&call));
     }
 
     #[tokio::test]

@@ -85,6 +85,12 @@ pub(crate) struct AsideResult {
     /// reply's does. Empty when none ran.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     helpers: Vec<nightloom_core::HelperRun>,
+    /// Item 1296: Claude Code refused the answer because it is signed out
+    /// (backlog 409's mark, `AgentOutcome::signed_out`): the window draws
+    /// the chat's signed-out notice (Sign in, Retry) instead of the CLI's
+    /// sentence twice. Claude Code asides only.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    signed_out: bool,
 }
 
 /// A piece of an aside's answer as it streams (nightshift backlog 128):
@@ -1207,6 +1213,7 @@ pub(crate) async fn ask_aside(
         codex_limit: None,
         tool_images: outcome.tool_images,
         pin: pin_out,
+        signed_out: outcome.signed_out,
     })
 }
 
@@ -2153,6 +2160,7 @@ async fn ask_codex(
     };
     Ok(AsideResult {
         helpers,
+        signed_out: false,
         answer,
         cost_usd: None,
         cache_read: 0,
@@ -2315,6 +2323,7 @@ async fn ask_gemini(
     };
     Ok(AsideResult {
         helpers,
+        signed_out: false,
         answer,
         cost_usd: None,
         cache_read: 0,

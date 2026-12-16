@@ -137,6 +137,9 @@
   /** Item 515: a file card's badge on the phone, as the Mac's. */
   const fileBadgeOf = (name: string) => extOf(name).slice(0, 5).toUpperCase() || "FILE";
   import { sentExt, type SentFile } from "../lib/sentFiles";
+  // Item 1263: a sent spreadsheet draws as the Mac's sheet card (asides mirror the chat).
+  import SheetCard from "../lib/SheetCard.svelte";
+  import { sheetKind } from "../lib/sheetRead";
   import { codeBlocks } from "./codeBlocks";
   // Item 770: a page a reply wrote, drawn where its block stands (a settled reply; a live one says it is coming).
   import { replyPages } from "../lib/replyPages";
@@ -194,6 +197,8 @@
   import NightshiftSheet from "./NightshiftSheet.svelte";
   import FeedbackSheet from "./FeedbackSheet.svelte";
   import AsideSheet from "./AsideSheet.svelte";
+  import BackgroundWait from "../lib/BackgroundWait.svelte"; // Item 1285: the Mac's background-step card.
+  import { liveGrowth, phoneBgWait } from "./bgWaitPhone";
   import PendingPhone from "./PendingPhone.svelte";
   import BatchRows from "./BatchRows.svelte";
   import { asideRunsOf, runsFor, type BatchRun } from "../lib/batchRun";
@@ -230,7 +235,7 @@
   import { UNFILED, lastActive as chatWhen, projectSummaries, recentRows } from "./recents";
   import ProjectsSheet from "./ProjectsSheet.svelte";
   // Item 572 (Filament IV stage 11): the phone's own look, the context dial.
-  import { applyLook, cacheLeft, contextLine, hostLook, kTokens, loadLook, saveLook, type Look } from "./look";
+  import { applyLook, cacheLeft, contextLine, hostLook, kTokens, loadLook, saveLook, type ContextLine, type Look } from "./look";
   // Wave O: the cache chip's price and tooltip, as the Mac's.
   import { newestReply, phoneCache } from "./cacheChip";
   import { phoneCarryTokens } from "../lib/asideCarry";
@@ -238,6 +243,7 @@
   import { draftSendTokens } from "../lib/draftCost";
   import type { CacheRatesWire } from "../lib/cachePrice";
   import ContextDial from "../lib/ContextDial.svelte";
+  import { fixedPrefixOf, MEASURED_NEXT, rememberPrefix } from "../lib/prefixEstimate";
   import ProjectPage from "./ProjectPage.svelte";
   import {
     PROBE_MS,
@@ -860,7 +866,11 @@
   });
   /** The header's context line: the newest reply's prompt size and the
    *  cache's time left, from the chat's own log. */
-  const ctxLine = $derived(chatId ? contextLine(events, liveFlags(events)) : { used: null, warmUntil: null });
+  const ctxLine = $derived<ContextLine>(chatId ? contextLine(events, liveFlags(events), chatId) : { used: null, warmUntil: null });
+  // Item 1300: keep the open chat's measured fixed prefix, for a compacted chat with none of its own.
+  $effect(() => {
+    if (chatId) rememberPrefix(chatId, fixedPrefixOf(events));
+  });
   /** Item 786: the desktop's reckoning of the open chat's cache (its
    *  reply, keep-warm pings, asides' reads), when it has told one; the
    *  later of it and the log's reply. */
@@ -936,6 +946,28 @@
     return null;
   });
   const fiveHour = $derived(usage?.plan.five_hour ?? null);
+  // Item 1285: a background step the live reply (or the aside's answer) waits on, once it has been quiet 3 s (the
+  // Mac's rule: the model's own words after the launch are not a wait) — the Mac's lit-edge card, here too (Jarvis
+  // only, as on the Mac; Classic draws the reply as before).
+  const liveGrew = $derived(live ? liveGrowth(live.text, live.tools) : "");
+  let liveQuiet = $state(false);
+  $effect(() => {
+    void liveGrew;
+    liveQuiet = false;
+    const t = setTimeout(() => (liveQuiet = true), 3000);
+    return () => clearTimeout(t);
+  });
+  const liveBg = $derived(fil && liveHere && live && !live.retry && liveQuiet ? phoneBgWait(live.tools, Date.now()) : null);
+  const asideLive = $derived(chatId ? asides[chatId] : null);
+  const asideGrew = $derived(asideLive?.state === "asking" ? liveGrowth(asideLive.answer, asideLive.tools) : "");
+  let asideQuiet = $state(false);
+  $effect(() => {
+    void asideGrew;
+    asideQuiet = false;
+    const t = setTimeout(() => (asideQuiet = true), 3000);
+    return () => clearTimeout(t);
+  });
+  const asideBg = $derived(fil && asideLive?.state === "asking" && asideQuiet ? phoneBgWait(asideLive.tools ?? [], Date.now()) : null);
   const busyHere = $derived(remote.busy && !readOnly && sameHost && chatId !== null && chatId === remote.active_chat);
   // Item 1283: when the chat on screen was first seen busy with nothing streamed — the starting line's clock, ticking
   // each second only while it waits.
@@ -4381,6 +4413,10 @@
   {#if files.length > 0}
     <div class="sent-files">
       {#each files as f (f.id)}
+        {#if sheetKind(f.name) && client}
+          {@const c = client}
+          <SheetCard file={f} load={async () => (await c.sentFile(f)).arrayBuffer()} acts={{ open: () => void openSent(f), copy }} />
+        {:else}
         <button class="sent-file" data-sent={f.id} disabled={fetching === f.id} onclick={() => void openSent(f)}>
           <span class="sent-ext">{sentExt(f.name)}</span>
           <span class="sent-text">
@@ -4388,6 +4424,7 @@
             <span class="sent-sub">{fetching === f.id ? "fetching…" : f.caption ? `${f.caption} · ${sizeWord(f.size)}` : sizeWord(f.size)}</span>
           </span>
         </button>
+        {/if}
       {/each}
     </div>
   {/if}
@@ -4398,6 +4435,10 @@
        answer goes to the aside alone (the Mac's `resolveAsideApproval`). -->
   {@const a = chatId ? asides[chatId] : null}
   {@const req = a ? asideCards[a.seq] : undefined}
+  {#if asideBg}
+    <!-- Item 1285: the aside's answer waiting on a background step — the same card, its Stop stops this exchange. -->
+    <BackgroundWait w={asideBg} where="aside" onstop={() => void stopAside()} />
+  {/if}
   {#if a && req}
     {@const sreq = { ...req, chat: req.chat ?? chatId ?? undefined }}
     {@const kind = cardKind(sreq)}
@@ -4658,8 +4699,13 @@
       <Hosts mode="chip" {hosts} {active} {link} onopen={() => (sheet = "hosts")} />
       {#if fil && chatId && ctxLimit && ctxLine.used !== null}
         <!-- Item 572: the context dial, once the window is known. -->
-        <button class="hdr-dial" onclick={openDials} aria-label="Context: {kTokens(ctxLine.used)} of {kTokens(ctxLimit)}">
+        <button class="hdr-dial" onclick={openDials} aria-label="Context: {ctxLine.estimated ? 'about ' : ''}{kTokens(ctxLine.used)} of {kTokens(ctxLimit)}{ctxLine.prefix ? ', estimated: prefix + summary' : ''}">
           <ContextDial size={30} stroke={3} pad={5} minor={40} major={8} share={ctxLine.used / ctxLimit} mark={Math.min(1, 300_000 / ctxLimit)} value={String(Math.round((ctxLine.used / ctxLimit) * 100))} label="Context used" />
+        </button>
+      {:else if fil && chatId && ctxLimit && ctxLine.pending}
+        <!-- Item 1300: no prefix measured anywhere — no small number; the next reply measures it. -->
+        <button class="hdr-dial" data-ctx-pending onclick={openDials} aria-label="Context: {MEASURED_NEXT}">
+          <ContextDial size={30} stroke={3} pad={5} minor={40} major={8} share={0} mark={Math.min(1, 300_000 / ctxLimit)} value="—" label="Context {MEASURED_NEXT}" />
         </button>
       {/if}
       <!-- One button in this slot (wave 3 B2): the title had lost the
@@ -4675,7 +4721,7 @@
         <button class="icon-btn" onclick={() => startNew(chatProject ?? newProject)} aria-label="New chat">{@render icon("new")}</button>
       {/if}
     </header>
-    {#if chatId && (ctxLine.used !== null || fiveHour !== null || chip)}
+    {#if chatId && (ctxLine.used !== null || ctxLine.pending || fiveHour !== null || chip)}
       <!-- Item 572 (f4-phone-390): the chat's context, the cache's time
            left and the 5-hour window, under the title. Tap: the Context sheet.
            Wave O (776's left-out): the cache chip as the Mac's — cold too, the
@@ -4693,6 +4739,9 @@
           <span class="ctx-k">Context</span>
           <b class="ctx-v">{ctxLine.estimated ? "~" : ""}{kTokens(ctxLine.used)}</b>
           {#if ctxLimit}<span class="ctx-k">of {kTokens(ctxLimit)}</span>{/if}
+        {:else if ctxLine.pending}
+          <!-- Item 1300: no prefix measured anywhere — said, not a small number. -->
+          <span class="ctx-k">Context</span> <span class="ctx-k" data-ctx-pending>{MEASURED_NEXT}</span>
         {/if}
         <span class="spacer"></span>
         {#if chip}<span class="ctx-k ctx-cache" class:cold={chip.cold} title={chip.tip}>cache <b class="ctx-v sig">{chip.cold ? "cold" : chip.left}</b></span>{/if}
@@ -5125,6 +5174,10 @@
             {:else}<div class="md" use:codeBlocks={copy} use:replyMediaInline={{ chat: chatId, off: !canMedia }}>{@html k === liveSegments(live).length - 1 ? renderStreamingMarkdown(liveShown[k] ?? s.text, { breaks: true, localImagesAsText: true }) : renderMarkdown(liveShown[k] ?? s.text, { breaks: true, localImagesAsText: true })}</div>{/if}
           {/each}
           {@render sentChips(sentOf(live.tools))}
+          {#if liveBg}
+            <!-- Item 1285: waiting on a background step — the Mac's lit-edge card; its Stop is the chat's Stop. -->
+            <BackgroundWait w={liveBg} onstop={() => void stop()} />
+          {/if}
           {#if live.retry}
             <!-- Item 474: the CLI retrying, the Mac's line (440 + 441). -->
             <div class="retry-line" class:stopping={live.retry.stopping} role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span>{retryText(live.retry)}</span></div>

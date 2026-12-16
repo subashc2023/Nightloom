@@ -3,7 +3,7 @@ import { app, askAside, asideWaiting, followUpAside, restoreAsideTurns, rewindAs
 import { asideReads, forgetAsideSession, showAsideVersion, keepAsideVersion } from "./state/asides.svelte";
 import { asideCarryTokens } from "./asideCarry";
 import { chatAsideReads } from "./cache";
-import { cleanCli, loadAsides, saveAsides } from "./asides";
+import { asideFromStored, cleanCli, loadAsides, saveAsides, storedAsideOf } from "./asides";
 import { asideWait } from "./asideWait";
 import {
   asideMidTurnTip,
@@ -236,6 +236,36 @@ describe("a pinned aside's send (state)", () => {
     // An exchange that did reach the session still lets it go.
     rewindAside(a, a.turns.length - 1, false);
     expect(a.cli?.session).toBeUndefined();
+  });
+
+  // Item 1296 (4:26 PM, 2026-12-15): a reply refused because Claude Code was signed out is marked, and its Retry
+  // (ask again in place) keeps the thread's own session.
+  it("a signed-out exchange is marked, and asking it again keeps the thread's session", async () => {
+    await askAside("why?");
+    const a = app.asides[0]!;
+    const why = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login`";
+    vi.mocked(api.askAside).mockResolvedValueOnce({
+      answer: why,
+      cost_usd: 0,
+      cache_read: 0,
+      is_error: true,
+      notices: [why],
+      input_tokens: 0,
+      output_tokens: 0,
+      signed_out: true,
+      pin: { session: "own-1", base_session: "main-s", base_at: "uuid-3", mode: "pinned" },
+    } as never);
+    await followUpAside("and?", a);
+    const refused = a.turns[a.turns.length - 1]!;
+    expect(refused.signedOut).toBe(true);
+    rewindAside(a, a.turns.length - 1, false);
+    expect(a.cli?.session).toBe("own-1");
+    vi.mocked(api.askAside).mockClear();
+    await followUpAside("and?", a);
+    const [, , wire] = vi.mocked(api.askAside).mock.calls[0]!;
+    expect(wire?.pin?.session).toBe("own-1");
+    // Kept with the exchange across a relaunch.
+    expect(asideFromStored(storedAsideOf({ ...a, turns: [refused] }))?.turns[0]?.signedOut).toBe(true);
   });
 
   it("a pinned aside never waits, nor holds another up", async () => {
