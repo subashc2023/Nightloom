@@ -35,6 +35,7 @@
   import { COPIED_MS } from "./copyIcon";
   // Backlog 283: the chat's composer and the chat's message pieces.
   import Composer from "./Composer.svelte";
+  import { imeEscape, layerAbove, openLayer } from "./escapeLayers";
   import StartCards from "./StartCards.svelte";
   import { isHome } from "./home";
   // Item 674: the thread is the chat's transcript; Classic's too since item
@@ -473,10 +474,23 @@
       app.asidePanelThread = null;
     } else requestDismissAside(aside);
   }
+  // Full review (mac-ui #4): a floating card is an Escape layer from when it opens, so a find bar opened after it takes
+  // Escape first and one opened before it yields (other cards are not counted: `front` picks among them).
+  let layer: number | null = null;
+  $effect(() => {
+    if (panel) return;
+    const l = openLayer("aside-card");
+    layer = l.id;
+    return () => {
+      l.release();
+      layer = null;
+    };
+  });
   /** Escape elsewhere: ours unless another text field has it. The
    *  panel does not claim it — a panel is furniture, not a popover. */
   function windowKeys(e: KeyboardEvent): void {
     if (panel || !front || e.key !== "Escape" || e.defaultPrevented) return;
+    if (imeEscape(e) || layerAbove(layer, ["aside-card"])) return;
     // The discard question is up (backlog 228): its own Escape closes it.
     if (app.asideDiscard !== null) return;
     const t = e.target as HTMLElement | null;

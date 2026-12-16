@@ -8,6 +8,8 @@
    */
   import { scrimClose } from "./scrimClose";
   import Icon from "./Icon.svelte";
+  import { onDestroy } from "svelte";
+  import { imeEscape, layerAbove, openLayer } from "./escapeLayers";
   import { confirmCard, pressConfirmOnEnter } from "./confirmEnter";
 
   let {
@@ -35,8 +37,11 @@
   let card = $state<HTMLElement>();
   let go = $state<HTMLButtonElement>();
 
+  // Full review (mac-ui #4): an Escape layer while it is up — a find bar opened over it takes Escape first.
+  const layer = openLayer("dialog");
+  onDestroy(layer.release);
   function key(e: KeyboardEvent) {
-    if (e.key === "Escape") onclose();
+    if (e.key === "Escape" && !imeEscape(e) && !layerAbove(layer.id)) onclose();
   }
 </script>
 

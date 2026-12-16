@@ -11,6 +11,7 @@
   import { app, toggleSidebar } from "./state.svelte";
   import { isMac } from "./platform";
   import { keptIsCurrent, registerFindBar } from "./search";
+  import { imeEscape, layerAbove, openLayer } from "./escapeLayers";
   import { windowWants } from "./transcriptWindow.svelte";
   import {
     collectSegments,
@@ -88,6 +89,17 @@
   let current = $state<number | null>(null);
   let bar = $state<HTMLDivElement | null>(null);
   let field = $state<HTMLInputElement | null>(null);
+  // Full review (mac-ui #4): the bar is an Escape layer while it is open, so what opened after it takes Escape first.
+  let layer: number | null = null;
+  $effect(() => {
+    if (!open) return;
+    const l = openLayer("find");
+    layer = l.id;
+    return () => {
+      l.release();
+      layer = null;
+    };
+  });
 
   const label = $derived(countLabel(current, hits.length));
 
@@ -406,7 +418,10 @@
     if (!scoped && app.showContext) return;
     // Item 1303: Escape closes the open bar from anywhere, not only from its
     // field — unless something nearer (a popover, the composer) took it first.
+    // Full review (mac-ui #4): ~~whoever's listener was added first~~ — the topmost by open order: a card or a
+    // dialog opened after the bar takes it; an input method's Escape (a composition cancelled) is never the bar's.
     if (e.key === "Escape" && !e.defaultPrevented) {
+      if (imeEscape(e) || layerAbove(layer)) return;
       e.preventDefault();
       close();
       return;

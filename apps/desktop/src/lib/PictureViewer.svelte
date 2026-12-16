@@ -7,6 +7,7 @@
   // Close leaves. The zoom is `zoomable` (pictureZoomAction.ts); each opening
   // starts at fit.
   import type { Snippet } from "svelte";
+  import { openLayer } from "./escapeLayers";
   import { zoomable } from "./pictureZoomAction";
   import { keyCloses } from "./pictureZoom";
   // Item 879: a transparent picture with dark ink sits on white paper.
@@ -44,6 +45,8 @@
     return { destroy: () => node.remove() };
   }
 
+  // Full review (mac-ui #4): an Escape layer while shown — a find bar opened before it yields Escape to it.
+  $effect(() => openLayer("viewer").release);
   function onkey(e: KeyboardEvent): void {
     if (keyCloses(e.key)) {
       e.preventDefault();

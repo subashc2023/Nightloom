@@ -1,5 +1,6 @@
 <script lang="ts">
   import { codexPaletteRows, geminiPaletteRows } from "./pickerGroups";
+  import { openLayer } from "./escapeLayers";
   import { gemini } from "./geminiState.svelte";
   import { codex } from "./codexState.svelte";
   import { switchCodexModel, switchGeminiModel } from "./state/menu.svelte";
@@ -511,6 +512,11 @@
     if (r && !r.disabled) r.run();
   }
 
+  // Full review (mac-ui #4): an Escape layer while open — a find bar opened before it yields Escape to it.
+  $effect(() => {
+    if (!mode) return;
+    return openLayer("palette").release;
+  });
   function onKey(e: KeyboardEvent) {
     if (!mode) return;
     if (e.key === "Escape") {
