@@ -24,6 +24,11 @@
   import type { Command } from "./noteFormat";
   import type { EditorState } from "@codemirror/state";
   import { clampCaret, minimalChange } from "./noteMode";
+  import TypedMathBar from "./TypedMathBar.svelte";
+  import { wrapTypedMath, type TypedMathSpan } from "./typedMath";
+  import { TypedMathOffer } from "./typedMathOffer.svelte";
+  import { typedMathPrefs } from "./typedMathPrefs.svelte";
+  import { untrack } from "svelte";
 
   let {
     value = $bindable(""),
@@ -55,6 +60,41 @@
 
   let host: HTMLDivElement;
   let view: EditorView | null = null;
+
+  /*
+   * Item 1327: LaTeX typed without its dollars (`\text{...}`, `_{...}`, `\frac`) gets item 456's one-click offer here too,
+   * above the editor: "Wrap as maths" puts `$...$` (or a `$$` block when it is the line) around it, as one undo step.
+   * Only bare LaTeX is offered in a note, not 456's typed-words maths (`s squared`): a note is prose. Declining keeps it
+   * as typed for this note. The rules: `bareLatex.ts`, `typedMath.ts`.
+   */
+  const mathOffer = new TypedMathOffer(
+    { text: () => value, key: () => historyKey ?? "note", composing: () => view?.composing ?? false },
+    undefined,
+    (s) => !!s.bare && !s.close,
+  );
+  const mathSpans = $derived(mathOffer.spans);
+  $effect(() => {
+    const t = value;
+    const k = historyKey ?? "note";
+    const on = typedMathPrefs.on;
+    untrack(() => mathOffer.schedule(t, k, on));
+  });
+  $effect(() => () => mathOffer.stop());
+  function acceptMath(one: TypedMathSpan | null): void {
+    if (!view) return;
+    const chosen = mathOffer.chosen(view.state.doc.toString(), one);
+    if (chosen.length === 0) return;
+    view.dispatch({
+      changes: chosen.map((s) => ({ from: s.from, to: s.to, insert: wrapTypedMath(s) })),
+      userEvent: "input.complete",
+    });
+    mathOffer.accepted(view.state.doc.toString());
+    view.focus();
+  }
+  function denyMath(one: TypedMathSpan | null): void {
+    mathOffer.deny(one);
+    view?.focus();
+  }
 
   onMount(() => {
     const at = clampCaret(caret, value);
@@ -162,6 +202,9 @@
   }
 </script>
 
+{#if typedMathPrefs.on && mathSpans.length > 0}
+  <TypedMathBar spans={mathSpans} onaccept={acceptMath} ondeny={denyMath} />
+{/if}
 <div class="editor" bind:this={host}></div>
 
 <style>
