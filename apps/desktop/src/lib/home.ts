@@ -277,11 +277,26 @@ export type Divider =
   | { kind: "date"; day: string; label: string }
   | ({ kind: "hand_off" } & HandOff);
 
+/**
+ * Item 1324 (his "i havent used this chat in like 2 weeks" — a Dec 2 compaction read "9:29 AM" on Dec 16 and looked
+ * like today's): the clock, with the day when it is not `now`'s ("9:29 AM, Dec 2"), and the year when not this year.
+ */
+export function dayClock(at: string | Date, now: Date = new Date()): string {
+  const t = clock(at);
+  const d = asDate(at);
+  if (!t || !d) return t;
+  if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) return t;
+  const day = `${MONTHS[d.getMonth()]!.slice(0, 3)} ${d.getDate()}`;
+  return `${t}, ${day}${d.getFullYear() === now.getFullYear() ? "" : ` ${d.getFullYear()}`}`;
+}
+
 /** "Handed off in place · 212k → fresh · 4:12 AM". */
 export function handOffLine(
   h: Pick<HandOff, "context" | "at"> & { reason?: HandOff["reason"]; trigger?: HandOff["trigger"]; undone?: boolean },
+  now: Date = new Date(),
 ): string {
-  const t = clock(h.at);
+  // ~~`clock(h.at)`~~ item 1324: with its day when not today.
+  const t = dayClock(h.at, now);
   // Item 1058: his Compact says so, and what the fresh start got. Item 1063: an automatic one says
   // why it happened; an undone one says so instead of what it carried.
   if (h.reason === "compact") {
