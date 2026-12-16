@@ -712,6 +712,12 @@ async fn turn_body(
         while let Ok(outcome) = &result
             && let Some(call) = outcome.deferred.clone()
         {
+            // Item 1313: the runaway guard tripped and the CLI deferred its
+            // call before the interrupt landed — the pause below comes first;
+            // answering and resuming here would run the turn past the trip.
+            if halt.lock().is_ok_and(|h| h.1.is_some()) {
+                break;
+            }
             let Some(dir) = ask_dir.clone() else {
                 break;
             };
@@ -1326,6 +1332,22 @@ async fn turn_body(
         let Some(trip) = trip else {
             break;
         };
+        // Item 1313: a call deferred past the trip was never asked. It is
+        // refused on disk, as a Stop refuses a waiting one, so the session's
+        // next process (Continue's below, or the next turn's) is handed its
+        // result and the model may make it again; the pause never answers it.
+        if let Some(dir) = ask_dir.as_deref()
+            && let Ok(o) = &mut result
+            && let Some(call) = o.deferred.take()
+        {
+            let _ = AskDir::new(dir).write(
+                &call,
+                &Answer::Deny {
+                    reason: "the run was paused (it looked stuck) before this was asked".into(),
+                },
+            );
+            agent.note_refused(o.session_id.as_deref(), call);
+        }
         if cancel.is_cancelled() {
             break;
         }
@@ -3020,6 +3042,9 @@ D="{d}"
 trap 'exit 130' INT
 printf '%s\n' '{{"type":"system","subtype":"init","cwd":"x","tools":[],"mcp_servers":[],"model":"claude-haiku-4-5","permissionMode":"default","session_id":"s-1"}}'
 N=$(cat "$D/n" 2>/dev/null || echo 0)
+# Item 1313: `racing` is the CLI that defers before the guard's interrupt
+# lands — deterministically, by ignoring it from the third refusal on.
+if [ -f "$D/racing" ] && [ "$N" -ge 3 ]; then trap '' INT; fi
 if [ "$N" -gt 0 ]; then
   echo "$N" > "$D/refused"
   printf '%s\n' '{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_'"$N"'","content":"{reason}","is_error":true}}]}},"parent_tool_use_id":null}}'
@@ -3036,7 +3061,7 @@ printf '%s\n' '{{"type":"assistant","message":{{"role":"assistant","content":[{{
 # defers its call only after the hook answers, so this one waits for it
 # (30 s, then defers) — deferring at once raced the interrupt under load,
 # and the turn resumed past the trip (refused 5 times, not 3).
-if [ "$N" -ge 3 ]; then sleep 30 >/dev/null 2>&1 & wait; fi
+if [ "$N" -ge 3 ] && [ ! -f "$D/racing" ]; then sleep 30 >/dev/null 2>&1 & wait; fi
 printf '%s\n' '{{"type":"result","subtype":"success","stop_reason":"tool_deferred","terminal_reason":"tool_deferred","is_error":false,"num_turns":1,"result":"","permission_denials":[],"session_id":"s-1","deferred_tool_use":{{"id":"toolu_'"$M"'","name":"{t}","input":{{"id":"r-7"}}}}}}'
 "##,
             d = root.display(),
@@ -3266,6 +3291,75 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"num_turns
             "{:?}",
             outcome.notices
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Item 1313: a CLI that defers its call before the guard's interrupt
+    /// lands (`racing`) still ends at the third refusal — the deferral loop
+    /// breaks on the trip instead of refusing and resuming past it — and
+    /// the call it deferred is refused on disk with the pause's reason.
+    #[tokio::test]
+    async fn an_unattended_run_that_defers_past_the_trip_still_ends_at_the_third_refusal() {
+        let root = std::env::temp_dir().join(format!("nightloom-1313-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("racing"), "").unwrap();
+        let tool = "mcp__claude_ai_Acme__inspect_record";
+        let ask = Arc::new(AskGate::new().with_rules_home(root.join("home")));
+        let env = CardEnv::new(ask.clone(), Vec::new(), true).left_alone();
+        let ((end, ask_dir), log) = read_only_turn_by(&root, tool, &env, stand_in_refusing).await;
+        let Ok(AgentTurnEnd::Done { outcome, .. }) = end else {
+            panic!("{:?}", end.err());
+        };
+        let refused = std::fs::read_to_string(root.join("refused")).unwrap_or_default();
+        assert_eq!(refused.trim(), "3", "ended at the third refusal");
+        assert!(env.cards.lock().unwrap().is_empty(), "no card");
+        assert_eq!(env.nudges.lock().unwrap().len(), 1, "one push");
+        let text = turn_text(&log);
+        assert!(text.contains("was refused 3 times in a row"), "{text}");
+        assert!(outcome.deferred.is_none());
+        let decision = std::fs::read_to_string(ask_dir.join("decision.json")).unwrap_or_default();
+        assert!(
+            decision.contains("deny") && decision.contains("paused"),
+            "{decision}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Item 1313, somebody there: the call deferred past the trip gets no
+    /// card of its own — the stuck card comes first.
+    #[tokio::test]
+    async fn a_call_deferred_past_the_trip_waits_behind_the_stuck_card() {
+        let root = std::env::temp_dir().join(format!("nightloom-1313w-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("racing"), "").unwrap();
+        let tool = "mcp__claude_ai_Acme__inspect_record";
+        let ask = Arc::new(AskGate::new().with_rules_home(root.join("home")));
+        let deny = || Answer::Deny {
+            reason: "no".into(),
+        };
+        let env = CardEnv::new(ask.clone(), (0..6).map(|_| deny()).collect(), false).left_alone();
+        let ((end, _), log) = read_only_turn_by(&root, tool, &env, stand_in_refusing).await;
+        assert!(
+            matches!(end, Ok(AgentTurnEnd::Done { .. })),
+            "{:?}",
+            end.err()
+        );
+        let cards = env.cards.lock().unwrap().clone();
+        assert!(
+            !cards.iter().any(|c| c.0 == "toolu_4"),
+            "the deferred call got no card: {cards:?}"
+        );
+        assert_eq!(
+            cards
+                .iter()
+                .filter(|c| c.0.starts_with(crate::runaway::STUCK_TOOL))
+                .count(),
+            1,
+            "{cards:?}"
+        );
+        let refused = std::fs::read_to_string(root.join("refused")).unwrap_or_default();
+        assert_eq!(refused.trim(), "3", "paused at the third refusal");
+        assert!(turn_text(&log).contains("you chose Stop"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
