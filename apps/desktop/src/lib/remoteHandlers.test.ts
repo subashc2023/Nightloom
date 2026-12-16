@@ -48,7 +48,7 @@ const fake = vi.hoisted(() => {
     } as Record<string, unknown>,
   };
   type FakeTurn = { seq: number; question: string; partial: string; answer: string | null; error: string | null; cancelled: boolean; cacheRead: number };
-  type FakeAside = { id: number; quote: { text: string } | null; draft: boolean; turns: FakeTurn[]; anchor: null; name?: string };
+  type FakeAside = { id: number; quote: { text: string } | null; draft: boolean; turns: FakeTurn[]; anchor: null; name?: string; uid?: string };
   const stash = new Map<string, FakeAside[]>();
   const aside = { seq: 0, finish: [] as (() => void)[], cancelled: [] as number[] };
   let toastSeq = 0;
@@ -161,6 +161,11 @@ vi.mock("./state.svelte", () => {
       return run(t);
     },
     asideAsking: asking,
+    // Item 1299b: the real rule's stand-in (the newest composer thread with an answer, not asking).
+    composerAsideThread: () => {
+      const on = [...a.asides].reverse().find((x) => x.quote === null && !x.draft) ?? null;
+      return on && !asking(on) && on.turns.some((t) => t.partial.trim()) ? on : null;
+    },
     asidesOf: (chat: string) => (chat === a.activeSessionId ? a.asides : (fake.stash.get(chat) ?? [])),
     dismissAside: (x: (typeof a.asides)[number]) => {
       const t = asking(x);
@@ -574,6 +579,28 @@ describe("an aside from the phone (wave 2, 2A)", () => {
     expect(second.thread).toBe(first.thread);
     expect(fake.app.asides[0]!.turns.map((t) => t.question)).toEqual(["one", "two"]);
     await expect(runAsideOp("c1", null, { text: "x", thread: 999 }, () => {})).rejects.toThrow(/not open/);
+  });
+
+  it("1299b: a question with no thread named is refused when the thread it would continue is being compacted", async () => {
+    const { noteHold, holds } = await import("./compactHold.svelte");
+    const first = await runAsideOp("c1", null, { text: "one" }, () => {});
+    fake.aside.finish.shift()!();
+    await vi.waitFor(() => expect(fake.app.asides[0]!.turns[0]!.answer).not.toBeNull());
+    const a = fake.app.asides[0]!;
+    a.uid = "u-1299b";
+    noteHold("c1", "u-1299b", true);
+    try {
+      await expect(runAsideOp("c1", null, { text: "two" }, () => {})).rejects.toThrow(/being compacted/);
+      // Nothing went: no new exchange, no new card.
+      expect(fake.app.asides.map((x) => x.turns.length)).toEqual([1]);
+      // Once the compaction lands (its hold off), the same question asks.
+      noteHold("c1", "u-1299b", false);
+      const r = await runAsideOp("c1", null, { text: "two" }, () => {});
+      expect(r.seq).toBe(fake.aside.seq);
+      expect(first.thread).toBe(a.id);
+    } finally {
+      for (const k of Object.keys(holds)) delete holds[k];
+    }
   });
 
   it("cancels a running exchange as the card's × does, tells it as an error, and nothing else", async () => {

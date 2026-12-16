@@ -26,6 +26,7 @@ const { busyActing } = await import("./busySwap.svelte");
 const { offerKey } = await import("./busySwap");
 const { compactHolds, holds, noteHold, HOLD_STALE_MS } = await import("./compactHold.svelte");
 const remoteSrc = (await import("./remoteHandlers.ts?raw")).default as string;
+const asidesSrc = (await import("./state/asides.svelte.ts?raw")).default as string;
 const busyRs = (await import("../../src-tauri/src/busy_stretch.rs?raw")).default as string;
 
 const CHAT = "chat-1299";
@@ -121,5 +122,19 @@ describe("1299: the held row", () => {
 
   it("the phone's aside refuses a pinned aside being compacted, keeping his words (source)", () => {
     expect(remoteSrc).toContain("compactHolds(here, a.uid)");
+  });
+
+  it("1299b: one thread rule — askAside and the phone's thread-less aside both read composerAsideThread", () => {
+    const t = (partial: string, answer: string | null) => ({ seq: 1, question: "q", partial, answer, error: null, cancelled: false, cacheRead: 0 });
+    const answered = { id: 1, quote: null, draft: false, turns: [t("a", "a")], anchor: null };
+    const passage = { id: 2, quote: { text: "p" }, draft: false, turns: [t("b", "b")], anchor: null };
+    app.asides = [answered, passage] as never;
+    expect(st.composerAsideThread()?.id).toBe(1);
+    // Asking, or nothing answered yet: a new card opens instead.
+    app.asides = [{ ...answered, turns: [t("", null)] }] as never;
+    expect(st.composerAsideThread()).toBeNull();
+    app.asides = [];
+    expect(remoteSrc).toContain("const on = composerAsideThread();");
+    expect(asidesSrc).toContain("composerAsideThread() : null;");
   });
 });
