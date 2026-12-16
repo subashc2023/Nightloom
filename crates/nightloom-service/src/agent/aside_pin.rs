@@ -467,6 +467,49 @@ pub fn trash_session(
     Ok(Some(dest))
 }
 
+/// Item 1304: a new thread asked of a chat compacted (or handed off) in
+/// place with no reply since has no chat session to fork — the chat's next
+/// turn starts fresh with the brief. Its first question does the same: a
+/// fresh saved session (`Fresh`), the brief going on the wire before it.
+/// `true` when it applied; a thread with its own session or a parent
+/// aside's branch is left as it was.
+pub fn seed_from_chat_brief(pin: &mut AsidePin) -> bool {
+    match pin {
+        AsidePin::Start { from: None, .. } => {
+            *pin = AsidePin::Fresh;
+            true
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests_1304 {
+    use super::*;
+
+    /// Item 1304: only a new thread from the chat's tip is seeded.
+    #[test]
+    fn a_new_thread_on_a_compacted_chat_starts_fresh_and_others_are_kept() {
+        let mut start = AsidePin::Start {
+            from: None,
+            at: None,
+        };
+        assert!(seed_from_chat_brief(&mut start));
+        assert!(matches!(start, AsidePin::Fresh));
+        let mut own = AsidePin::Continue {
+            session: "thread".into(),
+        };
+        assert!(!seed_from_chat_brief(&mut own));
+        assert!(matches!(own, AsidePin::Continue { .. }));
+        let mut parent = AsidePin::Start {
+            from: Some("parent".into()),
+            at: None,
+        };
+        assert!(!seed_from_chat_brief(&mut parent));
+        assert!(matches!(parent, AsidePin::Start { from: Some(_), .. }));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::AgentSpec;

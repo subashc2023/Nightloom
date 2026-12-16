@@ -684,7 +684,18 @@ impl ClaudeCodeAgent {
         cancel: &CancellationToken,
         on_event: &mut (dyn FnMut(TurnEvent) + Send),
     ) -> Option<Result<AgentOutcome, AgentError>> {
-        let mut spec = self.aside_spec(model, effort, seat)?;
+        // Item 1304: a fresh pin needs no chat session to fork (a chat
+        // compacted in place, no reply since); every other pin does.
+        let mut spec = match pin {
+            super::aside_pin::AsidePin::Fresh if self.spec.resume.is_none() => {
+                let mut spec = self.spec.fresh_aside_with(model, effort);
+                if let Some(seat) = seat {
+                    spec.seat_aside(seat);
+                }
+                spec
+            }
+            _ => self.aside_spec(model, effort, seat)?,
+        };
         spec.pin_aside(pin);
         // Item 766 (merge round T review, 2026-11-17): the aside's card is
         // a live view like the window's — its deltas are held and scrubbed

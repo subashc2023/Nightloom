@@ -1481,6 +1481,9 @@ impl ServeHost {
         }
         match session.agent_session() {
             Some((agent, _)) if agent == AGENT => {}
+            // Item 1304: compacted in place, no reply since — the aside
+            // starts from the brief its next turn sends (`run_aside`).
+            None if session.pending_hand_off().is_some() => {}
             _ => {
                 return Err(
                     "this chat has no Claude Code session to ask beside yet — send a message first"
@@ -1653,7 +1656,23 @@ impl ServeHost {
             return stopped();
         }
         let mut spec = self.spec_for(project, session);
-        if log.starts_with(self.sync.layout().root()) {
+        // Item 1304: a chat compacted in place with no reply since has no
+        // session to fork or copy; a new thread starts from its brief.
+        let chat_seed = match spec.resume {
+            None => session.pending_hand_off().map(str::to_string),
+            Some(_) => None,
+        };
+        if log.starts_with(self.sync.layout().root())
+            && chat_seed.is_some()
+            && !spec.workspace.is_dir()
+        {
+            // Nothing to copy; the folder a send to it would run in.
+            let cwd = project
+                .map(Project::workspace_dir)
+                .unwrap_or_else(|| self.cfg.unfiled_workspace.clone());
+            let _ = std::fs::create_dir_all(&cwd);
+            spec.workspace = cwd;
+        } else if log.starts_with(self.sync.layout().root()) && chat_seed.is_none() {
             let Some(sid) = spec.resume.clone() else {
                 return failed(
                     "this chat has no Claude Code session to ask beside yet — send a message first"
@@ -1725,12 +1744,19 @@ impl ServeHost {
             (plan, resolved, ask.turns.len() as u64, missing)
         })
         .await;
-        let Ok((plan, resolved, replies, missing)) = planned else {
+        let Ok((plan, mut resolved, replies, missing)) = planned else {
             return failed("the aside could not be set up".into());
         };
         let text = match (&plan.req.carry, resolved.use_carry) {
             (Some(carry), true) => carry.clone(),
             _ => crate::agent::aside_pin::with_unheard(&missing, &plan.text),
+        };
+        // Item 1304: the brief before the question, as the chat's next turn.
+        let text = match &chat_seed {
+            Some(brief) if crate::agent::aside_pin::seed_from_chat_brief(&mut resolved.pin) => {
+                crate::hand_off::wire_with(brief, &text)
+            }
+            _ => text,
         };
         // Item 1277: an aside never hands off — said after its question, on
         // the wire only (after the held, cached prefix), as on the Mac.
@@ -6515,6 +6541,33 @@ mod aside_away_tests {
             .await
             .unwrap_err();
         assert!(err.contains("send a message first"), "{err}");
+
+        // Item 1304: a chat compacted in place, no reply since, has no
+        // session to fork — its aside starts a fresh one from the brief
+        // (before, "send a message first").
+        let mut compacted = Session::start(&unfiled, ChatMode::Normal, ChatKind::Build).unwrap();
+        compacted.record_user("long talk");
+        compacted.record_agent_session(AGENT, "before-compaction");
+        compacted.record_hand_off("THE BRIEF".into(), 170_638, "compact");
+        let compacted_id = compacted.id.clone();
+        drop(compacted);
+        let seeded = host
+            .aside(
+                &compacted_id,
+                AsideRequest {
+                    text: "what does this mean".into(),
+                    thread: None,
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("a compacted chat's aside is taken");
+        let (end, _) = ended(&mut rx, seeded.seq.unwrap()).await;
+        assert_eq!(end["kind"], "done", "{end}");
+        assert_eq!(end["answer"], "hi from the stand-in");
+        let args = std::fs::read_to_string(root.join("last-args")).unwrap();
+        assert!(!args.lines().any(|l| l == "--resume"), "{args}");
+        assert!(!args.lines().any(|l| l == "--fork-session"), "{args}");
 
         drop(server);
         let _ = std::fs::remove_file(&mirrored_log);

@@ -362,6 +362,14 @@ impl AgentSpec {
     /// prefix with them.
     pub fn aside(&self) -> Option<AgentSpec> {
         self.resume.as_ref()?;
+        Some(self.side())
+    }
+
+    /// [`Self::aside`]'s settings without a session to fork (item 1304): a
+    /// pinned aside's fresh saved session, its first question carrying the
+    /// brief of a chat compacted in place ([`super::aside_pin::AsidePin::Fresh`]
+    /// sets the rest).
+    fn side(&self) -> AgentSpec {
         let mut spec = self.clone();
         spec.fork_session = true;
         spec.no_session_persistence = true;
@@ -431,7 +439,7 @@ impl AgentSpec {
         spec.folder_side = true;
         spec.side_cache_mark = true;
         spec.own_browser_for_side();
-        Some(spec)
+        spec
     }
 
     /// An aside's spec with his own model or effort for it (nightshift
@@ -442,7 +450,18 @@ impl AgentSpec {
     /// model pays to write the chat's context again (the picker says so).
     /// An empty string is the CLI's default: no flag.
     pub fn aside_with(&self, model: Option<&str>, effort: Option<&str>) -> Option<AgentSpec> {
-        let mut spec = self.aside()?;
+        self.resume.as_ref()?;
+        Some(self.side_with(model, effort))
+    }
+
+    /// [`Self::aside_with`] with no session to fork (item 1304, see
+    /// [`Self::side`]): only for a [`super::aside_pin::AsidePin::Fresh`] pin.
+    pub fn fresh_aside_with(&self, model: Option<&str>, effort: Option<&str>) -> AgentSpec {
+        self.side_with(model, effort)
+    }
+
+    fn side_with(&self, model: Option<&str>, effort: Option<&str>) -> AgentSpec {
+        let mut spec = self.side();
         if let Some(m) = model {
             let m = m.trim();
             spec.model = (!m.is_empty()).then(|| m.to_string());
@@ -463,7 +482,7 @@ impl AgentSpec {
             let e = e.trim();
             spec.effort = (!e.is_empty()).then(|| e.to_string());
         }
-        Some(spec)
+        spec
     }
 
     /// Seat an aside's spec on its own place (nightshift item 919, his
