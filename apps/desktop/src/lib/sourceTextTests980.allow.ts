@@ -248,4 +248,7 @@ export const MARKUP_TESTS: Readonly<Record<string, string>> = {
   "remote/asideAll1228.test.ts": "where the phone page calls the aside start/end readers is wiring (item 1228)",
   // Item 1228: the phone aside draws the chat's own cardBody snippet for every card kind, not a waits-on-the-Mac line.
   "remote/asideCards1228.test.ts": "the phone aside and chat share one cardBody snippet in Remote.svelte, markup (item 1228)",
+  // Item 1294c: the card's narrow-width CSS (stack, no ellipsis — layout happy-dom cannot measure; measured in WebKit
+  // stills) and where the phone's aside sheet mounts the L2 card.
+  "remote/limit1294c.dom.test.ts": "the L2 card's narrow-width CSS and its mount in the phone's aside sheet are markup (item 1294c)",
 };

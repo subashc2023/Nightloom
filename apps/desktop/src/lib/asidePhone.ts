@@ -10,6 +10,7 @@ import { emit } from "@tauri-apps/api/event";
 import { storeSegs } from "./asides";
 import type { Segment } from "./state.svelte";
 import type { HelperRun } from "./helperSpend";
+import type { StoppedAgent } from "./types";
 import type { LimitPause } from "./limit";
 
 /** The part of an exchange these read. */
@@ -49,6 +50,12 @@ export interface PhoneAsideLimit {
   text: string;
   /** Set while the Mac holds a continue for the reset (its thread's entry, item 1287). */
   resume_at: number | null;
+  /** Item 1294c: when the limit stopped it — the phone's ring fills from the real pause. */
+  paused_at: number | null;
+  /** Item 1294c: the subagents it stopped (their spawning calls), as the chat's pause names them. */
+  subagents: string[];
+  /** Item 1294c: those children with their agent ids — the phone's card shows the exact message Continue sends. */
+  agents: StoppedAgent[];
 }
 
 export function phoneAsideFigures(t: PhoneAsideTurn | null): PhoneAsideFigures {
@@ -66,7 +73,7 @@ const secs = (ms: number | null | undefined): number | null => (ms == null ? nul
 
 /** `resumeAt`: when the Mac's own entry continues the thread (ms), if it holds one. */
 export function phoneAsideLimit(p: LimitPause, resumeAt: number | null = null): PhoneAsideLimit {
-  return { chat: p.session, resets_at: secs(p.resetsAtMs), window: p.window, text: p.text, resume_at: secs(resumeAt) };
+  return { chat: p.session, resets_at: secs(p.resetsAtMs), window: p.window, text: p.text, resume_at: secs(resumeAt), paused_at: secs(p.hitAtMs), subagents: p.subagents, agents: p.agents };
 }
 
 export interface PhoneAsideStart {

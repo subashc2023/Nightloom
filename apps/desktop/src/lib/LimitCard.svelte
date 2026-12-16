@@ -89,7 +89,7 @@
       <span class="lm2-head">{asked ? (reset ? "Its time has come" : "Asked to be continued") : reset ? "The window has reset" : `Paused by the ${which} limit`}<span class="lm2-chev" aria-hidden="true"><Icon name="chev" size={10} /></span></span>
       <span class="lm2-big" class:ready={reset}>{reset ? "Ready to go on" : left || at}</span>
       <span class="lm2-sub">
-        {reset ? `reset at ${at}` : `resets at ${at}`}<span class="lm2-hit"><i class="lm2-dot" aria-hidden="true">·</i>paused at {hit}</span>{#if stoppedLine}<span use:tip={agentsTip}><i class="lm2-dot" aria-hidden="true">·</i>{agents.length === 1 ? "1 subagent" : `${agents.length} subagents`} waiting</span>{/if}
+        <span class="lm2-seg">{reset ? `reset at ${at}` : `resets at ${at}`}</span><span class="lm2-seg lm2-hit"><i class="lm2-dot" aria-hidden="true">·</i>paused at {hit}</span>{#if stoppedLine}<span class="lm2-seg" use:tip={agentsTip}><i class="lm2-dot" aria-hidden="true">·</i>{agents.length === 1 ? "1 subagent" : `${agents.length} subagents`} waiting</span>{/if}
       </span>
     </button>
     <div class="lm2-acts">{@render act()}</div>
@@ -239,14 +239,13 @@
   .lm2.open .lm2-chev {
     transform: rotate(180deg);
   }
+  /* Item 1294c: the reason and the times never ellipsize — they wrap (the aside's column is narrow). */
   .lm2-head {
-    font: 500 10px var(--mono);
+    font: 500 10px/1.5 var(--mono);
     letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--ink2, var(--dim));
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
   .lm2-big {
     font: 20px/1.25 var(--mono);
@@ -262,11 +261,15 @@
     letter-spacing: 0;
   }
   .lm2-sub {
+    display: flex;
+    flex-wrap: wrap;
     font-size: 11.5px;
+    line-height: 1.5;
     color: var(--dim);
+  }
+  /* Each piece ("resets at 9:48 PM", "paused at 4:48 PM", "2 subagents waiting") stays whole; pieces wrap. */
+  .lm2-seg {
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .lm2-dot {
     font-style: normal;
@@ -280,6 +283,32 @@
   }
   .lm2.aside .lm2-big {
     font-size: 17px;
+  }
+  /* Item 1294c: a narrow card (the Mac aside's column, the phone) stacks — the ring and its words on the first row,
+     the button on its own row under the words — and the times go one per line, so nothing is cut. */
+  @container (max-width: 480px) {
+    .lm2-body {
+      flex-wrap: wrap;
+      row-gap: 10px;
+    }
+    .lm2-acts {
+      flex: 1 0 100%;
+      padding-left: 58px;
+      flex-wrap: wrap;
+    }
+    .lm2-sub {
+      flex-direction: column;
+    }
+    .lm2-sub .lm2-dot {
+      display: none;
+    }
+    .lm3-detail {
+      padding-left: 12px;
+    }
+    .lm3-line {
+      flex-direction: column;
+      gap: 0;
+    }
   }
 
   .lm3-detail {

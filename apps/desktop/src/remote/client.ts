@@ -25,7 +25,7 @@ import type { HomeRoute, RoutePick, RoutesReply } from "../lib/homeRoutes";
 import type { HomeSource, SourceId } from "../lib/homeSources";
 import type { HomeTask } from "../lib/homeStage/host";
 import type { Job, JobPatch, JobsReply, NewJob } from "./jobs";
-import type { ApprovalRequest, DocumentInput, ImageInput, PlanPace, SessionEvent, TurnEvent } from "../lib/types";
+import type { ApprovalRequest, DocumentInput, ImageInput, PlanPace, SessionEvent, StoppedAgent, TurnEvent } from "../lib/types";
 import type { RuleEdit, RulesListing } from "./rules";
 import type { SubagentLimits } from "../lib/catalog";
 import type { WireView } from "../lib/types";
@@ -112,6 +112,10 @@ export interface LimitPauseWire {
   subagents?: string[];
   /** Set while the host has a resume scheduled (reset + 30 s). */
   resume_at?: number | string | null;
+  /** Item 1294c: when the limit stopped the turn (unix seconds) — the ring fills from it. Absent from an older host. */
+  paused_at?: number | string | null;
+  /** Item 1294c: every child that had not returned, with its agent id — so the card shows the exact message sent. */
+  agents?: StoppedAgent[];
 }
 
 /** `?chat=…&project=…` for the rules routes; neither when no chat is named. */
@@ -538,7 +542,7 @@ export function asideFiguresOf(v: Record<string, unknown>): AsideFigures | undef
 }
 
 /** Item 1297c: an end event's limit pause (the `/api/state` `limit_pause` shape), or none. */
-function asideLimitOf(v: unknown): LimitPauseWire | undefined {
+export function asideLimitOf(v: unknown): LimitPauseWire | undefined {
   if (!v || typeof v !== "object") return undefined;
   const l = v as Record<string, unknown>;
   const at = l.resets_at;
@@ -549,7 +553,19 @@ function asideLimitOf(v: unknown): LimitPauseWire | undefined {
     window: typeof l.window === "string" ? l.window : null,
     ...(typeof l.text === "string" ? { text: l.text } : {}),
     ...(typeof l.resume_at === "number" || typeof l.resume_at === "string" ? { resume_at: l.resume_at } : {}),
+    // Item 1294c: the pause's own time, the subagents it stopped and their agent ids (the Mac card's fold).
+    ...(typeof l.paused_at === "number" || typeof l.paused_at === "string" ? { paused_at: l.paused_at } : {}),
+    ...(Array.isArray(l.subagents) ? { subagents: l.subagents.filter((x): x is string => typeof x === "string") } : {}),
+    ...(Array.isArray(l.agents) ? { agents: stoppedAgentsOf(l.agents) } : {}),
   };
+}
+
+/** Item 1294c: the wire's stopped children, each field a string (a malformed entry dropped). */
+export function stoppedAgentsOf(v: unknown[]): StoppedAgent[] {
+  const str = (x: unknown) => (typeof x === "string" ? x : "");
+  return v
+    .filter((a): a is Record<string, unknown> => !!a && typeof a === "object" && typeof (a as Record<string, unknown>).tool_use_id === "string")
+    .map((a) => ({ tool_use_id: str(a.tool_use_id), agent_id: str(a.agent_id), description: str(a.description), status: str(a.status) }));
 }
 
 /** Item 1273: a message he sent into a pinned aside's running answer — its words, and where it was read: after
@@ -2777,6 +2793,21 @@ export function resetMs(at: number | string | null | undefined): number | null {
   if (Number.isFinite(n) && /^\d+(\.\d+)?$/.test(at.trim())) return resetMs(n);
   const t = Date.parse(at);
   return Number.isNaN(t) ? null : t;
+}
+
+/** Item 1294c: the wire's pause as the Mac's card reads it (`lib/limit`'s `LimitPause`). The ring fills from the
+ *  Mac's own pause time; only from a host before `paused_at` does it fall back to `seenAt` (when this page first
+ *  saw the pause). */
+export function phoneLimitPause(p: LimitPauseWire, seenAt: number): import("../lib/limit").LimitPause {
+  return {
+    session: p.chat,
+    resetsAtMs: resetMs(p.resets_at),
+    window: p.window ?? null,
+    text: p.text ?? "",
+    subagents: Array.isArray(p.subagents) ? p.subagents.filter((x): x is string => typeof x === "string") : [],
+    agents: Array.isArray(p.agents) ? stoppedAgentsOf(p.agents) : [],
+    hitAtMs: resetMs(p.paused_at) ?? seenAt,
+  };
 }
 
 /** The margin after the reset before a resume may go — the desktop's

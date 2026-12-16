@@ -99,6 +99,7 @@
     limitCard,
     nonceFor,
     resetMs,
+    phoneLimitPause,
     replyLine,
     replySizes,
     liveFlags,
@@ -884,13 +885,36 @@
     const set = (chatId ? limitSet[chatId] : undefined) ?? resetMs(p.resume_at) ?? undefined;
     const missing = opMissing("resume_limit", "This Mac's Nightloom is older than the phone page: press Resume on the Mac.");
     return {
-      pause: { session: p.chat, resetsAtMs: resetMs(p.resets_at), window: p.window ?? null, text: p.text ?? "", subagents: p.subagents ?? [], agents: [], hitAtMs: limitSeen.get(k) ?? Date.now() },
+      // Item 1294c: the Mac's own pause time and stopped agents (a host before them: when this page first saw it).
+      pause: phoneLimitPause(p, limitSeen.get(k) ?? Date.now()),
       label: lc.label,
       scheduled: set ? `will resume at ${clock12(set)}` : null,
       button: lc.button,
       tip: missing || "",
       can: opOk("resume_limit") && !limitBusy && link === "online",
       go: () => void resumeLimit(),
+      cancel: () => {},
+    };
+  });
+  /** Item 1294c: the aside sheet's pause as the Mac's card reads it (Jarvis) — the same L2 ring, countdown and fold as
+   *  the chat's and the Mac aside's; Continue is `continueAside` (the Mac's 1290), held by the Mac once set (no cancel
+   *  op on the phone). */
+  const asideLimitL = $derived.by((): MacLimitCard | null => {
+    const a = chatId ? asides[chatId] : null;
+    if (!fil || !a?.limit || a.state === "asking") return null;
+    const p = a.limit;
+    const lc = limitCard(p, now);
+    const k = `aside|${a.chat}|${a.seq}|${String(p.resets_at)}`;
+    if (!limitSeen.has(k)) limitSeen.set(k, Date.now());
+    const set = a.limitSet ?? resetMs(p.resume_at) ?? undefined;
+    return {
+      pause: phoneLimitPause(p, limitSeen.get(k) ?? Date.now()),
+      label: lc.label,
+      scheduled: set ? `will continue at ${clock12(set)}` : null,
+      button: lc.button.replace(/^Resume/, "Continue"),
+      tip: a.thread === null ? "This aside's thread is not known here\nPress Continue on the Mac" : "",
+      can: !asideContinuing && a.thread !== null && link === "online",
+      go: () => void continueAside(),
       cancel: () => {},
     };
   });
@@ -4562,7 +4586,10 @@
   <!-- Item 1297c: the chat's limit card (item 164) under an aside's answer the usage limit stopped, with the Mac
        aside card's Continue (item 1290): the pause's continue message into the thread, never his question again. -->
   {@const a = chatId ? asides[chatId] : null}
-  {#if a?.limit && a.state !== "asking"}
+  {#if asideLimitL}
+    <!-- Item 1294c: the Mac's L2 Lock-on card in the phone's aside sheet (Jarvis); its words unfold what Continue sends. -->
+    <div class="limit-l2" data-card="aside-limit" in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}><LimitCardView L={asideLimitL} where="aside" noCancel /></div>
+  {:else if a?.limit && a.state !== "asking"}
     {@const lc = limitCard(a.limit, now)}
     {@const set = a.limitSet ?? resetMs(a.limit.resume_at) ?? undefined}
     <section class="card" data-card="aside-limit" in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}>
