@@ -25,7 +25,8 @@
   onMount(() => {
     void refreshAccounts();
     void followCodexLogin();
-    const again = () => void refreshAccounts();
+    // Item 1326: focus re-reads Claude and ChatGPT only (Gemini's ask starts `agy acp`).
+    const again = () => void refreshAccounts(false, "focus");
     window.addEventListener("focus", again);
     return () => window.removeEventListener("focus", again);
   });

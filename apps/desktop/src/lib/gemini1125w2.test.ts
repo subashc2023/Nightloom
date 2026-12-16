@@ -91,12 +91,42 @@ describe("the Gemini Accounts row", () => {
     expect(r.actions).toEqual([{ id: "sign-in", label: "Sign in", disabled: true, tip: GEMINI_INSTALL_FIRST }]);
     expect(r.hint).toMatch(/does not install it/);
   });
-  it("installed: Sign in opens a terminal running the CLI; Sign out greyed with why; never claims signed in", () => {
-    const r = geminiRow({ ...input, read: { at: "read", status: installed } });
-    expect(r.state).toBe("Installed · 1.2.0");
-    expect(r.actions[0]).toMatchObject({ id: "sign-in", disabled: false });
+  // Item 1326 (his bug): after signing in, the row still said "Installed" with a lit Sign in, a grey Sign out
+  // and "Finish in the terminal tab". On the old code the first test failed (state "Installed · 1.2.0").
+  it("signed in: says Signed in, offers Sign out alone, no terminal hint", () => {
+    const r = geminiRow({ ...input, phase: "typed", read: { at: "read", status: { ...installed, signed_in: true, can_sign_out: true } } });
+    expect(r.state).toBe("Signed in");
+    expect(r.tone).toBe("ok");
+    expect(r.actions.map((a) => a.id)).toEqual(["sign-out"]);
+    expect(r.actions[0].disabled).toBe(false);
+    expect(r.hint ?? "").not.toMatch(/terminal/);
+  });
+  it("signed in, a CLI with no logout: no dead Sign out button, one line saying how instead", () => {
+    const r = geminiRow({ ...input, read: { at: "read", status: { ...installed, signed_in: true, can_sign_out: false } } });
+    expect(r.state).toBe("Signed in");
+    expect(r.actions).toEqual([]);
+    expect(r.hint).toBe(GEMINI_SIGN_OUT_OFF);
+  });
+  it("signed in while a reply runs: Sign out waits for it", () => {
+    const r = geminiRow({ ...input, running: true, read: { at: "read", status: { ...installed, signed_in: true, can_sign_out: true } } });
+    expect(r.actions[0].disabled).toBe(true);
+    expect(r.hint).toMatch(/reply is running/);
+  });
+  it("signed out: says Signed out, Sign in opens a terminal running the CLI, no Sign out", () => {
+    const r = geminiRow({ ...input, read: { at: "read", status: { ...installed, signed_in: false, can_sign_out: true } } });
+    expect(r.state).toBe("Signed out");
+    expect(r.tone).toBe("warn");
+    expect(r.actions.map((a) => a.id)).toEqual(["sign-in"]);
+    expect(r.actions[0]).toMatchObject({ disabled: false });
     expect(r.actions[0].tip).toMatch(/agy/);
-    expect(r.actions[1]).toEqual({ id: "sign-out", label: "Sign out", disabled: true, tip: GEMINI_SIGN_OUT_OFF });
-    expect(r.state).not.toMatch(/Signed in/);
+    const typed = geminiRow({ ...input, phase: "typed", read: { at: "read", status: { ...installed, signed_in: false } } });
+    expect(typed.hint).toMatch(/updates when you are signed in/);
+  });
+  it("could not tell: says Not checked yet, keeps Sign in, never claims either way", () => {
+    const r = geminiRow({ ...input, read: { at: "read", status: installed } });
+    expect(r.state).toBe("Not checked yet");
+    expect(r.actions.map((a) => a.id)).toEqual(["sign-in"]);
+    expect(r.hint).toMatch(/Check again/);
+    expect(r.state).not.toMatch(/Signed/);
   });
 });
