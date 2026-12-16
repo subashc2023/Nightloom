@@ -55,6 +55,11 @@ use std::path::Path;
 /// than this is not compacted (1064 fix C: under it the ledger is about as
 /// long as the chat, and recall was lowest on the 62k chat). Opus and any
 /// model without a rule of its own use it; see [`floor_for`].
+///
+/// Item 1271r: the rolling summary (`compact_ledger::rolling`) passed the
+/// recall gate at 150k (1247's bias audit); offering a 150k floor is this
+/// one line (Settings → Tuning's default reads it). Not changed: his pick
+/// (blocker 2713) keeps 175k until he chooses.
 pub const FLOOR: u64 = 175_000;
 
 /// The Fable floor, lower because a Fable cold resume costs twice Opus's.

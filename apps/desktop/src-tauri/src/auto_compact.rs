@@ -131,6 +131,78 @@ pub fn sent(app: &AppHandle, chat: &str) {
     }
 }
 
+/// Item 1271r: the reply each chat's rolling summary last looked at, so a
+/// chat's session file is read at most once per reply.
+static ROLLED: std::sync::LazyLock<Mutex<HashMap<String, i64>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+/// Whether the rolling summary may fold chat `t` now (`facts` as this tick
+/// reads them): an ordinary Claude Code chat past the summary's start, on
+/// a model that compacts, with his auto-compact switch on, not marked
+/// "never", not handed off, and idle (no turn, aside, compaction or queued
+/// message). Whether a fold is due (every third send) is the service's.
+pub(crate) fn may_roll(f: &Facts) -> bool {
+    f.on && !f.never
+        && !f.handed_off
+        && f.claude_code
+        && f.ordinary
+        && !f.busy
+        && !f.queued
+        && f.floor.is_some()
+        && f.reply
+            .is_some_and(|r| r.context >= nightloom_service::compact_ledger::rolling::START_AT)
+}
+
+/// Item 1271r: start chat `chat`'s fold in the background, once per reply.
+fn roll(app: &AppHandle, chat: &str, t: &Tracked, f: &Facts) {
+    if !may_roll(f) {
+        return;
+    }
+    {
+        let mut rolled = ROLLED.lock().unwrap_or_else(|p| p.into_inner());
+        if rolled.get(chat) == Some(&t.reply.sent_ms) {
+            return;
+        }
+        rolled.insert(chat.to_string(), t.reply.sent_ms);
+    }
+    let (app, chat, project, context, sent_ms) = (
+        app.clone(),
+        chat.to_string(),
+        t.project.clone(),
+        t.reply.context,
+        t.reply.sent_ms,
+    );
+    tauri::async_runtime::spawn(async move {
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        match crate::commands::compact_cc::fold(&state, &chat, project.as_deref(), context).await {
+            Ok(Some(done)) => crate::wake::log(
+                "rolling-summary",
+                &format!(
+                    "chat {chat}: fold {} ({} request{})",
+                    match &done.outcome {
+                        Ok(()) => "written".to_string(),
+                        Err(e) => format!("not written — {e}"),
+                    },
+                    done.requests,
+                    if done.requests == 1 { "" } else { "s" }
+                ),
+            ),
+            // Nothing due: the next reply looks again.
+            Ok(None) => {}
+            // Held at that moment: this reply is tried again next tick.
+            Err(e) if e == crate::commands::compact_cc::FOLD_HELD => {
+                let mut rolled = ROLLED.lock().unwrap_or_else(|p| p.into_inner());
+                if rolled.get(&chat) == Some(&sent_ms) {
+                    rolled.remove(&chat);
+                }
+            }
+            Err(e) => crate::wake::log("rolling-summary", &format!("chat {chat}: {e}")),
+        }
+    });
+}
+
 /// Tick for the life of the app.
 pub fn watch(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
@@ -316,6 +388,8 @@ async fn tick(app: &AppHandle) {
         // Item 1271: the busy-stretch summary, by its own rule.
         crate::busy_stretch::look(app, &chat, t.project.clone(), &facts, t.model.as_deref());
         if auto_compact::decide(&facts, now) != Decision::Compact {
+            // Item 1271r: the rolling summary's fold, when one may run.
+            roll(app, &chat, &t, &facts);
             continue;
         }
         let cold = auto_compact::is_cold(&facts, now);
@@ -542,5 +616,45 @@ mod tests {
         assert_eq!(auto_compact::decide(&f, at), Decision::Compact);
         assert!(!auto_compact::is_cold(&f, at));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 1271r: the rolling summary folds only an idle, ordinary Claude
+    /// Code chat past 50k on a model that compacts, with auto-compact on.
+    #[test]
+    fn the_rolling_summary_folds_only_an_idle_chat_past_50k() {
+        let at = |context| Reply {
+            sent_ms: 1_000,
+            context,
+            one_hour: true,
+        };
+        let f = auto_compact::Facts {
+            on: true,
+            never: false,
+            handed_off: false,
+            claude_code: true,
+            ordinary: true,
+            reply: Some(at(60_000)),
+            touched_ms: None,
+            kept_warm: true,
+            busy: false,
+            queued: false,
+            tried: false,
+            floor: Some(175_000),
+        };
+        assert!(may_roll(&f), "past 50k, under the floor, kept warm: folds");
+        let no = |g: &dyn Fn(&mut auto_compact::Facts)| {
+            let mut x = f;
+            g(&mut x);
+            !may_roll(&x)
+        };
+        assert!(no(&|x| x.reply = Some(at(49_999))), "under 50k");
+        assert!(no(&|x| x.on = false), "auto-compact off");
+        assert!(no(&|x| x.never = true), "never auto-compact");
+        assert!(no(&|x| x.handed_off = true), "handed off");
+        assert!(no(&|x| x.claude_code = false), "not Claude Code");
+        assert!(no(&|x| x.ordinary = false), "incognito or ephemeral");
+        assert!(no(&|x| x.busy = true), "a turn or aside runs");
+        assert!(no(&|x| x.queued = true), "a message waits");
+        assert!(no(&|x| x.floor = None), "a model never compacted");
     }
 }

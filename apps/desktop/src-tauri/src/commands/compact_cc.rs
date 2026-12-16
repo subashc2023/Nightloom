@@ -9,10 +9,14 @@
 //! `auto-cold`, which asks for the ledger at most twice and keeps it only
 //! with all five sections. Nothing is written until the ledger is back; a
 //! failure leaves the chat exactly as it was.
+//!
+//! Item 1271r: [`fold`] keeps a chat's rolling summary in the background
+//! (the auto-compact clock starts it), and [`prepare`] compacts to it when
+//! it is current (`compact_ledger::rolling::apply`).
 
 #[allow(unused_imports)]
 use crate::*;
-use nightloom_core::CompactMark;
+use nightloom_core::{CompactMark, HelperRun, SessionEvent};
 use nightloom_service::auto_compact;
 use nightloom_service::compact_ledger::{self, Folder, Plan};
 use nightloom_service::compact_telemetry::{self as telemetry, CompactionLine, Line};
@@ -542,7 +546,10 @@ async fn prepare(
     let workspace = spec.workspace.clone();
     let folder_dir = compact_ledger::compact_dir(&workspace, chat);
     let sid = session_id.clone();
+    // Item 1271r: his sends now, for the rolling summary's "current" test.
+    let his_now = replies_before.1 as u64;
     let (plan, source) = blocking(move || -> Result<_, String> {
+        let from_log = gemini_log.is_some();
         let (text, source, helpers) = match gemini_log {
             // Item 1181: Nightloom's log is the source; no helpers' logs.
             Some(text) => {
@@ -569,13 +576,26 @@ async fn prepare(
                 (text, source, helpers)
             }
         };
-        let plan = compact_ledger::plan_with(
+        let mut plan = compact_ledger::plan_with(
             Folder::live(folder_dir, live.as_ref()),
             &text,
             &helpers,
             &chrono::Local,
         )
         .map_err(|e| e.to_string())?;
+        // Item 1271r: the rolling summary, when current, instead of a
+        // one-shot ledger of the whole span (a Claude Code chat's only:
+        // folds read its CLI session file).
+        if !from_log {
+            compact_ledger::rolling::apply(
+                &mut plan,
+                &sid,
+                &text,
+                &helpers,
+                his_now,
+                &chrono::Local,
+            );
+        }
         Ok((plan, source))
     })
     .await?;
@@ -602,37 +622,57 @@ async fn prepare(
     pass.use_subscription = spec.use_subscription;
     let ledger_spec = compact_ledger::ledger_spec(&pass, &scratch);
     let request = plan.request.clone();
+    if let Some(r) = &plan.rolling {
+        draft.meta.insert(
+            "rolling".into(),
+            serde_json::json!({
+                "folds": r.folds,
+                "tail_turns": r.tail_turns,
+                "empty_tail": r.empty_tail,
+            }),
+        );
+    }
+    let whole = plan.rolling.as_ref().is_some_and(|r| r.empty_tail);
     let figures: Mutex<Vec<telemetry::Request>> = Mutex::default();
-    let asked = auto_compact::ask_ledger(strict, |n| {
-        let (spec, figures) = (ledger_spec.clone(), &figures);
-        // Item 1111: attempts 3 and 4 ask for the ledger in two halves.
-        let request = compact_ledger::request_for(&request, n);
-        async move {
-            // Item 1271: a cancelled summary asks no more.
-            if cancel.is_cancelled() {
-                return Err(CANCELLED.to_string());
-            }
-            let sent = Instant::now();
-            let outcome = ClaudeCodeAgent::new(spec)
-                .run_turn(request.as_str(), cancel, &mut |_| {})
-                .await
-                .map_err(|e| e.to_string())?;
-            figures
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .push(telemetry::Request::from_usage(
-                    outcome.model.clone(),
-                    &outcome.usage,
-                    outcome.cost_usd,
-                    sent.elapsed().as_millis() as u64,
-                ));
-            if outcome.is_error {
-                return Err(outcome.text.trim().to_string());
-            }
-            Ok(outcome.text)
+    // Item 1271r: the rolling summary covers every turn; its ledger is the
+    // ledger, asked for nothing.
+    let asked = if whole {
+        auto_compact::Asked {
+            reply: Ok(String::new()),
+            attempts: Vec::new(),
+            sections_ok: true,
         }
-    })
-    .await;
+    } else {
+        auto_compact::ask_ledger(strict, |n| {
+            let (spec, figures) = (ledger_spec.clone(), &figures);
+            // Item 1111: attempts 3 and 4 ask for the ledger in two halves.
+            let request = compact_ledger::request_for(&request, n);
+            async move {
+                // Item 1271: a cancelled summary asks no more.
+                if cancel.is_cancelled() {
+                    return Err(CANCELLED.to_string());
+                }
+                let sent = Instant::now();
+                let outcome = ClaudeCodeAgent::new(spec)
+                    .run_turn(request.as_str(), cancel, &mut |_| {})
+                    .await
+                    .map_err(|e| e.to_string())?;
+                figures.lock().unwrap_or_else(|p| p.into_inner()).push(
+                    telemetry::Request::from_usage(
+                        outcome.model.clone(),
+                        &outcome.usage,
+                        outcome.cost_usd,
+                        sent.elapsed().as_millis() as u64,
+                    ),
+                );
+                if outcome.is_error {
+                    return Err(outcome.text.trim().to_string());
+                }
+                Ok(outcome.text)
+            }
+        })
+        .await
+    };
     let figures = figures.into_inner().unwrap_or_else(|p| p.into_inner());
     // Item 1271: every attempt's cost, for the busy-stretch card.
     let ledger_usd: f64 = figures.iter().filter_map(|r| r.cost_usd).sum();
@@ -737,6 +777,252 @@ async fn finish(
         fresh_session(state, chat);
     }
     Ok(out)
+}
+
+/// Item 1271r: chats with a rolling-summary fold running (one at a time).
+static FOLDING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+
+/// Item 1271r: fold requests whose spend is not on the chat's log yet (he
+/// sent before the fold ended); recorded after a later reply.
+static UNLOGGED: LazyLock<Mutex<std::collections::HashMap<String, Vec<HelperRun>>>> =
+    LazyLock::new(Mutex::default);
+
+struct FoldClaim(String);
+
+impl FoldClaim {
+    fn take(chat: &str) -> Option<Self> {
+        let mut folding = FOLDING.lock().unwrap_or_else(|p| p.into_inner());
+        folding
+            .insert(chat.to_string())
+            .then(|| Self(chat.to_string()))
+    }
+}
+
+impl Drop for FoldClaim {
+    fn drop(&mut self) {
+        FOLDING
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&self.0);
+    }
+}
+
+/// Item 1271r: a fold's request as the cost chip counts a helper: plan
+/// tokens on his subscription (no dollars), dollars on an API key.
+fn fold_run(r: &telemetry::Request, subscription: bool) -> HelperRun {
+    HelperRun {
+        engine: "claude".into(),
+        model: r.model.clone(),
+        usd: if subscription { None } else { r.cost_usd },
+        input: r.input_tokens + r.cache_read_tokens + r.cache_write_tokens,
+        cached: r.cache_read_tokens,
+        output: r.output_tokens,
+        write: false,
+    }
+}
+
+/// Item 1271r: put fold spend on the chat's log, after its newest reply —
+/// only when the log ends on a reply (else it waits in [`UNLOGGED`]).
+fn log_spend(session: &mut Session, chat: &str, mut runs: Vec<HelperRun>) {
+    let mut unlogged = UNLOGGED.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(mut held) = unlogged.remove(chat) {
+        held.append(&mut runs);
+        runs = held;
+    }
+    if runs.is_empty() {
+        return;
+    }
+    let on_reply = session
+        .events()
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            SessionEvent::AssistantMessage { .. } => Some(true),
+            SessionEvent::UserMessage { .. } => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false);
+    if on_reply {
+        session.record(SessionEvent::HelperSpend {
+            runs,
+            at: chrono::Utc::now(),
+        });
+    } else {
+        unlogged.insert(chat.to_string(), runs);
+    }
+}
+
+/// Item 1271r: a fold not started because the chat was held at that
+/// moment (a turn, an aside, a compaction, another fold); the clock tries
+/// the same reply again.
+pub(crate) const FOLD_HELD: &str = "held";
+
+/// What one fold did.
+pub(crate) struct Folded {
+    /// Its requests (one, or more on a retry).
+    pub requests: usize,
+    /// Written, or why not (nothing was written).
+    pub outcome: Result<(), String>,
+}
+
+/// Item 1271r: one background fold of chat `chat`'s rolling summary
+/// (`compact_ledger::rolling`), when one is due. It never waits on the
+/// chat: a turn, an aside or a compaction holding it skips the fold
+/// ([`FOLD_HELD`]; the clock tries again); `Ok(None)` is nothing due, or
+/// not a chat that folds. The request is the compaction's own ledger request (Sonnet, no
+/// tools, no session), so the chat's cache is never read or written. Its
+/// spend goes on the chat's log as a helper's, for the cost chip.
+pub(crate) async fn fold(
+    state: &AppState,
+    chat: &str,
+    project: Option<&str>,
+    context: u64,
+) -> Result<Option<Folded>, String> {
+    if running(chat) {
+        return Err(FOLD_HELD.into());
+    }
+    let Some(_claim) = FoldClaim::take(chat) else {
+        return Err(FOLD_HELD.into());
+    };
+    // No agent (the app relaunched and no turn ran since): left for the
+    // next reply, which makes one.
+    let Some(slot) = state.agents.existing(chat) else {
+        return Ok(None);
+    };
+    let Ok(agent) = slot.try_lock_owned() else {
+        return Err(FOLD_HELD.into());
+    };
+    let spec = agent.spec().clone();
+    drop(agent);
+    let target = chat_target(state, chat, project).await?;
+    if commands::gemini::is_gemini_target(state, &target)
+        || commands::codex::is_codex_target(state, &target)
+    {
+        return Ok(None);
+    }
+    let (sid, his_now, live) = {
+        let Ok(mut open) = target.try_lock() else {
+            return Err(FOLD_HELD.into());
+        };
+        let Some(session) = open.as_mut() else {
+            return Ok(None);
+        };
+        // Held spend from an earlier fold, now that the chat is idle.
+        log_spend(session, chat, Vec::new());
+        if session.mode() != ChatMode::Normal {
+            return Ok(None);
+        }
+        let Some(id) = resume_of(session) else {
+            return Ok(None);
+        };
+        (
+            id,
+            moved(session).1 as u64,
+            session.active_compact().cloned(),
+        )
+    };
+    let workspace = spec.workspace.clone();
+    let real = compact_ledger::compact_dir(&workspace, chat);
+    let (sid2, real2) = (sid.clone(), real.clone());
+    let planned = blocking(move || -> Result<_, String> {
+        let projects = cli_session::projects_dir().ok_or("no home folder")?;
+        let file = cli_session::find(&projects, &workspace, &sid2).map_err(|e| e.to_string())?;
+        let text =
+            std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let helpers = compact_ledger::helper_logs(&file, &text);
+        compact_ledger::rolling::plan_fold(
+            &Folder::live(real2, live.as_ref()),
+            &sid2,
+            &text,
+            &helpers,
+            context,
+            his_now,
+            &chrono::Local,
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await?;
+    let Some(planned) = planned else {
+        return Ok(None);
+    };
+    let scratch = std::env::temp_dir().join("nightloom-compact-ledger");
+    std::fs::create_dir_all(&scratch).map_err(|e| format!("no scratch folder: {e}"))?;
+    let mut pass = PassSpec::new(spec.binary.clone(), Vec::new());
+    pass.safe_mode = spec.safe_mode;
+    pass.use_subscription = spec.use_subscription;
+    let ledger_spec = compact_ledger::ledger_spec(&pass, &scratch);
+    let request = planned.plan.request.clone();
+    let figures: Mutex<Vec<telemetry::Request>> = Mutex::default();
+    let cancel = CancellationToken::new();
+    // Strict, as an automatic compaction: all five sections or nothing.
+    let asked = auto_compact::ask_ledger(true, |n| {
+        let (spec, figures, cancel) = (ledger_spec.clone(), &figures, &cancel);
+        let request = compact_ledger::request_for(&request, n);
+        async move {
+            let sent = Instant::now();
+            let outcome = ClaudeCodeAgent::new(spec)
+                .run_turn(request.as_str(), cancel, &mut |_| {})
+                .await
+                .map_err(|e| e.to_string())?;
+            figures
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(telemetry::Request::from_usage(
+                    outcome.model.clone(),
+                    &outcome.usage,
+                    outcome.cost_usd,
+                    sent.elapsed().as_millis() as u64,
+                ));
+            if outcome.is_error {
+                return Err(outcome.text.trim().to_string());
+            }
+            Ok(outcome.text)
+        }
+    })
+    .await;
+    let figures = figures.into_inner().unwrap_or_else(|p| p.into_inner());
+    let runs: Vec<HelperRun> = figures
+        .iter()
+        .map(|r| fold_run(r, spec.use_subscription))
+        .collect();
+    let cid = chat.to_string();
+    let outcome = match asked.reply {
+        Ok(reply) => {
+            blocking(move || {
+                compact_ledger::rolling::finish_fold(planned, &reply, &cid)
+                    .map_err(|e| e.to_string())
+            })
+            .await
+        }
+        Err(e) => {
+            let (real, sid) = (real.clone(), sid.clone());
+            let _ = blocking(move || -> Result<(), String> {
+                compact_ledger::rolling::note_failed(&real, &sid, his_now);
+                Ok(())
+            })
+            .await;
+            Err(e)
+        }
+    };
+    let requests = runs.len();
+    match target.try_lock() {
+        Ok(mut open) => match open.as_mut() {
+            Some(session) => log_spend(session, chat, runs),
+            None => UNLOGGED
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .entry(chat.to_string())
+                .or_default()
+                .extend(runs),
+        },
+        Err(_) => UNLOGGED
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entry(chat.to_string())
+            .or_default()
+            .extend(runs),
+    }
+    Ok(Some(Folded { requests, outcome }))
 }
 
 /// Item 1181: the Claude Code CLI the ledger request of a Gemini chat runs

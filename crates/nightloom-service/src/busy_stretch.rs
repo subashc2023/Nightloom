@@ -11,10 +11,13 @@
 //! summary made in the background (the same strict ledger: all five
 //! sections). Only once it is ready does a card offer "Continue from
 //! summary"; his click swaps the chat in place exactly as his Compact
-//! does (Undo as today). Nothing happens if he does nothing. 1247 found
+//! does (Undo as today). Nothing happens if he does nothing. ~~1247 found
 //! the rolling summary no better than the one-shot one by a clear margin
 //! (R − M CI crossing 0), so per 1271 §3 there is no shadow ledger: the
-//! summary is made once, at the trigger.
+//! summary is made once, at the trigger.~~ (2026-12-16) Item 1271r: the
+//! bias audit found today's one-shot summary fails the recall gate at 150k
+//! where the rolling one passes, so the rolling summary is built
+//! (`compact_ledger::rolling`); this card's summary uses it when current.
 //!
 //! **Never a surprise, never wasted twice.** Not while a turn or an aside
 //! runs, not with a message queued, not with his auto-compact switch off,
