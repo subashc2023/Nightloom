@@ -585,10 +585,6 @@
   });
   /** An answer is coming in this thread: Send queues, Stop stops it. */
   const asideBusy = $derived(!!aside && asideAsking(aside) !== null);
-  /** Item 1299: a compaction is being written for this box's chat (or pinned aside): Send waits in the queue. */
-  const compactHeldNow = $derived(
-    floating ? false : aside ? (asidePinnedOwn ? compactHolds(asideOwner, aside.uid ?? null) : compactHolds(asideOwner)) : compactHolds(app.activeSessionId),
-  );
   /**
    * Item 1265 (his decision, 2026-12-14): the main chat's replies since this pinned aside's mark (`cli.sync`) —
    * what "add main chat updates" would put before his words, labelled. Only on the open chat's Claude Code aside
@@ -2857,7 +2853,8 @@
   /** Hold what is in the box for the next turn (the turn is running). In
    *  a chat that is not the running one (backlog 159), the toast says
    *  where the turn is; the message goes here when it ends. */
-  async function enqueue(compactWait = false): Promise<void> {
+  // Item 1299: `compactWait` only when passed `true` — as a click handler this gets the MouseEvent.
+  async function enqueue(compactWait: unknown = false): Promise<void> {
     if (openComment !== null) dropIfUnsaved(key, openComment);
     const t = text.trim();
     if (!t && attachments.length === 0 && sentCount === 0 && stagedCount === 0) return;
@@ -2865,7 +2862,7 @@
     if (!(await conversionsDone(key))) return;
     // Item 754: the comments go with it, as one message. Item 1151: and his staged answers, at their places.
     const st = withStaged(readDraft(key).text, readDraft(key).comments);
-    const held = enqueueMessage(key, sendWithComments(st.comments, st.words), readDraft(key).attachments.slice(), st.list, compactWait);
+    const held = enqueueMessage(key, sendWithComments(st.comments, st.words), readDraft(key).attachments.slice(), st.list, compactWait === true);
     // Item 924: a message sent mid-reply flies from the box into its
     // waiting bubble, as a plain send flies into its turn (backlog 194);
     // measured before the box clears. No bubble takes it (Classic's tray
@@ -4430,6 +4427,10 @@
   /** Item 1265: a pinned aside with its own saved session: its cache is its own thread's, timed from its own newest
    *  answer — the chat's moving on does not touch it. */
   const asidePinnedOwn = $derived(!!aside?.cli?.session);
+  /** Item 1299: a compaction is being written for this box's chat (or pinned aside): Send waits in the queue. */
+  const compactHeldNow = $derived(
+    floating ? false : aside ? (asidePinnedOwn ? compactHolds(asideOwner, aside.uid ?? null) : compactHolds(asideOwner)) : compactHolds(app.activeSessionId),
+  );
   // Item 1265 follow-up: a pinned thread's switch is its own run (`asideWarmKey`), pinging its own session — the
   // chat's switch keeps the chat's cache, which that thread no longer reads.
   const kwChat = $derived(

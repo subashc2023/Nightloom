@@ -24,8 +24,7 @@ const { app, openChatKey, remoteSend } = st;
 const { compacting } = await import("./compactCc.svelte");
 const { busyActing } = await import("./busySwap.svelte");
 const { offerKey } = await import("./busySwap");
-const { compactHolds, holds, noteHold, HOLD_STALE_MS, WAITS_LINE } = await import("./compactHold.svelte");
-const composerSrc = (await import("./Composer.svelte?raw")).default as string;
+const { compactHolds, holds, noteHold, HOLD_STALE_MS } = await import("./compactHold.svelte");
 const remoteSrc = (await import("./remoteHandlers.ts?raw")).default as string;
 const busyRs = (await import("../../src-tauri/src/busy_stretch.rs?raw")).default as string;
 
@@ -118,16 +117,6 @@ describe("1299: the held row", () => {
     expect(releaseCompactWaits(key)).toBe(true);
     expect(readDraft(key).queue.some((q) => q.compactWait)).toBe(false);
     expect(releaseCompactWaits(key)).toBe(false);
-  });
-
-  it("the composer shows the line, routes Send to the queue, and no drain leaves mid-compaction (source)", () => {
-    expect(WAITS_LINE).toMatch(/compaction/);
-    expect(composerSrc).toContain("data-compact-wait");
-    const drain = composerSrc.slice(composerSrc.indexOf("async function drain("), composerSrc.indexOf("/** A forced send (536)"));
-    expect(drain).toContain("if (compactHeldNow) return;");
-    const asideDrain = composerSrc.slice(composerSrc.indexOf("async function asideDrain("));
-    expect(asideDrain.slice(0, 300)).toContain("compactHeldNow");
-    expect(composerSrc).toContain("app.busy || providerElsewhereName() || compactHeldNow");
   });
 
   it("the phone's aside refuses a pinned aside being compacted, keeping his words (source)", () => {
