@@ -345,7 +345,13 @@ pub(crate) async fn send_gemini(
         &files.unwrap_or_default(),
     )?;
     // Item 1216 slice 2: `ask_engine`, a helper on any engine, for this chat.
-    spec.ask_engine = super::codex::ask_engine_for(session, &chat_id, &log_dir, &spec.workspace);
+    spec.ask_engine = super::codex::ask_engine_for(
+        session,
+        &chat_id,
+        &log_dir,
+        &spec.workspace,
+        changes_project.clone(),
+    );
     let _helpers = spec
         .ask_engine
         .as_ref()

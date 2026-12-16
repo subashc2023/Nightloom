@@ -80,6 +80,7 @@ pub async fn run(args: McpServeArgs) -> Result<()> {
             outside: args.outside,
             outside_as: args.outside_as,
             ask_engine: None,
+            chat_readers: false,
         },
     };
     mcp_server::serve_stdio(config, serve_args)

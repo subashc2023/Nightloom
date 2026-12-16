@@ -108,6 +108,11 @@ pub struct Attach {
     /// `None`: no socket, or a chat that writes nothing (incognito,
     /// ephemeral), which promised to know nothing of his.
     pub terminals: Option<PathBuf>,
+    /// Item 1323: a Claude chat's readers (`search_chats`, `read_chat`,
+    /// `fetch_page`, `memory_where`, Notion's) for this chat's project
+    /// (`Some(None)`: unfiled). `None`: a chat that writes nothing, which
+    /// promised to know nothing of his, gets none.
+    pub readers: Option<Option<String>>,
 }
 
 impl Attach {
@@ -119,6 +124,13 @@ impl Attach {
         if let Some(sock) = &self.terminals {
             args.push("--preview".into());
             args.push(sock.to_string_lossy().into_owned());
+        }
+        if let Some(project) = &self.readers {
+            args.push(crate::mcp_server::CHAT_READERS_ARG.into());
+            if let Some(id) = project {
+                args.push("--project".into());
+                args.push(id.clone());
+            }
         }
         args
     }
@@ -711,6 +723,7 @@ mod tests {
             },
             scrub: Default::default(),
             terminals: None,
+            readers: None,
         };
         assert_eq!(
             a.codex_entry(false)["default_tools_approval_mode"],
@@ -745,6 +758,7 @@ mod tests {
         );
         let t = Attach {
             terminals: Some("/s.sock".into()),
+            readers: None,
             ..a.clone()
         };
         for args in [&t.codex_entry(true)["args"], &t.acp_servers()[0]["args"]] {
@@ -756,6 +770,64 @@ mod tests {
                 .collect();
             assert_eq!(args[3..], ["--preview", "/s.sock"]);
         }
+    }
+
+    /// Item 1323: a chat that writes gets a Claude chat's readers for its
+    /// project; the read-only ones skip the card as a Claude chat's do,
+    /// `fetch_page` (it leaves the machine) asks.
+    #[test]
+    fn a_writing_chat_gets_the_chat_readers_and_fetch_still_asks() {
+        let a = Attach {
+            command: "/app".into(),
+            serve: AskEngineServe {
+                dir: "/logs/ask/c1".into(),
+                cwd: "/w".into(),
+                wall_s: None,
+                poll: false,
+            },
+            scrub: crate::secret::Scrub::default(),
+            terminals: None,
+            readers: Some(Some("p1".into())),
+        };
+        for args in [&a.codex_entry(true)["args"], &a.acp_servers()[0]["args"]] {
+            let args: Vec<&str> = args
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+            assert_eq!(
+                args[3..],
+                [crate::mcp_server::CHAT_READERS_ARG, "--project", "p1"]
+            );
+        }
+        let parsed = crate::mcp_server::parse_args(
+            &a.codex_entry(true)["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .skip(1) // `--mcp-serve`: the binary's switch, not the server's
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        assert!(parsed.chat_readers && parsed.ask_engine.is_some());
+        assert_eq!(parsed.project.as_deref(), Some("p1"));
+        for tool in crate::mcp_server::CHAT_READER_TOOLS {
+            assert_eq!(
+                is_own_read(Some("nightloom"), Some(tool)),
+                *tool != "fetch_page",
+                "{tool}"
+            );
+        }
+        let none = Attach { readers: None, ..a };
+        assert!(
+            !none.codex_entry(true)["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == crate::mcp_server::CHAT_READERS_ARG)
+        );
     }
 
     /// Item 1275: the terminal readers run without a card on both engines;

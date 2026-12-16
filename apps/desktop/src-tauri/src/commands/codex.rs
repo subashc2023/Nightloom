@@ -355,6 +355,7 @@ pub(crate) fn ask_engine_for(
     chat_id: &str,
     log_dir: &std::path::Path,
     workspace: &std::path::Path,
+    project: Option<String>,
 ) -> Option<nightloom_service::agent::ask_engine::Attach> {
     let exe = std::env::current_exe().ok()?;
     Some(nightloom_service::agent::ask_engine::Attach {
@@ -385,6 +386,10 @@ pub(crate) fn ask_engine_for(
         } else {
             crate::preview::socket().cloned()
         },
+        // Item 1323: a Claude chat's readers — his other chats, a page's
+        // whole text, where in memory a belief lives, his Notion — for the
+        // chat's project; none for a chat that writes nothing.
+        readers: (!session.mode().writes_nothing()).then_some(project),
     })
 }
 
@@ -759,7 +764,13 @@ pub(crate) async fn send_codex(
     )?;
     let auto_compact = auto_compact_of(session, &log_dir);
     // Item 1216 slice 2: `ask_engine`, a helper on any engine, for this chat.
-    spec.ask_engine = ask_engine_for(session, &chat_id, &log_dir, &spec.workspace);
+    spec.ask_engine = ask_engine_for(
+        session,
+        &chat_id,
+        &log_dir,
+        &spec.workspace,
+        changes_project.clone(),
+    );
     let _helpers = spec
         .ask_engine
         .as_ref()

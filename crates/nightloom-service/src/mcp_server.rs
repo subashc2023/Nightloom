@@ -211,6 +211,30 @@ const ASK_ENGINE_POLL_INSTRUCTIONS: &str = "Nightloom's tools: ask_engine, a rea
 /// What `initialize` says to a dream: the one tool, and when to call it —
 /// the instruction's own rule, restated where a host that surfaces server
 /// instructions will put it.
+/// Item 1323: the flag that gives a ChatGPT or Gemini chat's server a Claude
+/// chat's readers.
+pub const CHAT_READERS_ARG: &str = "--chat-readers";
+
+/// Item 1323: the readers a ChatGPT or Gemini chat gets, by name — the
+/// read-only ones a Claude chat runs unasked, and `fetch_page`, which asks
+/// where a call leaving the machine asks. Nothing that writes his memory,
+/// backlog or files.
+pub const CHAT_READER_TOOLS: &[&str] = &[
+    "search_chats",
+    "read_chat",
+    "fetch_page",
+    "memory_where",
+    "notion_search",
+    "notion_read_page",
+    "notion_list_children",
+];
+
+/// Item 1323: their sentence, after the server's own.
+const CHAT_READERS_INSTRUCTION: &str = " The user's other Nightloom chats: search_chats finds them, \
+read_chat reads one. For the whole text of a web page use fetch_page; memory_where says where in \
+the user's memory a belief is written; notion_search, notion_read_page and notion_list_children \
+read the user's Notion.";
+
 const DREAM_INSTRUCTIONS: &str = "Nightloom's dream server: one tool, propose_instructions, \
      which proposes a full replacement for the always-loaded instruction file of the folder \
      you are consolidating into. Call it at most once, and only when an observation \
@@ -339,6 +363,10 @@ fn instructions_for(tools: &[Box<dyn Tool>]) -> String {
             .any(|t| t.def().name == crate::terminal_read::LIST_TOOL)
         {
             out.push_str(crate::terminal_read::INSTRUCTION);
+        }
+        // Item 1323: the chat readers, when served.
+        if tools.iter().any(|t| t.def().name == "search_chats") {
+            out.push_str(CHAT_READERS_INSTRUCTION);
         }
         return out;
     }
@@ -1302,6 +1330,22 @@ pub async fn serve(
         if let (Some(sock), false) = (&args.preview, args.incognito) {
             tools.extend(crate::terminal_read::tools(sock.clone()));
         }
+        // Item 1323: a Claude chat's readers — his other chats, a page's
+        // whole text, where in memory a belief lives, his Notion — after
+        // them, for the same reason; never for a chat that writes nothing.
+        if args.chat_readers && !args.incognito {
+            let current = chat
+                .dir
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned());
+            match tools_in_chat(&config, args.project.as_deref(), true, current.as_deref()) {
+                Ok(all) => tools.extend(
+                    all.into_iter()
+                        .filter(|t| CHAT_READER_TOOLS.contains(&t.def().name.as_str())),
+                ),
+                Err(e) => eprintln!("nightloom mcp: the chat readers are not served: {e}"),
+            }
+        }
         // A warm chat keeps the definitions its cache holds (slice 3 added
         // `mode`; `tool_hold`): its log is `<logs>/<chat>.jsonl`, its
         // directory `<logs>/ask/<chat>`.
@@ -1595,6 +1639,10 @@ pub struct ServeArgs {
     /// A ChatGPT or Gemini chat's server (`--ask-engine <json>`, item 1216
     /// slice 2): `ask_engine` alone, for that chat's folder and directory.
     pub ask_engine: Option<crate::agent::ask_engine::AskEngineServe>,
+    /// Item 1323: with `ask_engine`, a ChatGPT or Gemini chat's server also
+    /// serves a Claude chat's readers ([`CHAT_READER_TOOLS`]) for
+    /// `project` (`--chat-readers`); never with `--incognito`.
+    pub chat_readers: bool,
 }
 
 impl ServeArgs {
@@ -1615,6 +1663,7 @@ impl ServeArgs {
             outside: false,
             outside_as: None,
             ask_engine: None,
+            chat_readers: false,
         }
     }
 
@@ -1635,6 +1684,7 @@ impl ServeArgs {
             outside: false,
             outside_as: None,
             ask_engine: None,
+            chat_readers: false,
         }
     }
 }
@@ -1943,6 +1993,8 @@ pub fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
                 .next()
                 .ok_or_else(|| "--budget-dir needs the chat's directory".to_string())?;
             out.budget_dir = Some(PathBuf::from(dir));
+        } else if arg == CHAT_READERS_ARG {
+            out.chat_readers = true;
         } else if arg == "--ask-engine" {
             let json = it
                 .next()
@@ -3153,6 +3205,65 @@ mod tests {
     /// Item 1275: a ChatGPT or Gemini chat's server given the app's socket
     /// serves the terminal readers after its own tools, and its sentence
     /// after theirs; `--incognito` keeps them out.
+    /// Item 1323: `--chat-readers` gives a ChatGPT or Gemini chat's server a
+    /// Claude chat's readers after its own tools, with their sentence;
+    /// `--incognito` (a chat that writes nothing) gets none of them.
+    #[tokio::test]
+    async fn an_ask_engine_server_with_chat_readers_serves_them_after_its_own() {
+        let config = std::env::temp_dir().join(format!("nl-1323-{}", std::process::id()));
+        std::fs::create_dir_all(&config).unwrap();
+        let serve_arg = crate::agent::ask_engine::AskEngineServe {
+            dir: std::env::temp_dir(),
+            cwd: std::env::temp_dir(),
+            wall_s: None,
+            poll: false,
+        };
+        let mut flags = vec![
+            "--ask-engine".to_string(),
+            serve_arg.to_arg(),
+            CHAT_READERS_ARG.into(),
+        ];
+        for incognito in [false, true] {
+            if incognito {
+                flags.push("--incognito".into());
+            }
+            let (client_side, server_side) = tokio::io::duplex(1 << 16);
+            let (sr, sw) = tokio::io::split(server_side);
+            let args = parse_args(&flags).unwrap();
+            let cfg = config.clone();
+            tokio::spawn(async move { serve(cfg, args, sr, sw).await.unwrap() });
+            let (r, mut w) = tokio::io::split(client_side);
+            let mut lines = BufReader::new(r).lines();
+            send(&mut w, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await;
+            let list = recv(&mut lines).await;
+            send(
+                &mut w,
+                r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}"#,
+            )
+            .await;
+            let init = recv(&mut lines).await;
+            let names: Vec<String> = list["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect();
+            let said = init["result"]["instructions"].as_str().unwrap();
+            assert_eq!(names[0], crate::agent::ask_engine::TOOL_NAME);
+            if incognito {
+                assert_eq!(names.len(), 1, "{names:?}");
+                assert_eq!(said, ASK_ENGINE_INSTRUCTIONS);
+            } else {
+                assert_eq!(names[1..], *CHAT_READER_TOOLS, "{names:?}");
+                assert_eq!(
+                    said,
+                    format!("{ASK_ENGINE_INSTRUCTIONS}{CHAT_READERS_INSTRUCTION}")
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
     #[tokio::test]
     async fn an_ask_engine_server_with_the_socket_serves_the_terminal_readers_last() {
         async fn listed(args: ServeArgs) -> (Vec<String>, String) {
