@@ -3,7 +3,7 @@
  * card say and do — the Mac's L2 card model (Jarvis) and the Classic card's notes — so tests call this, not read
  * Remote.svelte's text. Remote.svelte draws them.
  */
-import { clock12, limitCard, phoneLimitPause, resetMs, type Aside, type LimitPauseWire } from "./client";
+import { asideContinueWords, clock12, limitCard, phoneLimitPause, resetMs, type Aside, type LimitPauseWire } from "./client";
 import type { LimitCard as MacLimitCard } from "../lib/transcriptSource.svelte";
 
 /** When this page first saw each pause (a host before `paused_at` names none) — where the ring's fill starts then. */
@@ -36,6 +36,8 @@ export function phoneChatLimitModel(
     can: o.can,
     go: o.go,
     cancel: () => {},
+    // Item 1294: what the host's Continue sends, as the Mac's card shows it (a continue-later's own message).
+    ...(p.sends ? { sends: p.sends } : {}),
   };
 }
 
@@ -59,6 +61,8 @@ export function phoneAsideLimitModel(
     can: !o.busy && a.thread !== null && o.online,
     go: o.go,
     cancel: () => {},
+    // Item 1294: the words the Mac's aside Continue sends, as the phone shows them while it starts.
+    sends: asideContinueWords(p),
   };
 }
 

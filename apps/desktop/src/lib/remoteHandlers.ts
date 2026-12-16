@@ -37,7 +37,7 @@ import { reloadOpen } from "./state/sessions.svelte";
 import { pastOf } from "./asideHistory.svelte";
 import { phoneAsideEnd, phoneAsideFigures, phoneAsideLimit, type PhoneAsideEnd } from "./asidePhone"; // Items 1201 + 1228: an aside's end (and its calls), for the phone
 // Item 1297c: the phone aside's limit card — Continue as the Mac's card does it (item 1290).
-import { asideResumeClick, asideResumeOf, continueAsideAfterLimit } from "./state/resumes.svelte";
+import { asideResumeClick, asideResumeOf, continueAsideAfterLimit, resumes } from "./state/resumes.svelte";
 import { resumeDelayMs } from "./limit";
 import { storeSegs } from "./asides"; // Item 1201: an aside's calls, for the phone's rows
 import {
@@ -784,6 +784,9 @@ export interface LimitPauseWire {
   paused_at: number | null;
   /** Item 1294c: every child that had not returned, with its agent id — so the phone's card shows what Resume sends. */
   agents: StoppedAgent[];
+  /** Item 1294 (w-fr-mac's `LimitCard.sends`): the exact message Continue sends — the chat's resume entry's text (a
+   *  continue-later's own continue message), which the phone cannot know otherwise. Absent with no entry. */
+  sends?: string;
 }
 
 /** The window's palette and pause as `remote.rs` keeps them. */
@@ -804,6 +807,7 @@ export function windowState(): { palette: string | null; look: "filament" | "cla
           resume_at: secs(app.limitResumeAt),
           paused_at: secs(p.hitAtMs),
           agents: p.agents,
+          ...(resumes[p.session ?? ""]?.text ? { sends: resumes[p.session ?? ""]!.text } : {}),
         }
       : null,
   };

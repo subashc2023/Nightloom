@@ -2530,6 +2530,7 @@ mod tests {
                 resume_at: None,
                 paused_at: Some(1_789_696_200),
                 agents: vec![],
+                sends: None,
             })
         }
         async fn dream(&self) -> Result<(), String> {

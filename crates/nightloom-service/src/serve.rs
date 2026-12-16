@@ -3747,6 +3747,8 @@ impl Host for ServeHost {
             subagents: p.hit.subagents,
             resume_at,
             paused_at: Some(p.at),
+            // The away server's Continue sends the pause's own resume message, which the phone works out itself.
+            sends: None,
         })
     }
 

@@ -846,6 +846,19 @@ describe("what the window tells remote.rs (palette 577, the pause 164)", () => {
     });
   });
 
+  it("carries what Continue sends — the chat's resume entry's text — so the phone's card shows it (1294)", async () => {
+    const { resumes } = await import("./state/resumes.svelte");
+    fake.app.limitPause = { session: "c1", resetsAtMs: null, window: "asked", text: "asked", subagents: [], agents: [], hitAtMs: 1_789_696_200_500 } as typeof fake.app.limitPause;
+    expect(windowState().limit_pause).not.toHaveProperty("sends");
+    resumes["c1"] = { chat: "c1", project: null, at: null, why: "asked", text: "Pick up where you stopped.", pause: null } as never;
+    try {
+      expect(windowState().limit_pause?.sends).toBe("Pick up where you stopped.");
+    } finally {
+      delete resumes["c1"];
+      fake.app.limitPause = null;
+    }
+  });
+
   it("sends only when something changed", () => {
     sendWindowState();
     sendWindowState();

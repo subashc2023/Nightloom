@@ -117,6 +117,8 @@ export interface LimitPauseWire {
   paused_at?: number | string | null;
   /** Item 1294c: every child that had not returned, with its agent id — so the card shows the exact message sent. */
   agents?: StoppedAgent[];
+  /** Item 1294: the exact message the host's Continue sends (its resume entry's text). Absent from an older host. */
+  sends?: string;
 }
 
 /** `?chat=…&project=…` for the rules routes; neither when no chat is named. */

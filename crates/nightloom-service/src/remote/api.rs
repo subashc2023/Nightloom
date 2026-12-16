@@ -196,6 +196,12 @@ pub struct LimitPause {
     /// 1294c): the phone's card shows the exact message Resume sends.
     #[serde(default)]
     pub agents: Vec<serde_json::Value>,
+    /// The exact message the host's Continue sends (item 1294): the Mac's
+    /// resume entry's text — a continue-later's own message, which the
+    /// phone cannot work out itself. `None`: the phone shows the pause's
+    /// own resume message, or none for a continue-later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sends: Option<String>,
 }
 
 fn mac() -> String {
@@ -903,6 +909,21 @@ mod tests {
         let choice: LayerChange =
             serde_json::from_value(json!({"kind": "identity", "choice": "now"})).unwrap();
         assert!(matches!(choice, LayerChange::Choice { .. }));
+    }
+
+    /// Item 1294: the window's `sends` (what Continue sends) survives the
+    /// Mac's typed pass-through to the phone, and is absent when unset.
+    #[test]
+    fn a_pauses_continue_message_reaches_the_phone() {
+        let p: LimitPause = serde_json::from_value(json!({
+            "chat": "c1", "resets_at": null, "window": "asked", "text": "t",
+            "sends": "Continue where you left off."
+        }))
+        .unwrap();
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["sends"], "Continue where you left off.");
+        let none = serde_json::to_value(LimitPause::default()).unwrap();
+        assert!(none.get("sends").is_none());
     }
 
     #[test]
