@@ -174,8 +174,8 @@ describe("547: Send now flies the message from its waiting place", () => {
     expect(readDraft(KEY).queue).toEqual([]);
   });
   it("reduced motion: no mark is set, and the landing does not fly", () => {
-    expect(midSrc).toContain("if (row && filament && !reducedMotion()) flying[row.id] = true;");
-    expect(midSrc).toContain("if (reducedMotion()) return;");
+    // test-change: item 1311 rewrote the mark's line; the two MidTurnBubble source assertions moved to
+    // midTurnReduced547.dom.test.ts (the real component mounted in both looks — item 980 bans source-reading tests).
     expect(schedSrc).toContain('if (!reducedMotion()) launch("chat"');
   });
   it("a held row drained by the composer flies from its bubble (Filament IV only)", () => {
