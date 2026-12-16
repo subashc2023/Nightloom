@@ -458,6 +458,26 @@
   }
   /** The chip whose comment line is open (view state). */
   let openComment = $state<number | null>(null);
+  // Item 1306 (his "after 6 or 8 … this list jus becomes scrollable"): past COMMENT_CAP chips
+  // the list stops growing and scrolls; the cap is measured from the 8th chip, so it fits any width.
+  const COMMENT_CAP = 8;
+  let commentList = $state<HTMLElement | null>(null);
+  let commentCapPx = $state<number | null>(null);
+  $effect(() => {
+    void comments.length;
+    const el = commentList;
+    if (!el) return;
+    const fit = () => {
+      const kids = el.children;
+      if (kids.length <= COMMENT_CAP) { commentCapPx = null; return; }
+      const last = kids[COMMENT_CAP - 1] as HTMLElement;
+      commentCapPx = last.offsetTop - el.offsetTop + last.offsetHeight + 2;
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
   const openC = $derived(comments.find((c) => c.id === openComment) ?? null);
   let commentTa = $state<HTMLTextAreaElement | null>(null);
   $effect(() => {
@@ -5240,7 +5260,7 @@
         <!-- Item 1222: the count over a small word, a narrow column at the row's left edge. -->
         <span class="comment-k"><span class="comment-k-n">{comments.length}</span> {comments.length === 1 ? "comment" : "comments"}</span>
         <!-- Item 881: the chips wrap in a column of their own, so a second row lines up under the first chip, not under the label. -->
-        <span class="comment-list">
+        <span class="comment-list" bind:this={commentList} class:capped={commentCapPx !== null} style:max-height={commentCapPx !== null ? `${commentCapPx}px` : null}>
         {#each comments as c, ci (c.id)}
           <span class="comment-chip" class:open={openComment === c.id} data-comment={c.id}>
             <button
@@ -7487,6 +7507,12 @@
     justify-items: start;
     gap: 6px;
     min-width: 0;
+  }
+  /* Item 1306: past 8 comments the list scrolls inside its measured height. */
+  .comment-list.capped {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 4px;
   }
   .comment-list > .comment-chip:only-child {
     grid-column: 1 / -1;
