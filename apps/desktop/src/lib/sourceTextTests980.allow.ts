@@ -203,6 +203,9 @@ export const BASELINE: readonly string[] = [
 /** Test files added after 2026-11-25 allowed to read `.svelte` source because
  * what they check is the markup itself: path relative to `src/`, and why. */
 export const MARKUP_TESTS: Readonly<Record<string, string>> = {
+  // Item 1285: the card's full width (no email-card cap) and that it replaces the moon row in AssistantMessage are
+  // markup and CSS; the stations, clock and Stop are tested by mounting BackgroundWait.
+  "lib/backgroundWait1285.dom.test.ts": "the card's width CSS and its place in AssistantMessage are markup (item 1285)",
   // Item 1234: where the warm read-out is mounted (the sidebar's foot, above Terminal; no placement switch left) and
   // the list's rows and buttons are markup; the logic is tested by mounting WarmPill and through keepWarm.svelte.
   "lib/keepers/warmPill1234.dom.test.ts": "the read-out's place in Sidebar and KeepersList's rows are markup (item 1234)",

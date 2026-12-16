@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   run: [] as { cwd: string; command: string }[],
   written: [] as [number, string][],
   closed: [] as number[],
+  agentTabs: [] as { chat: string; cwd: string }[][],
   transcripts: {} as Record<string, unknown[] | "running">,
   sendAgent: [] as { text: string; chat: unknown }[],
   /** Printed before `terminal_run` answers, as a `true` can. */
@@ -38,6 +39,9 @@ vi.mock("@tauri-apps/api/core", () => ({
         return null;
       case "terminal_close":
         h.closed.push(args.id as number);
+        return null;
+      case "terminal_agent_tabs":
+        h.agentTabs.push(args.tabs as { chat: string; cwd: string }[]);
         return null;
       case "transcript": {
         const t = h.transcripts[args.chat as string];
@@ -300,6 +304,22 @@ describe("503: Agent commands tabs", () => {
     expect(openAgentTab("b").id).not.toBe(a.id);
     closeShell(a.id);
     expect(h.closed).toEqual([]);
+  });
+
+  it("1275: the app is told every open one after each change, once per change", async () => {
+    const { closeShell, openAgentTab, term: t } = await import("./terminal.svelte");
+    for (const s of t.shells.filter((s) => s.agentChat)) closeShell(s.id);
+    await settle();
+    h.agentTabs.length = 0;
+    const x = openAgentTab("x", null, false, false);
+    openAgentTab("y", null, false, false);
+    await settle();
+    // Two opens in one go (a restore): one call, both chats.
+    expect(h.agentTabs).toHaveLength(1);
+    expect(h.agentTabs[0].map((r) => r.chat)).toEqual(["x", "y"]);
+    closeShell(x.id);
+    await settle();
+    expect(h.agentTabs.at(-1)!.map((r) => r.chat)).toEqual(["y"]);
   });
 });
 

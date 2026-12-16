@@ -24,6 +24,8 @@ export interface CommandWait {
   since: number;
   /** Other commands waited on beside it. */
   more: number;
+  /** Item 1285: the command's own text, whole (the background card's tip). */
+  command?: string;
 }
 
 const BG_ID = /running in background with ID:\s*([A-Za-z0-9_-]+)/i;
@@ -40,6 +42,12 @@ export function stepLabel(call: NonNullable<WaitSeg["call"]>): string {
   const c = typeof i.command === "string" ? (i.command.trim().split("\n")[0] ?? "") : "";
   const s = d || c || call.name;
   return s.length > 60 ? `${s.slice(0, 59)}…` : s;
+}
+
+/** Item 1285: the call's command text, whole. */
+function commandOf(call: NonNullable<WaitSeg["call"]>): string {
+  const c = inputOf(call).command;
+  return typeof c === "string" ? c.trim() : "";
 }
 
 /** A background launch's task id, when this call started one. */
@@ -84,7 +92,7 @@ export function commandWait(segs: readonly WaitSeg[], now: number, seen: (id: st
   });
   if (!pending.length) return null;
   const c = pending[pending.length - 1]!;
-  return { label: stepLabel(c), background: true, since: seen(c.id, now), more: pending.length - 1 };
+  return { label: stepLabel(c), background: true, since: seen(c.id, now), more: pending.length - 1, command: commandOf(c) };
 }
 
 /** "1 min 3 s", "45 s". */
