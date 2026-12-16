@@ -1,38 +1,56 @@
 // @vitest-environment happy-dom
-// Item 1294e: the phone's limit card (chat and aside sheet) draws its buttons as the Mac does. The card's buttons are
-// app.css's `.ns-btn` (Continue is `.ns-btn.accent`, Cancel `.ns-btn.ghost`), and the phone page has no app.css, so
-// Continue drew square-cornered with the browser's border and had no hover, press or disabled look.
+// Item 1294e: every Mac component the phone page mounts draws its buttons as the Mac does. Their buttons are app.css's
+// `.ns-btn` (base, accent, ghost, small, …), and the phone page has no app.css, so the limit card's Continue (and the
+// buttons of PlanDials, ReplyMedia, SheetCard) drew square with the browser's border and had no hover,
+// press or disabled look. One shared phone stylesheet, remote/nsBtnPhone.css, holds app.css's rules verbatim.
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import card from "../lib/LimitCard.svelte?raw";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import remote from "./Remote.svelte?raw";
 
 // Vite hands a stylesheet to the test as empty; the files themselves are what each page loads.
 const read = (p: string) => readFileSync(`${process.cwd()}/src/${p}`, "utf8");
 const appCss = read("app.css");
-const phoneCss = read("remote/limitPhone.css");
+const shared = read("remote/nsBtnPhone.css");
 const norm = (s: string) => s.replace(/\s+/g, " ").trim();
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Top-level app.css rules (column 0) for the button kinds the card uses: `.ns-btn`, `.accent`, `.ghost`.
+// Every top-level app.css rule (column 0) whose selector is a `.ns-btn` one.
 const macRules = [...appCss.matchAll(/^((?=[^\s@}/])[^{}\n]*\.ns-btn[^{}\n]*)\{([^}]*)\}/gm)]
   .map((m) => ({ sel: m[1].trim(), body: norm(m[2]) }))
-  .filter((r) => !/\.ns-btn\.(?!accent\b|ghost\b)[\w-]/.test(r.sel) && !r.sel.includes(","));
+  .filter((r) => !r.sel.includes(","));
 
-describe("1294e: the phone card's buttons are the Mac's", () => {
-  it("the card's buttons are the ns-btn kinds this covers", () => {
-    const kinds = [...card.matchAll(/class="(ns-btn [^"]*)"/g)].map((m) => m[1].split(" ")[1]);
-    expect(kinds.sort()).toEqual(["accent", "ghost"]);
+// The Mac components the phone page mounts (imports from ../lib in remote/*.svelte) that draw an `.ns-btn`.
+const phoneSvelte = readdirSync(`${process.cwd()}/src/remote`)
+  .filter((f) => f.endsWith(".svelte"))
+  .map((f) => read(`remote/${f}`))
+  .join("\n");
+const mounted = [...new Set([...phoneSvelte.matchAll(/from "\.\.\/lib\/(\w+)\.svelte"/g)].map((m) => m[1]))];
+// (`../lib/x.svelte` may name a `x.svelte.ts` module, not a component: only real components count.)
+const withBtn = mounted
+  .filter((n) => existsSync(`${process.cwd()}/src/lib/${n}.svelte`))
+  .map((n) => ({ n, src: read(`lib/${n}.svelte`) })).filter((c) => /class="ns-btn[ "]/.test(c.src));
+
+describe("1294e: the phone draws the Mac's buttons", () => {
+  it("the phone page loads the shared button rules once", () => {
+    expect(remote.match(/import "\.\/nsBtnPhone\.css";/g)?.length).toBe(1);
+    // The card-scoped copy is gone: one home for the rules.
+    expect(read("remote/limitPhone.css")).not.toContain(".ns-btn");
   });
-  it("every Mac rule for them has its twin on the phone, scoped to the card, with the same declarations", () => {
-    expect(macRules.length).toBeGreaterThanOrEqual(15);
+  it("every app.css .ns-btn rule is in the shared file, same selector, same declarations", () => {
+    expect(macRules.length).toBeGreaterThanOrEqual(22);
     for (const r of macRules) {
-      const sel = r.sel.replace(".ns-btn", ":where(.limit-l2) .ns-btn");
-      const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const m = phoneCss.match(new RegExp(`^${esc} \\{([^}]*)\\}`, "m"));
-      expect(m, sel).not.toBeNull();
-      expect(norm(m![1]), sel).toBe(r.body);
+      const m = shared.match(new RegExp(`^${esc(r.sel)} \\{([^}]*)\\}`, "m"));
+      expect(m, r.sel).not.toBeNull();
+      expect(norm(m![1]), r.sel).toBe(r.body);
     }
   });
-  it("Continue is rounded on the phone (the Mac's radius token), never the browser's square", () => {
-    expect(phoneCss).toMatch(/:where\(\.limit-l2\) \.ns-btn \{[^}]*border-radius: var\(--r1\);/);
+  it("every button kind the phone's Mac components use has its rule", () => {
+    expect(withBtn.map((c) => c.n)).toEqual(expect.arrayContaining(["LimitCard", "PlanDials", "ReplyMedia", "SheetCard"]));
+    const kinds = new Set(withBtn.flatMap((c) => [...c.src.matchAll(/class="ns-btn ([^"{]*)"/g)].flatMap((m) => m[1].split(" "))));
+    for (const k of ["accent", "ghost", "small"]) expect(kinds.has(k), k).toBe(true);
+    for (const k of ["accent", "ghost", "small", "danger", "drop"].filter((x) => kinds.has(x))) expect(shared, k).toMatch(new RegExp(`\\.ns-btn\\.${k}[ :{]`));
+  });
+  it("Continue and its kin are rounded on the phone (the Mac's radius token), never the browser's square", () => {
+    expect(shared).toMatch(/^:where\(:root:not\(\[data-layout="classic"\]\)\) \.ns-btn \{[^}]*border-radius: var\(--r1\);/m);
   });
 });

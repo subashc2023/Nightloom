@@ -1,0 +1,158 @@
+/* Item 1294e: app.css's button grammar (`.ns-btn`: base, accent, danger, ghost, small, drop; Jarvis and Classic; hover,
+   press, focus, disabled, icon size, reduced motion), copied verbatim, for every Mac component the phone page mounts
+   (LimitCard, PlanDials, ReplyMedia, SheetCard). The phone page does not load app.css, so their buttons
+   drew square with the browser's border and no hover, press or disabled look. Same selectors, same weight, so each
+   component's own rules win here as on the Mac. Loaded once, by Remote.svelte. limit1294e.dom.test.ts keeps it equal
+   to app.css, rule by rule. */
+:where(:root:not([data-layout="classic"])) .ns-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  padding: 3px 11px;
+  border-radius: var(--r1);
+  border: 1px solid var(--line2);
+  background: var(--well);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: var(--sans);
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+  transition:
+    background-color 120ms,
+    border-color 120ms,
+    transform 80ms ease-out;
+}
+/* Item 927: a press gives — the button sinks a touch while held and springs
+   back on release, so a click is felt (Jarvis only; no motion under
+   reduced-motion, below). */
+:where(:root:not([data-layout="classic"])) .ns-btn:active:not(:disabled) {
+  transform: translateY(0.5px) scale(0.97);
+  transition-duration: 40ms;
+}
+:where([data-layout="classic"]) .ns-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--line2);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 13px;
+  font-family: var(--sans);
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+}
+:where(:root:not([data-layout="classic"])) .ns-btn:hover:not(:disabled) {
+  background: var(--well2);
+  border-color: var(--dim);
+}
+:where([data-layout="classic"]) .ns-btn:hover:not(:disabled) {
+  border-color: var(--dim);
+}
+:where(:root:not([data-layout="classic"])) .ns-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+:where(:root:not([data-layout="classic"])) .ns-btn.accent {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    var(--glow-main);
+}
+:where([data-layout="classic"]) .ns-btn.accent {
+  background: var(--accent);
+  color: var(--paper);
+  border-color: var(--accent);
+  font-weight: 500;
+}
+.ns-btn.accent:hover:not(:disabled) {
+  background: var(--accent-ink);
+  border-color: var(--accent-ink);
+}
+:where(:root:not([data-layout="classic"])) .ns-btn.accent:disabled {
+  box-shadow: none;
+}
+:where(:root:not([data-layout="classic"])) .ns-btn.danger {
+  color: var(--failed);
+  border-color: color-mix(in srgb, var(--failed) 50%, var(--line2));
+  background: var(--well);
+}
+:where([data-layout="classic"]) .ns-btn.danger {
+  color: var(--failed);
+  border-color: #7a3d3f;
+  background: var(--sheet);
+}
+:where(:root:not([data-layout="classic"])) .ns-btn.danger:hover:not(:disabled) {
+  border-color: var(--failed);
+  background: var(--well2);
+}
+:where([data-layout="classic"]) .ns-btn.danger:hover:not(:disabled) {
+  border-color: var(--failed);
+}
+:where(:root:not([data-layout="classic"])) .ns-btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink2);
+}
+:where([data-layout="classic"]) .ns-btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink2);
+}
+:where(:root:not([data-layout="classic"])) .ns-btn.ghost:hover:not(:disabled) {
+  background: var(--well);
+  border-color: transparent;
+  color: var(--ink);
+}
+:where([data-layout="classic"]) .ns-btn.ghost:hover:not(:disabled) {
+  background: var(--well);
+  border-color: transparent;
+}
+:where(:root:not([data-layout="classic"])) .ns-btn.small {
+  min-height: 24px;
+  padding: 2px 9px;
+  font-size: 12px;
+}
+:where([data-layout="classic"]) .ns-btn.small {
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+.ns-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+/* A drop-down is a button with a small arrow after its value. */
+:where(:root:not([data-layout="classic"])) .ns-btn.drop::after {
+  content: "";
+  width: 0;
+  height: 0;
+  margin-left: 1px;
+  border: 3.5px solid transparent;
+  border-top: 4.5px solid var(--ink2);
+  border-bottom: 0;
+}
+
+.ns-btn svg {
+  width: 14px;
+  height: 14px;
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(:root:not([data-layout="classic"])) .ns-btn:active:not(:disabled) {
+    transform: none;
+  }
+  :where(:root:not([data-layout="classic"])) .ns-btn {
+    transition: none;
+  }
+}
