@@ -41,6 +41,8 @@ use nightloom_core::CompactMark;
 
 use crate::agent::{AgentSpec, PassSpec};
 
+pub mod rolling;
+
 /// The four search rules the continued chat starts with — the lab's
 /// `pilot/rule-header.md`, byte for byte (it is what scored).
 pub const RULE_HEADER: &str = include_str!("compact_ledger/rule-header.md");
@@ -716,7 +718,8 @@ pub struct Compaction {
     pub last_turn: String,
     pub record_lines: usize,
     pub ledger_chars: usize,
-    /// `first` or `merge`.
+    /// `first`, `merge`, or `rolling` (item 1271r: the rolling summary
+    /// with the unfolded tail merged in).
     pub mode: String,
     /// Item 1114: the lines of `record-ids.txt` and `his-messages.txt`
     /// once this compaction was written — what a chat living on it has
@@ -916,6 +919,10 @@ pub struct Plan {
     /// Item 1156 (his pick A, blocker 2463): his last message and the reply
     /// after it, word for word, for the seed's last section.
     pub tail: Option<Tail>,
+    /// Item 1271r: set when [`rolling::apply`] switched this compaction to
+    /// the rolling summary (its ledger is `old_ledger`, its request the
+    /// merge of the unfolded tail).
+    pub rolling: Option<rolling::Rolled>,
 }
 
 /// Why a compaction did not happen.
@@ -1068,6 +1075,7 @@ where
         working: working_set_with(jsonl, helpers),
         his_lines: base.his,
         tail,
+        rolling: None,
     })
 }
 
@@ -1678,7 +1686,12 @@ impl Plan {
         strict: bool,
     ) -> Result<Done, CompactError> {
         let reply = reply.trim();
-        check_reply(reply, strict)?;
+        // Item 1271r: the rolling summary already covers every turn — its
+        // ledger is the ledger, and no request was made.
+        let whole = self.rolling.as_ref().is_some_and(|r| r.empty_tail);
+        if !whole {
+            check_reply(reply, strict)?;
+        }
         // Item 1097: the record so far (on disk) and this span — what a
         // claimed tool call and an answered question are checked against.
         let mut record: Vec<String> = std::fs::read_to_string(self.folder.record())
@@ -1695,6 +1708,7 @@ impl Plan {
         let last = turn_id(self.span.next_turn.saturating_sub(1));
         let n = self.state.compactions.len() + 1;
         let ledger = match &self.old_ledger {
+            Some(old) if whole => format!("{}\n", old.trim_end()),
             Some(old) => merge_with(
                 old,
                 reply,
@@ -1753,7 +1767,9 @@ impl Plan {
             last_turn: last.clone(),
             record_lines: self.span.lines.len(),
             ledger_chars: ledger.chars().count(),
-            mode: if self.old_ledger.is_some() {
+            mode: if self.rolling.is_some() {
+                "rolling".into()
+            } else if self.old_ledger.is_some() {
                 "merge".into()
             } else {
                 "first".into()
