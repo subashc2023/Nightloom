@@ -1357,6 +1357,11 @@ async fn mcp_approval(
     let meta = params.get("_meta").unwrap_or(&Value::Null);
     let server = params.get("serverName").and_then(Value::as_str);
     let tool = meta.get("tool_name").and_then(Value::as_str);
+    // Item 1275: Nightloom's own read-only tools (his terminal tabs, read)
+    // run unasked, as in a Claude chat; the call's row stays Codex's own.
+    if crate::agent::ask_engine::is_own_read(server, tool) {
+        return json!({ "action": "accept", "content": {} });
+    }
     let args = meta
         .get("tool_params")
         .cloned()
@@ -2497,6 +2502,7 @@ mod tests {
                 poll: false,
             },
             scrub,
+            terminals: None,
         });
         let engine = CodexEngine::new(sp);
         let mut s = Session::new();

@@ -2098,6 +2098,7 @@ fn main() {
             terminal::terminal_write,
             terminal::terminal_resize,
             terminal::terminal_close,
+            terminal::terminal_agent_tabs,
             terminal::terminal_ack,
             feedback::feedback_send,
             feedback::feedback_flush,

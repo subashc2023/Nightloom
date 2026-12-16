@@ -2385,6 +2385,11 @@ export function terminalResize(id: number, cols: number, rows: number): Promise<
 export function terminalClose(id: number): Promise<null> {
   return invoke("terminal_close", { id });
 }
+/** Item 1275's follow-up: every open Agent commands tab, in strip order,
+ *  so a chat's `terminals` tool lists them and `read_terminal` reads them. */
+export function terminalAgentTabs(tabs: { chat: string; cwd: string }[]): Promise<null> {
+  return invoke("terminal_agent_tabs", { tabs });
+}
 /** xterm.js has drawn `bytes` more of a shell's output (backlog 135's
  *  flow control): past 256 KB unacknowledged the shell's output waits. */
 export function terminalAck(id: number, bytes: number): Promise<null> {
