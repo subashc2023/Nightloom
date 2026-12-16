@@ -1872,7 +1872,11 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns"
             &env,
         )
         .await;
-        assert!(matches!(end, Ok(AgentTurnEnd::Done { .. })), "{:?}", end.err());
+        assert!(
+            matches!(end, Ok(AgentTurnEnd::Done { .. })),
+            "{:?}",
+            end.err()
+        );
         let here = std::thread::current().id();
         let on: Vec<std::thread::ThreadId> = crate::compact_outcomes::RECORDED_ON
             .lock()

@@ -342,7 +342,9 @@ impl AgentTab {
         // Full review S4: the secrets he typed in that chat (item 766), by
         // its full id (the window may name it by a prefix).
         let scrub = nightloom_service::secret::chat_scrub(
-            session.as_ref().map_or(self.chat.as_str(), |s| s.id.as_str()),
+            session
+                .as_ref()
+                .map_or(self.chat.as_str(), |s| s.id.as_str()),
         );
         nightloom_service::terminal_read::agent::snapshot(
             self.id,

@@ -450,8 +450,9 @@ mod tests {
     /// output, its later output, nor the list's last line.
     #[test]
     fn a_typed_secret_is_masked_in_the_agent_commands_tab() {
-        let store =
-            crate::secret::Store::at(std::env::temp_dir().join(format!("nl-s4-{}", uuid::Uuid::new_v4())));
+        let store = crate::secret::Store::at(
+            std::env::temp_dir().join(format!("nl-s4-{}", uuid::Uuid::new_v4())),
+        );
         let pass = "correct-horse-battery-7";
         store.put("chat-a", "DB_PASSWORD", pass).unwrap();
         let scrub = crate::secret::chat_scrub_from(&store, "chat-a");
@@ -469,7 +470,13 @@ mod tests {
             result("o1", &format!("later {pass}"), false),
         ];
         let read = crate::terminal_read::render_read(&snapshot(
-            2, "chat-a", None, "/w", Some(&events), 200, &scrub,
+            2,
+            "chat-a",
+            None,
+            "/w",
+            Some(&events),
+            200,
+            &scrub,
         ));
         assert!(!read.contains(pass), "{read}");
         assert!(read.contains("[secret DB_PASSWORD]"), "{read}");
@@ -651,8 +658,15 @@ mod tests {
             result("t1", "\u{1b}[?1049hscreen", false),
             result("t2", "after", false),
         ];
-        let read =
-            crate::terminal_read::render_read(&snapshot(1, "c", None, "/w", Some(&events), 50, &none()));
+        let read = crate::terminal_read::render_read(&snapshot(
+            1,
+            "c",
+            None,
+            "/w",
+            Some(&events),
+            50,
+            &none(),
+        ));
         assert!(read.contains("$ echo after"), "{read}");
         assert!(!read.contains("full-screen program"), "{read}");
     }
