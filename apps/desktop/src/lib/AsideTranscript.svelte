@@ -26,6 +26,7 @@
   import { asidePillOffer } from "./asidePill";
   import { ASIDE_HELD_NOTE, asideWait, quietLabel } from "./asideWait";
   import { commandLine, commandTip, commandWait } from "./commandWait";
+  import BackgroundWait from "./BackgroundWait.svelte";
   import { rewindAsideWithUndo } from "./asideRewind.svelte";
   import { RESUME_MARGIN_MS, pauseLabel, resetLabel, resumeDelayMs } from "./limit";
   import { asideAskRewound, asideEvents, asideLive } from "./asideTranscript";
@@ -131,6 +132,14 @@
   // Item 1218: a quiet exchange that is waiting on a command (a call still
   // running, or a background Bash) is not stuck — the line names the command.
   const cmd = $derived(asking && wait?.kind === "stalled" ? commandWait(asking.segments ?? [], now) : null);
+  // Item 1285: a background step the exchange waits on (quiet 3 s, as the chat's rule) is the lit-edge card (Jarvis;
+  // Classic keeps 1218's line), shown
+  // once, here, from then on — the answer's trace hides its own (`.of-aside .bw.chat`).
+  const bgCmd = $derived.by(() => {
+    if (classic() || !asking || (wait?.kind !== "running" && wait?.kind !== "stalled") || wait.quietMs < 3000) return null;
+    const w = commandWait(asking.segments ?? [], now);
+    return w?.background ? w : null;
+  });
   // Item 1265: a pinned (Claude Code) aside waits on neither the chat's turn nor another aside — those two lines stay
   // for the engines that still queue (ChatGPT, Gemini); a pinned one is only ever held before the chat's first reply.
   // Item 1283: an exchange that has heard nothing yet says what it waits on (the Claude Code process, a busy Mac).
@@ -483,7 +492,10 @@
 
 <View {source} {lead}>
   {#snippet afterLive()}
-    {#if asking && cmd && !waiting}
+    {#if bgCmd && !waiting}
+      <!-- Item 1285 (his pick, blocker 2707): the background step's lit-edge card, its Stop stops this exchange. -->
+      <BackgroundWait w={bgCmd} {now} where="aside" onstop={() => stopAside(aside)} />
+    {:else if asking && cmd && !waiting}
       <!-- Item 1218: not stuck — waiting on a command; it says which, and for how long. -->
       <div class="aside-stalled aside-cmd" role="status">
         <span use:tip={commandTip(cmd, now)}>{commandLine(cmd, now).replace(/^waiting/, "Waiting")} — the reply goes on when it ends.</span>
