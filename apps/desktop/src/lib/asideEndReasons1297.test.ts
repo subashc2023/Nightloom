@@ -23,14 +23,13 @@ const KINDS: Record<string, (r: string) => boolean> = {
  * Kinds no aside exchange produces yet, each with what closes it. NOT a write-off: a kind produced fails the suite
  * ("remove the row"), and the list may only shrink. Never add a row.
  */
+// ~~signedOut (1296), error and stopped (1297c, the audit's #1-#3)~~ — produced since nightshift 7e29a73d/a235dc29
+// (rows removed 2026-12-15 at the merge of eefcf19b).
 const PENDING: Record<string, string> = {
-  signedOut: "item 1296 (w-1296): asideEvents writes the signed-out stand-in",
-  error: "item 1296 (w-1296, the audit's #1-#3): an answer that ended on an error carries `error: …`",
-  stopped: "item 1296 (w-1296, the audit's #2): stopped before any word is the chat's stand-in",
   cutOff:
     "no aside exchange records a stream that ended before its result as `cut off: …` (unchecked what Rust records then) — for the orchestrator",
 };
-const PENDING_MAX = 4;
+const PENDING_MAX = 1;
 
 const turn = (over: Partial<AsideTurn> & Record<string, unknown>): AsideTurn =>
   ({ seq: 1, question: "q", partial: "", answer: null, error: null, cancelled: false, cacheRead: 0, ...over }) as AsideTurn;
