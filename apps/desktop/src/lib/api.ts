@@ -2096,6 +2096,11 @@ export function saveSentFile(path: string): Promise<string | null> {
   return invoke("save_sent_file", { path });
 }
 
+/** Item 1263: a sent spreadsheet's bytes (.csv / .tsv / .xlsx, a copy in `send_file`'s store) for its inline card. */
+export function readSentFile(path: string): Promise<ArrayBuffer> {
+  return invoke("read_sent_file", { path });
+}
+
 /** A sent file's drag out (backlog 343): a native file drag from the
  *  pointer, while the button is down. macOS only. */
 export function dragSentFile(path: string): Promise<null> {

@@ -137,6 +137,9 @@
   /** Item 515: a file card's badge on the phone, as the Mac's. */
   const fileBadgeOf = (name: string) => extOf(name).slice(0, 5).toUpperCase() || "FILE";
   import { sentExt, type SentFile } from "../lib/sentFiles";
+  // Item 1263: a sent spreadsheet draws as the Mac's sheet card (asides mirror the chat).
+  import SheetCard from "../lib/SheetCard.svelte";
+  import { sheetKind } from "../lib/sheetRead";
   import { codeBlocks } from "./codeBlocks";
   // Item 770: a page a reply wrote, drawn where its block stands (a settled reply; a live one says it is coming).
   import { replyPages } from "../lib/replyPages";
@@ -4405,6 +4408,10 @@
   {#if files.length > 0}
     <div class="sent-files">
       {#each files as f (f.id)}
+        {#if sheetKind(f.name) && client}
+          {@const c = client}
+          <SheetCard file={f} load={async () => (await c.sentFile(f)).arrayBuffer()} acts={{ open: () => void openSent(f), copy }} />
+        {:else}
         <button class="sent-file" data-sent={f.id} disabled={fetching === f.id} onclick={() => void openSent(f)}>
           <span class="sent-ext">{sentExt(f.name)}</span>
           <span class="sent-text">
@@ -4412,6 +4419,7 @@
             <span class="sent-sub">{fetching === f.id ? "fetching…" : f.caption ? `${f.caption} · ${sizeWord(f.size)}` : sizeWord(f.size)}</span>
           </span>
         </button>
+        {/if}
       {/each}
     </div>
   {/if}

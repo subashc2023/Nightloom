@@ -37,6 +37,10 @@
   import { removeTip } from "./removeAsk";
   import MemoryHits from "./MemoryHits.svelte";
   import { sentExt } from "./sentFiles";
+  // Item 1263: a sent spreadsheet draws as the sheet card (S2 Instrument) in place of the chip.
+  import SheetCard from "./SheetCard.svelte";
+  import { sheetKind } from "./sheetRead";
+  import { readSentFile } from "./api";
   import { memoryRefs, openMemoryEdit } from "./memoryOpen";
   import { footerStopNote, hasUsage, isSignedOut } from "./replyFooter";
   import EditDiffView from "./EditDiffView.svelte";
@@ -655,6 +659,20 @@
          goes where it is dropped. -->
     <div class="cards sent-files">
       {#each T.sent as f (f.id)}
+        {#if sheetKind(f.name)}
+          <SheetCard
+            file={f}
+            load={() => readSentFile(f.path)}
+            acts={{
+              open: () => void T.openSent(f),
+              reveal: () => void T.revealFile(f.path),
+              save: () => void T.saveSent(f),
+              copy: (t) => void copyText(t),
+              dragDown: (e) => T.sentDown(e, f),
+              dragMove: T.sentMove,
+            }}
+          />
+        {:else}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="card file sent"
@@ -674,6 +692,7 @@
           <button class="ns-btn ghost small" use:tip={"Save a copy where you choose"} onclick={() => void T.saveSent(f)}>Save</button>
           <button class="ns-btn ghost small" use:tip={"Show in the Finder"} onclick={() => void T.revealFile(f.path)}>Reveal</button>
         </div>
+        {/if}
       {/each}
     </div>
   {/if}

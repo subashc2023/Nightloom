@@ -2030,6 +2030,7 @@ fn main() {
             quick_entry::quick_entry_hide,
             sent_files::save_sent_file,
             sent_files::drag_sent_file,
+            sent_files::read_sent_file,
             commands::system::read_file_tab,
             commands::system::read_reply_media,
             latex::render_latex,
