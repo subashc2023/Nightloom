@@ -80,6 +80,11 @@ pub struct Client {
     /// Whether every line carries `"jsonrpc": "2.0"` (ACP servers want it;
     /// Codex's app-server leaves it out). Item 1125.
     jsonrpc: bool,
+    /// His "always" answers on this process's cards (item 1305b), kept
+    /// here rather than handed to the CLI so his rules still meet every
+    /// later call: for this process's life, as the CLI's own session cache
+    /// would have kept them.
+    pub(crate) always: crate::agent::engine_rules::Always,
 }
 
 /// How a server is greeted (item 1125: a second protocol on this
@@ -187,6 +192,7 @@ impl Client {
             incoming,
             reader,
             jsonrpc: handshake.jsonrpc,
+            always: Default::default(),
         };
         let answer = client
             .request_within("initialize", handshake.initialize.clone(), HANDSHAKE_LIMIT)

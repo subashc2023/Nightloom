@@ -208,15 +208,38 @@ async fn a_block_rule_refuses_a_gemini_command_without_a_card() {
     )));
 }
 
+/// Item 1305b: his "always" is kept by Nightloom for the session — the
+/// same command later runs without a card — and never handed to the CLI.
+#[tokio::test]
+async fn always_is_kept_by_nightloom_and_the_next_same_call_needs_no_card() {
+    let fake = Fake::new("approve");
+    fake.flag("offer-always");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    let first = Scripted::new(Decision::AllowAlways);
+    run(&engine, &mut s, "clean up", &first).await;
+    assert_eq!(first.asked.lock().unwrap().len(), 1);
+    let again = Scripted::new(Decision::Deny("should not be asked".into()));
+    run(&engine, &mut s, "clean up", &again).await;
+    assert!(again.asked.lock().unwrap().is_empty(), "kept always");
+    let options: Vec<Value> = fake
+        .calls()
+        .into_iter()
+        .filter_map(|c| c.get("decision").map(|d| d["optionId"].clone()))
+        .collect();
+    assert_eq!(options, vec![Value::from("allow"), Value::from("allow")]);
+}
+
 #[tokio::test]
 async fn an_approval_is_his_card_and_each_answer_reaches_the_cli() {
-    // The real CLI offers Allow and Deny only (1125 live check): an
-    // "always" there is once, with a notice; where "always" is offered it
-    // is taken.
+    // The real CLI offers Allow and Deny only (1125 live check). Item
+    // 1305b: an "always" is kept by Nightloom, so the CLI is told "allow"
+    // even where it offers "always" — its own remembered choice would stop
+    // asking, and no later rule would reach the call.
     for (answer, option, reply, offer_always) in [
         (Decision::Allow, "allow", "Removed it.", false),
         (Decision::AllowAlways, "allow", "Removed it.", false),
-        (Decision::AllowAlways, "always", "Removed it.", true),
+        (Decision::AllowAlways, "allow", "Removed it.", true),
         (
             Decision::Deny("not that".into()),
             "deny",
@@ -244,13 +267,9 @@ async fn an_approval_is_his_card_and_each_answer_reaches_the_cli() {
             .unwrap();
         assert_eq!(decision["optionId"], option);
         assert_eq!(last_reply(&s), reply);
+        // No "allowed once" notice any more: the "always" is kept.
         let fell_back = out.notices.iter().any(|n| n.contains("no \"always\""));
-        assert_eq!(
-            fell_back,
-            matches!(answer, Decision::AllowAlways) && !offer_always,
-            "{:?}",
-            out.notices
-        );
+        assert!(!fell_back, "{:?}", out.notices);
         if matches!(answer, Decision::Deny(_)) {
             assert!(
                 events

@@ -213,8 +213,9 @@ struct AppState {
     /// `connect_agent` (one engine at a time).
     codex_live: std::sync::atomic::AtomicBool,
     /// The approval prompts a Codex turn has up (their call ids): an
-    /// "always" on one is Codex's own `acceptForSession` and must not
-    /// become an always-allow of the provider engine's tool of that name.
+    /// "always" on one is kept by that Codex or Gemini engine (item 1305b;
+    /// it was Codex's own `acceptForSession`) and must not become an
+    /// always-allow of the provider engine's tool of that name.
     codex_calls: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Item 1121 wave 2: the ChatGPT sign-in waiting for the browser, if
     /// one is — its Cancel. One at a time.

@@ -676,10 +676,12 @@ struct Stream {
     declined: HashSet<String>,
     usage: Usage,
     window: Option<u64>,
-    /// He chose "Always allow" where the CLI offered no "always" option
-    /// (Antigravity 1.5.24 offers Allow and Deny only, measured
-    /// 2026-12-04), so it was allowed once.
-    always_once: bool,
+    /// His "always" answers, kept by Nightloom for the process's life
+    /// (item 1305b; this replaced the "allowed once" fallback for a CLI
+    /// with no "always" option, Antigravity 1.5.24 measured 2026-12-04),
+    /// and the session they are kept within.
+    always: crate::agent::engine_rules::Always,
+    scope: String,
     /// The model's question waiting on him (item 1176): Antigravity's
     /// `ask_question` goes `pending` and its prompt ends; the turn shows
     /// the card and sends his answer as the next prompt.
@@ -1142,6 +1144,8 @@ pub(super) async fn turn(
     tails_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut st = Stream {
         rules,
+        always: client.always.clone(),
+        scope: sid.to_string(),
         ..Stream::default()
     };
     let mut notices = std::mem::take(&mut out.notices);
@@ -1317,14 +1321,7 @@ pub(super) async fn turn(
                             &["allow_once", "allow_always"],
                         ))
                     } else if spec.approval {
-                        let outcome = ask(&params, &mut st, &mut sink, approver, cancel).await;
-                        let line = "Antigravity offers no \"always\" for this, so it was allowed \
-                                    once; it will ask again next time."
-                            .to_string();
-                        if std::mem::take(&mut st.always_once) && !notices.contains(&line) {
-                            notices.push(line);
-                        }
-                        outcome
+                        ask(&params, &mut st, &mut sink, approver, cancel).await
                     } else {
                         st.announce(params.get("toolCall").unwrap_or(&Value::Null), &mut sink);
                         let options = params.get("options").unwrap_or(&Value::Null);
@@ -1477,10 +1474,17 @@ async fn ask(
     // them — a block refuses without a card, an allow runs it unasked where
     // the card is his, an ask shows the card whatever "always" stood.
     use crate::agent::engine_rules::{self, Ruled};
-    let ruled = engine_rules::decide(&st.rules, &engine_rules::gemini_calls(call, &name, &input));
+    let calls = engine_rules::gemini_calls(call, &name, &input);
+    let ruled = engine_rules::decide(&st.rules, &calls);
+    // Item 1305b: his "always" is Nightloom's to keep, after the rules: a
+    // block added later still refuses a call he once said "always" to.
+    let keys = engine_rules::always_keys(&st.scope, &calls);
     let decision = match &ruled {
         Ruled::Block(why) => Some(Decision::Deny(why.clone())),
         Ruled::Allow if approver.follows_rules() => Some(Decision::Allow),
+        Ruled::Card | Ruled::Allow if engine_rules::kept(&st.always, &keys) => {
+            Some(Decision::Allow)
+        }
         Ruled::Ask => tokio::select! {
             d = approver.approve_asked(&pending) => Some(d),
             _ = cancel.cancelled() => None,
@@ -1519,11 +1523,14 @@ async fn ask(
                 &["reject_once", "reject_always"],
             ))
         }
+        // Item 1305b: never the CLI's "allow_always" — its remembered
+        // choice would stop asking, and no later rule would reach the call.
+        // The "always" is kept here instead, read after the rules.
         Some(Decision::AllowAlways) => {
-            st.always_once = translate::option_for(options, &["allow_always"]).is_none();
+            engine_rules::keep(&st.always, keys);
             selected(translate::option_for(
                 options,
-                &["allow_always", "allow_once"],
+                &["allow_once", "allow_always"],
             ))
         }
         Some(Decision::Deny(reason)) => {
