@@ -293,6 +293,31 @@ pub fn turn_error(error: &Value) -> (String, ErrorKind) {
     (message, kind)
 }
 
+/// Item 1318: whether a failed turn's `error` is its stream or connection
+/// dropping (the network, a server's 5xx, retries run out) rather than a
+/// refusal of the request — what, after part of a reply, is a cut-off.
+/// The words are `codexErrorInfo`'s (the app-server's v2 protocol); a 401
+/// is signed out, sorted before this is asked.
+pub fn stream_cut(error: &Value) -> bool {
+    let info = error.get("codexErrorInfo").unwrap_or(&Value::Null);
+    let word = match info {
+        Value::String(s) => s.clone(),
+        Value::Object(o) => o.keys().next().cloned().unwrap_or_default(),
+        _ => String::new(),
+    };
+    let dropped = [
+        "responseStreamDisconnected",
+        "responseStreamConnectionFailed",
+        "responseTooManyFailedAttempts",
+        "httpConnectionFailed",
+    ]
+    .iter()
+    .any(|w| word.eq_ignore_ascii_case(w));
+    dropped
+        || text(error, "message")
+            .is_some_and(|m| m.to_ascii_lowercase().contains("stream disconnected"))
+}
+
 /// When the limit that was hit resets (Unix seconds), from
 /// `account/rateLimits/read`'s answer or an `account/rateLimits/updated`:
 /// the window that is used up if one says so, else the primary one's.
@@ -372,6 +397,30 @@ mod tests {
         let mcp_err =
             json!({"type": "mcpToolCall", "status": "failed", "error": {"message": "refused"}});
         assert_eq!(tool_result(&mcp_err), ("refused".to_string(), true));
+    }
+
+    #[test]
+    fn a_dropped_stream_is_told_from_a_refused_request() {
+        let dropped = json!({"message": "x", "codexErrorInfo": {"responseStreamDisconnected": {"httpStatusCode": 502}}});
+        assert!(stream_cut(&dropped));
+        let retries = json!({"message": "x", "codexErrorInfo": {"responseTooManyFailedAttempts": {"httpStatusCode": 500}}});
+        assert!(stream_cut(&retries));
+        let http503 = json!({"message": "x", "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 503}}});
+        assert!(stream_cut(&http503));
+        let worded =
+            json!({"message": "stream disconnected before completion", "codexErrorInfo": null});
+        assert!(stream_cut(&worded));
+        for word in [
+            "contextWindowExceeded",
+            "badRequest",
+            "sandboxError",
+            "usageLimitExceeded",
+        ] {
+            assert!(
+                !stream_cut(&json!({"message": "x", "codexErrorInfo": word})),
+                "{word}"
+            );
+        }
     }
 
     #[test]

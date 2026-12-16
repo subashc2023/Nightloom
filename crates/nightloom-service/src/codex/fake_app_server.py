@@ -349,6 +349,12 @@ class Server:
             error = {"message": "stream disconnected before completion",
                      "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 503}}}
             return self.done(thread, turn, "failed", error)
+        if kind == "overflow":
+            # Item 1318: a refusal after part of a reply stays an error.
+            self.agent_message(thread, turn, "msg_1", ["Half a"])
+            error = {"message": "Codex ran out of room in the model's context window.",
+                     "codexErrorInfo": "contextWindowExceeded"}
+            return self.done(thread, turn, "failed", error)
         if kind == "steered":
             def user_message(item_id, content):
                 item = {"type": "userMessage", "id": item_id, "content": content}
