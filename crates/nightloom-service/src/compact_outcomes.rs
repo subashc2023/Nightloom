@@ -160,9 +160,34 @@ static NO_CONTEXT: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// A reply asks where things stand.
+/// A reply asks where things stand: a status phrase inside a sentence that
+/// is itself a question. Not anywhere in a reply with a `?` somewhere — a
+/// reply resuming after a compaction ("Picking up where we left off. Want me
+/// to run the tests?") would then count in after-windows alone, the post-cut
+/// artifact item 1247's audit warns of.
 pub fn is_status_question(text: &str) -> bool {
-    (text.contains('?') && STATUS_Q.is_match(text)) || NO_CONTEXT.is_match(text)
+    questions(text).iter().any(|q| STATUS_Q.is_match(q)) || NO_CONTEXT.is_match(text)
+}
+
+/// The sentences of `text` that end in a question mark. A `.` or `!` ends a
+/// sentence only before whitespace ("parser.rs?" stays one sentence).
+fn questions(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut it = text.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        let next_space = it.peek().is_none_or(|(_, n)| n.is_whitespace());
+        match c {
+            '?' => {
+                out.push(&text[start..=i]);
+                start = i + 1;
+            }
+            '.' | '!' if next_space => start = i + 1,
+            '\n' => start = i + 1,
+            _ => {}
+        }
+    }
+    out
 }
 
 /// His send re-explains, complains of a miss or repeats himself.
@@ -937,6 +962,22 @@ pub fn table(ws: &[WindowLine]) -> String {
             }
         ));
     }
+    // Item 1298 (1247's date lesson): when each group's windows ran, so a
+    // baseline from another stretch of months shows as one.
+    for (name, g) in [
+        ("after", &after),
+        ("before", &before),
+        ("uncompacted", &unc),
+    ] {
+        let days: Vec<_> = g.iter().filter_map(|w| w.start_at).collect();
+        if let (Some(lo), Some(hi)) = (days.iter().min(), days.iter().max()) {
+            out.push_str(&format!(
+                "  {name} windows ran {} to {}\n",
+                lo.format("%Y-%m-%d"),
+                hi.format("%Y-%m-%d")
+            ));
+        }
+    }
     let closed: BTreeMap<&str, usize> = after.iter().fold(BTreeMap::new(), |mut m, w| {
         *m.entry(w.closed_by.as_str()).or_default() += 1;
         m
@@ -1480,5 +1521,15 @@ mod tests {
             "I don't have the earlier context for this."
         ));
         assert!(!is_status_question("Done. Want me to run the tests?"));
+        // A resumption after a cut, with an unrelated question beside it, is no status question.
+        assert!(!is_status_question(
+            "Picking up where we left off. Want me to run the tests?"
+        ));
+        assert!(is_status_question(
+            "Done. Where did we leave off with the parser?"
+        ));
+        assert!(is_status_question(
+            "Ok. Which file did you mean, parser.rs?"
+        ));
     }
 }
