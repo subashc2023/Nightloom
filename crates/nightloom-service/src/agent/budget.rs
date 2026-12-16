@@ -1308,10 +1308,26 @@ fn typed_part(text: &str) -> String {
 /// quotes (`use "opus" here and stop at 50% … for "x"`) is never taken for
 /// a quotation (full review 2026-12-16, S5). An unpaired last quote stays.
 fn without_long_quotes(text: &str) -> String {
-    let marks: Vec<usize> = text.match_indices('"').map(|(i, _)| i).collect();
+    // A `"` right after a digit (`27"`, an inch mark) never opens a quote, so
+    // a stray one cannot shift the pairing; it may still close one.
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let mut open: Option<usize> = None;
+    for (i, _) in text.match_indices('"') {
+        match open {
+            Some(o) => {
+                pairs.push((o, i));
+                open = None;
+            }
+            None if text[..i]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_digit()) => {}
+            None => open = Some(i),
+        }
+    }
     let mut out = String::with_capacity(text.len());
     let mut from = 0;
-    for &[open, close] in marks.as_chunks::<2>().0 {
+    for (open, close) in pairs {
         let inner = &text[open + 1..close];
         if !inner.starts_with('\n') && inner.chars().count() >= 59 {
             out.push_str(&text[from..open]);
@@ -1929,6 +1945,12 @@ mod tests {
         // (full review 2026-12-16, S5).
         let c = cap_from_message(
             "use \"opus\" here and stop at 50% of the week, then wrap up and leave notes for \"x\"",
+        )
+        .unwrap();
+        assert_eq!((c.percent, c.window), (50, CapWindow::Weekly));
+        // A stray inch mark (27") must not shift the pairing and drop his cap.
+        let c = cap_from_message(
+            "my 27\" monitor is fine; stop at 50% of the week and then wrap up with notes for \"x\"",
         )
         .unwrap();
         assert_eq!((c.percent, c.window), (50, CapWindow::Weekly));
