@@ -1391,13 +1391,17 @@ impl ClaudeCodeAgent {
                         if let TurnEvent::ToolResult { tool_use_id, .. } = &event {
                             bash_tails.end(tool_use_id);
                         }
+                        // Item 1322: or the call Nightloom itself interrupted
+                        // for a Send now (measured 2.1.349: "Exit code 1").
                         if let TurnEvent::ToolResult {
+                            tool_use_id,
                             name,
                             content,
                             is_error,
                             ..
                         } = &event
-                            && is_aborted(content, *is_error)
+                            && (is_aborted(content, *is_error)
+                                || inbox.as_ref().is_some_and(|i| i.interrupted(tool_use_id)))
                         {
                             stopped = Some(name.clone());
                         }
@@ -1661,14 +1665,8 @@ pub(super) fn delivered_after(
 /// on 2.1.296 (`339-measurements/timeline-promote2.txt`): a Send now's
 /// Bash came back `is_error: true`, "Command was aborted before
 /// completion".
-///
-/// Item 1322: Nightloom now interrupts that Bash command itself (SIGINT,
-/// measured on 2.1.349, `2725-report-2026-12-16.md` run C), and the call
-/// comes back `is_error: true`, "Exit code 130" — a stopped step too.
 pub(super) fn is_aborted(content: &str, is_error: bool) -> bool {
-    is_error
-        && (content.to_ascii_lowercase().contains("aborted")
-            || content.trim_start().starts_with("Exit code 130"))
+    is_error && content.to_ascii_lowercase().contains("aborted")
 }
 
 /// The notice on a reply that arrived whole rather than streamed (item 723).

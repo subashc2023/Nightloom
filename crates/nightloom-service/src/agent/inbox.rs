@@ -264,6 +264,9 @@ struct State {
     /// Every `run_in_background` Bash command seen this turn (item 1322):
     /// a shell running one of these is never interrupted.
     bash_background: Vec<String>,
+    /// Main-thread Bash calls a Send now interrupted (item 1322): their
+    /// result is the step it stopped, whatever its exit code says.
+    bash_interrupted: Vec<String>,
 }
 
 /// The chat's inbox, shared between its agent (which runs the turn) and the
@@ -472,6 +475,13 @@ impl Inbox {
         // Item 1322: the CLI cuts a running Bash step only when the
         // command ends (2.1.349) — end it now.
         if let Some((pid, foreground, excluded)) = Self::step_to_interrupt(s) {
+            let ids: Vec<String> = s
+                .bash_open
+                .iter()
+                .filter(|(_, _, main)| *main)
+                .map(|(id, _, _)| id.clone())
+                .collect();
+            s.bash_interrupted.extend(ids);
             super::step_interrupt::interrupt(pid, foreground, excluded);
         }
     }
@@ -499,6 +509,12 @@ impl Inbox {
                 .map(|(_, c, _)| c.clone()),
         );
         Some((pid, foreground, excluded))
+    }
+
+    /// Whether a Send now interrupted this Bash call (item 1322): the
+    /// row's "at once, stopping Bash" evidence.
+    pub fn interrupted(&self, call: &str) -> bool {
+        self.lock().bash_interrupted.iter().any(|c| c == call)
     }
 
     /// [`step_to_interrupt`](Self::step_to_interrupt) now, for the tests.

@@ -319,6 +319,8 @@ async fn send_now_interrupts_the_running_bash_call() {
         r#"{{"type":"control_response","response":{{"subtype":"success","request_id":"{rid}","response":{{"cancelled":true}}}}}}"#
     ));
     assert_eq!(answer.await.unwrap(), SendNow::Sent);
+    assert!(inbox.interrupted("fg"), "the row's stopped evidence");
+    assert!(!inbox.interrupted("bg"));
     let t0 = Instant::now();
     while t0.elapsed() < Duration::from_secs(3) {
         if !tree.alive().iter().any(|x| x.contains("44.1")) {
@@ -353,6 +355,111 @@ async fn a_send_now_not_cancelled_interrupts_nothing() {
         r#"{{"type":"control_response","response":{{"subtype":"success","request_id":"{rid}","response":{{"cancelled":false}}}}}}"#
     ));
     assert_eq!(answer.await.unwrap(), SendNow::NotHurried);
+    assert!(!inbox.interrupted("fg"));
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(tree.alive().iter().any(|x| x.contains("eval 'sleep 45.1'")));
+}
+
+/// Item 1322's live measure (2 Haiku turns, run by hand with
+/// `--ignored live_send_now_cuts_a_running_bash`): 2725's run C with
+/// Nightloom's own inbox and interrupt in place of the script's kill.
+#[tokio::test]
+#[ignore = "real CLI and model: 2 Haiku turns"]
+async fn live_send_now_cuts_a_running_bash() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let dir = std::env::temp_dir().join(format!("nl-1322-live-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut child = tokio::process::Command::new("claude")
+        .args([
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--model",
+            "haiku",
+            "--allowedTools",
+            "Bash(sleep:*)",
+            "Bash(echo:*)",
+            "--permission-mode",
+            "default",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "",
+            "--replay-user-messages",
+        ])
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let inbox = Inbox::default();
+    inbox.open(tx.clone());
+    inbox.set_pid(child.id());
+    tokio::spawn(async move {
+        while let Some(l) = rx.recv().await {
+            if stdin.write_all(l.as_bytes()).await.is_err() {
+                break;
+            }
+            let _ = stdin.flush().await;
+        }
+    });
+    let first = serde_json::json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":"Run exactly one shell command as a Bash tool call: `sleep 30 && echo one`. When it finishes, reply DONE and nothing else."}]},"parent_tool_use_id":null,"uuid":uuid::Uuid::new_v4().to_string()});
+    tx.send(format!("{first}\n")).unwrap();
+    let t0 = Instant::now();
+    let at = |s: &str| eprintln!("{:7.2} {s}", t0.elapsed().as_secs_f64());
+    let mut lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut pressed = false;
+    let mut results = 0;
+    let mut step_end = None;
+    let mut reply = String::new();
+    while let Ok(Ok(Some(line))) =
+        tokio::time::timeout(Duration::from_secs(60), lines.next_line()).await
+    {
+        let _ = inbox.on_line(&line);
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+        let ty = v["type"].as_str().unwrap_or_default();
+        if ty == "assistant" && line.contains(r#""name":"Bash""#) && !pressed {
+            at("Bash tool_use");
+            pressed = true;
+            let i = inbox.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(12)).await;
+                i.send(ID, "Change of plan from me: reply with the single word PINEAPPLE now, and run no more commands.").unwrap();
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                eprintln!("send now pressed");
+                let r = i.send_now(ID).await;
+                eprintln!("send now -> {r:?}");
+            });
+        }
+        if ty == "user" && line.contains("tool_result") {
+            at(&format!("tool_result {}", &line[..line.len().min(400)]));
+            step_end = Some(t0.elapsed());
+        }
+        if ty == "control_response" {
+            at(&format!("control_response {line}"));
+        }
+        if ty == "result" {
+            results += 1;
+            reply = v["result"].as_str().unwrap_or_default().to_string();
+            at(&format!("result {results}: {reply:?}"));
+            if results >= 2 {
+                break;
+            }
+        }
+    }
+    drop(tx);
+    inbox.close();
+    let _ = child.kill().await;
+    let _ = std::fs::remove_dir_all(&dir);
+    let end = step_end.expect("the Bash step ended").as_secs_f64();
+    eprintln!("step ended at {end:.2} s; reply {reply:?}");
+    // The Send now was pressed ~13 s into a 30 s sleep: the step must end
+    // long before the sleep would (old behaviour: ~30 s).
+    assert!(end < 25.0, "step ended at {end:.2} s");
+    assert!(reply.contains("PINEAPPLE"), "{reply:?}");
 }

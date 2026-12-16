@@ -73,10 +73,6 @@ fn a_send_now_says_stopping_only_on_an_aborted_call() {
     ));
     assert!(!is_aborted("exit code 1", true));
     assert!(!is_aborted("the job was aborted", false));
-    // Item 1322: Nightloom's own SIGINT to the step (2725 run C).
-    assert!(is_aborted("Exit code 130", true));
-    assert!(!is_aborted("Exit code 130", false));
-    assert!(!is_aborted("Exit code 1", true));
 }
 
 fn spec() -> AgentSpec {
