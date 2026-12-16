@@ -82,6 +82,9 @@ export interface PhoneAsideStart {
   thread: number;
   seq: number;
   question: string;
+  /** Item 1297a (from the 1297c phone report): the model the aside asks with, for the phone's live head while it
+   *  answers — absent when unknown (the phone then reads the chat's). */
+  model?: string;
 }
 
 export type PhoneAsideEnd =
@@ -89,8 +92,20 @@ export type PhoneAsideEnd =
   | ({ kind: "error"; chat: string; thread: number; seq: number; error: string; answer: string; cancelled: boolean; segs?: unknown[]; limit?: PhoneAsideLimit } & PhoneAsideFigures);
 
 /** An exchange started on the Mac, as the phone is told it. */
-export function phoneAsideStart(chat: string, thread: number, turn: Pick<PhoneAsideTurn, "seq" | "question">): PhoneAsideStart {
-  return { kind: "start", chat, thread, seq: turn.seq, question: turn.question };
+export function phoneAsideStart(chat: string, thread: number, turn: Pick<PhoneAsideTurn, "seq" | "question">, model: string | null = null): PhoneAsideStart {
+  return { kind: "start", chat, thread, seq: turn.seq, question: turn.question, ...(model ? { model } : {}) };
+}
+
+/** Item 1297a: the model an exchange of `thread` asks with, as known at its start — the thread's own pick, else the
+ *  model its newest earlier answer named; null (the chat's) when neither. */
+export function asideStartModel(thread: { model?: string | null; turns: readonly { seq: number; model?: string | null }[] } | null, seq: number): string | null {
+  if (!thread) return null;
+  if (thread.model) return thread.model;
+  for (let i = thread.turns.length - 1; i >= 0; i--) {
+    const u = thread.turns[i]!;
+    if (u.seq !== seq && u.model) return u.model;
+  }
+  return null;
 }
 
 /** How exchange `seq` ended, as the card shows it; `null` (gone: dismissed or

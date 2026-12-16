@@ -290,6 +290,13 @@
       <!-- Item 1265: where a pinned aside branched, when it matters. -->
       {#if aside.midTurn}<p class="as-tip" data-aside-tip="mid-turn">{MID_TURN_TIP}</p>{/if}
       {#if aside.notice}<p class="as-tip" data-aside-tip="notice">{aside.notice}</p>{/if}
+      {#if aside.compacted !== undefined}
+        <!-- Item 1297a (the 1297c report's #20): the model compacted the thread while answering — the chat's notice, and the summary it started from. -->
+        <details class="as-tip as-compacted" data-aside-compacted>
+          <summary>context compacted — earlier turns replaced by a summary</summary>
+          {#if aside.compacted}<div class="as-md">{@html renderMarkdown(aside.compacted, { localImagesAsText: true })}</div>{/if}
+        </details>
+      {/if}
       <div class="as-actions">
         {#if asking}
           <span class="as-live">answering…</span>

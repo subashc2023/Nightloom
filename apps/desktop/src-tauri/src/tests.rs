@@ -39,7 +39,175 @@ fn an_aside_forwards_what_the_reply_draws() {
         event: Box::new(TurnEvent::TextBoundary),
     }));
     assert!(!aside_drawn(&TurnEvent::TextDelta { text: "x".into() }));
-    assert!(!aside_drawn(&TurnEvent::RoundLimit { rounds: 2 }));
+    // ~~`RoundLimit` not drawn~~ — item 1297a: the chat's live lines are.
+    assert!(aside_drawn(&TurnEvent::RoundLimit { rounds: 2 }));
+}
+
+/// Item 1297a: a Mac aside's compaction is told to the phone as Away's
+/// host tells it (`{kind: "turn", seq, event}`); nothing else goes that way.
+#[test]
+fn a_mac_asides_compaction_is_told_to_the_phone() {
+    let p = crate::commands::aside::phone_compacted_event(
+        7,
+        &TurnEvent::Compacted {
+            summary: "earlier".into(),
+        },
+    )
+    .expect("sent");
+    assert_eq!(p["kind"], "turn");
+    assert_eq!(p["seq"], 7);
+    assert_eq!(p["event"]["type"], "compacted");
+    assert_eq!(p["event"]["summary"], "earlier");
+    assert!(
+        crate::commands::aside::phone_compacted_event(7, &TurnEvent::RoundLimit { rounds: 2 })
+            .is_none()
+    );
+}
+
+/// The variant names of `TurnEvent`, read from its source: the enum is
+/// `#[non_exhaustive]` in another crate, so no `match` here can be made to
+/// fail on a new variant; its source can (item 1297a).
+fn turn_event_variants() -> Vec<String> {
+    let src = include_str!("../../../../crates/nightloom-service/src/turn.rs");
+    let start = src
+        .find("pub enum TurnEvent {")
+        .expect("TurnEvent in turn.rs");
+    let body = &src[start..];
+    let end = body.find("\n}\n").expect("the enum's closing brace");
+    body[..end]
+        .lines()
+        .filter_map(|l| {
+            let name = l.strip_prefix("    ")?;
+            if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                return None;
+            }
+            let name: String = name
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .collect();
+            Some(name)
+        })
+        .collect()
+}
+
+/// Item 1297a (the 1297 audit's blind spot): every `TurnEvent` the chat
+/// gets either reaches an aside too or has a row in `ASIDE_NOT_FORWARDED`
+/// saying why. Before, `aside_drawn` dropped eleven of them silently and
+/// the aside lacked the chat's retry line, still-running line and notices.
+#[test]
+fn every_turn_event_reaches_an_aside_or_says_why() {
+    let variants = turn_event_variants();
+    // 23 on 2026-12-15 (the audit's "24" was a miscount).
+    assert!(variants.len() >= 23, "read {variants:?}");
+    let s = || String::from("x");
+    let forwarded: Vec<(&str, TurnEvent)> = vec![
+        ("ThinkingDelta", TurnEvent::ThinkingDelta { text: s() }),
+        ("RedactedThinking", TurnEvent::RedactedThinking),
+        (
+            "ToolCall",
+            TurnEvent::ToolCall {
+                id: s(),
+                name: s(),
+                input: serde_json::json!({}),
+            },
+        ),
+        (
+            "ToolOutput",
+            TurnEvent::ToolOutput {
+                tool_use_id: s(),
+                lines: vec![],
+            },
+        ),
+        ("TextBoundary", TurnEvent::TextBoundary),
+        (
+            "Subagent",
+            TurnEvent::Subagent {
+                parent_tool_use_id: s(),
+                event: Box::new(TurnEvent::TextBoundary),
+            },
+        ),
+        ("RoundLimit", TurnEvent::RoundLimit { rounds: 2 }),
+        (
+            "Relayed",
+            TurnEvent::Relayed {
+                to: s(),
+                agent_id: None,
+                text: s(),
+                ok: true,
+                detail: s(),
+            },
+        ),
+        ("StillRunning", TurnEvent::StillRunning { tasks: vec![s()] }),
+        (
+            "Woke",
+            TurnEvent::Woke {
+                text: s(),
+                agents: vec![s()],
+            },
+        ),
+        (
+            "BudgetWake",
+            TurnEvent::BudgetWake {
+                text: s(),
+                kind: vec![],
+                pct: None,
+                cap: None,
+                window: None,
+            },
+        ),
+        (
+            "Retry",
+            TurnEvent::Retry {
+                attempt: 1,
+                max_retries: 10,
+                error: None,
+                status: None,
+                delay_ms: None,
+                waited_ms: None,
+            },
+        ),
+    ];
+    for (name, e) in &forwarded {
+        assert!(aside_drawn(e), "{name} is meant to reach an aside");
+    }
+    // Variants whose fields this test does not build: forwarded by name,
+    // checked against `aside_drawn`'s own source below.
+    let by_source = [
+        "ToolResult",
+        "ToolDenied",
+        "SubagentStatus",
+        "MessageDelivered",
+        "Compacted",
+    ];
+    let drawn_src = include_str!("commands/aside.rs");
+    let drawn_src = &drawn_src[drawn_src
+        .find("pub(crate) fn aside_drawn")
+        .expect("aside_drawn")..];
+    let drawn_src = &drawn_src[..drawn_src.find("\n}\n").expect("its end")];
+    for name in by_source {
+        assert!(
+            drawn_src.contains(&format!("TurnEvent::{name} ")),
+            "{name} is meant to reach an aside"
+        );
+    }
+    for v in &variants {
+        let fwd = forwarded.iter().any(|(n, _)| n == v) || by_source.contains(&v.as_str());
+        let exempt = ASIDE_NOT_FORWARDED.iter().find(|(n, _)| n == v);
+        assert!(
+            fwd ^ exempt.is_some(),
+            "TurnEvent::{v}: forward it to asides in `aside_drawn` (and draw it in `asideTurnEvent`), \
+             or add a row to `ASIDE_NOT_FORWARDED` saying why it is the chat's alone"
+        );
+        if let Some((_, why)) = exempt {
+            assert!(!why.trim().is_empty(), "{v}: say why");
+        }
+    }
+    for (n, _) in ASIDE_NOT_FORWARDED {
+        assert!(
+            variants.iter().any(|v| v == n),
+            "{n} is no longer a TurnEvent"
+        );
+    }
 }
 
 /// A thread bound, unbound or switched is taken at once on the Claude

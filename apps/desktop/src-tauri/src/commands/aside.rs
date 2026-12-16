@@ -155,7 +155,73 @@ pub(crate) fn aside_drawn(e: &TurnEvent) -> bool {
             | TurnEvent::SubagentStatus { .. }
             // Item 1273: his message joined the running answer.
             | TurnEvent::MessageDelivered { .. }
+            // Item 1297a: the chat's live lines, drawn by the same
+            // `applyLiveNotice` (`lib/state/liveNotices.ts`): the CLI
+            // retrying, helpers still running at the reply's end, a message
+            // passed on to a helper, Nightloom waking the main agent, the
+            // tool round limit, the model's own compaction.
+            | TurnEvent::Retry { .. }
+            | TurnEvent::StillRunning { .. }
+            | TurnEvent::Relayed { .. }
+            | TurnEvent::Woke { .. }
+            | TurnEvent::BudgetWake { .. }
+            | TurnEvent::RoundLimit { .. }
+            | TurnEvent::Compacted { .. }
     )
+}
+
+/// Item 1297a: every `TurnEvent` variant `aside_drawn` does not forward,
+/// and why — the test (`every_turn_event_reaches_an_aside_or_says_why`)
+/// reads the enum's source, so a new variant fails it until it is either
+/// forwarded or given a row here. None of these is a blocker of his; each
+/// is the chat's own reading, which an aside's fork would overwrite.
+/// Read by the test alone (the list is the rule, `aside_drawn` the code).
+#[cfg(test)]
+pub(crate) const ASIDE_NOT_FORWARDED: &[(&str, &str)] = &[
+    (
+        "TextDelta",
+        "sent on its own as `aside-delta` (item 128; the phone relay reads it)",
+    ),
+    (
+        "PromptSuggestion",
+        "taken in `ask_aside` as the aside's own ghost line (item 1056)",
+    ),
+    (
+        "Usage",
+        "the chat's live usage; a fork's CLI figure is the whole chat's (asides.svelte.ts, the cost note)",
+    ),
+    (
+        "FirstRound",
+        "read by the chat's router alone (item 1260); nothing drawn",
+    ),
+    (
+        "ContextLive",
+        "the chat's context dial (item 590); a fork's reading would overwrite the chat's",
+    ),
+    (
+        "AgentInit",
+        "the chat's init line, Context page and model (item 077); a fork's would overwrite the chat's",
+    ),
+];
+
+/// Item 1297a (the 1297c phone report's #20): the model's own compaction
+/// inside an aside's answer, told to the phone too — as the relayed
+/// `aside-event` `{kind: "turn", seq, event}` that Away's host already sends
+/// for its asides (`aside_store::phone_event`) — so the phone's aside can
+/// show that it compacted, and the summary. Only `Compacted`: the rest of a
+/// Mac aside's live events still reach the phone with its end (`segs`).
+pub(crate) fn phone_compacted_event(seq: u64, e: &TurnEvent) -> Option<serde_json::Value> {
+    if !matches!(e, TurnEvent::Compacted { .. }) {
+        return None;
+    }
+    let event = nightloom_service::aside_store::phone_event(e)?;
+    Some(serde_json::json!({ "kind": "turn", "seq": seq, "event": event }))
+}
+
+fn tell_phone_compacted<R: tauri::Runtime>(app: &tauri::AppHandle<R>, seq: u64, e: &TurnEvent) {
+    if let Some(payload) = phone_compacted_event(seq, e) {
+        let _ = app.emit("aside-event", payload);
+    }
 }
 
 /// The outcome an aside's timing line ends on (item 404): how it ended and
@@ -443,6 +509,7 @@ pub(crate) async fn ask_aside(
             );
             marks.mark(Mark::Emitted);
         } else if aside_drawn(&e) {
+            tell_phone_compacted(&app, seq, &e);
             let _ = app.emit("aside-turn-event", AsideTurnEvent { seq, event: e });
         }
     };
@@ -2168,6 +2235,7 @@ async fn ask_codex(
                 },
             );
         } else if aside_drawn(&e) {
+            tell_phone_compacted(app, seq, &e);
             let _ = app.emit("aside-turn-event", AsideTurnEvent { seq, event: e });
         }
     };
@@ -2331,6 +2399,7 @@ async fn ask_gemini(
                 },
             );
         } else if aside_drawn(&e) {
+            tell_phone_compacted(app, seq, &e);
             let _ = app.emit("aside-turn-event", AsideTurnEvent { seq, event: e });
         }
     };

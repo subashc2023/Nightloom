@@ -46,7 +46,8 @@ describe("1056: nothing is hidden from asides without his answered blocker", () 
   // 12 since item 1220 (2026-12-06): askAsideInAside and heldPassage closed. 9 since item 1192d (merge 2026-12-07):
   // chatgptMidTurn approved (his blocker 2502); toolImages and rewoundWrites closed. 7 since item 1201 (merge
   // 2026-12-07): phoneTrace and phoneRun closed (phoneMessageTools narrowed).
-  const ASIDE_GAPS_MAX = 7;
+  // 6 since item 1297a (2026-12-15): comments closed (item 1191 had landed; the table still listed it).
+  const ASIDE_GAPS_MAX = 6;
   it("1192: ASIDE_GAPS may only shrink, and every gap is still used by a parity row", () => {
     expect(Object.keys(ASIDE_GAPS).length, "ASIDE_GAPS grew — give the aside the feature, or ask him (a blocker)").toBeLessThanOrEqual(ASIDE_GAPS_MAX);
     for (const [k, words] of Object.entries(ASIDE_GAPS)) expect(words.length, k).toBeGreaterThan(20);

@@ -67,7 +67,8 @@
   {/if}
 
   <div class="right" bind:this={T.rightEl}>
-    {#if !T.aside}<ZoomChip />{/if}
+    <!-- ~~The zoom chip in the chat's bar alone~~ — item 1297a: the zoom is the whole app's, so an aside's tab says it too. -->
+    <ZoomChip />
     <!-- The kind chip (nightshift backlog 102; blocker 141's final form
          since backlog 112): `Claude Code · subscription`, `Chat ·
          subscription`, `Build · anthropic`, `Chat · anthropic` — the kind

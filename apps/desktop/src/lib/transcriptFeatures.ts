@@ -82,7 +82,8 @@ export const TRANSCRIPT_FEATURES: Record<string, Where> = {
   "fork helpers from here, checkpoint line": shared,
   // ~~gap("askAsideInAside")~~ — item 1220: an aside's pill asks a new aside from that aside's context (`askFrom`).
   "ask aside on a selection, aside cards": shared,
-  "comment on a selection (item 754): chips over the chat's box": gap("comments"),
+  // ~~gap("comments")~~ — item 1297a (2026-12-15): item 1191's Comment in an aside, asserted on the mounted aside (aside1191comment.dom.test.ts).
+  "comment on a selection (item 754): chips over the chat's box": shared,
   "turn-end question card with its X (items 753, 1032, 1054)": shared,
   // ~~mainOnly("an aside runs without prompts")~~ — item 1192: an aside's tool calls ask through `asideApprovals` /
   // `resolveAsideApproval` into the same ApprovalPrompt (asideParity919 checks the counterparts).

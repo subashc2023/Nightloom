@@ -1465,7 +1465,10 @@ pub fn phone_event(e: &crate::turn::TurnEvent) -> Option<serde_json::Value> {
         // draws it in place, as the Mac does (its files stay on the Mac).
         TurnEvent::ToolCall { .. }
         | TurnEvent::ToolDenied { .. }
-        | TurnEvent::MessageDelivered { .. } => serde_json::to_value(e).ok(),
+        | TurnEvent::MessageDelivered { .. }
+        // Item 1297a: the model's own compaction inside the answer — the
+        // phone's aside says so, with the summary (the 1297c report's #20).
+        | TurnEvent::Compacted { .. } => serde_json::to_value(e).ok(),
         TurnEvent::ToolResult {
             tool_use_id,
             name,
@@ -2036,6 +2039,19 @@ mod tests {
             })
             .is_none()
         );
+    }
+
+    /// Item 1297a: the model's own compaction reaches the phone's aside,
+    /// with its summary (the 1297c report's #20).
+    #[test]
+    fn the_phone_is_sent_an_asides_compaction_with_its_summary() {
+        use crate::turn::TurnEvent;
+        let c = phone_event(&TurnEvent::Compacted {
+            summary: "what came before".into(),
+        })
+        .unwrap();
+        assert_eq!(c["type"], "compacted");
+        assert_eq!(c["summary"], "what came before");
     }
 }
 

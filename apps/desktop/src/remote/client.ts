@@ -506,6 +506,8 @@ export interface Aside {
   /** Item 1297c: the answer's figures as the host kept them at its end — the reply line under it (model · tokens ·
    *  $ · helpers, as under a chat's reply) and the thread's context dial. Absent from a host before 1297c. */
   figures?: AsideFigures;
+  /** Item 1297a (the 1297c report's #20): the model compacted the thread's context while answering — its summary. */
+  compacted?: string;
   /** Item 1297c: the usage limit stopped this answer — the chat's limit card, with Continue (the Mac's item 1290). */
   limit?: LimitPauseWire;
   /** Item 1297c: Continue was pressed here before the reset and the Mac holds it for then (ms epoch). */
@@ -657,6 +659,8 @@ export function parseAsideStart(data: string): Aside | null {
     answer: "",
     state: "asking",
     mac: true,
+    // Item 1297a: the model the Mac's aside asks with — the live head's, until the end's figures name the answer's.
+    ...(typeof v.model === "string" && v.model ? { figures: { model: v.model } } : {}),
   };
 }
 
@@ -668,7 +672,9 @@ export function parseAsideStart(data: string): Aside | null {
  */
 export function takeAsideStart(cur: Aside | undefined, start: Aside): Aside {
   if (!cur) return start;
-  if (cur.seq === start.seq || cur.state === "asking") return cur;
+  // Item 1297a: the phone's own aside (its 202 got there first) still takes the start's model for its live head.
+  if (cur.seq === start.seq) return start.figures && !cur.figures ? { ...cur, figures: start.figures } : cur;
+  if (cur.state === "asking") return cur;
   return start;
 }
 
@@ -758,6 +764,11 @@ export function foldAside(a: Aside, ev: AsideEvent): Aside {
     if (e.type === "message_delivered") {
       if (typeof e.text !== "string" || !e.text.trim()) return a;
       return { ...a, joined: [...(a.joined ?? []), { text: e.text, textAt: a.answer.length, tools: a.tools?.length ?? 0 }] };
+    }
+    // Item 1297a: the model's own compaction inside the answer — said under it, with the summary.
+    if (e.type === "compacted") {
+      const summary = (ev.event as { summary?: unknown }).summary;
+      return { ...a, compacted: typeof summary === "string" ? summary : "" };
     }
     const live = foldTurnEvent({ text: a.answer, tools: a.tools ?? [], compacted: false }, ev.event);
     return { ...a, tools: live.tools };
