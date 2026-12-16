@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { drafts, enqueueMessage, markInjected, readDraft, takeBackQueued } from "./drafts.svelte";
+import { drafts, enqueueMessage, markInjected, moveDraft, readDraft, takeBackQueued } from "./drafts.svelte";
+import { compacting } from "./compactCc.svelte";
 import { cancelPending } from "./pendingBubble.svelte";
 import { app, frontQueued, runToastAction } from "./state.svelte";
 import { takeOwed, type StagedAnswer } from "./stagedAnswers.svelte";
@@ -34,6 +35,7 @@ beforeEach(() => {
   for (const k of Object.keys(drafts)) delete drafts[k];
   app.toasts.length = 0;
   takeOwed("k");
+  for (const k of Object.keys(compacting)) delete compacting[k];
 });
 
 describe("1314: staged answers travel with a queued message", () => {
@@ -64,5 +66,33 @@ describe("1314: staged answers travel with a queued message", () => {
     expect(takeBackQueued("k", q.id)?.id).toBe(q.id);
     expect(readDraft("k").text).toBe("> Which way?\nA");
     expect(takeOwed("k").map((a) => a.id)).toEqual([9]);
+  });
+});
+
+describe("1314b: review follow-ups", () => {
+  it("Cancel's Undo after the compaction ended brings the row back without its stale hold", async () => {
+    const q = enqueueMessage("c1", "held behind it", [], [], true);
+    await cancelPending("c1", q.id);
+    runToastAction(app.toasts.at(-1)!.id);
+    const back = readDraft("c1").queue[0]!;
+    expect(back.id).toBe(q.id);
+    expect(back.compactWait).toBeUndefined();
+  });
+
+  it("Cancel's Undo while that compaction still runs keeps the hold", async () => {
+    compacting["c2"] = { stage: "running", message: "" };
+    const q = enqueueMessage("c2", "held behind it", [], [], true);
+    await cancelPending("c2", q.id);
+    runToastAction(app.toasts.at(-1)!.id);
+    expect(readDraft("c2").queue[0]!.compactWait).toBe(true);
+  });
+
+  it("a take-back in a not-yet-made chat owes its answers to the chat it becomes", () => {
+    const pending = "new:p1:normal";
+    const q = enqueueMessage(pending, "> Which way?\nA", [], [answer(10)]);
+    takeBackQueued(pending, q.id);
+    moveDraft(pending, "chat-9");
+    expect(takeOwed(pending)).toEqual([]);
+    expect(takeOwed("chat-9").map((a) => a.id)).toEqual([10]);
   });
 });

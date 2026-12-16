@@ -231,6 +231,10 @@ export function takeOwed(key: string): StagedAnswer[] {
   owed.delete(key);
   return out;
 }
+/** Item 1314b: box `from`'s owed answers now belong to box `to` (a pending chat's draft became the made chat's). */
+export function moveOwed(from: string, to: string): void {
+  if (from !== to) oweStaged(to, takeOwed(from));
+}
 
 /** What one edit of the box did, and a place moved by it: item 1147's helpers, shared (one rule for comments
  *  and staged answers). Re-exported under the names 1151 first gave them. */

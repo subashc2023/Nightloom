@@ -90,7 +90,7 @@ import type { EditState } from "./edit";
 import type { BoxPlace } from "./boxPlace";
 import { copyComments, offsetAnchors, readComments, shiftAnchors, type CommentSource, type PassageComment } from "./passageComments";
 import { sentComments } from "./sentComments";
-import { shiftStaged, readStaged, oweStaged, type StagedAnswer } from "./stagedAnswers.svelte";
+import { shiftStaged, readStaged, oweStaged, moveOwed, type StagedAnswer } from "./stagedAnswers.svelte";
 
 export interface Draft {
   text: string;
@@ -1065,6 +1065,8 @@ export function moveDraft(from: string, to: string): void {
   if (from === to) return;
   // The turn sent from `from` drains `to`'s queue at its end (375).
   movedTo.set(from, to);
+  // Item 1314b: answers owed by a take-back in the pending chat go with its words, so the made chat's send files them.
+  moveOwed(from, to);
   const src = drafts[from];
   if (!src) return;
   const dst = drafts[to];
