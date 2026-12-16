@@ -891,7 +891,21 @@ pub(crate) async fn ask_aside(
         }
         _ => None,
     };
-    let changes = collector.finish(&workspace, before.as_ref().zip(after.as_ref()));
+    // Item 1292b: and the global files (memory, CLAUDE.md, practices), which
+    // the window shares with every chat in every project.
+    let ran_shell = collector.ran_shell();
+    let globals = tokio::task::spawn_blocking(move || {
+        nightloom_service::aside_changes::Globals::after(ran_shell)
+    })
+    .await
+    .unwrap_or_default();
+    let changes = collector.finish_with(
+        &workspace,
+        before.as_ref().zip(after.as_ref()),
+        nightloom_service::aside_changes::now_ns(),
+        &[],
+        &globals,
+    );
     if let (Some(record), Some(Ok(o))) = (aside_record, outcome.as_ref())
         && o.session_id.is_some()
     {

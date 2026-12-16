@@ -850,11 +850,21 @@ pub(crate) fn emit_chat_changes(
             }
             _ => None,
         };
-        let changes = collector.finish_beside(
+        // Item 1292b: the global files (memory, CLAUDE.md, practices) —
+        // its edits to them are marked, and a shell call that names one
+        // is seen writing it; the window shares those with every chat.
+        let ran_shell = collector.ran_shell();
+        let globals = tokio::task::spawn_blocking(move || {
+            nightloom_service::aside_changes::Globals::after(ran_shell)
+        })
+        .await
+        .unwrap_or_default();
+        let changes = collector.finish_with(
             &workspace,
             before.as_ref().zip(after.as_ref()),
             nightloom_service::aside_changes::now_ns(),
             &busy,
+            &globals,
         );
         if !changes.is_empty() {
             let _ = app.emit(
