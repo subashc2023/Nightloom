@@ -1311,8 +1311,7 @@ fn without_long_quotes(text: &str) -> String {
     let marks: Vec<usize> = text.match_indices('"').map(|(i, _)| i).collect();
     let mut out = String::with_capacity(text.len());
     let mut from = 0;
-    for pair in marks.chunks_exact(2) {
-        let (open, close) = (pair[0], pair[1]);
+    for &[open, close] in marks.as_chunks::<2>().0 {
         let inner = &text[open + 1..close];
         if !inner.starts_with('\n') && inner.chars().count() >= 59 {
             out.push_str(&text[from..open]);
