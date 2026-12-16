@@ -1295,12 +1295,32 @@ fn typed_part(text: &str) -> String {
         regex::Regex::new(concat!(
             r"(?s)<(task-notification|system-reminder|prompt-layer-update|tools-used-before-summary|recently-edited|pasted_content|pasted-content|nightloom-[a-z-]+|engine-note|relay-note|hand-?off[a-z-]*)\b[^>]*>.*?</(?:task-notification|system-reminder|prompt-layer-update|tools-used-before-summary|recently-edited|pasted_content|pasted-content|nightloom-[a-z-]+|engine-note|relay-note|hand-?off[a-z-]*)>",
             r"|(?s)“[^”]*”",
-            r#"|(?s)"[^"\n][^"]{58,}""#,
         ))
         .expect("the carried-block pattern compiles")
     });
     let his = crate::compact_ledger::uncarried(text);
-    blocks.replace_all(&his, " ").into_owned()
+    without_long_quotes(&blocks.replace_all(&his, " "))
+}
+
+/// Long "straight-quoted" text (59 characters or more, not opening on a
+/// line break) is a passage he quoted, not his ask. Quotes pair in order —
+/// first with second, third with fourth — so the text *between* two short
+/// quotes (`use "opus" here and stop at 50% … for "x"`) is never taken for
+/// a quotation (full review 2026-12-16, S5). An unpaired last quote stays.
+fn without_long_quotes(text: &str) -> String {
+    let marks: Vec<usize> = text.match_indices('"').map(|(i, _)| i).collect();
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for &[open, close] in marks.as_chunks::<2>().0 {
+        let inner = &text[open + 1..close];
+        if !inner.starts_with('\n') && inner.chars().count() >= 59 {
+            out.push_str(&text[from..open]);
+            out.push(' ');
+            from = close + 1;
+        }
+    }
+    out.push_str(&text[from..]);
+    out
 }
 
 /// The sentence around `[start, end)`: from the last stop before it to the
@@ -1900,6 +1920,18 @@ mod tests {
             cap_from_message("<pasted_content>stop at 60% of the week</pasted_content> thoughts?")
                 .is_none()
         );
+        // A long straight-quoted passage is still not his ask…
+        assert!(cap_from_message(
+            "he wrote \"please stop at 60% of the week and then write the notes up for me\" — thoughts?"
+        )
+        .is_none());
+        // …but his cap between two short quotes is never taken for one
+        // (full review 2026-12-16, S5).
+        let c = cap_from_message(
+            "use \"opus\" here and stop at 50% of the week, then wrap up and leave notes for \"x\"",
+        )
+        .unwrap();
+        assert_eq!((c.percent, c.window), (50, CapWindow::Weekly));
     }
 
     /// Task 2: the pattern in his message is only a backstop — written at

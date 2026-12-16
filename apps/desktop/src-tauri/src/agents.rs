@@ -945,31 +945,75 @@ mod tests {
         assert_eq!(next.resume.as_deref(), Some("finished-2"));
     }
 
-    /// The pinned path's source never reaches for the chat's agent lock or
-    /// its busy state (his correctness check, 2026-12-14).
-    #[test]
-    fn the_pinned_send_path_never_names_the_chats_turn() {
-        let src = include_str!("commands/aside.rs");
-        let start = src
-            .find("pub(crate) fn pinned_agent(")
-            .expect("pinned_agent");
-        let body = &src[start..];
-        let body = &body[..body.find("\n}\n").expect("its end")];
-        for coupling in [
-            "lock_agent_at",
-            "lock_owned",
-            ".lock().await",
-            "busy(",
-            "slot(",
-        ] {
-            assert!(!body.contains(coupling), "pinned_agent reaches {coupling}");
+    /// The pinned path never reaches for the chat's agent lock or its busy
+    /// state (his correctness check, 2026-12-14) — ~~read from its source
+    /// text~~ (item 980: a test of spelling, not behaviour; full review
+    /// 2026-12-16): `pinned_agent_in` is synchronous, so it returning while
+    /// the chat's turn holds its agent and its log is the proof. A chat
+    /// compacted in place with no reply since is refused in words then — but
+    /// a thread continuing its own saved session is not (aside.rs:1690).
+    #[tokio::test]
+    async fn the_pinned_send_path_never_waits_on_the_chats_turn() {
+        use crate::commands::aside::{NO_SESSION_TURN_RUNS, Placed, pinned_agent_in};
+        let agents = Agents::default();
+        agents.connect(agent("opus"), Some("a"));
+        {
+            let slot = ready(agents.slot(Some("a")));
+            slot.lock().await.set_resume(Some("finished-1".into()));
         }
+        let slot = ready(agents.slot(Some("a")));
+        let mut turn = slot.clone().lock_owned().await;
+        // The log is held by the turn (`None`), the agent is locked.
+        let (side, seed) = pinned_agent_in(&agents, "a", None, Placed::Here, &|_| false)
+            .expect("asked while the turn runs");
+        assert_eq!(side.spec().resume.as_deref(), Some("finished-1"));
+        assert_eq!(seed, None);
+        assert!(slot.try_lock().is_err(), "the turn still holds its agent");
+        // Compacted in place, its first new reply running: no chat session.
+        turn.set_resume(None);
+        drop(turn);
+        let _turn = slot.clone().lock_owned().await;
+        assert_eq!(
+            pinned_agent_in(&agents, "a", None, Placed::Here, &|_| false).map(|(_, s)| s),
+            Err(NO_SESSION_TURN_RUNS.to_string()),
+            "a new thread has nothing to branch from yet"
+        );
+        let (side, seed) = pinned_agent_in(&agents, "a", None, Placed::Here, &|_| true)
+            .expect("a thread on its own session is not refused");
+        assert_eq!((side.spec().resume.as_deref(), seed), (None, None));
+    }
+
+    /// Item 1274 + 1295: a chat of a project not opened since launch, with no
+    /// agent and no kept spec, is refused in words — never asked on the open
+    /// project's settings; a spec kept for it is used. ~~Read from source
+    /// text~~ (item 980, full review 2026-12-16): by behaviour.
+    #[test]
+    fn a_closed_projects_chat_is_refused_unless_a_spec_is_kept() {
+        use crate::commands::aside::{FOREIGN_PROJECT, Placed, pinned_agent_in};
+        let agents = Agents::default();
+        agents.connect(agent("rail"), Some("open"));
+        assert_eq!(
+            pinned_agent_in(&agents, "b", None, Placed::Foreign, &|_| true).err(),
+            Some(FOREIGN_PROJECT.to_string())
+        );
+        assert!(
+            agents.published("b").is_none(),
+            "no agent made on the rail's settings"
+        );
+        let mut kept = own_spec("own");
+        kept.resume = Some("b-1".into());
+        agents.keep_for_job("b", kept);
+        let (side, _) = pinned_agent_in(&agents, "b", None, Placed::Foreign, &|_| true)
+            .expect("asked on the kept spec");
+        assert_eq!(side.spec().model.as_deref(), Some("own"));
     }
 
     /// Item 1274 (his rule, 2026-12-14): an aside asks of its own chat, never
     /// "whichever chat is open". `ask_aside` takes the chat the window names
     /// (`aside_target` → `chat_target`), as do its warm-up and its session's
     /// trash; the focus is read only when no chat is named (an older call).
+    /// Still read from source text: these take the app's whole `AppState`,
+    /// which no test here can build (the pinned half above is behaviour).
     #[test]
     fn an_aside_asks_of_its_own_chat_not_the_open_one() {
         let src = include_str!("commands/aside.rs");
@@ -991,10 +1035,6 @@ mod tests {
         assert!(warm.contains("state.chats.target_at(id)"));
         let trash = body("pub(crate) async fn trash_aside_session(");
         assert!(trash.contains("state.chats.focus()"));
-        // A chat of a closed project is refused in words, never asked on the
-        // open project's settings.
-        let pinned = body("pub(crate) fn pinned_agent(");
-        assert!(pinned.contains("FOREIGN_PROJECT") && pinned.contains("make_reserved"));
     }
 
     #[tokio::test]

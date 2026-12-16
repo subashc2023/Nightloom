@@ -387,6 +387,9 @@ pub fn is_cold(f: &Facts, now: i64) -> bool {
 /// cache, whose cache went cold with no automatic compaction tried for its
 /// newest reply. The rule above should never leave one; the shell logs
 /// every one it finds once a day, so a clock that stops is seen.
+/// A cold chat that [`decide`] compacts right now (the catch-up, blocker
+/// 2718) is not missed: the guard looks before the tick compacts it, and
+/// logged a false "MISSED" for it (full review 2026-12-16, S6).
 pub fn missed(f: &Facts, now: i64) -> bool {
     let Some(reply) = f.reply else {
         return false;
@@ -399,6 +402,7 @@ pub fn missed(f: &Facts, now: i64) -> bool {
         && !too_small(reply.context, f.floor)
         && !f.tried
         && is_cold(f, now)
+        && decide(f, now) != Decision::Compact
 }
 
 /// One ledger request's answer, as [`ask_ledger`] saw it.
@@ -599,22 +603,25 @@ mod tests {
         assert_eq!(decide(&touched, at), Decision::Wait(at + 30 * 60_000));
     }
 
-    /// Item 1293: his PoC 7 chat — 252k, cold overnight, never tried — is
-    /// reported as missed and, with the catch-up on (24 h, blocker 2718),
-    /// compacted at its next safe moment; past the window it is left for his
-    /// click. Busy, queued, tried, never, small still hold it.
+    /// Item 1293: his PoC 7 chat — 252k, cold overnight, never tried — is,
+    /// with the catch-up on (24 h, blocker 2718), compacted at its next safe
+    /// moment and so not reported as missed (full review S6); held (busy,
+    /// queued) or past the window it is missed and left for his click.
+    /// Tried, never, small still hold it.
     #[test]
     fn a_chat_that_went_cold_uncompacted_is_reported_and_caught_up_only_when_on() {
         let f = facts(252_000);
         let morning = 10 * TTL_MS;
-        assert!(missed(&f, morning));
-        // On by default: inside 24 h of going cold.
+        // On by default: inside 24 h of going cold — compacted this tick,
+        // so the guard that looks first does not call it missed.
         assert_eq!(decide(&f, morning), Decision::Compact);
+        assert!(!missed(&f, morning));
         assert!(will_compact(&f, morning));
         // Past the default window it is left for his click.
         let late = TTL_MS + COLD_CATCHUP_MS;
         assert_eq!(decide(&f, late), Decision::No(Why::Cold));
         assert!(!will_compact(&f, late));
+        assert!(missed(&f, late));
         // An explicit window works the same, and ends with it.
         let day = 24 * TTL_MS;
         assert!(will_compact_with(&f, morning, day));

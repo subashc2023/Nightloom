@@ -315,7 +315,8 @@ pub(crate) fn guard_look(who: &str, f: &Facts, now: i64) {
     }
     let text = format!(
         "{who}: MISSED — {} tokens, over its mark, went cold at {} with no automatic compaction; \
-         left for his click on the cold card (catch-up off, item 1099)",
+         held (busy, queued or kept warm) — the catch-up compacts it at its next safe moment within 24 h \
+         of going cold, else his click on the cold card (blocker 2718)",
         r.context,
         chrono::DateTime::from_timestamp_millis(cold)
             .map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))

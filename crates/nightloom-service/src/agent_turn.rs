@@ -373,8 +373,11 @@ pub async fn run_agent_turn(
     {
         crate::compact_telemetry::record(&crate::compact_telemetry::Line::Turn(line));
     }
-    // Item 1298: the chat's newly closed outcome windows (counts only).
-    crate::compact_outcomes::record(session, chat_id);
+    // Item 1298: the chat's newly closed outcome windows (counts only) —
+    // off the runtime, awaited so turns record in order (review S7).
+    if let Some(recording) = crate::compact_outcomes::record_off_runtime(session, chat_id) {
+        let _ = recording.await;
+    }
     result
 }
 
@@ -1833,6 +1836,57 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns"
             })
             .collect();
         assert_eq!(typed, vec!["FIRST", "SECOND", "THIRD"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Full review 2026-12-16, S7 (item 1298): the outcome record a turn's
+    /// end writes runs off the async runtime — on tokio's blocking pool, not
+    /// the turn's own worker thread — and before the turn returns.
+    #[tokio::test]
+    async fn a_turns_outcome_record_runs_off_the_async_runtime() {
+        let dir = std::env::temp_dir().join(format!("nightloom-s7-turn-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut spec = AgentSpec::new(&dir);
+        spec.binary = stand_in(&dir);
+        let mut agent = ClaudeCodeAgent::new(spec);
+        let mut session = Session::start(&dir, ChatMode::Normal, ChatKind::Build).unwrap();
+        let chat = session.id.clone();
+        let ask = AskGate::new();
+        let env = Env {
+            timing: TurnTiming::begin(turn_timing::DESKTOP, None, None),
+        };
+        let cancel = CancellationToken::new();
+        let end = run_agent_turn(
+            AgentTurnRun {
+                agent: &mut agent,
+                session: &mut session,
+                chat_id: &chat,
+                input: TurnInput::from("hello"),
+                spoken: false,
+                wire_note: None,
+                council: None,
+                cancel: &cancel,
+                ask_dir: None,
+                ask: &ask,
+            },
+            &env,
+        )
+        .await;
+        assert!(
+            matches!(end, Ok(AgentTurnEnd::Done { .. })),
+            "{:?}",
+            end.err()
+        );
+        let here = std::thread::current().id();
+        let on: Vec<std::thread::ThreadId> = crate::compact_outcomes::RECORDED_ON
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(c, _)| *c == chat)
+            .map(|(_, t)| *t)
+            .collect();
+        assert_eq!(on.len(), 1, "recorded once, before the turn returned");
+        assert_ne!(on[0], here, "recorded on the turn's own runtime thread");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
