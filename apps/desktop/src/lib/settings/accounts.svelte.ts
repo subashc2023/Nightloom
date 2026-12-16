@@ -128,11 +128,29 @@ async function readCodex(): Promise<void> {
  *  backend's own 10 s version + 20 s greeting + 15 s request limits), so it gets longer than the others. */
 export const GEMINI_DEADLINE_MS = 45_000;
 
+/** Item 1326 review: Settings opening re-asks Gemini at most this often (Check again always asks). */
+export const GEMINI_CACHE_MS = 10 * 60_000;
+/** Item 1326 review: the sign-in poll's pace and length (it stops at the first Signed in). */
+export const GEMINI_POLL_MS = 15_000;
+export const GEMINI_POLL_LIMIT_MS = 3 * 60_000;
+
+/** When the last Gemini answer was read (0: never). */
+let geminiReadAt = 0;
+
+/** Whether a refresh for `why` asks Gemini: Check again yes, window focus no, Settings opening only when
+ *  there is no answer yet or the last read is older than GEMINI_CACHE_MS. */
+export function geminiDue(why: "check" | "open" | "focus", now: number, readAt = geminiReadAt, have = accounts.gemini.at === "read"): boolean {
+  if (why === "check") return true;
+  if (why === "focus") return false;
+  return !have || now - readAt >= GEMINI_CACHE_MS;
+}
+
 async function readGemini(): Promise<void> {
   await geminiGuard.run(
     () => api.geminiAccountStatus(),
     (r) => {
       accounts.gemini = r;
+      if (r.at === "read") geminiReadAt = Date.now();
       if (r.at === "read" && r.status.signed_in === true && accounts.geminiPhase !== "idle") {
         accounts.geminiPhase = "idle";
         stopGeminiPoll();
@@ -144,8 +162,8 @@ async function readGemini(): Promise<void> {
 
 let geminiPoll: ReturnType<typeof setTimeout> | null = null;
 
-/** Item 1326: while Gemini's sign-in terminal is open, ask again every few seconds, so the row turns
- *  Signed in when he finishes there (each ask is one short `agy acp`, no prompt). */
+/** Item 1326: while Gemini's sign-in terminal is open, ask again every 15 s for at most 3 min, stopping at
+ *  the first Signed in (each ask is one short `agy acp`, no prompt). */
 function pollGemini(started: number): void {
   stopGeminiPoll();
   geminiPoll = setTimeout(async () => {
@@ -153,8 +171,8 @@ function pollGemini(started: number): void {
     await readGemini();
     const s = accounts.gemini;
     if (s.at === "read" && s.status.signed_in === true) return;
-    if (accounts.geminiPhase === "typed" && Date.now() - started < SIGN_IN_POLL_LIMIT_MS) pollGemini(started);
-  }, SIGN_IN_POLL_MS);
+    if (accounts.geminiPhase === "typed" && Date.now() - started < GEMINI_POLL_LIMIT_MS) pollGemini(started);
+  }, GEMINI_POLL_MS);
 }
 
 export function stopGeminiPoll(): void {
@@ -191,7 +209,13 @@ async function geminiSignIn(): Promise<void> {
 }
 
 /** Read every status. `explicit` (Check again) clears the last failure's words and shows the button busy. */
-export async function refreshAccounts(explicit = false): Promise<void> {
+/*  Item 1326 (review): Gemini's ask starts `agy acp`, so it is asked only on Check again (`explicit`), on
+ *  Settings opening when the last answer is older than GEMINI_CACHE_MS (`"open"`), never on window focus
+ *  (`"focus"`), and by the sign-in poll. */
+export async function refreshAccounts(
+  explicit = false,
+  why: "open" | "focus" = "open",
+): Promise<void> {
   if (explicit) {
     if (accounts.checking) return;
     accounts.checking = true;
@@ -200,7 +224,8 @@ export async function refreshAccounts(explicit = false): Promise<void> {
     accounts.errors.gemini = null;
   }
   try {
-    await Promise.all([readClaude(), readCodex(), readGemini()]);
+    const gemini = geminiDue(explicit ? "check" : why, Date.now()) ? readGemini() : Promise.resolve();
+    await Promise.all([readClaude(), readCodex(), gemini]);
   } finally {
     if (explicit) accounts.checking = false;
   }
