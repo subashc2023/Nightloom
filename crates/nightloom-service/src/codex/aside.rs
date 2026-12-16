@@ -89,6 +89,7 @@ impl CodexEngine {
         // Remove still holds the exchanges the chat dropped — never reused.
         let at = ask.at.id();
         let known = ask.key.as_deref().and_then(|k| self.aside_thread(k, &at));
+        let fresh = known.is_none();
         let fork = match known {
             Some(fork) => fork,
             None => {
@@ -117,6 +118,11 @@ impl CodexEngine {
         };
         if let Some(key) = &ask.key {
             self.remember_aside(key, &fork, &at);
+        }
+        // Item 1323c: a new fork starts its MCP servers anew, and Codex
+        // leaves out of a turn any that is not ready yet.
+        if fresh {
+            engine::await_own_servers(server, &spec).await;
         }
 
         // The turn, on the fork, into a log of its own.

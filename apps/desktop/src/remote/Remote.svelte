@@ -4845,9 +4845,10 @@
     </div>
     <p class="card-note">{sv.then} Stop: the run ends; what it did stays in the chat.</p>
   {:else if kind === "playwright"}
-    <!-- 367: Playwright, Claude's own browser — the desktop's card. -->
+    <!-- 367: Playwright, the chat's own browser — the desktop's card; 1323c: named for the chat's engine. -->
     {@const act = playwrightAction(req.name, req.input)}
-    <div class="card-head">Claude wants to use its own browser (Playwright)</div>
+    {@const engine = (chatState ?? remote).engine}
+    <div class="card-head">{engine === "codex" ? "ChatGPT" : engine === "gemini" ? "Gemini" : "Claude"} wants to use its own browser (Playwright)</div>
     <div class="args">
       <div class="arg"><span class="key">the model's reason</span><pre>{req.reason ?? "The model wrote nothing before the call."}</pre></div>
       <div class="arg"><span class="key">the action</span><pre>{act.tool}{act.target ? `  ${act.target}` : ""}</pre></div>

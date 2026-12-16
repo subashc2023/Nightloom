@@ -109,3 +109,36 @@ async fn a_resumed_or_forked_thread_waits_too() {
         assert_eq!(tools, &["nightloom".to_string()], "turn {}", i + 1);
     }
 }
+
+#[tokio::test]
+async fn an_asides_new_fork_waits_too() {
+    let fake = Fake::new("plain");
+    let engine = engine(&fake);
+    let mut s = Session::new();
+    send(&engine, &mut s, "one").await;
+    fake.set("slow_servers");
+    let at = super::thread_sync::mark(&s).expect("a mark");
+    let cancel = CancellationToken::new();
+    let mut on_event = |_e: TurnEvent| {};
+    let out = engine
+        .run_aside(
+            super::aside::AsideAsk {
+                key: Some("aside-1".into()),
+                at,
+                input: super::attach::CodexInput::text("what was that?"),
+                model: None,
+                effort: None,
+            },
+            &cancel,
+            &Allow,
+            &mut on_event,
+        )
+        .await
+        .expect("the aside ran");
+    assert!(!out.is_error);
+    assert_eq!(fake.requests("thread/fork").len(), 1);
+    assert_eq!(
+        turn_tools(&fake),
+        [vec!["nightloom".to_string()], vec!["nightloom".to_string()]]
+    );
+}
