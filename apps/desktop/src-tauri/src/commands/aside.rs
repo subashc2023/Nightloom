@@ -204,6 +204,26 @@ pub(crate) const ASIDE_NOT_FORWARDED: &[(&str, &str)] = &[
     ),
 ];
 
+/// Item 1297a (the 1297c phone report's #20): the model's own compaction
+/// inside an aside's answer, told to the phone too — as the relayed
+/// `aside-event` `{kind: "turn", seq, event}` that Away's host already sends
+/// for its asides (`aside_store::phone_event`) — so the phone's aside can
+/// show that it compacted, and the summary. Only `Compacted`: the rest of a
+/// Mac aside's live events still reach the phone with its end (`segs`).
+pub(crate) fn phone_compacted_event(seq: u64, e: &TurnEvent) -> Option<serde_json::Value> {
+    if !matches!(e, TurnEvent::Compacted { .. }) {
+        return None;
+    }
+    let event = nightloom_service::aside_store::phone_event(e)?;
+    Some(serde_json::json!({ "kind": "turn", "seq": seq, "event": event }))
+}
+
+fn tell_phone_compacted<R: tauri::Runtime>(app: &tauri::AppHandle<R>, seq: u64, e: &TurnEvent) {
+    if let Some(payload) = phone_compacted_event(seq, e) {
+        let _ = app.emit("aside-event", payload);
+    }
+}
+
 /// The outcome an aside's timing line ends on (item 404): how it ended and
 /// what the question carried — counts only, never names or words.
 pub(crate) fn aside_outcome(end: &str, images: usize, documents: usize, files: usize) -> String {
@@ -478,6 +498,7 @@ pub(crate) async fn ask_aside(
             );
             marks.mark(Mark::Emitted);
         } else if aside_drawn(&e) {
+            tell_phone_compacted(&app, seq, &e);
             let _ = app.emit("aside-turn-event", AsideTurnEvent { seq, event: e });
         }
     };
@@ -2124,6 +2145,7 @@ async fn ask_codex(
                 },
             );
         } else if aside_drawn(&e) {
+            tell_phone_compacted(app, seq, &e);
             let _ = app.emit("aside-turn-event", AsideTurnEvent { seq, event: e });
         }
     };
@@ -2287,6 +2309,7 @@ async fn ask_gemini(
                 },
             );
         } else if aside_drawn(&e) {
+            tell_phone_compacted(app, seq, &e);
             let _ = app.emit("aside-turn-event", AsideTurnEvent { seq, event: e });
         }
     };

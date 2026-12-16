@@ -38,7 +38,7 @@ import { versionAsideHolders } from "../versions";
 import { takeDismissNote } from "../askDismiss.svelte";
 import { extractAsk } from "../askTag";
 import { asideAskKey } from "../askDismiss";
-import { phoneAsideEnd, phoneAsideStart, tellPhoneAside } from "../asidePhone";
+import { asideStartModel, phoneAsideEnd, phoneAsideStart, tellPhoneAside } from "../asidePhone";
 // Item 1287: an aside's turn end schedules its `<continue-later>` and its limit pause as a chat's does.
 import { noteAsideTurnEnd } from "./resumes.svelte";
 
@@ -768,7 +768,8 @@ async function runAside(
   // Item 1274: the aside's own chat, whatever is open.
   const chat = host ? host.chat : app.activeSessionId;
   const told = chat && thread ? { chat, thread: thread.id } : null;
-  if (told) tellPhoneAside(phoneAsideStart(told.chat, told.thread, turn));
+  // Item 1297a: with the model it asks with, so the phone's live head names the aside's, not the chat's.
+  if (told) tellPhoneAside(phoneAsideStart(told.chat, told.thread, turn, asideStartModel(thread, turn.seq)));
   // Item 1134: a restart (`joinAsideAsking`) asks again as this was asked.
   if (council) askedCouncil.set(turn.seq, council);
   asideRuns.add(turn.seq);

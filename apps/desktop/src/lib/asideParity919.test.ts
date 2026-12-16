@@ -59,8 +59,12 @@ const DECISIONS: Record<string, string> = {
     "counterpart: lib/TopBar.svelte :: <ChatRunSign aside={T.aside} session={T.asideChat} />",
   // The chat's kind chip; an aside's bar has its own (item 605/657), opening the same card scoped to the aside.
   "lib/TopBar.svelte: else of T.aside": 'counterpart: lib/TopBar.svelte :: class="ns-chip model aside-kind"',
-  // His Compact beside an aside compacts the aside's chat (item 1058): the panel's actions row shows for it too.
-  "lib/RightRail.svelte: (!T.aside && app.activeSessionId) || T.ccShown": "counterpart: lib/RightRail.svelte :: {#if T.ccShown}",
+  // ~~"lib/RightRail.svelte: (!T.aside && app.activeSessionId) || T.ccShown" → `{#if T.ccShown}`~~ — 1297b (#13) widened
+  // the gate to the aside's chat in the same condition: the actions row and Hand off the chat show beside an aside.
+  "lib/RightRail.svelte: (!T.aside && app.activeSessionId) || T.ccShown || (T.aside && T.asideChat && T.asideChat === app.activeSessionId)":
+    "counterpart: lib/RightRail.svelte :: (T.aside && T.asideChat && T.asideChat === app.activeSessionId)",
+  "lib/RightRail.svelte: (!T.aside && app.activeSessionId) || (T.aside && T.asideChat && T.asideChat === app.activeSessionId)":
+    'counterpart: lib/RightRail.svelte :: {T.aside ? "Hand off the chat" : "Hand off now"}',
   // --- the composer (Composer.svelte) ---
   "lib/Composer.svelte: !aside && app.activeSessionId": "counterpart: lib/Composer.svelte :: {:else if aside && app.activeSessionId}",
   // ~~"n/a: the preview is the chat's dev server (430); an aside's `preview` tool reaches the same chat's preview, whose chip the chat shows"~~ — item 1192
@@ -272,7 +276,7 @@ export function chatOnlyKeys(): string[] {
  * suite once its gate is gone ("remove the row"), and the list may only shrink (pinned below). Never add a row.
  */
 const PENDING_1297: Record<string, string> = {
-  "lib/TopBar.svelte: !T.aside && (T.chipAgents.rows.length > 0 || T.offScreen > 0)": "the agents chip — 1297 audit #11, w-1297b",
+  // ~~the agents chip (#11)~~ — built by 1297b (f63c4a6c), row removed at the merge 2026-12-15.
   "lib/RightRail.svelte: !T.aside && app.activeSessionId": "the Context view switch (#7) and Hand off now (#13) — w-1297b",
   "lib/RightRail.svelte: !T.aside && app.activeSessionId > ContextViewSwitch": "the Context view switch — 1297 audit #7, w-1297b",
   "lib/RightRail.svelte: !T.aside": "the to-do panel — 1297 audit #12, w-1297b",
@@ -280,7 +284,7 @@ const PENDING_1297: Record<string, string> = {
   'lib/TopBar.svelte: !T.aside && (T.runSign !== "idle" || T.modeText || T.continuedFrom || T.threadChipShown || T.mainable) > ThreadChip':
     "the research-thread chip (281) — reads the open chat's events; found by this scan, not in the audit's table; for the orchestrator",
 };
-const PENDING_1297_MAX = 6;
+const PENDING_1297_MAX = 5;
 
 describe("1297a: the top bar's and right rail's pending gaps only shrink", () => {
   it("each pending row is still a chat-only gate, and the list does not grow", () => {

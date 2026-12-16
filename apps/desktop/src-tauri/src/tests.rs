@@ -43,6 +43,27 @@ fn an_aside_forwards_what_the_reply_draws() {
     assert!(aside_drawn(&TurnEvent::RoundLimit { rounds: 2 }));
 }
 
+/// Item 1297a: a Mac aside's compaction is told to the phone as Away's
+/// host tells it (`{kind: "turn", seq, event}`); nothing else goes that way.
+#[test]
+fn a_mac_asides_compaction_is_told_to_the_phone() {
+    let p = crate::commands::aside::phone_compacted_event(
+        7,
+        &TurnEvent::Compacted {
+            summary: "earlier".into(),
+        },
+    )
+    .expect("sent");
+    assert_eq!(p["kind"], "turn");
+    assert_eq!(p["seq"], 7);
+    assert_eq!(p["event"]["type"], "compacted");
+    assert_eq!(p["event"]["summary"], "earlier");
+    assert!(
+        crate::commands::aside::phone_compacted_event(7, &TurnEvent::RoundLimit { rounds: 2 })
+            .is_none()
+    );
+}
+
 /// The variant names of `TurnEvent`, read from its source: the enum is
 /// `#[non_exhaustive]` in another crate, so no `match` here can be made to
 /// fail on a new variant; its source can (item 1297a).
