@@ -40,6 +40,7 @@
   // Item 1263: a sent spreadsheet draws as the sheet card (S2 Instrument) in place of the chip.
   import SheetCard from "./SheetCard.svelte";
   import { sheetKind } from "./sheetRead";
+  import { googleFile } from "./googleSheet";
   import { readSentFile } from "./api";
   import { memoryRefs, openMemoryEdit } from "./memoryOpen";
   import { footerStopNote, hasUsage, isSignedOut } from "./replyFooter";
@@ -693,6 +694,14 @@
           <button class="ns-btn ghost small" use:tip={"Show in the Finder"} onclick={() => void T.revealFile(f.path)}>Reveal</button>
         </div>
         {/if}
+      {/each}
+    </div>
+  {/if}
+  {#if T.gsheets.length > 0}
+    <!-- Item 1308: a Google Sheet the reply wrote or read — the sheet card, with Open in Google Sheets. -->
+    <div class="cards sent-files">
+      {#each T.gsheets as g (g.id)}
+        <SheetCard file={googleFile(g)} google={g} acts={{ open: () => void T.openGoogleSheet(g), copy: (t) => void copyText(t) }} />
       {/each}
     </div>
   {/if}

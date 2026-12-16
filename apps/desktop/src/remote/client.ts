@@ -38,6 +38,7 @@ import { isDriveRequest } from "../lib/drive";
 import { parseSubagentBlock } from "../lib/subagent";
 import { cleanPassage, shownText, splitAttachNote } from "../lib/keep";
 import { isSendFile, parseSentFile, sentFileRoute, type SentFile } from "../lib/sentFiles";
+import { googleSheetsOfCalls, sheetsVerb, type GoogleSheet } from "../lib/googleSheet";
 import { aimOf } from "../lib/aim";
 import { isPlaywright } from "../lib/playwright";
 import { isStuck } from "../lib/stuck";
@@ -909,6 +910,7 @@ export function segsTools(segs: unknown, answer: string): ToolRow[] {
         textAt: whole ? at : 0,
         ...(sent ? { sent } : {}),
         ...editInput(x.name, x.input),
+        ...(content === null ? {} : gsOut(x.name, content, isError)),
       });
     }
   }
@@ -2044,6 +2046,8 @@ export interface ToolRow {
   /** A live turn's call: how much of the reply's text came before it, so
    *  the card sits between the words around it (300 A2). */
   textAt?: number;
+  /** Item 1308: a Google Sheets connector call's result (`gsOut`), for the sheet card. */
+  gsOut?: string;
   /** The file a `send_file` call sent (backlog 343): its chip. */
   sent?: SentFile;
   /** A file-editing call's input (item 742: the reply's Changes row), kept
@@ -2144,7 +2148,23 @@ const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "edit_file", "write_fi
 
 /** `{ input }` for a file-editing call, else nothing — spread into a row. */
 export function editInput(name: string, input: unknown): { input?: unknown } {
-  return EDIT_TOOLS.has(name) ? { input } : {};
+  // Item 1308: a Google Sheets connector call's input too — its spreadsheet, range and the cells it wrote, for the
+  // sheet card (`gsheetsOf`). `turnChanges` reads only the edit tools' inputs.
+  return EDIT_TOOLS.has(name) || sheetsVerb(name) ? { input } : {};
+}
+
+/** Item 1308: the longest Sheets result kept on a row (a `get_values` read; the card shows up to 2,000 rows). */
+const GS_OUT_MAX = 400_000;
+/** A Sheets connector call's result, kept for the sheet card; nothing for any other tool. */
+function gsOut(name: string, content: string, isError: boolean): { gsOut?: string } {
+  return !isError && sheetsVerb(name) ? { gsOut: content.slice(0, GS_OUT_MAX) } : {};
+}
+
+/** Item 1308: the Google Sheets a reply's calls wrote or read, each a sheet card (`googleSheet.ts`). */
+export function gsheetsOf(tools: ToolRow[]): GoogleSheet[] {
+  return googleSheetsOfCalls(
+    tools.map((t) => ({ name: t.name, input: t.input, result: t.ok === null ? null : { content: t.gsOut ?? "", is_error: t.ok === false } })),
+  );
 }
 
 /** A copy of the call rows to change one in. Not `structuredClone`: the page keeps the live turn in `$state`, a
@@ -2194,6 +2214,7 @@ export function foldTurnEvent(live: LiveTurn, ev: TurnEvent): LiveTurn {
         row.waitOut = ev.is_error ? null : ev.content.slice(0, 400);
         const sent = sentFrom(row.name, ev.content, ev.is_error);
         if (sent) row.sent = sent;
+        Object.assign(row, gsOut(row.name, ev.content, ev.is_error));
       }
       return { ...live, retry: null, tools };
     }
@@ -2486,6 +2507,7 @@ export function transcriptRows(events: SessionEvent[]): Row[] {
           row.ok = !e.is_error;
           const sent = sentFrom(row.name, e.content, !!e.is_error);
           if (sent) row.sent = sent;
+          Object.assign(row, gsOut(row.name, e.content, !!e.is_error));
         }
         break;
       }

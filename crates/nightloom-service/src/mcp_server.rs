@@ -154,6 +154,14 @@ const SEND_FILE_INSTRUCTION: &str = " To give the user a file (a PDF, an image, 
      you made), use send_file: it attaches the file to your reply; a path in your text \
      does not.";
 
+/// The sentence for `make_sheet` (item 1308), present only when the server
+/// serves it: on this engine the tool is deferred, and without the line a
+/// model asked for a spreadsheet reaches for a script and a package first
+/// (1263's screenshot: openpyxl missing, installed, retried).
+const MAKE_SHEET_INSTRUCTION: &str = " To make a spreadsheet (.xlsx, .csv), use make_sheet \
+     with the rows: it writes the file and shows it in your reply as a table, with no package \
+     or script.";
+
 /// The sentence for `preview` (nightshift item 430), present only when the
 /// server serves it: the model would otherwise start a dev server with a
 /// background shell command, which nothing promises will outlive the reply.
@@ -245,6 +253,8 @@ const OWN_EFFECTS: &[(&str, Effect)] = &[
     ("notion_read_page", Effect::ReadOnly),
     ("notion_list_children", Effect::ReadOnly),
     ("send_file", Effect::Session),
+    // A spreadsheet written in the chat's folder, then sent (item 1308).
+    (crate::tools::make_sheet::NAME, Effect::Mutating),
     ("mark_file", Effect::Session),
     // An evidence table (item 798): its own new files in the notes folder.
     (crate::evidence::TOOL_NAME, Effect::Session),
@@ -360,6 +370,12 @@ fn instructions_for(tools: &[Box<dyn Tool>]) -> String {
     }
     if sends {
         out.push_str(SEND_FILE_INSTRUCTION);
+    }
+    if tools
+        .iter()
+        .any(|t| t.def().name == crate::tools::make_sheet::NAME)
+    {
+        out.push_str(MAKE_SHEET_INSTRUCTION);
     }
     if tools
         .iter()
@@ -1360,7 +1376,13 @@ pub async fn serve(
         } else {
             send_file::scratch_store()
         };
-        tools.push(Box::new(crate::tools::SendFile::new(root.clone(), store)));
+        tools.push(Box::new(crate::tools::SendFile::new(
+            root.clone(),
+            store.clone(),
+        )));
+        // `make_sheet` (item 1308): beside it — a spreadsheet with no
+        // package to install, sent the same way.
+        tools.push(Box::new(crate::tools::MakeSheet::new(root.clone(), store)));
         // `mark_file` (nightshift backlog 377): beside it, for a chat that
         // writes — the marks go in the config dir, which an incognito or
         // ephemeral chat promised not to touch.
@@ -2684,6 +2706,66 @@ mod tests {
         assert!(err.contains("not-a-project"), "{err}");
     }
 
+    /// Item 1308: beside `send_file`, the server serves `make_sheet`, says
+    /// so in its instructions, and a call over the wire writes the xlsx in
+    /// the chat's folder and answers with `send_file`'s line, so the reply
+    /// draws the sheet card.
+    #[tokio::test]
+    async fn make_sheet_is_served_with_a_root_and_writes_then_sends() {
+        use crate::tools::send_file;
+        let (config, id) = fixture("make-sheet");
+        let root = config.join("chat-folder");
+        std::fs::create_dir_all(&root).unwrap();
+        let (client_side, server_side) = tokio::io::duplex(1 << 16);
+        let (sr, sw) = tokio::io::split(server_side);
+        let args = ServeArgs {
+            remember: true,
+            root: Some(root.clone()),
+            ..ServeArgs::for_project(Some(id.clone()))
+        };
+        let cfg = config.clone();
+        tokio::spawn(async move { serve(cfg, args, sr, sw).await.unwrap() });
+        let (r, mut w) = tokio::io::split(client_side);
+        let mut lines = BufReader::new(r).lines();
+        send(
+            &mut w,
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        )
+        .await;
+        let init = recv(&mut lines).await;
+        assert!(
+            init["result"]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("use make_sheet"),
+            "{init}"
+        );
+        send(&mut w, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).await;
+        let list = recv(&mut lines).await;
+        assert!(
+            list["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == "make_sheet"),
+            "{list}"
+        );
+        send(
+            &mut w,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"make_sheet","arguments":{"path":"q4.xlsx","rows":[["Line","Oct","Nov"],["GPU hours",1240,1410],["Total","=SUM(B2:B2)","=SUM(C2:C2)"]]}}}"#,
+        )
+        .await;
+        let reply = recv(&mut lines).await;
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        let sent = send_file::parse_marker(text).expect("the card's line");
+        assert_eq!(sent.name, "q4.xlsx");
+        assert_eq!(
+            std::fs::read(&sent.path).unwrap(),
+            std::fs::read(root.join("q4.xlsx")).unwrap()
+        );
+    }
+
     /// Backlog 343: with `--root` the server serves `send_file`, says so in
     /// its instructions, and a call over the wire copies a file from the
     /// chat's folder into the config dir's store and answers with the line
@@ -3595,6 +3677,7 @@ mod tests {
         served.extend(dream_tools(&dream_target(&config)));
         served.push(Box::new(crate::agent::ask::PromptTool));
         served.push(Box::new(crate::tools::SendFile::new(&config, &config)));
+        served.push(Box::new(crate::tools::MakeSheet::new(&config, &config)));
         served.push(Box::new(crate::tools::MarkFile::new(
             &config, &config, None,
         )));

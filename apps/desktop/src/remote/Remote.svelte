@@ -130,7 +130,7 @@
   import { keyPicks } from "../lib/cardKeys";
   import { filterToolRows, phoneTools } from "./toolView.svelte";
   // Wave 8B F2 (item 300): replies in order, code blocks, the keyboard.
-  import { aimAction, asideSegments, checkpointAction, chatEngineOf, queuedNote, retryStopping, sentOf } from "./client";
+  import { aimAction, asideSegments, checkpointAction, chatEngineOf, queuedNote, retryStopping, sentOf, gsheetsOf } from "./client";
   // Item 966: the app's slash commands, the table the Mac's boxes read.
   import { effortLevel, newKind, parseCommand, pickRow, type TypedCommand } from "../lib/appCommands";
   import { retryText } from "../lib/retryLine";
@@ -144,6 +144,7 @@
   // Item 1263: a sent spreadsheet draws as the Mac's sheet card (asides mirror the chat).
   import SheetCard from "../lib/SheetCard.svelte";
   import { sheetKind } from "../lib/sheetRead";
+  import { googleFile } from "../lib/googleSheet";
   import { codeBlocks } from "./codeBlocks";
   // Item 770: a page a reply wrote, drawn where its block stands (a settled reply; a live one says it is coming).
   import { replyPages } from "../lib/replyPages";
@@ -4590,6 +4591,18 @@
   {/each}
 {/snippet}
 
+{#snippet gsheetCards(tools: ToolRow[])}
+  <!-- Item 1308: a Google Sheet the reply wrote or read — the Mac's sheet card, Open in Google Sheets in a new tab. -->
+  {@const sheets = gsheetsOf(tools)}
+  {#if sheets.length > 0}
+    <div class="sent-files">
+      {#each sheets as g (g.id)}
+        <SheetCard file={googleFile(g)} google={g} acts={{ open: () => void window.open(g.link, "_blank", "noopener"), copy }} />
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
 {#snippet sentChips(files: SentFile[])}
   {#if files.length > 0}
     <div class="sent-files">
@@ -5372,6 +5385,7 @@
               {/if}
             {/each}
             {@render sentChips(sentOf(r.tools))}
+            {@render gsheetCards(r.tools)}
             {@render changesRow(changed, `${chatId}:${r.indexes[0]}`)}
             {#if r.removed}<div class="stamp">removed from the context — long-press to restore</div>
             {:else if fil}
@@ -5423,6 +5437,7 @@
             {:else}<div class="md" use:codeBlocks={copy} use:replyMediaInline={{ chat: chatId, off: !canMedia }}>{@html k === liveParts.length - 1 ? renderStreamingMarkdown(liveShown[k] ?? s.text, { breaks: true, localImagesAsText: true }) : renderMarkdown(liveShown[k] ?? s.text, { breaks: true, localImagesAsText: true })}</div>{/if}
           {/each}
           {@render sentChips(sentOf(live.tools))}
+          {@render gsheetCards(live.tools)}
           {#if liveBg}
             <!-- Item 1285: waiting on a background step — the Mac's lit-edge card; its Stop is the chat's Stop. -->
             <BackgroundWait w={liveBg} compact onstop={() => void stop()} />
@@ -5965,6 +5980,7 @@
             waitCard={asideCard}
             stopOnCard={!!asideBg}
             {sentChips}
+            {gsheetCards}
             changes={changesRow}
             replyHead={fil ? replyHead : undefined}
             model={lastModel}

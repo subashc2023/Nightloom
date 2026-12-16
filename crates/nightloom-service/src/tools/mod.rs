@@ -25,6 +25,7 @@ pub mod add_folder;
 mod chats;
 mod compact;
 mod files;
+pub mod make_sheet;
 pub mod mark_file;
 pub mod notes;
 mod remember;
@@ -42,6 +43,7 @@ pub use chats::{
     ChatDir, ChatDirs, READ_ASIDES_WORDS, ReadChat, SEARCH_ASIDES_WORDS, SearchChats, handoff_note,
 };
 pub use compact::{CompactContext, CompactSignal};
+pub use make_sheet::MakeSheet;
 pub use mark_file::MarkFile;
 pub use remember::Remember;
 pub use review::{Review, Reviewer, ReviewerSpec, bench};

@@ -7270,6 +7270,32 @@ mod aside_away_tests {
         let args = std::fs::read_to_string(root.join("last-args")).unwrap();
         assert!(!args.lines().any(|l| l == "--resume"), "{args}");
         assert!(!args.lines().any(|l| l == "--fork-session"), "{args}");
+        // Its follow-up, the chat still with no reply since its compaction:
+        // the thread's own saved session (`s-1`, on disk from above),
+        // unforked — before (full review 2026-12-16, M1) "send a message
+        // first", the chat having no session of its own.
+        let follow = host
+            .aside(
+                &compacted_id,
+                AsideRequest {
+                    text: "and then?".into(),
+                    thread: Some(seeded.thread),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("the follow-up is taken");
+        assert_eq!(follow.thread, seeded.thread);
+        let (end, _) = ended(&mut rx, follow.seq.unwrap()).await;
+        assert_eq!(end["kind"], "done", "{end}");
+        assert_eq!(end["answer"], "hi from the stand-in");
+        let args = std::fs::read_to_string(root.join("last-args")).unwrap();
+        let at = args
+            .lines()
+            .position(|l| l == "--resume")
+            .expect("--resume");
+        assert_eq!(args.lines().nth(at + 1), Some("s-1"), "{args}");
+        assert!(!args.lines().any(|l| l == "--fork-session"), "{args}");
 
         drop(server);
         let _ = std::fs::remove_file(&mirrored_log);

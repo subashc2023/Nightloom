@@ -523,6 +523,33 @@ impl Agents {
         Some(slot)
     }
 
+    /// Make `chat`'s agent from `spec` (its own project's, built by the
+    /// caller), pointed at `resume`; an agent it already has wins. Unlike
+    /// [`Self::keep_for_job`] nothing is kept for a later send: a kept spec
+    /// reads as a message waiting (`auto_compact::queued_for`), which held
+    /// the chat's automatic compaction off for good (full review
+    /// 2026-12-16, M2: item 1295's aside on another project's chat).
+    pub fn make_own(&self, chat: &str, spec: AgentSpec, resume: Option<String>) -> Slot {
+        let mut inner = self.inner();
+        if let Some(e) = inner.per_chat.get(chat) {
+            return e.slot.clone();
+        }
+        let mut agent = ClaudeCodeAgent::new(spec);
+        agent.set_resume(resume);
+        let published = agent.published();
+        let slot: Slot = Arc::new(AsyncMutex::new(agent));
+        let generation = inner.generation;
+        inner.per_chat.insert(
+            chat.to_string(),
+            Entry {
+                generation,
+                slot: slot.clone(),
+                published,
+            },
+        );
+        slot
+    }
+
     /// Make `chat`'s agent from the newest spec, pointed at `resume`. If
     /// another command made one meanwhile, that one wins. `None` when the
     /// engine went away meanwhile.
@@ -713,6 +740,34 @@ mod tests {
         );
         agents.reserve_for_job("door", false, true, None).unwrap();
         assert!(tools_of(&agents.make_reserved("door", None).unwrap()));
+    }
+
+    /// Full review 2026-12-16, M2: item 1295's aside on another project's
+    /// chat made its agent through `keep_for_job`, which left the chat
+    /// `reserved` — read by `auto_compact::queued_for` as a message waiting,
+    /// so the chat never compacted automatically and the away server's
+    /// compaction was put off as busy, until a relaunch. Its agent is made
+    /// from its own project's spec now, and nothing is kept: the chat reads
+    /// as queued only when something is.
+    #[tokio::test]
+    async fn an_asides_own_project_agent_leaves_its_chat_unqueued() {
+        let agents = Agents::default();
+        agents.connect(agent("rail"), Some("open"));
+        let made = agents.make_own("other", own_spec("its-own"), Some("s-9".into()));
+        assert!(!agents.reserved("other"), "nothing waits to go in it");
+        let side = agents
+            .published("other")
+            .expect("its agent")
+            .spec()
+            .unwrap();
+        assert_eq!(side.model.as_deref(), Some("its-own"), "its own project's");
+        assert_eq!(side.resume.as_deref(), Some("s-9"));
+        // An agent it already has wins.
+        let again = agents.make_own("other", own_spec("another"), None);
+        assert!(Arc::ptr_eq(&made, &again));
+        // A real reservation (a scheduled message) still reads as one.
+        agents.keep_for_job("sched", own_spec("x"));
+        assert!(agents.reserved("sched"));
     }
 
     /// Item 1094: with tools on the screen, a writable run borrows the
