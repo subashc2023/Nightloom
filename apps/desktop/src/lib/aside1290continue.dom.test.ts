@@ -103,7 +103,8 @@ describe("1290: an aside's limit card continues the thread, never re-asks backwa
     const long = a.turns[1]!;
     root = mount(AsideTranscript, { target: document.body, props: { aside: a, open: true, owner: CHAT, frame: "full", scrollKey: "t1290" } as never });
     await settle();
-    const btn = document.querySelector<HTMLButtonElement>(".limit-card .limit-actions button.accent");
+    // test-change: item 1294b — the limit card is his L2 Lock-on card now; its Continue is `.lm-go`.
+    const btn = document.querySelector<HTMLButtonElement>("[data-limit-card] button.lm-go");
     expect(btn, "the limit card is drawn with its button").toBeTruthy();
     expect(btn!.textContent?.trim()).toBe("Continue");
     btn!.click();

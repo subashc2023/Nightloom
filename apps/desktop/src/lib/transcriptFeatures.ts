@@ -152,6 +152,8 @@ export const TRANSCRIPT_PIECES: Record<string, Where> = {
   // Item 753: the turn-end question's card sits with the waiting calls' cards; item 1054: an aside's too.
   TurnAskHost: TRANSCRIPT_FEATURES["turn-end question card with its X (items 753, 1032, 1054)"]!,
   BudgetStopCard: TRANSCRIPT_FEATURES["budget stop card"]!,
+  // Item 1294b: the usage-limit card (his L2 pick) — drawn from the source's `limit`, the chat's and an aside's.
+  LimitCardView: shared,
   SessionCutNotice: TRANSCRIPT_FEATURES["session-cut notice (item 703), resumed"]!,
   // Item 763 (H3): the date and hand-off dividers and the scan card are drawn from the events, so an
   // aside's thread gets its date lines too (~~it has no hand-offs or scans to draw~~ item 1297 #7: a pinned aside's

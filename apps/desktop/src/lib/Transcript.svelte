@@ -2,6 +2,7 @@
   import { swapInField } from "./typedSwap";
   import { connectErrorAction } from "./pickerGroups";
   import { codexLimitOf } from "./codexState.svelte";
+  import LimitCardView from "./LimitCard.svelte";
   import { openAccounts } from "./crossSwitch.svelte";
   import { HOW_RESTORE, shown } from "./rewindRestore";
   // Item 703: where a turn's end cut running agents.
@@ -976,27 +977,9 @@
          an exhausted window), naming the subagents that died so they are
          resumed rather than relaunched. -->
     {#if T.src.limit}
-      {@const L = T.src.limit}
-      {@const pause = L.pause}
-      <div class="limit-card" role="status">
-        <div class="limit-head">
-          <span class="ns-chip mono">{L.label}</span>
-          {#if pause.agents.length > 0}
-            <span class="limit-sub" use:tip={pause.agents.map((a) => a.description || a.agent_id || a.tool_use_id).join(" · ")}>{pause.agents.length === 1 ? "one subagent" : `${pause.agents.length} subagents`} stopped before returning · resumed, not relaunched</span>
-          {/if}
-        </div>
-        <div class="limit-text">{pause.text}</div>
-        <div class="limit-actions">
-          {#if L.scheduled !== null}
-            <span class="limit-sub">{L.scheduled}</span>
-            <button class="ns-btn ghost small" onclick={L.cancel}>Cancel</button>
-          {:else}
-            <button class="ns-btn accent small" disabled={!L.can} use:tip={L.tip} onclick={L.go}>
-              {L.button}
-            </button>
-          {/if}
-        </div>
-      </div>
+      <!-- Item 1294b (his pick L2, blocker 2722): the Lock-on gauge — a ring to the reset, the countdown, Continue; a
+           click on its words shows what Continue sends. One card for the chat and an aside (asides mirror the chat). -->
+      <LimitCardView L={T.src.limit} where={T.src.kind === "aside" ? "aside" : "chat"} />
     {/if}
     <!-- The floating aside cards (backlog 141; several since 176): the
          column's last children, absolute under their passages, stuck

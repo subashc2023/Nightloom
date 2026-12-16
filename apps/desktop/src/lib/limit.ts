@@ -99,6 +99,26 @@ export function pauseLabel(p: Pick<LimitPause, "resetsAtMs" | "window">, nowMs: 
     : `paused by the ${which} limit · ${then} at ${when}`;
 }
 
+/** The card's sentence under its chip (item 1294): the CLI's own words while the window is still exhausted; once it
+ *  has reset, a short line of ours instead — the CLI's "resets 3:10am (America/Los_Angeles)" was still shown hours
+ *  after that time had passed. A continue-later card ("asked") keeps its own text. */
+export function limitSentence(p: Pick<LimitPause, "resetsAtMs" | "window" | "text">, nowMs: number = Date.now()): string {
+  if (p.window === "asked" || p.resetsAtMs == null || resumeDelayMs(p, nowMs) > 0) return p.text;
+  return `The window reset at ${resetLabel(p, nowMs)}.`;
+}
+
+/** `1:47:12` / `4:05` — the time left to the reset, for the card's countdown (item 1294); "" once it has reset or
+ *  when the CLI gave no time. */
+export function untilReset(p: Pick<LimitPause, "resetsAtMs">, nowMs: number = Date.now()): string {
+  if (p.resetsAtMs == null) return "";
+  const s = Math.max(0, Math.ceil((p.resetsAtMs - nowMs) / 1000));
+  if (s === 0) return "";
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
 /** The stopped children of a result; one from before pass 2 (no
  *  `agents`) is named by its spawning calls alone. */
 function stoppedOf(l: { subagents?: string[]; agents?: StoppedAgent[] }): StoppedAgent[] {

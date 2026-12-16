@@ -12,6 +12,7 @@
   import RanCard from "./RanCard.svelte";
   import AsideNoteChip from "./AsideNoteChip.svelte";
   import HandoffBubbleCard from "./HandoffBubbleCard.svelte";
+  import ResumeBubbleCard from "./ResumeBubbleCard.svelte";
   import { userBubbleLogic, type UserBubbleLogicProps } from "./userBubble/logic.svelte";
   // Item 879: a transparent PNG/GIF/WebP with dark ink sits on white paper, readable on the dark looks.
   import { paperIfDarkInk } from "./rasterBacking";
@@ -134,6 +135,9 @@
   {:else if T.handoff}
     <!-- Item 706: a wrap-up, folded on his side; an edit makes it his words again. -->
     <HandoffBubbleCard handoff={T.handoff} keep={T.keep} classic />
+  {:else if T.resume}
+    <!-- Item 1294b: the limit card's Continue, a card on his side (as the hand-off's); an edit makes it his words. -->
+    <ResumeBubbleCard resume={T.resume} keep={T.keep} classic />
   {:else if T.said}
     <!-- `> ` lines are quotes he placed with Reply (backlog 215), drawn as
          quotes where they sit in his words. -->

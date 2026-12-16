@@ -7,6 +7,7 @@ import { extOf } from "../attachKinds";
 import { keptGet, keptSet } from "../keptFolds.svelte";
 import { parseRan } from "../shellRun";
 import { parseHandoffMessage } from "../handoffBubble";
+import { parseResumeMessage } from "../resumeBubble";
 
 export type UserBubbleLogicProps = {
     images?: readonly Img[];
@@ -75,6 +76,8 @@ export function userBubbleLogic(props: () => UserBubbleLogicProps) {
   const ran = $derived(parseRan(said));
   /** Item 706: the wrap-up Nightloom sent, drawn as its hand-off card until he edits it. */
   const handoff = $derived(plain || ran ? null : parseHandoffMessage(said));
+  /** Item 1294b: the limit card's Continue, drawn as its card until he edits it. */
+  const resume = $derived(plain || ran || handoff ? null : parseResumeMessage(said));
 
   let localOpen = $state<Record<number, boolean>>({});
   /** A text attachment unfolded (284), kept under `keep` when there is one. */
@@ -127,6 +130,9 @@ export function userBubbleLogic(props: () => UserBubbleLogicProps) {
     flipText,
     get handoff() {
       return handoff;
+    },
+    get resume() {
+      return resume;
     },
     get images() {
       return images;

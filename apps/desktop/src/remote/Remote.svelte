@@ -200,6 +200,10 @@
   import FeedbackSheet from "./FeedbackSheet.svelte";
   import AsideSheet from "./AsideSheet.svelte";
   import BackgroundWait from "../lib/BackgroundWait.svelte"; // Item 1285: the Mac's background-step card.
+  // Item 1294b: the Mac's L2 limit card (his pick, blocker 2722) and the sent Continue drawn as a card.
+  import LimitCardView from "../lib/LimitCard.svelte";
+  import { parseResumeMessage } from "../lib/resumeBubble";
+  import type { LimitCard as MacLimitCard } from "../lib/transcriptSource.svelte";
   import { liveGrowth, phoneBgWait } from "./bgWaitPhone";
   import PendingPhone from "./PendingPhone.svelte";
   import BatchRows from "./BatchRows.svelte";
@@ -867,6 +871,29 @@
   /** Resume was asked before the reset and the host holds it (per chat). */
   let limitSet = $state<Record<string, number>>({});
   let limitBusy = $state(false);
+  /** Item 1294b: when this page first saw each pause (the wire has no hit time) — where the ring's fill starts. */
+  const limitSeen = new Map<string, number>();
+  /** Item 1294b: the phone's pause as the Mac's card reads it (Jarvis): the same ring, countdown and fold. Resume
+   *  is the host's own (`resumeLimit`); once set, the card says when it goes (the phone has no cancel op). */
+  const limitL = $derived.by((): MacLimitCard | null => {
+    const p = limitHere;
+    if (!p || !fil) return null;
+    const lc = limitCard(p, now);
+    const k = `${p.chat}|${String(p.resets_at)}`;
+    if (!limitSeen.has(k)) limitSeen.set(k, Date.now());
+    const set = (chatId ? limitSet[chatId] : undefined) ?? resetMs(p.resume_at) ?? undefined;
+    const missing = opMissing("resume_limit", "This Mac's Nightloom is older than the phone page: press Resume on the Mac.");
+    return {
+      pause: { session: p.chat, resetsAtMs: resetMs(p.resets_at), window: p.window ?? null, text: p.text ?? "", subagents: p.subagents ?? [], agents: [], hitAtMs: limitSeen.get(k) ?? Date.now() },
+      label: lc.label,
+      scheduled: set ? `will resume at ${clock12(set)}` : null,
+      button: lc.button,
+      tip: missing || "",
+      can: opOk("resume_limit") && !limitBusy && link === "online",
+      go: () => void resumeLimit(),
+      cancel: () => {},
+    };
+  });
   let budgetBusy = $state(false);
   const sizes = $derived(replySizes(events));
   // ---- item 572: Filament IV on the phone ----------------------------------
@@ -5231,9 +5258,11 @@
           {@const ran = parseRan(r.said)}
           <!-- Item 706: the wrap-up Nightloom sent, as the Mac draws it — a folded hand-off card — until he edits it. -->
           {@const hand = ran || r.edited ? null : parseHandoffMessage(r.said)}
+          <!-- Item 1294b: the limit card's Continue, as the Mac draws it — a folded card — until he edits it. -->
+          {@const resumed = ran || hand || r.edited ? null : parseResumeMessage(r.said)}
           <div class="turn user" data-row={i} class:enter={i >= enterFrom && !still} class:removed={r.removed} use:arrive={{ channel: "phone" }}>
             <div class="bubble" use:press={() => openMenu(r)}>
-              {#if r.images > 0}<span class="pics">{r.images} photo{r.images === 1 ? "" : "s"}</span>{/if}{#each r.files as f, fi (fi)}<span class="file-card"><span class="file-badge">{fileBadgeOf(f)}</span><span class="file-name">{f}</span></span>{/each}{#if hand}<div class="hb-card" data-handoff-bubble><div class="hb-head">Nightloom hand-off · wrap-up sent for you</div><div class="hb-headline">{#if hand.goal}<span class="hb-goal">Goal</span>{/if}{hand.headline}</div><details><summary>The message · {hand.lines} {hand.lines === 1 ? "line" : "lines"}</summary><pre>{hand.text}</pre></details></div>{:else if ran}<div class="ran-card"><div class="ran-head">Ran in terminal · {ran.status}</div><div class="ran-cmd">{ran.command}</div>{#if ran.output}<details><summary>Output</summary><pre>{ran.output}</pre></details>{/if}</div>{:else}<PhoneUserText text={r.said} />{/if}
+              {#if r.images > 0}<span class="pics">{r.images} photo{r.images === 1 ? "" : "s"}</span>{/if}{#each r.files as f, fi (fi)}<span class="file-card"><span class="file-badge">{fileBadgeOf(f)}</span><span class="file-name">{f}</span></span>{/each}{#if hand}<div class="hb-card" data-handoff-bubble><div class="hb-head">Nightloom hand-off · wrap-up sent for you</div><div class="hb-headline">{#if hand.goal}<span class="hb-goal">Goal</span>{/if}{hand.headline}</div><details><summary>The message · {hand.lines} {hand.lines === 1 ? "line" : "lines"}</summary><pre>{hand.text}</pre></details></div>{:else if resumed}<div class="hb-card rb" data-resume-bubble><div class="hb-head">{resumed.kind === "limit" ? "Continue after the limit" : "Continue, as it asked"} · sent for you</div><div class="hb-headline">{resumed.kind === "limit" ? (resumed.agents > 0 ? `Go on where it stopped · picks up ${resumed.agents === 1 ? "1 subagent" : `${resumed.agents} subagents`}` : "Go on where it stopped") : resumed.next || "Go on from where it stopped"}</div><details><summary>The message</summary><pre>{resumed.text}</pre></details></div>{:else if ran}<div class="ran-card"><div class="ran-head">Ran in terminal · {ran.status}</div><div class="ran-cmd">{ran.command}</div>{#if ran.output}<details><summary>Output</summary><pre>{ran.output}</pre></details>{/if}</div>{:else}<PhoneUserText text={r.said} />{/if}
             </div>
             <div class="stamp">
               {#if r.removed}{"removed from the context · "}{:else if r.edited}{"edited · "}{/if}{shortWhen(r.at)}
@@ -5310,7 +5339,10 @@
         <div class="turn note" data-starting={startingHere ? "" : undefined}>{startingHere ?? `A turn is running on ${hostWord}`}</div>
       {/if}
 
-      {#if limitHere}
+      {#if limitL}
+        <!-- Item 1294b: the Mac's L2 Lock-on card on the phone (Jarvis); its words unfold what Resume sends. -->
+        <div class="limit-l2" in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}><LimitCardView L={limitL} where="chat" noCancel /></div>
+      {:else if limitHere}
         <!-- Item 164 on the phone: the turn the usage limit paused. -->
         {@const lc = limitCard(limitHere, now)}
         {@const set = (chatId ? limitSet[chatId] : undefined) ?? resetMs(limitHere.resume_at) ?? undefined}
