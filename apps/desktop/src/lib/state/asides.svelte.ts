@@ -513,6 +513,16 @@ export function asideParentOf(p: Pick<Aside, "uid" | "name" | "quote" | "turns" 
   return out;
 }
 
+/**
+ * Item 1299b: the thread a plain question from the composer (no passage, no draft, no parent) continues — the newest
+ * composer thread (no passage, not a draft) when it has an answer and is not asking; else null, and a new card opens.
+ * One rule for `askAside` and the phone's aside with no thread named (`runAsideOp`), which gates the thread it picks.
+ */
+export function composerAsideThread(): Aside | null {
+  const on = [...app.asides].reverse().find((a) => a.quote === null && !a.draft) ?? null;
+  return on && !asideAsking(on) && on.turns.some((t) => t.partial.trim()) ? on : null;
+}
+
 export async function askAside(
   question: string,
   quote: AsideQuote | null = null,
@@ -534,8 +544,8 @@ export async function askAside(
   // (backlog 176, blocker 319): the newest composer thread, the one with
   // no passage; a passage's thread is about its passage, not this. Not
   // when a thread's own composer asks (283): its draft is the thread.
-  const on = [...app.asides].reverse().find((a) => a.quote === null && !a.draft) ?? null;
-  if (!own && !parent && !quote && q && on && !asideAsking(on) && on.turns.some((t) => t.partial.trim())) {
+  const on = !own && !parent && !quote && q ? composerAsideThread() : null;
+  if (on) {
     await followUpAside(q, on, ask);
     return;
   }

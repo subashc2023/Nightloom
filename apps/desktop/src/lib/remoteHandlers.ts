@@ -45,6 +45,7 @@ import {
   applyDraft,
   askAside,
   asideAsking,
+  composerAsideThread,
   asidesOf,
   dismissAside,
   followUpAside,
@@ -1006,14 +1007,19 @@ export async function runAsideOp(
   const here = app.activeSessionId ?? chat;
   const before = newestSeq(app.asides);
   let pending: Promise<void>;
+  // Item 1299: a pinned aside being compacted takes nothing until it lands (the send would abort it); the phone
+  // keeps his words. Item 1299b: the same for the thread a question with no thread named continues.
+  const compactingAside = (a: Aside) => !!a.uid && compactHolds(here, a.uid);
   if (op.thread !== undefined && op.thread !== null) {
     const a = app.asides.find((x) => x.id === op.thread);
     if (!a) throw new Error("that aside is not open on the Mac");
     if (asideAsking(a)) throw new Error("that aside is still answering — wait for it, or stop it");
-    // Item 1299: a pinned aside being compacted takes nothing until it lands (the send would abort it).
-    if (a.uid && compactHolds(here, a.uid)) throw new Error(ASIDE_COMPACTING);
+    if (compactingAside(a)) throw new Error(ASIDE_COMPACTING);
     pending = a.draft ? askAside(text, a.quote, a) : followUpAside(text, a);
   } else {
+    // `askAside`'s own choice (`composerAsideThread`), read here with no wait between it and the ask.
+    const on = composerAsideThread();
+    if (on && compactingAside(on)) throw new Error(ASIDE_COMPACTING);
     pending = askAside(text);
   }
   // Each of those numbers its exchange before its first wait.
