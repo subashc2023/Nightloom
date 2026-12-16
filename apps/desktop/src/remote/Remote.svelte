@@ -205,6 +205,8 @@
   import LimitCardView from "../lib/LimitCard.svelte";
   // Item 1294d: the card's brackets and stroked icons, which the Mac gets from app.css.
   import "./limitPhone.css";
+  // Item 1294e: app.css's button grammar (`.ns-btn`) for every Mac component the phone mounts.
+  import "./nsBtnPhone.css";
   import { parseResumeMessage } from "../lib/resumeBubble";
   import type { LimitCard as MacLimitCard } from "../lib/transcriptSource.svelte";
   import { liveGrowth, phoneBgWait } from "./bgWaitPhone";
