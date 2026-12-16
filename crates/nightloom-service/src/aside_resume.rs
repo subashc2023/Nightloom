@@ -46,6 +46,10 @@ pub struct AsideResume {
     /// The limit's pause, for the phone's card (limit entries only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<PauseCard>,
+    /// When the entry was made, Unix ms: an exchange he asked in the thread
+    /// on the Mac after this (his own message, wherever sent) ends it.
+    #[serde(default)]
+    pub made_ms: i64,
 }
 
 /// The limit pause as the phone's aside card reads it (`asidePhone.ts`
@@ -266,6 +270,26 @@ pub fn his_zone() -> jiff::tz::TimeZone {
         .unwrap_or_else(jiff::tz::TimeZone::system)
 }
 
+/// Item 1312 review: a waiting entry holds the away server up (its idle
+/// exit) only when it goes within this; a longer wait stays on disk and goes
+/// at the server's next start — no machine kept up for hours.
+pub const KEEP_UP_SECS: i64 = 30 * 60;
+
+/// Whether an entry going at `at` keeps the server up at `now`.
+pub fn keeps_up(at: Option<i64>, now: i64) -> bool {
+    at.is_some_and(|t| t <= now + KEEP_UP_SECS)
+}
+
+/// Item 1312 review (his own message always cancels, wherever sent): did he
+/// ask in the thread on the Mac after the entry was made? A turn the Mac's
+/// doc holds (no server id) that ended after `made_ms`.
+pub fn mac_asked_since(thread: &crate::aside_store::ViewThread, made_ms: i64) -> bool {
+    thread
+        .turns
+        .iter()
+        .any(|t| t.away_id.is_none() && t.at_ms.is_some_and(|at| at > made_ms))
+}
+
 /// `<state>/aside-resumes.json`.
 pub fn path_in(state: &Path) -> PathBuf {
     state.join("aside-resumes.json")
@@ -284,7 +308,8 @@ pub fn save(path: &Path, entries: &[AsideResume]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("json.tmp");
+    // A name of its own per write: two writers never share a temp file.
+    let tmp = path.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4().simple()));
     std::fs::write(&tmp, serde_json::to_vec_pretty(entries)?)?;
     std::fs::rename(tmp, path)
 }
@@ -375,6 +400,50 @@ mod tests {
     }
 
     #[test]
+    fn only_a_wait_under_half_an_hour_keeps_the_server_up() {
+        assert!(keeps_up(Some(NOW + 60), NOW));
+        assert!(keeps_up(Some(NOW + KEEP_UP_SECS), NOW));
+        assert!(!keeps_up(Some(NOW + KEEP_UP_SECS + 1), NOW));
+        assert!(!keeps_up(None, NOW));
+    }
+
+    #[test]
+    fn his_message_on_the_mac_after_the_entry_ends_it() {
+        let turn = |away: bool, at: Option<i64>| crate::aside_store::ViewTurn {
+            question: "q".into(),
+            answer: "a".into(),
+            error: None,
+            cancelled: false,
+            asking: false,
+            away_id: away.then(|| "x".to_string()),
+            at_ms: at,
+            listed: true,
+            segs: None,
+        };
+        let thread = |turns| crate::aside_store::ViewThread {
+            number: 1,
+            mac_uid: Some("u".into()),
+            away_key: Some("k".into()),
+            quote: None,
+            name: None,
+            turns,
+            parent: None,
+            mac_cli: None,
+        };
+        let made = 1_000;
+        // Before the entry, or the server's own exchange after it: still waits.
+        assert!(!mac_asked_since(
+            &thread(vec![turn(false, Some(900)), turn(true, Some(2_000))]),
+            made
+        ));
+        // His exchange on the Mac after it: ends it.
+        assert!(mac_asked_since(
+            &thread(vec![turn(false, Some(1_500))]),
+            made
+        ));
+    }
+
+    #[test]
     fn the_message_is_the_macs_word_for_word() {
         let m = continue_message("run 4");
         assert!(
@@ -402,6 +471,7 @@ mod tests {
                 text: "limit".into(),
                 ..PauseCard::default()
             }),
+            made_ms: 0,
         };
         save(&p, std::slice::from_ref(&e)).unwrap();
         assert_eq!(load(&p), vec![e.clone()]);

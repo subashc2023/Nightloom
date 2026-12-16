@@ -569,6 +569,10 @@ struct WaitingAside {
     persist: bool,
 }
 
+/// Item 1312 review: the continuation was dropped because he asked in the
+/// thread on the Mac after it was set (not a failure; nothing is told).
+const MAC_ASKED: &str = "he asked in that aside on the Mac since";
+
 /// Item 1312: arming numbers, process-wide.
 static ASIDE_RESUME_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -817,6 +821,8 @@ pub struct ServeHost {
     /// Item 1312: when each thread's last continuation went, Unix seconds
     /// (a limit met again at once waits [`crate::aside_resume::RETRY_AFTER_SECS`]).
     aside_went: Mutex<HashMap<(String, String), i64>>,
+    /// Item 1312 review: held across each copy-write-rename of the file.
+    aside_resume_save: Mutex<()>,
     /// The CLI's projects folder here (`~/.claude/projects`, or a test's
     /// scratch one): where a pinned aside's own session is looked for
     /// (item 1265).
@@ -915,6 +921,7 @@ impl ServeHost {
                 asides: Asides::default(),
                 aside_resumes: Mutex::new(HashMap::new()),
                 aside_went: Mutex::new(HashMap::new()),
+                aside_resume_save: Mutex::new(()),
                 claude_projects,
                 cfg,
             }
@@ -2147,6 +2154,7 @@ impl ServeHost {
                 why: "limit".into(),
                 at: ar::limit_resume_time(hit.resets_at, now, last),
                 text: resume_message(&hit.agents),
+                made_ms: chrono::Utc::now().timestamp_millis(),
                 limit: Some(PauseCard {
                     resets_at: hit.resets_at,
                     window: hit.window.clone(),
@@ -2177,6 +2185,7 @@ impl ServeHost {
                 )),
                 text: ar::continue_message(&ask.text),
                 limit: None,
+                made_ms: chrono::Utc::now().timestamp_millis(),
             })
         } else {
             None
@@ -2230,7 +2239,11 @@ impl ServeHost {
         }
     }
 
+    /// Write the entries. One lock is held across the copy, the write and
+    /// the rename (review, item 1312): a save that copied before an entry
+    /// was taken can never land after the save that dropped it.
     fn save_aside_resumes(&self) {
+        let _saving = lock(&self.aside_resume_save);
         let kept: Vec<_> = lock(&self.aside_resumes)
             .values()
             .filter(|w| w.persist)
@@ -2266,7 +2279,9 @@ impl ServeHost {
             };
             me.save_aside_resumes();
             lock(&me.aside_went).insert(k.clone(), now_secs());
-            if let Err(e) = me.send_aside_resume(&w.resume, w.persist).await {
+            if let Err(e) = me.send_aside_resume(&w.resume, w.persist).await
+                && e != MAC_ASKED
+            {
                 eprintln!("aside resume: {}/{} did not go: {e}", k.0, k.1);
                 me.emit(
                     "turn-notice",
@@ -2286,15 +2301,24 @@ impl ServeHost {
     ) -> Result<AsideStarted, String> {
         let (project, path) = self.locate(&e.chat)?;
         let mac = self.mac_asides(project.as_ref(), &e.chat, &path);
-        let number = {
+        let found = {
             let _file = lock(&self.asides.file);
             let doc = self.aside_doc(&e.chat, persist);
             crate::aside_store::open_view(mac.as_ref(), &doc)
                 .iter()
                 .find(|t| t.away_key.as_deref() == Some(e.key.as_str()))
-                .map(|t| t.number)
+                .map(|t| (t.number, crate::aside_resume::mac_asked_since(t, e.made_ms)))
+        };
+        let (number, his) = found.ok_or("that aside is no longer open here")?;
+        // Review (option a): he asked in it on the Mac after the entry was
+        // made — his own message continued it; nothing goes.
+        if his {
+            eprintln!(
+                "aside resume: {}/{} dropped — he asked on the Mac",
+                e.chat, e.key
+            );
+            return Err(MAC_ASKED.into());
         }
-        .ok_or("that aside is no longer open here")?;
         self.ask_aside(
             &e.chat,
             AsideRequest {
@@ -2398,9 +2422,12 @@ impl ServeHost {
     /// Item 1312: an aside's continuation waits for its time here — the
     /// idle exit stays its hand (`nightloom serve`).
     pub fn aside_resume_waiting(&self) -> bool {
+        // Review (blocker default): only one that goes within 30 minutes; a
+        // longer one waits on disk for the next start.
+        let now = now_secs();
         lock(&self.aside_resumes)
             .values()
-            .any(|w| w.resume.at.is_some())
+            .any(|w| crate::aside_resume::keeps_up(w.resume.at, now))
     }
 
     /// Take the one turn slot for `chat`, or say what holds it.
@@ -6611,6 +6638,65 @@ mod aside_away_tests {
     use std::time::{Duration, Instant};
 
     /// The aside's `done` (or `error`) event for `seq`, and its deltas.
+    /// Item 1312 review: one lock across copy, write and rename — a save that
+    /// copied while an entry was there can never land after the save that
+    /// dropped it, so a fired entry never comes back on disk.
+    #[test]
+    fn a_dropped_aside_resume_never_reappears_on_disk() {
+        // Its own home: the file is per home, and other tests share theirs.
+        let root = std::env::temp_dir().join(format!("nightloom-1312s-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("unfiled")).unwrap();
+        let cfg = ServeConfig {
+            binary: "/usr/bin/false".into(),
+            model: None,
+            hook_exe: None,
+            assets: None,
+            unfiled_dir: root.join("unfiled"),
+            home: root.clone(),
+            unfiled_workspace: root.clone(),
+            nightshift_root: None,
+        };
+        let host = ServeHost::new(cfg, Registry::load_from(root.join("projects.json")));
+        let chat = format!("save-race-{}", uuid::Uuid::new_v4().simple());
+        let k = (chat.clone(), "k".to_string());
+        let entry = crate::aside_resume::AsideResume {
+            chat: chat.clone(),
+            key: "k".into(),
+            why: "asked".into(),
+            at: Some(i64::MAX / 2),
+            text: "go".into(),
+            limit: None,
+            made_ms: 0,
+        };
+        let path = crate::aside_resume::path_in(&crate::sync::Layout::new(&root).state());
+        for _ in 0..300 {
+            lock(&host.aside_resumes).insert(
+                k.clone(),
+                WaitingAside {
+                    arm_no: 1,
+                    resume: entry.clone(),
+                    persist: true,
+                },
+            );
+            std::thread::scope(|sc| {
+                for _ in 0..3 {
+                    sc.spawn(|| {
+                        for _ in 0..5 {
+                            host.save_aside_resumes();
+                        }
+                    });
+                }
+                sc.spawn(|| {
+                    host.drop_aside_resume(&k.0, &k.1);
+                });
+            });
+            // The drop's save came last for the entry: after both, none on disk.
+            let on_disk = crate::aside_resume::load(&path);
+            assert!(on_disk.iter().all(|e| e.chat != chat), "{on_disk:?}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// Item 1312: an aside asked here continues itself as the Mac's do — a
     /// `<continue-later>` answer leaves an `asked` entry (kept on disk, the
     /// idle exit held), a question into the thread ends it; a limit leaves
@@ -6700,7 +6786,12 @@ mod aside_away_tests {
                 .text
                 .contains("You said what to do next: run 4 next")
         );
-        assert!(host.aside_resume_waiting());
+        // Review: it holds the server up only when it goes within 30 minutes
+        // ("reset" is hours off here); a longer wait stays on disk.
+        assert_eq!(
+            host.aside_resume_waiting(),
+            crate::aside_resume::keeps_up(mine[0].at, chrono::Utc::now().timestamp())
+        );
 
         // A question into the thread before its time: the entry ends.
         mode("reply");
