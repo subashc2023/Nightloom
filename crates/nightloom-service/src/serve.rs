@@ -235,6 +235,13 @@ pub fn cli_check_line(binary: &Path) -> String {
     }
 }
 
+/// A log's chat id (its file stem).
+fn stem_of(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 /// Item 1169: the chat a send to (or a read of) the log at `path` reaches —
 /// `path` itself, or the newest copy this server continued it in
 /// ([`crate::sync::fork::continuation`] over `dirs`), followed hop by hop
@@ -2828,6 +2835,84 @@ impl ServeHost {
     /// send forks the original again, without the last exchange. Follows
     /// copies of copies; stops at a chat that is this server's own (it is
     /// continued as is) or one with no copy matching its length.
+    /// Item 1315: the chat a send to `chat` reaches (it, or the copy this
+    /// server continues it in), and its project.
+    async fn pending_target(
+        &self,
+        project: Option<&str>,
+        chat: &str,
+    ) -> Result<(Option<Project>, String), String> {
+        let (project, path) = self.chat_in(project, chat)?;
+        let path = self.follow_copies(project.as_ref(), path).await;
+        Ok((project, stem_of(&path)))
+    }
+
+    /// Item 1315: the Mac's pending stores as last sent, and this server's
+    /// events of the last week.
+    fn pending_inputs(
+        &self,
+    ) -> (
+        crate::sync::pending::Store,
+        Vec<crate::sync::pending::Event>,
+    ) {
+        let layout = self.sync.layout();
+        (
+            crate::sync::pending::mirror_store(&layout.root()),
+            crate::sync::pending::server_events(&layout.state(), crate::sync::pending::now_ms()),
+        )
+    }
+
+    /// Item 1315: the chat `chat` was continued from here, from its log
+    /// (a copy made before the copy events).
+    fn pending_parent(&self, chat: &str) -> Option<String> {
+        let (_, path) = self.locate(chat).ok()?;
+        crate::sync::pending::away_parent(&path)
+    }
+
+    /// Item 1315: `to` continues `from` here — recorded with what `from`
+    /// had heard, so `to` hears exactly the rest.
+    fn pending_copied(&self, from: &str, to: &str) {
+        let (store, events) = self.pending_inputs();
+        let view = crate::sync::pending::View {
+            store: &store,
+            events: &events,
+        };
+        let event = view.copy_event(
+            from,
+            to,
+            &|c: &str| self.pending_parent(c),
+            crate::sync::pending::now_ms(),
+        );
+        if let Err(e) = crate::sync::pending::append_event(&self.sync.layout().state(), &event) {
+            eprintln!("pending changes: the copy of {from} was not recorded: {e}");
+        }
+    }
+
+    /// Item 1315: the note `chat`'s message now going out ends with (the
+    /// Mac's `takeAsideNote`), recorded as told; "" when none.
+    fn pending_take(&self, project: Option<&Project>, chat: &str) -> String {
+        let (store, events) = self.pending_inputs();
+        let view = crate::sync::pending::View {
+            store: &store,
+            events: &events,
+        };
+        let now = crate::sync::pending::now_ms();
+        let heard = view.heard(chat, &|c: &str| self.pending_parent(c));
+        let pending = view.pending(&heard, project.map(|p| p.id.as_str()), now);
+        if pending.is_empty() {
+            return String::new();
+        }
+        if let Err(e) = crate::sync::pending::append_event(
+            &self.sync.layout().state(),
+            &pending.told(chat, now),
+        ) {
+            // Not recorded: the note is not sent, so it is not told twice.
+            eprintln!("pending changes: the tell in {chat} was not recorded: {e}");
+            return String::new();
+        }
+        pending.text()
+    }
+
     async fn follow_copies(&self, project: Option<&Project>, path: PathBuf) -> PathBuf {
         let layout = self.sync.layout().clone();
         let own = self.log_dir(project);
@@ -3533,6 +3618,8 @@ impl Host for ServeHost {
             if let Some(w) = forked.warning {
                 self.emit("turn-notice", serde_json::to_string(&w).unwrap_or_default());
             }
+            // Item 1315: the copy hears what its parent had not.
+            self.pending_copied(&stem_of(&path), &forked.chat);
             path = forked.log;
         }
         let session = tokio::task::spawn_blocking(move || Session::load(path))
@@ -3547,6 +3634,11 @@ impl Host for ServeHost {
         let cancel = self.claim(&session.id)?;
         *lock(&self.active_chat) = Some(session.id.clone());
         *lock(&self.active_project) = project.as_ref().map(|p| p.id.clone());
+        // Item 1315: the changes made beside it (the Mac's strip) end his
+        // message, as the Mac's send appends them.
+        let mut req = req;
+        let note = self.pending_take(project.as_ref(), &session.id);
+        req.text = crate::sync::pending::with_note(&req.text, &note);
         self.spawn_turn(project, session, req, cancel);
         Ok(Handed::Sent)
     }
@@ -3847,6 +3939,72 @@ impl Host for ServeHost {
             }
         }
         Ok(rows)
+    }
+
+    /// Item 1315: the change strip with the Mac closed — the Mac's
+    /// pending changes as it last sent them, with what was dropped, told
+    /// and continued here ([`crate::sync::pending`]). The rows are the chat
+    /// the phone's next send reaches (a copy this server continues it in).
+    /// An aside's next question carries none here: no rows (they wait for
+    /// the thread on the Mac).
+    async fn pending_changes(
+        &self,
+        chat: &str,
+        req: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let (project, id) = self.pending_target(req["project"].as_str(), chat).await?;
+        let (store, events) = self.pending_inputs();
+        let view = crate::sync::pending::View {
+            store: &store,
+            events: &events,
+        };
+        let heard = view.heard(&id, &|c: &str| self.pending_parent(c));
+        let pending = view.pending(
+            &heard,
+            project.as_ref().map(|p| p.id.as_str()),
+            crate::sync::pending::now_ms(),
+        );
+        let rows = if req["aside"] == "next" {
+            Vec::new()
+        } else {
+            pending.rows(&id)
+        };
+        Ok(serde_json::json!({ "rows": rows, "sharing": pending.sharing }))
+    }
+
+    /// Item 1315: his × here — kept as an event, applied on the Mac when it
+    /// next syncs. The recipient must be this chat (or the copy its next
+    /// send reaches), never another chat's.
+    async fn drop_change(&self, chat: &str, req: serde_json::Value) -> Result<(), String> {
+        let (Some(recipient), Some(note), Some(path)) = (
+            req["recipient"].as_str(),
+            req["note"].as_str(),
+            req["path"].as_str(),
+        ) else {
+            return Err("no change named".into());
+        };
+        let (project, log) = self.chat_in(None, chat)?;
+        let asked = stem_of(&log);
+        let reached = stem_of(&self.follow_copies(project.as_ref(), log).await);
+        if recipient != reached && recipient != asked {
+            return Err("that change is not this chat's".into());
+        }
+        let change = if req["kind"] == "own" {
+            "own"
+        } else {
+            "shared"
+        };
+        let event = crate::sync::pending::Event::new(
+            crate::sync::pending::Kind::Drop {
+                recipient: recipient.to_string(),
+                change: change.to_string(),
+                note: note.to_string(),
+                path: path.to_string(),
+            },
+            crate::sync::pending::now_ms(),
+        );
+        crate::sync::pending::append_event(&self.sync.layout().state(), &event)
+            .map_err(|e| e.to_string())
     }
 
     /// Item 1044, phase 2: an aside asked on this server.
@@ -4246,6 +4404,11 @@ impl Host for ServeHost {
         .collect()
     }
 }
+
+/// Item 1315's tests (the change strip on Away).
+#[cfg(all(test, unix))]
+#[path = "serve_pending_tests.rs"]
+mod pending_tests;
 
 #[cfg(all(test, unix))]
 pub(crate) mod tests {
@@ -5659,7 +5822,7 @@ esac
     /// refused.
     /// The two tests that write the shared home's `mirror/projects.json`
     /// take turns (item 1169: run side by side, one's list hid the other's).
-    static MARKED_AWAY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    pub(crate) static MARKED_AWAY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[tokio::test]
     async fn serve_lists_mirrored_chats_and_forks_before_writing_one() {

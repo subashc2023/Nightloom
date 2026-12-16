@@ -277,6 +277,20 @@ pub fn collect(
         );
     }
     listed.sort_by(|a, b| a.id.cmp(&b.id));
+    // Item 1315: the change strip's stores, cut to the marked projects and
+    // the chats sent above (an unmarked project's names and paths stay here).
+    let marked: std::collections::BTreeSet<String> = listed.iter().map(|p| p.id.clone()).collect();
+    let chats = super::pending::mirrored_chats(out.iter().map(|o| o.entry.path.as_str()));
+    if let Some(body) = super::pending::mirror_bytes(&snap.config, &marked, &chats) {
+        out.push(Outgoing {
+            entry: Entry {
+                path: super::pending::MIRROR_FILE.into(),
+                size: body.len() as u64,
+                sha256: manifest::sha256_hex(&body),
+            },
+            source: Source::Bytes(body),
+        });
+    }
     let body = serde_json::to_vec_pretty(&listed).unwrap_or_default();
     out.push(Outgoing {
         entry: Entry {

@@ -5,7 +5,10 @@
  * loses nothing; a private (incognito or ephemeral) chat's are kept for
  * the window only, as its asides are (blocker 217).
  */
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { loadNotes, noteText, questionHead, saveNotes, type AsideChange, type PendingAsideNote } from "./asideNotes";
+import { applyAwayEvents, loadApplied, saveApplied, storeFile, type AwayEvent } from "./pendingAway";
 import {
   addShared,
   dropShared,
@@ -29,6 +32,25 @@ function store(): Storage | null {
   return typeof localStorage === "undefined" ? null : localStorage;
 }
 
+/** Item 1315: the stores go up to Away (`away_pending_store`), a moment
+ *  after the last save — the Mac app only; elsewhere the call just fails. */
+let upTimer: ReturnType<typeof setTimeout> | null = null;
+function sendUp(): void {
+  if (upTimer) clearTimeout(upTimer);
+  upTimer = setTimeout(() => {
+    upTimer = null;
+    const own: Record<string, PendingAsideNote[]> = {};
+    for (const [chat, list] of Object.entries($state.snapshot(pendingNotes) as Record<string, PendingAsideNote[]>))
+      if (list.length > 0 && !skipChat(chat)) own[chat] = list;
+    const body = storeFile({ notes: $state.snapshot(shared.notes) as SharedNote[], prefs: $state.snapshot(shared.prefs) as SharePrefs, own });
+    try {
+      void invoke("away_pending_store", { store: body }).catch(() => {});
+    } catch {
+      // No Tauri here (a test, the phone page).
+    }
+  }, 1000);
+}
+
 /** By chat id; reactive, so the aside's line follows a send. */
 export const pendingNotes: Record<string, PendingAsideNote[]> = $state(loadNotes(store() ?? { getItem: () => null }));
 
@@ -48,6 +70,7 @@ export function setMemoryProject(fn: (folder: string) => string | null): void {
 function save(): void {
   const s = store();
   if (s) saveNotes($state.snapshot(pendingNotes), s, skipChat);
+  sendUp();
 }
 
 /** An aside's answer came back having changed files: they wait for `chat`'s next message. */
@@ -72,6 +95,49 @@ function saveSharedNow(): void {
   if (!s) return;
   saveShared($state.snapshot(shared.notes) as SharedNote[], s);
   savePrefs($state.snapshot(shared.prefs) as SharePrefs, s);
+  sendUp();
+}
+
+/** Item 1315: what happened on Away while the Mac was closed (his ×, the
+ *  phone's sends that carried the note, copies of Mac chats), each folded
+ *  in once. */
+export function applyAwayPending(events: readonly AwayEvent[], now = Date.now()): boolean {
+  const s = store();
+  const before = s ? loadApplied(s) : {};
+  const got = applyAwayEvents(
+    {
+      notes: $state.snapshot(shared.notes) as SharedNote[],
+      prefs: $state.snapshot(shared.prefs) as SharePrefs,
+      own: $state.snapshot(pendingNotes) as Record<string, PendingAsideNote[]>,
+    },
+    events,
+    before,
+    now,
+  );
+  if (s) saveApplied(got.applied, s);
+  if (!got.changed) return false;
+  shared.notes = got.notes;
+  shared.prefs = got.prefs;
+  for (const chat of Object.keys(pendingNotes)) if (!(chat in got.own)) delete pendingNotes[chat];
+  for (const [chat, list] of Object.entries(got.own)) pendingNotes[chat] = list;
+  saveSharedNow();
+  save();
+  return true;
+}
+
+/** Item 1315: read the events the sync pass took down — at launch, and on
+ *  each pass that brought new ones. */
+export function initAwayPending(): void {
+  const pull = () =>
+    invoke<AwayEvent[]>("away_pending_inbox")
+      .then((events) => void applyAwayPending(Array.isArray(events) ? events : []))
+      .catch(() => {});
+  try {
+    void pull();
+    void listen("away-pending-changes", () => void pull()).catch(() => {});
+  } catch {
+    // No Tauri here.
+  }
 }
 
 /** A chat's turn or aside changed files: kept for its project's other chats
