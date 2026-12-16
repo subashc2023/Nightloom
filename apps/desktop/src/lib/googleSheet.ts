@@ -140,10 +140,15 @@ function place(t: Tab, values: string[][], row: number, col: number): void {
 
 function tidy(t: Tab): SheetTab {
   const rows = t.rows.slice();
-  while (rows.length && rows[0].every((x) => x === "")) rows.shift();
+  let top = 0;
+  while (rows.length && rows[0].every((x) => x === "")) {
+    rows.shift();
+    top++;
+  }
   while (rows.length && rows[rows.length - 1].every((x) => x === "")) rows.pop();
   const w = rows.reduce((m, r) => Math.max(m, r.length), 0);
-  return { name: t.name, rows: rows.map((r) => Array.from({ length: w }, (_, c) => r[c] ?? "")), cut: 0 };
+  // Item 1321: where the drawn header sits in the real sheet, so an edited cell is named by its real address.
+  return { name: t.name, rows: rows.map((r) => Array.from({ length: w }, (_, c) => r[c] ?? "")), cut: 0, origin: { row: t.origin.row + top, col: t.origin.col } };
 }
 
 /** Every Google Sheet the calls wrote or read, in the order first touched, each once. */

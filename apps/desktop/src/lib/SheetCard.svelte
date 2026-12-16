@@ -36,6 +36,15 @@
    * Item 1308: a Google Sheet the reply wrote or read (`googleSheet.ts`) draws the same card from `google` — its cells
    * from the connector's calls, no file read — with "Open in Google Sheets" in amber in place of Open / Reveal / Save
    * (the design round's rule), Copy kept, and the sheet's link where a file's path would be.
+   *
+   * Item 1321 (blocker 2728): his edits. A double-click on a cell edits it (Enter keeps it, Esc leaves it as it was);
+   * an edited cell shows its new value with an amber underline and its old one in the tip. The edits gather in a strip
+   * under the grid — each cell old → new with its own undo — and Propose sends them to the model as one message
+   * (`sheetEdits.ts`): it applies them in one step, or makes the right change where one taken literally would break
+   * something, and writes the file itself. The card never writes his file. Edits and a half-typed cell are kept per
+   * card (localStorage) and come back; only Propose (once sent) or Discard (confirmed) drops them. A cell that no
+   * longer reads as it did when he edited it is shown stale, and kept. Editing shows only where a transcript can send
+   * (the open chat, an aside); elsewhere the card is read-only, and `editNote` says why (the phone page).
    */
   import { onMount, tick } from "svelte";
   import { fly, slide } from "svelte/transition";
@@ -46,6 +55,21 @@
   import { MAX_ROWS } from "./sheetRead";
   import { barPct, colLetter, extents, nextSort, numCols, sortOrder, stats as statsOf, statCol, tsv, type SheetActs, type Sort } from "./sheetCard";
   import "./draftEmailCard.css";
+  import {
+    DRAFT_PREFIX,
+    SHEET_PROPOSE_EVENT,
+    SHEET_PROPOSE_QUERY,
+    cellName,
+    editAt,
+    emptyDraft,
+    proposalText,
+    readDraft,
+    setCell,
+    staleOf,
+    undoCell,
+    type SheetDraft,
+    type SheetProposeDetail,
+  } from "./sheetEdits";
 
 
   let {
@@ -53,7 +77,8 @@
     load = () => Promise.reject(new Error("nothing to read")),
     acts,
     google = null,
-  }: { file: SentFile; load?: () => Promise<ArrayBuffer>; acts: SheetActs; google?: GoogleSheet | null } = $props();
+    editNote = "",
+  }: { file: SentFile; load?: () => Promise<ArrayBuffer>; acts: SheetActs; google?: GoogleSheet | null; editNote?: string } = $props();
 
   const FEW = 5;
   type Kept = { open: boolean; all: boolean; tab: number; sorts: Record<number, Sort> };
@@ -70,6 +95,19 @@
     } catch {
       /* no storage: defaults */
     }
+    try {
+      draft = readDraft(localStorage.getItem(DKEY));
+    } catch {
+      /* no storage: an empty draft */
+    }
+    // Item 1321: editing only where a transcript takes the proposal (the open chat, an aside).
+    if (root) {
+      const q = new CustomEvent(SHEET_PROPOSE_QUERY, { bubbles: true, cancelable: true });
+      root.dispatchEvent(q);
+      canEdit = q.defaultPrevented;
+    }
+    // A cell left half-typed comes back open, with what he had typed.
+    if (canEdit && draft.typing) typing = { ...draft.typing };
     if (google) return;
     readOnce(file.id, file.name, load).then(
       (d) => (loaded = d),
@@ -161,13 +199,109 @@
     setTimeout(() => (copied = false), 1600);
   };
   const home = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
+
+  // Item 1321: his edits, kept per card.
+  let root = $state<HTMLElement | null>(null);
+  let canEdit = $state(false);
+  const DKEY = $derived(`${DRAFT_PREFIX}${file.id}`);
+  let draft = $state<SheetDraft>(emptyDraft());
+  let typing = $state<{ tab: number; r: number; c: number; text: string } | null>(null);
+  let confirmDiscard = $state(false);
+  let sendNote = $state<string | null>(null);
+  let lockAt = $state(0);
+  const keepDraft = () => {
+    try {
+      if (!draft.edits.length && !draft.typing) localStorage.removeItem(DKEY);
+      else localStorage.setItem(DKEY, JSON.stringify(draft));
+    } catch {
+      /* kept for this run */
+    }
+  };
+  const origin = $derived(sheet?.origin ?? { row: 0, col: 0 });
+  const valueAt = (tab: number, r: number, c: number): string | undefined => data?.tabs[tab]?.rows[r + 1]?.[c];
+  const staleCount = $derived(draft.edits.filter((e) => staleOf(e, valueAt(e.tab, e.r, e.c))).length);
+  function startEdit(r: number, c: number) {
+    if (!canEdit) return;
+    const e = editAt(draft, tabIx, r, c);
+    typing = { tab: tabIx, r, c, text: e ? e.new : (body[r]?.[c] ?? "") };
+    draft = { ...draft, typing: { ...typing } };
+    keepDraft();
+    confirmDiscard = false;
+  }
+  function typed(text: string) {
+    if (!typing) return;
+    typing = { ...typing, text };
+    draft = { ...draft, typing: { ...typing } };
+    keepDraft();
+  }
+  function commitEdit() {
+    const t = typing;
+    if (!t) return;
+    typing = null;
+    const before = draft.edits.length;
+    draft = { ...setCell(draft, t.tab, t.r, t.c, valueAt(t.tab, t.r, t.c) ?? "", t.text), typing: null };
+    if (draft.edits.length !== before || editAt(draft, t.tab, t.r, t.c)) lockAt++;
+    keepDraft();
+  }
+  function cancelEdit() {
+    typing = null;
+    draft = { ...draft, typing: null };
+    keepDraft();
+  }
+  function undo(tab: number, r: number, c: number) {
+    draft = undoCell(draft, tab, r, c);
+    keepDraft();
+  }
+  function discard() {
+    if (!confirmDiscard) {
+      confirmDiscard = true;
+      return;
+    }
+    draft = emptyDraft();
+    typing = null;
+    confirmDiscard = false;
+    keepDraft();
+  }
+  function focusIn(node: HTMLInputElement) {
+    node.focus();
+    node.select();
+  }
+  function propose() {
+    if (!data || !root || !draft.edits.length) return;
+    if (typing) commitEdit();
+    const cells = draft.edits.map((e) => {
+      const t = data!.tabs[e.tab];
+      const now = valueAt(e.tab, e.r, e.c);
+      return {
+        tab: t?.name ?? `Sheet${e.tab + 1}`,
+        cell: cellName(e.r, e.c, t?.origin),
+        head: t?.rows[0]?.[e.c] ?? "",
+        old: e.old,
+        new: e.new,
+        ...(staleOf(e, now) ? { now: now ?? "" } : {}),
+      };
+    });
+    const where = google ? google.link : file.path;
+    const text = proposalText({ name: google ? (google.title ?? file.name) : file.name, kind: data.kind, where }, cells);
+    const detail: SheetProposeDetail = { text };
+    const ev = new CustomEvent<SheetProposeDetail>(SHEET_PROPOSE_EVENT, { bubbles: true, cancelable: true, detail });
+    root.dispatchEvent(ev);
+    if (!ev.defaultPrevented || detail.failed) {
+      sendNote = "Not sent — your edits are kept.";
+      return;
+    }
+    sendNote = null;
+    draft = emptyDraft();
+    keepDraft();
+  }
 </script>
 
-<div class="de-card dcr sc" class:folded={!kept.open} role="group" aria-label="Sheet: {file.name}" data-sheet={file.id}>
+<div class="de-card dcr sc" class:folded={!kept.open} role="group" aria-label="Sheet: {file.name}" data-sheet={file.id} bind:this={root}>
   <button type="button" class="dcr-head" onclick={toggle} aria-expanded={kept.open} use:tip={kept.open ? "Fold the sheet smaller" : "Open the sheet"}>
     <span class="dcr-mark"><Icon name="sheet" size={11} /></span>
     <span class="dcr-title">{file.name}</span>
     <span class="dcr-sum">{#if !kept.open && sheet}{rowsWord(total)} · {head.slice(0, 3).join(", ")}{head.length > 3 ? "…" : ""}{/if}</span>
+    {#if draft.edits.length}<span class="sc-pill" use:tip={"Edits not sent yet · kept until you Propose or Discard"}>edited · {draft.edits.length}</span>{/if}
     <span class="dcr-st">{#if sheet}{kindLabel} · {rowsWord(total)} × {head.length} cols{:else if err}{kindLabel}{:else}reading…{/if}</span>
     <span class="dcr-chev" class:open={kept.open}><Icon name="chevr" size={11} /></span>
   </button>
@@ -224,9 +358,39 @@
                   <tr in:fly={{ y: -4, duration: kept.all && i >= FEW ? 200 : 0, delay: kept.all && i >= FEW ? Math.min(i - FEW, 20) * 18 : 0 }}>
                     <td class="sc-rn">{r + 1}</td>
                     {#each head as _, c (c)}
-                      {@const v = body[r]?.[c] ?? ""}
-                      <td class:num={isNum[c]} class:sorted={sort?.col === c}>
-                        {#if isNum[c] && v !== ""}
+                      {@const ed = editAt(draft, tabIx, r, c)}
+                      {@const v = ed ? ed.new : (body[r]?.[c] ?? "")}
+                      {@const open = typing && typing.tab === tabIx && typing.r === r && typing.c === c}
+                      <td
+                        class:num={isNum[c]}
+                        class:sorted={sort?.col === c}
+                        class:edited={!!ed}
+                        class:stale={!!ed && staleOf(ed, body[r]?.[c])}
+                        class:editing={open}
+                        class:editable={canEdit}
+                        ondblclick={() => startEdit(r, c)}
+                        use:tip={ed ? `${cellName(r, c, origin)} · was ${ed.old === "" ? "empty" : ed.old}${staleOf(ed, body[r]?.[c]) ? ` · now reads ${body[r]?.[c] || "empty"}` : ""}` : undefined}
+                      >
+                        {#if open && typing}
+                          <input
+                            class="sc-in"
+                            value={typing.text}
+                            aria-label="Edit {cellName(r, c, origin)}"
+                            use:focusIn
+                            oninput={(e) => typed((e.currentTarget as HTMLInputElement).value)}
+                            onkeydown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                commitEdit();
+                              } else if (e.key === "Escape") {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                cancelEdit();
+                              }
+                            }}
+                            onblur={commitEdit}
+                          />
+                        {:else if isNum[c] && v !== "" && !ed}
                           <span class="sc-bar" style:width="{barPct(v, ext[c])}%" aria-hidden="true"></span><span class="sc-v">{v}</span>
                         {:else}
                           {v}
@@ -250,6 +414,39 @@
           {/if}
           {#if sheet && sheet.cut > 0}
             <div class="sc-note">The first {MAX_ROWS.toLocaleString("en-US")} rows of {rowsWord(total)} — Open shows the rest.</div>
+          {/if}
+          {#if draft.edits.length}
+            <!-- Item 1321: the proposal — each cell old → new with its undo; Propose sends them as one message. -->
+            <div class="sc-prop" role="group" aria-label="Your edits" transition:slide={{ duration: 220 }}>
+              <div class="sc-prop-head">
+                {#key lockAt}<span class="sc-lock" aria-hidden="true"></span>{/key}
+                <span class="sc-sk">Your edits</span>
+                <span class="sc-hint">The model applies them in one step (or fixes one that would break something) and writes the file — this card never does.</span>
+              </div>
+              <ul class="sc-prop-list">
+                {#each draft.edits as e (`${e.tab}:${e.r}:${e.c}`)}
+                  {@const t = data.tabs[e.tab]}
+                  {@const st = staleOf(e, valueAt(e.tab, e.r, e.c))}
+                  <li class:stale={st} in:fly={{ y: -4, duration: 180 }}>
+                    <b>{data.tabs.length > 1 ? `${t?.name ?? ""}!` : ""}{cellName(e.r, e.c, t?.origin)}</b>
+                    <span class="sc-old">{e.old === "" ? "empty" : e.old}</span><span class="sc-arr" aria-hidden="true">→</span><span class="sc-new">{e.new === "" ? "empty" : e.new}</span>
+                    {#if st}<span class="sc-stale" use:tip={"The sheet changed since you edited this cell · the model is told what it reads now"}>now {valueAt(e.tab, e.r, e.c) || "empty"}</span>{/if}
+                    <button type="button" class="sc-undo" onclick={() => undo(e.tab, e.r, e.c)} use:tip={"Undo this cell"} aria-label="Undo {cellName(e.r, e.c, t?.origin)}"><Icon name="x" size={10} /></button>
+                  </li>
+                {/each}
+              </ul>
+              {#if staleCount}<div class="sc-note">{staleCount === 1 ? "1 cell" : `${staleCount} cells`} changed since you edited — your edits are kept; the model is told what each reads now.</div>{/if}
+              {#if sendNote}<div class="sc-note err" role="alert">{sendNote}</div>{/if}
+              <div class="de-row sc-acts">
+                <button type="button" class="ns-btn accent small" onclick={propose} use:tip={"Send these edits to the model as one message"}><Icon name="send" size={12} />Propose {draft.edits.length} edit{draft.edits.length === 1 ? "" : "s"}</button>
+                <button type="button" class="ns-btn ghost small" class:danger={confirmDiscard} onclick={discard} use:tip={confirmDiscard ? "Click again to drop your edits" : "Drop your edits"}>{confirmDiscard ? "Discard all? Click again" : "Discard"}</button>
+                {#if confirmDiscard}<button type="button" class="ns-btn ghost small" onclick={() => (confirmDiscard = false)}>Keep</button>{/if}
+              </div>
+            </div>
+          {:else if canEdit && head.length}
+            <div class="sc-hint sc-edit-hint">Double-click a cell to edit it · your edits go to the model as one proposal</div>
+          {:else if editNote}
+            <div class="sc-hint sc-edit-hint">{editNote}</div>
           {/if}
           {#if figures}
             <div class="sc-stats" aria-label="Figures of {head[sc]}">
@@ -540,6 +737,154 @@
   .sc-path.drag {
     cursor: grab;
   }
+  /* Item 1321: edited cells and the proposal strip. */
+  .sc-grid td.editable {
+    cursor: cell;
+  }
+  .sc-grid td.edited {
+    color: var(--accent-ink, var(--accent));
+    box-shadow: inset 0 -2px 0 var(--accent);
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+  }
+  .sc-grid td.stale {
+    box-shadow: inset 0 -2px 0 var(--danger, var(--accent));
+  }
+  .sc-grid td.editing {
+    padding: 2px 4px;
+  }
+  .sc-in {
+    width: 100%;
+    min-width: 8ch;
+    box-sizing: border-box;
+    font: inherit;
+    color: var(--ink);
+    background: var(--raised);
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    padding: 3px 6px;
+    outline: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
+  }
+  .sc-pill {
+    font: 600 10.5px var(--mono);
+    letter-spacing: 0.04em;
+    color: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    border-radius: 999px;
+    padding: 1px 7px;
+    white-space: nowrap;
+  }
+  .sc-prop {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border-left: 2px solid var(--accent);
+    border-radius: 0 6px 6px 0;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 70%);
+  }
+  .sc-prop-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+  /* The question card's lock-on (aq-lock), on the strip's mark each time an edit lands. */
+  .sc-lock {
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    transform: rotate(45deg);
+    background: var(--accent);
+    align-self: center;
+    animation: sc-lock 0.4s cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+  @keyframes sc-lock {
+    0% {
+      transform: rotate(45deg) scale(1.7);
+      box-shadow: 0 0 0 0 var(--accent);
+    }
+    60% {
+      transform: rotate(45deg) scale(0.92);
+    }
+    100% {
+      transform: rotate(45deg);
+      box-shadow: 0 0 0 8px transparent;
+    }
+  }
+  .sc-prop-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font: 12px var(--mono);
+  }
+  .sc-prop-list li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .sc-prop-list b {
+    font-weight: 600;
+    color: var(--accent);
+    min-width: 3.5ch;
+  }
+  .sc-old {
+    color: var(--dim);
+    text-decoration: line-through;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 22ch;
+  }
+  .sc-arr {
+    color: var(--dim);
+  }
+  .sc-new {
+    color: var(--ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 28ch;
+  }
+  .sc-stale {
+    color: var(--danger, var(--accent-ink));
+    font-size: 11px;
+  }
+  .sc-undo {
+    margin-left: auto;
+    display: inline-grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--dim);
+    cursor: pointer;
+    transition:
+      background-color 140ms,
+      color 140ms,
+      transform 120ms;
+  }
+  .sc-undo:hover {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--ink);
+  }
+  .sc-undo:active {
+    transform: scale(0.9);
+  }
+  .sc-edit-hint {
+    font-size: 11.5px;
+    margin-top: -4px;
+  }
+  .ns-btn.danger {
+    color: var(--danger, var(--accent-ink));
+  }
   .sc-tabs .pk-stn {
     font-size: 11px;
   }
@@ -548,6 +893,9 @@
     .sc-bar,
     .sc-grid-wrap {
       transition: none;
+    }
+    .sc-lock {
+      animation: none;
     }
   }
 </style>

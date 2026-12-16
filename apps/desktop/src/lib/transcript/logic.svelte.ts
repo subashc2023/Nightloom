@@ -81,7 +81,8 @@ import { joinLastReply } from "../helperSpend";
 // Item 1116: a reply's open question box has the card's X — the same dismissal store (1032; blocker 2379).
 import { dismissAsk, isDismissed, reopenAsk } from "../askDismiss.svelte";
 import { pendingAsk } from "../askTag";
-import { answerAsk as answerTurnAsk, hereTarget as askTarget } from "../needsBoard.svelte";
+import { answerAsk as answerTurnAsk, hereTarget as askTarget, sendProposal } from "../needsBoard.svelte";
+import { SHEET_PROPOSE_EVENT, SHEET_PROPOSE_QUERY, type SheetProposeDetail } from "../sheetEdits";
 import { afterWrapTurn, wrapAsk } from "../budgetWrap.svelte";
 import { PROSE_BLOCKS, nearestDelta, proseHolds, settledTop, type BlockEl, type Hold } from "../readingPlace";
 import { nudgeDone } from "../doneNudge";
@@ -1575,6 +1576,34 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     };
     v.addEventListener(ASK_ANSWER_EVENT, take);
     return () => v.removeEventListener(ASK_ANSWER_EVENT, take);
+  });
+  // Item 1321: a sheet card's Propose — his edits as his next message: the open chat's, or an aside's follow-up. A pane
+  // has no way to send, so its cards are read-only (the query goes unanswered).
+  $effect(() => {
+    const v = viewport;
+    if (!v) return;
+    const own = (e: Event) => ((e.target as HTMLElement | null)?.closest?.(".transcript") ?? null) === v;
+    const can = () => src.kind === "chat" || !!src.actions.answer;
+    const query = (e: Event) => {
+      if (own(e) && !e.defaultPrevented && can()) e.preventDefault();
+    };
+    const take = (e: Event) => {
+      const d = (e as CustomEvent<SheetProposeDetail>).detail;
+      if (!own(e) || e.defaultPrevented || !d?.text) return;
+      if (src.kind === "chat") {
+        e.preventDefault();
+        if (!sendProposal(askTarget(), d.text)) d.failed = true;
+      } else if (src.actions.answer) {
+        e.preventDefault();
+        void src.actions.answer(d.text);
+      }
+    };
+    v.addEventListener(SHEET_PROPOSE_QUERY, query);
+    v.addEventListener(SHEET_PROPOSE_EVENT, take);
+    return () => {
+      v.removeEventListener(SHEET_PROPOSE_QUERY, query);
+      v.removeEventListener(SHEET_PROPOSE_EVENT, take);
+    };
   });
   // Item 1151 (integration): Add to reply on the card inside a reply's box — staged into the box this transcript
   // sends with: the open chat's, or the aside's own. A pane sends with none, so its cards show no Add to reply.

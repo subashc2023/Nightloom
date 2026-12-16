@@ -4645,7 +4645,7 @@
   {#if sheets.length > 0}
     <div class="sent-files">
       {#each sheets as g (g.id)}
-        <SheetCard file={googleFile(g)} google={g} acts={{ open: () => void window.open(g.link, "_blank", "noopener"), copy }} />
+        <SheetCard file={googleFile(g)} google={g} acts={{ open: () => void window.open(g.link, "_blank", "noopener"), copy }} editNote="Editing cells is on the Mac for now · this card is read-only here" />
       {/each}
     </div>
   {/if}
@@ -4657,7 +4657,7 @@
       {#each files as f (f.id)}
         {#if sheetKind(f.name) && client}
           {@const c = client}
-          <SheetCard file={f} load={async () => (await c.sentFile(f)).arrayBuffer()} acts={{ open: () => void openSent(f), copy }} />
+          <SheetCard file={f} load={async () => (await c.sentFile(f)).arrayBuffer()} acts={{ open: () => void openSent(f), copy }} editNote="Editing cells is on the Mac for now · this card is read-only here" />
         {:else}
         <button class="sent-file" data-sent={f.id} disabled={fetching === f.id} onclick={() => void openSent(f)}>
           <span class="sent-ext">{sentExt(f.name)}</span>

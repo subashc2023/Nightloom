@@ -2,6 +2,8 @@
   import MathText from "./MathText.svelte";
   import { renderReply } from "./markdown";
   import { splitTables } from "./userTables";
+  import SheetProposal from "./SheetProposal.svelte";
+  import { parseProposal } from "./sheetEdits";
 
   /**
    * Item 1210: his own words (outside quotes and code), as every surface that draws his sent message draws them —
@@ -9,10 +11,12 @@
    * A Markdown table is drawn as a table (the reply's `.markdown` table rules); the rest is `MathText`.
    */
   let { text, links = false }: { text: string; links?: boolean } = $props();
-  const parts = $derived(splitTables(text));
+  // Item 1321: a sheet card's proposal draws as its change card; his note after it, as words.
+  const prop = $derived(parseProposal(text));
+  const parts = $derived(splitTables(prop ? prop.note : text));
 </script>
 
-{#each parts as part, i (i)}{#if part.kind === "table"}<div class="user-table markdown rendered" data-user-table>{@html renderReply(part.text)}</div>{:else}<MathText text={part.text} {links} />{/if}{/each}
+{#if prop}<SheetProposal p={prop} />{/if}{#each parts as part, i (i)}{#if part.kind === "table"}<div class="user-table markdown rendered" data-user-table>{@html renderReply(part.text)}</div>{:else}<MathText text={part.text} {links} />{/if}{/each}
 
 <style>
   .user-table {
