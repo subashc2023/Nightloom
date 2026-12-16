@@ -10,7 +10,12 @@
  *
  * It never edits the text: `chosen` says what to wrap, the box wraps it, and `accepted` reads the result.
  */
-import { findTypedMath, keptWhileTyping, rebaseTypedMath, type TypedMathSpan } from "./typedMath";
+import {
+  findTypedMath,
+  keptWhileTyping,
+  rebaseTypedMath,
+  type TypedMathSpan,
+} from "./typedMath";
 import { clearDenied, deniedFor, denyTypedMath } from "./typedMathPrefs.svelte";
 
 export const MATH_PAUSE_MS = 600;
@@ -35,6 +40,8 @@ export class TypedMathOffer {
   constructor(
     private readonly src: OfferSource,
     private readonly pauseMs = MATH_PAUSE_MS,
+    /** Item 1327: which found formulas this box offers (the note editor: bare LaTeX only). */
+    private readonly keep: (s: TypedMathSpan) => boolean = () => true,
   ) {
     this.key = src.key();
   }
@@ -72,11 +79,15 @@ export class TypedMathOffer {
     const text = this.src.text();
     const d = deniedFor(this.src.key());
     // The spans were moved with each edit (schedule), so they are offsets into `text`.
-    const found = findTypedMath(text).filter((s) => !d.has(s.src));
+    const found = findTypedMath(text).filter(
+      (s) => this.keep(s) && !d.has(s.src),
+    );
     // Item 1249: a formula still being typed keeps the offer it grows from (no bar off-and-on at each pause).
     const kept = keptWhileTyping(text, this.spans, found);
     this.prev = text;
-    this.spans = kept.length ? [...found, ...kept].sort((a, b) => a.from - b.from) : found;
+    this.spans = kept.length
+      ? [...found, ...kept].sort((a, b) => a.from - b.from)
+      : found;
   }
 
   /**
@@ -85,10 +96,13 @@ export class TypedMathOffer {
    */
   chosen(t: string, one: TypedMathSpan | null): TypedMathSpan[] {
     const offered = one ? [one] : this.spans;
-    const found = findTypedMath(t);
-    const out = found.filter((s) => offered.some((o) => o.src === s.src && o.tex === s.tex));
+    const found = findTypedMath(t).filter((s) => this.keep(s));
+    const out = found.filter((s) =>
+      offered.some((o) => o.src === s.src && o.tex === s.tex),
+    );
     // Item 1249: an offer kept while he types on (`H_a` with `H_a > ` after it) is taken where it stands.
-    for (const k of keptWhileTyping(t, offered, found)) if (!out.some((c) => c.src === k.src)) out.push(k);
+    for (const k of keptWhileTyping(t, offered, found))
+      if (!out.some((c) => c.src === k.src)) out.push(k);
     out.sort((a, b) => a.from - b.from);
     if (out.length === 0) this.spans = [];
     return out;
@@ -98,7 +112,9 @@ export class TypedMathOffer {
   accepted(next: string): void {
     const d = deniedFor(this.src.key());
     this.prev = next;
-    this.spans = findTypedMath(next).filter((s) => !d.has(s.src));
+    this.spans = findTypedMath(next).filter(
+      (s) => this.keep(s) && !d.has(s.src),
+    );
   }
 
   /** Keep `one` (or every offered formula) as typed, for this draft. */

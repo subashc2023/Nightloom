@@ -14,6 +14,9 @@ export interface SheetTab {
   rows: string[][];
   /** Rows dropped past `MAX_ROWS` (the card says so). */
   cut: number;
+  /** Item 1321: where the header row sits in the real sheet, 0-based (a Google Sheet's cells may start past A1);
+   *  absent: A1. */
+  origin?: { row: number; col: number };
 }
 
 export interface SheetData {

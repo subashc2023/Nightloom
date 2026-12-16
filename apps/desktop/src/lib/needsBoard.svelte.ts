@@ -332,6 +332,16 @@ function sendTo(
   return refused ? false : { queued: null };
 }
 
+/** Item 1321: a sheet card's proposed edits as his next message in `t` (sent, or queued when the chat runs, as an
+ *  answer is); no blocker is filed. True when sent or queued. */
+export function sendProposal(t: { chat: string; project: string | null; projectName: string | null } | null, text: string): boolean {
+  if (!t || !text.trim()) return false;
+  const how = sendTo(t, text);
+  if (!how) return false;
+  dropEnded(t.chat);
+  return true;
+}
+
 /**
  * Answer a turn-end question: his answer goes out as his next message in
  * that chat (queued when the chat runs, item 922), and is filed as an

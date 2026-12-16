@@ -969,7 +969,12 @@ impl ClaudeCodeAgent {
                 let _ = tx.send(protocol::user_line(input));
             }
             match &inbox {
-                Some(inbox) => inbox.open(tx),
+                Some(inbox) => {
+                    inbox.open(tx);
+                    // Item 1322: a Send now interrupts a running Bash call
+                    // among this process's descendants.
+                    inbox.set_pid(child.id());
+                }
                 // Any other process takes its one message, and the EOF once
                 // its `result` is read (backlog 332): a CLI whose stdin ends
                 // exits after its reply, and on its way out it drops what
@@ -1386,13 +1391,17 @@ impl ClaudeCodeAgent {
                         if let TurnEvent::ToolResult { tool_use_id, .. } = &event {
                             bash_tails.end(tool_use_id);
                         }
+                        // Item 1322: or the call Nightloom itself interrupted
+                        // for a Send now (measured 2.1.349: "Exit code 1").
                         if let TurnEvent::ToolResult {
+                            tool_use_id,
                             name,
                             content,
                             is_error,
                             ..
                         } = &event
-                            && is_aborted(content, *is_error)
+                            && (is_aborted(content, *is_error)
+                                || inbox.as_ref().is_some_and(|i| i.interrupted(tool_use_id)))
                         {
                             stopped = Some(name.clone());
                         }

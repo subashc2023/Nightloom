@@ -28,7 +28,7 @@
 </script>
 
 {#if rows.length > 0}
-  <div class="pending-changes" data-pending-changes>
+  <div class="pending-changes" data-pending-changes data-corner-avoid>
     <button
       class="pc-chip"
       aria-expanded={open}

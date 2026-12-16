@@ -3352,6 +3352,17 @@ export function geminiStatus(): Promise<import("./types").GeminiStatus> {
   return invoke("gemini_status");
 }
 
+/** Item 1326: `geminiStatus` plus whether it is signed in and can sign out — asked of `agy acp` with no prompt
+ *  (no model tokens; ~1–2 s). Settings → Accounts only. Never rejects. */
+export function geminiAccountStatus(): Promise<import("./types").GeminiStatus> {
+  return invoke("gemini_account_status");
+}
+
+/** Item 1326: sign the Antigravity CLI out (ACP `logout`), after his confirm. Rejects with a sentence. */
+export function geminiSignOut(): Promise<void> {
+  return invoke("gemini_sign_out");
+}
+
 /** Item 1125: the Gemini models the last Antigravity session offered; empty before the first Gemini turn. */
 export function geminiModels(): Promise<import("./types").GeminiModel[]> {
   return invoke("gemini_models");

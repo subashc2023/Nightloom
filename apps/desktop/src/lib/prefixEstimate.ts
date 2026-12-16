@@ -15,6 +15,7 @@
 import type { SessionEvent } from "./types";
 import { estimateTokens } from "./tokens";
 import { liveCompaction } from "./autoCompact";
+import { liveFlags } from "./liveFlags";
 
 /** A measured fixed prefix and where it came from (the tooltip says so). */
 export interface Prefix {
@@ -50,7 +51,12 @@ export function fixedPrefixOf(events: readonly SessionEvent[]): number | null {
   let thread = 0;
   let awaiting = true;
   let found: number | null = null;
-  for (const e of events) {
+  // Item 1324: live events only — a compaction a rewind took back (a redo of the message before it) is no fresh
+  // start, and the replies after that rewind ran on the full chat; read as a fresh start they made a ~285k
+  // "fixed prefix", so the dial read ~293k right after a later compaction. ~~every event, live or not~~
+  const live = liveFlags(events as SessionEvent[]);
+  for (const [i, e] of events.entries()) {
+    if (!live[i]) continue;
     if (e.event === "hand_off") {
       const brief = (e as SessionEvent & { brief?: string }).brief;
       thread = estimateTokens(typeof brief === "string" ? brief : "");

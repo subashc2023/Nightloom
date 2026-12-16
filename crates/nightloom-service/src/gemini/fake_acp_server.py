@@ -393,7 +393,7 @@ def main():
             caps = {"loadSession": True, "load_session": True,
                     "promptCapabilities": {"image": not flag("no-image"), "audio": False,
                                            "embeddedContext": True},
-                    "auth": {"logout": {}}}
+                    "auth": {"logout": {}, **({"status": {}} if flag("auth-status") else {})}}
             sc_caps = {"close": {}, "load": {}, "list": {}, "additionalDirectories": {}, "fork": {}}
             if not flag("no-resume"):
                 sc_caps["resume"] = {}
@@ -433,6 +433,17 @@ def main():
             prompt(msg)
         elif method == "session/cancel":
             pass
+        # Item 1326: Settings' check closes its empty session; `logout` signs the fake out;
+        # `auth/status` answers only with the `auth-status` flag (the real 1.5.32 does not offer it).
+        elif method == "session/close":
+            send({"id": rid, "result": {}})
+        elif method == "logout":
+            with open(os.path.join(DIR, "scenario"), "w") as f:
+                f.write("signed-out")
+            send({"id": rid, "result": {}})
+        elif method == "auth/status" and flag("auth-status"):
+            state = "unauthenticated" if scenario() == "signed-out" else "authenticated"
+            send({"id": rid, "result": {"state": state}})
         elif rid is not None and method is not None:
             send({"id": rid, "error": {"code": -32601, "message": "Method not found"}})
 

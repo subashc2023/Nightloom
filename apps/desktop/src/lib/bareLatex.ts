@@ -67,6 +67,8 @@ export interface BareLatexSpan {
   src: string;
   /** The run is its line, whole: wrapped as `$$…$$`. */
   display: boolean;
+  /** Item 1327: bold text glued to the run's end (`...)**Heading:**`); a display run's wrap puts it on its own line. */
+  split?: boolean;
 }
 
 type Cls = "L" | "O" | "N" | "W";
@@ -86,6 +88,8 @@ const ARTICLES = new Set(["a", "I"]);
 const DIFFERENTIAL = /^d[a-z]$/;
 
 function classify(s: string): Pick<Chunk, "cls" | "op"> {
+  // Item 1327: `**Heading` / `__Heading` is Markdown emphasis, prose.
+  if (/^(\*\*|__)/.test(s)) return { cls: "W" };
   if (s.includes("$") || s.includes("`")) return { cls: "W" };
   const cmds = [...s.matchAll(/\\([A-Za-z]+)/g)].map((m) => m[1]);
   if (cmds.length > 0) {
@@ -137,10 +141,30 @@ function chunks(line: string, offset: number): Chunk[] {
       else if (line[i] === "}") depth = Math.max(0, depth - 1);
       i++;
     }
-    const s = line.slice(start, Math.min(i, line.length));
+    let s = line.slice(start, Math.min(i, line.length));
+    // Item 1327: bold glued to a formula's end (`...)**Heading:**`) is its own word: the
+    // word ends at the first `**` / `__` outside braces that follows other text.
+    const glue = emphasisGlue(s);
+    if (glue > 0) {
+      s = s.slice(0, glue);
+      i = start + glue;
+    }
     out.push({ from: offset + start, to: offset + start + s.length, s, ...classify(s) });
   }
   return out;
+}
+
+/** Index of a `**` / `__` glued after other text outside braces, else -1. */
+function emphasisGlue(s: string): number {
+  let depth = 0;
+  for (let k = 0; k < s.length; k++) {
+    const c = s[k];
+    if (c === "\\") k++;
+    else if (c === "{") depth++;
+    else if (c === "}") depth = Math.max(0, depth - 1);
+    else if (depth === 0 && k > 0 && (s.startsWith("**", k) || s.startsWith("__", k))) return k;
+  }
+  return -1;
 }
 
 /** Whether an operand at a run's edge stays, given its inner neighbour
@@ -220,7 +244,10 @@ export function findBareLatex(text: string, protect: [number, number][]): BareLa
         src = src.slice(0, -1);
       }
       if (!src || !parensBalanced(src) || !renders(src)) continue;
-      out.push({ from, to, src, display: line.trim() === src });
+      // Item 1327: a run that is the line but for bold glued to its end is a display run, split.
+      const whole = line.trim() === src;
+      const glued = !whole && /^(\*\*|__)\S/.test(line.slice(to - offset)) && line.slice(0, from - offset).trim() === "";
+      out.push({ from, to, src, display: whole || glued, ...(glued ? { split: true } : {}) });
     }
     offset += line.length + 1;
   }

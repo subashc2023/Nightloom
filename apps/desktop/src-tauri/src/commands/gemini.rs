@@ -116,6 +116,20 @@ pub(crate) async fn gemini_status() -> Result<GeminiStatus, String> {
     Ok(gemini::gemini_status().await)
 }
 
+/// Item 1326: [`gemini_status`] plus whether it is signed in and can sign
+/// out, asked of `agy acp` with no prompt (Settings → Accounts only). Never fails.
+#[tauri::command]
+pub(crate) async fn gemini_account_status() -> Result<GeminiStatus, String> {
+    Ok(status::gemini_account().await)
+}
+
+/// Item 1326: sign the Antigravity CLI out (ACP `logout`), after his confirm.
+/// `Err` is a sentence.
+#[tauri::command]
+pub(crate) async fn gemini_sign_out() -> Result<(), String> {
+    status::sign_out(&status::configured_binary()).await
+}
+
 /// Item 1182: the Google AI Pro plan's quota windows (`agy usage --json`:
 /// no turn, nothing spent), paced and kept for the phone as ChatGPT's are.
 /// `Err` is a sentence (not installed, signed out, no answer).

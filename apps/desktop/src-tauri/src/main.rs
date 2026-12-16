@@ -1956,6 +1956,8 @@ fn main() {
             commands::codex::codex_sign_in_waiting,
             commands::codex::codex_plan_usage,
             commands::gemini::gemini_status,
+            commands::gemini::gemini_account_status,
+            commands::gemini::gemini_sign_out,
             commands::gemini::gemini_models,
             commands::gemini::gemini_plan_usage,
             commands::gemini::connect_gemini,

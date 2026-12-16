@@ -35,6 +35,9 @@ export interface TypedMathSpan {
   bare?: boolean;
   /** Item 479: a bare run that is its whole line — wrapped as `$$…$$`. */
   display?: boolean;
+  /** Item 1327: a display run with bold/heading text glued to its end (`...)**Heading:**`); accepting puts that text
+   *  on its own line, after the `$$...$$`. */
+  split?: boolean;
   /** Item 490: a formula opened with `$` and never closed (`$O (1)`, what
    *  a cross-line accept used to leave); `tex` is the text after the `$`,
    *  and accepting adds only the closing `$`. */
@@ -45,7 +48,7 @@ export interface TypedMathSpan {
  *  for a bare-LaTeX line (item 479). */
 export function wrapTypedMath(s: TypedMathSpan): string {
   if (s.close) return `${s.src}$`;
-  return s.display ? `$$${s.tex}$$` : `$${s.tex}$`;
+  return s.display ? `$$${s.tex}$$${s.split ? "\n" : ""}` : `$${s.tex}$`;
 }
 
 /** Item 490: one chip per distinct formula. `span` is the first, `all`
@@ -1424,6 +1427,7 @@ export function findTypedMath(text: string, opts: { unchecked?: boolean } = {}):
     tex: b.src.replace(/(?<![\\A-Za-z])(log|ln|sin|cos|tan|sec|csc|cot|exp)(?=[_^])/g, "\\$1"),
     bare: true,
     display: b.display,
+    split: b.split,
   }));
   const wins = [...opened, ...bare.filter((b) => !opened.some((o) => b.from < o.to && b.to > o.from))];
   if (wins.length === 0) return typed;
@@ -1495,7 +1499,7 @@ export function keptWhileTyping(text: string, prev: TypedMathSpan[], found: Type
     const rest = text.slice(sp.to, nl < 0 ? text.length : nl).trimEnd();
     // An operator at the end of the line, and no prose word since the formula.
     if (!/[+\-*/=<>≤≥≠^_±·×÷√:(]$/.test(rest) || /[A-Za-z]{3,}/.test(rest)) continue;
-    out.push(sp.display ? { ...sp, display: false } : sp);
+    out.push(sp.display ? { ...sp, display: false, split: false } : sp);
   }
   return out;
 }
