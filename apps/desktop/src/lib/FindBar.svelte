@@ -404,6 +404,13 @@
     // The app's bar stands aside while the Context page is over it: its
     // own bar takes ⌘G there (backlog 242).
     if (!scoped && app.showContext) return;
+    // Item 1303: Escape closes the open bar from anywhere, not only from its
+    // field — unless something nearer (a popover, the composer) took it first.
+    if (e.key === "Escape" && !e.defaultPrevented) {
+      e.preventDefault();
+      close();
+      return;
+    }
     const chord = findChord(e, isMac ? e.metaKey : e.ctrlKey);
     if (chord === "next" || chord === "prev") {
       e.preventDefault();
