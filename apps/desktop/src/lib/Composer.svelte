@@ -230,7 +230,7 @@
     hasDiscardedComment,
     setCommentNote,
   } from "./drafts.svelte";
-  import { chipLabel, chipLabels, commentsMessage, sendableComments, shownQuote, commentLabel, commentWhere, type PassageComment } from "./passageComments";
+  import { chipLabel, chipLabels, commentsMessage, sendableComments, shownQuote, commentWhere, noteLabel, noteHasMath, type PassageComment } from "./passageComments";
   import { draftSendTokens } from "./draftCost";
   import { sendWithComments, sentComments } from "./sentComments";
   // Item 1151: answers staged from a question card (Add to reply), sent with this box's message.
@@ -5295,7 +5295,8 @@
               {#if !classic()}<Icon name="pencil" size={11} />{/if}
               <!-- Item 880: the passage's maths typeset (a diff stays as written). -->
               <span class="comment-q chip-math">“{#if c.source === "diff"}{chipLabel(c)}{:else}<MathText text={commentWords[ci] ?? chipLabel(c, undefined, { math: true })} />{/if}”</span>
-              {#if c.note.trim()}<span class="comment-n">{commentLabel(c.note, 28)}</span>{/if}
+              <!-- Item 1332: his words with their maths typeset, as his sent message draws them. -->
+              {#if c.note.trim()}<span class="comment-n chip-math"><MathText text={noteLabel(c.note, 28)} /></span>{/if}
             </button>
             <button
               type="button"
@@ -5340,6 +5341,10 @@
               }
             }}
           ></textarea>
+          {#if noteHasMath(oc.note)}
+            <!-- Item 1332: the box shows his words as typed; under it, his formulas typeset as Send will draw them. -->
+            <div class="comment-preview" data-comment-preview aria-label="How your comment will look"><MathText text={oc.note} /></div>
+          {/if}
         </div>
       {/if}
     </div>
@@ -7678,6 +7683,17 @@
   }
   .comment-ta::placeholder {
     color: var(--dim);
+  }
+  /* Item 1332: his comment with its maths typeset, under the box he types in. */
+  .comment-preview {
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--ink2);
+    white-space: pre-wrap;
+    max-height: 9em;
+    overflow-y: auto;
+    padding-top: 4px;
+    border-top: 1px dashed var(--line2);
   }
   .plain .comment-chip {
     border-color: var(--line2);
