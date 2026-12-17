@@ -2,17 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
-import { invoke } from "@tauri-apps/api/core";
+import * as away from "./awaySettings";
 import {
   awayHeadline,
-  awaySetAll,
-  markAllState,
-  markAllTargets,
-  unmarkAllPrompt,
   clock12,
-  markedLine,
-  NO_PROJECT_ID,
-  orderedProjects,
   selfTestLine,
   tokenLine,
   urlProblem,
@@ -30,7 +23,6 @@ function status(over: Partial<AwayStatus> = {}): AwayStatus {
     last_error: null,
     last_summary: null,
     interval_minutes: 15,
-    projects: [],
     ...over,
   };
 }
@@ -79,30 +71,6 @@ describe("the away card's lines", () => {
   });
 });
 
-describe("the project list", () => {
-  const projects = [
-    { id: "a", name: "Zeta", available: false },
-    { id: "b", name: "Alpha", available: false },
-    { id: "c", name: "Nightloom", available: true },
-  ];
-  it("puts marked projects first, then by name, and filters by name", () => {
-    expect(orderedProjects(projects).map((p) => p.id)).toEqual(["c", "b", "a"]);
-    expect(orderedProjects(projects, "ze").map((p) => p.id)).toEqual(["a"]);
-    // The input is not reordered.
-    expect(projects.map((p) => p.id)).toEqual(["a", "b", "c"]);
-  });
-  it("counts what goes up", () => {
-    expect(markedLine(projects)).toBe("1 of 3 projects available away.");
-    expect(markedLine([])).toMatch(/only memory and the vault/);
-  });
-  it("keeps No project first, marked or not (item 275)", () => {
-    const withNone = [...projects, { id: NO_PROJECT_ID, name: "No project", available: false }];
-    expect(orderedProjects(withNone)[0].id).toBe(NO_PROJECT_ID);
-    expect(orderedProjects(withNone, "no p").map((p) => p.id)).toEqual([NO_PROJECT_ID]);
-    expect(markedLine(withNone)).toBe("1 of 4 projects available away.");
-  });
-});
-
 describe("Test from this Mac", () => {
   it("says the time or the reason", () => {
     expect(selfTestLine({ ok: true, ms: 7, message: "answers in 7 ms at u" })).toBe("Answers in 7 ms.");
@@ -113,38 +81,10 @@ describe("Test from this Mac", () => {
   });
 });
 
-describe("Mark all (item 1045)", () => {
-  const mk = (...on: boolean[]) =>
-    on.map((available, i) => ({ id: i === 0 ? NO_PROJECT_ID : `p${i}`, name: `P${i}`, available }));
-  it("reads all, none and mixed (a dash)", () => {
-    expect(markAllState(mk(true, true, true))).toBe("all");
-    expect(markAllState(mk(false, false, false))).toBe("none");
-    expect(markAllState(mk(true, false, true))).toBe("mixed");
-    expect(markAllState([])).toBe("none");
-  });
-  it("changes only the projects that differ", () => {
-    expect(markAllTargets(mk(true, false, true), true).map((p) => p.id)).toEqual(["p1"]);
-    expect(markAllTargets(mk(true, false, true), false).map((p) => p.id)).toEqual([NO_PROJECT_ID, "p2"]);
-  });
-  it("asks before unmarking, with the count", () => {
-    expect(unmarkAllPrompt(mk(true, true, false))).toBe(
-      "Unmark all 2 projects? Their copies on the away server are dropped at the next pass.",
-    );
-    expect(unmarkAllPrompt(mk(true, false))).toMatch(/^Unmark all 1 project\?/);
-  });
-  it("calls the command once per project that changes, including No project", async () => {
-    const inv = vi.mocked(invoke);
-    inv.mockReset();
-    inv.mockResolvedValue(status());
-    await awaySetAll(mk(false, true, false), true);
-    expect(inv.mock.calls).toEqual([
-      ["away_set_project", { id: NO_PROJECT_ID, on: true }],
-      ["away_set_project", { id: "p2", on: true }],
-    ]);
-    inv.mockClear();
-    expect(await awaySetAll(mk(true, true), true)).toBeNull();
-    expect(inv).not.toHaveBeenCalled();
-    await awaySetAll(mk(true, true), false);
-    expect(inv).toHaveBeenCalledTimes(2);
+describe("the retired available-away mark (item 1351)", () => {
+  it("has no per-project mark, no Mark all and no project list in the status", () => {
+    for (const gone of ["awaySetProject", "awaySetAll", "markAllState", "markAllTargets", "unmarkAllPrompt", "markedLine", "orderedProjects"])
+      expect(gone in away, gone).toBe(false);
+    expect(Object.keys(status())).not.toContain("projects");
   });
 });

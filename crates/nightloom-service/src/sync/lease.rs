@@ -3,8 +3,8 @@
 //!
 //! The Mac's jobs run on the Mac — in the app, or in the background runner
 //! when the app is quit ([`crate::jobs::runner`]). While the Mac sleeps,
-//! the away server runs its copy of each job of a project marked "available
-//! away": the Mac sends the list with every sync ([`put_mac_jobs`]), and a
+//! the away server runs its copy of each job (every project is on Away
+//! since item 1351): the Mac sends the list with every sync ([`put_mac_jobs`]), and a
 //! GitHub workflow knocks the server awake ~15 minutes before each run
 //! (`crate::jobs::knock`).
 //!
@@ -171,22 +171,20 @@ pub fn read_mac_jobs(home: &Path) -> Option<Vec<Job>> {
 
 /// The Mac's side: where its away server is and which of its jobs it may
 /// also run — read from `~/.nightloom/away.json` (the desktop's file, read
-/// only here), the token file and the registry's "available away" marks.
+/// only here), the token file and the registry's projects (item 1351: every
+/// one, and No project, is on Away; the old per-project mark is ignored).
 #[derive(Debug, Clone)]
 pub struct MacAway {
     config: PathBuf,
     url: String,
     token: String,
     marked: std::collections::HashSet<String>,
-    no_project: bool,
 }
 
 #[derive(Deserialize, Default)]
 struct AwayFile {
     #[serde(default)]
     url: String,
-    #[serde(default)]
-    no_project: Option<bool>,
 }
 
 impl MacAway {
@@ -203,16 +201,12 @@ impl MacAway {
             config: config.to_path_buf(),
             url: file.url,
             token: super::read_away_token(config)?,
-            marked: projects
-                .iter()
-                .filter(|p| p.available_away)
-                .map(|p| p.id.clone())
-                .collect(),
-            no_project: file.no_project.unwrap_or(true),
+            marked: projects.iter().map(|p| p.id.clone()).collect(),
         })
     }
 
-    /// Whether the away server has a copy of `job` (its project is marked).
+    /// Whether the away server has a copy of `job` (its project is one the
+    /// Mac still has, or No project).
     pub fn covers(&self, job: &Job) -> bool {
         // Item 1177 (blocker 2466's default): a ChatGPT or Gemini job runs
         // on the Mac only — Away runs Claude alone.
@@ -220,7 +214,7 @@ impl MacAway {
             && job.engine.is_none()
             && match job.project.as_deref() {
                 Some(p) => self.marked.contains(p),
-                None => self.no_project,
+                None => true,
             }
     }
 

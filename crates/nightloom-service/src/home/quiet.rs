@@ -100,8 +100,8 @@ pub fn first_time(config: &Path, due: DateTime<Utc>) -> bool {
     true
 }
 
-/// Whether this home's away server keeps a copy of `job` (its project is
-/// marked "available away"; read-only).
+/// Whether this home's away server keeps a copy of `job` (every project's
+/// since item 1351; read-only).
 fn away_keeps(config: &Path, job: &Job) -> bool {
     let projects = crate::project::Registry::load_in(config).projects();
     crate::sync::lease::MacAway::load(config, &projects).is_some_and(|a| a.covers(job))

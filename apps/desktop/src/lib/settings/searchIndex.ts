@@ -116,7 +116,6 @@ export const CARDS: SettingEntry[] = [
   { pane: "remote", section: "This Mac's own code", help: "The phone's key. Scan the code with the camera — Safari opens the page with the token in it, once — or paste the text into the page. Regenerate when a phone should stop having it; every phone then scans again, and asks again before it can send.", terms: "token regenerate qr", openFold: "remote/advanced" },
   { pane: "remote", section: "Away server", terms: "away server lid closed url address vps fly token sync", openFold: "remote/advanced" },
   { pane: "remote", section: "Away server", label: "Address", openFold: "remote/advanced" },
-  { pane: "remote", section: "Projects available away", help: "A project that is not marked sends nothing; unmarking one removes its copies from the server at the next sync. Incognito chats are never sent." },
   { pane: "usage", section: "Plan", terms: "plan five hour week limit gauge" },
   { pane: "usage", section: "Surfaces", terms: "surfaces share weekly limit" },
   { pane: "usage", section: "The last 7 days, by where it was spent" },

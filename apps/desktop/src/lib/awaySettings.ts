@@ -7,15 +7,10 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 
-/** The card's "No project" row (item 275): the Mac's no-project chats, marked
- *  like a project; the same id as `serve`'s row on the phone. */
+/** `serve`'s "No project" row on the phone (item 275). Every project and No
+ *  project go to the away server since item 1351, which retired the
+ *  per-project "available away" mark and its Mark-all switch. */
 export const NO_PROJECT_ID = "unfiled";
-
-export interface AwayProject {
-  id: string;
-  name: string;
-  available: boolean;
-}
 
 export interface AwayStatus {
   /** Empty = sync off. */
@@ -30,7 +25,6 @@ export interface AwayStatus {
   last_error: string | null;
   last_summary: string | null;
   interval_minutes: number;
-  projects: AwayProject[];
 }
 
 export interface SelfTest {
@@ -47,9 +41,6 @@ export function awaySetUrl(url: string): Promise<AwayStatus> {
 }
 export function awaySyncNow(): Promise<AwayStatus> {
   return invoke("away_sync_now");
-}
-export function awaySetProject(id: string, on: boolean): Promise<AwayStatus> {
-  return invoke("away_set_project", { id, on });
 }
 export function remoteSelfTest(): Promise<SelfTest> {
   return invoke("remote_self_test");
@@ -99,62 +90,6 @@ export function urlProblem(url: string): string | null {
   if (!u) return null;
   if (!/^https?:\/\/[^\s/]+/.test(u)) return "the address must start with https://";
   return null;
-}
-
-/** How many projects are marked, as the card's sub-heading says it. */
-export function markedLine(projects: AwayProject[]): string {
-  const n = projects.filter((p) => p.available).length;
-  if (n === 0) return "Nothing is marked; only memory and the vault go up.";
-  return `${n} of ${projects.length} project${projects.length === 1 ? "" : "s"} available away.`;
-}
-
-/** The "Mark all" switch's state: every project (and No project) marked,
- *  none, or some (shown as a dash). Nothing to mark reads as off. */
-export type MarkAllState = "all" | "none" | "mixed";
-export function markAllState(projects: AwayProject[]): MarkAllState {
-  const n = projects.filter((p) => p.available).length;
-  if (n === 0) return "none";
-  return n === projects.length ? "all" : "mixed";
-}
-
-/** The projects whose mark must change for "Mark all" to become `on`. */
-export function markAllTargets(projects: AwayProject[], on: boolean): AwayProject[] {
-  return projects.filter((p) => p.available !== on);
-}
-
-/** What the switch asks before unmarking everything (item 1045). */
-export function unmarkAllPrompt(projects: AwayProject[]): string {
-  const n = projects.filter((p) => p.available).length;
-  return `Unmark all ${n} project${n === 1 ? "" : "s"}? Their copies on the away server are dropped at the next pass.`;
-}
-
-/**
- * Set every project's mark to `on`, one command each (the Rust side pushes
- * 5 s after the last), and return the last status. `null` when nothing
- * needed changing.
- */
-export async function awaySetAll(projects: AwayProject[], on: boolean): Promise<AwayStatus | null> {
-  let last: AwayStatus | null = null;
-  for (const p of markAllTargets(projects, on)) last = await awaySetProject(p.id, on);
-  return last;
-}
-
-/**
- * The projects in the card's order: "No project" first, then marked, then by
- * name — so the ones that go up are at the top of a long list. `filter`
- * narrows by name.
- */
-export function orderedProjects(projects: AwayProject[], filter = ""): AwayProject[] {
-  const f = filter.trim().toLowerCase();
-  return projects
-    .filter((p) => !f || p.name.toLowerCase().includes(f))
-    .slice()
-    .sort(
-      (a, b) =>
-        Number(b.id === NO_PROJECT_ID) - Number(a.id === NO_PROJECT_ID) ||
-        Number(b.available) - Number(a.available) ||
-        a.name.localeCompare(b.name),
-    );
 }
 
 /** The self-test's line for the Remote card. */

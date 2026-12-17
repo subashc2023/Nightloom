@@ -502,7 +502,7 @@ pub trait Host: Send + Sync + 'static {
     }
     /// Item 781: may this host run job `job`'s run due at `due`? The
     /// default — a host with no away server — always may. The Mac asks the
-    /// away server's lease for a job of a project marked "available away";
+    /// away server's lease for a job (every project's, since item 1351);
     /// the away server claims its stand-in copies itself
     /// ([`crate::sync::lease`]).
     async fn job_claim(

@@ -2110,7 +2110,6 @@ fn main() {
             away::away_status,
             away::away_set_url,
             away::away_sync_now,
-            away::away_set_project,
             away::away_pending_store,
             away::away_pending_inbox,
             model_list::model_list_get,

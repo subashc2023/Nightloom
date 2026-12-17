@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Item 1060 (his words, 2026-11-30: "the entire remote section of the settings
 // … is kind of confusing"): Settings → Phone is one page — a sentence per path,
-// one code, the phones, the projects that go along, and the rest folded under
+// one code, the phones (item 1351: every project goes along, no card), and the rest folded under
 // Advanced. Mounted on a stubbed Mac with both paths on.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, tick, unmount } from "svelte";
@@ -36,10 +36,6 @@ vi.mock("@tauri-apps/api/core", () => ({
         last_error: null,
         last_summary: null,
         interval_minutes: 15,
-        projects: [
-          { id: "a", name: "Nightloom", available: true },
-          { id: "b", name: "Lease", available: false },
-        ],
       };
     // Lists read as empty; anything else the modal reads on open has no answer.
     if (cmd === "phone_keys_list") return { asked: [], allowed: [], error: null };
@@ -85,9 +81,9 @@ describe("one Phone page (item 1060)", () => {
     const lines = [...document.querySelectorAll(".path-line")].map((l) => text(l));
     expect(lines).toEqual([
       "Phone → this Mac: on, works while the Mac is awake.",
-      "Phone → Away server (Nightloom on a rented always-on computer, Fly): on, works when the Mac sleeps; 1 project goes along.",
+      "Phone → Away server (Nightloom on a rented always-on computer, Fly): on, works when the Mac sleeps; every project goes along.",
     ]);
-    expect(titles()).toEqual(["How your phone reaches Nightloom", "Add a phone", "Phones allowed to send", "Projects available away"]);
+    expect(titles()).toEqual(["How your phone reaches Nightloom", "Add a phone", "Phones allowed to send"]);
     expect([...document.querySelectorAll(".remote-qr svg")].map((q) => q.getAttribute("data-qr"))).toEqual(["phone"]);
     expect(text(document.querySelector(".pane"))).toContain("It pairs both");
     // Tokens, addresses, the self-test and the port wait under Advanced, folded.
@@ -100,14 +96,17 @@ describe("one Phone page (item 1060)", () => {
       "How your phone reaches Nightloom",
       "Add a phone",
       "Phones allowed to send",
-      "Projects available away",
       "The phone's link",
       "Away server",
       "This Mac's listener",
       "This Mac's own code",
     ]);
-    for (const label of ["The listener's port", "The away server's address", "Mark all projects available away"])
+    for (const label of ["The listener's port", "The away server's address"])
       expect(document.querySelector(`[aria-label="${label}"]`), label).toBeTruthy();
+    // Item 1351: the per-project "available away" switches and Mark all are gone.
+    expect(document.querySelector('[aria-label="Mark all projects available away"]')).toBeNull();
+    expect(document.querySelector(".away-projects")).toBeNull();
+    expect(text(document.querySelector(".pane"))).not.toMatch(/available away|Mark all|Unmark all/);
     const buttons = [...document.querySelectorAll(".pane button")].map((b) => text(b));
     for (const b of ["Sync now", "Test from this Mac", "Regenerate", "Show the token"]) expect(buttons, b).toContain(b);
     expect([...document.querySelectorAll(".remote-qr svg")].map((q) => q.getAttribute("data-qr"))).toEqual(["phone", "mac"]);

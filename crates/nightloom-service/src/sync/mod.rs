@@ -5,10 +5,10 @@
 //! the same file; they send each other copies:
 //!
 //! - **Up** ([`push`]): when the Mac is awake it sends a snapshot of user
-//!   memory (`AGENTS.md`), the vault, and — only for projects he marks
-//!   "available away" (blocker 651) — each project's `AGENTS.md`, its chat
-//!   logs and the Claude Code session files those logs name; "No project"
-//!   is markable the same way (item 275, on by default). A manifest
+//!   memory (`AGENTS.md`), the vault, and for every project (item 1351
+//!   retired blocker 651's per-project "available away" mark) its
+//!   `AGENTS.md`, its chat logs and the Claude Code session files those
+//!   logs name; "No project"'s chats too (item 275). A manifest
 //!   goes first ([`manifest`]); only changed files follow. The server keeps
 //!   them under `<home>/mirror/` ([`Layout`]) and never writes a mirrored
 //!   file except when the Mac sends it.
@@ -137,8 +137,8 @@ impl Layout {
     }
 
     /// `<home>/mirror/unfiled/sessions` — the Mac's no-project chats, as
-    /// it last sent them when "No project" is marked available away (item
-    /// 275). Read-only to everything on the server, like [`Self::sessions`].
+    /// it last sent them (item 275; always sent since item 1351).
+    /// Read-only to everything on the server, like [`Self::sessions`].
     pub fn unfiled_sessions(&self) -> PathBuf {
         self.root()
             .join(UNFILED_DIR)

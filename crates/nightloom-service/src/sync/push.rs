@@ -1,13 +1,12 @@
 //! Up: the Mac's snapshot to the away server (item 268 step 3, §4.2).
 //!
 //! What goes, and nothing else (blocker 651): user memory
-//! (`<config>/AGENTS.md`), the vault, and for each project marked
-//! "available away" its `AGENTS.md`, its chat logs, and the Claude Code
-//! session file each log currently resumes. An unmarked project sends
-//! nothing — not a name, not a count. An incognito chat is not sent even
-//! from a marked project: its mode promises that no other reader sees it.
-//! "No project" is markable too (item 275, on by default on the Mac): its
-//! chats go under `unfiled/` exactly as a marked project's do.
+//! (`<config>/AGENTS.md`), the vault, and for every project its
+//! `AGENTS.md`, its chat logs, and the Claude Code session file each log
+//! currently resumes (item 1351 retired the per-project "available away"
+//! mark: every project is on the phone). An incognito chat is never sent:
+//! its mode promises that no other reader sees it. "No project"'s chats go
+//! under `unfiled/` exactly as a project's do.
 //!
 //! The manifest goes first; the server answers with what it lacks; only
 //! those files follow, one `PUT` each.
@@ -49,13 +48,12 @@ pub struct MacSnapshot {
     pub config: PathBuf,
     /// The vault (`knowledge::vault_dir_in(config)`).
     pub vault: PathBuf,
-    /// The projects marked "available away" — the caller filters, and
-    /// [`collect`] checks the mark again.
+    /// The projects to send: all of them (item 1351).
     pub projects: Vec<Project>,
     /// The CLI's projects folder (`cli_session::projects_dir()`).
     pub claude_projects: PathBuf,
-    /// The Mac's no-project chats (`<config>/unfiled/sessions`) when "No
-    /// project" is marked available away (item 275); `None` sends none.
+    /// The Mac's no-project chats (`<config>/unfiled/sessions`); `None`
+    /// sends none (tests only since item 1351: the Mac always sends them).
     pub unfiled: Option<PathBuf>,
     /// Item 1315f: send the change strip's store
     /// ([`super::pending::MIRROR_FILE`]) — only once the server proved it
@@ -244,7 +242,7 @@ pub fn collect(
     }
 
     let mut listed = Vec::new();
-    for p in snap.projects.iter().filter(|p| p.available_away) {
+    for p in &snap.projects {
         listed.push(MirrorProject::of(p));
         let base = format!("{PROJECTS_DIR}/{}", p.id);
         let memory = p.workspace_dir().join("AGENTS.md");
@@ -267,8 +265,8 @@ pub fn collect(
             skipped,
         );
     }
-    // No project, when marked (item 275): its chats go as a marked
-    // project's do, under `unfiled/`.
+    // No project (item 275): its chats go as a project's do, under
+    // `unfiled/`.
     if let Some(dir) = &snap.unfiled {
         let cwd = snap.config.parent().unwrap_or(&snap.config).to_path_buf();
         add_logs(
@@ -282,8 +280,8 @@ pub fn collect(
         );
     }
     listed.sort_by(|a, b| a.id.cmp(&b.id));
-    // Item 1315: the change strip's stores, cut to the marked projects and
-    // the chats sent above (an unmarked project's names and paths stay here).
+    // Item 1315: the change strip's stores, cut to the projects and the
+    // chats sent above.
     let marked: std::collections::BTreeSet<String> = listed.iter().map(|p| p.id.clone()).collect();
     let chats = super::pending::mirrored_chats(out.iter().map(|o| o.entry.path.as_str()));
     if let Some(body) = snap

@@ -38,10 +38,6 @@ vi.mock("@tauri-apps/api/core", () => ({
         last_error: null,
         last_summary: null,
         interval_minutes: 15,
-        projects: [
-          { id: "a", name: "Nightloom", available: true },
-          { id: "b", name: "Lease", available: false },
-        ],
       };
     // Lists read as empty; anything else the modal reads on open has no answer.
     if (cmd === "phone_keys_list") return { asked: [], allowed: [], error: null };
