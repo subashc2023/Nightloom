@@ -103,6 +103,7 @@
     nonceFor,
     resetMs,
     replyLine,
+    replyStop,
     replySizes,
     liveFlags,
     shortModel,
@@ -5461,12 +5462,15 @@
               <!-- Item 1048 (finish), mock phone 9: under a whole reply, Copy, More (the long-press menu: Rewind,
                    Fork) and its cost line. -->
               {@const line = replyLine(events, r, sizes)}
+              {@const stopped = replyStop(events, r)}
+              <!-- Item 1331: how the reply ended (the Mac footer's and the aside sheet's "cut off · <why>"). -->
+              {#if stopped}<p class="reply-cut" data-reply-cut>{stopped}</p>{/if}
               <div class="msg-acts">
                 <button class="ma-btn" onclick={() => copyReply(r, i)} aria-label={copiedRow === i ? "Copied" : "Copy the reply"}>{@html copyIconSvg(copiedRow === i, 16)}</button>
                 <button class="ma-btn" onclick={() => openMenu(r)} aria-label="More: rewind, fork">{@render icon("more")}</button>
                 {#if line}<span class="stamp reply-line">{line}</span>{/if}
               </div>
-            {:else}{@const line = replyLine(events, r, sizes)}{#if line}<div class="stamp reply-line">{line}</div>{/if}{/if}
+            {:else}{@const line = replyLine(events, r, sizes)}{@const stopped = replyStop(events, r)}{#if stopped}<p class="reply-cut" data-reply-cut>{stopped}</p>{/if}{#if line}<div class="stamp reply-line">{line}</div>{/if}{/if}
           </div>
         {:else}
           <div class="turn note" data-row={i}>{r.text}</div>
@@ -7245,6 +7249,14 @@
     margin: -4px 0 0;
     font-size: 14px;
     color: var(--ink2);
+  }
+  /* Item 1331: the reply's stop note — the aside sheet's `.as-cut` (the Mac footer's .meta.stopped): small, the
+     failed colour, wrapped. */
+  .reply-cut {
+    font-size: 12px;
+    color: var(--failed);
+    margin: 2px 0 0;
+    overflow-wrap: anywhere;
   }
   .reply-line {
     margin-top: 2px;
