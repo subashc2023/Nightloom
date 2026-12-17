@@ -311,11 +311,17 @@ impl Tails {
 }
 
 /// A Codex item's row name, by its type.
-fn codex_name(kind: &str) -> String {
+fn codex_name(item: &Value) -> String {
+    let kind = item.get("type").and_then(Value::as_str).unwrap_or("");
     match kind {
         "command_execution" => crate::codex::translate::SHELL.into(),
         "file_change" => crate::codex::translate::APPLY_PATCH.into(),
         "web_search" => crate::codex::translate::WEB_SEARCH.into(),
+        // Item 1329: an MCP call is Claude Code's name for its tool.
+        "mcp_tool_call" => {
+            let part = |k: &str| item.get(k).and_then(Value::as_str).unwrap_or("?");
+            format!("mcp__{}__{}", part("server"), part("tool"))
+        }
         other => other.to_string(),
     }
 }
@@ -351,6 +357,12 @@ pub fn events_of(
                         "command_execution" => {
                             json!({ "command": str_of(item, "command").unwrap_or_default() })
                         }
+                        // Item 1329: its arguments, as a Claude row's input.
+                        "mcp_tool_call" => item
+                            .get("arguments")
+                            .filter(|a| a.is_object())
+                            .cloned()
+                            .unwrap_or_else(|| json!({})),
                         _ => {
                             let mut i = item.clone();
                             if let Some(o) = i.as_object_mut() {
@@ -365,7 +377,7 @@ pub fn events_of(
                     if open.insert(id.clone()) {
                         out.push(TurnEvent::ToolCall {
                             id: id.clone(),
-                            name: codex_name(itype),
+                            name: codex_name(item),
                             input,
                         });
                     }
@@ -373,7 +385,7 @@ pub fn events_of(
                         open.remove(&id);
                         out.push(TurnEvent::ToolResult {
                             tool_use_id: id,
-                            name: codex_name(itype),
+                            name: codex_name(item),
                             content: str_of(item, "aggregated_output").unwrap_or_default(),
                             is_error: item
                                 .get("exit_code")
@@ -529,6 +541,16 @@ mod tests {
             ["call r:item_0 shell", "result r:item_0 false", "text Done."]
         );
         assert!(open.is_empty());
+        // Item 1329: a helper's MCP call is Claude's row for its tool.
+        let mcp = r#"{"type":"item.started","item":{"id":"item_2","type":"mcp_tool_call","server":"playwright","tool":"browser_navigate","status":"in_progress","arguments":{"url":"https://example.com"}}}"#;
+        let got = events_of(CrossEngine::ChatGpt, mcp, "r:", &mut open);
+        assert!(
+            matches!(&got[..], [TurnEvent::ToolCall { name, input, .. }]
+                if name == "mcp__playwright__browser_navigate"
+                    && *input == json!({"url": "https://example.com"})),
+            "{got:?}"
+        );
+        open.clear();
 
         let gemini = [
             r#"{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"read_file"}}"#,
