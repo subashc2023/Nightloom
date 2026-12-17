@@ -741,7 +741,8 @@ pub async fn keep_warm_offer_restored(
 }
 
 /// Item 1344: the spec a restored pinned aside is pinged on — its next
-/// follow-up's (`aside_pin::followup_spec`, on the thread's own session)
+/// follow-up's (`aside_pin::followup_spec`, on the thread's own session,
+/// its answer's model and effort from the watch file)
 /// from `base` (the chat's own agent, else the rail's), taken only when
 /// its ping sends the prefix the thread's own last request sent, with the
 /// thread's own prompt and model from its folder in place when `base`'s
@@ -750,8 +751,17 @@ pub(crate) fn aside_ping_spec(
     base: &AgentSpec,
     a: &crate::auto_compact_aside::OpenAside,
 ) -> Result<AgentSpec, String> {
-    let follow = nightloom_service::agent::aside_pin::followup_spec(base, None, None, &a.session)
-        .ok_or_else(|| "no follow-up spec for its session".to_string())?;
+    let mut follow = nightloom_service::agent::aside_pin::followup_spec(
+        base,
+        a.model.as_deref(),
+        a.effort.as_deref(),
+        &a.session,
+    )
+    .ok_or_else(|| "no follow-up spec for its session".to_string())?;
+    // 1344 review: exactly the model and effort its answer's follow-up
+    // spec had (an unset one stays unset, not the base's).
+    follow.model = a.model.clone();
+    follow.effort = a.effort.clone();
     keep_warm::restored_ping_spec(follow, &a.dir)
 }
 

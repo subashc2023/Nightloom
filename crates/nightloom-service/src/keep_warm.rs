@@ -1838,6 +1838,18 @@ impl Registry {
     pub fn offer(&self, chat: &str, dir: &Path, spec: &AgentSpec, reply: Reply) -> bool {
         let default = self.default_mode();
         let mut inner = self.inner();
+        Self::offer_in(&mut inner, default, chat, dir, spec, reply)
+    }
+
+    /// [`Self::offer`] under the lock its caller holds.
+    fn offer_in(
+        inner: &mut HashMap<String, Entry>,
+        default: Mode,
+        chat: &str,
+        dir: &Path,
+        spec: &AgentSpec,
+        reply: Reply,
+    ) -> bool {
         let e = inner
             .entry(chat.to_string())
             .or_insert_with(|| Entry::load(dir));
@@ -1903,11 +1915,22 @@ impl Registry {
     /// its switch, a stop or Sleep on disk, a hold and `step`'s guards
     /// decide — and, so a relaunch spends nothing staying open would not
     /// have, a run whose last ping read too little stays stopped as it did.
+    ///
+    /// 1344 review: the answer must still be the thread's newest as its
+    /// folder keeps it, read under the registry's lock — a question sent
+    /// since the launch read removes the watch file before its
+    /// [`Self::sent`] takes this lock (`ask_aside`), so a stale answer is
+    /// never installed beside a live question.
     pub fn offer_aside(&self, key: &str, dir: &Path, spec: &AgentSpec, reply: Reply) -> bool {
-        if !self.offer(key, dir, spec, reply) {
+        let default = self.default_mode();
+        let mut inner = self.inner();
+        if aside_watch_reply(dir) != Some(reply) {
             return false;
         }
-        if let Some(e) = self.inner().get_mut(key) {
+        if !Self::offer_in(&mut inner, default, key, dir, spec, reply) {
+            return false;
+        }
+        if let Some(e) = inner.get_mut(key) {
             e.missed = last_hit(dir, reply.sent_ms).1;
         }
         true
