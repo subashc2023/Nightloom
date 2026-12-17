@@ -485,6 +485,20 @@ async fn pass(app: &AppHandle, away: &Away, url: &str, pull_too: bool) -> Result
     })
     .await?;
     let pushed = push::send(&client, outgoing, skipped).await?;
+    // Item 1352 (issue 9): the practices layer and model instructions his
+    // Mac chats read, for the phone's turns. Best effort: a server from
+    // before this answers 404 (`Ok(false)`), a failure fails no pass.
+    let layers = {
+        let config = config.clone();
+        crate::blocking(move || {
+            Ok::<_, String>(sync::layers::MacLayers::collect(
+                &config,
+                nightloom_service::prompt::practices_path().as_deref(),
+            ))
+        })
+        .await?
+    };
+    let _ = client.put_layers(&layers).await;
     away.update(|s| s.last_push = Some(Utc::now()));
     // Item 739: the away server signs its pushes with the Mac's key (a
     // phone holds one subscription, tied to one key). Best effort — a

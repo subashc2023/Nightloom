@@ -287,8 +287,12 @@ pub fn assemble(config: &PromptConfig) -> SystemPrompt {
     }
     // How he works, for every chat (item 738): after the user's own texts,
     // before the project's rules, which refine it.
+    // Item 1352 (issue 9): the away server hands the Mac's text in as an edit.
     if config.practices
-        && let Some(seg) = practices_segment()
+        && let Some(seg) = match config.edits.get(&SegmentKind::Practices) {
+            Some(body) => Some(practices_segment_from(body)),
+            None => practices_segment(),
+        }
     {
         prompt.push(seg);
     }

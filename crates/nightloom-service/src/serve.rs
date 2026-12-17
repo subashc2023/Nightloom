@@ -1327,6 +1327,12 @@ impl ServeHost {
     /// an empty one is the Mac's memory being empty, not a reason to read
     /// the server's — else the server's own `<home>/AGENTS.md`. Read in
     /// place on every turn, never copied. `None`: no memory at all.
+    /// Item 1352 (issue 9): the Mac's practices layer and model
+    /// instructions as its last pass sent them (`sync::layers`), or `None`.
+    fn mac_layers(&self) -> Option<crate::sync::layers::MacLayers> {
+        crate::sync::layers::read(&self.sync.layout().state())
+    }
+
     fn user_memory_text(&self) -> Option<String> {
         let mac = self
             .sync
@@ -1412,6 +1418,30 @@ impl ServeHost {
                 None => false,
             },
         };
+        // Item 1352 (issue 9): the Mac's practices layer and model
+        // instructions, as its last sync pass sent them; else this
+        // server's own files, as before. The chat's own text still wins.
+        let mac = self.mac_layers();
+        let practices_on = match &mac {
+            Some(m) => match m.practices_text() {
+                Some(text) => {
+                    edits
+                        .entry(SegmentKind::Practices)
+                        .or_insert_with(|| text.to_string());
+                    true
+                }
+                None => false,
+            },
+            None => crate::prompt::practices_layer_on(),
+        };
+        if let Some(text) = mac
+            .as_ref()
+            .and_then(|m| m.model(spec.model.as_deref().unwrap_or_default()))
+        {
+            edits
+                .entry(SegmentKind::ModelInstructions)
+                .or_insert_with(|| text.to_string());
+        }
         let knowledge = crate::knowledge::vault_dir().filter(|_| !incognito);
         let prompt = crate::agent_prompt_with(
             &crate::PromptConfig {
@@ -1425,7 +1455,7 @@ impl ServeHost {
                 // Settings switch, and not where the CLI reads the full
                 // practices file through the folder's CLAUDE.md — so the
                 // turn here sends the prefix the desktop's would.
-                practices: crate::prompt::practices_layer_on()
+                practices: practices_on
                     && (spec.safe_mode || !crate::prompt::practices_imported(workspace)),
                 project: project.map(|p| crate::ProjectContext {
                     name: p.name.clone(),
@@ -3283,6 +3313,15 @@ impl ServeHost {
             // once, and the walk without the server's memory file.
             if sources.contains_key(&SegmentKind::UserMemory) {
                 sources.insert(SegmentKind::UserMemory, self.user_memory_text());
+            }
+            // Item 1352 (issue 9): the Mac's, when it sent them.
+            if let Some(mac) = self.mac_layers()
+                && sources.contains_key(&SegmentKind::ModelInstructions)
+            {
+                let text = mac
+                    .model(spec.model.as_deref().unwrap_or_default())
+                    .map(str::to_string);
+                sources.insert(SegmentKind::ModelInstructions, text);
             }
             if sources.contains_key(&SegmentKind::ProjectInstructions) {
                 let walk = self
@@ -5711,6 +5750,44 @@ esac
             .unwrap_or_default()
             .to_string();
         (turn, view, page["layers"]["sources"].clone())
+    }
+
+    /// Item 1352 issue 9: Away's chats sent no practices layer and no model
+    /// instructions ("nothing to send" in Itemise) though the Mac's chats
+    /// read both. With the Mac's layers synced (`sync::layers`), a turn and
+    /// the Context page carry them; his switch off sends no practices.
+    #[tokio::test]
+    async fn serve_sends_the_macs_practices_and_model_instructions_once_synced() {
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let (host, root) = prompt_host(Some("opus"));
+        let practices = format!("mac-practices-{tag}");
+        let opus = format!("mac-opus-{tag}");
+        let (turn, _, _) = memory_seen(&host);
+        assert_eq!(count(&turn, &practices), 0);
+        let state = crate::sync::Layout::new(&root).state();
+        let mut layers = crate::sync::layers::MacLayers {
+            practices: Some(practices.clone()),
+            practices_on: true,
+            models: [("opus.md".to_string(), opus.clone())].into(),
+        };
+        crate::sync::layers::write(&state, &layers).unwrap();
+
+        let (turn, view, sources) = memory_seen(&host);
+        assert_eq!(count(&turn, &practices), 1, "{turn}");
+        assert_eq!(count(&turn, &opus), 1, "{turn}");
+        assert_eq!(count(&view, &practices), 1, "{view}");
+        assert_eq!(count(&view, &opus), 1, "{view}");
+        assert_eq!(
+            sources["model_instructions"],
+            serde_json::json!(opus),
+            "{sources}"
+        );
+
+        layers.practices_on = false;
+        crate::sync::layers::write(&state, &layers).unwrap();
+        let (turn, _, _) = memory_seen(&host);
+        assert_eq!(count(&turn, &practices), 0, "{turn}");
+        assert_eq!(count(&turn, &opus), 1, "{turn}");
     }
 
     /// Item 274: with the Mac's memory synced to `mirror/AGENTS.md`, a turn
