@@ -79,9 +79,12 @@ export function step(k: FocusKept, row: readonly Tab[], n: Now, asked: (id: stri
   const get = (id: string) => row.find((t) => t.id === id);
   const tasky = (t: Tab) => t.view !== "watch" && t.view !== "chat";
   if (loaded) {
-    // Forget what is gone; a gone tab never waits.
-    k.ready = k.ready.filter((id) => ids.has(id));
-    for (const id of Object.keys(k.seen)) if (!ids.has(id)) delete k.seen[id];
+    // Forget what is gone; a gone tab never waits. Item 1352 (12): only a task's tab — the Morning brief's is drawn
+    // from the scan, read after the tasks, so at every load it is missing for a moment; forgetting it then made it
+    // "new" again, ready, and Follow Home took focus from the Watching he had picked (the reload flip).
+    const gone = (id: string) => !ids.has(id) && id.startsWith("task:");
+    k.ready = k.ready.filter((id) => !gone(id));
+    for (const id of Object.keys(k.seen)) if (gone(id)) delete k.seen[id];
     // Fold: the task in focus went away. Item 947: only a task's tab — the Chat and Morning brief tabs are drawn from
     // the chat, which is read after the tasks at every start and every return to Home; for that moment they are not in
     // the row, and this moved him off the tab he left it on (to the task that needs him) for good. While such a tab is
