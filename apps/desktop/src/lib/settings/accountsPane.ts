@@ -108,7 +108,7 @@ function signInAction(
     id: "sign-in",
     label: opening ? "Opening…" : "Sign in",
     disabled: working !== null || phase === "opening",
-    tip: `Opens a terminal tab with ${line}\nThen ${BROWSER}`,
+    tip: `Opens a terminal below with ${line}\nThen ${BROWSER}`,
   };
 }
 
@@ -118,11 +118,11 @@ function signInHint(phase: SignInPhase, line: string): string {
     case "opening":
       return "Opening a terminal…";
     case "typed":
-      return `Finish in the terminal tab (close Settings to see it); ${BROWSER}. This row updates when you are signed in.`;
+      return `Finish in the terminal below; ${BROWSER}. It closes by itself once you are signed in.`;
     case "failed":
       return `Could not open a terminal. In any terminal, run: ${line}`;
     default:
-      return `Sign in opens a terminal tab with ${line} typed in; ${BROWSER}.`;
+      return `Sign in opens a terminal below this row with ${line} typed in; ${BROWSER}.`;
   }
 }
 
@@ -477,17 +477,17 @@ export function geminiRow(i: RowInput<GeminiStatus>): RowModel {
     id: "sign-in",
     label: opening ? "Opening…" : "Sign in",
     disabled: i.working !== null || i.phase === "opening",
-    tip: `Opens a terminal tab running ${line}\nIt signs in with Google`,
+    tip: `Opens a terminal below running ${line}\nIt signs in with Google`,
   };
   const known = s.signed_in === false;
   const hint =
     i.error ??
     (i.phase === "typed"
-      ? "Finish in the terminal tab (close Settings to see it). This row updates when you are signed in."
+      ? "Finish in the terminal below. It closes by itself once you are signed in."
       : i.phase === "failed"
         ? `Could not open a terminal. In any terminal, run: ${line}`
         : known
-          ? "Sign in opens a terminal tab running the Antigravity CLI; it signs in with Google."
+          ? "Sign in opens a terminal below this row running the Antigravity CLI; it signs in with Google."
           : "Nightloom could not ask the Antigravity CLI whether you are signed in. Press Check again.");
   return {
     id: "gemini",

@@ -29,7 +29,25 @@ vi.mock("../state.svelte", () => ({
   app: { codexPlan: {} },
   refreshCodexPlan: async () => {},
 }));
-vi.mock("../terminal.svelte", () => ({ newShell: async () => ({ id: "t" }) }));
+// Item 1325: Gemini's Sign in opens a loose shell (Settings' inline terminal), not a dock tab.
+vi.mock("../terminal.svelte", () => {
+  const term = { loose: [] as { id: number; exit: null }[] };
+  let next = 1;
+  return {
+    term,
+    terminalCwd: () => "/tmp",
+    openLooseShell: async () => {
+      const row = { id: next++, exit: null };
+      term.loose.push(row);
+      return row;
+    },
+    closeLooseShell: (id: number) => {
+      const i = term.loose.findIndex((s) => s.id === id);
+      if (i >= 0) term.loose.splice(i, 1);
+    },
+    dockLooseShell: () => false,
+  };
+});
 
 const store = await import("./accounts.svelte");
 

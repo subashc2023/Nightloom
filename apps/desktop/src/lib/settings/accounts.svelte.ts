@@ -5,7 +5,7 @@
  * - Claude's status is the app's own sign-in store (`claudeAuth.svelte.ts`):
  *   the pane reads it through `probeAuth`, so the engine chip and the
  *   signed-out notice see the same answer, and its Sign in is that store's
- *   `signIn` (the terminal-tab route, unchanged).
+ *   `signIn`, typed into Settings' own inline terminal under the row (item 1325).
  * - Codex's status is `codex_status`; its Sign in runs inside Nightloom
  *   (item 1121 wave 2): `codex_sign_in` starts Codex's own login, which
  *   opens his browser; `codex-login` events move the row; Cancel stops it.
@@ -35,6 +35,7 @@ import {
   type Read,
   type RowModel,
 } from "./accountsPane";
+import { focusInline, openInline, settleSignIns } from "./inlineSignIn.svelte";
 
 export const accounts = $state({
   /** Whether the pane's own read of Claude's status came back (the status itself is `auth`). */
@@ -103,6 +104,29 @@ async function readClaude(): Promise<void> {
     async () => ((await probeAuth()) ? true : null),
     (r) => (accounts.claudeAt = r.at),
   );
+  await settleInline();
+}
+
+/** Item 1325: what each row's inline sign-in terminal waits for — Claude's store moved to "signed-in"
+ *  (only from a Sign in it typed), Gemini's sign-in back to idle with the CLI saying Signed in. */
+export function signInsDone(): Partial<Record<AccountId, boolean>> {
+  const g = accounts.gemini;
+  return {
+    claude: auth.phase === "signed-in",
+    gemini: accounts.geminiPhase === "idle" && g.at === "read" && g.status.signed_in === true,
+  };
+}
+
+/** Item 1325: close each inline sign-in terminal whose row now reads Signed in. */
+export function settleInline(): Promise<void> {
+  return settleSignIns(signInsDone());
+}
+
+/** Item 1325: an inline sign-in terminal's program ended — read that row now rather than at the poll. */
+export async function recheck(id: AccountId): Promise<void> {
+  if (id === "claude") await readClaude();
+  else if (id === "gemini") await readGemini();
+  else await readCodex();
 }
 
 async function readCodex(): Promise<void> {
@@ -158,6 +182,7 @@ async function readGemini(): Promise<void> {
     },
     GEMINI_DEADLINE_MS,
   );
+  await settleInline();
 }
 
 let geminiPoll: ReturnType<typeof setTimeout> | null = null;
@@ -180,8 +205,9 @@ export function stopGeminiPoll(): void {
   geminiPoll = null;
 }
 
-/** Item 1125: Gemini's Sign in — a terminal tab running the Antigravity CLI, which signs in with Google
- *  interactively (`agy acp --login` wants a pasted code, so the CLI's own screen is the honest route). */
+/** Item 1125: Gemini's Sign in — a terminal running the Antigravity CLI, which signs in with Google
+ *  interactively (`agy acp --login` wants a pasted code, so the CLI's own screen is the honest route).
+ *  Item 1325: the terminal opens inside Settings, under the row. */
 async function geminiSignIn(): Promise<void> {
   accounts.geminiPhase = "opening";
   // Item 1326: the binary from the quick install read (the signed-in ask takes a second or two).
@@ -191,17 +217,8 @@ async function geminiSignIn(): Promise<void> {
     accounts.errors.gemini = "Could not find the Antigravity CLI to sign in with. Press Check again.";
     return;
   }
-  const { newShell } = await import("../terminal.svelte");
-  const row = await newShell(null, null);
-  if (!row) {
+  if (!(await openInline("gemini", null, geminiSignInCommand(s.binary)))) {
     accounts.geminiPhase = "failed";
-    return;
-  }
-  try {
-    await api.terminalWrite(row.id, `${geminiSignInCommand(s.binary)}\r`);
-  } catch (e) {
-    accounts.geminiPhase = "failed";
-    accounts.errors.gemini = errorSentence(e, "Opening the Antigravity CLI");
     return;
   }
   accounts.geminiPhase = "typed";
@@ -338,14 +355,16 @@ export async function cancelCodexSignIn(): Promise<void> {
   }
 }
 
-/** Sign in: a terminal tab with the CLI's login typed in. A second press while one opens does nothing. */
+/** Sign in: a terminal under the row with the CLI's login typed in (item 1325). A second press while one
+ *  opens does nothing; a press while one is open gives it the keyboard instead of a second terminal. */
 export async function signInTo(id: AccountId): Promise<void> {
   if (accounts.working[id] !== null) return;
+  if (id !== "codex" && (await focusInline(id))) return;
   accounts.working[id] = "sign-in";
   accounts.errors[id] = null;
   try {
     if (id === "claude") {
-      await claudeSignIn();
+      await claudeSignIn((at, line) => openInline("claude", at, line));
     } else if (id === "gemini") {
       await geminiSignIn();
     } else {

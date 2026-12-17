@@ -198,6 +198,7 @@
   import SettingRow from "./settings/SettingRow.svelte";
   // Item 1120: Settings → Accounts (Claude and ChatGPT sign-in).
   import AccountsPane from "./settings/AccountsPane.svelte";
+  import { handOffSignIns } from "./settings/inlineSignIn.svelte";
   import { rows as accountRows } from "./settings/accounts.svelte";
   import { navLine as accountsNavLine } from "./settings/accountsPane";
   // Item 800: saved message prompts with blanks.
@@ -324,6 +325,8 @@
   app.settingsOpenOn = null;
   onDestroy(() => {
     lastPane = { pane: selected, closedAt: Date.now() };
+    // Item 1325: a sign-in terminal still running under an Accounts row becomes a terminal tab, never ended.
+    void handOffSignIns();
   });
   // Appearance → Animations (nightshift backlog 395): the thinking block's
   // arrival, A or B, stored by thinkingArrival.ts and read at each arrival.
@@ -1682,6 +1685,8 @@
       searchEl?.select();
       return;
     }
+    // Item 1325: Escape typed in an Accounts sign-in terminal is the terminal's (a CLI's menu), not Settings'.
+    if (e.key === "Escape" && (e.target as Element | null)?.closest?.(".sit")) return;
     if (e.key === "Escape") {
       app.showSettings = false;
       return;

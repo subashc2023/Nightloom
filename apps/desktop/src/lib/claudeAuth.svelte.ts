@@ -88,7 +88,11 @@ function pollUntilSignedIn(started: number): void {
  * Sign in: a new terminal tab with the CLI's login typed in by its absolute
  * path. True when the line was typed.
  */
-export async function signIn(): Promise<boolean> {
+export async function signIn(
+  /** Item 1325: where the line is typed instead of a new terminal tab (Settings → Accounts' inline
+   *  terminal); true when it was. Absent: a terminal tab, as before. */
+  place?: (at: string | null, line: string) => Promise<boolean>,
+): Promise<boolean> {
   auth.phase = "opening";
   const s = await probeAuth();
   const binary = s?.binary ?? auth.binary;
@@ -96,6 +100,15 @@ export async function signIn(): Promise<boolean> {
     auth.phase = "failed";
     addToast("Could not find Claude Code to sign in with");
     return false;
+  }
+  if (place) {
+    if (!(await place(s?.home ?? auth.home, loginCommand(binary)))) {
+      auth.phase = "failed";
+      return false;
+    }
+    auth.phase = "typed";
+    if (auth.signedIn === false) pollUntilSignedIn(Date.now());
+    return true;
   }
   // Loaded here, not at the top: `state.svelte` imports this file at
   // start-up, and the terminal store reaches into `state.svelte` as it loads.

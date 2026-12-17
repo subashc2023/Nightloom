@@ -4,19 +4,29 @@
   // in / Sign out. A thin view: the rows are `accountsPane.ts`, the state and
   // the actions `accounts.svelte.ts`. Mounted inside the pane's card by
   // SettingsModal.
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
+  import { fade } from "svelte/transition";
   import { tip } from "../tip";
   import ConfirmDialog from "../ConfirmDialog.svelte";
   import SettingRow from "./SettingRow.svelte";
   import { copyText } from "../clipRing.svelte";
   import { confirmFor, type AccountId, type Tone } from "./accountsPane";
-  import { accounts, cancelCodexSignIn, followCodexLogin, refreshAccounts, rows, signInTo, signOutOf, stopCodexPoll } from "./accounts.svelte";
+  import { accounts, cancelCodexSignIn, followCodexLogin, refreshAccounts, rows, signInsDone, signInTo, signOutOf, stopCodexPoll } from "./accounts.svelte";
+  import SignInTerminal from "./SignInTerminal.svelte";
+  import { settleSignIns, signInTerms } from "./inlineSignIn.svelte";
 
   const r = $derived(rows());
   let confirming = $state<AccountId | null>(null);
   const confirm = $derived(confirming ? confirmFor(confirming) : null);
   let copied = $state<string | null>(null);
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // Item 1325: an inline sign-in terminal closes once its row reads Signed in (Claude's own poll moves its
+  // store without passing through this pane's reads, so the pane watches the answer too).
+  $effect(() => {
+    const done = signInsDone();
+    untrack(() => void settleSignIns(done));
+  });
 
   const PILL: Record<Tone, string> = { ok: "done", warn: "partial", muted: "grey", checking: "unknown" };
 
@@ -98,6 +108,12 @@
         </div>
       {/if}
     </SettingRow>
+    {#if signInTerms.open[row.id]}
+      <SignInTerminal account={row.id} shellId={signInTerms.open[row.id]!.shell} name={row.name} />
+    {/if}
+    {#if signInTerms.done[row.id]}
+      <p class="done-line" role="status" transition:fade={{ duration: 180 }}>{signInTerms.done[row.id]}</p>
+    {/if}
     </div>
   {/each}
   <div class="foot">
@@ -171,6 +187,11 @@
     user-select: text;
     overflow-x: auto;
     white-space: nowrap;
+  }
+  .done-line {
+    margin: 0 0 10px;
+    font-size: 12px;
+    color: var(--done, var(--ok, var(--accent)));
   }
   .foot {
     display: flex;
