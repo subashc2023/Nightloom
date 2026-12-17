@@ -3185,6 +3185,16 @@ fn decide_holding_unheld(
     let Ok(input) = serde_json::from_str::<HookInput>(stdin_json) else {
         return HookReply::pass();
     };
+    // Item 1333: a long wait in the foreground would hold his messages
+    // until it returns; the main thread's is refused, to be run again in
+    // the background. Before the caps: it costs nothing and counts nothing.
+    if input.hook_event_name != PROMPT_EVENT
+        && input.tool_name == "Bash"
+        && input.agent_id.as_deref().is_none_or(str::is_empty)
+        && super::wait_guard::holds_messages(&input.tool_input)
+    {
+        return HookReply::deny(super::wait_guard::REFUSED.into());
+    }
     // The caps first, before the brief: a torn brief must not lift them.
     // The claims are under a file lock, since the turn's hooks run at once.
     // Order (backlog 165): the window (a stop needs no count), the turn's
@@ -3814,6 +3824,43 @@ pub fn run_hook(args: &[String]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Item 1333: the main thread's foreground long wait is refused in
+    /// words that send it to the background; the same call backgrounded,
+    /// a short wait, and a subagent's long wait are not.
+    #[test]
+    fn a_long_foreground_wait_is_sent_to_the_background() {
+        let dir = std::env::temp_dir().join(format!("nightloom-1333-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let call = |input: serde_json::Value, agent: Option<&str>| {
+            let mut v = serde_json::json!({"session_id":"s1","hook_event_name":"PreToolUse",
+                "tool_name":"Bash","tool_input":input});
+            if let Some(a) = agent {
+                v["agent_id"] = a.into();
+            }
+            super::decide_with(&dir, &v.to_string(), None)
+        };
+        let r = call(serde_json::json!({"command":"sleep 540"}), None);
+        assert_eq!(r.decision(), "deny");
+        assert_eq!(r.reason(), Some(super::super::wait_guard::REFUSED));
+        assert!(r.reason().unwrap().contains("run_in_background: true"));
+        let r = call(
+            serde_json::json!({"command":"until grep -q built roll.log; do sleep 20; done","timeout":600000}),
+            None,
+        );
+        assert_eq!(r.decision(), "deny");
+        for passes in [
+            call(
+                serde_json::json!({"command":"sleep 540","run_in_background":true}),
+                None,
+            ),
+            call(serde_json::json!({"command":"sleep 3"}), None),
+            call(serde_json::json!({"command":"sleep 540"}), Some("agent-1")),
+        ] {
+            assert_ne!(passes.decision(), "deny", "{:?}", passes.reason());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Item 722: his message's hook never waits on a `/usage` run — the
     /// CLI holds the model's first request until the hook returns. A tool
     /// call's hook with a stale wire reading still refreshes, as before.
