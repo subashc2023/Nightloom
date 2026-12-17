@@ -1942,7 +1942,9 @@
     // Item 1348: else what was open when the page last went out of sight — iOS starting the Home Screen app
     // again cold (the icon's token hash) is a return too (~~nothing on a token-hash start~~).
     const awayNote = takeAwayResume(Date.now());
-    pendingResume = (fromHash ? null : takeResume(Date.now())) ?? (startPlace && !startPlace.home && awayNote?.chat === startPlace.chat ? awayNote : null);
+    // Item 1352 (11): on Home too — its drawer, sheet, Notes or Projects page come back (~~only when the kept place
+    // was a chat~~); Home's note may name the chat held behind it, which stays held, not opened.
+    pendingResume = (fromHash ? null : takeResume(Date.now())) ?? (startPlace && awayNote && (startPlace.home || awayNote.chat === startPlace.chat) ? awayNote : null);
     window.addEventListener("popstate", onPopState);
     // Item 1155: a tap on a link to a file on the Mac never loads it here (an error page); a toast says where it is.
     document.addEventListener("click", phoneLocalLinkTap((t) => note(t)), true);
