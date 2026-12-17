@@ -72,6 +72,23 @@
   let list = $state<HTMLElement | null>(null);
   let typed = "";
   let typedAt = 0;
+  /**
+   * Item 1342 review: a click on the button that only echoes the gesture that just closed the list is ignored — the
+   * click a <label> round the button forwards after a press on its text closed the list, and the click a Space pick's
+   * keyup can raise on the button the focus went back to. Without it both reopened the list at once.
+   */
+  let echoUntil = 0;
+  const ECHO_MS = 400;
+  const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+
+  function onButtonClick(): void {
+    if (now() < echoUntil) {
+      echoUntil = 0;
+      return;
+    }
+    if (open) close(true);
+    else openList();
+  }
 
   const chosen = $derived(options.findIndex((o) => o.value === value));
   const shown = $derived(chosen >= 0 ? options[chosen]!.label : placeholder);
@@ -175,6 +192,7 @@
     }
     if (e.key === " " && !(typed && (e.timeStamp || Date.now()) - typedAt <= TYPE_AHEAD_MS)) {
       e.preventDefault();
+      echoUntil = now() + ECHO_MS;
       choose(lit);
       return;
     }
@@ -189,6 +207,8 @@
     const away = (e: PointerEvent) => {
       const t = e.target as Node;
       if (list?.contains(t) || btn?.contains(t)) return;
+      // A press on the text of the <label> round the button: the label forwards its click to the button next.
+      if (btn?.closest("label")?.contains(t)) echoUntil = now() + ECHO_MS;
       close(false);
     };
     window.addEventListener("pointerdown", away, true);
@@ -213,7 +233,7 @@
   aria-controls={open ? `${uid}-list` : undefined}
   aria-label={label}
   use:tipAction={tip}
-  onclick={() => (open ? close(true) : openList())}
+  onclick={onButtonClick}
   onkeydown={onButtonKey}
 >
   <span class="dd-v" class:dd-ph={chosen < 0}>{shown}</span>
