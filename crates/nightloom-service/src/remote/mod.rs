@@ -196,6 +196,13 @@ pub struct RemoteState {
     /// [`Host::voice`], not by the host's `state`.
     #[serde(default)]
     pub voice: Option<crate::voice::VoiceInfo>,
+    /// The Mac's 1-minute load average (item 1310), for the phone's
+    /// "Waiting for Claude Code on the Mac — the Mac is busy (load N)"
+    /// line, the Mac's own threshold. `None` on Away (`nightloom serve`
+    /// has no Mac to read) and where it cannot be read; left out of the
+    /// JSON then, and absent from a Mac from before the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load: Option<f64>,
 }
 
 /// A message from the phone. Only `text` was there before item 246's
@@ -2356,6 +2363,7 @@ mod tests {
                 engine: Some("claude-code".into()),
                 pending: vec![serde_json::json!({"id": "t1", "name": "Bash"})],
                 voice: None,
+                load: None,
             }
         }
         async fn chats(&self, project: Option<&str>) -> Result<Vec<ChatRow>, String> {

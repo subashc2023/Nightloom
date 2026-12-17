@@ -620,6 +620,10 @@ impl Host for DesktopHost {
             engine,
             pending,
             voice: None,
+            // Item 1310: the load the Mac's own starting line reads
+            // (`load_average`), so the phone's waiting line can say the
+            // Mac is busy.
+            load: crate::startup_log::load_1m(),
         }
     }
 
