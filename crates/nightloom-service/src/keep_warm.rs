@@ -86,6 +86,12 @@ pub const TTL_MS: i64 = 3_600_000;
 pub const MODE_FILE: &str = "keep-warm.json";
 /// One line per ping, per chat, beside `turn-usage.jsonl`.
 pub const PINGS_FILE: &str = "keep-warm.jsonl";
+/// Item 1341: a pinned aside's newest answer, kept in its folder
+/// (`<chat's ask dir>/asides/<thread>/`) by the shell's auto-compact clock
+/// for asides; item 1344 reads it at launch to put the aside's keep-warm
+/// run back, and [`sleep_on_disk`] to hold a warm one stopped. Its
+/// `sent_ms` and `one_hour` are the answer's [`Reply`] fields.
+pub const ASIDE_WATCH_FILE: &str = "auto-compact-watch.json";
 /// The policy file in the config directory; every field optional.
 pub const POLICY_FILE: &str = "keep-warm-policy.json";
 /// His Settings switch "Keep chats' caches warm automatically", in the
@@ -886,6 +892,10 @@ pub fn sleep_on_disk(folders: &[PathBuf], default_on: bool, now_ms: i64) -> Vec<
     let now = std::time::UNIX_EPOCH + std::time::Duration::from_millis(now_ms.max(0) as u64);
     let mut out = Vec::new();
     for folder in folders {
+        // Item 1344: a pinned aside's run comes back at launch too, so a
+        // warm one is held stopped the same way (its next question or
+        // answer ends the hold). Not listed: the list is chats.
+        sleep_asides_on_disk(folder, default_on, now_ms);
         let Ok(rd) = std::fs::read_dir(folder) else {
             continue;
         };
@@ -927,6 +937,60 @@ pub fn sleep_on_disk(folders: &[PathBuf], default_on: bool, now_ms: i64) -> Vec<
     out.sort();
     out.dedup();
     out
+}
+
+/// Item 1344: a pinned aside's answer as its folder keeps it
+/// ([`ASIDE_WATCH_FILE`]); `None` with no answer to keep warm (none yet,
+/// or a question went out since).
+pub fn aside_watch_reply(dir: &Path) -> Option<Reply> {
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join(ASIDE_WATCH_FILE)).ok()?).ok()?;
+    Some(Reply {
+        sent_ms: v.get("sent_ms")?.as_i64()?,
+        context: v.get("context").and_then(|c| c.as_u64()).unwrap_or(0),
+        one_hour: v.get("one_hour").and_then(|o| o.as_bool()).unwrap_or(false),
+    })
+}
+
+/// Item 1344: whether `reply`'s cache is warm at `now` as the folder tells
+/// it — the answer, or the newest ping that hit after it, inside the
+/// cache's life (the hour for the 1-hour kind, else five minutes).
+pub fn warm_in_dir(dir: &Path, reply: &Reply, now: i64) -> bool {
+    let touched = last_hit(dir, reply.sent_ms)
+        .0
+        .map_or(reply.sent_ms, |h| h.max(reply.sent_ms));
+    let life = if reply.one_hour { TTL_MS } else { 5 * 60_000 };
+    now < touched + life
+}
+
+/// Item 1344: [`sleep_on_disk`]'s half for pinned asides — every aside
+/// folder under `folder`'s chats (`ask/<chat>/asides/<thread>/`) whose
+/// answer is warm now and whose switch is on is held stopped, its hold
+/// dropped. Returns how many.
+fn sleep_asides_on_disk(folder: &Path, default_on: bool, now_ms: i64) -> usize {
+    let Ok(chats) = std::fs::read_dir(folder.join("ask")) else {
+        return 0;
+    };
+    let mut n = 0;
+    for chat in chats.flatten() {
+        let Ok(threads) = std::fs::read_dir(chat.path().join("asides")) else {
+            continue;
+        };
+        for thread in threads.flatten() {
+            let dir = thread.path();
+            let Some(reply) = aside_watch_reply(&dir) else {
+                continue;
+            };
+            let mode = read_choice(&dir).unwrap_or(if default_on { Mode::On } else { Mode::Off });
+            if mode == Mode::Off || stopped_on_disk(&dir) || !warm_in_dir(&dir, &reply, now_ms) {
+                continue;
+            }
+            write_stop_mark(&dir, now_ms);
+            clear_hold(&dir);
+            n += 1;
+        }
+    }
+    n
 }
 
 /// His own choice for the chat, as its folder holds it; `None` when he
@@ -1832,6 +1896,21 @@ impl Registry {
             .filter(|(chat, dir, spec, reply)| self.offer(chat, dir, spec, *reply))
             .map(|(chat, ..)| chat)
             .collect()
+    }
+
+    /// Item 1344: a pinned aside restored at launch (`key` is its
+    /// [`aside_key`], `dir` its folder), as [`Self::offer`] takes a chat —
+    /// its switch, a stop or Sleep on disk, a hold and `step`'s guards
+    /// decide — and, so a relaunch spends nothing staying open would not
+    /// have, a run whose last ping read too little stays stopped as it did.
+    pub fn offer_aside(&self, key: &str, dir: &Path, spec: &AgentSpec, reply: Reply) -> bool {
+        if !self.offer(key, dir, spec, reply) {
+            return false;
+        }
+        if let Some(e) = self.inner().get_mut(key) {
+            e.missed = last_hit(dir, reply.sent_ms).1;
+        }
+        true
     }
 
     /// Whether the chat would take [`Self::offer`]'s facts: on, nothing held.
