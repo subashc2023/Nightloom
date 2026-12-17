@@ -8,6 +8,7 @@
   import { answeredRows, answerParts, answersFromResult } from "./askQuestions";
   import { recordedAnswers } from "./askAnswers.svelte";
   import { tip } from "./tip";
+  import MathText from "./MathText.svelte";
 
   import { askStacks, closedAskReason, closedPickText, numberKey, sendAskAnswer } from "./askSettled";
   // Item 859: `ended` — the reply this call is in is not streaming (its turn is over, or it is from the log).
@@ -123,7 +124,7 @@
           <tr>
             <th scope="row" use:tip={r.question}>{r.header}</th>
             <td
-              >{#each answerParts(r.answer, labelsOf(r.question)) as a, k (k)}<span class="aa-ans">{a}</span>{/each}</td
+              >{#each answerParts(r.answer, labelsOf(r.question)) as a, k (k)}<span class="aa-ans"><MathText text={a} /></span>{/each}</td
             >
           </tr>
         {/each}

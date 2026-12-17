@@ -19,6 +19,7 @@
  * the chip's words and the message that goes.
  */
 import { quoteSummary } from "./asideQuote";
+import { mathParts } from "./userMath";
 import { quoteBlock } from "./replyQuote.svelte";
 
 /** Where the passage came from: a reply, his own message, the plan card,
@@ -149,6 +150,18 @@ export const COMMENT_CHARS = 48;
 export function commentLabel(quote: string, max = COMMENT_CHARS): string {
   const one = quote.replace(/\s+/g, " ").trim();
   return one.length > max ? `${one.slice(0, max).trimEnd()}…` : one;
+}
+
+/** Item 1332 (his "why isnt my latex formatting"): his comment's words on its chip, with his formulas kept
+ *  as `$…$` for `MathText` and the cut never inside one — as his sent message typesets them. Display only;
+ *  the note in the draft (what the model receives) stays as he typed it. Pure. */
+export function noteLabel(note: string, max = 28): string {
+  return quoteSummary(note, max, { math: true });
+}
+
+/** Item 1332: his comment holds a formula his sent message would typeset (`userMath.ts`). Pure. */
+export function noteHasMath(note: string): boolean {
+  return mathParts(note).some((p) => p.kind === "math");
 }
 
 /** The chip's words for a comment: a diff's path header is skipped, so

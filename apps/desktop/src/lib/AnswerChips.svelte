@@ -7,6 +7,8 @@
    * box) puts it back; a click takes it out and reopens the card with his pick, to change it.
    */
   import Icon from "./Icon.svelte";
+  import MathText from "./MathText.svelte";
+  import { noteLabel } from "./passageComments";
   import { tip } from "./tip";
   import { classic } from "./layout.svelte";
   import { readDraft, setDraftAttachments } from "./drafts.svelte";
@@ -101,7 +103,8 @@
           onclick={() => reopen(a)}
         >
           <span class="ac-q">{stagedLabel(a.question)}</span>
-          <span class="ac-a">{stagedLabel(a.answer, 60)}</span>
+          <!-- Item 1332: his answer (an Other or a comment he typed) with its maths typeset, as his sent message draws it. -->
+          <span class="ac-a"><MathText text={noteLabel(a.answer, 60)} /></span>
         </button>
         <button
           type="button"
