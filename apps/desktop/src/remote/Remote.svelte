@@ -293,7 +293,7 @@
   import { halvesFromHash, keepStored, manifestHref, setManifest } from "./homeScreen";
   import { HOME_PLACE, heldTap, joinDraft, loadPlace, placeFromHash, placeHash, plainError, samePlace, savePlace, triable, type Place } from "./place";
   import { NO_PROJECT, callProject, notesProject, openedProject, placeProject, resolveAsk, unresolvedAsk } from "./screenProject";
-  import { LATE_NOTICE_MS, NEW_CHAT_TURN, noticeFor, turnEndedFor, type EndedTurn } from "./turnNotice";
+  import { calmNotice, LATE_NOTICE_MS, NEW_CHAT_TURN, noticeFor, turnEndedFor, type EndedTurn } from "./turnNotice";
   import { unsavedDrafts, writesInFlight } from "./client";
   import {
     atRisk,
@@ -1576,6 +1576,8 @@
         }
         if (said === "the turn ended") turnEndedNotice();
         else {
+          // Item 1352 (3): the engine's "interrupted — …" words for a Stop read as "Stopped".
+          said = calmNotice(said);
           lastNotice = { text: said, at: Date.now() };
           note(said);
         }
@@ -2110,6 +2112,8 @@
    * than "near the end"; `jumpCount` is what arrived below since he left the end (a reply still coming counts).
    */
   let awayFromEnd = $state(false);
+  /** Item 1352 (3): the ⌄ jump button is up, where a dock toast would sit. */
+  const jumpUp = $derived(!home && chatId !== null && jumpLook.at !== "none" && awayFromEnd);
   let jumpBase = 0;
   const jumpCount = $derived(awayFromEnd ? Math.max(0, rows.length - jumpBase) + (liveHere && live ? 1 : 0) : 0);
   function readEnd() {
@@ -5687,8 +5691,8 @@
       <!-- Item 1013: over Home (fixed, z 6) a dock toast was drawn under it; `over-home` lifts it above. -->
       {#if toast && toastChat}
         {@const go = toastChat}
-        <button class="toast toast-go" class:over-home={home} transition:fly={{ y: 8, duration: motion(180) }} onclick={() => ((toast = null), void openChat(go))}>{toast} ›</button>
-      {:else if toast}<div class="toast" class:over-home={home} transition:fly={{ y: 8, duration: motion(180) }}>{toast}</div>{/if}
+        <button class="toast toast-go" class:over-home={home} class:over-jump={jumpUp} transition:fly={{ y: 8, duration: motion(180) }} onclick={() => ((toast = null), void openChat(go))}>{toast} ›</button>
+      {:else if toast}<div class="toast" class:over-home={home} class:over-jump={jumpUp} transition:fly={{ y: 8, duration: motion(180) }}>{toast}</div>{/if}
       {#if queue.length > 0 || sending.length > 0}
         <div class="queue">
           {#each sending as m (m.id)}
@@ -7519,6 +7523,10 @@
     z-index: 3;
   }
   /* Item 1013: Home covers the dock; a note said there is drawn above it. */
+  /* Item 1352 (3): the ⌄ jump button sits where the toast did (both just above the dock); the toast goes over it. */
+  .toast.over-jump {
+    bottom: calc(100% + 60px);
+  }
   .toast.over-home {
     position: fixed;
     bottom: calc(64px + env(safe-area-inset-bottom, 0px));

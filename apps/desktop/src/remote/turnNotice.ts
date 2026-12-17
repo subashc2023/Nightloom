@@ -54,3 +54,14 @@ export function noticeFor(
   if (ended && now - ended.at <= LATE_NOTICE_MS) return { turn: ended.turn, host: ended.host, late: true };
   return { turn: turnChat, host: hostChat, late: false };
 }
+
+/**
+ * Item 1352 issue 3 (audit pass 1, 22-after-stop.png): Stop on the phone ended the turn and kept the reply, yet the
+ * host's notice read "interrupted — killed after the interrupt went unanswered" — the engine's words for how the
+ * stop was carried out (`agent/run.rs`), which read like a failure. Any "interrupted …" notice is shown as
+ * "Stopped"; every other notice as it came.
+ */
+export const STOPPED_NOTICE = "Stopped";
+export function calmNotice(said: string): string {
+  return /^interrupted\b/i.test(said.trim()) ? STOPPED_NOTICE : said;
+}
