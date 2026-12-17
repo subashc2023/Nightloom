@@ -536,25 +536,44 @@ pub fn tools_in_chat(
     let (active, source, workspace) = match project_id {
         Some(id) => {
             let registry = Registry::load_in(config);
-            let project = registry
-                .find(id)
-                .ok_or_else(|| format!("no project with id {id:?} in {}", config.display()))?;
-            is_home = project.source.as_deref() == Some(crate::home::SOURCE);
-            (
-                config
-                    .join(PROJECTS_DIR)
-                    .join(&project.id)
-                    .join(SESSIONS_DIR),
-                Some(project.name.clone()),
-                // From `config`, not the global store, for the reason the
-                // sessions path above is.
-                Some(project.workspace.clone().unwrap_or_else(|| {
-                    config
-                        .join(PROJECTS_DIR)
-                        .join(&project.id)
-                        .join(crate::project::WORKSPACE_DIR)
-                })),
-            )
+            // Item 1345: a project this home's registry lacks — Away's
+            // stand-in for a project the Mac marked "available away" —
+            // used to end the server here, and with it the chat's
+            // permission tool: every Away turn in such a project died at
+            // its first permission check ("MCP tool mcp__nightloom__ask
+            // … not found. Available MCP tools: none"). Serve on with the
+            // project's sessions folder as the scope instead.
+            match registry.find(id) {
+                None => {
+                    eprintln!(
+                        "nightloom mcp: no project with id {id:?} in {}; serving without it",
+                        config.display()
+                    );
+                    (
+                        config.join(PROJECTS_DIR).join(id).join(SESSIONS_DIR),
+                        None,
+                        None,
+                    )
+                }
+                Some(project) => {
+                    is_home = project.source.as_deref() == Some(crate::home::SOURCE);
+                    (
+                        config
+                            .join(PROJECTS_DIR)
+                            .join(&project.id)
+                            .join(SESSIONS_DIR),
+                        Some(project.name.clone()),
+                        // From `config`, not the global store, for the reason the
+                        // sessions path above is.
+                        Some(project.workspace.clone().unwrap_or_else(|| {
+                            config
+                                .join(PROJECTS_DIR)
+                                .join(&project.id)
+                                .join(crate::project::WORKSPACE_DIR)
+                        })),
+                    )
+                }
+            }
         }
         None => (config.join(capture::UNFILED).join(SESSIONS_DIR), None, None),
     };
@@ -1376,12 +1395,19 @@ pub async fn serve(
     }
     let mut tools = match &args.dream {
         Some(dream) => dream_tools(dream),
+        // Item 1345: never a server that fails to start — the chat's
+        // `--permission-prompt-tool` names this server's `ask`, and a
+        // missing server ends the turn at its first permission check.
         None => tools_in_chat(
             &config,
             args.project.as_deref(),
             args.remember,
             args.current_chat().as_deref(),
-        )?,
+        )
+        .unwrap_or_else(|e| {
+            eprintln!("nightloom mcp: serving without the chat tools: {e}");
+            Vec::new()
+        }),
     };
     // A chat that continues another after a hand-off is told where the
     // rest of its conversation is (item 749), beside the tools' own words.
@@ -2459,6 +2485,43 @@ mod tests {
             .unwrap()
             .expect("a reply before EOF");
         serde_json::from_str(&line).unwrap()
+    }
+
+    /// Item 1345: Away serves a project the Mac marked "available away"
+    /// from a stand-in its registry lacks, and passes its id with `--ask`.
+    /// The server ended at start ("no project with id …"), so Claude Code
+    /// had no `mcp__nightloom__ask` and the turn died at its first
+    /// permission check. It must start, and serve `ask`.
+    #[tokio::test]
+    async fn an_unknown_project_still_serves_the_permission_tool() {
+        let (config, _) = fixture("unknown-project");
+        let (client_side, server_side) = tokio::io::duplex(1 << 16);
+        let (sr, sw) = tokio::io::split(server_side);
+        let mut args = ServeArgs::for_project(Some("92cfedde-not-in-registry".into()));
+        args.ask = true;
+        let served = tokio::spawn(async move { serve(config, args, sr, sw).await });
+        let (r, mut w) = tokio::io::split(client_side);
+        let mut lines = BufReader::new(r).lines();
+        send(&mut w, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await;
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(10), lines.next_line())
+            .await
+            .expect("a reply within ten seconds")
+            .unwrap();
+        let Some(line) = reply else {
+            panic!("the server ended at start: {:?}", served.await.unwrap());
+        };
+        let list: Value = serde_json::from_str(&line).unwrap();
+        let names: Vec<&str> = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(
+            names.contains(&crate::agent::ask::PROMPT_TOOL_NAME),
+            "{names:?}"
+        );
+        assert!(names.contains(&"search_chats"), "{names:?}");
     }
 
     /// Item 1267's follow-up: a warm chat's server lists the definitions
