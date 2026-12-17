@@ -187,7 +187,7 @@
   import HapticOver from "./HapticOver.svelte";
   import P2Icon from "./P2Icon.svelte";
   import HomeSources from "./HomeSources.svelte";
-  import { dockBadges, groupChats, loadShell, projectHue, relWhen, saveShell, treeGroups, type PhoneTab } from "./phoneShell";
+  import { chipGroups, dockBadges, groupChats, loadShell, projectHue, relWhen, saveShell, treeGroups, type PhoneTab } from "./phoneShell";
   import { hapticsOn, setHaptics } from "./haptics";
   // Item 800: saved prompts after a `/` in the chat's, an aside's and a job's box.
   import { promptBox, setPhonePrompts } from "./promptBox";
@@ -2517,6 +2517,8 @@
   const drawerOpenness = $derived(dragX !== null ? (dragX + drawerW) / drawerW : drawer ? 1 : 0);
   // Item 1048: the drawer's tree, the Chats tab's groups, and when the dock shows.
   const tree = $derived(treeGroups(projects, recents));
+  // Item 1352 (1): the Chats tab's chips, busiest first, no empty projects.
+  const chips = $derived(chipGroups(tree, shell.chatsFilter));
   const chatGroups = $derived(groupChats(recents, shell.chatsFilter, Date.now()));
   // Item 1065: the dock stays while the drawer opens and leaves with it (`away`, the drawer motion); his 1048 mock.
   const showDock = $derived(home && !!client && sheet === null && !projectsView);
@@ -5260,7 +5262,7 @@
           </header>
           <div class="p2-chips">
             <button class="p2-chip p2-g" class:on={shell.chatsFilter === null} onclick={() => (shell = { ...shell, chatsFilter: null })}>All</button>
-            {#each tree as g (g.pid)}
+            {#each chips as g (g.pid)}
               <button class="p2-chip p2-g p2-h{g.hue}" class:on={shell.chatsFilter === g.pid} onclick={() => (shell = { ...shell, chatsFilter: g.pid })}><span class="p2-pdot"></span>{g.name}</button>
             {/each}
           </div>

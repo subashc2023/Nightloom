@@ -149,6 +149,26 @@ export function treeGroups(projects: readonly ProjectRow[], rows: readonly Recen
   return out;
 }
 
+/**
+ * Item 1352 issue 1: the Chats tab's project chips, busiest first. The tree's registry order put empty projects
+ * (Muton, ARENA 8.0: 0 chats) first and his busy ones (Philosophy, Value Generalization) off screen to the right.
+ * Ordered by each project's newest chat (`rows` come newest first, so a group's first row is its newest), as the
+ * Projects page orders; a project with no chats is left out unless it is the filter he has on.
+ */
+export function chipGroups(groups: readonly TreeGroup[], selected: string | null): TreeGroup[] {
+  const t = (g: TreeGroup): number => {
+    const c = g.chats[0]?.chat;
+    if (!c) return -1;
+    const at = Date.parse(lastActive(c));
+    return Number.isFinite(at) ? at : 0;
+  };
+  return groups
+    .map((g, i) => ({ g, i, t: t(g) }))
+    .filter(({ g }) => g.count > 0 || g.pid === selected)
+    .sort((a, b) => b.t - a.t || a.i - b.i)
+    .map(({ g }) => g);
+}
+
 /** A running task's age on its row (mock phone 1: "3m", "12m", "1h 4m"); empty when unknown. */
 export function elapsedShort(since: number | null | undefined, now: number): string {
   if (!since) return "";
