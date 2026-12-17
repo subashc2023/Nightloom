@@ -17,6 +17,7 @@
 //! | `POST /sync/lease` | `{job, due}`: may the Mac run it (item 781, `sync::lease`) |
 //! | `POST /sync/jobs` | the Mac's away jobs, whole (item 781) |
 //! | `GET /sync/pending/events` | the change strip's events here (item 1315, `sync::pending`) |
+//! | `PUT /sync/layers` | the Mac's practices layer and model instructions (item 1352, `sync::layers`) |
 //!
 //! Every request here marks the Mac as heard from ([`crate::sync::lease::mac_seen`]).
 
@@ -79,6 +80,11 @@ where
         // Item 1044, phase 2: the asides asked on this server.
         .route("/sync/asides", get(aside_outbox))
         .route("/sync/asides/{chat}", get(aside_doc))
+        // Item 1352 (issue 9): the Mac's practices layer and model instructions.
+        .route(
+            "/sync/layers",
+            put(put_layers).layer(DefaultBodyLimit::max(crate::sync::layers::LAYERS_LIMIT)),
+        )
         .route("/sync/lease", post(lease))
         .route(
             "/sync/jobs",
@@ -331,6 +337,17 @@ async fn claim(State(sync): State<Arc<SyncServer>>, Json(req): Json<ClaimRequest
 async fn ack(State(sync): State<Arc<SyncServer>>, Json(req): Json<AckRequest>) -> Response {
     match blocking(move || sync.ack(&req.chats).map_err(io_failure)).await {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(r) => *r,
+    }
+}
+
+async fn put_layers(
+    State(sync): State<Arc<SyncServer>>,
+    Json(body): Json<crate::sync::layers::MacLayers>,
+) -> Response {
+    let state = sync.layout().state();
+    match blocking(move || crate::sync::layers::write(&state, &body).map_err(io_failure)).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(r) => *r,
     }
 }

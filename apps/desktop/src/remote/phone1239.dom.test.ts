@@ -147,7 +147,12 @@ async function placed(distance: number) {
   Object.defineProperty(el, "scrollHeight", { value: 4000, configurable: true });
   Object.defineProperty(el, "clientHeight", { value: 600, configurable: true });
   await new Promise((r) => setTimeout(r, 1000)); // pinToEnd's last pin is at 900 ms
+  // Item 1352 (2): by his hand — 313's keep holds only for a place he scrolled to.
+  el.dispatchEvent(new Event("touchstart"));
   el.scrollTop = 4000 - 600 - distance;
+  el.dispatchEvent(new Event("scroll"));
+  el.dispatchEvent(new Event("touchend"));
+  await new Promise((r) => setTimeout(r, 950)); // his hands' grace (hand.ts) passes before he types
   const to = vi.fn();
   el.scrollTo = to as unknown as typeof el.scrollTo;
   return { el, to };

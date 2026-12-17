@@ -29,6 +29,8 @@ pub mod fork;
 pub mod home_feed;
 /// Item 1179: Home's scan pages, both ways.
 pub mod home_pages;
+// Item 1352 (issue 9): the Mac's practices layer and model instructions, for Away's turns.
+pub mod layers;
 pub mod lease;
 pub mod manifest;
 pub mod mirror;
@@ -326,6 +328,24 @@ impl Client {
             .await
             .map_err(|e| self.unreachable(e))?;
         if resp.status().as_u16() == 409 {
+            return Ok(false);
+        }
+        self.checked(resp).await.map(|_| true)
+    }
+
+    /// `PUT /api/sync/layers` (item 1352, issue 9): the Mac's practices
+    /// layer and model instructions, whole. `Ok(false)` from a server
+    /// before this (its 404): the pass goes on without them.
+    pub async fn put_layers(&self, body: &layers::MacLayers) -> Result<bool, String> {
+        let resp = self
+            .http
+            .put(self.url("layers"))
+            .bearer_auth(&self.token)
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| self.unreachable(e))?;
+        if resp.status().as_u16() == 404 {
             return Ok(false);
         }
         self.checked(resp).await.map(|_| true)

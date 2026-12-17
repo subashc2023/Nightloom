@@ -2150,6 +2150,8 @@
    *  again as the rows settle, until he touches the list. */
   function restoreScroll(p: ScrollPlace) {
     if (p.atEnd) return;
+    // Item 1352 (2): a place he left this chat at is his — 313's rule holds for it.
+    hisPlace = true;
     const gen = ++pinGen;
     const el = scroller;
     let mine = true;
@@ -2619,10 +2621,26 @@
   let pinGen = 0;
   /** Item 1171: his finger on the transcript — the page's own scrolls wait for it (`hand.ts`). */
   const finger = new Hand();
+  /**
+   * Item 1352 (2): whether the view stands where HE scrolled it, not where the page put it. 313's one-screen rule
+   * (`sendLands`) keeps the place on a Send only for his own; a place the page chose — a long reply's start the follow
+   * fell behind on, a re-read that left the foot below — always shows his sent message (orchestrator's decision,
+   * 1352 wave 1; the audit's send 3 and 4 sat ~3,000 px under a view he never moved).
+   */
+  let hisPlace = false;
   $effect(() => {
     const el = scroller;
     if (!el) return;
-    return finger.attach(el);
+    const off = finger.attach(el);
+    // A scroll while his hands are on the list (or its momentum) is his; the page's own, hands off, is not.
+    const mine = () => {
+      if (finger.on(performance.now())) hisPlace = true;
+    };
+    el.addEventListener("scroll", mine, { passive: true });
+    return () => {
+      off();
+      el.removeEventListener("scroll", mine);
+    };
   });
 
   function nearBottom(): boolean {
@@ -2641,6 +2659,7 @@
    */
   function sendLands(): boolean {
     if (!scroller) return true;
+    if (!hisPlace) return true;
     return sendJumps(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight, scroller.clientHeight);
   }
 
@@ -2650,6 +2669,7 @@
     void tick().then(() => {
       // Item 1171: never under his finger, and never a fresh smooth scroll when already there.
       if (!scroller || finger.on(performance.now()) || atEnd(scroller)) return;
+      hisPlace = false;
       scroller.scrollTo({ top: scroller.scrollHeight, behavior: reducedMotion() ? "auto" : "smooth" });
     });
   }
@@ -2660,6 +2680,7 @@
    *  as the rows settle, until he touches the list himself. */
   function pinToEnd() {
     const gen = ++pinGen;
+    hisPlace = false;
     let mine = true;
     const stop = () => (mine = false);
     const el = scroller;
@@ -2752,8 +2773,11 @@
       return;
     }
     setDraft("");
+    // Item 1352 (2): read before anything of his is drawn; a held or queued message shows too (send 3 sat off screen).
+    const shows = sendLands();
     if (link !== "online" || remote.busy) {
       hold(text, attempt.nonce);
+      if (shows) pinToEnd();
       return;
     }
     const project = sendProject;
@@ -2783,6 +2807,7 @@
         note(queuedNote(chatEngineOf(events, remote.engine)));
         // Item 1311: and his message waits under the reply, flown in from the box, as on the Mac.
         midJoin(chatId, text, joinedAt, loggedAt, box);
+        if (shows) pinToEnd();
         return;
       }
       live = emptyTurn();
