@@ -646,6 +646,8 @@ pub(crate) async fn ask_aside(
         // Item 1265g: nothing to compact until its answer; a compaction
         // being written for it is dropped.
         crate::auto_compact_aside::sent(&app, key);
+        // Item 1341: and nothing of it for a relaunch to watch until then.
+        crate::auto_compact_aside::forget_watch(dir);
     }
     // Item 1216e: a pinned aside's helper cards — its own folder only.
     let _pinned_helper_cards = match (&record_dir, target.id(), side.is_some()) {
