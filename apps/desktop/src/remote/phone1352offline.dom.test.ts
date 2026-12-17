@@ -11,7 +11,6 @@ import { HOSTS_KEY } from "./hosts";
 
 let streams: ReadableStreamDefaultController<Uint8Array>[];
 const enc = new TextEncoder();
-const emit = (name: string, data: string) => streams[streams.length - 1]!.enqueue(enc.encode(`event: ${name}\ndata: ${data}\n\n`));
 const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { "Content-Type": "application/json" } });
 
 let token = "";
@@ -132,32 +131,6 @@ async function open() {
   await settle();
 }
 
-async function type(text: string) {
-  const box = q<HTMLTextAreaElement>("textarea[data-kept]")!;
-  box.value = text;
-  box.dispatchEvent(new Event("input", { bubbles: true }));
-  flushSync();
-  q<HTMLButtonElement>("button.send")!.click();
-  await settle();
-}
-
-
-/** Place the list `distance` px above its foot in a view 600 px tall, once the open's own pins are done. */
-async function placed(distance: number) {
-  const el = q("main.chat")!;
-  Object.defineProperty(el, "scrollHeight", { value: 4000, configurable: true });
-  Object.defineProperty(el, "clientHeight", { value: 600, configurable: true });
-  await new Promise((r) => setTimeout(r, 1000)); // pinToEnd's last pin is at 900 ms
-  // Item 1352 (2): by his hand — 313's keep holds only for a place he scrolled to.
-  el.dispatchEvent(new Event("touchstart"));
-  el.scrollTop = 4000 - 600 - distance;
-  el.dispatchEvent(new Event("scroll"));
-  el.dispatchEvent(new Event("touchend"));
-  await new Promise((r) => setTimeout(r, 950)); // his hands' grace (hand.ts) passes before he types
-  const to = vi.fn();
-  el.scrollTo = to as unknown as typeof el.scrollTo;
-  return { el, to };
-}
 
 
 beforeEach(() => {

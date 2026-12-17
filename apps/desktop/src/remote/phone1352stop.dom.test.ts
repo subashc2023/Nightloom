@@ -132,15 +132,6 @@ async function open() {
   await settle();
 }
 
-async function type(text: string) {
-  const box = q<HTMLTextAreaElement>("textarea[data-kept]")!;
-  box.value = text;
-  box.dispatchEvent(new Event("input", { bubbles: true }));
-  flushSync();
-  q<HTMLButtonElement>("button.send")!.click();
-  await settle();
-}
-
 
 /** Place the list `distance` px above its foot in a view 600 px tall, once the open's own pins are done. */
 async function placed(distance: number) {
