@@ -158,13 +158,26 @@ export interface Background<Segment = unknown, Approval = unknown> extends Parke
 
 /**
  * Item 1334: the chat's log with what the window holds past it — its own messages the log has not written yet
- * (a send off screen is shown before its line lands). A message already in the log's last lines is not drawn twice.
+ * (a send off screen is shown before its line lands). A message already in the log is not drawn twice.
+ *
+ * Review (2026-12-16): ~~a message whose text is in the log's last 8 lines~~ hid a repeated identical message (a
+ * second "continue") and an attachment-only one (empty text) until the turn's end. Log lines carry no id, so the
+ * match is the message's own moment: the log's line for a message is written when the backend takes it, at or after
+ * the window stamped it (same clock; `SKEW_MS` for rounding). An earlier identical message is older than that and
+ * does not match. A stamp that cannot be read falls back to the text in the log's last line of his.
  */
-export function underLog<E extends { event: string; text?: string }>(log: readonly E[], shown: readonly E[]): E[] {
-  const tail = log.slice(-8);
-  const extra = shown.filter(
-    (e) => e.event === "user_message" && !tail.some((l) => l.event === "user_message" && l.text === e.text),
-  );
+const SKEW_MS = 2_000;
+export function underLog<E extends { event: string; text?: string; at?: string }>(log: readonly E[], shown: readonly E[]): E[] {
+  const users = log.filter((l) => l.event === "user_message");
+  const written = (e: E): boolean => {
+    const at = e.at ? Date.parse(e.at) : NaN;
+    if (Number.isNaN(at)) return users.at(-1)?.text === e.text;
+    return users.some((l) => {
+      const lat = l.at ? Date.parse(l.at) : NaN;
+      return (l.text ?? "") === (e.text ?? "") && !Number.isNaN(lat) && lat >= at - SKEW_MS;
+    });
+  };
+  const extra = shown.filter((e) => e.event === "user_message" && !written(e));
   return [...log, ...extra];
 }
 

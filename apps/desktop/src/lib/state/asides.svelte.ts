@@ -3,6 +3,7 @@ import { asideSignedOut } from "../replyFooter";
 import { limitLine } from "../pickerGroups";
 import type { AsideSize } from "../asideFit";
 import * as api from "../api";
+import { underLog } from "../browse";
 import { offReason } from "../engineCaps";
 import { noteChatProject } from "../handoff.svelte";
 import type { AsideFold, FoldRecord } from "../asideFold";
@@ -360,6 +361,14 @@ export function asideHost(a: Aside | null, named: string | null = null): AsideHo
 export async function asideHostEvents(h: AsideHost): Promise<{ events: SessionEvent[]; busy: boolean }> {
   if (h.open || !h.chat) return { events: app.events, busy: app.busy };
   const bg = app.background[h.chat];
+  // Item 1334 (review): a record sent off screen whose log was never read is the message alone — read the log now.
+  if (bg?.logPending) {
+    try {
+      return { events: underLog(await api.peekSession(h.chat), bg.events), busy: bg.live !== null };
+    } catch {
+      // not readable here: the record as it stands
+    }
+  }
   if (bg) return { events: bg.events, busy: bg.live !== null };
   const kept = app.paneLogs[h.chat];
   if (kept) return { events: kept, busy: false };

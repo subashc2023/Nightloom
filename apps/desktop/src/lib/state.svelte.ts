@@ -192,7 +192,7 @@ import { subagentRow, upsertSubagentRow, subagentRunning, findCall, applyToSegme
 import { resumes, showResume, armResumes, liveText, homeFor, noteTurnLimit, readIdle, approvalWaits, bannerChat, notifyTurnEnded, notifyEnd, clearResumes, limitWakeDue, resumeAfterLimit } from "./state/resumes.svelte";
 import { pendingChatKey, clearPendingThread, bindPendingThread, showBoundChat, defaultKind, firstTurnChat, chatMode, chatKind, bornKind, declaredKind, kindSwitchCost, switchChatKind, kindWorkspace, adoptCreatedChat, chatFolders, setChatFolders, chatThread, setChatThread, startPendingChat, moveChatToThread, backToNewChat, pendingThreadDeleted, writePendingThread, newChatInThread, createThread, refreshThreadFlags, promoteThreadText, setProjectFolders, kindLabel, KIND_LINES, newChatSelected, threadPlusSelected, chatSelected, threadSelected, newChatLabel, MODE_LINES, MODE_GLYPH } from "./state/threads.svelte";
 import { usable, autoConnect, chatChoice, saveChatChoices, adoptChatRules, windowFromInit, applyDraft, useEngine, subagentRules, RULES_DEBOUNCE_MS, setOpenChatRules, useDefaultRules, setDefaultRules, sendHeld, APPLY_DEBOUNCE_MS, applyTimer, scheduleApply, lastSent, sentKey, restoreChatChoice, applyAgentDraft, filesChangedGen, filesSeenGen, projectFilesChanged, closePrompts, usePrompt, storePrompt, deletePrompt, refreshProviders, refreshSearchBackends, fetchModels, setPrefs } from "./state/connection.svelte";
-import { bgTurns, backgroundTurnOf, backgroundName, whereItRuns, openRunningChat, turnsRunning, canDeleteChat, keepPaneLog, refreshPaneLog, providerElsewhere, providerElsewhereName, providerDrains, canLeaveProject, openWaiting, waitingChatName, liveChats, connectionWindowFor, chatRuns, runningWork, openRun, paneChat, loadPaneLog, browseFree, registerProviderDrain, registerRunDrain, runDrainNow, turnChatRef, canLeaveRunning, type LiveChat } from "./state/running.svelte";
+import { bgTurns, backgroundTurnOf, backgroundName, whereItRuns, openRunningChat, shownPaneChats, turnsRunning, canDeleteChat, keepPaneLog, refreshPaneLog, providerElsewhere, providerElsewhereName, providerDrains, canLeaveProject, openWaiting, waitingChatName, liveChats, connectionWindowFor, chatRuns, runningWork, openRun, paneChat, loadPaneLog, browseFree, registerProviderDrain, registerRunDrain, runDrainNow, turnChatRef, canLeaveRunning, type LiveChat } from "./state/running.svelte";
 import { stillRunningAsked, injectIntoTurn, nudgeInjects, openChatKey, takeQueuedFor, injectLater, retryInjects, handWhy, handKey, handReason, RETRY_HAND_MS, replyToPending, turnOwnsKey, takeQueued, sendNowRow, slipRow, sendNowPlan, stopSend, stopSendFor, takeStopSend, frontQueued, stopAndSendRow, sendNowAny, agentsBeside, asideSendNow, registerAsideSendNow, type HandReason, type SendNowPlan } from "./state/queue.svelte";
 import { peekNew, viewMark, sameView, adoptOpen, settleTurnView, openSession, compactSession, deleteSession, moveSession, remoteSend, remoteNewChat } from "./state/sessions.svelte";
 import { loadLastProject, loadLastProjectName, saveLastProject, loadDreamPrefs, loadPalette, loadLayout, viewport, loadReadPages, DREAM_ENGINE, DREAM_PREFS_VERSION, parseDreamPrefs, saveDreamPrefs, PALETTES, applyPalette, setPalette, SIDEBAR_MIN, SIDEBAR_MAX, toggleSidebar, sidebarColumn, SIDEBAR_SHARE, fitSidebar, sidebarShown, setSidebarWidth, paneWidth, setPaneWidth, READ_KEY, type Palette, type DreamPrefs, type Layout } from "./state/prefs.svelte";
@@ -1975,7 +1975,10 @@ async function readLogUnder(id: string, turn: TurnCtx): Promise<void> {
   } catch {
     // refused while its turn runs: the disk read below
   }
-  if (log.length === 0) {
+  // Review (perf): the disk read parses and ships the whole log (3.8 MB for PoC 7) — only when a pane shows the
+  // chat now. Otherwise the record stays `logPending` and is read where it is looked at: `attach` (he opens it),
+  // `asideHostEvents` (an aside asks of it).
+  if (log.length === 0 && shownPaneChats().has(id)) {
     try {
       log = (await api.peekSession(id)) ?? [];
     } catch {
@@ -2189,10 +2192,15 @@ export async function attach(id: string): Promise<void> {
     app.error = null;
     app.suggestion = null;
     leaveNote();
+    const shown = app.events;
     const read = await refocus(id);
     // Item 1334: its log never went under the message (the read raced its turn): this open's read does, so the
-    // chat comes back with its history, never the message alone under its birth banner.
-    if (b.logPending && read && read.length > 0 && app.activeSessionId === id) app.events = underLog(read, app.events);
+    // chat comes back with its history, never the message alone under its birth banner. Only onto what this
+    // attach put on screen: a read that lands after anything changed the events (a new send, the turn's end
+    // re-sync, another chat opened) is dropped — that change has its own copy.
+    if (b.logPending && read && read.length > 0 && app.activeSessionId === id && app.events === shown) {
+      app.events = underLog(read, app.events);
+    }
     return false;
   });
   // Ended, or in another project now: opened as any chat is.
