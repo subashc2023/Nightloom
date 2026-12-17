@@ -1990,6 +1990,13 @@
     });
     // Item 1042: the network is back — a stream cut by it is opened again.
     window.addEventListener("online", () => catchUp());
+    // Item 1352 (10): the browser knows the network went — the header says so at once (~~"connected" until the
+    // event stream ended, which a cut network can leave open~~); the stream goes, and `online` opens it again.
+    window.addEventListener("offline", () => {
+      if (link === "off") return;
+      link = "offline";
+      abort?.abort();
+    });
     const clock = setInterval(() => (now = Date.now()), 15000);
     // The phone's own light or dark decides which (blocker 577): read here
     // rather than by a media query, so the palette blocks key on one
