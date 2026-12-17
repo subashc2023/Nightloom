@@ -595,6 +595,10 @@ struct AsideEnd {
     segs: Option<Vec<serde_json::Value>>,
     /// Item 1265: how it was pinned, and the thread's pin after it.
     pinned: Option<AsidePinned>,
+    /// Item 1320: its stream ended before its result, and why (Claude
+    /// Code's `cut_off`, as the Mac aside's `AsideResult.cut_off`): the
+    /// phone's sheet says "cut off · <why>" under what arrived.
+    cut_off: Option<String>,
 }
 
 /// Item 1265: a pinned exchange's outcome for its thread, its record and
@@ -1974,6 +1978,7 @@ impl ServeHost {
                         plan.req.base_tokens.unwrap_or(0),
                     );
                 }
+                let cut_off = outcome.cut_off.clone().filter(|_| !cancelled);
                 AsideEnd {
                     segs: segs.finish(&answer),
                     answer,
@@ -1982,6 +1987,7 @@ impl ServeHost {
                     ms: 0,
                     outcome: Some(outcome),
                     pinned: Some(pinned),
+                    cut_off,
                 }
             }
         }
@@ -2027,6 +2033,8 @@ impl ServeHost {
                     // A stop is its own mark; the card shows what had arrived.
                     t.error = end.error.clone().filter(|_| !end.cancelled);
                     t.cancelled = end.cancelled;
+                    // Item 1320: kept, so a reload's rows say it too.
+                    t.cut_off = end.cut_off.clone();
                     t.asking = None;
                     t.at = Some(now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
                     t.ms = Some(end.ms);
@@ -2108,6 +2116,10 @@ impl ServeHost {
         // Item 1312: the limit card, with when this server continues it.
         if let (Some(l), Some(obj)) = (limit, event.as_object_mut()) {
             obj.insert("limit".into(), l);
+        }
+        // Item 1320: cut off before its result — the phone's note under it.
+        if let (Some(why), Some(obj)) = (&end.cut_off, event.as_object_mut()) {
+            obj.insert("cut_off".into(), serde_json::json!(why));
         }
         if let (Some(o), Some(obj)) = (&end.outcome, event.as_object_mut()) {
             if let Some(m) = &o.model {
@@ -4451,6 +4463,9 @@ reply)
 later)
   say "<continue-later>run 4 next</continue-later>"
   done_ "<continue-later>run 4 next</continue-later>"
+  ;;
+cut)
+  say "half an answer"
   ;;
 limit)
   R="$(cat "$D/resets")"
@@ -7035,8 +7050,25 @@ mod aside_away_tests {
         assert_eq!(second.thread, first.thread);
         let (end, _) = ended(&mut rx, second.seq.unwrap()).await;
         assert_eq!(end["kind"], "done", "{end}");
+        assert!(end.get("cut_off").is_none(), "{end}");
         assert!(kept().iter().all(|e| e.chat != chat));
         assert!(!host.aside_resume_waiting());
+
+        // Item 1320: output that ends before its result — the phone's
+        // sheet is told why, under what arrived.
+        mode("cut");
+        let cut = host
+            .aside(&chat, ask("cut short", Some(first.thread)))
+            .await
+            .unwrap();
+        let (end, _) = ended(&mut rx, cut.seq.unwrap()).await;
+        assert_eq!(end["answer"], "half an answer", "{end}");
+        assert!(
+            end["cut_off"]
+                .as_str()
+                .is_some_and(|w| w.contains("ended before the reply finished")),
+            "{end}"
+        );
 
         // The usage limit: an entry timed for the reset, on the phone's card.
         mode("limit");

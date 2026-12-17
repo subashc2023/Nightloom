@@ -271,9 +271,17 @@ pub fn cap_cut(stop_reason: &str) -> Option<String> {
 }
 
 /// Item 1318: whether a failed prompt's words say its connection dropped
-/// (Node's fetch and socket errors, which the CLI runs on) rather than the
-/// request being refused — what, after part of a reply, is a cut-off.
-/// Inferred from Node's own messages, not from a recorded Antigravity run.
+/// rather than the request being refused — what, after part of a reply, is
+/// a cut-off. ~~(Node's fetch and socket errors, which the CLI runs on)~~
+/// (struck 2026-12-16, item 1320: `agy` 1.x is a Go binary — its build
+/// string reads `go1.28` — with a gRPC client, so Node's words cannot come
+/// from it; they are kept, harmless.) Item 1320 adds Go's and gRPC's own
+/// words, each found in the installed binary's strings (`strings` on
+/// `~/.local/bin/agy`, 2026-12-16): "connection reset by peer", "unexpected
+/// EOF", "i/o timeout", "transport is closing", "error reading from
+/// server", "stream terminated by RST_STREAM", "connection error". Which of
+/// them reaches ACP's error message is still inferred: no recorded run has
+/// dropped its connection (none in `~/.gemini/antigravity-cli/log`).
 pub fn network_cut(message: &str) -> bool {
     let m = message.to_ascii_lowercase();
     [
@@ -285,6 +293,13 @@ pub fn network_cut(message: &str) -> bool {
         "network",
         "stream disconnected",
         "premature close",
+        "connection reset by peer",
+        "unexpected eof",
+        "i/o timeout",
+        "transport is closing",
+        "error reading from server",
+        "rst_stream",
+        "connection error",
     ]
     .iter()
     .any(|w| m.contains(w))
@@ -303,6 +318,17 @@ mod tests {
         }
         assert!(network_cut("TypeError: fetch failed"));
         assert!(network_cut("read ECONNRESET"));
+        // Item 1320: Go's and gRPC's words, as the Go binary has them.
+        assert!(network_cut(
+            "rpc error: code = Unavailable desc = error reading from server: read tcp 10.0.0.2:5->1.2.3.4:443: read: connection reset by peer"
+        ));
+        assert!(network_cut("unexpected EOF"));
+        assert!(network_cut(
+            "stream terminated by RST_STREAM with error code: INTERNAL_ERROR"
+        ));
+        assert!(!network_cut(
+            "rpc error: code = InvalidArgument desc = bad schema"
+        ));
         assert!(!network_cut("Invalid argument: model not found"));
     }
 

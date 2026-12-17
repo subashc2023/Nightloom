@@ -419,6 +419,7 @@ mod tests {
             at_ms: at,
             listed: true,
             segs: None,
+            cut_off: None,
         };
         let thread = |turns| crate::aside_store::ViewThread {
             number: 1,

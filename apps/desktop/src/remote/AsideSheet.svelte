@@ -291,6 +291,8 @@
         </div>
       {:else if aside.state === "failed" && !(aside.limit && limitCard)}<p class="as-problem">{aside.error ?? "The aside failed."}</p>{/if}
       {#if limitCard && aside.limit && !asking}{@render limitCard()}{/if}
+      <!-- Item 1320: its stream ended before its result — the Mac aside's and the chat's "cut off · <why>". -->
+      {#if aside.cutOff && aside.state === "done" && !asking}<p class="as-cut" data-aside-cut>cut off · {aside.cutOff}</p>{/if}
       <!-- Item 1265: where a pinned aside branched, when it matters. -->
       {#if aside.midTurn}<p class="as-tip" data-aside-tip="mid-turn">{MID_TURN_TIP}</p>{/if}
       {#if aside.notice}<p class="as-tip" data-aside-tip="notice">{aside.notice}</p>{/if}
@@ -369,6 +371,7 @@
           {#if sentChips}{@render sentChips(sentOf(p.tools ?? []))}{/if}
           {#if gsheetCards}{@render gsheetCards(p.tools ?? [])}{/if}
           {#if changes}{@render changes(turnChanges(p.tools ?? []), `aside-past:${chat}:${i}`)}{/if}
+          {#if p.cutOff}<p class="as-cut" data-aside-cut>cut off · {p.cutOff}</p>{/if}
           <div class="as-actions">
             {#if asideReplyLine(p.figures)}<span class="as-line" data-aside-line>{asideReplyLine(p.figures)}</span>{/if}
             <span class="as-grow"></span>
@@ -477,6 +480,13 @@
     font-size: 14px;
     color: var(--failed);
     margin: 0;
+  }
+  /* Item 1320: the chat footer's stop note (.meta.stopped): small, the failed colour, wrapped. */
+  .as-cut {
+    font-size: 12px;
+    color: var(--failed);
+    margin: 0;
+    overflow-wrap: anywhere;
   }
   .as-card {
     background: var(--paper);

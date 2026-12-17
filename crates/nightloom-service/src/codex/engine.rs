@@ -1286,6 +1286,15 @@ pub(super) async fn turn(
                     failure = Some((message.clone(), false));
                     format!("error: {message}")
                 }
+                // Item 1320: the model's output cap ended it (Codex's
+                // `response.incomplete`, `max_output_tokens`) — a cut-off
+                // whenever it comes; before a word, the stand-in says why.
+                ErrorKind::Other if translate::cap_cut(&error).is_some() => {
+                    let why = translate::cap_cut(&error).unwrap_or_default();
+                    let reason = format!("cut off: {why}");
+                    cut = Some(why);
+                    reason
+                }
                 ErrorKind::Other if mid_reply && translate::stream_cut(&error) => {
                     cut = Some(message.clone());
                     format!("cut off: {message}")
@@ -2443,6 +2452,64 @@ mod tests {
             Some("cut off: stream disconnected before completion")
         );
         assert!(out.notices.iter().any(|n| n.starts_with("cut off — ")));
+    }
+
+    /// Item 1320: a reply the model's output cap ended (`max_output_tokens`,
+    /// as 0.173.0 words it) is cut off, its words kept; with no words yet,
+    /// the stand-in says why.
+    #[tokio::test]
+    async fn an_output_capped_reply_says_cut_off() {
+        let fake = Fake::new("capped");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let mut session = Session::new();
+        let cancel = CancellationToken::new();
+        let (out, _) = run(&engine, &mut session, "hello", &cancel, &allow()).await;
+        assert!(!out.is_error && !out.interrupted, "{:?}", out.stop_reason);
+        let reason = out.stop_reason.unwrap();
+        assert!(
+            reason.starts_with("cut off: ") && reason.contains("max_output_tokens"),
+            "{reason}"
+        );
+        assert_eq!(said(&session), "Half a");
+        assert_eq!(
+            replies(&session).last().unwrap().1.as_deref(),
+            Some(reason.as_str())
+        );
+        assert!(out.notices.iter().any(|n| n.starts_with("cut off — ")));
+
+        let fake = Fake::new("capped_empty");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let mut session = Session::new();
+        let (out, _) = run(&engine, &mut session, "hello", &cancel, &allow()).await;
+        assert!(!out.is_error, "{:?}", out.stop_reason);
+        assert!(out.stop_reason.unwrap().starts_with("cut off: "));
+        assert!(
+            said(&session).starts_with(nightloom_core::NO_REPLY_PREFIX)
+                && said(&session).contains("max_output_tokens"),
+            "{}",
+            said(&session)
+        );
+    }
+
+    /// Item 1320: the server gone while a command runs — the call gets its
+    /// supplied result, and the reply still ends "cut off", not `tool_use`.
+    #[tokio::test]
+    async fn a_reply_cut_during_a_command_still_says_cut_off() {
+        let fake = Fake::new("die_in_tool");
+        let engine = CodexEngine::new(spec(&fake, false));
+        let mut session = Session::new();
+        let cancel = CancellationToken::new();
+        let (out, _) = run(&engine, &mut session, "hello", &cancel, &allow()).await;
+        assert!(!out.is_error && !out.interrupted, "{:?}", out.stop_reason);
+        let reason = out.stop_reason.unwrap();
+        assert!(reason.starts_with("cut off: "), "{reason}");
+        let logged = replies(&session);
+        assert!(matches!(
+            logged.last().unwrap().0.as_slice(),
+            [ContentBlock::ToolUse { id, .. }] if id == "cmd_1"
+        ));
+        assert_eq!(logged.last().unwrap().1.as_deref(), Some(reason.as_str()));
+        assert_eq!(results(&session).len(), 1, "the open call is closed");
     }
 
     /// Item 1318: a refusal after part of a reply (not a dropped stream)

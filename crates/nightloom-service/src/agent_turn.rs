@@ -2532,6 +2532,31 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"num_turns":
         assert!(reason.unwrap().starts_with("error: "));
     }
 
+    /// Item 1320: Claude Code's output ending while a call is open — the
+    /// reply holding the call still ends "cut off: <why>" (it was logged
+    /// `tool_use`, and the footer lost the note), and the call gets its
+    /// supplied result.
+    #[tokio::test]
+    async fn a_reply_cut_during_a_call_still_says_cut_off() {
+        let body = r##"#!/bin/sh
+printf '%s\n' '{"type":"system","subtype":"init","cwd":"x","tools":[],"mcp_servers":[],"model":"claude-haiku-4-5","permissionMode":"default","session_id":"s-1"}'
+printf '%s\n' '{"type":"assistant","message":{"id":"m1","model":"claude-haiku-4-5","role":"assistant","stop_reason":null,"usage":{"input_tokens":0,"output_tokens":0},"content":[{"type":"text","text":"Running it."},{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"sleep 60"}}]},"parent_tool_use_id":null,"session_id":"s-1"}'
+"##;
+        let events = one_turn(body, None).await;
+        let (text, reason) = reply_after_his(&events).expect("a reply under his message");
+        assert_eq!(text, "Running it.");
+        assert!(
+            reason
+                .as_deref()
+                .is_some_and(|r| r.starts_with("cut off: ")),
+            "{reason:?}"
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEvent::ToolResult { tool_use_id, is_error: true, .. } if tool_use_id == "toolu_1"
+        )));
+    }
+
     /// Backlog 361: a turn that answered gets no second, empty-handed reply.
     #[tokio::test]
     async fn a_turn_that_answered_gets_no_extra_reply() {

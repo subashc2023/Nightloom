@@ -18,7 +18,7 @@ FAKE_GEMINI_DIR holds `scenario` (what the next prompt does), `calls.jsonl`
 (every line received, a {"pid"} per process, a {"decision"} per permission
 answered) and `sessions.txt` (sessions that survive a restart).
 
-Scenarios: text, tool, approve, ask (item 1176), hang, deaf, signed-out, quota, exit, slow,
+Scenarios: text, tool, approve, ask (item 1176), hang, deaf, signed-out, quota, exit, exit_in_tool, slow,
 silent-seat (item 1181), steer (a second session/prompt mid-turn steers it; flag `refuse-steer`
 refuses it instead). Flag `no-image` turns image prompts off.
 `--version` prints a version; `models` prints slugs.
@@ -235,6 +235,12 @@ def prompt(msg):
             next_msg()
     elif sc == "exit":
         chunk(sid, "Half a")
+        sys.exit(3)
+    elif sc == "exit_in_tool":
+        # Item 1320: the server gone while a command runs.
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "sleep 60",
+                     "kind": "execute", "status": "in_progress", "rawInput": {"command": "sleep 60"}})
+        time.sleep(0.2)
         sys.exit(3)
     elif sc == "max_tokens":
         # Item 1318: ACP's token cap, after part of a reply.

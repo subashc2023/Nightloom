@@ -516,6 +516,8 @@ export interface Aside {
   limit?: LimitPauseWire;
   /** Item 1297c: Continue was pressed here before the reset and the Mac holds it for then (ms epoch). */
   limitSet?: number | null;
+  /** Item 1320: its stream ended before its result, and why — "cut off · <why>" under it, as the Mac's aside says. */
+  cutOff?: string;
 }
 
 /** Item 1297c: an aside answer's figures, as the host's end event carries them (all optional). */
@@ -597,7 +599,7 @@ export type AsideEvent =
   | { kind: "delta"; seq: number; text: string }
   /** Item 1201: a call, its result or a subagent's call, as the chat's turn events. */
   | { kind: "turn"; seq: number; event: TurnEvent }
-  | { kind: "done"; seq: number; answer: string | null; error: string | null; cancelled: boolean; segs?: unknown; notice?: string | null; midTurn?: boolean; figures?: AsideFigures; limit?: LimitPauseWire };
+  | { kind: "done"; seq: number; answer: string | null; error: string | null; cancelled: boolean; segs?: unknown; notice?: string | null; midTurn?: boolean; figures?: AsideFigures; limit?: LimitPauseWire; cutOff?: string };
 // (An `error` event — `{kind: "error", seq, error, answer, cancelled}` — is
 // read as a `done` with its `error` set.)
 
@@ -750,6 +752,8 @@ export function parseAsideEvent(data: string): AsideEvent | null {
         const l = v.cancelled !== true ? asideLimitOf(v.limit) : undefined;
         return l ? { limit: l } : {};
       })(),
+      // Item 1320: cut off before its result, and why.
+      ...(v.cancelled !== true && typeof v.cut_off === "string" && v.cut_off.trim() ? { cutOff: v.cut_off } : {}),
     };
   return null;
 }
@@ -793,6 +797,7 @@ export function foldAside(a: Aside, ev: AsideEvent): Aside {
     // without one — the Mac tells some twice — keeps it).
     ...(ev.figures ? { figures: { ...a.figures, ...ev.figures } } : {}),
     ...(ev.limit ? { limit: ev.limit } : {}),
+    ...(ev.cutOff ? { cutOff: ev.cutOff } : {}),
   };
   if (ev.cancelled) return { ...a, ...t, answer, state: "failed", error: "Stopped — what had arrived is kept." };
   // Item 1296: signed out — the CLI's sentence once, in the notice; not as the answer too.
@@ -925,7 +930,12 @@ export interface AsideThread {
   open: boolean;
   name?: string | null;
   quote?: string | null;
-  turns: { seq: number | null; question: string; answer: string; error?: string | null; cancelled?: boolean; asking?: boolean; segs?: unknown; figures?: AsideFigures }[];
+  turns: { seq: number | null; question: string; answer: string; error?: string | null; cancelled?: boolean; asking?: boolean; segs?: unknown; figures?: AsideFigures; cutOff?: string }[];
+}
+
+/** Item 1320: a row's cut-off why (`cut_off`), none on a stopped or failed one. */
+export function rowCut(r: Pick<AsideRow, "cut_off" | "cancelled" | "error">): string | undefined {
+  return !r.cancelled && !r.error && typeof r.cut_off === "string" && r.cut_off.trim() ? r.cut_off : undefined;
 }
 
 /** Item 1292: one pending change (the Mac window's `PendingRow`). */
@@ -954,6 +964,8 @@ export interface PastAside {
   joined?: JoinedRow[];
   /** Item 1297c: its figures, for the reply line under it (rows from a host before 1297c carry none). */
   figures?: AsideFigures;
+  /** Item 1320: cut off before its result, and why. */
+  cutOff?: string;
 }
 
 /** One row of the flat list 2A serves (current version): Past threads
@@ -985,6 +997,8 @@ export interface AsideRow {
   helpers?: AsideFigures["helpers"];
   /** Full review should-fix 2: the open thread's last exchange the usage limit stopped (the end event's shape). */
   limit?: unknown;
+  /** Item 1320: cut off before its result, and why (a host before 1320 sends none). */
+  cut_off?: string | null;
 }
 
 /**
@@ -1017,6 +1031,7 @@ export function limitedFromList(chat: string, list: (AsideThread | AsideRow)[]):
     mac: true,
     ...(tools.length > 0 ? { tools } : {}),
     ...(figures ? { figures } : {}),
+    ...(rowCut(newest) ? { cutOff: rowCut(newest)! } : {}),
     limit,
   };
 }
@@ -1042,6 +1057,7 @@ export function pastAsides(list: (AsideThread | AsideRow)[], skip: number | null
               asking: (x as AsideRow).asking,
               segs: (x as AsideRow).segs,
               figures: asideFiguresOf(x as unknown as Record<string, unknown>),
+              ...(rowCut(x as AsideRow) ? { cutOff: rowCut(x as AsideRow) } : {}),
             },
           ],
         },
@@ -1055,7 +1071,7 @@ export function pastAsides(list: (AsideThread | AsideRow)[], skip: number | null
       const answer = turn.answer || turn.error || "";
       const tools = turn.answer ? segsTools(turn.segs, turn.answer) : [];
       const joined = segsJoined(turn.segs, turn.answer ?? "");
-      out.push({ seq: turn.seq, question: turn.question, answer, thread: label, ...(tools.length > 0 ? { tools } : {}), ...(joined.length > 0 ? { joined } : {}), ...(turn.figures ? { figures: turn.figures } : {}) });
+      out.push({ seq: turn.seq, question: turn.question, answer, thread: label, ...(tools.length > 0 ? { tools } : {}), ...(joined.length > 0 ? { joined } : {}), ...(turn.figures ? { figures: turn.figures } : {}), ...(turn.cutOff ? { cutOff: turn.cutOff } : {}) });
     }
   });
   return out.reverse();

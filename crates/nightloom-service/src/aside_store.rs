@@ -322,6 +322,8 @@ pub fn rows_with_away(
                 "at": at,
                 // Item 1201: its thinking and calls, for the phone's rows.
                 "segs": t.get("segs").filter(|v| v.is_array()),
+                // Item 1320: cut off before its result, and why.
+                "cut_off": str_of(t.get("cutOff")),
             }));
         }
     }
@@ -345,6 +347,7 @@ pub fn rows_with_away(
                 "asking": asking,
                 "at": null,
                 "segs": t.segs,
+                "cut_off": t.cut_off,
             }));
         }
     }
@@ -673,6 +676,10 @@ pub struct AwayTurn {
     pub error: Option<String>,
     #[serde(default)]
     pub cancelled: bool,
+    /// Item 1320: its stream ended before its result, and why (the
+    /// window's stored `cutOff`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_off: Option<String>,
     /// Answering now: the id of the server process that runs it
     /// ([`boot_id`]). One left by a process that has since ended reads as
     /// stopped ([`AwayTurn::is_asking`]).
@@ -896,6 +903,8 @@ pub struct ViewTurn {
     pub listed: bool,
     /// Item 1201: its thinking and calls (`segs`, the stored shape).
     pub segs: Option<serde_json::Value>,
+    /// Item 1320: cut off before its result, and why (`cutOff`).
+    pub cut_off: Option<String>,
 }
 
 /// Item 1272: what a stopped exchange with no text carries as its answer
@@ -1017,6 +1026,7 @@ pub fn open_view(mac: Option<&serde_json::Value>, away: &AwayDoc) -> Vec<ViewThr
         at_ms: iso_ms(t.at.as_deref()),
         listed,
         segs: t.segs.clone().map(serde_json::Value::Array),
+        cut_off: t.cut_off.clone(),
     };
     let mut out: Vec<ViewThread> = Vec::new();
     let mut attached: std::collections::HashSet<&str> = std::collections::HashSet::new();
@@ -1043,6 +1053,7 @@ pub fn open_view(mac: Option<&serde_json::Value>, away: &AwayDoc) -> Vec<ViewThr
                 at_ms: iso_ms(t.get("at").and_then(Value::as_str)),
                 listed: true,
                 segs: t.get("segs").filter(|v| v.is_array()).cloned(),
+                cut_off: str_of(t.get("cutOff")),
             })
             .collect();
         let mut away_key = key.clone();
@@ -1608,6 +1619,7 @@ mod tests {
             at_ms: None,
             listed: true,
             segs: None,
+            cut_off: None,
         };
         let thread = ViewThread {
             number: 1,
@@ -1880,6 +1892,46 @@ mod tests {
             (json!(true), json!(7))
         );
         assert!(composer_thread(&open_view(Some(&mac), &away)).is_some_and(|t| t.number == 2));
+    }
+
+    /// Item 1320: a cut-off exchange's why reaches the phone's rows — the
+    /// Mac's (its stored `cutOff`, past and open) and the server's own.
+    #[test]
+    fn a_cut_off_exchange_says_so_in_the_rows() {
+        let mac = json!({"v": 1, "past": [
+            {"key": "p1", "closedAt": 5, "thread": {"quote": null, "turns": [
+                {"question": "closed", "answer": "Half", "error": null, "cancelled": false, "cutOff": "dropped"}]}}
+        ], "open": [
+            {"quote": null, "uid": "u1", "turns": [
+                {"question": "m1", "answer": "Half", "error": null, "cancelled": false, "cutOff": "capped"},
+                {"question": "m2", "answer": "whole", "error": null, "cancelled": false}]}
+        ]});
+        let mut away = AwayDoc::new("chat");
+        away.threads.push(AwayThread {
+            key: "k1".into(),
+            turns: vec![AwayTurn {
+                cut_off: Some("gone".into()),
+                ..away_turn("t1", "own", "Half")
+            }],
+            ..AwayThread::default()
+        });
+        let rows = rows_with_away(Some(&mac), &away, &Default::default());
+        let cuts: Vec<(&str, Option<&str>)> = rows
+            .iter()
+            .map(|r| (r["question"].as_str().unwrap(), r["cut_off"].as_str()))
+            .collect();
+        assert_eq!(
+            cuts,
+            [
+                ("closed", Some("dropped")),
+                ("m1", Some("capped")),
+                ("m2", None),
+                ("own", Some("gone")),
+            ]
+        );
+        // Stored as the window's own field name.
+        let stored = serde_json::to_value(&away.threads[0].turns[0]).unwrap();
+        assert_eq!(stored["cutOff"], "gone");
     }
 
     /// The words sent are the window's (`asideQuote.ts`), line for line.

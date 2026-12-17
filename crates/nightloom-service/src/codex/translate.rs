@@ -318,6 +318,28 @@ pub fn stream_cut(error: &Value) -> bool {
             .is_some_and(|m| m.to_ascii_lowercase().contains("stream disconnected"))
 }
 
+/// Item 1320: a failed turn's `error` that says the model's output cap ended
+/// the reply, in his words; `None` for any other failure. Read from the
+/// openai/codex source at the installed version's tag, rust-v0.173.0
+/// (external): a Responses `response.incomplete` whose
+/// `incomplete_details.reason` is not `content_filter` or `interrupted`
+/// becomes `ResponseIncompleteError` (`codex-api/src/sse/responses.rs`),
+/// displayed "Incomplete response returned, reason: <reason>"
+/// (`protocol/src/error.rs`), never retried, and sent as the turn's error
+/// with `codexErrorInfo` `other` (`to_codex_protocol_error`'s fallback).
+/// The binary carries the same words (`strings` on 0.173.0). Only
+/// `max_output_tokens` is a cap; any other reason stays an error.
+pub fn cap_cut(error: &Value) -> Option<String> {
+    let message = text(error, "message")?;
+    let reason = message
+        .split("Incomplete response returned, reason: ")
+        .nth(1)?
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .next()?;
+    (reason == "max_output_tokens")
+        .then(|| "the reply reached the model's output limit (max_output_tokens)".to_string())
+}
+
 /// When the limit that was hit resets (Unix seconds), from
 /// `account/rateLimits/read`'s answer or an `account/rateLimits/updated`:
 /// the window that is used up if one says so, else the primary one's.
@@ -421,6 +443,21 @@ mod tests {
                 "{word}"
             );
         }
+    }
+
+    /// Item 1320: the words Codex 0.173.0 sends for a token-capped reply.
+    #[test]
+    fn an_output_capped_reply_is_told_from_other_incomplete_ones() {
+        let capped = json!({"message": "Incomplete response returned, reason: max_output_tokens",
+            "codexErrorInfo": "other", "additionalDetails": null});
+        assert!(cap_cut(&capped).unwrap().contains("max_output_tokens"));
+        let other = json!({"message": "Incomplete response returned, reason: invalid_recipient",
+            "codexErrorInfo": "other"});
+        assert_eq!(cap_cut(&other), None);
+        let filter = json!({"message": "stream disconnected before completion: Incomplete response returned, reason: content_filter",
+            "codexErrorInfo": "other"});
+        assert_eq!(cap_cut(&filter), None);
+        assert_eq!(cap_cut(&json!({"message": "x"})), None);
     }
 
     #[test]

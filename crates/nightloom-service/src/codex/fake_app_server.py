@@ -48,6 +48,11 @@ Scenarios (the word names what the next turn does):
                      apart; a steer taken meanwhile is put into the thread only after that message
                      (a `userMessage` item with its input), and a second message answers it
     die              two deltas, then the process exits (code 1) mid-reply
+    die_in_tool      a command starts (one line of output), then the process exits mid-call (item 1320)
+    capped           as 0.173.0 sends a reply its output cap ended (item 1320, read from the openai/codex
+                     source at rust-v0.173.0): one delta, then the turn fails with
+                     "Incomplete response returned, reason: max_output_tokens", codexErrorInfo `other`
+    capped_empty     the same with no delta first
     questions        the server asks things this build does not answer (user input, permissions,
                      an MCP elicitation), then replies
     nodelta          a reply that arrives only as the completed item (no deltas)
@@ -416,6 +421,25 @@ class Server:
                        {"threadId": thread, "turnId": turn, "itemId": "msg_1", "delta": part})
             time.sleep(0.2)
             os._exit(1)
+        if kind == "die_in_tool":
+            cmd = {"type": "commandExecution", "id": "cmd_1", "command": "sleep 60", "cwd": "/tmp",
+                   "status": "inProgress"}
+            notify("item/started", {"threadId": thread, "turnId": turn, "item": cmd})
+            notify("item/commandExecution/outputDelta",
+                   {"threadId": thread, "turnId": turn, "itemId": "cmd_1", "delta": "started\n"})
+            time.sleep(0.2)
+            os._exit(1)
+        if kind in ("capped", "capped_empty"):
+            if kind == "capped":
+                # The source keeps an incomplete item for traces only, so no `item/completed`.
+                notify("item/started", {"threadId": thread, "turnId": turn,
+                                        "item": {"type": "agentMessage", "id": "msg_1", "text": ""}})
+                notify("item/agentMessage/delta",
+                       {"threadId": thread, "turnId": turn, "itemId": "msg_1", "delta": "Half a"})
+            error = {"message": "Incomplete response returned, reason: max_output_tokens",
+                     "codexErrorInfo": "other", "additionalDetails": None}
+            notify("error", {"threadId": thread, "turnId": turn, "error": error, "willRetry": False})
+            return self.done(thread, turn, "failed", error)
         if kind in ("approval", "patch"):
             if kind == "approval":
                 item = {"type": "commandExecution", "id": "cmd_1", "command": "touch made-by-codex.txt",

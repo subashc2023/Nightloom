@@ -489,7 +489,13 @@ impl<'a> Recorder<'a> {
     pub fn finish(mut self, stop_reason: Option<&str>) -> bool {
         self.flush_prose();
         let orphans: Vec<(String, String)> = std::mem::take(&mut self.open);
-        let reason = if orphans.is_empty() {
+        // Item 1320: a reply cut off (or failed) with a call still open
+        // keeps why it ended — the footer reads this message's stop reason,
+        // and `tool_use` here lost the "cut off · <why>" note on every
+        // engine. The supplied results below still pair every call.
+        let says_why =
+            stop_reason.is_some_and(|r| r.starts_with("cut off: ") || r.starts_with("error: "));
+        let reason = if orphans.is_empty() || says_why {
             stop_reason
         } else {
             Some("tool_use")
@@ -927,6 +933,47 @@ mod tests {
         };
         assert!(*is_error);
         assert!(content.contains("Do not assume it ran"));
+    }
+
+    /// Item 1320: a reply cut off (or failed) while a call is open keeps
+    /// its "cut off: <why>" on the message holding the call; the call still
+    /// gets its supplied result. A plain end with an open call stays
+    /// `tool_use`.
+    #[test]
+    fn a_cut_during_an_open_call_keeps_why_it_ended() {
+        let stop_of = |s: &Session| {
+            s.events()
+                .iter()
+                .rev()
+                .find_map(|e| match e {
+                    SessionEvent::AssistantMessage { stop_reason, .. } => Some(stop_reason.clone()),
+                    _ => None,
+                })
+                .flatten()
+        };
+        for reason in ["cut off: the connection dropped", "error: boom"] {
+            let mut s = Session::new();
+            s.record_user("go");
+            let mut r = Recorder::new(&mut s, "m");
+            r.push(&TurnEvent::TextDelta {
+                text: "Running it.".into(),
+            });
+            r.push(&call("c1"));
+            assert!(r.finish(Some(reason)));
+            assert_eq!(stop_of(&s).as_deref(), Some(reason));
+            assert!(matches!(
+                s.events().last(),
+                Some(SessionEvent::ToolResult { tool_use_id, is_error: true, .. }) if tool_use_id == "c1"
+            ));
+        }
+        for reason in [None, Some("end_turn"), Some("stopped")] {
+            let mut s = Session::new();
+            s.record_user("go");
+            let mut r = Recorder::new(&mut s, "m");
+            r.push(&call("c1"));
+            r.finish(reason);
+            assert_eq!(stop_of(&s).as_deref(), Some("tool_use"), "{reason:?}");
+        }
     }
 
     /// The refusal of a call a Stop left pending arrives as the first

@@ -1352,6 +1352,25 @@ async fn a_capped_or_dropped_reply_says_cut_off() {
     assert_eq!(last_reply(&s), "Half a");
 }
 
+/// Item 1320: Antigravity gone while a command runs — the call gets its
+/// supplied result, and the reply still ends "cut off", not `tool_use`.
+#[tokio::test]
+async fn a_reply_cut_during_a_command_still_says_cut_off() {
+    let ok = Scripted::new(Decision::Allow);
+    let fake = Fake::new("exit_in_tool");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    let (out, _) = run(&engine, &mut s, "hi", &ok).await;
+    assert!(!out.is_error && !out.interrupted, "{out:?}");
+    let reason = out.stop_reason.clone().unwrap();
+    assert!(reason.starts_with("cut off: "), "{reason}");
+    assert_eq!(last_stop(&s).as_deref(), Some(reason.as_str()));
+    assert!(s.events().iter().any(|e| matches!(
+        e,
+        nightloom_core::SessionEvent::ToolResult { is_error: true, .. }
+    )));
+}
+
 /// Item 1323b: a Gemini chat's Playwright call shows Playwright's own card
 /// even in Auto (agy asks for every MCP call), as a Claude chat's does in
 /// every position; *Allow once* lets the reply's next call run unasked,

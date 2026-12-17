@@ -35,7 +35,7 @@ import { layout } from "./layout.svelte";
 import * as api from "./api";
 import { reloadOpen } from "./state/sessions.svelte";
 import { pastOf } from "./asideHistory.svelte";
-import { phoneAsideEnd, phoneAsideFigures, phoneAsideLimit, type PhoneAsideEnd } from "./asidePhone"; // Items 1201 + 1228: an aside's end (and its calls), for the phone
+import { phoneAsideCut, phoneAsideEnd, phoneAsideFigures, phoneAsideLimit, type PhoneAsideEnd } from "./asidePhone"; // Items 1201 + 1228: an aside's end (and its calls), for the phone
 // Item 1297c: the phone aside's limit card — Continue as the Mac's card does it (item 1290).
 import { asideResumeClick, asideResumeOf, continueAsideAfterLimit, resumes } from "./state/resumes.svelte";
 import { resumeDelayMs } from "./limit";
@@ -928,6 +928,8 @@ export interface AsideRow {
   /** Full review should-fix 2: the open thread's last exchange the usage limit stopped — its pause, with when the Mac
    *  continues it (`resume_at`). */
   limit?: import("./asidePhone").PhoneAsideLimit;
+  /** Item 1320: cut off before its result, and why — the phone's "cut off · <why>" under it after a reload too. */
+  cut_off?: string;
 }
 
 const stillAsking = (t: AsideTurn): boolean => t.answer === null && t.error === null && !t.cancelled;
@@ -1115,6 +1117,7 @@ export function asideRows(chat: string): AsideRow[] {
         at: new Date(p.closedAt).toISOString(),
         // A closed thread's turns are stored ones: their kept segments are already `segs`.
         ...(t.segs && t.segs.length > 0 ? { segs: t.segs } : {}),
+        ...phoneAsideCut(t),
       })),
     );
   const open: AsideRow[] = asidesOf(chat)
@@ -1136,6 +1139,8 @@ export function asideRows(chat: string): AsideRow[] {
         ...(t.answer === null ? {} : rowSegs(t.segments, t.answer)),
         // Item 1297c: its figures, for the reply line under it on the phone.
         ...phoneAsideFigures(t),
+        // Item 1320: cut off before its result, and why.
+        ...phoneAsideCut(t),
         // Full review should-fix 2: the thread's limit pause and when the Mac continues it, so the phone's limit card
         // (with Continue) is back after a reload, not only from the live end event.
         ...(i === a.turns.length - 1 && t.limit && !t.cancelled && !stillAsking(t) ? { limit: phoneAsideLimit(t.limit, asideGoesAt(a, t)) } : {}),

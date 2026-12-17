@@ -30,6 +30,8 @@ export interface PhoneAsideTurn {
   helpers?: HelperRun[];
   /** Item 1297c: the usage limit stopped it — the phone draws the chat's limit card, with Continue. */
   limit?: LimitPause;
+  /** Item 1320: its stream ended before its result, and why (item 1297d's) — the phone's "cut off · <why>". */
+  cutOff?: string;
 }
 
 /** Item 1297c: what the phone's aside reads of an answer beside its words — model, tokens, its own cost, the
@@ -88,8 +90,13 @@ export interface PhoneAsideStart {
 }
 
 export type PhoneAsideEnd =
-  | ({ kind: "done"; chat: string; thread: number; seq: number; answer: string; is_error: false; cost_usd: null; segs?: unknown[]; limit?: PhoneAsideLimit } & PhoneAsideFigures)
-  | ({ kind: "error"; chat: string; thread: number; seq: number; error: string; answer: string; cancelled: boolean; segs?: unknown[]; limit?: PhoneAsideLimit } & PhoneAsideFigures);
+  | ({ kind: "done"; chat: string; thread: number; seq: number; answer: string; is_error: false; cost_usd: null; segs?: unknown[]; limit?: PhoneAsideLimit; cut_off?: string } & PhoneAsideFigures)
+  | ({ kind: "error"; chat: string; thread: number; seq: number; error: string; answer: string; cancelled: boolean; segs?: unknown[]; limit?: PhoneAsideLimit; cut_off?: string } & PhoneAsideFigures);
+
+/** Item 1320: an exchange's cut-off why for the phone (its end and its row), none when it was stopped. */
+export function phoneAsideCut(t: Pick<PhoneAsideTurn, "cutOff" | "cancelled"> | null): { cut_off?: string } {
+  return t && !t.cancelled && typeof t.cutOff === "string" && t.cutOff ? { cut_off: t.cutOff } : {};
+}
 
 /** An exchange started on the Mac, as the phone is told it. */
 export function phoneAsideStart(chat: string, thread: number, turn: Pick<PhoneAsideTurn, "seq" | "question">, model: string | null = null): PhoneAsideStart {
@@ -120,8 +127,10 @@ export function phoneAsideEnd(chat: string, thread: number, seq: number, t: Phon
   const cancelled = !t || t.cancelled;
   // A limit pause goes with the end either way (the CLI's limit reply may or may not be marked an error).
   const limit = t?.limit && !cancelled ? { limit: phoneAsideLimit(t.limit, resumeAt) } : {};
-  if (t && !t.cancelled && t.error === null) return { kind: "done", chat, thread, seq, answer, is_error: false, cost_usd: null, ...segs, ...figures, ...limit };
-  return { kind: "error", chat, thread, seq, error: t?.error ?? "the aside was cancelled", answer, cancelled, ...segs, ...figures, ...limit };
+  // Item 1320: cut off before its result — the phone's sheet says so under it, as the Mac's aside does.
+  const cut = phoneAsideCut(t);
+  if (t && !t.cancelled && t.error === null) return { kind: "done", chat, thread, seq, answer, is_error: false, cost_usd: null, ...segs, ...figures, ...limit, ...cut };
+  return { kind: "error", chat, thread, seq, error: t?.error ?? "the aside was cancelled", answer, cancelled, ...segs, ...figures, ...limit, ...cut };
 }
 
 /** Out on the relayed stream; outside the app (the suite) nothing. */
