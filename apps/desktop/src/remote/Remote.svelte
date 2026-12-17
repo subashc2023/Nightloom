@@ -5531,7 +5531,7 @@
           {@const resumed = ran || hand || r.edited ? null : parseResumeMessage(r.said)}
           <div class="turn user" data-row={i} class:enter={i >= enterFrom && !still} class:removed={r.removed} use:arrive={{ channel: "phone" }}>
             <div class="bubble" use:press={() => openMenu(r)}>
-              {#if r.images > 0}<span class="pics">{r.images} photo{r.images === 1 ? "" : "s"}</span>{/if}{#each r.files as f, fi (fi)}<span class="file-card"><span class="file-badge">{fileBadgeOf(f)}</span><span class="file-name">{f}</span></span>{/each}{#if hand}<div class="hb-card" data-handoff-bubble><div class="hb-head">Nightloom hand-off · wrap-up sent for you</div><div class="hb-headline">{#if hand.goal}<span class="hb-goal">Goal</span>{/if}{hand.headline}</div><details><summary>The message · {hand.lines} {hand.lines === 1 ? "line" : "lines"}</summary><pre>{hand.text}</pre></details></div>{:else if resumed}<div class="hb-card rb" data-resume-bubble><div class="hb-head">{resumed.kind === "limit" ? "Continue after the limit" : "Continue, as it asked"} · sent for you</div><div class="hb-headline">{resumed.kind === "limit" ? (resumed.agents > 0 ? `Go on where it stopped · picks up ${resumed.agents === 1 ? "1 subagent" : `${resumed.agents} subagents`}` : "Go on where it stopped") : resumed.next || "Go on from where it stopped"}</div><details><summary>The message</summary><pre>{resumed.text}</pre></details></div>{:else if ran}<div class="ran-card"><div class="ran-head">Ran in terminal · {ran.status}</div><div class="ran-cmd">{ran.command}</div>{#if ran.output}<details><summary>Output</summary><pre>{ran.output}</pre></details>{/if}</div>{:else}<PhoneUserText text={r.said} />{/if}
+              {#if r.images > 0}{#if r.pics && r.pics.some((x) => !!x.data)}<span class="pic-row" data-sent-pics>{#each r.pics.filter((x) => !!x.data) as pic, pi (pi)}<img class="pic-thumb" src={`data:${pic.media_type};base64,${pic.data}`} alt={`Photo ${pi + 1}`} use:viewable={{ label: "Photo" }} />{/each}</span>{:else}<span class="pics">{r.images} photo{r.images === 1 ? "" : "s"}</span>{/if}{/if}{#each r.files as f, fi (fi)}<span class="file-card"><span class="file-badge">{fileBadgeOf(f)}</span><span class="file-name">{f}</span></span>{/each}{#if hand}<div class="hb-card" data-handoff-bubble><div class="hb-head">Nightloom hand-off · wrap-up sent for you</div><div class="hb-headline">{#if hand.goal}<span class="hb-goal">Goal</span>{/if}{hand.headline}</div><details><summary>The message · {hand.lines} {hand.lines === 1 ? "line" : "lines"}</summary><pre>{hand.text}</pre></details></div>{:else if resumed}<div class="hb-card rb" data-resume-bubble><div class="hb-head">{resumed.kind === "limit" ? "Continue after the limit" : "Continue, as it asked"} · sent for you</div><div class="hb-headline">{resumed.kind === "limit" ? (resumed.agents > 0 ? `Go on where it stopped · picks up ${resumed.agents === 1 ? "1 subagent" : `${resumed.agents} subagents`}` : "Go on where it stopped") : resumed.next || "Go on from where it stopped"}</div><details><summary>The message</summary><pre>{resumed.text}</pre></details></div>{:else if ran}<div class="ran-card"><div class="ran-head">Ran in terminal · {ran.status}</div><div class="ran-cmd">{ran.command}</div>{#if ran.output}<details><summary>Output</summary><pre>{ran.output}</pre></details>{/if}</div>{:else}<PhoneUserText text={r.said} />{/if}
             </div>
             <div class="stamp">
               {#if r.removed}{"removed from the context · "}{:else if r.edited}{"edited · "}{/if}{shortWhen(r.at)}
@@ -8066,6 +8066,28 @@
     margin: 4px 0 0;
     max-height: 50vh;
     overflow: auto;
+  }
+  /* Item 1352 (4): what he sent, as small pictures above his words (tap to view, as in the composer). */
+  .pic-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .pic-thumb {
+    width: 72px;
+    height: 72px;
+    object-fit: cover;
+    border-radius: 10px;
+    border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
+    cursor: zoom-in;
+    transition: transform 140ms ease, box-shadow 140ms ease;
+  }
+  .pic-thumb:hover {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #c96) 45%, transparent);
+  }
+  .pic-thumb:active {
+    transform: scale(0.96);
   }
   .pics {
     display: block;

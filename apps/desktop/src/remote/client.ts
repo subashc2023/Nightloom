@@ -2327,6 +2327,8 @@ export type Row =
       edited: boolean;
       /** Photos sent with it. */
       images: number;
+      /** Item 1352 issue 4: the photos themselves (the log keeps their bytes), for thumbnails in his bubble. */
+      pics?: ImageInput[];
       /** Item 515: his words, the note for the CLI taken out (`text` keeps
        *  it, for an edit to put back). */
       said: string;
@@ -2448,6 +2450,7 @@ export function transcriptRows(events: SessionEvent[], skip?: ReadonlySet<number
           removed: mk.removed.has(i),
           edited: edit !== undefined,
           images: e.images?.length ?? 0,
+          pics: e.images ?? [],
           said: splitAttachNote(edit ?? e.text).said,
           files: [...(e.documents ?? []).map((d) => d.name), ...splitAttachNote(edit ?? e.text).files.map((f) => f.name)],
         });
