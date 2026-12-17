@@ -147,3 +147,31 @@ export function cacheLeft(warmUntil: number | null, now: number): string | null 
   if (s >= 600) return `${Math.floor(s / 60)} min`;
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
+
+/** Item 1352 (17): each chat's context window as last read, kept on this phone so the strip says "of 1M" from a
+ *  chat's first paint (the window is read from the host's context page, which answers after the chat is drawn). */
+export const CTX_LIMITS_KEY = "nightloom.phone.ctxLimits.v1";
+const CTX_LIMITS_KEEP = 200;
+
+export function loadCtxLimits(): Record<string, number> {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(CTX_LIMITS_KEY) ?? "{}");
+    if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, n] of Object.entries(v)) if (typeof n === "number" && n > 0) out[k] = n;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveCtxLimits(all: Record<string, number>): void {
+  try {
+    const keys = Object.keys(all);
+    // The newest are last (each read spreads the old ones first); keep those.
+    const kept = keys.length > CTX_LIMITS_KEEP ? Object.fromEntries(keys.slice(-CTX_LIMITS_KEEP).map((k) => [k, all[k]])) : all;
+    localStorage.setItem(CTX_LIMITS_KEY, JSON.stringify(kept));
+  } catch {
+    // Storage off: the window is read again at the next open.
+  }
+}

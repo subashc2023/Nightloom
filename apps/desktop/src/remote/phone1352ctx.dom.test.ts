@@ -42,7 +42,7 @@ function stand(url: string, init?: RequestInit): Response {
     });
     return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
   }
-  if (path === "/api/state") return json({ project: "p", active_chat: "c1", busy, connected: true, engine: "claude-code", pending: [], host: "away", features: [] });
+  if (path === "/api/state") return json({ project: "p", active_chat: "c1", busy, connected: true, engine: "claude-code", pending: [], host: "away", features: ["context"] });
   const long = /\/chats\/(c[23])\/transcript$/.exec(path);
   if (long) {
     transcripts += 1;
@@ -73,7 +73,7 @@ function stand(url: string, init?: RequestInit): Response {
   }
   if (/\/chats\/c1\/context$/.test(path)) {
     contexts += 1;
-    return json({ view: { system: [], messages: [], totals: { tokens: 26000, unestimated: 0 }, context_limit: 1_000_000 }, layers: null, pending: null });
+    return json({ view: { system: [], messages: [], totals: { tokens: 3999, unestimated: 0 }, context_limit: 1_000_000 }, layers: null, pending: null });
   }
   if (path === "/api/push/viewing") {
     viewing.push(JSON.parse(String(init?.body)));
@@ -144,15 +144,42 @@ beforeEach(() => {
 });
 
 describe("1352 (8): the dials learn the context window", () => {
-  it("opening Context & plan reads the window; the strip then says 'of 1000k'", async () => {
+  // ~~"opening Context & plan reads the window; the strip then says 'of 1000k'" (before the tap: no " of ")~~
+  // (issue 17, 2026-12-17): the window is read when the chat opens, so the strip says it without a tap.
+  it("the strip says 'of 1M' from the chat's open, without opening the dials", async () => {
     await open();
-    const row = q<HTMLButtonElement>("button.ctx-row");
-    expect(row).not.toBeNull();
-    expect(row!.textContent).not.toContain(" of ");
-    row!.click();
     await until(() => contexts > 0);
     await settle();
     expect(contexts).toBe(1);
-    expect(q("button.ctx-row")!.textContent).toMatch(/of\s*1,?000k|of\s*1M/);
+    expect(q("button.ctx-row")!.textContent).toMatch(/of\s*1M/);
+    q<HTMLButtonElement>("button.ctx-row")!.click();
+    await settle();
+    expect(contexts, "read once per chat").toBe(1);
+  });
+});
+
+describe("1352 (17): one context figure on every screen", () => {
+  it("Itemise's head shows the strip's figure and window, and names the layers' sum", async () => {
+    await open();
+    await until(() => contexts > 0);
+    await settle();
+    const strip = q("button.ctx-row .ctx-v")!.textContent!.trim();
+    q<HTMLButtonElement>("button.ctx-row")!.click();
+    await settle();
+    const itemise = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Itemise");
+    expect(itemise).toBeTruthy();
+    itemise!.click();
+    await until(() => !!q("[data-cx-used]"));
+    const head = q("[data-cx-used]")!.textContent!.replace(/\s+/g, " ").trim();
+    expect(head.startsWith(strip), `${head} vs ${strip}`).toBe(true);
+    expect(head).toContain("of 1M");
+    expect(head).not.toContain("1000k");
+    expect(q("[data-cx-adds]")!.textContent).toMatch(/3,999 tokens Nightloom adds/);
+  });
+
+  it("after a reload the strip has the window at once, before the host answers", async () => {
+    localStorage.setItem("nightloom.phone.ctxLimits.v1", JSON.stringify({ c1: 1_000_000 }));
+    await open();
+    expect(q("button.ctx-row")!.textContent).toMatch(/of\s*1M/);
   });
 });
