@@ -5,7 +5,7 @@
  * while the Mac is unreachable. Nothing here touches the DOM, so all of it
  * is under `client.test.ts`; `Remote.svelte` is the screen over it.
  */
-import { signedOutWords } from "../lib/replyFooter";
+import { footerStopNote, isStandIn, signedOutWords } from "../lib/replyFooter";
 import { resumeMessage } from "../lib/limit";
 import { gatewayDown, stalls } from "./stall";
 import type { Source } from "../lib/listen";
@@ -3097,6 +3097,23 @@ export function replyLine(events: SessionEvent[], row: Row, sizes: (TurnSize | n
   const n = helperSum(helpers)?.runs ?? 0;
   if (n > 0) parts.push(`${n} helper${n === 1 ? "" : "s"}`);
   return parts.filter(Boolean).join(" · ");
+}
+
+/** Item 1331: the note under a phone reply on how it ended — the Mac footer's own words (`footerStopNote`):
+ *  "cut off · <why>", "stopped · <error>", the classifier's line, "stopped before a reply". Read from the reply's
+ *  last recorded stop reason; null for a normal end, a reply still running, and Nightloom's stand-in (its text
+ *  already says why, as on the Mac). */
+export function replyStop(events: SessionEvent[], row: Row): string | null {
+  if (row.kind !== "assistant") return null;
+  let reason: string | null | undefined;
+  const texts: string[] = [];
+  for (const i of row.indexes) {
+    const e = events[i];
+    if (!e || e.event !== "assistant_message") continue;
+    reason = e.stop_reason;
+    for (const b of e.blocks ?? []) if (b.type === "text" && typeof b.text === "string") texts.push(b.text);
+  }
+  return footerStopNote(reason, isStandIn(texts, reason));
 }
 
 /** Every event's size (`tokens.ts`), for `replyLine`. */
