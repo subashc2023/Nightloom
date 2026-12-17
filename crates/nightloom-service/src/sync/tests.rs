@@ -182,7 +182,8 @@ fn mac(root: &Path, projects: Vec<Project>) -> Mac {
 
 /// Push into a loopback listener: only `mirror/` changes on the server,
 /// the second push of an unchanged snapshot sends nothing, a changed log is
-/// the one file sent, and an unmarked project sends nothing at all.
+/// the one file sent, and a project outside the snapshot (since item 1351
+/// that is only one the Mac no longer has) sends nothing at all.
 #[tokio::test]
 async fn a_push_writes_only_under_mirror_sends_only_changes_and_nothing_unmarked() {
     let root = scratch("push");
@@ -200,7 +201,9 @@ async fn a_push_writes_only_under_mirror_sends_only_changes_and_nothing_unmarked
     );
     let unmarked_id = uuid::Uuid::new_v4().to_string();
     let unmarked = project(&unmarked_id, "SECRET-PROJECT", &ws_unmarked, false);
-    let m = mac(&root, vec![marked.clone(), unmarked.clone()]);
+    // Item 1351: the Mac sends every project it has; "unmarked" here is one
+    // it no longer lists (forgotten), so not in the snapshot.
+    let m = mac(&root, vec![marked.clone()]);
 
     // A chat in each, each with a CLI file; an incognito chat in the marked one.
     let sid = uuid::Uuid::new_v4().to_string();
@@ -344,9 +347,10 @@ async fn a_push_writes_only_under_mirror_sends_only_changes_and_nothing_unmarked
         fs::read(chat.log_path().unwrap()).unwrap()
     );
 
-    // He unmarks the project: its copies leave the server at the next push.
+    // He forgets the project on the Mac: its copies leave the server at
+    // the next push.
     let mut unmarked_now = m.snap.clone();
-    unmarked_now.projects[0].available_away = false;
+    unmarked_now.projects.clear();
     let mut skipped = Vec::new();
     let fourth = push::collect(&unmarked_now, &mut cache, &mut skipped);
     let report = push::send(&client, fourth, skipped).await.unwrap();
@@ -1385,4 +1389,48 @@ async fn an_old_away_still_takes_the_macs_manifest_and_a_new_one_gets_the_store(
     push::send(&client, out, Vec::new()).await.unwrap();
     assert!(sync.layout().root().join(pending::MIRROR_FILE).is_file());
     let _ = fs::remove_dir_all(root);
+}
+
+/// Item 1351: a project never marked "available away" (the retired mark is
+/// false, as in every registry since) goes up with its chats, and the
+/// mirror lists it — the phone on Away sees every Mac project.
+#[tokio::test]
+async fn a_project_never_marked_available_away_is_sent_and_listed() {
+    let root = scratch("never-marked");
+    let ws = root.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    fs::write(ws.join("AGENTS.md"), "project memory").unwrap();
+    let p = project(&uuid::Uuid::new_v4().to_string(), "Philosophy", &ws, false);
+    assert!(!p.available_away);
+    let m = mac(&root, vec![p.clone()]);
+    let sid = uuid::Uuid::new_v4().to_string();
+    let chat = chat_with_cli(&p.session_dir(), &sid);
+
+    let home = root.join("server-home");
+    fs::create_dir_all(&home).unwrap();
+    let sync = Arc::new(SyncServer::new(&home, root.join("server-claude")));
+    let (server, client) = listen(sync).await;
+    let mut cache = PushCache::default();
+    let mut skipped = Vec::new();
+    let out = push::collect(&m.snap, &mut cache, &mut skipped);
+    push::send(&client, out, skipped).await.unwrap();
+
+    let mirror = home.join(MIRROR_DIR);
+    let base = format!("projects/{}", p.id);
+    assert!(mirror.join(format!("{base}/AGENTS.md")).is_file());
+    assert!(
+        mirror
+            .join(format!("{base}/sessions/{}.jsonl", chat.id))
+            .is_file()
+    );
+    assert_eq!(
+        Layout::new(&home).projects(),
+        vec![MirrorProject {
+            id: p.id.clone(),
+            name: "Philosophy".into(),
+            source: None,
+        }]
+    );
+    server.stop().await;
+    fs::remove_dir_all(&root).ok();
 }

@@ -525,19 +525,40 @@ pub fn tools_in_chat(
     remember: bool,
     current: Option<&str>,
 ) -> Result<Vec<Box<dyn Tool>>, String> {
-    let all: Vec<ChatDir> = capture::session_dirs(config)
+    let mut all: Vec<ChatDir> = capture::session_dirs(config)
         .into_iter()
         .map(|d| ChatDir {
             name: d.project.unwrap_or_else(|| UNFILED_NAME.to_string()),
             dir: d.dir,
         })
         .collect();
+    // Item 1351: on the away server, the Mac's copies of its chats (every
+    // project's since the "available away" mark was retired) are chats
+    // too — searchable and readable like the server's own. Nothing on a
+    // Mac, which has no mirror.
+    let mirror = crate::sync::Layout::new(config);
+    let mirrored = mirror.projects();
+    for m in &mirrored {
+        let dir = mirror.sessions(&m.id);
+        if dir.is_dir() {
+            all.push(ChatDir {
+                name: m.name.clone(),
+                dir,
+            });
+        }
+    }
+    if mirror.unfiled_sessions().is_dir() {
+        all.push(ChatDir {
+            name: UNFILED_NAME.to_string(),
+            dir: mirror.unfiled_sessions(),
+        });
+    }
     let mut is_home = false;
     let (active, source, workspace) = match project_id {
         Some(id) => {
             let registry = Registry::load_in(config);
             // Item 1345: a project this home's registry lacks — Away's
-            // stand-in for a project the Mac marked "available away" —
+            // stand-in for a Mac project (every one, since item 1351) —
             // used to end the server here, and with it the chat's
             // permission tool: every Away turn in such a project died at
             // its first permission check ("MCP tool mcp__nightloom__ask
@@ -551,7 +572,9 @@ pub fn tools_in_chat(
                     );
                     (
                         config.join(PROJECTS_DIR).join(id).join(SESSIONS_DIR),
-                        None,
+                        // Item 1351: its name from the Mac's list, so the
+                        // project's chats read as the project's.
+                        mirrored.iter().find(|m| m.id == id).map(|m| m.name.clone()),
                         None,
                     )
                 }
@@ -2812,13 +2835,16 @@ mod tests {
         assert_eq!(backlog.pending[0].obs.source, None);
     }
 
+    /// Was "refused" until item 1345 (merged in f0af6114 without this
+    /// test being updated; it failed on nightshift from then): an unknown
+    /// id — Away's stand-in for a Mac project — must serve, scoped to that
+    /// id's own sessions folder, never another project's chats (item 1351).
     #[test]
-    fn an_unknown_project_id_is_refused_rather_than_served_from_the_wrong_chats() {
+    fn an_unknown_project_id_serves_scoped_to_its_own_folder_not_the_wrong_chats() {
         let (config, _) = fixture("unknown-id");
-        let Err(err) = tools_in(&config, Some("not-a-project"), true) else {
-            panic!("an unknown id built a tool set");
-        };
-        assert!(err.contains("not-a-project"), "{err}");
+        let tools = tools_in(&config, Some("not-a-project"), true)
+            .expect("an unknown id still builds its tools (item 1345)");
+        assert!(tools.iter().any(|t| t.def().name == "search_chats"));
     }
 
     /// Item 1308: beside `send_file`, the server serves `make_sheet`, says

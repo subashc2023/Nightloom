@@ -36,11 +36,6 @@ describe("item 1060: one sentence per path", () => {
     last_error: null,
     last_summary: null,
     interval_minutes: 15,
-    projects: [
-      { id: "a", name: "A", available: true },
-      { id: "b", name: "B", available: true },
-      { id: "c", name: "C", available: false },
-    ],
   };
   it("the Mac path: on while awake, waiting, off", () => {
     expect(macPathLine({ ...base, wanted: true })).toBe("Phone → this Mac: on, works while the Mac is awake.");
@@ -48,9 +43,9 @@ describe("item 1060: one sentence per path", () => {
     expect(macPathLine({ ...base, on: false, wanted: false })).toMatch(/: off\./);
     expect(macPathOk({ ...base, on: false, wanted: true })).toBe(false);
   });
-  it("the away path: glossed, Fly named, projects counted", () => {
+  it("the away path: glossed, Fly named, every project along (item 1351)", () => {
     expect(awayPathLine(away)).toBe(
-      "Phone → Away server (Nightloom on a rented always-on computer, Fly): on, works when the Mac sleeps; 2 projects go along.",
+      "Phone → Away server (Nightloom on a rented always-on computer, Fly): on, works when the Mac sleeps; every project goes along.",
     );
     expect(awayPathOk(away)).toBe(true);
     expect(awayPathLine({ ...away, url: "" })).toMatch(/off — add its address under Advanced/);

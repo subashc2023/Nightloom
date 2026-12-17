@@ -14,11 +14,13 @@
 //! card is told "token found" or "no token", never the value.
 //!
 //! One writer per file: this module alone writes `~/.nightloom/away.json`
-//! (the URL and the last pass's times and error); the "available away"
-//! mark is written through the app's own registry (`AppState`), never a
-//! second `Registry` (two writers of `projects.json` would lose a mark).
-//! "No project" (item 275) is the card's first row, id
-//! [`NO_PROJECT_ID`]; its mark lives in `away.json`, on unless he turns it off.
+//! (the URL and the last pass's times and error).
+//!
+//! What goes (item 1351, which retired the per-project "available away"
+//! mark and its Mark-all switch): every project and No project, each
+//! chat but an incognito one (the push leaves those on the Mac). A mark
+//! an older build saved — in `projects.json` or `away.json` — is kept in
+//! the file and ignored.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -26,7 +28,6 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use nightloom_service::project;
-use nightloom_service::serve::{NO_PROJECT_ID, NO_PROJECT_NAME};
 use nightloom_service::sync::{self, Client, pull, push};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -60,16 +61,11 @@ struct Saved {
     /// The last pass's result in a line ("12 files, 2 sent; 1 chat came down").
     #[serde(default)]
     last_summary: Option<String>,
-    /// "No project" marked available away (item 275): the Mac's no-project
-    /// chats go up as a marked project's do. Absent = on (his default).
+    /// The retired "No project" mark (item 275, retired by item 1351: No
+    /// project always goes). Kept only so a file that has it writes back
+    /// unchanged; nothing reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     no_project: Option<bool>,
-}
-
-impl Saved {
-    fn no_project_on(&self) -> bool {
-        self.no_project.unwrap_or(true)
-    }
 }
 
 /// The managed state.
@@ -107,23 +103,8 @@ impl Settle {
     }
 }
 
-/// Item 1043: whether a turn in `project` (`None` = No project) is in what
-/// the pass pushes — a project marked "available away", or No project
-/// while its mark is on.
-pub(crate) fn marked(
-    projects: &[project::Project],
-    no_project_on: bool,
-    project: Option<&str>,
-) -> bool {
-    match project {
-        None => no_project_on,
-        Some(id) if id == NO_PROJECT_ID => no_project_on,
-        Some(id) => projects.iter().any(|p| p.id == id && p.available_away),
-    }
-}
-
-/// Item 1043: run `pass` once the turn ends have settled, for a marked
-/// chat only. True when it ran.
+/// Item 1043: run `pass` once the turn ends have settled (when `marked`;
+/// every chat is since item 1351). True when it ran.
 pub(crate) async fn push_after<F, Fut>(
     settle: &Settle,
     marked: bool,
@@ -142,23 +123,21 @@ where
 }
 
 /// Item 1043: a Mac turn in `project` ended (typed on the Mac or sent from
-/// the phone). A marked chat's log goes up [`AFTER_TURN`] later, push only,
+/// the phone). Its log goes up [`AFTER_TURN`] later, push only,
 /// through [`run_pass`] (one pass at a time), so the phone on Away sees it
 /// in seconds, not at the next [`INTERVAL`]. The 15-minute pass stays.
-pub fn after_turn(app: &AppHandle, project: Option<&str>) {
-    schedule(app, Some(project.map(str::to_string)));
+pub fn after_turn(app: &AppHandle, _project: Option<&str>) {
+    // Item 1351: every project goes, so which one does not matter.
+    schedule(app);
 }
 
 /// Item 1043 follow-up: a chat changed without a turn (an edit, a rename,
-/// a move, a compaction…) — which project's is not always known (a move
-/// has two), so it goes up when any chat is marked.
+/// a move, a compaction…) — it goes up as a turn's does.
 pub fn after_change(app: &AppHandle) {
-    schedule(app, None);
+    schedule(app);
 }
 
-/// `which`: `Some(project)` a turn's own project (`None` inside = No
-/// project); `None` any marked chat.
-fn schedule(app: &AppHandle, which: Option<Option<String>>) {
+fn schedule(app: &AppHandle) {
     if app.try_state::<Away>().is_none() {
         return;
     }
@@ -169,26 +148,11 @@ fn schedule(app: &AppHandle, which: Option<Option<String>>) {
         if saved.url.trim().is_empty() {
             return;
         }
-        let projects = {
-            let state = app.state::<AppState>();
-            let guard = state.workspaces.lock().await;
-            guard.registry.projects()
-        };
-        let on = match &which {
-            Some(project) => marked(&projects, saved.no_project_on(), project.as_deref()),
-            None => marked_any(&projects, saved.no_project_on()),
-        };
-        push_after(&away.after_turn, on, AFTER_TURN, || async {
+        push_after(&away.after_turn, true, AFTER_TURN, || async {
             let _ = run_pass(&app, false).await;
         })
         .await;
     });
-}
-
-/// Item 1043 follow-up: any chat goes up at all — a project marked, or No
-/// project's mark on.
-pub(crate) fn marked_any(projects: &[project::Project], no_project_on: bool) -> bool {
-    no_project_on || projects.iter().any(|p| p.available_away)
 }
 
 /// Item 1043 follow-up: the app commands that change a chat's log, or what
@@ -228,7 +192,6 @@ pub(crate) const CHAT_CHANGES: &[&str] = &[
     // The project list the push sends (`commands/projects.rs`, this file).
     "rename_project",
     "forget_project",
-    "away_set_project",
 ];
 
 /// Whether app command `cmd` changes a chat the push sends.
@@ -281,14 +244,6 @@ impl Away {
     }
 }
 
-/// One project row on the card.
-#[derive(Debug, Clone, Serialize)]
-pub struct AwayProject {
-    pub id: String,
-    pub name: String,
-    pub available: bool,
-}
-
 /// What the card shows.
 #[derive(Debug, Clone, Serialize)]
 pub struct AwayStatus {
@@ -305,18 +260,11 @@ pub struct AwayStatus {
     pub last_error: Option<String>,
     pub last_summary: Option<String>,
     pub interval_minutes: u64,
-    pub projects: Vec<AwayProject>,
 }
 
 async fn status_of(app: &AppHandle) -> AwayStatus {
     let away = app.state::<Away>();
     let s = away.saved();
-    let no_project = s.no_project_on();
-    let projects = {
-        let state = app.state::<AppState>();
-        let guard = state.workspaces.lock().await;
-        guard.registry.projects()
-    };
     let (token_found, token_path) = match config() {
         Some(c) => (
             sync::read_away_token(&c).is_some(),
@@ -334,23 +282,6 @@ async fn status_of(app: &AppHandle) -> AwayStatus {
         last_error: s.last_error,
         last_summary: s.last_summary,
         interval_minutes: INTERVAL.as_secs() / 60,
-        // "No project" first, as a row like any project's (item 275).
-        projects: std::iter::once(AwayProject {
-            id: NO_PROJECT_ID.into(),
-            name: NO_PROJECT_NAME.into(),
-            available: no_project,
-        })
-        .chain(
-            projects
-                .into_iter()
-                .filter(|p| !p.is_unfiled_holder())
-                .map(|p| AwayProject {
-                    id: p.id,
-                    name: p.name,
-                    available: p.available_away,
-                }),
-        )
-        .collect(),
     }
 }
 
@@ -510,7 +441,6 @@ async fn pass(app: &AppHandle, away: &Away, url: &str, pull_too: bool) -> Result
         let guard = state.workspaces.lock().await;
         guard.registry.projects()
     };
-    let no_project = away.saved().no_project_on();
 
     // Item 1315 (1315f: first, before the push and the pull): the change
     // strip's events on Away (his ×, the phone's sends' notes, its copies
@@ -539,14 +469,11 @@ async fn pass(app: &AppHandle, away: &Away, url: &str, pull_too: bool) -> Result
     let snap = push::MacSnapshot {
         vault: nightloom_service::knowledge::vault_dir_in(&config),
         config: config.clone(),
-        projects: projects
-            .iter()
-            .filter(|p| p.available_away)
-            .cloned()
-            .collect(),
+        // Item 1351: every project, and No project below.
+        projects: projects.clone(),
         claude_projects: nightloom_service::agent::cli_session::projects_dir()
             .unwrap_or_else(|| config.join("claude")),
-        unfiled: no_project.then(|| config.join(sync::UNFILED_DIR).join(project::SESSIONS_DIR)),
+        unfiled: Some(config.join(sync::UNFILED_DIR).join(project::SESSIONS_DIR)),
         pending: strip.store_known(),
     };
     let cache = away.cache.clone();
@@ -577,7 +504,7 @@ async fn pass(app: &AppHandle, away: &Away, url: &str, pull_too: bool) -> Result
     if !pushed.skipped.is_empty() {
         summary.push_str(&format!(", {} could not be read", pushed.skipped.len()));
     }
-    // Item 781: the jobs of marked projects, so the server can run them
+    // Item 781: the jobs of every project (item 1351), so the server can run them
     // while the Mac sleeps. Best effort, like the key.
     if let Some(jobs) = crate::remote::jobs_store(app) {
         let all: Vec<nightloom_service::jobs::Job> =
@@ -791,58 +718,10 @@ pub async fn away_pending_inbox() -> Result<Vec<sync::pending::Event>, String> {
     crate::blocking(move || Ok::<_, String>(sync::pending::read_inbox(&config))).await
 }
 
-/// Mark a project "available away", or unmark it — through the app's own
-/// registry. Unmarking takes effect at the next pass, which drops the
-/// server's copies of it.
-#[tauri::command]
-pub async fn away_set_project(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-    on: bool,
-) -> Result<AwayStatus, String> {
-    if id == NO_PROJECT_ID {
-        // Kept in away.json (this module's file), not projects.json: No
-        // project is not in the registry. Unmarking drops the server's
-        // copies of the Mac's no-project chats at the next pass.
-        app.state::<Away>().update(|s| s.no_project = Some(on));
-        return Ok(status_of(&app).await);
-    }
-    {
-        let mut guard = state.workspaces.lock().await;
-        let project = guard.registry.set_available_away(&id, on)?;
-        if guard.active.as_ref().is_some_and(|p| p.id == id) {
-            guard.active = Some(project);
-        }
-    }
-    Ok(status_of(&app).await)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-
-    fn proj(id: &str, away: bool) -> project::Project {
-        let mut p: project::Project = serde_json::from_value(serde_json::json!({
-            "id": id, "name": id,
-            "created": "2026-11-29T00:00:00Z", "last_opened": "2026-11-29T00:00:00Z"
-        }))
-        .expect("a project from its fields");
-        p.available_away = away;
-        p
-    }
-
-    #[test]
-    fn away_marked_reads_the_project_s_mark_and_no_project_s() {
-        let ps = vec![proj("philosophy", true), proj("other", false)];
-        assert!(marked(&ps, false, Some("philosophy")));
-        assert!(!marked(&ps, true, Some("other")));
-        assert!(!marked(&ps, true, Some("gone")));
-        assert!(marked(&ps, true, None));
-        assert!(!marked(&ps, false, None));
-        assert!(marked(&ps, true, Some(NO_PROJECT_ID)));
-    }
 
     const WAIT: Duration = Duration::from_millis(120);
 
@@ -887,13 +766,11 @@ mod tests {
     }
 
     /// The follow-up's triggers, one by one: each is a registered command,
-    /// and with a chat marked its dispatch pushes once within the debounce;
-    /// with none marked, none.
+    /// and its dispatch pushes once within the debounce (item 1351: every
+    /// chat goes, so there is no unmarked case).
     #[tokio::test]
-    async fn away_every_chat_changing_command_pushes_once_when_a_chat_is_marked() {
+    async fn away_every_chat_changing_command_pushes_once() {
         let main = include_str!("main.rs");
-        let marked_ps = vec![proj("philosophy", true)];
-        let none = vec![proj("other", false)];
         for cmd in CHAT_CHANGES {
             assert!(
                 main.contains(&format!("::{cmd},")),
@@ -902,20 +779,30 @@ mod tests {
             assert!(changes_chat(cmd), "{cmd}");
             let settle = Settle::default();
             let runs = AtomicUsize::new(0);
-            let on = changes_chat(cmd) && marked_any(&marked_ps, false);
-            push_after(&settle, on, Duration::from_millis(5), || async {
-                runs.fetch_add(1, Ordering::SeqCst);
-            })
+            push_after(
+                &settle,
+                changes_chat(cmd),
+                Duration::from_millis(5),
+                || async {
+                    runs.fetch_add(1, Ordering::SeqCst);
+                },
+            )
             .await;
             assert_eq!(runs.load(Ordering::SeqCst), 1, "{cmd}");
-            let on = changes_chat(cmd) && marked_any(&none, false);
-            assert!(
-                !push_after(&settle, on, Duration::from_millis(5), || async {}).await,
-                "{cmd}"
-            );
         }
-        // No project's mark alone is enough.
-        assert!(marked_any(&none, true));
+    }
+
+    /// Item 1351: the retired mark's command is gone, and the card's status
+    /// carries no project list to mark.
+    #[test]
+    fn away_the_available_away_mark_is_gone() {
+        let main = include_str!("main.rs");
+        assert!(!main.contains("away_set_project"));
+        assert!(!CHAT_CHANGES.contains(&"away_set_project"));
+        let this = include_str!("away.rs");
+        let status = &this[this.find("pub struct AwayStatus").unwrap()..];
+        let status = &status[..status.find("\n}").unwrap()];
+        assert!(!status.contains("projects"), "{status}");
     }
 
     #[test]

@@ -74,8 +74,8 @@ export function awayPathLine(s: AwayStatus | null): string {
   const head = `Phone → ${awayName(s)}:`;
   if (!s.url.trim()) return `${head} off — add its address under Advanced. Until then the phone works only while the Mac is awake.`;
   if (!s.token_found) return `${head} no token yet, so nothing syncs — see Advanced.`;
-  const n = s.projects.filter((p) => p.available).length;
-  const along = n === 0 ? "no projects go along, only memory and the vault" : `${n} project${n === 1 ? " goes" : "s go"} along`;
+  // Item 1351: every project goes; the per-project mark was retired.
+  const along = "every project goes along";
   if (s.last_error) return `${head} the last sync failed — Sync now tries again; ${along}.`;
   if (s.running) return `${head} on, syncing now; ${along}.`;
   if (!s.last_push) return `${head} on, not synced yet; ${along}.`;

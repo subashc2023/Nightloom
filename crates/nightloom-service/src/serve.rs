@@ -403,8 +403,8 @@ pub fn projects_folder_in_home(home: &Path, registry: &Registry) -> PathBuf {
 }
 
 /// The project id `serve` lists for its unfiled chats ("No project"), so
-/// the phone can show and start them beside the projects the Mac marked
-/// "available away" (item 268, wave 4 A): the phone page shows an unfiled
+/// the phone can show and start them beside the Mac's projects (item 268,
+/// wave 4 A; every project since item 1351): the phone page shows an unfiled
 /// row only when the host lists no project at all, so before this a
 /// server holding three marked projects hid its no-project chats, and
 /// once the phone worked in a project there was no way back to them.
@@ -1017,8 +1017,8 @@ impl ServeHost {
         }
     }
 
-    /// A project the Mac marked "available away" that this server's
-    /// registry lacks: a stand-in with a server folder of its own,
+    /// A Mac project (every one is on Away since item 1351) that this
+    /// server's registry lacks: a stand-in with a server folder of its own,
     /// `<home>/workspaces/<id>` (blocker 653), its chats the mirror's.
     fn mirrored_project(&self, id: &str) -> Result<Project, String> {
         let Some(m) = self
@@ -1071,13 +1071,33 @@ impl ServeHost {
     /// (A1's `places` is the act's search order; this is the reads'.)
     fn read_places(&self) -> Result<serve_reads::Places, String> {
         let active = lock(&self.active_project).clone();
-        let registry = lock(&self.registry);
-        Ok(serve_reads::Places::of(
-            serve_reads::home()?,
-            &self.cfg.unfiled_dir,
-            &registry,
-            active.as_deref(),
-        ))
+        let mut places = {
+            let registry = lock(&self.registry);
+            serve_reads::Places::of(
+                serve_reads::home()?,
+                &self.cfg.unfiled_dir,
+                &registry,
+                active.as_deref(),
+            )
+        };
+        // Item 1351: a Mac project this server's registry lacks is a project
+        // here too (its stand-in), so Notes, search and the running list
+        // treat it as one, not as "no project".
+        let mut added = false;
+        for m in self.sync.layout().projects() {
+            if places.projects.iter().all(|p| p.id != m.id)
+                && let Ok(p) = self.mirrored_project(&m.id)
+            {
+                places.projects.push(p);
+                added = true;
+            }
+        }
+        if added && places.active.is_none() {
+            places.active = active
+                .as_deref()
+                .and_then(|id| places.projects.iter().find(|p| p.id == id).cloned());
+        }
+        Ok(places)
     }
 
     /// Where a note call looks (item 300 B1): the project the phone has on
@@ -2949,8 +2969,8 @@ impl ServeHost {
                 out.push(Some(p));
             }
         }
-        // And the projects the Mac marked that the registry lacks (item
-        // 300: a chat in one is found though another project is active).
+        // And the Mac's projects the registry lacks (item 300: a chat in
+        // one is found though another project is active).
         for m in self.sync.layout().projects() {
             if !out.iter().flatten().any(|p| p.id == m.id)
                 && let Ok(p) = self.mirrored_project(&m.id)
@@ -3525,7 +3545,7 @@ impl Host for ServeHost {
                 name: p.name,
             })
             .collect();
-        // The projects the Mac marked "available away" that this server
+        // The Mac's projects (every one since item 1351) that this server
         // does not hold itself (item 268 step 3).
         for m in self.sync.layout().projects() {
             if rows.iter().all(|r| r.id != m.id) {
@@ -4077,6 +4097,15 @@ impl Host for ServeHost {
             lock(&self.registry)
                 .projects()
                 .iter()
+                .map(|p| p.session_dir().join("ask")),
+        );
+        // Item 1351: the Mac's projects this server holds only as stand-ins.
+        asks.extend(
+            self.sync
+                .layout()
+                .projects()
+                .iter()
+                .filter_map(|m| self.mirrored_project(&m.id).ok())
                 .map(|p| p.session_dir().join("ask")),
         );
         asks.sort();
@@ -5840,6 +5869,61 @@ esac
     /// The two tests that write the shared home's `mirror/projects.json`
     /// take turns (item 1169: run side by side, one's list hid the other's).
     pub(crate) static MARKED_AWAY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Item 1351: a Mac project this server's registry lacks — one never
+    /// marked "available away" included, since every project is sent now —
+    /// is listed, and is a project to the phone's reads (Notes, search, the
+    /// running list): named as the current one, it is that project, not
+    /// "no project …".
+    #[tokio::test]
+    async fn serve_reads_treat_a_mirror_only_project_as_a_project() {
+        let _one_at_a_time = MARKED_AWAY.lock().await;
+        crate::project::set_config_dir(
+            std::env::temp_dir().join(format!("nightloom-home-{}", std::process::id())),
+        );
+        let home = crate::project::config_dir().unwrap();
+        let root = std::env::temp_dir().join(format!("nightloom-serve-{}", uuid::Uuid::new_v4()));
+        let unfiled = root.join("unfiled").join("sessions");
+        std::fs::create_dir_all(&unfiled).unwrap();
+        let pid = format!("p-{}", uuid::Uuid::new_v4().simple());
+        let layout = crate::sync::Layout::new(&home);
+        std::fs::create_dir_all(layout.root()).unwrap();
+        // The retired mark is absent, as for a project he never marked.
+        std::fs::write(
+            layout.root().join("projects.json"),
+            serde_json::json!([{ "id": pid, "name": "Philosophy" }]).to_string(),
+        )
+        .unwrap();
+        let cfg = ServeConfig {
+            binary: stand_in(&root),
+            model: None,
+            hook_exe: None,
+            assets: None,
+            unfiled_dir: unfiled.clone(),
+            home: home.clone(),
+            unfiled_workspace: root.join("ws"),
+            nightshift_root: None,
+        };
+        let host = ServeHost::new(cfg, Registry::load_from(root.join("projects.json")));
+        assert!(
+            host.projects()
+                .await
+                .unwrap()
+                .iter()
+                .any(|p| p.id == pid && p.name == "Philosophy")
+        );
+        let places = host.note_places(Some(&pid)).unwrap();
+        assert_eq!(
+            places.active.as_ref().map(|p| p.id.as_str()),
+            Some(pid.as_str())
+        );
+        assert!(places.missing.is_none(), "{:?}", places.missing);
+        *lock(&host.active_project) = Some(pid.clone());
+        let places = host.read_places().unwrap();
+        assert_eq!(places.active.map(|p| p.id), Some(pid.clone()));
+        std::fs::remove_file(layout.root().join("projects.json")).ok();
+        std::fs::remove_dir_all(&root).ok();
+    }
 
     #[tokio::test]
     async fn serve_lists_mirrored_chats_and_forks_before_writing_one() {

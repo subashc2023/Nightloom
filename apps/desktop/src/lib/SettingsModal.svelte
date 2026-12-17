@@ -140,16 +140,10 @@
   import type { CouncilTurnRow, Note, ProviderCredit, ProviderInfo, RemoteStatus, SearchBackendInfo, UsageSummary } from "./types";
   import {
     awayHeadline,
-    awaySetAll,
-    markAllState,
-    unmarkAllPrompt,
-    awaySetProject,
     awaySetUrl,
     awayStatus,
     awaySyncNow,
     clock12,
-    markedLine,
-    orderedProjects,
     remoteSelfTest,
     selfTestLine,
     tokenLine,
@@ -1100,7 +1094,8 @@
   }
 
   // The away server (item 268 step 3): the sync's URL, its token's
-  // presence, Sync now, the last push / pull, and which projects go up.
+  // presence, Sync now, the last push / pull. Every project goes up (item
+  // 1351 retired the per-project "available away" mark and Mark all).
   // The state lives in Rust (`away.rs`); the card reads it on open and
   // every 20 s while open, so a background pass shows up.
   let away = $state<AwayStatus | null>(null);
@@ -1108,26 +1103,6 @@
   let awayError = $state<string | null>(null);
   let awayUrl = $state("");
   let awayUrlTouched = $state(false);
-  let awayFilter = $state("");
-  // Item 1045: the "Mark all" switch. Unmarking everything asks first.
-  let awayUnmarkAsk = $state(false);
-  const awayAllState = $derived(markAllState(away?.projects ?? []));
-  function awayMarkAllClick(e: MouseEvent) {
-    e.preventDefault();
-    if (awayBusy) return;
-    if (awayAllState === "all") {
-      awayUnmarkAsk = true;
-      return;
-    }
-    awayUnmarkAsk = false;
-    const ps = away?.projects ?? [];
-    void awayRun(async () => (await awaySetAll(ps, true)) ?? (await awayStatus()));
-  }
-  function awayUnmarkAll() {
-    awayUnmarkAsk = false;
-    const ps = away?.projects ?? [];
-    void awayRun(async () => (await awaySetAll(ps, false)) ?? (await awayStatus()));
-  }
   async function awayRun(call: () => Promise<AwayStatus>) {
     if (awayBusy) return;
     awayBusy = true;
@@ -2835,10 +2810,10 @@
          Tailscale address and nothing else, off by default) and the away
          server (item 268) — then the one code that adds a phone (item 588:
          it pairs both hosts when the away server is set), the phones
-         allowed to send, and the projects that go along. Tokens, addresses,
-         the Mac's self-test and the port sit under Advanced, which keeps
-         its fold. Every control of the old Phone and Away server pages is
-         here; none was removed. -->
+         allowed to send. Tokens, addresses, the Mac's self-test and the
+         port sit under Advanced, which keeps its fold. Item 1351 removed
+         the "Projects available away" card and its Mark all: every
+         project goes along. -->
     <div class="pane" use:tabPlace={"settings:" + selected}>
       <div class="pane-head">
         <h2 class="pane-title">Phone</h2>
@@ -2887,52 +2862,6 @@
         <PhoneKeys />
       </section>
 
-      <!-- Item 268 step 3 / 1045: which projects go along to the away server. Behaviour unchanged by 1060; only moved here. -->
-      <section class="card">
-        <div class="ch"><span class="t">Projects available away</span></div>
-        <p class="note small">
-          {markedLine(away?.projects ?? [])} A project that is not marked sends
-          nothing; unmarking one removes its copies from the server at the next
-          sync. Incognito chats are never sent.
-        </p>
-        {#if (away?.projects.length ?? 0) > 8}
-          <input autocorrect="off" autocapitalize="off" spellcheck="false" class="away-filter" type="search" placeholder="Filter projects" bind:value={awayFilter} aria-label="Filter projects" />
-        {/if}
-        {#if (away?.projects.length ?? 0) > 0}
-          <label class="dream-auto away-all">
-            <input
-              type="checkbox"
-              checked={awayAllState === "all"}
-              indeterminate={awayAllState === "mixed"}
-              disabled={awayBusy}
-              aria-label="Mark all projects available away"
-              onclick={awayMarkAllClick}
-            />
-            <span>Mark all</span>
-          </label>
-          {#if awayUnmarkAsk}
-            <div class="remote-actions away-unmark-ask">
-              <span class="note small">{unmarkAllPrompt(away?.projects ?? [])}</span>
-              <button class="ns-btn" disabled={awayBusy} onclick={awayUnmarkAll}>Unmark all</button>
-              <button class="ns-btn" onclick={() => (awayUnmarkAsk = false)}>Cancel</button>
-            </div>
-          {/if}
-        {/if}
-        <div class="away-projects">
-          {#each orderedProjects(away?.projects ?? [], awayFilter) as p (p.id)}
-            <label class="dream-auto">
-              <input
-                type="checkbox"
-                checked={p.available}
-                disabled={awayBusy}
-                onchange={(e) => void awayRun(() => awaySetProject(p.id, e.currentTarget.checked))}
-              />
-              <span>{p.name}</span>
-            </label>
-          {/each}
-        </div>
-      </section>
-
       <SettingsGroup fold="remote/advanced" title="Advanced" summary="tokens, addresses, the Mac's test, the port">
         <div class="remote-adv">
         <p class="note">
@@ -2944,7 +2873,7 @@
         <p class="note">
           The away server is a copy of Nightloom on a server, for when the Mac
           is asleep. While the app is open the Mac sends it your memory, the
-          vault and the projects marked "available away" every {away?.interval_minutes ?? 15} minutes
+          vault and every project (incognito chats stay on the Mac) every {away?.interval_minutes ?? 15} minutes
           and at quit, and brings home the chats you started there. A Mac
           chat continued from the phone comes back as a copy beside the
           original; the original is never changed on the server.
@@ -6076,38 +6005,6 @@
     gap: 8px;
     flex-wrap: wrap;
     margin-top: 6px;
-  }
-  .away-projects {
-    max-height: 320px;
-    overflow-y: auto;
-  }
-  .away-all {
-    border-radius: 6px;
-    transition: background-color 120ms;
-  }
-  .away-all:hover {
-    background: var(--well2);
-  }
-  .away-all:active {
-    background: var(--line);
-  }
-  :global(:where(:root:not([data-layout="classic"]))) .away-all > input[type="checkbox"]:indeterminate {
-    background: var(--accent);
-    border-color: var(--accent);
-  }
-  :global(:where(:root:not([data-layout="classic"]))) .away-all > input[type="checkbox"]:indeterminate::after {
-    left: 11px;
-    top: 7px;
-    width: 10px;
-    height: 4px;
-    border-radius: 2px;
-    margin-left: -5px;
-    background: var(--on-accent);
-  }
-  .away-filter {
-    width: 100%;
-    margin: 4px 0 6px;
-    box-sizing: border-box;
   }
   /* Item 1060: Advanced's cards spaced as the page's own; the address wide enough to read. */
   .remote-adv {
