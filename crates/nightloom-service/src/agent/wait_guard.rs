@@ -63,73 +63,287 @@ pub fn holds_messages(tool_input: &Value) -> bool {
 struct Shape {
     /// The longest foreground `sleep`, in seconds.
     longest_sleep: f64,
-    /// Any foreground wait or poll: a sleep, a loop, `wait`, `tail -f`, `watch`.
+    /// Any foreground wait or poll: a sleep, a loop that polls, `wait`,
+    /// `tail -f`, `watch`.
     polls: bool,
 }
 
-/// The command with quoted text taken out (a quote's contents are not this
-/// shell's words).
+/// A heredoc's delimiter after `<<` / `<<-` at `i` (the index just past
+/// the operator), and the index past it. Quoted (`'EOF'`, `"EOF"`) or bare.
+fn heredoc_delimiter(chars: &[char], mut i: usize) -> Option<(String, usize)> {
+    if chars.get(i) == Some(&'-') {
+        i += 1;
+    }
+    while chars.get(i).is_some_and(|c| *c == ' ' || *c == '\t') {
+        i += 1;
+    }
+    let mut word = String::new();
+    while let Some(&c) = chars.get(i) {
+        match c {
+            '\'' | '"' => {
+                i += 1;
+                while let Some(&q) = chars.get(i) {
+                    i += 1;
+                    if q == c {
+                        break;
+                    }
+                    word.push(q);
+                }
+            }
+            '\\' => {
+                i += 1;
+            }
+            c if c.is_whitespace() || ";&|()<>".contains(c) => break,
+            c => {
+                word.push(c);
+                i += 1;
+            }
+        }
+    }
+    (!word.is_empty()).then_some((word, i))
+}
+
+/// The command with quoted text and heredoc bodies taken out (neither is
+/// this shell's words; review of 1333: `cat > poll.sh <<'EOF'` with a
+/// `sleep 300` body runs no sleep).
 fn unquoted(command: &str) -> String {
+    let chars: Vec<char> = command.chars().collect();
     let mut out = String::with_capacity(command.len());
     let mut quote: Option<char> = None;
-    let mut escaped = false;
-    for c in command.chars() {
-        if escaped {
-            escaped = false;
-            if quote.is_none() {
-                out.push(c);
-            }
-            continue;
-        }
+    let mut pending: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
         match quote {
             Some(q) => {
                 if c == '\\' && q == '"' {
-                    escaped = true;
+                    i += 1;
                 } else if c == q {
                     quote = None;
                     out.push(' ');
                 }
             }
             None => match c {
-                '\\' => escaped = true,
+                '\\' => {
+                    if let Some(&n) = chars.get(i + 1) {
+                        out.push(n);
+                    }
+                    i += 1;
+                }
                 '\'' | '"' => quote = Some(c),
+                '<' if chars.get(i + 1) == Some(&'<')
+                    && chars.get(i + 2) != Some(&'<')
+                    && (i == 0 || chars[i - 1] != '<') =>
+                {
+                    if let Some((word, next)) = heredoc_delimiter(&chars, i + 2) {
+                        pending.push(word);
+                        out.push(' ');
+                        i = next;
+                        continue;
+                    }
+                    out.push(c);
+                }
+                '\n' if !pending.is_empty() => {
+                    out.push('\n');
+                    // Skip each body, in order, through its delimiter line.
+                    let mut j = i + 1;
+                    for word in std::mem::take(&mut pending) {
+                        loop {
+                            if j >= chars.len() {
+                                break;
+                            }
+                            let end = chars[j..]
+                                .iter()
+                                .position(|c| *c == '\n')
+                                .map_or(chars.len(), |p| j + p);
+                            let line: String = chars[j..end].iter().collect();
+                            j = end + 1;
+                            if line.trim() == word {
+                                break;
+                            }
+                        }
+                    }
+                    i = j;
+                    continue;
+                }
                 _ => out.push(c),
             },
         }
+        i += 1;
     }
     out
 }
 
-/// The command's segments, each with whether a lone `&` sent it to the
-/// background.
-fn segments(command: &str) -> Vec<(String, bool)> {
+/// A token of the unquoted command.
+#[derive(Debug, PartialEq)]
+enum Tok {
+    Word(String),
+    /// `&&`, `||` or `|`: the and-or list goes on.
+    Join,
+    /// `;` or a newline: the list ends in the foreground.
+    End,
+    /// A lone `&`: the list ends in the background.
+    Bg,
+    Open,
+    Close,
+}
+
+fn tokens(command: &str) -> Vec<Tok> {
     let chars: Vec<char> = command.chars().collect();
     let mut out = Vec::new();
-    let mut cur = String::new();
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut Vec<Tok>| {
+        if !word.is_empty() {
+            out.push(Tok::Word(std::mem::take(word)));
+        }
+    };
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
         let next = chars.get(i + 1).copied();
         match c {
             '&' if next == Some('&') => {
-                out.push((std::mem::take(&mut cur), false));
-                i += 2;
-                continue;
+                flush(&mut word, &mut out);
+                out.push(Tok::Join);
+                i += 1;
             }
-            '&' if next == Some('>') || (i > 0 && chars[i - 1] == '>') => cur.push(c),
-            '&' => out.push((std::mem::take(&mut cur), true)),
-            '|' if next == Some('|') => {
-                out.push((std::mem::take(&mut cur), false));
-                i += 2;
-                continue;
+            // `&>`, `>&2`, `2>&1`: a redirect, not a background.
+            '&' if next == Some('>') || (i > 0 && chars[i - 1] == '>') => word.push(c),
+            '&' => {
+                flush(&mut word, &mut out);
+                out.push(Tok::Bg);
             }
-            ';' | '|' | '\n' => out.push((std::mem::take(&mut cur), false)),
-            _ => cur.push(c),
+            '|' => {
+                flush(&mut word, &mut out);
+                out.push(Tok::Join);
+                if next == Some('|') {
+                    i += 1;
+                }
+            }
+            ';' | '\n' => {
+                flush(&mut word, &mut out);
+                out.push(Tok::End);
+            }
+            '(' => {
+                flush(&mut word, &mut out);
+                out.push(Tok::Open);
+            }
+            ')' => {
+                flush(&mut word, &mut out);
+                out.push(Tok::Close);
+            }
+            c if c.is_whitespace() => flush(&mut word, &mut out),
+            _ => word.push(c),
         }
         i += 1;
     }
-    out.push((cur, false));
+    flush(&mut word, &mut out);
     out
+}
+
+/// One simple command: its words, the top-level list it belongs to, and
+/// whether it runs inside a `while`/`until` loop.
+struct Cmd {
+    words: Vec<String>,
+    list: usize,
+    in_loop: bool,
+}
+
+/// The commands, and which top-level lists a lone `&` sent to the
+/// background — the whole and-or list or group, not only its last command
+/// (review of 1333: `sleep 600 && make &`, `(sleep 600; make) &`).
+fn commands(command: &str) -> (Vec<Cmd>, Vec<bool>) {
+    let mut cmds: Vec<Cmd> = Vec::new();
+    let mut bg = vec![false];
+    let mut depth = 0usize;
+    // The kind of each open block: true for a `while`/`until` loop.
+    let mut blocks: Vec<bool> = Vec::new();
+    let mut cur: Vec<String> = Vec::new();
+    let mut at_start = true;
+    // The word after `while`/`until` is its condition's command: a `read`
+    // there walks a list, and the loop is no poll.
+    let mut condition = false;
+    fn push(cmds: &mut Vec<Cmd>, cur: &mut Vec<String>, list: usize, blocks: &[bool]) {
+        if !cur.is_empty() {
+            cmds.push(Cmd {
+                words: std::mem::take(cur),
+                list,
+                in_loop: blocks.iter().any(|l| *l),
+            });
+        }
+    }
+    for tok in tokens(command) {
+        let list = bg.len() - 1;
+        match tok {
+            Tok::Word(w) => {
+                if std::mem::take(&mut condition)
+                    && w == "read"
+                    && let Some(l) = blocks.last_mut()
+                {
+                    *l = false;
+                }
+                if at_start {
+                    match w.as_str() {
+                        "while" | "until" => {
+                            blocks.push(true);
+                            depth += 1;
+                            condition = true;
+                            continue;
+                        }
+                        "if" | "for" | "case" | "select" | "{" => {
+                            blocks.push(false);
+                            depth += 1;
+                            continue;
+                        }
+                        "done" | "fi" | "esac" | "}" => {
+                            blocks.pop();
+                            depth = depth.saturating_sub(1);
+                            at_start = false;
+                            continue;
+                        }
+                        "do" | "then" | "else" | "elif" | "!" | "time" | "command" | "exec" => {
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                at_start = false;
+                cur.push(w);
+            }
+            Tok::Join => {
+                push(&mut cmds, &mut cur, list, &blocks);
+                at_start = true;
+            }
+            Tok::Open => {
+                push(&mut cmds, &mut cur, list, &blocks);
+                blocks.push(false);
+                depth += 1;
+                at_start = true;
+            }
+            Tok::Close => {
+                push(&mut cmds, &mut cur, list, &blocks);
+                blocks.pop();
+                depth = depth.saturating_sub(1);
+                at_start = false;
+            }
+            Tok::End | Tok::Bg => {
+                push(&mut cmds, &mut cur, list, &blocks);
+                at_start = true;
+                if tok == Tok::Bg {
+                    // Inside a group, `&` backgrounds only its own list —
+                    // counted as the whole top-level list here, which errs
+                    // toward passing the call.
+                    bg[list] = true;
+                }
+                if depth == 0 {
+                    bg.push(false);
+                }
+            }
+        }
+    }
+    let list = bg.len() - 1;
+    push(&mut cmds, &mut cur, list, &blocks);
+    (cmds, bg)
 }
 
 /// Seconds in a `sleep` argument (`30`, `1.5`, `5m`, `2h`, `1d`); `None`
@@ -148,56 +362,42 @@ fn seconds(word: &str) -> Option<f64> {
         .map(|n| n * mult)
 }
 
-fn shape_of(command: &str) -> Shape {
-    let segs = segments(&unquoted(command));
-    // A loop or group sent whole to the background (`done &`, `) &`).
-    let whole_bg = segs.iter().any(|(s, bg)| {
-        *bg && matches!(s.split_whitespace().next(), Some("done" | ")" | "}" | "fi"))
-    });
-    if whole_bg {
-        return Shape::default();
+/// Whether a command inside a loop is a poll's check (review of 1333): a
+/// file test, a grep-style search, a process check. A `while read` loop
+/// over a list is no wait.
+fn polls_in_a_loop(words: &[String]) -> bool {
+    let first = words[0].as_str();
+    let file_test = |w: &String| matches!(w.as_str(), "-e" | "-f" | "-d" | "-s");
+    match first {
+        "test" | "[" | "[[" => words.iter().any(file_test),
+        "grep" | "egrep" | "fgrep" | "rg" | "pgrep" => true,
+        "kill" => words.get(1).is_some_and(|w| w == "-0"),
+        _ => false,
     }
+}
+
+fn shape_of(command: &str) -> Shape {
+    let (cmds, bg) = commands(&unquoted(command));
     let mut shape = Shape::default();
-    for (seg, bg) in &segs {
-        if *bg {
-            continue;
-        }
-        let mut words: Vec<&str> = seg
-            .split_whitespace()
-            .flat_map(|w| {
-                // `(sleep` and `{` lead a group: the word after counts.
-                let w = w.trim_start_matches(['(', '{']);
-                (!w.is_empty()).then_some(w)
-            })
-            .collect();
-        while let Some(first) = words.first() {
-            match *first {
-                "until" | "while" => {
-                    shape.polls = true;
-                    words.remove(0);
-                }
-                "do" | "then" | "else" | "!" | "time" | "command" | "exec" => {
-                    words.remove(0);
-                }
-                _ => break,
-            }
-        }
-        match words.first().copied() {
-            Some("sleep") => {
+    for cmd in cmds.iter().filter(|c| !bg[c.list]) {
+        let words = &cmd.words;
+        match words[0].as_str() {
+            "sleep" => {
                 let secs: f64 = words[1..].iter().map_while(|w| seconds(w)).sum();
                 shape.polls = true;
                 if secs > shape.longest_sleep {
                     shape.longest_sleep = secs;
                 }
             }
-            Some("wait" | "watch") => shape.polls = true,
-            Some("tail")
+            "wait" | "watch" => shape.polls = true,
+            "tail"
                 if words.iter().any(|w| {
-                    matches!(*w, "-f" | "-F" | "--follow") || w.starts_with("--follow=")
+                    matches!(w.as_str(), "-f" | "-F" | "--follow") || w.starts_with("--follow=")
                 }) =>
             {
                 shape.polls = true
             }
+            _ if cmd.in_loop && polls_in_a_loop(words) => shape.polls = true,
             _ => {}
         }
     }
@@ -295,6 +495,60 @@ mod tests {
     fn redirects_are_not_backgrounding() {
         assert!(holds("sleep 120 &> /dev/null", None));
         assert!(holds("sleep 120 >&2", None));
+    }
+
+    /// Review of 1333, fix 1: a trailing lone `&` backgrounds the whole
+    /// and-or list or group.
+    #[test]
+    fn a_list_or_group_sent_to_the_background_passes() {
+        assert!(!holds("sleep 600 && make &", None));
+        assert!(!holds("(sleep 600; make) &", None));
+        assert!(!holds("{ sleep 120; echo hi; } &", None));
+        assert!(!holds("sleep 600 || true &", Some(600_000)));
+        // The next list after the `&` is the foreground's again.
+        assert!(holds("(sleep 600; make) & sleep 120", None));
+        assert!(holds("(sleep 600; make)", None));
+        assert!(holds("{ sleep 120; echo hi; }", None));
+    }
+
+    /// Review of 1333, fix 2: a loop is a poll only when it checks
+    /// something — a sleep, a file test, a grep-style search.
+    #[test]
+    fn a_loop_over_a_list_is_no_poll() {
+        assert!(!holds(
+            "while read l; do ./process \"$l\"; done < list.txt",
+            Some(600_000)
+        ));
+        assert!(!holds(
+            "for f in *.log; do gzip \"$f\"; done",
+            Some(600_000)
+        ));
+        assert!(!holds(
+            "while read l; do grep -c x \"$l\"; done < list.txt",
+            Some(600_000)
+        ));
+        assert!(holds("until [ -e done.txt ]; do :; done", Some(600_000)));
+        assert!(holds(
+            "while ! grep -q ready server.log; do :; done",
+            Some(300_000)
+        ));
+        assert!(holds("while kill -0 4242; do true; done", Some(300_000)));
+        assert!(holds("while sleep 5; do date; done", Some(300_000)));
+    }
+
+    /// Review of 1333, fix 3: a heredoc's body is text, not commands.
+    #[test]
+    fn a_heredoc_body_is_not_a_command() {
+        assert!(!holds("cat > poll.sh <<'EOF'\nsleep 300\nEOF", None));
+        assert!(!holds(
+            "cat > poll.sh <<EOF\nsleep 300\nEOF\nchmod +x poll.sh",
+            None
+        ));
+        assert!(!holds("cat <<-\"END\" > p.sh\n\tsleep 300\n\tEND", None));
+        // The command after the body is still read.
+        assert!(holds("cat > p.sh <<'EOF'\necho hi\nEOF\nsleep 300", None));
+        // A here-string is not a heredoc.
+        assert!(holds("cat <<< hi; sleep 300", None));
     }
 
     #[test]
