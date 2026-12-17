@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import AsideSheet from "./AsideSheet.svelte";
-import { phoneLoad, phoneWhere, startingNote } from "../lib/startingNote";
+import { ASIDE_LOAD_POLL_CAP_MS, asideLoadPoll, chatLineHost, phoneLoad, phoneWhere, startingNote } from "../lib/startingNote";
 import type { Aside } from "./client";
 
 describe("1310: the phone's load", () => {
@@ -37,14 +37,14 @@ describe("1310: the phone aside's line", () => {
     vi.useRealTimers();
   });
 
-  function sheet(load: number | null, host = "mac") {
+  function sheet(load: number | null, host = "mac", waitHost: string | undefined = undefined) {
     vi.useFakeTimers();
     const target = document.createElement("div");
     document.body.append(target);
     const aside: Aside = { chat: "c1", seq: 2, thread: 1, question: "q", answer: "", state: "asking" };
     app = mount(AsideSheet, {
       target,
-      props: { chat: "c1", title: "T", available: true, host, load, aside, past: [], problem: null, onask: async () => true, onstop: () => {}, oncopy: () => {} },
+      props: { chat: "c1", title: "T", available: true, host, load, waitHost, aside, past: [], problem: null, onask: async () => true, onstop: () => {}, oncopy: () => {} },
     });
     flushSync();
     vi.advanceTimersByTime(9_000);
@@ -61,6 +61,9 @@ describe("1310: the phone aside's line", () => {
   it("on Away (the Mac closed, Away runs the turn) names no Mac", () => {
     expect(sheet(null, "serve")).toBe("Waiting for Claude Code");
   });
+  it("a chat on Away while the Mac is the active host: the chat's own host's wording", () => {
+    expect(sheet(null, "mac", "serve")).toBe("Waiting for Claude Code");
+  });
 });
 
 describe("1310: Away's chat line names no Mac", () => {
@@ -71,5 +74,29 @@ describe("1310: Away's chat line names no Mac", () => {
     expect(line("serve", 190)).toBe("Waiting for Claude Code");
     expect(line("mac")).toBe("Waiting for Claude Code on the Mac");
     expect(line(undefined)).toBe("Waiting for Claude Code on the Mac");
+  });
+});
+
+describe("1310 review: the chat's own host words the line", () => {
+  it("its state's host first, then its role, then the active host", () => {
+    expect(chatLineHost({ host: "serve" }, "mac", "mac")).toBe("serve");
+    expect(chatLineHost(null, "away", "mac")).toBe("serve");
+    expect(chatLineHost({}, "mac", "serve")).toBe("mac");
+    expect(chatLineHost(null, null, "serve")).toBe("serve");
+  });
+});
+
+describe("1310 review: the aside's load poll is bounded", () => {
+  const on = { sheetOpen: true, asking: true, visible: true, since: 1_000, now: 4_000 };
+  it("runs only for the open sheet's asking aside, the page visible", () => {
+    expect(asideLoadPoll(on)).toBe(true);
+    expect(asideLoadPoll({ ...on, sheetOpen: false })).toBe(false);
+    expect(asideLoadPoll({ ...on, asking: false })).toBe(false);
+    expect(asideLoadPoll({ ...on, visible: false })).toBe(false);
+    expect(asideLoadPoll({ ...on, since: null })).toBe(false);
+  });
+  it("stops at the cap even if the aside never ends", () => {
+    expect(asideLoadPoll({ ...on, now: on.since + ASIDE_LOAD_POLL_CAP_MS - 1 })).toBe(true);
+    expect(asideLoadPoll({ ...on, now: on.since + ASIDE_LOAD_POLL_CAP_MS })).toBe(false);
   });
 });

@@ -42,3 +42,26 @@ export function phoneLoad(state: { host?: string; load?: number | null }, sameHo
 export function phoneWhere(host: string | null | undefined): "mac" | "phone" {
   return host === "serve" ? "mac" : "phone";
 }
+
+/** Item 1310 review: the host whose wording a chat's waiting line uses — the chat's own host's state when read, else
+ *  its role (`away` is Away's `serve`), else the active host's. A chat on the other host never borrows "on the Mac". */
+export function chatLineHost(
+  chatState: { host?: string } | null,
+  chatRole: "mac" | "away" | null,
+  activeHost: string | undefined,
+): string | undefined {
+  if (chatState?.host) return chatState.host;
+  if (chatRole === "away") return "serve";
+  if (chatRole === "mac") return "mac";
+  return activeHost;
+}
+
+/** Item 1310 review: the longest the phone re-reads the state for one asking aside's load (a stream that dropped
+ *  before its end event must not poll forever). */
+export const ASIDE_LOAD_POLL_CAP_MS = 10 * 60_000;
+
+/** Item 1310 review: whether the 3 s state poll runs for the aside's load — only for the open sheet's own aside while
+ *  it asks, the page visible, and not past the cap from when it was first seen asking. */
+export function asideLoadPoll(f: { sheetOpen: boolean; asking: boolean; visible: boolean; since: number | null; now: number }): boolean {
+  return f.sheetOpen && f.asking && f.visible && f.since !== null && f.now - f.since < ASIDE_LOAD_POLL_CAP_MS;
+}

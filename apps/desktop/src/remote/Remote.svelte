@@ -6,7 +6,7 @@
   import { BY_HOME_TIP } from "../lib/homeRoutes";
   import { adoptsRead, holdsEnded } from "../lib/turnEndView";
   import { rereadUntilHeld } from "./endedRead";
-  import { phoneLoad, phoneWhere, startingNote } from "../lib/startingNote";
+  import { asideLoadPoll, chatLineHost, phoneLoad, phoneWhere, startingNote } from "../lib/startingNote";
   import { takeBlockKey } from "../lib/codeBlockKeys";
   /**
    * The phone page (nightshift backlog 091, Shape B; redesigned in item 246
@@ -1075,9 +1075,12 @@
     const id = setInterval(() => (startTick = Date.now()), 1_000);
     return () => clearInterval(id);
   });
+  /** Item 1310 review: the waiting lines' wording and load come from the chat's own host, not the active one. */
+  const lineHost = $derived(chatLineHost(chatState, chatHost, remote.host));
+  const lineLoad = $derived(chatState ? phoneLoad({ ...chatState, host: lineHost }, true) : null);
   const startingHere = $derived(
     busyHere && live === null
-      ? startingNote({ since: busySince, now: startTick, started: null, load: phoneLoad(remote, sameHost), on: phoneWhere(remote.host) })
+      ? startingNote({ since: busySince, now: startTick, started: null, load: phoneLoad(remote, sameHost), on: phoneWhere(lineHost) })
       : null,
   );
   /** Item 1014: the pill says the rail's model (what the next send uses) in short — "haiku 5.5", never cut to
@@ -1792,13 +1795,25 @@
    *  every three seconds and the flip of `busy` is the end. While a host
    *  other than the preferred one answers, the preferred one is asked
    *  every 30 s, and the page moves back when it answers. */
+  /** Item 1310 review: when the open sheet's aside was first seen asking (the poll's cap counts from here). */
+  let asideLoadMark: { key: string; at: number } | null = null;
   function pollLoop() {
     setInterval(() => {
       // Item 1042: a stream silent past two heartbeats while shown is dead
       // (a network change, a frozen page) — drop it; the loop opens another.
       if (streamOpen && document.visibilityState === "visible" && streamDead(true, streamAt, Date.now())) abort?.abort();
-      // Item 1310: an aside asking re-reads it too, so its waiting line's load is fresh.
-      const asideAsking = Object.values(asides).some((a) => a?.state === "asking");
+      // Item 1310: the open sheet's aside asking re-reads it too, so its waiting line's load is fresh — only while
+      // shown and visible, and never past the cap (an aside whose end never came).
+      const sheetAside = sheet === "aside" && chatId ? asides[chatId] : null;
+      const asideKey = sheetAside?.state === "asking" ? `${chatId}:${sheetAside.seq}` : null;
+      if (asideKey !== asideLoadMark?.key) asideLoadMark = asideKey === null ? null : { key: asideKey, at: Date.now() };
+      const asideAsking = asideLoadPoll({
+        sheetOpen: sheetAside !== null,
+        asking: asideKey !== null,
+        visible: document.visibilityState === "visible",
+        since: asideLoadMark?.at ?? null,
+        now: Date.now(),
+      });
       if (link === "online" && (remote.busy || live !== null || queue.length > 0 || pendingNew || asideAsking)) void refreshState();
       // Wave 3 B2: the other host's state while one of its chats is shown
       // (its approvals, its limit pause), and the running turn's budget
@@ -6018,7 +6033,8 @@
             available={hasFeature(remote, "aside")}
             media={canMedia}
             host={remote.host}
-            load={phoneLoad(remote, sameHost)}
+            load={lineLoad}
+            waitHost={lineHost}
             aside={asides[chatId] ?? null}
             past={asidePast}
             problem={asideProblem}
