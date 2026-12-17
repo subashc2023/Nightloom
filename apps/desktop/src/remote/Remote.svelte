@@ -1903,7 +1903,10 @@
     // Where he was (A21): the hash's place on a reload, the stored one on
     // a launch — read before the token's hash is cleared.
     startPlace = (fromHash ? null : placeFromHash(location.hash)) ?? loadPlace();
-    startHome = fromHash !== null || placeFromHash(location.hash) === null;
+    // Item 1348: Home only on a true first open (no place kept). iOS drops a backgrounded Home Screen app and
+    // starts it again at the icon's `start_url` (a token hash): that is a return, not a first open — the chat
+    // he left, never Home and its entrance (~~`fromHash !== null || no hash place` → Home on every icon start~~).
+    startHome = startPlace === null;
     // Item 302: what the page kept when it reloaded for a scheme change.
     pendingResume = fromHash ? null : takeResume(Date.now());
     window.addEventListener("popstate", onPopState);
