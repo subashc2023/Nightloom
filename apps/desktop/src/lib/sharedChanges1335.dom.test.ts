@@ -57,3 +57,15 @@ describe("1335: Don't share these is for this message only", () => {
     expect(el.querySelector("[data-pending-off]")).toBeNull();
   });
 });
+
+describe("1343: the button leaves the switch alone", () => {
+  it("Don't share these keeps the switch exactly as it was", () => {
+    addSharedChange("p1", "chat-blue", "BlueDot", false, [md]);
+    const el = strip();
+    const before = JSON.stringify(shared.prefs);
+    (el.querySelector("[data-pending-drop-all]") as HTMLButtonElement).click();
+    flushSync();
+    expect(JSON.stringify(shared.prefs)).toBe(before);
+    expect(hearsOthers(POC)).toBe(true);
+  });
+});

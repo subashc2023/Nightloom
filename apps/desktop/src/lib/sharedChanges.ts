@@ -340,3 +340,24 @@ export function savePrefs(prefs: SharePrefs, storage: Pick<Storage, "setItem">):
     // Kept for the window.
   }
 }
+
+/** Item 1343: the key that marks the one-time reset as done. */
+export const RESET_1343_KEY = "nightloom.sharedChangesReset1343";
+
+/** Item 1343: before 1335 the strip's "Don't share" flipped the chat-wide
+ *  switch off and nothing turned it back on. Once, ever, turn every chat's
+ *  switch back on (each hears only what comes after, as `setSharing` does).
+ *  Returns the new prefs, or null when the reset already ran. */
+export function resetOff1343(
+  prefs: SharePrefs,
+  storage: Pick<Storage, "getItem" | "setItem">,
+  now: number,
+): SharePrefs | null {
+  try {
+    if (storage.getItem(RESET_1343_KEY)) return null;
+    storage.setItem(RESET_1343_KEY, "1");
+  } catch {
+    return null;
+  }
+  return prefs.off.reduce((p, chat) => setSharing(p, chat, true, now), prefs);
+}
