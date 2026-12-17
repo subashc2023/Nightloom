@@ -2336,7 +2336,6 @@
     width: 56px;
     flex-shrink: 0;
   }
-  select,
   input[type="text"],
   /* Subagent rules in words (backlog 291): a box, a line under it. */
   .rules {
@@ -2697,12 +2696,10 @@
     direction: rtl;
     text-align: left;
   }
-  select:focus,
   input:focus {
     outline: none;
     border-color: var(--accent);
   }
-  select:disabled,
   input:disabled {
     opacity: 0.55;
   }

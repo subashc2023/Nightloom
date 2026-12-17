@@ -5835,15 +5835,6 @@
     align-items: center;
     gap: 10px;
   }
-  .council-seat-row select {
-    font: inherit;
-    font-size: 12px;
-    background: var(--bg);
-    color: var(--ink);
-    border: 1px solid var(--line2);
-    border-radius: 6px;
-    padding: 2px 6px;
-  }
   .council-seat-row .ns-chip.on {
     color: var(--accent-ink);
     border-color: var(--accent);
@@ -6264,7 +6255,6 @@
     color: var(--accent-ink);
     border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   }
-  select,
   input[type="password"],
   input[type="text"] {
     background: var(--paper);
@@ -6276,14 +6266,10 @@
     font-family: var(--mono);
     min-width: 0;
   }
-  select {
-    font-family: var(--sans);
-  }
   .kf input[type="text"] {
     flex: 1;
   }
-  input:focus,
-  select:focus {
+  input:focus {
     outline: none;
     border-color: var(--accent);
   }
@@ -6870,9 +6856,6 @@
   }
   .hold-rule p {
     margin: 0;
-  }
-  .hold-rule select {
-    font: inherit;
   }
   /* Item 1342: the app's own dropdown, small inside a sentence (the sleep hours, the rule) and the daily hour. */
   .hold-rule :global(.dd),
@@ -7485,7 +7468,6 @@
   /* Controls: wells with a line2 edge, r1 corners; the on choice amber. */
   :global(:where(:root:not([data-layout="classic"]))) input[type="text"],
   :global(:where(:root:not([data-layout="classic"]))) .kf input[type="password"],
-  :global(:where(:root:not([data-layout="classic"]))) select,
   :global(:where(:root:not([data-layout="classic"]))) textarea {
     background: var(--term);
     border: 1px solid var(--line2);
@@ -7497,14 +7479,7 @@
     background: none;
     border: none;
   }
-  :global(:where(:root:not([data-layout="classic"]))) select {
-    background: var(--well);
-    height: 30px;
-    padding: 0 8px;
-    font-size: 13px;
-  }
   :global(:where(:root:not([data-layout="classic"]))) input:focus,
-  :global(:where(:root:not([data-layout="classic"]))) select:focus,
   :global(:where(:root:not([data-layout="classic"]))) textarea:focus {
     border-color: var(--accent);
   }
