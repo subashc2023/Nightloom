@@ -31,7 +31,7 @@
   import { phoneStaged, type PhoneCardActs } from "./phoneAskCard";
   import { answerBlock } from "../lib/stagedAnswers.svelte";
   import { MID_TURN_TIP } from "./asideUpdates";
-  import { startingNote } from "../lib/startingNote";
+  import { phoneWhere, startingNote } from "../lib/startingNote";
   import BatchRows from "./BatchRows.svelte";
   import { keptOpen } from "../lib/keptFolds.svelte";
   import type { BatchRun } from "../lib/batchRun";
@@ -185,7 +185,7 @@
     return () => clearInterval(id);
   });
   const startLine = $derived(
-    quietAsk && askedAt ? startingNote({ since: askedAt.at, now: startTick, started: null, load, on: "phone" }) : null,
+    quietAsk && askedAt ? startingNote({ since: askedAt.at, now: startTick, started: null, load, on: phoneWhere(host) }) : null,
   );
   // Item 1054: a question this aside's answer ends on folds to "1 question dismissed · show" with its X, kept in
   // this page's store under `aside:<chat>` + the exchange. A phone aside is one exchange — the next Ask is a new

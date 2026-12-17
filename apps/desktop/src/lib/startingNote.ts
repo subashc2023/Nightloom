@@ -36,3 +36,9 @@ export function phoneLoad(state: { host?: string; load?: number | null }, sameHo
   if (!sameHost || state.host === "serve") return null;
   return typeof state.load === "number" && Number.isFinite(state.load) ? state.load : null;
 }
+
+/** Item 1310: where the phone says the wait is. Away (`host: "serve"`) runs the turn itself, so its line names no
+ *  Mac ("Waiting for Claude Code"); a Mac host, or one from before `host` was sent, says "on the Mac". */
+export function phoneWhere(host: string | null | undefined): "mac" | "phone" {
+  return host === "serve" ? "mac" : "phone";
+}

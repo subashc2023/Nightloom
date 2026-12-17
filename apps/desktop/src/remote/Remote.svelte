@@ -6,7 +6,7 @@
   import { BY_HOME_TIP } from "../lib/homeRoutes";
   import { adoptsRead, holdsEnded } from "../lib/turnEndView";
   import { rereadUntilHeld } from "./endedRead";
-  import { phoneLoad, startingNote } from "../lib/startingNote";
+  import { phoneLoad, phoneWhere, startingNote } from "../lib/startingNote";
   import { takeBlockKey } from "../lib/codeBlockKeys";
   /**
    * The phone page (nightshift backlog 091, Shape B; redesigned in item 246
@@ -1077,7 +1077,7 @@
   });
   const startingHere = $derived(
     busyHere && live === null
-      ? startingNote({ since: busySince, now: startTick, started: null, load: phoneLoad(remote, sameHost), on: "phone" })
+      ? startingNote({ since: busySince, now: startTick, started: null, load: phoneLoad(remote, sameHost), on: phoneWhere(remote.host) })
       : null,
   );
   /** Item 1014: the pill says the rail's model (what the next send uses) in short — "haiku 5.5", never cut to
