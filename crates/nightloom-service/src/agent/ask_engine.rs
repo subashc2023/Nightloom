@@ -719,7 +719,7 @@ mod tests {
         let other = json!({"type": "mcpToolCall", "server": "docs", "tool": "ask_engine"});
         assert_eq!(
             crate::codex::translate::tool_name(&other).as_deref(),
-            Some("mcp:docs/ask_engine")
+            Some("mcp__docs__ask_engine")
         );
         let call = json!({"sessionUpdate": "tool_call", "name": "call_mcp_tool", "kind": "execute",
             "title": "MCP Tool ask_engine", "rawInput": {"ServerName": "nightloom",

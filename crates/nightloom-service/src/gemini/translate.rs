@@ -55,12 +55,25 @@ pub fn own_read(call: &Value) -> bool {
         })
 }
 
-/// A tool call's row name: ACP's `kind` on the names the window already
-/// draws for Codex (a command, a file change, a web search); anything else
-/// is its own `name`, else its kind, else `tool`.
+/// Item 1329: an MCP call's row name as a Claude chat names it,
+/// `mcp__<server>__<tool>` — agy sends every MCP call as kind `execute`
+/// titled "MCP Tool <tool>" (measured: 1216b report, 2026-12-11; seen for
+/// Playwright in 1323c's live turns), which drew as a shell row.
+pub fn mcp_row_name(call: &Value) -> Option<String> {
+    let (server, tool, _) = mcp_call(call)?;
+    Some(format!("mcp__{server}__{tool}"))
+}
+
+/// A tool call's row name: an MCP call as Claude names it (item 1329);
+/// else ACP's `kind` on the names the window already draws for Codex (a
+/// command, a file change, a web search); anything else is its own `name`,
+/// else its kind, else `tool`.
 pub fn tool_name(call: &Value) -> String {
     if ask_engine_args(call).is_some() || ask_result_args(call).is_some() {
         return crate::codex::helpers::AGENT_TOOL.into();
+    }
+    if let Some(name) = mcp_row_name(call) {
+        return name;
     }
     match text(call, "kind") {
         Some("execute") => SHELL.into(),
@@ -78,6 +91,14 @@ pub fn tool_input(call: &Value) -> Value {
     }
     if let Some(args) = ask_result_args(call) {
         return crate::agent::ask_engine::result_row_input(args);
+    }
+    // Item 1329: an MCP call's input is its arguments, as a Claude chat's.
+    if let Some((_, _, args)) = mcp_call(call) {
+        return match args {
+            Value::Object(_) => args,
+            Value::Null => json!({}),
+            other => json!({ "input": other }),
+        };
     }
     let mut input = match call.get("rawInput") {
         Some(Value::Object(m)) => Value::Object(m.clone()),
@@ -347,6 +368,46 @@ mod tests {
             "locations": [{"path": "/tmp/a"}]}));
         assert_eq!(input["command"], "ls -la");
         assert_eq!(input["paths"][0], "/tmp/a");
+    }
+
+    /// Item 1329: agy's MCP call (kind `execute`, title "MCP Tool …",
+    /// `rawInput {ServerName, ToolName, Arguments}` — the recorded shape,
+    /// 1216b report) draws as Claude's row for that tool, on every server.
+    #[test]
+    fn an_mcp_call_is_claudes_row_for_its_tool_not_a_shell_row() {
+        let frame = |server: &str, tool: &str, args: Value| {
+            json!({"sessionUpdate": "tool_call", "toolCallId": "b1", "name": "call_mcp_tool",
+                "kind": "execute", "title": format!("MCP Tool {tool}"), "status": "pending",
+                "rawInput": {"ServerName": server, "ToolName": tool, "Arguments": args}})
+        };
+        let nav = frame(
+            "playwright",
+            "browser_navigate",
+            json!({"url": "https://example.com"}),
+        );
+        assert_eq!(tool_name(&nav), "mcp__playwright__browser_navigate");
+        assert_eq!(tool_input(&nav), json!({"url": "https://example.com"}));
+        let snap = frame("playwright", "browser_snapshot", json!({}));
+        assert_eq!(tool_name(&snap), "mcp__playwright__browser_snapshot");
+        assert_eq!(tool_input(&snap), json!({}));
+        let own = frame("nightloom", "send_file", json!({"path": "/w/a.txt"}));
+        assert_eq!(tool_name(&own), "mcp__nightloom__send_file");
+        assert_eq!(tool_input(&own)["path"], "/w/a.txt");
+        let other = frame("openalex", "search_works", json!({"query": "agents"}));
+        assert_eq!(tool_name(&other), "mcp__openalex__search_works");
+        assert_eq!(tool_input(&other), json!({"query": "agents"}));
+        assert!(tool_input(&other).get("command").is_none());
+        // A later update carrying only `rawInput` reads the same.
+        let bare = json!({"rawInput": {"ServerName": "playwright", "ToolName": "browser_click"}});
+        assert_eq!(tool_name(&bare), "mcp__playwright__browser_click");
+        assert_eq!(tool_input(&bare), json!({}));
+        // Nightloom's helper tool stays an Agent row.
+        let ask = frame(
+            "nightloom",
+            "ask_engine",
+            json!({"engine": "claude", "task": "x"}),
+        );
+        assert_eq!(tool_name(&ask), crate::codex::helpers::AGENT_TOOL);
     }
 
     #[test]

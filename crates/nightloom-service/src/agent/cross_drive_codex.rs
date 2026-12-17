@@ -629,8 +629,10 @@ pub fn exec_item(item: &Value, declined: Option<&str>) -> Option<Value> {
         "webSearch" => {
             json!({ "id": id, "type": "web_search", "query": s("query"), "status": status })
         }
+        // Item 1329: its arguments ride along, the helper's row shows them.
         "mcpToolCall" => json!({
             "id": id, "type": "mcp_tool_call", "server": s("server"), "tool": s("tool"), "status": status,
+            "arguments": item.get("arguments").cloned().unwrap_or_else(|| json!({})),
         }),
         _ => return None,
     })
@@ -941,6 +943,13 @@ mod tests {
         let v = exec_item(&item, None).unwrap();
         assert_eq!(v["command"], "ls -a");
         assert_eq!(v["status"], "completed");
+        // Item 1329: an MCP call keeps its arguments for the helper's row.
+        let m = json!({"type": "mcpToolCall", "id": "m1", "server": "playwright",
+            "tool": "browser_navigate", "status": "completed", "arguments": {"url": "https://a.b"}});
+        assert_eq!(
+            exec_item(&m, None).unwrap()["arguments"]["url"],
+            "https://a.b"
+        );
         assert!(exec_item(&json!({"type": "userMessage", "id": "u"}), None).is_none());
         assert!(exec_item(&json!({"type": "reasoning", "id": "r"}), None).is_none());
         let u = exec_usage(Some(

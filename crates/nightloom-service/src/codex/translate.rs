@@ -20,7 +20,9 @@ fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 
 /// The tool row an item is, or `None` for an item that is not a tool call
 /// (a message, reasoning, a compaction…). An MCP call is
-/// `mcp:<server>/<tool>`.
+/// `mcp__<server>__<tool>`, Claude Code's name for it, so the window draws
+/// the same row a Claude chat does (item 1329; it was `mcp:<server>/<tool>`,
+/// which no row reads).
 pub fn tool_name(item: &Value) -> Option<String> {
     match item.get("type").and_then(Value::as_str)? {
         "commandExecution" => Some(SHELL.into()),
@@ -36,7 +38,7 @@ pub fn tool_name(item: &Value) -> Option<String> {
             Some(crate::codex::helpers::AGENT_TOOL.into())
         }
         "mcpToolCall" => Some(format!(
-            "mcp:{}/{}",
+            "mcp__{}__{}",
             text(item, "server").unwrap_or("?"),
             text(item, "tool").unwrap_or("?")
         )),
@@ -381,7 +383,17 @@ mod tests {
         assert_eq!(tool_input(&patch)["changes"][1]["kind"], "add");
 
         let mcp = json!({"type": "mcpToolCall", "server": "docs", "tool": "search", "arguments": {"q": 1}});
-        assert_eq!(tool_name(&mcp).as_deref(), Some("mcp:docs/search"));
+        assert_eq!(tool_name(&mcp).as_deref(), Some("mcp__docs__search"));
+        // Item 1329: Playwright's call (the recorded `mcpToolCall` shape,
+        // 1120 verify report) is Playwright's row, its input the arguments.
+        let nav = json!({"type": "mcpToolCall", "id": "m1", "server": "playwright",
+            "tool": "browser_navigate", "status": "inProgress",
+            "arguments": {"url": "https://example.com"}});
+        assert_eq!(
+            tool_name(&nav).as_deref(),
+            Some("mcp__playwright__browser_navigate")
+        );
+        assert_eq!(tool_input(&nav), json!({"url": "https://example.com"}));
         assert_eq!(tool_input(&mcp), json!({"q": 1}));
 
         let web = json!({"type": "webSearch", "query": "", "action": {"type": "openPage", "url": "https://x"}});

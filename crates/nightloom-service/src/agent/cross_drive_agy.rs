@@ -218,7 +218,8 @@ impl<'w> Out<'w> {
         let n = self.next_step;
         self.next_step += 1;
         self.text_step = None;
-        let name = agy_name(call);
+        // Item 1329: an MCP call's step is named as Claude names the tool.
+        let name = translate::mcp_row_name(call).unwrap_or_else(|| agy_name(call));
         self.tools.insert(id.to_string(), (n, name.clone(), false));
         let params = call.get("rawInput").cloned().unwrap_or(json!({}));
         self.step(json!({
@@ -300,6 +301,10 @@ fn agy_name(call: &Value) -> String {
 /// card reads.
 pub fn card_call(call: &Value) -> (String, Value) {
     let mut input = translate::tool_input(call);
+    // Item 1329: an MCP call is Claude's card for that tool, not `Bash`.
+    if let Some(name) = translate::mcp_row_name(call) {
+        return (name, input);
+    }
     let raw = call.get("rawInput").cloned().unwrap_or(Value::Null);
     let path = raw
         .get("Path")
@@ -1145,6 +1150,17 @@ mod tests {
             (
                 "Bash".to_string(),
                 json!({"CommandLine": "ls", "command": "ls", "title": "ls"})
+            )
+        );
+        // Item 1329: agy's MCP call (recorded shape, 1216b) is Claude's card.
+        let m = json!({"toolCallId": "c4", "name": "call_mcp_tool", "kind": "execute",
+            "title": "MCP Tool browser_navigate", "rawInput": {"ServerName": "playwright",
+            "ToolName": "browser_navigate", "Arguments": {"url": "https://example.com"}}});
+        assert_eq!(
+            card_call(&m),
+            (
+                "mcp__playwright__browser_navigate".to_string(),
+                json!({"url": "https://example.com"})
             )
         );
         assert_eq!(status_of(Some("end_turn")), "SUCCESS");

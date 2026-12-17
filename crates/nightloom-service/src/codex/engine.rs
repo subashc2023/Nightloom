@@ -2255,7 +2255,7 @@ mod tests {
             .collect();
         assert_eq!(
             calls,
-            ["shell", "apply_patch", "mcp:docs/search", "web_search"]
+            ["shell", "apply_patch", "mcp__docs__search", "web_search"]
         );
         assert_eq!(
             results(&session),
@@ -2270,7 +2270,11 @@ mod tests {
                     "[applied]\nupdate /tmp/a.txt".to_string(),
                     false
                 ),
-                ("mcp:docs/search".to_string(), "found it".to_string(), false),
+                (
+                    "mcp__docs__search".to_string(),
+                    "found it".to_string(),
+                    false
+                ),
                 ("web_search".to_string(), String::new(), false),
             ]
         );
@@ -2809,6 +2813,34 @@ mod tests {
         let asked = approver.asked.lock().unwrap().clone();
         assert_eq!(asked.len(), 2);
         assert_eq!(asked[0].0, "mcp_1", "the announced row is reused");
+        // Item 1329: the card, the rows and the saved transcript name each
+        // call as a Claude chat does (`mcp__<server>__<tool>`).
+        assert_eq!(
+            (asked[0].1.as_str(), asked[1].1.as_str()),
+            ("mcp__docs__look", "mcp__docs__peek")
+        );
+        let names: Vec<&str> = events
+            .iter()
+            .filter_map(|e| match e {
+                TurnEvent::ToolCall { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names, ["mcp__docs__look", "mcp__docs__peek"]);
+        let saved: Vec<String> = session
+            .messages()
+            .iter()
+            .flat_map(|m| m.content.iter())
+            .filter_map(|b| match b {
+                ContentBlock::ToolUse { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(saved.iter().any(|n| n == "mcp__docs__look"), "{saved:?}");
+        assert!(
+            saved.iter().all(|n| n.starts_with("mcp__docs__")),
+            "{saved:?}"
+        );
         let own = asked[1].0.clone();
         assert!(own.starts_with("codex-approval-"), "{own}");
         let calls: Vec<&str> = events
