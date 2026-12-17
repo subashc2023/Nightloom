@@ -551,17 +551,17 @@ pub(crate) async fn aside_dir(
 
 /// What a restored chat's log gives keep-warm (item 972), owned so no lock
 /// is held while the agent is looked for.
-struct RestoredFacts {
-    full: String,
-    dir: std::path::PathBuf,
-    reply: keep_warm::Reply,
+pub(crate) struct RestoredFacts {
+    pub(crate) full: String,
+    pub(crate) dir: std::path::PathBuf,
+    pub(crate) reply: keep_warm::Reply,
     resume: String,
-    model: Option<String>,
+    pub(crate) model: Option<String>,
     /// Item 1336: not incognito or ephemeral (the auto-compact clock's rule).
-    ordinary: bool,
+    pub(crate) ordinary: bool,
 }
 
-fn restored_facts(session: &Session) -> Option<RestoredFacts> {
+pub(crate) fn restored_facts(session: &Session) -> Option<RestoredFacts> {
     let full = session.id.clone();
     let dir = session
         .log_path()

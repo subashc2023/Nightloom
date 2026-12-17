@@ -257,9 +257,92 @@ fn roll(app: &AppHandle, chat: &str, t: &Tracked, f: &Facts) {
     });
 }
 
+/// Item 1336: a chat file written this long ago or later may still be in
+/// its warm hour or its catch-up window at launch.
+const SWEEP_MS: i64 = auto_compact::COLD_CATCHUP_MS + keep_warm::TTL_MS;
+
+/// Item 1336: the chat logs (`<id>.jsonl`) in `dirs` changed at or after
+/// `since_ms` — the chats a relaunch may have left between a reply and its
+/// cache going cold, or cold inside the catch-up window.
+fn recent_logs(dirs: &[PathBuf], since_ms: i64) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for dir in dirs {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let path = e.path();
+            if path.extension().and_then(|x| x.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let fresh = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .is_some_and(|d| d.as_millis() as i64 >= since_ms);
+            if fresh {
+                out.push(path);
+            }
+        }
+    }
+    out
+}
+
+/// Item 1336: every project's chats folder (and the unfiled chats').
+fn session_dirs(config: &std::path::Path) -> Vec<PathBuf> {
+    let mut dirs = vec![nightloom_service::chain::log_dir_for(config, None)];
+    if let Ok(rd) = std::fs::read_dir(config.join(nightloom_service::project::PROJECTS_DIR)) {
+        for e in rd.flatten() {
+            dirs.push(e.path().join(nightloom_service::project::SESSIONS_DIR));
+        }
+    }
+    dirs
+}
+
+/// Item 1336 (his bug, Master Chat 2026-12-16): at launch, every chat
+/// written in the last day comes under the rule, in whatever project or
+/// tab, shown or not — a quit between a reply and its cold moment no
+/// longer leaves a chat over its mark unwatched. The rule's own gates
+/// (his switch, "never", hand-off, floor, 1-hour cache, tried once) decide
+/// the rest; a chat found cold inside the catch-up compacts at once.
+async fn sweep(app: &AppHandle) {
+    let Some(config) = config_dir() else {
+        return;
+    };
+    let since = now_ms() - SWEEP_MS;
+    let found = crate::blocking(move || {
+        let mut out = Vec::new();
+        for path in recent_logs(&session_dirs(&config), since) {
+            if let Ok(s) = Session::load(&path)
+                && let Some(f) = crate::keep_warm::restored_facts(&s)
+            {
+                out.push(f);
+            }
+        }
+        Ok::<_, String>(out)
+    })
+    .await
+    .unwrap_or_default();
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let n = found.len();
+    for f in found {
+        if !state.agents.busy(&f.full) {
+            remember_restored(app, &f.full, &f.dir, f.reply, f.model, f.ordinary);
+        }
+    }
+    crate::wake::log(
+        "auto-compact-check",
+        &format!("launch: {n} chats written in the last 25 h put under the rule"),
+    );
+}
+
 /// Tick for the life of the app.
 pub fn watch(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
+        sweep(&app).await;
         loop {
             tokio::time::sleep(TICK).await;
             tick(&app).await;
@@ -330,6 +413,10 @@ pub(crate) struct Check {
     watched: usize,
     over: usize,
     missed: usize,
+    /// Item 1336: chats compacted only after their cache went cold (the
+    /// catch-up) since the last tally — each one a missed pre-cold moment,
+    /// which the per-tick counts never show (it is compacted by then).
+    caught_up: usize,
 }
 
 static CHECK: std::sync::LazyLock<Mutex<Check>> =
@@ -395,6 +482,11 @@ pub(crate) fn guard_look(who: &str, f: &Facts, now: i64) {
     }
 }
 
+/// Item 1336: one cold chat (or pinned aside) caught up, for the tally.
+pub(crate) fn caught_up() {
+    check().caught_up += 1;
+}
+
 /// The end of a tick: the daily tally, when due.
 fn guard_tally(now: i64) {
     let mut c = check();
@@ -403,11 +495,13 @@ fn guard_tally(now: i64) {
         crate::wake::log(
             "auto-compact-check",
             &format!(
-                "daily: {} chats and pinned asides watched, {} over their mark, {} went cold uncompacted",
-                c.watched, c.over, c.missed
+                "daily: {} chats and pinned asides watched, {} over their mark, {} went cold uncompacted, \
+                 {} caught up after going cold since the last tally",
+                c.watched, c.over, c.missed, c.caught_up
             ),
         );
         c.next_tally_ms = Some(now + CHECK_EVERY_MS);
+        c.caught_up = 0;
     }
     c.watched = 0;
     c.over = 0;
@@ -451,6 +545,9 @@ async fn tick(app: &AppHandle) {
         // Written before the attempt: one try per reply, whatever happens.
         if auto_compact::mark_tried(&t.dir, t.reply.sent_ms).is_err() {
             continue;
+        }
+        if cold {
+            caught_up();
         }
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -714,6 +811,32 @@ mod tests {
         };
         let cold = auto_compact::cold_at(&map["c"].reply, None);
         assert_eq!(auto_compact::decide(&f, cold + 60_000), Decision::Compact);
+    }
+
+    /// Item 1336: the launch sweep finds chat logs in every project's chats
+    /// folder and the unfiled one, and only the ones written recently.
+    #[test]
+    fn the_launch_sweep_finds_recent_chat_logs_in_every_project() {
+        let cfg = std::env::temp_dir().join(format!("nl-1336-{}", uuid::Uuid::new_v4()));
+        let dirs = session_dirs(&cfg);
+        assert_eq!(dirs.len(), 1, "no projects yet: the unfiled folder only");
+        let a = cfg.join("projects").join("p1").join("sessions");
+        let b = cfg.join("projects").join("p2").join("sessions");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("c1.jsonl"), "").unwrap();
+        std::fs::write(b.join("c2.jsonl"), "").unwrap();
+        std::fs::write(b.join(".index.json"), "{}").unwrap();
+        let dirs = session_dirs(&cfg);
+        assert_eq!(dirs.len(), 3);
+        let mut got: Vec<String> = recent_logs(&dirs, now_ms() - 60_000)
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        got.sort();
+        assert_eq!(got, ["c1.jsonl", "c2.jsonl"]);
+        assert!(recent_logs(&dirs, now_ms() + 3_600_000).is_empty());
+        let _ = std::fs::remove_dir_all(&cfg);
     }
 
     /// Item 1271r: the rolling summary folds only an idle, ordinary Claude
