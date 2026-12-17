@@ -642,12 +642,15 @@ pub(crate) async fn ask_aside(
         _ => None,
     };
     if let Some((key, dir)) = &warm_run {
+        // Item 1341: nothing of it for a relaunch to watch until its answer.
+        // 1344 review: gone before keep-warm hears the send, so a launch's
+        // restore (`Registry::offer_aside`, which reads it under the
+        // registry's lock) never installs the answer this question replaces.
+        crate::auto_compact_aside::forget_watch(dir);
         keep_warm::aside_sent(&app, key, dir);
         // Item 1265g: nothing to compact until its answer; a compaction
         // being written for it is dropped.
         crate::auto_compact_aside::sent(&app, key);
-        // Item 1341: and nothing of it for a relaunch to watch until then.
-        crate::auto_compact_aside::forget_watch(dir);
     }
     // Item 1216e: a pinned aside's helper cards — its own folder only.
     let _pinned_helper_cards = match (&record_dir, target.id(), side.is_some()) {

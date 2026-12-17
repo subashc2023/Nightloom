@@ -599,6 +599,7 @@ pub async fn keep_warm_offer_restored(
     let focus = state.chats.focus();
     let mut waiting = 0;
     let mut offers = Vec::new();
+    let mut aside_offers = Vec::new();
     for chat in chats.iter().filter(|c| chat_id_ok(c)) {
         let facts = match state.chats.find(chat) {
             // Held (shown, or running): read only if its log is free.
@@ -626,6 +627,47 @@ pub async fn keep_warm_offer_restored(
                 f.model.clone(),
                 f.ordinary,
             );
+        }
+        // Item 1344: its pinned asides still open and warm get their runs
+        // back too (the registry forgot them at the quit), on the thread's
+        // own session, gated as a chat's are.
+        let chat_dir = f.dir.clone();
+        let now = now_ms();
+        let asides: Vec<_> = crate::blocking(move || {
+            let projects = nightloom_service::agent::cli_session::projects_dir();
+            let exists = |ws: &Path, s: &str| {
+                projects
+                    .as_deref()
+                    .is_some_and(|p| nightloom_service::agent::aside_pin::session_exists(p, ws, s))
+            };
+            Ok::<_, String>(crate::auto_compact_aside::open_warm_asides(
+                &chat_dir, now, &exists,
+            ))
+        })
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| holder.0.wants_facts(&a.key, &a.dir))
+        .collect();
+        if !asides.is_empty() {
+            let base = state
+                .agents
+                .spec_of(&f.full, focus.as_deref() == Some(f.full.as_str()))
+                .or_else(|| state.agents.rail_spec(workspace.as_deref()));
+            match base {
+                None => waiting += 1,
+                Some(base) => {
+                    for a in asides {
+                        match aside_ping_spec(&base, &a) {
+                            Ok(spec) => aside_offers.push((a, spec)),
+                            Err(why) => crate::wake::log(
+                                "keep-warm",
+                                &format!("aside {} not re-armed at launch: {why}", a.key),
+                            ),
+                        }
+                    }
+                }
+            }
         }
         if state.agents.busy(&f.full) || !holder.0.wants_facts(&f.full, &f.dir) {
             continue;
@@ -682,7 +724,45 @@ pub async fn keep_warm_offer_restored(
     for chat in &took {
         emit(&app, &holder.0.status(chat, None, &policy, now));
     }
+    let mut back = 0;
+    for (a, spec) in aside_offers {
+        if holder.0.offer_aside(&a.key, &a.dir, &spec, a.reply) {
+            back += 1;
+            emit(&app, &holder.0.status(&a.key, Some(&a.dir), &policy, now));
+        }
+    }
+    if back > 0 {
+        crate::wake::log(
+            "keep-warm",
+            &format!("launch: {back} open pinned asides back on their keep-warm runs"),
+        );
+    }
     Ok(waiting)
+}
+
+/// Item 1344: the spec a restored pinned aside is pinged on — its next
+/// follow-up's (`aside_pin::followup_spec`, on the thread's own session,
+/// its answer's model and effort from the watch file)
+/// from `base` (the chat's own agent, else the rail's), taken only when
+/// its ping sends the prefix the thread's own last request sent, with the
+/// thread's own prompt and model from its folder in place when `base`'s
+/// differ ([`keep_warm::restored_ping_spec`], item 1107's rule).
+pub(crate) fn aside_ping_spec(
+    base: &AgentSpec,
+    a: &crate::auto_compact_aside::OpenAside,
+) -> Result<AgentSpec, String> {
+    let mut follow = nightloom_service::agent::aside_pin::followup_spec(
+        base,
+        a.model.as_deref(),
+        a.effort.as_deref(),
+        &a.session,
+    )
+    .ok_or_else(|| "no follow-up spec for its session".to_string())?;
+    // 1344 review: exactly the model and effort its answer's follow-up
+    // spec had (an unset one stays unset, not the base's).
+    follow.model = a.model.clone();
+    follow.effort = a.effort.clone();
+    keep_warm::restored_ping_spec(follow, &a.dir)
 }
 
 /// His Settings default, "Keep chats' caches warm automatically" (item

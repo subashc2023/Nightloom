@@ -188,7 +188,7 @@ pub fn replied(
 /// session and model, and the four fields of its follow-up spec the
 /// ledger request and the session read use (CLI, plan, safe mode,
 /// workspace) — no prompt, no settings, nothing secret.
-pub(crate) const WATCH_FILE: &str = "auto-compact-watch.json";
+pub(crate) const WATCH_FILE: &str = keep_warm::ASIDE_WATCH_FILE;
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub(crate) struct Watch {
@@ -207,6 +207,16 @@ pub(crate) struct Watch {
     safe_mode: bool,
     #[serde(default)]
     use_subscription: bool,
+    /// 1344 review: the follow-up spec's model and effort, so a relaunch
+    /// pings the thread as it would have been pinged (effort shapes no
+    /// prefix print, so the gate cannot catch a different one). A file
+    /// written before them (`kept_follow` false) is not re-armed.
+    #[serde(default)]
+    follow_model: Option<String>,
+    #[serde(default)]
+    follow_effort: Option<String>,
+    #[serde(default)]
+    kept_follow: bool,
 }
 
 impl Watch {
@@ -224,6 +234,9 @@ impl Watch {
             workspace: t.follow.workspace.clone(),
             safe_mode: t.follow.safe_mode,
             use_subscription: t.follow.use_subscription,
+            follow_model: t.follow.model.clone(),
+            follow_effort: t.follow.effort.clone(),
+            kept_follow: true,
         }
     }
 
@@ -344,6 +357,71 @@ pub(crate) fn recent_watches(
             }
         }
     }
+    out
+}
+
+/// Item 1344: a pinned aside of a restored chat to put back on its
+/// keep-warm schedule at launch.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct OpenAside {
+    /// Its keep-warm key ([`keep_warm::aside_key`]).
+    pub(crate) key: String,
+    /// Its folder, `<chat's ask dir>/asides/<thread>`.
+    pub(crate) dir: PathBuf,
+    /// The thread's own CLI session its follow-ups (and pings) resume.
+    pub(crate) session: String,
+    pub(crate) reply: Reply,
+    /// The model and effort its follow-ups (and pings) ran on.
+    pub(crate) model: Option<String>,
+    pub(crate) effort: Option<String>,
+}
+
+/// Item 1344: the pinned asides of the chat whose ask folder is `chat_dir`
+/// that keep-warm takes back at launch — the same watch file and open-list
+/// gate as [`recent_watches`] (answered, no question out since, still open
+/// in the window, its saved session there: `exists(workspace, session)`),
+/// and warm at `now` by its folder (the answer or a hitting ping inside
+/// the hour). A dismissed one and a cold one are not.
+pub(crate) fn open_warm_asides(
+    chat_dir: &Path,
+    now: i64,
+    exists: &dyn Fn(&Path, &str) -> bool,
+) -> Vec<OpenAside> {
+    let Ok(threads) = std::fs::read_dir(chat_dir.join("asides")) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for thread in threads.flatten() {
+        let dir = thread.path();
+        let Some(w) = std::fs::read_to_string(dir.join(WATCH_FILE))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Watch>(&t).ok())
+        else {
+            continue;
+        };
+        let reply = Reply {
+            sent_ms: w.sent_ms,
+            context: w.context,
+            one_hour: w.one_hour,
+        };
+        if !w.kept_follow
+            || !reply.one_hour
+            || !keep_warm::warm_in_dir(&dir, &reply, now)
+            || !still_open(chat_dir, &w.thread)
+            || !exists(&w.workspace, &w.session)
+        {
+            continue;
+        }
+        out.push(OpenAside {
+            key: w.key,
+            dir,
+            session: w.session,
+            reply,
+            model: w.follow_model,
+            effort: w.follow_effort,
+        });
+    }
+    out.sort_by(|a, b| a.key.cmp(&b.key));
     out
 }
 
@@ -815,9 +893,15 @@ mod restored_1341 {
     fn answered(sessions: &Path, sent_ms: i64) -> PathBuf {
         let chat_dir = sessions.join("ask").join("c1");
         let dir = nightloom_service::agent::AsideSeat::dir_for(&chat_dir, "t-1");
-        let mut follow = AgentSpec::new("/work/space");
-        follow.binary = "/bin/claude".into();
-        follow.use_subscription = true;
+        // 1344 review: the follow-up spec as `ask_aside` builds it, on the
+        // aside's own model and effort.
+        let follow = nightloom_service::agent::aside_pin::followup_spec(
+            &test_chat(),
+            Some("claude-opus-5-5"),
+            Some("low"),
+            "s-1",
+        )
+        .unwrap();
         let t = Tracked {
             chat: "c1".into(),
             thread: "t-1".into(),
@@ -964,6 +1048,254 @@ mod restored_1341 {
         assert_eq!(map["c1__t-1"].reply.sent_ms, NOW - 60_000);
         map.clear();
         assert_eq!(put_new(&mut map, found(&s, true)), 1);
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    // ---- item 1344: keep-warm runs of open pinned asides at launch ----
+
+    /// The chat's agent at launch, and the thread's own request's print
+    /// (the baseline its pings are gated on), as its answer recorded it.
+    /// The chat's agent: its own model and effort, not the aside's.
+    fn test_chat() -> AgentSpec {
+        let mut chat = AgentSpec::new("/work/space");
+        chat.binary = "/bin/claude".into();
+        chat.use_subscription = true;
+        chat.resume = Some("chat-session".into());
+        chat.model = Some("claude-sonnet-5".into());
+        chat.effort = Some("high".into());
+        chat
+    }
+
+    /// The chat's agent at launch, and the thread's own request's print
+    /// (the baseline its pings are gated on) as `ask_aside` records it at
+    /// the answer: the seated, pinned spec it was sent on
+    /// (`aside_pin::sent_spec`, 1344 review), not the follow-up spec.
+    fn chat_spec_and_print(dir: &Path) -> AgentSpec {
+        let chat = test_chat();
+        let seat = nightloom_service::agent::AsideSeat {
+            dir: dir.to_path_buf(),
+            endpoint: Some(dir.join("browser.sock")),
+        };
+        let pin = nightloom_service::agent::aside_pin::AsidePin::Continue {
+            session: "s-1".into(),
+        };
+        let sent = nightloom_service::agent::aside_pin::sent_spec(
+            &chat,
+            Some("claude-opus-5-5"),
+            Some("low"),
+            Some(&seat),
+            &pin,
+        )
+        .unwrap();
+        nightloom_service::cache_miss::record_print_quiet(
+            dir,
+            nightloom_service::cache_miss::Kind::Aside,
+            NOW - 58 * 60_000,
+            &sent,
+        );
+        chat
+    }
+
+    /// A simulated launch: a fresh registry (the quit forgot every run)
+    /// takes what `keep_warm_offer_restored` offers for chat `c1`.
+    fn launch(s: &Path, chat: &AgentSpec) -> keep_warm::Registry {
+        let reg = keep_warm::Registry::default();
+        for a in open_warm_asides(&s.join("ask").join("c1"), NOW, &|_, _| true) {
+            let spec = crate::keep_warm::aside_ping_spec(chat, &a).unwrap();
+            assert!(reg.offer_aside(&a.key, &a.dir, &spec, a.reply));
+        }
+        reg
+    }
+
+    fn scheduled(reg: &keep_warm::Registry, dir: &Path) -> bool {
+        reg.status("c1__t-1", Some(dir), &keep_warm::Policy::default(), NOW)
+            .scheduled
+    }
+
+    #[test]
+    fn an_open_pinned_aside_is_back_on_keep_warm_after_a_relaunch() {
+        let s = sessions("kw-open");
+        let dir = answered(&s, NOW - 30 * 60_000);
+        let chat = chat_spec_and_print(&dir);
+        let reg = launch(&s, &chat);
+        // No new answer: its run is back, the next ping due on time.
+        assert!(scheduled(&reg, &dir));
+        assert_eq!(reg.on(), vec!["c1__t-1".to_string()]);
+        let st = reg.status("c1__t-1", Some(&dir), &keep_warm::Policy::default(), NOW);
+        assert_eq!(
+            st.next_ping_ms,
+            Some(NOW - 30 * 60_000 + keep_warm::PING_EVERY_MS)
+        );
+        // The ping resumes the thread's own session.
+        let jobs = reg.due(
+            &keep_warm::Policy::default(),
+            NOW - 30 * 60_000 + keep_warm::PING_EVERY_MS,
+            |_| false,
+        );
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].spec.resume.as_deref(), Some("s-1"));
+        // On the aside's own model and effort, not the chat's.
+        assert_eq!(jobs[0].spec.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(jobs[0].spec.effort.as_deref(), Some("low"));
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn a_dismissed_or_cold_aside_is_not_pinged_after_a_relaunch() {
+        // Dismissed (its × moved it to past): not taken.
+        let s = sessions("kw-closed");
+        let dir = answered(&s, NOW - 30 * 60_000);
+        let chat = chat_spec_and_print(&dir);
+        set_open(&s.join("ask").join("c1"), false);
+        let reg = launch(&s, &chat);
+        assert!(!scheduled(&reg, &dir));
+        assert!(reg.on().is_empty());
+        let _ = std::fs::remove_dir_all(&s);
+        // Cold (answered over an hour ago, no ping since): not taken.
+        let s = sessions("kw-cold");
+        let dir = answered(&s, NOW - 61 * 60_000);
+        let chat = chat_spec_and_print(&dir);
+        let reg = launch(&s, &chat);
+        assert!(!scheduled(&reg, &dir));
+        assert!(reg.on().is_empty());
+        let _ = std::fs::remove_dir_all(&s);
+        // A question went out before the quit (mid-reply): nothing to keep.
+        let s = sessions("kw-asked");
+        let dir = answered(&s, NOW - 10 * 60_000);
+        let chat = chat_spec_and_print(&dir);
+        forget_watch(&dir);
+        assert!(launch(&s, &chat).on().is_empty());
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn a_relaunch_keeps_every_gate_and_spends_nothing_extra() {
+        let line = |sent_ms: i64, hit: bool| {
+            serde_json::to_string(&keep_warm::PingLine {
+                sent_ms,
+                cache_read: if hit { 300_000 } else { 10 },
+                cache_write: 0,
+                input: 1,
+                output: 1,
+                cost_usd: None,
+                model: None,
+                context: 300_000,
+                hit,
+                error: None,
+                by: None,
+            })
+            .unwrap()
+                + "\n"
+        };
+        // Old answer kept warm by a ping 20 min ago: taken, timed from the ping.
+        let s = sessions("kw-pinged");
+        let dir = answered(&s, NOW - 2 * HOUR);
+        let chat = chat_spec_and_print(&dir);
+        std::fs::write(
+            dir.join(keep_warm::PINGS_FILE),
+            line(NOW - 20 * 60_000, true),
+        )
+        .unwrap();
+        let reg = launch(&s, &chat);
+        let st = reg.status("c1__t-1", Some(&dir), &keep_warm::Policy::default(), NOW);
+        assert!(st.scheduled);
+        assert_eq!(
+            st.next_ping_ms,
+            Some(NOW - 20 * 60_000 + keep_warm::PING_EVERY_MS)
+        );
+        let _ = std::fs::remove_dir_all(&s);
+        // Its last ping read too little: stopped before the quit, stays so.
+        let s = sessions("kw-missed");
+        let dir = answered(&s, NOW - 30 * 60_000);
+        let chat = chat_spec_and_print(&dir);
+        std::fs::write(
+            dir.join(keep_warm::PINGS_FILE),
+            line(NOW - 5 * 60_000, false),
+        )
+        .unwrap();
+        assert!(!scheduled(&launch(&s, &chat), &dir));
+        let _ = std::fs::remove_dir_all(&s);
+        // Switched off for this aside, or stopped (Sleep, Settings' Stop):
+        // its folder says so and the offer is refused.
+        let s = sessions("kw-off");
+        let dir = answered(&s, NOW - 30 * 60_000);
+        let chat = chat_spec_and_print(&dir);
+        keep_warm::Registry::default().set_mode("c1__t-1", &dir, keep_warm::Mode::Off, None, NOW);
+        let reg = keep_warm::Registry::default();
+        let a = open_warm_asides(&s.join("ask").join("c1"), NOW, &|_, _| true).remove(0);
+        assert!(!reg.wants_facts(&a.key, &a.dir));
+        let spec = crate::keep_warm::aside_ping_spec(&chat, &a).unwrap();
+        assert!(!reg.offer_aside(&a.key, &a.dir, &spec, a.reply));
+        let _ = std::fs::remove_dir_all(&s);
+        // `--chat sleep` with the app closed holds a warm aside stopped.
+        let s = sessions("kw-sleep");
+        let dir = answered(&s, NOW - 30 * 60_000);
+        let chat = chat_spec_and_print(&dir);
+        keep_warm::sleep_on_disk(std::slice::from_ref(&s), true, NOW);
+        assert!(keep_warm::stopped_on_disk(&dir));
+        let reg = keep_warm::Registry::default();
+        let a = open_warm_asides(&s.join("ask").join("c1"), NOW, &|_, _| true).remove(0);
+        let spec = crate::keep_warm::aside_ping_spec(&chat, &a).unwrap();
+        assert!(!reg.offer_aside(&a.key, &a.dir, &spec, a.reply));
+        let _ = std::fs::remove_dir_all(&s);
+        // His Settings default off: an aside he never switched is not kept.
+        let s = sessions("kw-default-off");
+        let dir = answered(&s, NOW - 30 * 60_000);
+        let chat = chat_spec_and_print(&dir);
+        let reg = keep_warm::Registry::default();
+        reg.set_default(false);
+        let a = open_warm_asides(&s.join("ask").join("c1"), NOW, &|_, _| true).remove(0);
+        let spec = crate::keep_warm::aside_ping_spec(&chat, &a).unwrap();
+        assert!(!reg.offer_aside(&a.key, &a.dir, &spec, a.reply));
+        assert!(!scheduled(&reg, &dir));
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn an_old_watch_file_or_a_stale_answer_is_not_re_armed() {
+        // Written before 1344's review: no follow-up model and effort kept.
+        let s = sessions("kw-oldfile");
+        let dir = answered(&s, NOW - 30 * 60_000);
+        let chat = chat_spec_and_print(&dir);
+        let path = dir.join(WATCH_FILE);
+        let mut v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for k in ["follow_model", "follow_effort", "kept_follow"] {
+            v.as_object_mut().unwrap().remove(k);
+        }
+        std::fs::write(&path, v.to_string()).unwrap();
+        assert!(open_warm_asides(&s.join("ask").join("c1"), NOW, &|_, _| true).is_empty());
+        assert!(launch(&s, &chat).on().is_empty());
+        let _ = std::fs::remove_dir_all(&s);
+        // Read at launch, then a question went out before the offer: the
+        // watch file is gone (or a newer answer replaced it), so refused.
+        let s = sessions("kw-stale");
+        let dir = answered(&s, NOW - 30 * 60_000);
+        let chat = chat_spec_and_print(&dir);
+        let a = open_warm_asides(&s.join("ask").join("c1"), NOW, &|_, _| true).remove(0);
+        let spec = crate::keep_warm::aside_ping_spec(&chat, &a).unwrap();
+        forget_watch(&dir);
+        let reg = keep_warm::Registry::default();
+        assert!(!reg.offer_aside(&a.key, &a.dir, &spec, a.reply));
+        assert!(reg.on().is_empty());
+        answered(&s, NOW - 60_000);
+        assert!(!reg.offer_aside(&a.key, &a.dir, &spec, a.reply));
+        assert!(reg.on().is_empty());
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn a_ping_spec_that_would_not_read_the_threads_cache_is_not_taken() {
+        let s = sessions("kw-gate");
+        let dir = answered(&s, NOW - 30 * 60_000);
+        let _ = chat_spec_and_print(&dir);
+        // The rail's agent is another chat's (another system prompt) and
+        // the thread's folder keeps no prompt of its own.
+        let mut rail = test_chat();
+        rail.system_prompt = Some("another chat's prompt".into());
+        rail.append_system_prompt = Some("another chat's notes".into());
+        let a = open_warm_asides(&s.join("ask").join("c1"), NOW, &|_, _| true).remove(0);
+        assert!(crate::keep_warm::aside_ping_spec(&rail, &a).is_err());
         let _ = std::fs::remove_dir_all(&s);
     }
 }
