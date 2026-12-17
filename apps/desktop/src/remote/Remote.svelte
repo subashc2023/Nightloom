@@ -297,10 +297,12 @@
   import {
     atRisk,
     keptSheet,
+    saveAwayResume,
     saveResume,
     schemeVerdict,
     scrollBy,
     scrollPlace,
+    takeAwayResume,
     takeResume,
     unkeptText,
     type NotesPlace,
@@ -474,6 +476,9 @@
   /** The page's URL named no place when it opened (an icon launch, a
    *  pairing link): it opens on Home. A reload keeps the chat it was on. */
   let startHome = false;
+  /** Item 1348: the kept chat was put on screen at mount, before any read, so the first frame is it (not Home,
+   *  not an empty new chat); the first `openChat` still reads it in full. */
+  let preOpened = false;
   /** The chat he was in before Home, for its "Back to" row. */
   let homeResume = $state<{ chat: string; project: string | null; label: string | null } | null>(null);
   let events = $state<SessionEvent[]>([]);
@@ -1447,7 +1452,7 @@
       await applyResume();
       return;
     }
-    if (!chose && chatId === null && !pendingNew && back) {
+    if (!chose && (chatId === null || preOpened) && !pendingNew && back) {
       // Item 300 (A21, A37): the screen he was on — a reload, a
       // home-screen launch — not the host's last chat.
       const host = back.host && clients[back.host] ? back.host : active;
@@ -1907,8 +1912,18 @@
     // starts it again at the icon's `start_url` (a token hash): that is a return, not a first open — the chat
     // he left, never Home and its entrance (~~`fromHash !== null || no hash place` → Home on every icon start~~).
     startHome = startPlace === null;
+    // Item 1348: the chat on screen at once, before the first paint and any read (its rows come with the read).
+    if (startPlace?.chat && !startPlace.home) {
+      chatId = startPlace.chat;
+      chatHost = startPlace.host;
+      draft = loadDraft(draftKey(startPlace.chat, null));
+      preOpened = true;
+    }
     // Item 302: what the page kept when it reloaded for a scheme change.
-    pendingResume = fromHash ? null : takeResume(Date.now());
+    // Item 1348: else what was open when the page last went out of sight — iOS starting the Home Screen app
+    // again cold (the icon's token hash) is a return too (~~nothing on a token-hash start~~).
+    const awayNote = takeAwayResume(Date.now());
+    pendingResume = (fromHash ? null : takeResume(Date.now())) ?? (startPlace && !startPlace.home && awayNote?.chat === startPlace.chat ? awayNote : null);
     window.addEventListener("popstate", onPopState);
     // Item 1155: a tap on a link to a file on the Mac never loads it here (an error page); a toast says where it is.
     document.addEventListener("click", phoneLocalLinkTap((t) => note(t)), true);
@@ -1928,6 +1943,8 @@
     pushCatchUp(true);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
+        // Item 1348: what is open, kept, should iOS drop the page while it is away.
+        keepAwayResume();
         // Let the stream go while out of sight (A34); the loop waits.
         abort?.abort();
         return;
@@ -1943,7 +1960,10 @@
       pushCatchUp(false);
     });
     // Leaving or going into the back-forward cache: the stream goes too.
-    window.addEventListener("pagehide", () => abort?.abort());
+    window.addEventListener("pagehide", () => {
+      keepAwayResume();
+      abort?.abort();
+    });
     window.addEventListener("pageshow", (e) => {
       if (considerReload()) return;
       // Item 1042: back from the back-forward cache, the page catches up.
@@ -2026,6 +2046,29 @@
       const b = el.getBoundingClientRect();
       return { row: Number(el.dataset.row), top: b.top - top, bottom: b.bottom - top };
     });
+  }
+
+  /** The screen's open parts now: the scroll, the drawer, the sheet. */
+  function resumeNow(): Resume {
+    const notes = sheet === "notes";
+    return {
+      at: Date.now(),
+      chat: chatId,
+      scroll: chatId && scroller ? scrollPlace(rowBoxes(), nearBottom()) : null,
+      drawer,
+      sheet: keptSheet(sheet),
+      projects: projectsView ? { page: projectsView.page } : null,
+      context: contextOn,
+      notesPid: notes ? notesPid : null,
+      notes: notes ? notesPlace : null,
+    };
+  }
+
+  /** Item 1348: kept as the page goes out of sight (hidden, unloaded), for a cold start by iOS. Not before the
+   *  first screen is up: a note from a page still opening would undo the one it started from. */
+  function keepAwayResume() {
+    if (!chose || startPlace !== null) return;
+    saveAwayResume(resumeNow());
   }
 
   /** Keep the screen, the scroll and the sheet, then reload. */
@@ -2282,7 +2325,9 @@
     drawer = false;
     const fromHome = home;
     home = false;
-    if (id === chatId && project === chatProject && chatHost === host) {
+    const pre = preOpened;
+    preOpened = false;
+    if (!pre && id === chatId && project === chatProject && chatHost === host) {
       if (fromHome) place();
       return;
     }
