@@ -26,6 +26,7 @@
  * private project's memory never reaches unrelated chats.
  */
 import { cleanChanges, type AsideChange } from "./asideNotes";
+import { chatLabel, nameLine } from "./chatLabel";
 
 /** One chat's (or one of its asides') changes, kept under its project. */
 export interface SharedNote {
@@ -220,10 +221,57 @@ export function dropShared(notes: readonly SharedNote[], chat: string, id: strin
   });
 }
 
-/** Who made a change, as the note and the strip word it. */
-export function sourceWords(note: Pick<SharedNote, "sourceName" | "aside">): string {
-  const name = note.sourceName.trim() || "another chat";
-  return note.aside ? `an aside of chat "${name}"` : `chat "${name}"`;
+/**
+ * Item 1339: the source chat as it is called NOW — `{ name }` its tab's
+ * title (a rename since is followed), `"deleted"` when the chat is gone,
+ * null when this window cannot tell (another project's chat): then the
+ * name it had when the change was made. His words: "neither of these even
+ * exists ... There is no chat name that in the project" — the snapshot was
+ * a new chat's first-message text, or "" drawn as "another chat".
+ */
+export type SourceNow = { name: string } | "deleted" | null;
+
+/**
+ * Item 1339: what chat `source` (a change of `project`) is called now, from
+ * the window's listing: its tab's title; a running chat not yet listed by
+ * its run's name; `"deleted"` only when the listing is that project's own
+ * (`listed`) and loaded and the chat is in neither; else null (not this
+ * window's to judge — a global change from another project's chat).
+ */
+export function liveSource(
+  source: string,
+  project: string,
+  w: {
+    sessions: readonly { id: string; title?: string | null; first_user?: string | null }[];
+    running: Readonly<Record<string, { name?: string | null } | undefined>>;
+    listed: string | null;
+  },
+): SourceNow {
+  const s = w.sessions.find((x) => x.id === source);
+  if (s) return { name: chatLabel(s, "") };
+  const run = nameLine(w.running[source]?.name ?? "");
+  if (run) return { name: run };
+  return w.listed && w.listed === project && w.sessions.length > 0 ? "deleted" : null;
+}
+
+/** The name to draw for `note`'s chat: its live one, else the snapshot; null when deleted or nameless. */
+function nameNow(note: Pick<SharedNote, "sourceName">, now: SourceNow): string | null {
+  if (now === "deleted") return null;
+  const name = (now?.name ?? note.sourceName).trim();
+  return name || null;
+}
+
+/** Who made a change, as the note the model reads words it. */
+export function sourceWords(note: Pick<SharedNote, "sourceName" | "aside">, now: SourceNow = null): string {
+  const name = nameNow(note, now);
+  const chat = name ? `chat "${name}"` : now === "deleted" ? "a deleted chat" : "an untitled chat";
+  return note.aside ? `an aside of ${chat}` : chat;
+}
+
+/** Item 1339: who made a change, as the strip draws it — the bare name ("BlueDot", "aside of BlueDot"). */
+export function sourceLabel(note: Pick<SharedNote, "sourceName" | "aside">, now: SourceNow = null): string {
+  const name = nameNow(note, now) ?? (now === "deleted" ? "a deleted chat" : "an untitled chat");
+  return note.aside ? `aside of ${name}` : name;
 }
 
 /** Let go of changes past `KEEP_MS`. */

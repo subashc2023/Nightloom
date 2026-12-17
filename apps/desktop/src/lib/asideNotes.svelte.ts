@@ -22,8 +22,10 @@ import {
   savePrefs,
   saveShared,
   setSharing,
+  sourceLabel,
   sourceWords,
   type PendingShared,
+  type SourceNow,
   type SharedNote,
   type SharePrefs,
 } from "./sharedChanges";
@@ -44,7 +46,8 @@ function sendUp(): void {
       if (list.length > 0 && !skipChat(chat)) own[chat] = list;
     const s = store();
     const body = storeFile({
-      notes: $state.snapshot(shared.notes) as SharedNote[],
+      // Item 1339: Away names each source by what it is called now, not when the change was made.
+      notes: renamed($state.snapshot(shared.notes) as SharedNote[]),
       prefs: $state.snapshot(shared.prefs) as SharePrefs,
       own,
       copies: s ? loadCopies(s) : [],
@@ -71,6 +74,48 @@ let memoryProject: (folder: string) => string | null = () => null;
  *  state module, which knows the projects); none → its changes are not shared. */
 export function setMemoryProject(fn: (folder: string) => string | null): void {
   memoryProject = fn;
+}
+
+let sourceNow: (source: string, project: string) => SourceNow = () => null;
+/** Item 1339: what a source chat is called now (set by the state module,
+ *  which knows the sessions): `{ name }`, `"deleted"`, or null (unknown here). */
+export function setSourceNamer(fn: (source: string, project: string) => SourceNow): void {
+  sourceNow = fn;
+}
+
+let hasSent: (chat: string) => boolean = () => true;
+/** Item 1339: whether a chat has sent a message yet (the strip's "since its last message" or "waiting for its first"). */
+export function setChatSent(fn: (chat: string) => boolean): void {
+  hasSent = fn;
+}
+export function chatHasSent(chat: string): boolean {
+  try {
+    return hasSent(chat);
+  } catch {
+    return true;
+  }
+}
+
+/** Item 1339: `note`'s source as it is called now. */
+export function nowOf(note: Pick<SharedNote, "source" | "project">): SourceNow {
+  try {
+    return sourceNow(note.source, note.project);
+  } catch {
+    return null;
+  }
+}
+
+/** Item 1339: the notes with each live name written over the snapshot (for Away, which cannot look it up). */
+function renamed(notes: SharedNote[]): SharedNote[] {
+  return notes.map((n) => {
+    const now = nowOf(n);
+    return now && now !== "deleted" && now.name.trim() && now.name !== n.sourceName ? { ...n, sourceName: now.name } : n;
+  });
+}
+
+/** The model's words for a pending change's source, named now. */
+function wordsOf(o: PendingShared): { from: string; changes: AsideChange[] } {
+  return { from: sourceWords(o.note, nowOf(o.note)), changes: o.changes };
 }
 
 function save(): void {
@@ -217,7 +262,7 @@ export function takeAsideShared(
     shared.notes = markTold(shared.notes, asideRecipient(uid), ids);
     saveSharedNow();
   }
-  return { text: noteText([], others.map((o) => ({ from: sourceWords(o.note), changes: o.changes }))), ids };
+  return { text: noteText([], others.map(wordsOf)), ids };
 }
 
 /** A new thread's first question carried `ids`: its own key heard them. */
@@ -234,8 +279,15 @@ export interface PendingRow {
   /** Whose next message it rides: the chat, or `aside:<uid>`. */
   recipient: string;
   id: string;
+  /** The model's words for its source (`chat "BlueDot"`). */
   from: string;
   path: string;
+  /** Item 1339: the strip's name for its source, named now ("BlueDot", "aside of BlueDot", "a deleted chat"). */
+  label: string;
+  /** Item 1339: the chat it came from (shared) — what the strip groups by; the aside note's id (own). */
+  source: string;
+  /** Item 1339: when it was made (ms epoch). */
+  at: number;
 }
 
 /** Every pending change for `chat`'s next message, or (with `aside`) for
@@ -244,14 +296,26 @@ export function pendingRows(chat: string, project: string | null, aside: { uid: 
   const out: PendingRow[] = [];
   if (aside) {
     const recipient = asideRecipient(aside.uid);
-    for (const o of pendingForAsideThread(chat, project, aside.uid, aside.since))
-      for (const c of o.changes) out.push({ kind: "shared", recipient, id: o.note.id, from: sourceWords(o.note), path: c.path });
+    for (const o of pendingForAsideThread(chat, project, aside.uid, aside.since)) out.push(...sharedRows(o, recipient));
     return out;
   }
   const p = pendingForChat(chat, project);
-  for (const n of p.own) for (const c of n.changes) out.push({ kind: "own", recipient: chat, id: n.id, from: `aside "${questionHead(n.question)}"`, path: c.path });
-  for (const o of p.others) for (const c of o.changes) out.push({ kind: "shared", recipient: chat, id: o.note.id, from: sourceWords(o.note), path: c.path });
+  for (const n of p.own)
+    for (const c of n.changes) {
+      const from = `aside "${questionHead(n.question)}"`;
+      out.push({ kind: "own", recipient: chat, id: n.id, from, path: c.path, label: from, source: n.id, at: n.at });
+    }
+  for (const o of p.others) out.push(...sharedRows(o, chat));
   return out;
+}
+
+/** One other chat's pending changes as rows, its source named now (item 1339). */
+function sharedRows(o: PendingShared, recipient: string): PendingRow[] {
+  const now = nowOf(o.note);
+  const from = sourceWords(o.note, now);
+  const label = sourceLabel(o.note, now);
+  const source = `${o.note.source}${o.note.aside ? ":aside" : ""}`;
+  return o.changes.map((c) => ({ kind: "shared", recipient, id: o.note.id, from, path: c.path, label, source, at: o.note.at }));
 }
 
 /** The per-chat switch: whether `chat` hears other chats' changes (on by default). */
@@ -276,10 +340,7 @@ export function takeAsideNote(
   const notes = pendingNotes[chat] ?? [];
   const others = pendingFor(shared.notes, shared.prefs, chat, project, Date.now());
   if (notes.length === 0 && others.length === 0) return null;
-  const text = noteText(
-    notes,
-    others.map((o) => ({ from: sourceWords(o.note), changes: o.changes })),
-  );
+  const text = noteText(notes, others.map(wordsOf));
   const taken = $state.snapshot(notes) as PendingAsideNote[];
   const ids = others.map((o) => o.note.id);
   if (notes.length > 0) {

@@ -948,6 +948,10 @@ export interface PendingChangeRow {
   id: string;
   from: string;
   path: string;
+  /** Item 1339 (a Mac window from 1339 on; Away's own rows lack them): the source named now, its id, when. */
+  label?: string;
+  source?: string;
+  at?: number;
 }
 
 export interface PendingChanges {

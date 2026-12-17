@@ -821,18 +821,20 @@ pub fn question_head(q: &str) -> String {
     }
 }
 
-/// `sourceWords`.
+/// `sourceWords`. Item 1339: a nameless source is "an untitled chat", never
+/// `chat "another chat"` (his words: "I don't know what another chat is").
+/// The Mac writes each source's current name into the store it sends up.
 pub fn source_words(n: &SharedNote) -> String {
     let name = n.source_name.trim();
-    let name = if name.is_empty() {
-        "another chat"
-    } else {
-        name
-    };
-    if n.aside {
-        format!("an aside of chat \"{name}\"")
+    let chat = if name.is_empty() {
+        "an untitled chat".to_string()
     } else {
         format!("chat \"{name}\"")
+    };
+    if n.aside {
+        format!("an aside of {chat}")
+    } else {
+        chat
     }
 }
 

@@ -18,8 +18,8 @@ import { adoptVersionAsides } from "./state/asides.svelte";
 import type { Aside } from "./state.svelte";
 import { asideDraftKey, cleanAsideName, isPrivateChat, markChatMode, saveAsides, setAsideHeld } from "./asides";
 import { drafts } from "./drafts.svelte";
-import { initAwayPending, setMemoryProject, setNoteSkip } from "./asideNotes.svelte";
-import { projectForMemory } from "./sharedChanges";
+import { initAwayPending, setChatSent, setMemoryProject, setNoteSkip, setSourceNamer } from "./asideNotes.svelte";
+import { liveSource, projectForMemory } from "./sharedChanges";
 import { setDismissSkip } from "./askDismiss.svelte";
 import { chatOfDismissKey } from "./askDismiss";
 import { foldAwayAsides, loadAsidesFromDisk, migrateAsidesToDisk, scheduleAsideDiskSave, setAwayFoldedHook } from "./asideServer.svelte";
@@ -29,6 +29,12 @@ import { listen } from "@tauri-apps/api/event";
 setNoteSkip((chat) => isPrivateChat(chat, app.sessions));
 // Item 1292b: a project's memory folder → that project, for its chats only.
 setMemoryProject((folder) => projectForMemory(app.projects, folder));
+// Item 1339: a change's source chat by what it is called now (its tab's title), or "a deleted chat".
+setSourceNamer((source, project) => liveSource(source, project, { sessions: app.sessions, running: app.background, listed: app.project?.id ?? null }));
+setChatSent((chat) => {
+  const s = app.sessions.find((x) => x.id === chat);
+  return !s || s.user_turns > 0 || !!s.last_message;
+});
 // Item 1032: and its dismissed question cards (item 1054: its asides' too).
 setDismissSkip((key) => isPrivateChat(chatOfDismissKey(key), app.sessions));
 
