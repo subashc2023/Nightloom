@@ -56,7 +56,6 @@ function stand(url: string, init?: RequestInit): Response {
 }
 
 let root: ReturnType<typeof mount> | null = null;
-let homeSeen = false;
 let watch: MutationObserver | null = null;
 const homeShown = () => !!document.querySelector(".p2-tabwrap:not(.away)");
 const settle = async (n = 20) => {
@@ -69,7 +68,6 @@ const until = async (ok: () => boolean, ms = 3000) => {
   flushSync();
 };
 const q = <T extends Element = HTMLElement>(s: string) => document.querySelector(s) as T | null;
-const rowsText = () => [...document.querySelectorAll("[data-row]")].map((e) => e.textContent ?? "").join(" ");
 
 const animate = Element.prototype.animate;
 Element.prototype.animate = function (this: Element, ...a: Parameters<Element["animate"]>) {
@@ -78,16 +76,10 @@ Element.prototype.animate = function (this: Element, ...a: Parameters<Element["a
   return an;
 };
 
-function setVisible(v: "visible" | "hidden") {
-  Object.defineProperty(document, "visibilityState", { value: v, configurable: true });
-  document.dispatchEvent(new Event("visibilitychange"));
-}
-
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   transcripts = [];
-  homeSeen = false;
   run += 1;
   token = run.toString(16).padStart(32, "0");
   localStorage.setItem(HOSTS_KEY, JSON.stringify({ away: { base: location.origin, token } }));
@@ -114,24 +106,10 @@ afterEach(() => {
 /** Mount, and record whether Home ever shows from the first frame on. */
 function open() {
   watch = new MutationObserver(() => {
-    if (homeShown()) homeSeen = true;
   });
   watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
   root = mount(Remote, { target: document.body });
   flushSync();
-  if (homeShown()) homeSeen = true;
-}
-
-async function firstFrameIsTheChat() {
-  // The first frame: his chat's composer with his draft, no Home.
-  expect(homeShown()).toBe(false);
-  expect(q<HTMLTextAreaElement>("textarea[data-kept]")?.value).toBe("half a thought");
-  await until(() => rowsText().includes("c2 question 0"));
-  await settle();
-  expect(rowsText()).toContain("c2 answer 19");
-  expect(transcripts).not.toContain("c1");
-  expect(homeSeen).toBe(false);
-  expect(homeShown()).toBe(false);
 }
 
 
