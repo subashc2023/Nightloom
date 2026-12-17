@@ -3308,7 +3308,7 @@ impl ServeHost {
         // (`claude_code_window`: the rail's alias, read off the model the
         // chat's last reply reported) — `None` left the phone's ring empty
         // and its line "26k / ?".
-        let reported = session.events().into_iter().rev().find_map(|e| match e {
+        let reported = session.events().iter().rev().find_map(|e| match e {
             nightloom_core::SessionEvent::AssistantMessage { model, .. } => Some(model),
             _ => None,
         });
