@@ -109,7 +109,7 @@ describe("item 770: a page inside a reply", () => {
     expect(bridgeMessage({ tag: BRIDGE_TAG, kind: "error", text: "x is not defined" })).toEqual({ tag: BRIDGE_TAG, kind: "error", text: "x is not defined" });
     expect(bridgeMessage({ tag: "other", kind: "error", text: "x" })).toBeNull();
     const doc = pageDocument("<p>x</p>", "dark");
-    expect(doc).toContain('post({ kind: "size", h: h })');
+    expect(doc).toContain('post({ kind: "size", h: h, vh: innerHeight })');
     expect(doc).toContain('post({ kind: "error"');
   });
 

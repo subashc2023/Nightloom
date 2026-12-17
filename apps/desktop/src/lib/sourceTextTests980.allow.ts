@@ -203,6 +203,9 @@ export const BASELINE: readonly string[] = [
 /** Test files added after 2026-11-25 allowed to read `.svelte` source because
  * what they check is the markup itself: path relative to `src/`, and why. */
 export const MARKUP_TESTS: Readonly<Record<string, string>> = {
+  // Item 1337: the page card's stylesheet is the thing under test — the hover drawn from the card's class (never the
+  // pointer's place), the button row's fixed height, the page area out of scroll anchoring; behaviour is tested by mounting.
+  "lib/replyPage1337.dom.test.ts": "the reply page's hover, row height and anchoring rules are its stylesheet (item 1337)",
   // Item 1294b: where the L2 card is mounted (the chat's and an aside's transcript, the phone under Jarvis) and the
   // phone's resume card are markup; the card and the bubbles are tested by mounting them.
   "lib/limitCard1294b.dom.test.ts": "where the L2 limit card and the phone's resume card are mounted is markup (item 1294b)",

@@ -66,8 +66,9 @@ export type BridgeMessage =
   | { tag: typeof BRIDGE_TAG; kind: "scroll"; x: number; y: number }
   | { tag: typeof BRIDGE_TAG; kind: "blocked"; uri: string }
   | { tag: typeof BRIDGE_TAG; kind: "link"; href: string }
-  | { tag: typeof BRIDGE_TAG; kind: "size"; h: number }
-  | { tag: typeof BRIDGE_TAG; kind: "error"; text: string };
+  | { tag: typeof BRIDGE_TAG; kind: "size"; h: number; vh?: number }
+  | { tag: typeof BRIDGE_TAG; kind: "error"; text: string }
+  | { tag: typeof BRIDGE_TAG; kind: "leave" };
 
 /** The bridge, as source. Runs inside the sandbox; the app's only channel. */
 const BRIDGE = `(function () {
@@ -83,7 +84,10 @@ const BRIDGE = `(function () {
   };
   addEventListener("message", function (e) {
     var d = e.data;
-    if (e.source !== parent || !d || d.tag !== T || d.kind !== "restore") return;
+    if (e.source !== parent || !d || d.tag !== T) return;
+    // Item 1337: a page taller than its frame's ceiling scrolls inside it (the reply page's head hides the scroll).
+    if (d.kind === "overflow") { document.documentElement.style.overflowY = d.on ? "auto" : ""; return; }
+    if (d.kind !== "restore") return;
     want = { x: +d.x || 0, y: +d.y || 0 };
     place(); setTimeout(place, 150); setTimeout(place, 600);
   });
@@ -111,8 +115,10 @@ const BRIDGE = `(function () {
     var h = Math.ceil(b.getBoundingClientRect().bottom + scrollY + mb);
     if (h === lastH) return;
     lastH = h;
-    post({ kind: "size", h: h });
+    post({ kind: "size", h: h, vh: innerHeight });
   };
+  // Item 1337: the pointer left the page (the app cannot see it while it is over the frame).
+  document.documentElement.addEventListener("mouseleave", function () { post({ kind: "leave" }); });
   var resize = function () { if (!sizing) sizing = setTimeout(size, 30); };
   var watch = function () {
     resize();
@@ -183,7 +189,11 @@ export function bridgeMessage(data: unknown): BridgeMessage | null {
     return { tag: BRIDGE_TAG, kind: "scroll", x: Math.max(0, d.x), y: Math.max(0, d.y) };
   if (d.kind === "blocked" && typeof d.uri === "string") return { tag: BRIDGE_TAG, kind: "blocked", uri: d.uri.slice(0, 300) };
   if (d.kind === "link" && typeof d.href === "string") return { tag: BRIDGE_TAG, kind: "link", href: d.href.slice(0, 300) };
-  if (d.kind === "size" && typeof d.h === "number" && isFinite(d.h)) return { tag: BRIDGE_TAG, kind: "size", h: Math.max(0, Math.min(100000, Math.round(d.h))) };
+  if (d.kind === "size" && typeof d.h === "number" && isFinite(d.h)) {
+    const h = Math.max(0, Math.min(100000, Math.round(d.h)));
+    return typeof d.vh === "number" && isFinite(d.vh) && d.vh > 0 ? { tag: BRIDGE_TAG, kind: "size", h, vh: Math.round(d.vh) } : { tag: BRIDGE_TAG, kind: "size", h };
+  }
+  if (d.kind === "leave") return { tag: BRIDGE_TAG, kind: "leave" };
   if (d.kind === "error" && typeof d.text === "string") return { tag: BRIDGE_TAG, kind: "error", text: d.text.slice(0, 300) };
   return null;
 }
@@ -192,6 +202,38 @@ export function bridgeMessage(data: unknown): BridgeMessage | null {
  *  before the page has said, or when it sizes itself to the frame, `FIT_START`. */
 export const FIT_MIN = 60;
 export const FIT_START = 320;
+/**
+ * Item 1337: a page sized by its frame (`body{min-height:100vh}`, `height:100vh`) reports the frame's height plus
+ * its own padding; a frame that follows that report grows, the page grows with it, and so on to the clamp — a
+ * 100000 px blank block. Such growth comes as reports that each exceed the frame (`vh`) by the same few px. Two in a
+ * row and the page is taken as frame-sized: the frame goes back to the height it had before the chain and stops
+ * following it (a smaller report, or one that is not frame-shaped, releases it). A page that grows by its own
+ * content (rows arriving) exceeds the frame by different amounts and is followed as before.
+ */
+export const FOLLOW_SLACK = 24;
+export interface FitTrack {
+  h: number | null;
+  /** The excess over the frame of the last frame-shaped report, and how many in a row. */
+  excess: number | null;
+  chain: number;
+  /** The height before the chain began. */
+  base: number | null;
+  locked: boolean;
+}
+export const FIT_TRACK: FitTrack = { h: null, excess: null, chain: 0, base: null, locked: false };
+export function trackFit(t: FitTrack, reported: number, vh?: number): FitTrack {
+  const excess = vh && reported > vh && reported - vh <= FOLLOW_SLACK ? reported - vh : null;
+  if (t.locked) {
+    if (excess !== null || (t.h !== null && reported >= t.h)) return t;
+    return { h: reported, excess: null, chain: 0, base: null, locked: false };
+  }
+  if (excess === null) return { h: reported, excess: null, chain: 0, base: null, locked: false };
+  const same = t.excess !== null && Math.abs(t.excess - excess) <= 1;
+  const chain = same ? t.chain + 1 : 1;
+  const base = same ? t.base : t.h;
+  if (chain >= 2) return { h: base, excess, chain, base, locked: true };
+  return { h: reported, excess, chain, base, locked: false };
+}
 export function fitHeight(reported: number | null, cap: number): number {
   const top = Math.max(FIT_MIN, Math.round(cap));
   if (reported === null) return Math.min(FIT_START, top);
