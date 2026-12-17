@@ -3,7 +3,9 @@
    * Item 1292: what the chat's next message will tell it changed beside it —
    * its own asides' changes (item 775) and other chats' of the same project —
    * one row per file, each with its × ("sh be easy to jus like not share one
-   * specific change tho"), and the chat's switch for other chats' changes.
+   * specific change tho"), "Don't share these" (item 1335: this message only —
+   * the chat-wide switch lives in the chat's right-click menu), and, when that
+   * switch is off, a line saying so with a one-click turn-on.
    * Folded to one line by default; the fold is kept per chat.
    */
   import { dropPendingChange, hearsOthers, pendingRows, setHearsOthers } from "./asideNotes.svelte";
@@ -25,8 +27,25 @@
   const foldKey = $derived(`${aside ? `aside:${aside.uid}` : chat}|pendingchanges`);
   const open = $derived(keptGet(foldKey, false));
   const on = $derived(hearsOthers(chat));
+  /** Item 1335: the chat-wide switch is off — shown (even with no rows) so he can see and undo it. */
+  const offLine = $derived(!!project && !on);
+
+  /** "Don't share these": every change listed now, once; later changes ride as usual. */
+  function dropAll(): void {
+    for (const r of [...rows]) dropPendingChange(r.recipient, r.kind, r.id, r.path);
+  }
 </script>
 
+{#if offLine}
+  <div class="pc-offline" data-pending-off>
+    Other chats' changes are off for this chat ·
+    <button
+      class="pc-on"
+      use:tip={"Share other chats' changes with this chat again\nOr use its right-click menu"}
+      onclick={() => setHearsOthers(chat, true)}>Turn on</button
+    >
+  </div>
+{/if}
 {#if rows.length > 0}
   <div class="pending-changes" data-pending-changes data-corner-avoid>
     <button
@@ -53,13 +72,12 @@
           </li>
         {/each}
       </ul>
-      {#if project && on}
-        <button
-          class="pc-off"
-          use:tip={"This chat and its asides stop hearing other chats' file changes\nTurn back on from the chat's right-click menu"}
-          onclick={() => setHearsOthers(chat, false)}>Don't share other chats' changes with this chat</button
-        >
-      {/if}
+      <button
+        class="pc-off"
+        data-pending-drop-all
+        use:tip={"Leave these changes out of the next message\nLater changes are still shared"}
+        onclick={dropAll}>Don't share these</button
+      >
     {/if}
   </div>
 {/if}
@@ -149,6 +167,20 @@
     transition:
       color 120ms ease,
       background 120ms ease;
+  }
+  .pc-offline {
+    margin: 0 0 0.35rem;
+    font-size: 0.72rem;
+    color: var(--dim);
+  }
+  .pc-on {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: var(--accent-ink);
+    text-decoration: underline;
+    cursor: pointer;
   }
   .pc-x:hover {
     color: var(--ink);
