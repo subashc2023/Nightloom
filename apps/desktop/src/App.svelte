@@ -1612,6 +1612,7 @@
   }
   .left-corner {
     position: absolute;
+    transition: bottom 0.18s ease;
     bottom: 0.75rem;
     right: 0.75rem;
     z-index: 30;
@@ -1619,6 +1620,7 @@
   }
   .toasts {
     position: absolute;
+    transition: bottom 0.18s ease;
     bottom: 0.75rem;
     right: 0.75rem;
     display: flex;
