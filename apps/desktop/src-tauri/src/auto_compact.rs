@@ -311,6 +311,7 @@ async fn sweep(app: &AppHandle) {
         return;
     };
     let since = now_ms() - SWEEP_MS;
+    let aside_config = config.clone();
     let found = crate::blocking(move || {
         let mut out = Vec::new();
         for path in recent_logs(&session_dirs(&config), since) {
@@ -336,6 +337,28 @@ async fn sweep(app: &AppHandle) {
     crate::wake::log(
         "auto-compact-check",
         &format!("launch: {n} chats written in the last 25 h put under the rule"),
+    );
+    // Item 1341: the pinned asides answered in the same 25 h, in every
+    // project, whatever their chat — the aside clock forgot them too.
+    let asides = crate::blocking(move || {
+        let projects = nightloom_service::agent::cli_session::projects_dir();
+        let exists = |ws: &std::path::Path, s: &str| {
+            projects
+                .as_deref()
+                .is_some_and(|p| nightloom_service::agent::aside_pin::session_exists(p, ws, s))
+        };
+        Ok::<_, String>(crate::auto_compact_aside::recent_watches(
+            &session_dirs(&aside_config),
+            since,
+            &exists,
+        ))
+    })
+    .await
+    .unwrap_or_default();
+    let m = crate::auto_compact_aside::remember_restored(app, asides);
+    crate::wake::log(
+        "auto-compact-check",
+        &format!("launch: {m} pinned asides answered in the last 25 h put under the rule"),
     );
 }
 

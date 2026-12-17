@@ -158,25 +158,183 @@ pub fn replied(
     };
     let Some(reply) = reply else {
         a.map().remove(key);
+        forget_watch(dir);
         return;
     };
     // Item 1271: the busy stretch counts the answer's context.
     let floor = tuning::load(nightloom_service::project::config_dir().as_deref())
         .floor_for(model.as_deref());
     crate::busy_stretch::replied(app, key, reply.context, floor, None);
-    a.map().insert(
-        key.to_string(),
-        Tracked {
-            chat: chat.to_string(),
-            thread: thread.to_string(),
-            chat_dir: chat_dir.to_path_buf(),
-            dir: dir.to_path_buf(),
-            session: session.to_string(),
-            reply,
-            model,
-            follow: follow.clone(),
-        },
-    );
+    let t = Tracked {
+        chat: chat.to_string(),
+        thread: thread.to_string(),
+        chat_dir: chat_dir.to_path_buf(),
+        dir: dir.to_path_buf(),
+        session: session.to_string(),
+        reply,
+        model,
+        follow: follow.clone(),
+    };
+    // Item 1341: kept in its folder too, so a relaunch watches it again.
+    save_watch(dir, &Watch::of(key, &t));
+    a.map().insert(key.to_string(), t);
+}
+
+/// Item 1341 (follow-up of 1336): a pinned aside's answer as the clock
+/// needs it, kept in the thread's folder — the clock forgot a thread at a
+/// relaunch (it was remembered only once it answered in this run), so one
+/// left between an answer and its cold moment was never compacted. Only
+/// what the rule and the compaction read: the answer's [`Reply`], its
+/// session and model, and the four fields of its follow-up spec the
+/// ledger request and the session read use (CLI, plan, safe mode,
+/// workspace) — no prompt, no settings, nothing secret.
+pub(crate) const WATCH_FILE: &str = "auto-compact-watch.json";
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
+pub(crate) struct Watch {
+    key: String,
+    chat: String,
+    thread: String,
+    session: String,
+    sent_ms: i64,
+    context: u64,
+    one_hour: bool,
+    #[serde(default)]
+    model: Option<String>,
+    binary: String,
+    workspace: PathBuf,
+    #[serde(default)]
+    safe_mode: bool,
+    #[serde(default)]
+    use_subscription: bool,
+}
+
+impl Watch {
+    fn of(key: &str, t: &Tracked) -> Self {
+        Watch {
+            key: key.to_string(),
+            chat: t.chat.clone(),
+            thread: t.thread.clone(),
+            session: t.session.clone(),
+            sent_ms: t.reply.sent_ms,
+            context: t.reply.context,
+            one_hour: t.reply.one_hour,
+            model: t.model.clone(),
+            binary: t.follow.binary.clone(),
+            workspace: t.follow.workspace.clone(),
+            safe_mode: t.follow.safe_mode,
+            use_subscription: t.follow.use_subscription,
+        }
+    }
+
+    /// The thread as the clock remembers it, found in `dir` (its folder,
+    /// `<chat's ask dir>/asides/<thread>`).
+    fn tracked(self, dir: &Path) -> Option<(String, Tracked)> {
+        let chat_dir = dir.parent()?.parent()?.to_path_buf();
+        let mut follow = AgentSpec::new(self.workspace);
+        follow.binary = self.binary;
+        follow.safe_mode = self.safe_mode;
+        follow.use_subscription = self.use_subscription;
+        Some((
+            self.key,
+            Tracked {
+                chat: self.chat,
+                thread: self.thread,
+                chat_dir,
+                dir: dir.to_path_buf(),
+                session: self.session,
+                reply: Reply {
+                    sent_ms: self.sent_ms,
+                    context: self.context,
+                    one_hour: self.one_hour,
+                },
+                model: self.model,
+                follow,
+            },
+        ))
+    }
+}
+
+fn save_watch(dir: &Path, w: &Watch) {
+    let Ok(text) = serde_json::to_string(w) else {
+        return;
+    };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let path = dir.join(WATCH_FILE);
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+/// Item 1341: the thread's question is going out (or its answer left no
+/// cache): a relaunch has nothing of it to watch until its next answer.
+pub(crate) fn forget_watch(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(WATCH_FILE));
+}
+
+/// Item 1341: the pinned asides answered at or after `since_ms`, from every
+/// chat's ask folder (`<sessions>/ask/<chat>/asides/<thread>/`) in `dirs`
+/// (each project's sessions folder and the unfiled one) — whether their
+/// chat was written lately or not. `exists(workspace, session)`: the
+/// thread's saved session is still there (a trashed one is left alone).
+pub(crate) fn recent_watches(
+    dirs: &[PathBuf],
+    since_ms: i64,
+    exists: &dyn Fn(&Path, &str) -> bool,
+) -> Vec<(String, Tracked)> {
+    let mut out = Vec::new();
+    for sessions in dirs {
+        let Ok(chats) = std::fs::read_dir(sessions.join("ask")) else {
+            continue;
+        };
+        for chat in chats.flatten() {
+            let Ok(threads) = std::fs::read_dir(chat.path().join("asides")) else {
+                continue;
+            };
+            for thread in threads.flatten() {
+                let dir = thread.path();
+                let Some(w) = std::fs::read_to_string(dir.join(WATCH_FILE))
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<Watch>(&t).ok())
+                else {
+                    continue;
+                };
+                if w.sent_ms < since_ms || !exists(&w.workspace, &w.session) {
+                    continue;
+                }
+                out.extend(w.tracked(&dir));
+            }
+        }
+    }
+    out
+}
+
+/// Item 1341: at launch, the pinned asides of [`recent_watches`] come under
+/// the rule, as 1336's sweep puts the chats; one this run already heard
+/// answer is never overwritten. The rule's gates decide the rest (his
+/// switch, the chat's "never" and hand-off, the floor, tried once); one
+/// found cold inside the catch-up compacts at the first tick. Returns how
+/// many it put under the rule.
+pub(crate) fn remember_restored(app: &AppHandle, found: Vec<(String, Tracked)>) -> usize {
+    let Some(a) = app.try_state::<Asides>() else {
+        return 0;
+    };
+    put_new(&mut a.map(), found)
+}
+
+/// [`remember_restored`] on `map`: each found thread the map does not know.
+fn put_new(map: &mut HashMap<String, Tracked>, found: Vec<(String, Tracked)>) -> usize {
+    let mut n = 0;
+    for (key, t) in found {
+        if let std::collections::hash_map::Entry::Vacant(e) = map.entry(key) {
+            e.insert(t);
+            n += 1;
+        }
+    }
+    n
 }
 
 fn now_ms() -> i64 {
@@ -598,5 +756,138 @@ mod handed_off_1324 {
         assert!(!f.handed_off);
         assert_eq!(auto_compact::decide(&f, now), Decision::Compact);
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod restored_1341 {
+    use super::*;
+
+    const NOW: i64 = 1_800_000_000_000;
+    const HOUR: i64 = 3_600_000;
+
+    fn sessions(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "nl-1341-{name}-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A pinned aside of chat `c1` answered at `sent_ms`, as `replied` keeps it.
+    fn answered(sessions: &Path, sent_ms: i64) -> PathBuf {
+        let chat_dir = sessions.join("ask").join("c1");
+        let dir = nightloom_service::agent::AsideSeat::dir_for(&chat_dir, "t-1");
+        let mut follow = AgentSpec::new("/work/space");
+        follow.binary = "/bin/claude".into();
+        follow.use_subscription = true;
+        let t = Tracked {
+            chat: "c1".into(),
+            thread: "t-1".into(),
+            chat_dir,
+            dir: dir.clone(),
+            session: "s-1".into(),
+            reply: Reply {
+                sent_ms,
+                context: 300_000,
+                one_hour: true,
+            },
+            model: Some("claude-opus-5-5".into()),
+            follow,
+        };
+        save_watch(&dir, &Watch::of("c1__t-1", &t));
+        dir
+    }
+
+    fn found(sessions: &Path, exists: bool) -> Vec<(String, Tracked)> {
+        recent_watches(&[sessions.to_path_buf()], NOW - 25 * HOUR, &|_, _| exists)
+    }
+
+    fn rule(t: &Tracked) -> Facts {
+        facts_for(
+            &t.chat_dir,
+            t.reply,
+            None,
+            false,
+            false,
+            ThreadFile::load(&t.dir).tried_reply_ms == Some(t.reply.sent_ms),
+            Some(175_000),
+        )
+    }
+
+    #[test]
+    fn a_pinned_aside_answered_before_a_relaunch_is_under_the_rule_at_launch() {
+        let s = sessions("warm");
+        let dir = answered(&s, NOW - 58 * 60_000);
+        let got = found(&s, true);
+        assert_eq!(got.len(), 1);
+        let (key, t) = &got[0];
+        assert_eq!(key, "c1__t-1");
+        assert_eq!(
+            (t.chat.as_str(), t.thread.as_str(), t.session.as_str()),
+            ("c1", "t-1", "s-1")
+        );
+        assert_eq!(t.chat_dir, s.join("ask").join("c1"));
+        assert_eq!(t.dir, dir);
+        assert_eq!(t.reply.context, 300_000);
+        assert_eq!(t.model.as_deref(), Some("claude-opus-5-5"));
+        // What the ledger request and the session read use.
+        assert_eq!(t.follow.binary, "/bin/claude");
+        assert_eq!(t.follow.workspace, PathBuf::from("/work/space"));
+        assert!(t.follow.use_subscription);
+        // No new answer needed: the rule compacts it before its cold moment.
+        assert_eq!(auto_compact::decide(&rule(t), NOW), Decision::Compact);
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn one_gone_cold_while_the_app_was_closed_is_caught_up_at_the_first_tick() {
+        let s = sessions("cold");
+        answered(&s, NOW - 3 * HOUR);
+        let got = found(&s, true);
+        assert_eq!(got.len(), 1);
+        let f = rule(&got[0].1);
+        assert!(auto_compact::is_cold(&f, NOW));
+        assert_eq!(auto_compact::decide(&f, NOW), Decision::Compact);
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn old_trashed_tried_or_unanswered_threads_are_left_alone() {
+        let s = sessions("skip");
+        answered(&s, NOW - 26 * HOUR);
+        assert!(found(&s, true).is_empty(), "older than 25 h");
+        let dir = answered(&s, NOW - 58 * 60_000);
+        assert!(found(&s, false).is_empty(), "its saved session is gone");
+        // Tried once for this answer already: found, never tried again.
+        let mut file = ThreadFile::load(&dir);
+        file.tried_reply_ms = Some(NOW - 58 * 60_000);
+        file.save(&dir).unwrap();
+        let got = found(&s, true);
+        assert_ne!(
+            auto_compact::decide(&rule(&got[0].1), NOW),
+            Decision::Compact
+        );
+        // A question went out: nothing to watch until its answer.
+        forget_watch(&dir);
+        assert!(found(&s, true).is_empty());
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn a_thread_this_run_heard_answer_is_never_overwritten() {
+        let s = sessions("newer");
+        answered(&s, NOW - 58 * 60_000);
+        let mut map = HashMap::new();
+        let mut newer = found(&s, true).remove(0).1;
+        newer.reply.sent_ms = NOW - 60_000;
+        map.insert("c1__t-1".to_string(), newer);
+        assert_eq!(put_new(&mut map, found(&s, true)), 0);
+        assert_eq!(map["c1__t-1"].reply.sent_ms, NOW - 60_000);
+        map.clear();
+        assert_eq!(put_new(&mut map, found(&s, true)), 1);
+        let _ = std::fs::remove_dir_all(&s);
     }
 }
