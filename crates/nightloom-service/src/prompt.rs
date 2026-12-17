@@ -1022,6 +1022,9 @@ fn engine_note_segment(knowledge: Option<&KnowledgeContext>, connectors: bool) -
     // Item 1289: Claude Code stops a tracked background task at 2 hours.
     text.push(' ');
     text.push_str(LONG_JOB_NOTE);
+    // Item 1333: a foreground wait holds his messages until it returns.
+    text.push(' ');
+    text.push_str(BACKGROUND_WAIT_NOTE);
     // Sources inline (nightshift backlog 213, 2026-09-25): the CLI's
     // WebSearch result ends by telling the model to include its sources as
     // Markdown links, which it did as one list at the foot of every reply.
@@ -1096,6 +1099,19 @@ pub const LONG_JOB_NOTE: &str = "A job expected to run past about 90 minutes is 
      (`nohup … > log 2>&1 &`) and watched through its log, or run through mcp__nightloom__batch_llm \
      when it is model calls over rows, never as a tracked background task, which Claude Code stops \
      at 2 hours.";
+
+/// A wait never holds his messages (item 1333, measured 2026-12-16 on CLI
+/// 2.1.351: a message sent during a foreground `sleep 30` was taken 28.7 s
+/// later, during a `run_in_background` one in 0.04 s, and the CLI woke the
+/// model itself when the sleep ended). Beside [`LONG_JOB_NOTE`], so it is
+/// held the same way: a warm chat reads it only through the prompt hold.
+/// The brief's hook refuses the plainest cases (`agent::wait_guard`).
+pub const BACKGROUND_WAIT_NOTE: &str = "A wait, poll, sleep or command expected to run over about \
+     a minute (a build, a test suite, waiting on a file, a server or a job) runs with Bash's \
+     run_in_background: true, or as a Monitor until-loop where that tool is offered, never as a \
+     foreground Bash call, which holds every message the user sends until it returns. Then end \
+     your turn or go on with other work; you are told when it finishes, and you act on the result \
+     then, even when you need it before you can answer. Shorter waits stay in the foreground.";
 
 /// Where a command for him goes (nightshift item 503): a `bash` block gets
 /// a Run button whose output comes back as a message. The API engine reads
@@ -2988,6 +3004,21 @@ the body text",
         assert!(LONG_JOB_NOTE.contains("nohup") && LONG_JOB_NOTE.contains("batch_llm"));
         // Ahead of the ask rule, which stays last in the note.
         assert!(note.find(LONG_JOB_NOTE).unwrap() < note.find(ASK_NOTE).unwrap());
+    }
+
+    /// Item 1333: waits over a minute go to the background, beside the
+    /// long-job rule and before the ask rule.
+    #[test]
+    fn the_engine_note_sends_long_waits_to_the_background() {
+        let note = engine_note_segment(None, false).text;
+        assert!(note.contains(BACKGROUND_WAIT_NOTE), "{note}");
+        assert!(BACKGROUND_WAIT_NOTE.contains("run_in_background: true"));
+        assert!(
+            BACKGROUND_WAIT_NOTE.contains("a minute") && BACKGROUND_WAIT_NOTE.contains("Monitor")
+        );
+        assert!(BACKGROUND_WAIT_NOTE.contains("holds every message the user sends"));
+        assert!(note.find(LONG_JOB_NOTE).unwrap() < note.find(BACKGROUND_WAIT_NOTE).unwrap());
+        assert!(note.find(BACKGROUND_WAIT_NOTE).unwrap() < note.find(ASK_NOTE).unwrap());
     }
 
     #[test]
