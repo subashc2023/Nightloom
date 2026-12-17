@@ -400,3 +400,110 @@
     transition: none !important;
   }
 }
+
+/* Item 1337 (his pick, "lit ground", blocker 2736): a drawn diagram is part of the reply, as a reply page is — no
+   frame, ground or head bar at rest; its Source and Copy at its bottom right, shown while the pointer is on it (their
+   row keeps its height, so nothing moves); and the dot ground behind the drawing lights amber, opening from the
+   middle, the same on every edge he comes in by (CSS :hover is the element's — a drawing here is no frame of its own).
+   Source view and an error keep the framed box above: what shows then is code. Classic too. */
+.md-diagram-mount.is-drawn:not(.is-source) {
+  display: flex;
+  flex-direction: column;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.md-diagram-mount.is-drawn:not(.is-source) .md-diagram-body {
+  padding-left: 0;
+  padding-right: 0;
+  background: transparent;
+}
+.md-diagram-mount.is-drawn:not(.is-source) .md-diagram-frame {
+  margin-left: 0;
+  margin-right: 0;
+  background: transparent;
+}
+.md-diagram-mount.is-drawn:not(.is-source) .md-diagram-frame > * {
+  position: relative;
+  z-index: 1;
+}
+.md-diagram-mount.is-drawn:not(.is-source) .md-diagram-bk {
+  display: none;
+}
+.md-diagram-mount.is-drawn:not(.is-source) .md-diagram-frame::before {
+  content: "";
+  position: absolute;
+  inset: -8px 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: var(--r2, 8px);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--accent) 70%, transparent) 1.3px, transparent 1.6px);
+  background-size: 14px 14px;
+  background-position: center;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
+  -webkit-mask-image: radial-gradient(ellipse 75% 70% at 50% 50%, #000 30%, transparent 85%);
+  mask-image: radial-gradient(ellipse 75% 70% at 50% 50%, #000 30%, transparent 85%);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: 30% 30%;
+  mask-size: 30% 30%;
+  opacity: 0;
+  transition:
+    opacity 0.2s ease,
+    -webkit-mask-size 0.2s ease,
+    mask-size 0.2s ease;
+}
+.md-diagram-mount.is-drawn:not(.is-source):hover .md-diagram-frame::before {
+  opacity: 1;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  transition:
+    opacity 0.34s cubic-bezier(0.3, 0.6, 0.3, 1),
+    -webkit-mask-size 0.34s cubic-bezier(0.3, 0.6, 0.3, 1),
+    mask-size 0.34s cubic-bezier(0.3, 0.6, 0.3, 1);
+}
+.md-diagram-mount.is-drawn:not(.is-source) .md-diagram-head {
+  order: 2;
+  justify-content: flex-end;
+  min-height: 26px;
+  padding: 2px 0 0;
+  background: transparent;
+  border: none;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
+}
+.md-diagram-mount.is-drawn:not(.is-source) .md-diagram-head::after {
+  display: none;
+}
+.md-diagram-mount.is-drawn:not(.is-source) .md-diagram-label {
+  visibility: hidden;
+}
+.md-diagram-mount.is-drawn:not(.is-source):hover .md-diagram-head,
+.md-diagram-mount.is-drawn:not(.is-source) .md-diagram-head:focus-within {
+  opacity: 1;
+  transform: none;
+}
+@media (hover: none) {
+  .md-diagram-mount.is-drawn:not(.is-source) .md-diagram-head {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .md-diagram-mount.is-drawn:not(.is-source) .md-diagram-head,
+  .md-diagram-mount.is-drawn:not(.is-source) .md-diagram-frame::before {
+    transition: none;
+  }
+}
+/* The buttons quiet until hovered, as the page's row (a reply footer's ghost buttons). */
+.md-diagram-mount.is-drawn:not(.is-source) .md-diagram-btn:not(:hover):not(:focus-visible) {
+  border-color: transparent;
+  background: transparent;
+}

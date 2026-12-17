@@ -14,7 +14,10 @@
    * `fit` is a page inside a reply: the frame is as tall as the page says
    * it is, up to `cap`, and scrolls inside past that; `head` is markup put
    * before the page's own (a reply page's base styles). A script error is
-   * named in the strip.
+   * named in the strip. Item 1337: `start` is the height a `fit` frame
+   * takes before its page has said (the height it had last time, so a page
+   * drawn again does not change size), and `onfit` hears each height the
+   * page reports.
    */
   import { untrack } from "svelte";
   import { HTML_SANDBOX, bridgeMessage, BRIDGE_TAG, fitHeight, pageDocument, pagePlace, setPagePlace, type Scheme } from "./htmlPage";
@@ -29,7 +32,19 @@
     fit = false,
     cap = 640,
     head = "",
-  }: { html: string; scheme?: Scheme; place: string; title: string; fit?: boolean; cap?: number; head?: string } = $props();
+    start,
+    onfit,
+  }: {
+    html: string;
+    scheme?: Scheme;
+    place: string;
+    title: string;
+    fit?: boolean;
+    cap?: number;
+    head?: string;
+    start?: number;
+    onfit?: (h: number) => void;
+  } = $props();
 
   let frame = $state<HTMLIFrameElement | null>(null);
   // The kit libraries this page names, read from the bundle once (pageKit keeps them for the window).
@@ -62,7 +77,7 @@
   let errors = $state(0);
   // Item 770: the page's own height, as its bridge reports it (a `fit` frame follows it).
   let reported = $state<number | null>(null);
-  const height = $derived(fit ? fitHeight(reported, cap) : null);
+  const height = $derived(fit ? fitHeight(reported ?? (start && start > 0 ? start : null), cap) : null);
 
   // A new document: what the last one blocked is not this one's.
   $effect(() => {
@@ -86,7 +101,10 @@
       blocked += 1;
       lastBlocked = m.uri;
     }
-    else if (m.kind === "size") reported = m.h;
+    else if (m.kind === "size") {
+      reported = m.h;
+      onfit?.(m.h);
+    }
     else if (m.kind === "error") {
       errors += 1;
       // WebKit gives a sandboxed page's own error event no message ("Script error."); say what is known.
@@ -105,7 +123,7 @@
 
 <div class="html-page" class:fit style:color-scheme={scheme}>
   {#if doc === null}
-    <div class="wait" style:height={height === null ? null : `${Math.min(height, 120)}px`}>Loading {needs.names.join(", ")}…</div>
+    <div class="wait" style:height={height === null ? null : `${start ? height : Math.min(height, 120)}px`}>Loading {needs.names.join(", ")}…</div>
   {:else}
     <iframe bind:this={frame} class="frame" sandbox={HTML_SANDBOX} srcdoc={doc} {title} {onload} style:height={height === null ? null : `${height}px`}></iframe>
   {/if}
