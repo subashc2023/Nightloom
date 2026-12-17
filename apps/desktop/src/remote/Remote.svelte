@@ -5033,6 +5033,11 @@
   {/if}
 {/snippet}
 
+<!-- Item 1349 (his words: "The top is always slightly blurred out idk why none of my other home web apps do this"):
+     a solid strip under the status bar. iOS 26 lays a blurred, dimmed "scroll edge" over the top of a Home Screen web
+     app unless a fixed bar of one solid colour sits at the top edge (WebKit then extends that colour, unblurred);
+     every screen here is a full-screen fixed layer, which it does not count, so the blur fell on the header. -->
+<div class="p2-edgecap" aria-hidden="true"></div>
 <div class="page">
   {#if paired.length === 0}
     <div class="gate">
@@ -6404,6 +6409,17 @@
     stroke-linecap: round;
     stroke-linejoin: round;
     flex: none;
+  }
+  /* Item 1349: above Home's layer (6), under the drawer's scrim (10) and the drawer (11); 0 tall off iOS. */
+  .p2-edgecap {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: env(safe-area-inset-top, 0px);
+    background: var(--paper);
+    z-index: 9;
+    pointer-events: none;
   }
   .page {
     display: flex;
