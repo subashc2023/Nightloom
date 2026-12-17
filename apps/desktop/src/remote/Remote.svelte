@@ -1036,6 +1036,22 @@
   /** The window size, once the Context sheet has read it for this chat
    *  (`view.context_limit`); the phone has no other source (blocker 1781). */
   let ctxLimits = $state<Record<string, number>>({});
+  /**
+   * Item 1352 (8): the window was learnt only when the Context sheet itself had been opened, so "Context & plan"
+   * read "26k / ?" over an empty ring. The dials (and the header's dial) ask the host's context page for it, once
+   * per chat, quietly.
+   */
+  async function learnLimit() {
+    const id = chatId;
+    if (!id || !chatClient || ctxLimits[id]) return;
+    try {
+      const got = await chatClient.context(id, chatProject);
+      const n = got.view?.context_limit;
+      if (n) ctxLimits = { ...ctxLimits, [id]: n };
+    } catch {
+      // The line stays "/ ?" until a read answers.
+    }
+  }
   const ctxLimit = $derived(chatId ? (ctxLimits[chatId] ?? null) : null);
   /** The model of the newest reply, for the composer's model button. */
   const lastModel = $derived.by(() => {
@@ -3749,6 +3765,7 @@
   function openDials() {
     sheet = "dials";
     void refreshUsage();
+    void learnLimit();
     if (!rail && client && hasFeature(remote, "rail")) {
       void client
         .rail()

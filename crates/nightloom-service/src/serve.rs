@@ -3304,7 +3304,16 @@ impl ServeHost {
         rail.apply_model(&mut spec, self.cfg.model.as_deref());
         crate::home::apply_model(project.map(|p| p.source.as_deref()), &mut spec);
         let prompt = self.prompt_for(project, session, &workspace, &spec);
-        let view = WireView::assemble(Some(&prompt), &Session::new(), None, None);
+        // Item 1352 (issue 8): the window, as the Mac's connect reads it
+        // (`claude_code_window`: the rail's alias, read off the model the
+        // chat's last reply reported) — `None` left the phone's ring empty
+        // and its line "26k / ?".
+        let reported = session.events().into_iter().rev().find_map(|e| match e {
+            nightloom_core::SessionEvent::AssistantMessage { model, .. } => Some(model),
+            _ => None,
+        });
+        let window = crate::claude_code_window(spec.model.as_deref(), reported.map(|m| m.as_str()));
+        let view = WireView::assemble(Some(&prompt), &Session::new(), None, window);
         let mut layers = serde_json::to_value(PromptLayersInfo::as_built(session))
             .unwrap_or(serde_json::Value::Null);
         if let Some(obj) = layers.as_object_mut() {
@@ -5750,6 +5759,31 @@ esac
             .unwrap_or_default()
             .to_string();
         (turn, view, page["layers"]["sources"].clone())
+    }
+
+    /// Item 1352 issue 8: the phone's Context sheet read "26k / ?" with an
+    /// empty ring: serve's Context page carried no window. It carries the
+    /// one the Mac's connect reads, from the chat's last reported model.
+    #[tokio::test]
+    async fn serve_context_page_names_the_window_from_the_last_reply() {
+        let (host, _root) = prompt_host(Some("opus"));
+        let mut session = Session::new();
+        session.record_user("q");
+        session.record_assistant(
+            "claude-opus-5-5",
+            vec![nightloom_core::ContentBlock::Text { text: "a".into() }],
+            Some("end_turn".into()),
+            nightloom_core::Usage::default(),
+        );
+        let page = serde_json::to_value(host.context_of(None, &session)).unwrap();
+        let want = crate::context_limit(crate::ProviderKind::Anthropic, "claude-opus-5-5");
+        assert!(want.is_some());
+        assert_eq!(
+            page["view"]["context_limit"],
+            serde_json::json!(want),
+            "{}",
+            page["view"]
+        );
     }
 
     /// Item 1352 issue 9: Away's chats sent no practices layer and no model
