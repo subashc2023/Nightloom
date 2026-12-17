@@ -143,5 +143,11 @@
   .sit-body {
     height: 220px;
     display: flex;
+    background: var(--term);
+  }
+  /* The fit leaves under one row spare at the bottom, where xterm's viewport showed its own black: it wears the
+     terminal's colour, so the terminal ends flush with its card. */
+  .sit-body :global(.xterm-viewport) {
+    background-color: var(--term) !important;
   }
 </style>
