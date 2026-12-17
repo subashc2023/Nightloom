@@ -61,11 +61,13 @@ export function installSwipeOpen(root: Window, opts: SwipeOpenOpts): () => void 
   let trail: { t: number; x: number }[] = [];
   let lastDx = 0;
 
+  // Item 1353: an event with no touch lists (a synthetic `new Event("touchstart")`) is not a finger: ignored.
   const touchOf = (e: TouchEvent): Touch | null => {
-    for (const t of Array.from(e.changedTouches)) if (t.identifier === id) return t;
+    for (const t of Array.from(e.changedTouches ?? [])) if (t.identifier === id) return t;
     return null;
   };
   const start = (e: TouchEvent) => {
+    if (!e.touches) return;
     if (e.touches.length !== 1) {
       state = "not";
       return;
@@ -116,7 +118,7 @@ export function installSwipeOpen(root: Window, opts: SwipeOpenOpts): () => void 
       if (t) trail.push({ t: performance.now(), x: t.clientX });
       opts.onend(t ? Math.max(0, t.clientX - x0) : lastDx, cancelled ? 0 : speed(), cancelled);
     }
-    if (e.touches.length === 0) state = "idle";
+    if (!e.touches || e.touches.length === 0) state = "idle";
   };
   const up = end(false);
   const cancel = end(true);

@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
 import { replyStop, transcriptRows } from "./client";
 import { REFUSED_LINE, STOPPED_BEFORE_REPLY } from "../lib/replyFooter";
 import type { SessionEvent } from "../lib/types";
@@ -48,9 +47,6 @@ describe("replyStop (item 1331)", () => {
     const rows = transcriptRows(events).filter((r) => r.kind === "assistant");
     expect(rows.map((r) => replyStop(events, r)).filter(Boolean)).toEqual(["cut off · the connection dropped"]);
   });
-  it("is drawn under both kinds of phone reply", () => {
-    const src = readFileSync(new URL("./Remote.svelte", import.meta.url), "utf8");
-    expect(src.match(/replyStop\(events, r\)/g)?.length).toBe(2);
-    expect(src).toContain('class="reply-cut" data-reply-cut');
-  });
+  // Item 1353 (980's rule): that the note is drawn under the reply, in Jarvis and Classic, is checked on the mounted
+  // page in replyStop1331.dom.test.ts (~~a read of Remote.svelte's text~~).
 });
