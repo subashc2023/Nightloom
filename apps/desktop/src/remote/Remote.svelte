@@ -187,7 +187,7 @@
   import HapticOver from "./HapticOver.svelte";
   import P2Icon from "./P2Icon.svelte";
   import HomeSources from "./HomeSources.svelte";
-  import { chipGroups, dockBadges, groupChats, loadShell, projectHue, relWhen, saveShell, treeGroups, type PhoneTab } from "./phoneShell";
+  import { chipGroups, dockBadges, drawerGroups, groupChats, loadShell, projectHue, relWhen, saveShell, treeGroups, type PhoneTab } from "./phoneShell";
   import { hapticsOn, setHaptics } from "./haptics";
   // Item 800: saved prompts after a `/` in the chat's, an aside's and a job's box.
   import { promptBox, setPhonePrompts } from "./promptBox";
@@ -5915,7 +5915,8 @@
               </span>
             </div>
           {/if}
-          {#each tree as g, gi (g.pid)}
+          <!-- Item 1352 (13): busiest first, as the chips and the Projects page; empty projects last. -->
+          {#each drawerGroups(tree) as g, gi (g.pid)}
             <div class="p2-tg" style:--d="{gi * 0.08}s">
               <div class="p2-tg-h">
                 <span class="p2-pdot p2-tg-dot {g.pid === UNFILED ? 'k-dim' : `p2-h${g.hue}`}" aria-hidden="true"></span>
