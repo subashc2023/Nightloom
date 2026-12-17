@@ -165,10 +165,10 @@ function readScroll(v: unknown): ScrollPlace | null {
 
 /** A resume note read back, checked field by field; `null` when it is not
  *  one or is older than `RESUME_TTL_MS`. */
-export function readResume(v: unknown, now: number): Resume | null {
+export function readResume(v: unknown, now: number, ttl = RESUME_TTL_MS): Resume | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
-  if (typeof o.at !== "number" || now - o.at > RESUME_TTL_MS || o.at - now > RESUME_TTL_MS) return null;
+  if (typeof o.at !== "number" || now - o.at > ttl || o.at - now > RESUME_TTL_MS) return null;
   const str = (x: unknown) => (typeof x === "string" && x ? x : null);
   const p = o.projects as Record<string, unknown> | null | undefined;
   return {
@@ -228,4 +228,32 @@ export function scrollPlace(rows: RowBox[], atEnd: boolean): ScrollPlace {
 export function scrollBy(place: ScrollPlace, rowTopNow: number | null): number {
   if (place.atEnd || rowTopNow === null) return 0;
   return rowTopNow - place.offset;
+}
+
+// ---- item 1348: the place kept as the page goes out of sight ------------------------
+
+/** Item 1348: what the page had open as it was last hidden or unloaded (sheet, drawer, scroll), for when iOS
+ *  drops the backgrounded Home Screen app and starts it again cold. In localStorage: a cold start may not keep
+ *  the tab's sessionStorage. */
+export const AWAY_RESUME_KEY = "nightloom.remote.awayResume";
+/** Past this, the note is from another day's visit. */
+export const AWAY_RESUME_TTL_MS = 12 * 60 * 60_000;
+
+export function saveAwayResume(r: Resume, store: Pick<Storage, "setItem"> | null = globalThis.localStorage ?? null): void {
+  try {
+    store?.setItem(AWAY_RESUME_KEY, JSON.stringify(r));
+  } catch {
+    // Storage off or full: a cold start opens the chat, without its sheet.
+  }
+}
+
+/** The note kept on hide, read once (a later reload writes its own on the way out). */
+export function takeAwayResume(now: number, store: Pick<Storage, "getItem" | "removeItem"> | null = globalThis.localStorage ?? null): Resume | null {
+  try {
+    const raw = store?.getItem(AWAY_RESUME_KEY) ?? null;
+    store?.removeItem(AWAY_RESUME_KEY);
+    return raw ? readResume(JSON.parse(raw), now, AWAY_RESUME_TTL_MS) : null;
+  } catch {
+    return null;
+  }
 }
