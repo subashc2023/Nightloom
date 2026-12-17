@@ -1405,3 +1405,45 @@ async fn a_browser_call_is_carded_in_auto_too_and_once_covers_the_reply() {
         assert_eq!(a["optionId"], "once", "{a}");
     }
 }
+
+/// Item 1329: agy's MCP calls (kind `execute`, "MCP Tool …") draw as
+/// Claude's rows for those tools, live and in the saved transcript —
+/// never as shell rows; the card asking for one names it the same.
+#[tokio::test]
+async fn mcp_calls_are_claudes_rows_live_on_the_card_and_after_reload() {
+    let fake = Fake::new("browser");
+    let engine = GeminiEngine::new(spec(&fake));
+    let mut s = Session::new();
+    let asker = Scripted::new(Decision::Allow);
+    let (out, events) = run(&engine, &mut s, "browse", &asker).await;
+    assert!(!out.is_error, "{out:?}");
+    let rows: Vec<(String, Value)> = events
+        .iter()
+        .filter_map(|e| match e {
+            TurnEvent::ToolCall { name, input, .. } => Some((name.clone(), input.clone())),
+            _ => None,
+        })
+        .collect();
+    let names: Vec<&str> = rows.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "mcp__playwright__browser_navigate",
+            "mcp__playwright__browser_snapshot"
+        ]
+    );
+    assert_eq!(rows[0].1, serde_json::json!({"url": "https://example.com"}));
+    let asked = asker.asked.lock().unwrap().clone();
+    assert_eq!(asked[0].0, "mcp__playwright__browser_navigate");
+    assert_eq!(asked[0].1["url"], "https://example.com");
+    let saved: Vec<String> = s
+        .messages()
+        .iter()
+        .flat_map(|m| m.content.iter())
+        .filter_map(|b| match b {
+            ContentBlock::ToolUse { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(saved, names);
+}
