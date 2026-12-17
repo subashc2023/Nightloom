@@ -184,7 +184,8 @@
 .p2-sfield input { flex: 1; min-width: 0; color: var(--ink); font-size: 16px; }
 .p2-hit { cursor: pointer; display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 11px 12px 11px 14px; border-radius: 16px; text-align: left; color: var(--ink2); margin-bottom: 8px; }
 .p2-hit .p2-rb small { white-space: normal; font-size: 12.5px; line-height: 1.45; color: var(--ink2); }
-.p2-hit mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent-ink); border-radius: 3px; padding: 0 2px; }
+/* Item 1352 (15): no side padding — inside a word ("spar|e") it opened a gap; the tint's spread is a shadow, which takes no width. */
+.p2-hit mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent-ink); border-radius: 2px; padding: 0; box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent); }
 .p2-tagp { margin-left: 8px; font: 10.5px var(--mono); color: var(--dim); font-weight: 400; }
 
 /* ---- switch (the control the haptic rides on) ---- */

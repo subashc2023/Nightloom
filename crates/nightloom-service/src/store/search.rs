@@ -369,12 +369,12 @@ fn search_dir(
         out.matches += hits;
         out.messages += rows.len();
         out.chats += 1;
-        let keep = rows.len().min(*budget);
-        *budget -= keep;
+        // Item 1352 issue 15: a chat past the budget keeps its first row, so
+        // every card has a line to read (~~listed with its count and no
+        // rows~~ — "20 matches" with nothing under it, audit pass 2).
+        let keep = rows.len().min(*budget).max(1);
+        *budget = budget.saturating_sub(keep);
         out.shown += keep;
-        // A chat past the budget still counts, and is still listed with its
-        // count and no rows — the group header is the reader's cue that
-        // there is more than the panel shows.
         out.groups.push(ChatGroup {
             chat: summary.clone(),
             project: source.project.clone(),
@@ -785,12 +785,15 @@ mod tests {
         // Two dirs of two chats each: four chats of 240 messages.
         assert_eq!(r.messages, 960);
         assert_eq!(r.chats, 4);
-        assert_eq!(r.shown, ROW_LIMIT);
+        // The first chat fills the budget; each later one keeps its first
+        // row (item 1352 issue 15; ~~exactly ROW_LIMIT~~).
+        assert_eq!(r.shown, ROW_LIMIT + 3);
         assert_eq!(
             r.groups.iter().map(|g| g.rows.len()).sum::<usize>(),
-            ROW_LIMIT
+            ROW_LIMIT + 3
         );
         assert_eq!(r.groups.len(), 4);
+        assert!(r.groups.iter().all(|g| !g.rows.is_empty()), "every card has a line");
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(other).unwrap();
     }
