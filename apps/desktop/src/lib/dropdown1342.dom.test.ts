@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount, tick } from "svelte";
 import Dropdown from "./Dropdown.svelte";
+import DropdownHost1342 from "../test/DropdownHost1342.svelte";
 
 // happy-dom rejects a cancelled animation's `finished` (the list's hudIn, cut short by unmount); nobody reads it (as aside1055rows).
 const animate = Element.prototype.animate;
@@ -201,5 +202,64 @@ describe("1342: the app's own dropdown", () => {
     list()!.querySelectorAll<HTMLElement>('[role="option"]')[2]!.click();
     flushSync();
     expect(onchange).toHaveBeenCalledWith(2);
+  });
+});
+
+describe("1342 review: the gestures round the list", () => {
+  function host() {
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const onchange = vi.fn();
+    roots.push(mount(DropdownHost1342 as never, { target: el, props: { onchange } } as never));
+    flushSync();
+    return { el, btn: el.querySelector<HTMLButtonElement>("button.dd")!, text: el.querySelector<HTMLElement>(".lab-text")!, onchange };
+  }
+  const press = (t: HTMLElement) => {
+    t.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    flushSync();
+    t.click(); // a click on the label's text: the label forwards it to the button
+    flushSync();
+  };
+
+  it("a press on the enclosing label's text opens it when closed, and closes it (not close-then-reopen) when open", async () => {
+    const { btn, text } = host();
+    press(text);
+    await settle();
+    expect(isOpen(btn)).toBe(true);
+    press(text);
+    await settle();
+    expect(isOpen(btn)).toBe(false);
+  });
+
+  it("Escape on an open list closes only the list, not the Settings-like modal round it", async () => {
+    const { el, btn } = host();
+    btn.click();
+    await settle();
+    key(list()!, "Escape");
+    expect(isOpen(btn)).toBe(false);
+    expect(el.querySelector(".host")!.getAttribute("data-modal")).toBe("open");
+    // A second Escape, with the list closed, is the modal's.
+    key(btn, "Escape");
+    expect(el.querySelector(".host")!.getAttribute("data-modal")).toBe("closed");
+  });
+
+  it("a Space pick is not undone by the click its keyup raises on the button", async () => {
+    const { btn, onchange } = host();
+    btn.click();
+    await settle();
+    const l = list()!;
+    key(l, "ArrowDown");
+    key(l, " ");
+    expect(onchange).toHaveBeenCalledWith("b");
+    expect(isOpen(btn)).toBe(false);
+    expect(document.activeElement).toBe(btn);
+    btn.dispatchEvent(new KeyboardEvent("keyup", { key: " ", bubbles: true }));
+    btn.click(); // what a browser's Space activation sends to the focused button
+    await settle();
+    expect(isOpen(btn)).toBe(false);
+    await new Promise((r) => setTimeout(r, 450));
+    btn.click(); // a real click later still opens it
+    await settle();
+    expect(isOpen(btn)).toBe(true);
   });
 });
