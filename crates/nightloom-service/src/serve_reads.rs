@@ -60,6 +60,10 @@ pub struct Places {
     /// for the scopes that live in a project, never read as another one
     /// (300 review 3: the Vault, Memory and models scopes still work).
     pub missing: Option<String>,
+    /// Item 1352 (issue 6): on the away server, where the Mac's copies of
+    /// its chats are (`<home>/mirror`); `None` on a Mac. Search reads
+    /// them as the chat list does — a chat the phone lists is searchable.
+    pub mirror: Option<crate::sync::Layout>,
 }
 
 impl Places {
@@ -74,6 +78,7 @@ impl Places {
             projects,
             active,
             missing: None,
+            mirror: None,
         }
     }
 
@@ -294,12 +299,50 @@ pub fn plan_note(plan: &crate::plan_usage::PlanUsage) -> Option<&'static str> {
 /// ones), `all` every project's chats plus the unfiled ones, `notes` the
 /// current project's docspace and the vault.
 pub fn search_sources(places: &Places, scope: SearchScope) -> (Vec<ChatSource>, Vec<NoteSource>) {
+    // Item 1352 (issue 6): the Mac's copies first — the chat list's rule,
+    // "the mirror's row wins" — and a chat id met twice is searched once
+    // (`store::search::search`).
     let chats = match scope {
-        SearchScope::This => vec![ChatSource {
-            project: None,
-            dir: places.this_dir(),
-        }],
-        SearchScope::All => store::search::all_sources(&places.projects, &places.unfiled),
+        SearchScope::This => {
+            let mut out: Vec<ChatSource> = places
+                .mirror
+                .as_ref()
+                .map(|m| match &places.active {
+                    Some(p) => m.sessions(&p.id),
+                    None => m.unfiled_sessions(),
+                })
+                .map(|dir| ChatSource { project: None, dir })
+                .into_iter()
+                .collect();
+            out.push(ChatSource {
+                project: None,
+                dir: places.this_dir(),
+            });
+            out
+        }
+        SearchScope::All => {
+            let mut out = Vec::new();
+            if let Some(m) = &places.mirror {
+                for p in &places.projects {
+                    out.push(ChatSource {
+                        project: Some(store::search::ProjectRef {
+                            id: p.id.clone(),
+                            name: p.name.clone(),
+                        }),
+                        dir: m.sessions(&p.id),
+                    });
+                }
+                out.push(ChatSource {
+                    project: None,
+                    dir: m.unfiled_sessions(),
+                });
+            }
+            out.extend(store::search::all_sources(
+                &places.projects,
+                &places.unfiled,
+            ));
+            out
+        }
         SearchScope::Notes => Vec::new(),
     };
     let notes = match scope {
@@ -867,6 +910,65 @@ mod tests {
             }
         }
         out
+    }
+
+    #[tokio::test]
+    async fn search_on_away_finds_the_macs_chats_by_title_and_text_once_each() {
+        // Item 1352 issue 6: "SPAR" found only the server's own chats; the
+        // Mac's (mirror/) were listed on the phone but never searched.
+        let home = scratch();
+        let mut registry = Registry::load_from(home.join("projects.json"));
+        let ws = home.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let project = registry
+            .create("Value Generalization", Some(ws), None)
+            .unwrap();
+        let layout = crate::sync::Layout::new(&home);
+        let mirrored = layout.sessions(&project.id);
+        std::fs::create_dir_all(&mirrored).unwrap();
+        let mut s = Session::start(mirrored.clone(), ChatMode::Normal, ChatKind::Build).unwrap();
+        s.record_user("read the criteria and compare projects");
+        s.record_title_by("SPAR Page Audit 1", nightloom_core::TitleBy::User);
+        let titled = s.id.clone();
+        let titled_log = s.log_path().unwrap().to_path_buf();
+        drop(s);
+        // The same chat continued on Away: a copy with its id in the server's own folder.
+        std::fs::create_dir_all(project.session_dir()).unwrap();
+        std::fs::copy(
+            &titled_log,
+            project.session_dir().join(titled_log.file_name().unwrap()),
+        )
+        .unwrap();
+        let unfiled = layout.unfiled_sessions();
+        std::fs::create_dir_all(&unfiled).unwrap();
+        let mut u = Session::start(unfiled.clone(), ChatMode::Normal, ChatKind::Build).unwrap();
+        u.record_user("We have been accepted into SPAR");
+        drop(u);
+
+        let mut p = places(&home, &registry, None);
+        let before = search(p.clone(), "SPAR", SearchScope::All).await.unwrap();
+        assert_eq!(
+            before.chats, 1,
+            "without the mirror only the server's copy: {before:?}"
+        );
+        p.mirror = Some(layout);
+        let all = search(p.clone(), "SPAR", SearchScope::All).await.unwrap();
+        assert_eq!(all.chats, 2, "{all:?}");
+        let ids: Vec<&str> = all.groups.iter().map(|g| g.chat.id.as_str()).collect();
+        assert_eq!(ids.iter().filter(|id| **id == titled).count(), 1, "{ids:?}");
+        let g = all.groups.iter().find(|g| g.chat.id == titled).unwrap();
+        assert_eq!(
+            g.project.as_ref().map(|r| r.name.as_str()),
+            Some("Value Generalization")
+        );
+        // `this` in No project reads the Mac's no-project chats; in the project, its own.
+        let none = search(p.clone(), "accepted", SearchScope::This)
+            .await
+            .unwrap();
+        assert_eq!(none.chats, 1);
+        let inside = p.for_project(Some(&project.id)).unwrap();
+        let here = search(inside, "criteria", SearchScope::This).await.unwrap();
+        assert_eq!(here.chats, 1);
     }
 
     #[tokio::test]

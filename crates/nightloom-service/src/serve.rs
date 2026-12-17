@@ -1097,6 +1097,8 @@ impl ServeHost {
                 .as_deref()
                 .and_then(|id| places.projects.iter().find(|p| p.id == id).cloned());
         }
+        // Item 1352 (issue 6): search reads the Mac's copies too.
+        places.mirror = Some(self.sync.layout().clone());
         Ok(places)
     }
 

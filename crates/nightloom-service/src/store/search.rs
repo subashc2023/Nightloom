@@ -150,8 +150,11 @@ pub fn search(
         return Ok(out);
     }
     let mut budget = ROW_LIMIT;
+    // Item 1352 (issue 6): a chat in two sources (the away server's mirror
+    // of a Mac chat and its own folder) is searched once, in the first.
+    let mut seen = std::collections::HashSet::new();
     for source in chats {
-        search_dir(source, &needle, &mut out, &mut budget)?;
+        search_dir(source, &needle, &mut out, &mut budget, &mut seen)?;
     }
     out.groups
         .sort_by_key(|g| std::cmp::Reverse(g.chat.modified));
@@ -313,6 +316,7 @@ fn search_dir(
     needle: &Needle,
     out: &mut SearchResult,
     budget: &mut usize,
+    seen: &mut std::collections::HashSet<String>,
 ) -> Result<(), StoreError> {
     if !source.dir.is_dir() {
         return Ok(());
@@ -327,6 +331,9 @@ fn search_dir(
         let Some(summary) = summaries.get(&log.path) else {
             continue;
         };
+        if !seen.insert(summary.id.clone()) {
+            continue;
+        }
         let raw = match fs::read(&log.path) {
             Ok(raw) => raw,
             // Deleted mid-search: the row that should disappear, as in `list`.
@@ -748,8 +755,13 @@ mod tests {
             .collect();
         logged(&dir, &refs);
         logged(&dir, &refs);
-        let r = search(&[one(&dir), one(&dir)], &[], "needle").unwrap();
-        // Two dirs, the same one twice: four chats of 240 messages.
+        // Item 1352: a chat id met twice is searched once, so the second dir
+        // holds chats of its own (~~the same dir twice~~).
+        let other = scratch();
+        logged(&other, &refs);
+        logged(&other, &refs);
+        let r = search(&[one(&dir), one(&other)], &[], "needle").unwrap();
+        // Two dirs of two chats each: four chats of 240 messages.
         assert_eq!(r.messages, 960);
         assert_eq!(r.chats, 4);
         assert_eq!(r.shown, ROW_LIMIT);
@@ -759,6 +771,7 @@ mod tests {
         );
         assert_eq!(r.groups.len(), 4);
         fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(other).unwrap();
     }
 
     #[test]
