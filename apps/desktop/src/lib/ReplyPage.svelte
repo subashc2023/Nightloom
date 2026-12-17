@@ -63,8 +63,9 @@
   // page, so the page never scrolls up and down inside it — WebKit drew the unused scroll track as a white strip down
   // the page's right edge at phone width (seen in the design round, in today's framed card too).
   const head = baseHead + "<style>:where(body){padding:2px 0}:where(html){overflow-y:hidden}</style>";
-  /** Item 1337: no cap — a page in a reply is drawn at its full height, with no scroll inside. */
-  const FULL = 1_000_000;
+  /** Item 1337: a page in a reply is drawn at its full height, with no scroll inside, up to `CEIL_SCREENS` window
+   *  heights; past that it scrolls inside (a runaway page must not leave a block thousands of px tall). */
+  const CEIL_SCREENS = 5;
   const kits = $derived(kitNames(html).names);
 
   // "" = follow the setting; "open" / "closed" = his choice for this page.
@@ -102,6 +103,8 @@
   let big = $state(false);
   let copied = $state(false);
   let hot = $state(false);
+  let ceil = $state(4000);
+  let hw: ReturnType<typeof hoverWatch> | null = null;
   // Item 1337: the height the card was last seen at (the fallback anchoring below, for a browser without it).
   let seenH = 0;
 
@@ -140,6 +143,7 @@
     if (wants && near && !awake && (!dozed || seen)) {
       dozed = false;
       awake = true;
+      ceil = Math.max(1200, Math.round(window.innerHeight * CEIL_SCREENS));
       untrack(() => wake(me));
     } else if (!wants && awake) {
       awake = false;
@@ -152,7 +156,11 @@
   $effect(() => {
     if (!card) return;
     const w = hoverWatch(card, (on) => (hot = on));
-    return () => w.stop();
+    hw = w;
+    return () => {
+      w.stop();
+      hw = null;
+    };
   });
 
   // Item 1337: where the browser has no scroll anchoring, hold what he reads by hand when the page above it changes
@@ -225,10 +233,10 @@
         <i class="rp-ground" aria-hidden="true"></i>
         {#if awake}
           {#key reloads}
-            <HtmlPage {html} {scheme} place={`reply-page:${pageKey}`} {title} fit cap={FULL} {head} start={lastH || undefined} {onfit} />
+            <HtmlPage {html} {scheme} place={`reply-page:${pageKey}`} {title} fit cap={ceil} {head} start={lastH ? Math.min(lastH, ceil) : undefined} {onfit} onleave={() => hw?.left()} />
           {/key}
         {:else}
-          <div class="rp-asleep" style:height={`${lastH || 120}px`}>The page draws when it is on screen.</div>
+          <div class="rp-asleep" style:height={`${lastH ? Math.min(lastH, ceil) : 120}px`}>The page draws when it is on screen.</div>
         {/if}
       {/if}
     </div>
@@ -326,6 +334,10 @@
   }
   /* The buttons: a reply footer's, at the page's bottom right, shown while the card is hovered or a button has the
      focus, with a short rise. The row always keeps its height, so nothing under the page moves when they show. */
+  /* The row stays a scroll anchor on purpose: with it opted out too (tried, 1337 review), a page straddling the top of
+     the view had no anchor inside it, so the browser held the card's top and the lines under a growing page moved
+     986 px (WebKit probe). Hide removes the row, so the browser corrects nothing there and keeping() does it, measured
+     after layout — if the browser did correct, keeping() finds nothing left to move (no double correction). */
   .rp-acts {
     display: flex;
     flex-wrap: wrap;

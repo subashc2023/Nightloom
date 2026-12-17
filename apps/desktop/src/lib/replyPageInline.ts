@@ -53,12 +53,15 @@ export function keepBelow(cardTop: number, viewTop: number, delta: number): numb
  */
 export function hoverWatch(card: HTMLElement, set: (on: boolean) => void, win: Window = window) {
   let on = false;
+  let pend: ReturnType<typeof setTimeout> | undefined;
   const turn = (next: boolean) => {
+    clearTimeout(pend);
     if (next === on) return;
     on = next;
     if (on) {
       win.addEventListener("pointerover", over, true);
       win.addEventListener("pointerout", gone, true);
+      win.document.documentElement.addEventListener("mouseleave", off);
       win.addEventListener("blur", off);
     } else unwatch();
     set(on);
@@ -79,7 +82,9 @@ export function hoverWatch(card: HTMLElement, set: (on: boolean) => void, win: W
   function unwatch() {
     win.removeEventListener("pointerover", over, true);
     win.removeEventListener("pointerout", gone, true);
+    win.document.documentElement.removeEventListener("mouseleave", off);
     win.removeEventListener("blur", off);
+    clearTimeout(pend);
   }
   const enter = (e: PointerEvent) => {
     if (e.pointerType === "touch") return;
@@ -91,12 +96,27 @@ export function hoverWatch(card: HTMLElement, set: (on: boolean) => void, win: W
     if (inside(card.getBoundingClientRect(), e.clientX, e.clientY)) return;
     turn(false);
   };
+  // Back from the page's frame onto the card's own parts (the button row): lit again, and a pending `left` cancelled.
+  const back = (e: PointerEvent) => {
+    if (e.pointerType === "touch") return;
+    clearTimeout(pend);
+    turn(true);
+  };
   card.addEventListener("pointerenter", enter);
   card.addEventListener("pointerleave", leave);
+  card.addEventListener("pointerover", back);
   return {
+    /** The page's own document says the pointer left it (straight out of the window, or onto the card's row): off,
+     *  unless the reply sees it over the card within a moment. */
+    left() {
+      if (!on) return;
+      clearTimeout(pend);
+      pend = setTimeout(() => turn(false), 80);
+    },
     stop() {
       card.removeEventListener("pointerenter", enter);
       card.removeEventListener("pointerleave", leave);
+      card.removeEventListener("pointerover", back);
       unwatch();
     },
   };

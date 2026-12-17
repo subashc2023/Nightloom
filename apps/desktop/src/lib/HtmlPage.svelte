@@ -20,7 +20,7 @@
    * page reports.
    */
   import { untrack } from "svelte";
-  import { HTML_SANDBOX, bridgeMessage, BRIDGE_TAG, fitHeight, pageDocument, pagePlace, setPagePlace, type Scheme } from "./htmlPage";
+  import { HTML_SANDBOX, bridgeMessage, BRIDGE_TAG, FIT_TRACK, fitHeight, trackFit, pageDocument, pagePlace, setPagePlace, type Scheme } from "./htmlPage";
   import { kitNames, loadKit, withKit, type KitName, type KitSource } from "./pageKit";
   import { readKitTheme } from "./pageTheme";
 
@@ -34,6 +34,7 @@
     head = "",
     start,
     onfit,
+    onleave,
   }: {
     html: string;
     scheme?: Scheme;
@@ -44,6 +45,8 @@
     head?: string;
     start?: number;
     onfit?: (h: number) => void;
+    /** Item 1337: the pointer left the page's own document. */
+    onleave?: () => void;
   } = $props();
 
   let frame = $state<HTMLIFrameElement | null>(null);
@@ -77,7 +80,18 @@
   let errors = $state(0);
   // Item 770: the page's own height, as its bridge reports it (a `fit` frame follows it).
   let reported = $state<number | null>(null);
+  // Item 1337: a frame-sized page (100vh) is not followed (`trackFit`).
+  let track = FIT_TRACK;
   const height = $derived(fit ? fitHeight(reported ?? (start && start > 0 ? start : null), cap) : null);
+  // Item 1337: past the ceiling the page scrolls inside its frame; the bridge is told (the reply page hides scroll).
+  const over = $derived(fit && reported !== null && reported > cap);
+  let toldOver = false;
+  $effect(() => {
+    const on = over;
+    if (on === toldOver || !frame?.contentWindow) return;
+    toldOver = on;
+    frame.contentWindow.postMessage({ tag: BRIDGE_TAG, kind: "overflow", on }, "*");
+  });
 
   // A new document: what the last one blocked is not this one's.
   $effect(() => {
@@ -89,6 +103,7 @@
       error = null;
       errors = 0;
       reported = null;
+      track = FIT_TRACK;
     });
   });
 
@@ -102,9 +117,10 @@
       lastBlocked = m.uri;
     }
     else if (m.kind === "size") {
-      reported = m.h;
-      onfit?.(m.h);
-    }
+      track = trackFit(track, m.h, m.vh);
+      reported = track.h;
+      if (track.h !== null) onfit?.(track.h);
+    } else if (m.kind === "leave") onleave?.();
     else if (m.kind === "error") {
       errors += 1;
       // WebKit gives a sandboxed page's own error event no message ("Script error."); say what is known.
@@ -114,6 +130,11 @@
   }
 
   function onload(): void {
+    toldOver = false;
+    if (over) {
+      toldOver = true;
+      frame?.contentWindow?.postMessage({ tag: BRIDGE_TAG, kind: "overflow", on: true }, "*");
+    }
     const at = pagePlace(place);
     if (at && (at.x || at.y)) frame?.contentWindow?.postMessage({ tag: BRIDGE_TAG, kind: "restore", x: at.x, y: at.y }, "*");
   }
