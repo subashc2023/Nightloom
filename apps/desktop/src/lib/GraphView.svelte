@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tip } from "./tip";
   import * as api from "./api";
-  import { app, closeNote, noteDraftKey, showNote } from "./state.svelte";
+  import { app, closeNote, noteDraftKey } from "./state.svelte";
+  import { openNoteTab } from "./openNoteTab";
   import { UNSAVED_TIP, isUnsaved } from "./unsavedCue";
   import type { LinkGraph } from "./types";
   import { classic } from "./layout.svelte";
@@ -374,7 +375,8 @@
 
   function onClick(e: MouseEvent) {
     const n = nodeAt(e);
-    if (n) showNote("knowledge", n.name);
+    // Item 1330: in a new tab (or the one showing it); the graph's tab stays.
+    if (n) void openNoteTab("knowledge", n.name);
   }
 
   const brokenCount = $derived(graph?.broken.length ?? 0);

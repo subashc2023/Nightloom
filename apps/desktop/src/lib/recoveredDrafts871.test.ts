@@ -48,6 +48,7 @@ describe("871: recovered drafts", () => {
     expect(panelSrc).toContain("recovered draft");
     expect(appSrc).toContain("<RecoveredDrafts");
     expect(listSrc).toContain("<ConfirmDialog");
-    expect(listSrc).toContain("showNote(");
+    // Item 1330: it opens the note through openNoteTab (a new tab, or the one showing it).
+    expect(listSrc).toContain("openNoteTab(");
   });
 });

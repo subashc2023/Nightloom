@@ -12,7 +12,6 @@
     runCapture,
     runDream,
     saveNote,
-    showGraph,
     startContentDrag,
     endContentDrag,
     showNote,
@@ -67,6 +66,7 @@
   import { INBOX } from "./inboxSort";
   import { placeMenu } from "./menuPlace";
   import { classic } from "./layout.svelte";
+  import { openGraphTab, openNoteTab } from "./openNoteTab";
   import {
     ancestorsOf,
     baseOf,
@@ -284,7 +284,7 @@
     if (!name) return;
     const full = /\.[a-z0-9]+$/i.test(name) ? name : `${name}.md`;
     if (await openIfTaken(scope, full)) return;
-    if (await saveNote(scope, full, "")) showNote(scope, full);
+    if (await saveNote(scope, full, "")) await openNoteTab(scope, full);
   }
 
   /** Review fix (457): New note writes an empty file, so a name already
@@ -315,7 +315,7 @@
     }
     if (!taken) return false;
     addToast(`${name} already exists — opened it rather than writing over it`);
-    showNote(scope, listed?.name ?? name);
+    await openNoteTab(scope, listed?.name ?? name);
     return true;
   }
 
@@ -648,7 +648,7 @@
       const full = /\.[a-z0-9]+$/i.test(typed) ? typed : `${typed}.md`;
       const name = joinPath(e.path, full);
       if (await openIfTaken(e.scope, name)) return;
-      if (await saveNote(e.scope, name, "")) showNote(e.scope, name);
+      if (await saveNote(e.scope, name, "")) await openNoteTab(e.scope, name);
     }
   }
   function editKeys(ev: KeyboardEvent) {
@@ -723,8 +723,9 @@
     const m = menu;
     menu = null;
     if (!m || m.isFolder) return;
-    if (how === "new") app.openNext = "new";
-    showNote(m.scope, m.path);
+    // Item 1330: Open in a new tab brings forward a tab already showing it, in either pane; Open replaces in place.
+    if (how === "new") void openNoteTab(m.scope, m.path);
+    else showNote(m.scope, m.path);
   }
   async function menuMoveTo(folder: string) {
     const m = menu;
@@ -838,7 +839,7 @@
        inside it — a button in a button is not HTML); it opens the same
        editor in proposal mode, and nothing is applied until Load and Save. -->
   <div class="item pinned" class:active={isOpen(scope, AGENTS_MD)}>
-    <button class="row" onclick={() => showNote(scope, AGENTS_MD)} use:tip={hint}>
+    <button class="row" onclick={() => void openNoteTab(scope, AGENTS_MD)} use:tip={hint}>
       <span class="line">
         <span class="name" class:cued={isUnsaved(app.noteDrafts, noteDraftKey(scope, AGENTS_MD))}>{label}</span>
         {#if isUnsaved(app.noteDrafts, noteDraftKey(scope, AGENTS_MD))}{@render unsavedCue(UNSAVED_TIP)}{/if}
@@ -858,7 +859,11 @@
         class="proposed"
         use:tip={"The dream proposed a change to this file — review it as a diff"}
         aria-label="Review the proposed change to {label}"
-        onclick={() => reviewProposal(scope)}
+        onclick={async () => {
+          // Item 1330: the review opens in its own tab (or AGENTS.md's), the one in front kept.
+          await openNoteTab(scope, AGENTS_MD);
+          reviewProposal(scope);
+        }}
         >{app.proposals[scope].length} proposed</button
       >
     {/if}
@@ -1012,11 +1017,13 @@
                onto a folder here to move it there (item 457). -->
           <button
             class="row"
-            onclick={(e) => {
-              // ⌘-click opens the note in a new tab (nightshift backlog
-              // 099, blocker 140); a plain click replaces the active one.
-              if (e.metaKey || e.ctrlKey) app.openNext = "new";
-              showNote(scope, n.name);
+            onclick={() => {
+              // ~~⌘-click opens the note in a new tab (nightshift backlog
+              // 099, blocker 140); a plain click replaces the active one.~~
+              // Item 1330 (2026-12-16): every click opens it in a new tab,
+              // or brings forward the tab already showing it; the tab in
+              // front keeps its chat. Right-click → Open still replaces.
+              void openNoteTab(scope, n.name);
             }}
             oncontextmenu={(e) => openMenu(e, scope, n.name, false)}
             draggable="true"
@@ -1155,7 +1162,7 @@
           use:tip={"Show the link graph — drag it onto a strip for a tab"}
           aria-label="Show the link graph"
           class:on={app.view === "graph"}
-          onclick={showGraph}
+          onclick={openGraphTab}
           draggable="true"
           ondragstart={(e) => startContentDrag(e, { kind: "graph" })}
           ondragend={endContentDrag}>◈</button

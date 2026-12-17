@@ -7,7 +7,8 @@
    * that has appeared there since. Discard drops a draft, after a confirm.
    * Nothing here writes a file.
    */
-  import { app, showNote } from "./state.svelte";
+  import { app } from "./state.svelte";
+  import { openNoteTab } from "./openNoteTab";
   import { recoveredDrafts, preview, type Recovered } from "./recoveredDrafts";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import MathText from "./MathText.svelte";
@@ -25,7 +26,8 @@
 
   function open(d: Recovered) {
     app.showRecoveredDrafts = false;
-    showNote(d.scope, d.name);
+    // Item 1330: in a new tab (or the one showing it); the tab in front keeps its chat.
+    void openNoteTab(d.scope, d.name);
   }
 
   function discard(d: Recovered) {
