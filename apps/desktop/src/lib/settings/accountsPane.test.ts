@@ -62,13 +62,13 @@ describe("the Claude row", () => {
     expect(r.hint).toContain("A reply is running");
   });
 
-  it("signed out: Sign in, saying a terminal tab opens and the browser finishes", () => {
+  it("signed out: Sign in, saying a terminal opens below the row and the browser finishes", () => {
     const r = claudeRow(input(claude(false)));
     expect(r.state).toBe("Signed out");
     expect(r.tone).toBe("warn");
     expect(r.actions.map((a) => a.id)).toEqual(["sign-in"]);
     expect(r.actions[0].disabled).toBe(false);
-    expect(r.hint).toContain("terminal tab");
+    expect(r.hint).toContain("terminal below this row");
     expect(r.hint).toContain("your browser");
   });
 
@@ -76,7 +76,7 @@ describe("the Claude row", () => {
     const opening = claudeRow(input(claude(false), { phase: "opening" }));
     expect(opening.actions[0].disabled).toBe(true);
     expect(opening.actions[0].label).toBe("Opening…");
-    expect(claudeRow(input(claude(false), { phase: "typed" })).hint).toContain("Finish in the terminal tab");
+    expect(claudeRow(input(claude(false), { phase: "typed" })).hint).toContain("Finish in the terminal below");
     expect(claudeRow(input(claude(false), { phase: "failed" })).hint).toContain("claude auth login");
     // Sign in is not off while a reply runs: it cannot break a turn.
     expect(claudeRow(input(claude(false), { running: true })).actions[0].disabled).toBe(false);

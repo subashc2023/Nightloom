@@ -120,7 +120,7 @@ describe("the Gemini Accounts row", () => {
     expect(r.actions[0]).toMatchObject({ disabled: false });
     expect(r.actions[0].tip).toMatch(/agy/);
     const typed = geminiRow({ ...input, phase: "typed", read: { at: "read", status: { ...installed, signed_in: false } } });
-    expect(typed.hint).toMatch(/updates when you are signed in/);
+    expect(typed.hint).toMatch(/closes by itself once you are signed in/); // item 1325: the terminal is below the row now
   });
   it("could not tell: says Not checked yet, keeps Sign in, never claims either way", () => {
     const r = geminiRow({ ...input, read: { at: "read", status: installed } });

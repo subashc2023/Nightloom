@@ -89,6 +89,9 @@ export const term = $state({
   /** The shell whose tab is being dragged, for the drop zones' captions
    *  (`dataTransfer` is unreadable during `dragover`). */
   dragging: null as number | null,
+  /** Item 1325: shells drawn outside any dock — Settings → Accounts' sign-in terminal under its row. No
+   *  dock lists them; `dockLooseShell` makes one an ordinary tab (Settings closed mid-sign-in). */
+  loose: [] as ShellRow[],
 });
 
 /** The shells of one pane's dock, in strip order. */
@@ -367,7 +370,7 @@ export async function initTerminalEvents(): Promise<void> {
     deliver(e.payload.id, decodeBase64(e.payload.data));
   });
   await listen<{ id: number; code: number | null; signal: string | null }>("terminal-exit", (e) => {
-    const row = term.shells.find((s) => s.id === e.payload.id);
+    const row = term.shells.find((s) => s.id === e.payload.id) ?? term.loose.find((s) => s.id === e.payload.id);
     const exit = { code: e.payload.code, signal: e.payload.signal };
     if (row) {
       row.exit = exit;
@@ -377,7 +380,7 @@ export async function initTerminalEvents(): Promise<void> {
     } else earlyExits.set(e.payload.id, exit);
   });
   await listen<{ id: number; title: string }>("terminal-title", (e) => {
-    const row = term.shells.find((s) => s.id === e.payload.id);
+    const row = term.shells.find((s) => s.id === e.payload.id) ?? term.loose.find((s) => s.id === e.payload.id);
     if (row) row.title = e.payload.title;
   });
 }
@@ -775,6 +778,66 @@ export function closeShell(id: number): void {
   else requestFocus(pane);
 }
 
+/**
+ * Item 1325: a shell of its own outside every dock — Settings → Accounts draws it under the row whose Sign in
+ * opened it. `cwd` must be a folder. Null (and a toast) when the pty would not start.
+ */
+export async function openLooseShell(cwd: string, cols = 80, rows = 12): Promise<ShellRow | null> {
+  void initTerminalEvents();
+  try {
+    const info = await api.terminalOpen(cwd, cols, rows);
+    const row: ShellRow = { ...info, title: info.shell, exit: earlyExits.get(info.id) ?? null };
+    earlyExits.delete(info.id);
+    term.loose.push(row);
+    return term.loose[term.loose.length - 1];
+  } catch (e) {
+    addToast(`Could not open a shell: ${String(e)}`);
+    return null;
+  }
+}
+
+/** Item 1325 review: whether the keyboard is in a loose shell's terminal (Settings' sign-in terminal), which then
+ *  owns the keys Settings and the window would otherwise take. */
+export function looseFocused(active: Element | null = typeof document !== "undefined" ? document.activeElement : null): boolean {
+  if (!active) return false;
+  return term.loose.some((s) => lives.get(s.id)?.host.contains(active) ?? false);
+}
+
+/** Item 1325: a loose shell ends — its pty, its xterm, its queued bytes. */
+export function closeLooseShell(id: number): void {
+  const i = term.loose.findIndex((s) => s.id === id);
+  if (i < 0) return;
+  term.loose.splice(i, 1);
+  sinks.delete(id);
+  pending.delete(id);
+  prompted.delete(id);
+  dropLive(id);
+  void api.terminalClose(id).catch(() => {});
+}
+
+/**
+ * Item 1325: a loose shell becomes an ordinary tab in the window's dock (or a new one under the focused
+ * pane), in front, the dock open — the pty, the program and the xterm's scrollback all carry on. False when
+ * it is not a loose shell or there is no pane to dock it under.
+ */
+export function dockLooseShell(id: number): boolean {
+  const i = term.loose.findIndex((s) => s.id === id);
+  if (i < 0) return false;
+  const key = targetDock() ?? app.tabs.focused ?? app.tabs.panes[0]?.id ?? null;
+  if (!key) return false;
+  const [row] = term.loose.splice(i, 1);
+  row.pane = key;
+  term.shells.push(row);
+  term.docks[key] ??= { open: true, collapsed: false, active: null };
+  const dock = term.docks[key];
+  dock.active = row.id;
+  dock.open = true;
+  dock.collapsed = false;
+  term.pane ??= key;
+  requestFocus(key);
+  return true;
+}
+
 /** A dock's own ×: its shells end, the dock goes. */
 export function closePane(pane: string): void {
   for (const s of shellsIn(pane)) closeShell(s.id);
@@ -1015,6 +1078,9 @@ export function resetHeight(): void {
  * own key handler does the same from the keydown.
  */
 export function takeMenuCommand(id: string): boolean {
+  // Item 1325 review: Settings' inline sign-in terminal has the keyboard — the tab chords are its, never the chat
+  // tabs' behind Settings (⌘W must not close a chat tab there).
+  if (looseFocused()) return id === "new_tab" || id === "close_tab" || id === "next_tab" || id === "prev_tab";
   const pane = term.focused;
   const dock = dockAt(pane);
   if (!pane || !dock || !dock.open || dock.collapsed) return false;
