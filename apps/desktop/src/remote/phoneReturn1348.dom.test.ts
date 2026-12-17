@@ -160,8 +160,8 @@ describe("1348: a return lands on the chat he left, never Home", () => {
     expect(rowsText()).toContain("c2 question 0");
   });
 
-  it("a cold start puts back what was open (the drawer) from the note kept on hide", async () => {
-    localStorage.setItem(AWAY_RESUME_KEY, JSON.stringify({ at: Date.now() - 3 * 60 * 60_000, chat: "c2", scroll: null, drawer: true, sheet: null, projects: null, context: false, notesPid: null, notes: null }));
+  it("a cold start puts back what was open (the drawer) from the note kept on hide, nine days on", async () => {
+    localStorage.setItem(AWAY_RESUME_KEY, JSON.stringify({ at: Date.now() - 9 * 24 * 60 * 60_000, chat: "c2", scroll: null, drawer: true, sheet: null, projects: null, context: false, notesPid: null, notes: null }));
     history.replaceState(null, "", `/#token=${token}&icon=1`);
     open();
     await firstFrameIsTheChat();

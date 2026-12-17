@@ -236,8 +236,8 @@ export function scrollBy(place: ScrollPlace, rowTopNow: number | null): number {
  *  drops the backgrounded Home Screen app and starts it again cold. In localStorage: a cold start may not keep
  *  the tab's sessionStorage. */
 export const AWAY_RESUME_KEY = "nightloom.remote.awayResume";
-/** Past this, the note is from another day's visit. */
-export const AWAY_RESUME_TTL_MS = 12 * 60 * 60_000;
+/** No limit: his place is kept however long he is gone (his words, 2026-12-17; ~~12 h~~). */
+export const AWAY_RESUME_TTL_MS = Number.POSITIVE_INFINITY;
 
 export function saveAwayResume(r: Resume, store: Pick<Storage, "setItem"> | null = globalThis.localStorage ?? null): void {
   try {
