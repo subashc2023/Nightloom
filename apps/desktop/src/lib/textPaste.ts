@@ -9,6 +9,7 @@
  * - a clipboard holding files is not a text paste (`files`);
  * - math copied from a web page (KaTeX, MathJax) goes in as its LaTeX
  *   (item 348, `mathPasteText`);
+ * - text with hyperlinks goes in as Markdown links (item 1338, `linkPasteText`);
  * - code goes in fenced with its language (item 315, `codePasteLanguage`:
  *   not a long paste, not inside a fence already there);
  * - anything else is the browser's own paste (`plain`).
@@ -17,7 +18,7 @@
  * caller, since its images need the caller's chips.
  */
 import { codePasteLanguage, fenced } from "./codeDetect";
-import { mathPasteText, tablePasteText } from "./mathPaste";
+import { linkPasteText, mathPasteText, tablePasteText } from "./mathPaste";
 import { normalizeNewlines } from "./pasteAttach";
 
 export type TextPastePlan =
@@ -41,6 +42,9 @@ export function textPastePlan(p: {
   if (table !== null) return { kind: "math", text: normalizeNewlines(table) };
   const math = mathPasteText(p.html);
   if (math !== null) return { kind: "math", text: normalizeNewlines(math) };
+  // Item 1338: copied text with hyperlinks keeps them, as Markdown links.
+  const linked = linkPasteText(p.html);
+  if (linked !== null) return { kind: "math", text: normalizeNewlines(linked) };
   if (p.plain) {
     const lang = codePasteLanguage(p.plain, p.text, p.caret);
     if (lang) return { kind: "code", raw: normalizeNewlines(p.plain), lang };

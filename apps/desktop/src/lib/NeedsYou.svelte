@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fitToText } from "./boxGrow";
+  import { pasteLinks } from "./linkPaste";
   /**
    * Needs you (nightshift item 753, 2026-11-16): one view of every chat, helper, blocker and shipped item
    * in every project, grouped by state — Waiting on you, Ready for review, Working — and answerable in
@@ -87,6 +88,8 @@
   /** Item 983: files dropped or pasted on a row's reply box (a text paste stays text). */
   function takeFiles(row: NeedRow, list: FileList | null | undefined, e: Event): void {
     const got = Array.from(list ?? []);
+    // Item 1338: a text paste with hyperlinks keeps them, as Markdown.
+    if (got.length === 0 && e.type === "paste") pasteLinks(e as ClipboardEvent);
     if (!replyTakesFiles(row) || got.length === 0) return;
     e.preventDefault();
     void acceptFiles(needsReplyFilesKey(row.id), got);

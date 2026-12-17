@@ -2,6 +2,7 @@
   import { WITHDRAWN, withdraw } from "../lib/helperCards";
   import { actToast } from "./uncutNote";
   import { isImeKey } from "../lib/imeKey";
+  import { pasteLinks } from "../lib/linkPaste";
   import { viewable } from "../lib/pictureOpen";
   import { BY_HOME_TIP } from "../lib/homeRoutes";
   import { adoptsRead, holdsEnded } from "../lib/turnEndView";
@@ -5687,6 +5688,7 @@
             placeholder={chatId ? "Reply…" : fil ? "Ask anything…" : `Message ${projectName(newProject)}…`}
             bind:value={draft}
             oninput={typed}
+            onpaste={pasteLinks}
             onkeydown={(e) => {
               // Item 648: inside a ``` block, a code editor's keys (Enter
               // keeps the indentation and never sends; ⌘Enter sends).

@@ -471,10 +471,58 @@ export function htmlPasteText(html: string, onImage: (img: El) => string | null)
 export function quoteText(html: string): string | null {
   if (!html) return null;
   try {
-    return convert(wrapRows(html), undefined, true, true);
+    return convert(wrapRows(html), undefined, true, true, false, false);
   } catch {
     return null;
   }
+}
+
+/**
+ * Item 1338 (his bug: links in copied text were lost on paste, kept by Claude Desktop): the clipboard's HTML as
+ * text with each hyperlink as Markdown `[text](url)`. Null when the HTML holds no link whose text differs from
+ * its address (a bare URL stays as the plain paste has it), and on any failure — so that paste goes in as it
+ * always did. The same walk as the other pastes, so lists, tables and maths in the copy convert as they do.
+ */
+export function linkPasteText(html: string): string | null {
+  if (!html || !/<a[\s>]/i.test(html)) return null;
+  try {
+    return convert(wrapRows(html), undefined, true);
+  } catch {
+    return null;
+  }
+}
+
+const TRACKING = /^(utm_[a-z_]+|fbclid|gclid|dclid|msclkid|mc_eid|mc_cid|igshid|_hsenc|_hsmi|yclid)$/i;
+
+/**
+ * Item 1338: a link's target as it should be pasted, or null for one that is not a link to somewhere (a
+ * `#anchor`, `javascript:`, a relative path). Google's click-tracking wrapper (`google.com/url?q=…`, which
+ * Docs puts on every link) is unwrapped; tracking parameters are dropped; spaces and parentheses are encoded
+ * so the Markdown holds.
+ */
+export function cleanLinkHref(raw: string | undefined): string | null {
+  const href = (raw ?? "").trim();
+  if (!/^(https?:\/\/|mailto:)/i.test(href)) return null;
+  let u: URL;
+  try {
+    u = new URL(href);
+  } catch {
+    return null;
+  }
+  if (u.protocol === "mailto:") return href.replace(/ /g, "%20");
+  if (/(^|\.)google\.com$/i.test(u.hostname) && u.pathname === "/url") {
+    const q = u.searchParams.get("q") ?? u.searchParams.get("url");
+    if (q && /^https?:\/\//i.test(q)) return cleanLinkHref(q);
+  }
+  let dropped = false;
+  for (const k of [...u.searchParams.keys()]) {
+    if (TRACKING.test(k)) {
+      u.searchParams.delete(k);
+      dropped = true;
+    }
+  }
+  const out = dropped ? u.toString() : href;
+  return out.replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29");
 }
 
 function convert(
@@ -483,6 +531,7 @@ function convert(
   tables = false,
   always = false,
   headings = false,
+  links = true,
 ): string | null {
   const root = parseHtml(html);
   // MathJax v2 pairs: frame id `MathJax-Element-3-Frame` ↔ script id `MathJax-Element-3`.
@@ -507,6 +556,7 @@ function convert(
   let found = 0;
   let images = 0; // item 382: `<img>`s that put text in
   let tablesFound = 0; // item 684
+  let linksFound = 0; // item 1338: `<a>`s written as Markdown links
   let glue = false; // the last thing written was inline math: a word after it needs a space
   const nl = (n: 1 | 2) => {
     if (!last()) return;
@@ -589,6 +639,26 @@ function convert(
         nl(1);
         continue;
       }
+      if (links && c.tag === "a") {
+        // Item 1338: `[text](url)` — the text as the walk writes it. A link whose text is its address, one with
+        // no text, or one over several lines stays as the text (a bare URL is the plain paste's already).
+        const href = cleanLinkHref(c.attrs.href);
+        const mark = parts.length;
+        walk(c, pre);
+        if (!href) continue;
+        const inner = parts.splice(mark).join("");
+        const label = inner.trim();
+        const shown = label.replace(/\/$/, "");
+        if (!label || label.includes("\n") || shown === href.replace(/\/$/, "") || shown === href.replace(/^https?:\/\//i, "").replace(/\/$/, "") || label === href.replace(/^mailto:/i, "")) {
+          put(inner);
+          continue;
+        }
+        const lead = inner.slice(0, inner.length - inner.trimStart().length);
+        const trail = inner.slice(inner.trimEnd().length);
+        linksFound++;
+        put(`${lead}[${label.replace(/([\[\]])/g, "\\$1")}](${href})${trail}`);
+        continue;
+      }
       if (tables && c.tag === "table") {
         // Item 684: rows in document order (thead, tbody, tfoot, or bare `tr`s), each cell written by
         // this same walk (so math in a cell is TeX), then laid out as a Markdown table.
@@ -652,7 +722,7 @@ function convert(
     }
   };
   walk(root, false);
-  if (!always && found === 0 && images === 0 && tablesFound === 0) return null;
+  if (!always && found === 0 && images === 0 && tablesFound === 0 && linksFound === 0) return null;
   return parts
     .join("")
     .split("\n")

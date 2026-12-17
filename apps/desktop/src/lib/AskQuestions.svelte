@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fitToText } from "./boxGrow";
+  import { pasteLinks } from "./linkPaste";
   // The model's questions (`AskUserQuestion`), backlog 354 — his pick of 2026-10-13: "have the tabs at the top
   // and after each question there should be a next button, but then you can also just scroll and once you scroll
   // to like the next question, then it just goes to the next tab. I like the structure of inline in terms of how
@@ -56,6 +57,8 @@
   /** Item 975: files dropped or pasted on Other go to the host; text pastes stay text. */
   function takeFiles(i: number, list: FileList | null | undefined, e: Event): void {
     const got = Array.from(list ?? []);
+    // Item 1338: a text paste with hyperlinks keeps them, as Markdown.
+    if (got.length === 0 && e.type === "paste") pasteLinks(e as ClipboardEvent);
     if (!onfiles || got.length === 0) return;
     e.preventDefault();
     onfiles(i, got);
