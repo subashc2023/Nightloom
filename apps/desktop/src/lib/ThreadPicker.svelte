@@ -26,6 +26,7 @@
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { tip } from "./tip";
   import HudSelect from "./HudSelect.svelte";
+  import Dropdown from "./Dropdown.svelte";
 
   /*
    * `list` (nightshift backlog 281): the rows drawn as buttons, each with
@@ -229,20 +230,17 @@
   {:else}
   <label class="tp-row">
     <span class="tp-label">Thread</span>
-    <select
+    <Dropdown
       class="tp-select"
-      aria-label="The research thread this chat works from"
+      label="The research thread this chat works from"
       disabled={working || app.busy || app.connecting || !app.project}
       value={form?.open ? NEW_THREAD : (bound ?? "")}
-      use:tip={app.project
+      tip={app.project
         ? "A research thread: its Start here is loaded into the chat, the wrap-up updates its files instead of HANDOFF.md, and Continue opens the next chat on the same thread."
         : "Threads live in a project; open one first."}
-      onchange={(e) => void pick((e.currentTarget as HTMLSelectElement).value)}
-    >
-      {#each options as o (o.value)}
-        <option value={o.value}>{o.label}</option>
-      {/each}
-    </select>
+      onchange={(v) => void pick(v)}
+      options={options.map((o) => ({ value: o.value, label: o.label }))}
+    />
   </label>
   {/if}
   {#if !list && !compact && !menu && current && current.value !== NEW_THREAD && !form?.open}
@@ -336,7 +334,6 @@
   .tp-label {
     color: var(--ink2);
   }
-  .tp-select,
   .tp-new input {
     font-size: 12px;
     background: var(--paper);
@@ -346,10 +343,12 @@
     padding: 3px 6px;
     min-width: 0;
   }
-  .tp-select {
+  /* Item 1342: the app's own dropdown, at the row's small size. */
+  .tp-row :global(.tp-select) {
     max-width: 22rem;
+    height: 24px;
+    font-size: 12px;
   }
-  .tp-select:focus,
   .tp-new input:focus {
     outline: none;
     border-color: var(--accent);
@@ -525,7 +524,6 @@
     margin-top: 4px;
     padding-top: 8px;
   }
-  :global(:where(:root:not([data-layout="classic"]))) .tp-select,
   :global(:where(:root:not([data-layout="classic"]))) .tp-new input {
     background: var(--term);
     border-radius: var(--r1);

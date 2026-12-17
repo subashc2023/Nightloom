@@ -3549,7 +3549,8 @@
   function onCouncilDocClick(e: MouseEvent) {
     const t = e.target as Node;
     // The popover lives under `body` since backlog 210, outside the wrap.
-    if (councilWrap?.contains(t) || (t instanceof Element && t.closest(".council-menu"))) return;
+    // Item 1342: a seat's dropdown list is on `body` too.
+    if (councilWrap?.contains(t) || (t instanceof Element && t.closest(".council-menu, .dd-menu"))) return;
     councilOpen = false;
   }
   $effect(() => {

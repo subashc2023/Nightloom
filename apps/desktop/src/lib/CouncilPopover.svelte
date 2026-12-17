@@ -2,6 +2,7 @@
   import { hudIn, hudOut } from "./hudMenu";
   import { tip } from "./tip";
   import { floatMenu } from "./floatMenu";
+  import Dropdown from "./Dropdown.svelte";
   /**
    * The per-turn council control (nightshift backlog 149, blocker 243):
    * a popover above the composer's *Council* button with the roster and
@@ -121,11 +122,7 @@
     {#each prefs.seats as seat, i (i)}
       <div class="council-row">
         <span class="council-n">seat {i + 1}</span>
-        <select class="council-select" value={seat.model} onchange={(e) => setModel(i, e.currentTarget.value)} aria-label="seat {i + 1} model">
-          {#each models as m (m)}
-            <option value={m}>{nameOf(m)}</option>
-          {/each}
-        </select>
+        <Dropdown class="council-select" value={seat.model} onchange={(v) => setModel(i, v)} label="seat {i + 1} model" options={models.map((m) => ({ value: m, label: nameOf(m) }))} />
         <span class="council-engine">{onCodex ? "ChatGPT" : onGemini ? "Gemini" : "subscription"}</span>
         <button
           class="remove"
@@ -214,14 +211,11 @@
     color: var(--dim);
     width: 44px;
   }
-  .council-select {
-    font: inherit;
+  /* Item 1342: the seat's model is the app's own dropdown; it keeps the row's small size. */
+  .council-row :global(.council-select) {
+    height: 24px;
     font-size: 12px;
-    background: var(--bg);
-    color: var(--ink);
-    border: 1px solid var(--line2);
-    border-radius: 6px;
-    padding: 2px 6px;
+    padding: 0 6px 0 8px;
   }
   .council-engine {
     font-size: 11px;
@@ -343,15 +337,6 @@
   :global(:where(:root:not([data-layout="classic"]))) .council-n {
     font-family: var(--mono);
     font-size: 10.5px;
-  }
-  :global(:where(:root:not([data-layout="classic"]))) .council-select {
-    background: var(--term);
-    border-radius: var(--r1);
-    padding: 3px 6px;
-  }
-  :global(:where(:root:not([data-layout="classic"]))) .council-select:focus {
-    outline: none;
-    border-color: var(--accent);
   }
   :global(:where(:root:not([data-layout="classic"]))) .council-engine {
     font-family: var(--mono);

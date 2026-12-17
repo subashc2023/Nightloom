@@ -65,8 +65,9 @@ const BINDINGS: { group: string; marks: string[] }[] = [
       'aria-label="A model to add"',
       "bind:value={newModelId}",
       "onclick={addModelId}",
-      'aria-label="The away server\'s default model"',
-      "setModelList(modelList.models, e.currentTarget.value || null)",
+      // Item 1342: the app's own dropdown (its `label` is the button's aria-label).
+      'label="The away server\'s default model"',
+      "setModelList(modelList.models, v || null)",
     ],
   },
   {

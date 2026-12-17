@@ -1,5 +1,6 @@
 <script lang="ts">
   import SavedLoginsPanel from "./SavedLoginsPanel.svelte";
+  import Dropdown from "./Dropdown.svelte";
   import { isHome } from "./home";
   import { engineCard, codexModelLabel, geminiEngineCard } from "./pickerGroups";
   import { gemini, geminiModelLabel, refreshGemini } from "./geminiState.svelte";
@@ -905,11 +906,7 @@
   {:else}
   <label class="row limits-model">
     <span class="lbl">Subagents use</span>
-    <select class="limits-model-select" bind:value={app.draft.agentLimits.model} onchange={apply} disabled={locked} aria-label="subagents use">
-      {#each SUBAGENT_MODELS as m (m)}
-        <option value={m}>{SUBAGENT_MODEL_LABELS[m]}</option>
-      {/each}
-    </select>
+    <Dropdown class="limits-model-select" bind:value={app.draft.agentLimits.model} onchange={apply} disabled={locked} label="subagents use" options={SUBAGENT_MODELS.map((m) => ({ value: m, label: SUBAGENT_MODEL_LABELS[m] }))} />
   </label>
   {/if}
   <!-- Nightshift 1024: the rule "Main picks" gives, one line per kind. -->
@@ -1990,27 +1987,25 @@
       {:else if agentMode}<span class="sub">appended to Claude Code's own</span>{/if}
     </div>
     <div class="row">
-      <select
+      <Dropdown
+        class="prompt-select"
+        label="System prompt"
         value={app.draft.promptId ?? (custom ? "__custom" : "")}
-        onchange={(e) => {
-          const v = e.currentTarget.value;
+        onchange={(v) => {
           if (v === "__custom") return; // already showing it
           void usePrompt(v || null);
         }}
         disabled={locked}
-        use:tip={app.draft.system ||
+        tip={app.draft.system ||
           (agentMode
             ? "Appended to Claude Code's own system prompt."
             : "No system prompt beyond the preamble.")}
-      >
-        <option value="">{compact ? "None — the built-in layers only" : "None"}</option>
-        {#if custom}
-          <option value="__custom">Custom (unsaved)</option>
-        {/if}
-        {#each app.prompts as p (p.id)}
-          <option value={p.id}>{p.name}</option>
-        {/each}
-      </select>
+        options={[
+          { value: "", label: compact ? "None — the built-in layers only" : "None" },
+          ...(custom ? [{ value: "__custom", label: "Custom (unsaved)" }] : []),
+          ...app.prompts.map((p) => ({ value: p.id, label: p.name })),
+        ]}
+      />
       <button
         class="icon"
         use:tip={"Saved system prompts"}
@@ -2341,7 +2336,6 @@
     width: 56px;
     flex-shrink: 0;
   }
-  select,
   input[type="text"],
   /* Subagent rules in words (backlog 291): a box, a line under it. */
   .rules {
@@ -2476,7 +2470,9 @@
     color: var(--ink);
     flex-shrink: 0;
   }
-  .limits-model-select {
+  /* Item 1342: the app's own dropdown fills its row, as the select did. */
+  .limits-model :global(.limits-model-select),
+  .row :global(.prompt-select) {
     flex: 1;
     min-width: 0;
     font-size: 12px;
@@ -2700,12 +2696,10 @@
     direction: rtl;
     text-align: left;
   }
-  select:focus,
   input:focus {
     outline: none;
     border-color: var(--accent);
   }
-  select:disabled,
   input:disabled {
     opacity: 0.55;
   }
