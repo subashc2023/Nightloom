@@ -68,7 +68,7 @@ export function changeWords(c: AsideChange): string {
 
 /** One other chat's changes for the note (item 1292): who, and what. */
 export interface SharedRow {
-  /** `chat "BlueDot"` or `an aside of chat "BlueDot"` (`sharedChanges.sourceWords`). */
+  /** `chat "BlueDot"`, `an aside of chat "BlueDot"` or `a deleted chat` (`sharedChanges.sourceWords`). */
   from: string;
   changes: AsideChange[];
 }
@@ -113,7 +113,8 @@ export interface NoteRow {
 
 const BLOCK = new RegExp(`(?:\\n\\n)?${ASIDE_NOTE_OPEN}\\n([\\s\\S]*?)\\n${ASIDE_NOTE_CLOSE}\\s*$`);
 const ROW = /^- aside "(.*)": (.*)$/;
-const SHARED_ROW = /^- ((?:an aside of )?chat ".*") changed: (.*)$/;
+// Item 1339: a deleted or untitled source is worded without quotes ("another chat": before 1339).
+const SHARED_ROW = /^- ((?:an aside of )?(?:chat ".*"|a deleted chat|an untitled chat|another chat)) changed: (.*)$/;
 
 /** Split a message's text into his words and the note's rows (null: no note). */
 export function splitAsideNote(text: string): { text: string; rows: NoteRow[] | null; files: number } {

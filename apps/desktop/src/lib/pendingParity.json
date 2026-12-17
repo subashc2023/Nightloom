@@ -190,7 +190,7 @@
      "kind": "shared",
      "recipient": "C",
      "id": "n2:global",
-     "from": "an aside of chat \"another chat\"",
+     "from": "an aside of an untitled chat",
      "path": "~/.claude/CLAUDE.md"
     },
     {
@@ -201,7 +201,7 @@
      "path": "w, x.md"
     }
    ],
-   "text": "<nightloom-aside-changes>\nNightloom note: since your last turn, an aside the user asked beside this chat and other chats in this project changed files:\n- aside \"what is this thing doing with the very long question text t…\": `x.txt` (+1 −2)\n- an aside of chat \"another chat\" changed: `~/.claude/CLAUDE.md` (changed by a shell command)\n- chat \"Wide\" changed: `w, x.md` (written whole)\nRe-read these before relying on their earlier contents.\n</nightloom-aside-changes>"
+   "text": "<nightloom-aside-changes>\nNightloom note: since your last turn, an aside the user asked beside this chat and other chats in this project changed files:\n- aside \"what is this thing doing with the very long question text t…\": `x.txt` (+1 −2)\n- an aside of an untitled chat changed: `~/.claude/CLAUDE.md` (changed by a shell command)\n- chat \"Wide\" changed: `w, x.md` (written whole)\nRe-read these before relying on their earlier contents.\n</nightloom-aside-changes>"
   },
   {
    "chat": "G",
@@ -218,14 +218,14 @@
      "kind": "shared",
      "recipient": "G",
      "id": "n2:global",
-     "from": "an aside of chat \"another chat\"",
+     "from": "an aside of an untitled chat",
      "path": "~/.claude/CLAUDE.md"
     },
     {
      "kind": "shared",
      "recipient": "G",
      "id": "n2:global",
-     "from": "an aside of chat \"another chat\"",
+     "from": "an aside of an untitled chat",
      "path": "~/.claude/practices/x.md"
     },
     {
@@ -236,7 +236,7 @@
      "path": "w, x.md"
     }
    ],
-   "text": "<nightloom-aside-changes>\nNightloom note: since your last turn, other chats in this project changed files:\n- chat \"BlueDot\" changed: `src/a.ts` (+3 −1)\n- an aside of chat \"another chat\" changed: `~/.claude/CLAUDE.md` (changed by a shell command), `~/.claude/practices/x.md` (written whole, 10 lines)\n- chat \"Wide\" changed: `w, x.md` (written whole)\nRe-read these before relying on their earlier contents.\n</nightloom-aside-changes>"
+   "text": "<nightloom-aside-changes>\nNightloom note: since your last turn, other chats in this project changed files:\n- chat \"BlueDot\" changed: `src/a.ts` (+3 −1)\n- an aside of an untitled chat changed: `~/.claude/CLAUDE.md` (changed by a shell command), `~/.claude/practices/x.md` (written whole, 10 lines)\n- chat \"Wide\" changed: `w, x.md` (written whole)\nRe-read these before relying on their earlier contents.\n</nightloom-aside-changes>"
   },
   {
    "chat": "E",
@@ -274,14 +274,14 @@
      "kind": "shared",
      "recipient": "A",
      "id": "n2:global",
-     "from": "an aside of chat \"another chat\"",
+     "from": "an aside of an untitled chat",
      "path": "~/.claude/CLAUDE.md"
     },
     {
      "kind": "shared",
      "recipient": "A",
      "id": "n2:global",
-     "from": "an aside of chat \"another chat\"",
+     "from": "an aside of an untitled chat",
      "path": "~/.claude/practices/x.md"
     },
     {
@@ -292,7 +292,7 @@
      "path": "w, x.md"
     }
    ],
-   "text": "<nightloom-aside-changes>\nNightloom note: since your last turn, other chats in this project changed files:\n- an aside of chat \"another chat\" changed: `~/.claude/CLAUDE.md` (changed by a shell command), `~/.claude/practices/x.md` (written whole, 10 lines)\n- chat \"Wide\" changed: `w, x.md` (written whole)\nRe-read these before relying on their earlier contents.\n</nightloom-aside-changes>"
+   "text": "<nightloom-aside-changes>\nNightloom note: since your last turn, other chats in this project changed files:\n- an aside of an untitled chat changed: `~/.claude/CLAUDE.md` (changed by a shell command), `~/.claude/practices/x.md` (written whole, 10 lines)\n- chat \"Wide\" changed: `w, x.md` (written whole)\nRe-read these before relying on their earlier contents.\n</nightloom-aside-changes>"
   },
   {
    "chat": "H",
@@ -302,18 +302,18 @@
      "kind": "shared",
      "recipient": "H",
      "id": "n2:global",
-     "from": "an aside of chat \"another chat\"",
+     "from": "an aside of an untitled chat",
      "path": "~/.claude/CLAUDE.md"
     },
     {
      "kind": "shared",
      "recipient": "H",
      "id": "n2:global",
-     "from": "an aside of chat \"another chat\"",
+     "from": "an aside of an untitled chat",
      "path": "~/.claude/practices/x.md"
     }
    ],
-   "text": "<nightloom-aside-changes>\nNightloom note: since your last turn, other chats in this project changed files:\n- an aside of chat \"another chat\" changed: `~/.claude/CLAUDE.md` (changed by a shell command), `~/.claude/practices/x.md` (written whole, 10 lines)\nRe-read these before relying on their earlier contents.\n</nightloom-aside-changes>"
+   "text": "<nightloom-aside-changes>\nNightloom note: since your last turn, other chats in this project changed files:\n- an aside of an untitled chat changed: `~/.claude/CLAUDE.md` (changed by a shell command), `~/.claude/practices/x.md` (written whole, 10 lines)\nRe-read these before relying on their earlier contents.\n</nightloom-aside-changes>"
   }
  ]
 }
