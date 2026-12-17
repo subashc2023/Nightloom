@@ -753,24 +753,32 @@
 .dcr .de-row:has(.de-send) {
   align-items: center;
 }
-/* The From row: one account is plain words; several, a pick. */
-.dcr-from {
+/* The From row: one account is plain words; several, a pick — item 1342: the app's own dropdown, drawn as the card's other fields. */
+.dcr .dcr-from.dd {
   min-width: 0;
   justify-self: start;
   max-width: 100%;
+  height: auto;
   background-color: color-mix(in srgb, var(--well) 60%, transparent);
   border: 1px solid transparent;
   border-radius: 6px;
+  box-shadow: none;
   color: var(--ink);
   font: 13px var(--sans);
-  padding: 4px 6px;
+  padding: 4px 8px;
 }
-.dcr-from:hover:not(:disabled):not(:focus) {
+.dcr .dcr-from.dd:hover:not(:disabled):not(.open) {
   border-color: var(--line2);
+  background-color: var(--well);
 }
-.dcr-from:focus {
+.dcr .dcr-from.dd:focus-visible,
+.dcr .dcr-from.dd.open {
   outline: none;
+  background-color: var(--well);
   border-color: color-mix(in srgb, var(--signal) 70%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--signal) 14%, transparent),
+    0 0 10px color-mix(in srgb, var(--signal) 22%, transparent);
 }
 .dcr-fromone {
   font: 13px var(--sans);

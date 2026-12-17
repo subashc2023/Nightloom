@@ -15,6 +15,7 @@
 
 <script lang="ts">
   import { tip } from "./tip";
+  import Dropdown from "./Dropdown.svelte";
   import { buildLabel } from "./buildNumber";
   import { hourLabel } from "./nightshiftFace";
   import { setLinkPref, web as webTabs } from "./webtabs.svelte";
@@ -639,8 +640,7 @@
       }
     });
   });
-  function pickModelChanged(e: Event) {
-    const v = (e.currentTarget as HTMLSelectElement).value;
+  function pickModelChanged(v: string) {
     if (v === OTHER) {
       pickOther = true;
     } else {
@@ -3173,18 +3173,14 @@
         <SettingRow fold="subscription/handoff-warm" shown={subShown("handoff-warm")}>
           {#snippet label()}<span>Before the cache lapses</span>{/snippet}
           {#snippet control()}
-            <select
-              value={warmWrap.mode}
-              aria-label="What Nightloom does when a big idle chat's cache is about to lapse"
-              onchange={(e) => {
-                const v = e.currentTarget.value;
+            <Dropdown
+              value={warmWrap.mode as string}
+              label="What Nightloom does when a big idle chat's cache is about to lapse"
+              onchange={(v) => {
                 if (isWarmMode(v)) setWarmMode(v);
               }}
-            >
-              {#each WARM_MODES as m (m)}
-                <option value={m}>{warmModeLabel(m)}</option>
-              {/each}
-            </select>
+              options={WARM_MODES.map((m) => ({ value: m as string, label: warmModeLabel(m) }))}
+            />
           {/snippet}
           {#snippet help()}
             Five minutes before a big chat's cache goes cold, with no turn running and
@@ -3345,19 +3341,16 @@
         <SettingRow fold="subscription/models-away" shown={subShown("models-away")}>
           {#snippet label()}<span>Away server's default</span>{/snippet}
           {#snippet control()}
-            <select
+            <Dropdown
               value={modelList.awayDefault ?? ""}
-              aria-label="The away server's default model"
-              onchange={(e) => setModelList(modelList.models, e.currentTarget.value || null)}
-            >
-              <option value="">the server's own (its --model)</option>
-              {#each modelList.models as m (m)}
-                <option value={m}>{m}</option>
-              {/each}
-              {#if modelList.awayDefault && !modelList.models.includes(modelList.awayDefault)}
-                <option value={modelList.awayDefault}>{modelList.awayDefault}</option>
-              {/if}
-            </select>
+              label="The away server's default model"
+              onchange={(v) => setModelList(modelList.models, v || null)}
+              options={[
+                { value: "", label: "the server's own (its --model)" },
+                ...modelList.models.map((m) => ({ value: m, label: m })),
+                ...(modelList.awayDefault && !modelList.models.includes(modelList.awayDefault) ? [{ value: modelList.awayDefault, label: modelList.awayDefault }] : []),
+              ]}
+            />
           {/snippet}
           {#snippet help()}
             What a turn on the away server runs on when the phone's rail names
@@ -3601,13 +3594,9 @@
                 <p class="hold-line"><b>{ruleWords(hold)}</b></p>
                 <p class="note small">
                   Your sleep:
-                  <select aria-label="Sleep starts" value={hold.sleep.start} onchange={(e) => void changeSleep(Number(e.currentTarget.value), hold.sleep.end)}>
-                    {#each HOURS as h (h)}<option value={h}>{hourWords(h)}</option>{/each}
-                  </select>
+                  <Dropdown label="Sleep starts" value={hold.sleep.start} onchange={(v) => void changeSleep(Number(v), hold.sleep.end)} options={HOURS.map((h) => ({ value: h, label: hourWords(h) }))} />
                   to
-                  <select aria-label="Sleep ends" value={hold.sleep.end} onchange={(e) => void changeSleep(hold.sleep.start, Number(e.currentTarget.value))}>
-                    {#each HOURS as h (h)}<option value={h}>{hourWords(h)}</option>{/each}
-                  </select>
+                  <Dropdown label="Sleep ends" value={hold.sleep.end} onchange={(v) => void changeSleep(hold.sleep.start, Number(v))} options={HOURS.map((h) => ({ value: h, label: hourWords(h) }))} />
                   — {sleepSource(hold)}{#if hold.sleep_manual}
                     <button class="ns-btn ghost small" onclick={() => void changeSleep(null, null)}>Use the learned one</button>{/if}
                 </p>
@@ -3627,11 +3616,7 @@
                 {/if}
                 {#if hold.board}
                   <label class="note small">Rule:
-                    <select aria-label="Keep-warm hold rule" value={hold.active} onchange={(e) => void switchHoldRule(e.currentTarget.value)}>
-                      {#each hold.board.table.filter((l) => l.selectable) as l (l.id)}
-                        <option value={l.id}>{l.name} — ${l.window.half.toFixed(2)}</option>
-                      {/each}
-                    </select>
+                    <Dropdown label="Keep-warm hold rule" value={hold.active} onchange={(v) => void switchHoldRule(v)} options={hold.board.table.filter((l) => l.selectable).map((l) => ({ value: l.id, label: `${l.name} — $${l.window.half.toFixed(2)}` }))} />
                   </label>
                 {/if}
               </div>
@@ -4304,11 +4289,7 @@
           {#each council.seats as seat, i (i)}
             <div class="council-seat-row">
               <span class="dim small">seat {i + 1}</span>
-              <select value={seat.model} aria-label="default seat {i + 1} model" onchange={(e) => councilSetModel(i, e.currentTarget.value)}>
-                {#each councilModels as m (m)}
-                  <option value={m}>{m}</option>
-                {/each}
-              </select>
+              <Dropdown value={seat.model} label="default seat {i + 1} model" onchange={(v) => councilSetModel(i, v)} options={councilModels.map((m) => ({ value: m, label: m }))} />
               <span class="dim small">subscription</span>
               <button
                 class="ns-btn ghost small"
@@ -4862,15 +4843,12 @@
             onchange={(e) => setDailyPrefs({ ...app.centre.daily, on: e.currentTarget.checked })}
           />
           <span>Capture and dream every day at</span>
-          <select
+          <Dropdown
             class="daily-hour"
             value={String(app.centre.daily.hour)}
-            onchange={(e) => setDailyPrefs({ ...app.centre.daily, hour: Number(e.currentTarget.value) })}
-          >
-            {#each Array.from({ length: 24 }, (_, h) => h) as h (h)}
-              <option value={String(h)}>{hourLabel(h)}</option>
-            {/each}
-          </select>
+            onchange={(v) => setDailyPrefs({ ...app.centre.daily, hour: Number(v) })}
+            options={Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: hourLabel(h) }))}
+          />
         </label>
         <label class="dream-auto">
           <input
@@ -5182,17 +5160,8 @@
           a key, what its API lists — and an id in neither can be typed.
         </p>
         <div class="kf">
-          <select aria-label="Provider" value={pickProvider} onchange={(e) => (pickProvider = e.currentTarget.value)}>
-            {#each pickProviders as p (p.kind)}
-              <option value={p.kind}>{p.label}</option>
-            {/each}
-          </select>
-          <select aria-label="Model" value={pickOther ? OTHER : pickModel} onchange={pickModelChanged}>
-            {#each pickModels as m (m)}
-              <option value={m}>{m}</option>
-            {/each}
-            <option value={OTHER}>Other — type an id…</option>
-          </select>
+          <Dropdown label="Provider" value={pickProvider} onchange={(v) => (pickProvider = v)} options={pickProviders.map((p) => ({ value: p.kind, label: p.label }))} />
+          <Dropdown label="Model" value={pickOther ? OTHER : pickModel} onchange={pickModelChanged} options={[...pickModels.map((m) => ({ value: m, label: m })), { value: OTHER, label: "Other — type an id…" }]} />
           {#if pickOther}
             <input data-no-swap autocorrect="off" autocapitalize="off" spellcheck="false"
               type="text"
@@ -6904,6 +6873,15 @@
   }
   .hold-rule select {
     font: inherit;
+  }
+  /* Item 1342: the app's own dropdown, small inside a sentence (the sleep hours, the rule) and the daily hour. */
+  .hold-rule :global(.dd),
+  :global(.dd.daily-hour) {
+    height: 26px;
+    font-size: 12.5px;
+  }
+  :global(.dd.daily-hour) {
+    margin-left: 6px;
   }
   .hold-overtake {
     color: var(--accent, inherit);

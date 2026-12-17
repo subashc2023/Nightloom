@@ -27,11 +27,11 @@
    * transparent` and a transparent background meanwhile.
    */
   import { tick } from "svelte";
+  import Dropdown from "./Dropdown.svelte";
   import { layerLines } from "./codeDetect";
   import { LANGUAGES } from "./codeHighlight";
   import { mirrorLines, quoteNeedsRender, quoteRuns } from "./replyQuote.svelte";
   import { renderReply } from "./markdown";
-  import { tip } from "./tip";
   import { lineLinkSegs, openHint } from "./boxLinks";
   import { isMac } from "./platform";
   import { routeLink } from "./webtabs.svelte";
@@ -236,19 +236,17 @@
   {#if fenceTops[k] != null}
     <!-- Item 315: the block's language; a pick rewrites only the
          fence's info string. -->
-    <select
+    <Dropdown
       class="code-lang mono"
-      style:top="{inset.top + (fenceTops[k] ?? 0)}px"
-      style:right="{8 + inset.left}px"
-      aria-label="Code block language"
-      use:tip={"The block's language — the fence's ```name"}
+      style="top: {inset.top + (fenceTops[k] ?? 0)}px; right: {8 + inset.left}px"
+      align="right"
+      label="Code block language"
+      tip={"The block's language — the fence's ```name"}
       value={f.lang ?? f.info}
       onmousedown={(e) => e.stopPropagation()}
-      onchange={(e) => onrelabel(k, (e.currentTarget as HTMLSelectElement).value)}
-    >
-      {#if !f.lang}<option value={f.info}>{f.info || "code"}</option>{/if}
-      {#each LANGUAGES as lg (lg.id)}<option value={lg.id}>{lg.label}</option>{/each}
-    </select>
+      onchange={(v) => onrelabel(k, v)}
+      options={[...(f.lang ? [] : [{ value: f.info, label: f.info || "code" }]), ...LANGUAGES.map((lg) => ({ value: lg.id, label: lg.label }))]}
+    />
   {/if}
 {/each}
 
@@ -337,7 +335,8 @@
   .ml.fence {
     color: var(--dim);
   }
-  .code-lang {
+  /* Item 1342: the app's own dropdown, kept the small tag it was. */
+  :global(button.dd.code-lang) {
     position: absolute;
     z-index: 2;
     height: 1.35rem;
@@ -349,9 +348,11 @@
     color: var(--ink2);
     font-family: var(--mono);
     font-size: 0.7rem;
+    gap: 5px;
+    box-shadow: none;
     cursor: pointer;
   }
-  .code-lang:hover {
+  :global(button.dd.code-lang:hover:not(:disabled)) {
     color: var(--ink);
     border-color: var(--dim);
   }

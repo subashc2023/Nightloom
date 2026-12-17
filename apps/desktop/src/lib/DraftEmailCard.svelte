@@ -13,6 +13,7 @@
   import { onMount, tick } from "svelte";
   import { slide, fly } from "svelte/transition";
   import Icon from "./Icon.svelte";
+  import Dropdown from "./Dropdown.svelte";
   import AskLock from "./AskLock.svelte";
   import DraftEmailActs from "./DraftEmailActs.svelte";
   import { fitToText } from "./boxGrow";
@@ -117,9 +118,8 @@
       <div class="dcr-fields">
         {#if card.accounts && card.accounts.length > 1}
           <label class="dcr-f" in:fly={{ y: 4, duration: 200, delay: 20 }}
-            ><span class="dcr-h">From</span><select class="dcr-from" value={card.account?.connector} disabled={card.locked || !!draft.partial} onchange={(e) => (card.from = e.currentTarget.value)}
-              >{#each card.accounts as a (a.connector)}<option value={a.connector}>{a.label}</option>{/each}</select
-            ></label
+            ><span class="dcr-h">From</span><Dropdown class="dcr-from" label="From" value={card.account?.connector} disabled={card.locked || !!draft.partial} onchange={(v) => (card.from = v)} options={card.accounts.map((a) => ({ value: a.connector, label: a.label }))}
+            /></label
           >
         {:else if card.account}
           <div class="dcr-f"><span class="dcr-h">From</span><span class="dcr-fromone">{card.account.label}</span></div>

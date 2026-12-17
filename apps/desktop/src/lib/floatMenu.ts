@@ -50,12 +50,16 @@ export function placeMenu(
   align: "left" | "right" = "left",
   gap = 8,
   margin = 8,
+  prefer: "above" | "below" = "above",
 ): MenuPlacement {
   const roomAbove = Math.max(0, anchor.top - gap - margin);
   const roomBelow = Math.max(0, vh - margin - (anchor.bottom + gap));
+  const other = prefer === "above" ? "below" : "above";
+  const roomOf = (s: "above" | "below") => (s === "above" ? roomAbove : roomBelow);
   let side: "above" | "below";
-  if (h <= roomAbove) side = "above";
-  else if (h <= roomBelow) side = "below";
+  // Item 1342: a dropdown prefers below (a select opens down), a composer menu above; each falls to the other side when it does not fit.
+  if (h <= roomOf(prefer)) side = prefer;
+  else if (h <= roomOf(other)) side = other;
   else side = roomAbove >= roomBelow ? "above" : "below";
   const room = side === "above" ? roomAbove : roomBelow;
   const shown = Math.min(h, room);
@@ -75,6 +79,10 @@ export interface FloatMenuArg {
   align?: "left" | "right";
   /** The tallest the menu grows, as a share of the window's height. */
   maxVh?: number;
+  /** Which side it tries first (item 1342: a dropdown opens below); default above. */
+  prefer?: "above" | "below";
+  /** The gap to the anchor, px (default 8). */
+  gap?: number;
 }
 
 /** Svelte action: the menu escapes every clipping ancestor (see above). */
@@ -104,6 +112,9 @@ export function floatMenu(node: HTMLElement, arg: FloatMenuArg): { update(arg: F
       window.innerWidth,
       window.innerHeight,
       current.align ?? "left",
+      current.gap ?? 8,
+      8,
+      current.prefer ?? "above",
     );
     node.style.top = `${p.top}px`;
     node.style.left = `${p.left}px`;
