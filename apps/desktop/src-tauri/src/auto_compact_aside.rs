@@ -288,6 +288,10 @@ pub async fn tick(app: &AppHandle, policy: &keep_warm::Policy, now: i64) {
         let Some(claim) = Claim::take(&key) else {
             continue;
         };
+        // Item 1336: a catch-up after the cache went cold, for the tally.
+        if auto_compact::is_cold(&facts, now) {
+            crate::auto_compact::caught_up();
+        }
         let sends = a.sends_of(&key);
         let app = app.clone();
         crate::busy_stretch::emit_hold(&app, &t.chat, Some(&t.thread), true);
