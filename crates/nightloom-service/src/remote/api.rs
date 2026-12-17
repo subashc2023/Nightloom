@@ -926,6 +926,34 @@ mod tests {
         assert!(none.get("sends").is_none());
     }
 
+    /// Item 1310: the Mac's load rides in the state for the phone's
+    /// waiting line; left out when unknown (Away), and a reply from a Mac
+    /// before the field reads as no load.
+    #[test]
+    fn state_reply_carries_the_macs_load_only_when_known() {
+        let reply = |load| StateReply {
+            state: super::super::RemoteState {
+                load,
+                ..Default::default()
+            },
+            features: vec![],
+            host: "mac".into(),
+            palette: None,
+            look: None,
+            limit_pause: None,
+        };
+        let v = serde_json::to_value(reply(Some(190.4))).unwrap();
+        assert_eq!(v["load"], 190.4);
+        let v = serde_json::to_value(reply(None)).unwrap();
+        assert!(v.get("load").is_none(), "{v}");
+        let old: super::super::RemoteState = serde_json::from_value(json!({
+            "project": null, "active_chat": null, "busy": true, "connected": true,
+            "engine": null, "pending": []
+        }))
+        .unwrap();
+        assert_eq!(old.load, None);
+    }
+
     #[test]
     fn state_reply_flattens_the_state_beside_the_features() {
         let r = StateReply {

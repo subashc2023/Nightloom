@@ -29,3 +29,10 @@ export function startingNote(f: StartingFacts): string | null {
   const busy = f.load !== null && f.load >= BUSY_LOAD ? ` — the Mac is busy (load ${Math.round(f.load)})` : "";
   return `${what}${where}${busy}`;
 }
+
+/** Item 1310: the Mac's load as the phone may use it for the line — only a Mac host's (Away has no Mac load), only
+ *  for a chat on that host (another host's chat would borrow this one's load), and only a real number. */
+export function phoneLoad(state: { host?: string; load?: number | null }, sameHost: boolean): number | null {
+  if (!sameHost || state.host === "serve") return null;
+  return typeof state.load === "number" && Number.isFinite(state.load) ? state.load : null;
+}

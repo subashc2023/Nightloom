@@ -98,6 +98,9 @@ export interface RemoteState {
    *  chat, when the window resets and which window. Absent or null when
    *  nothing is paused. */
   limit_pause?: LimitPauseWire | null;
+  /** Item 1310: the Mac's 1-minute load, for the waiting line's "the Mac is busy (load N)". Absent on Away (no Mac
+   *  to read) and from a Mac before the field. */
+  load?: number | null;
 }
 
 /** `/api/state.limit_pause` (B1's `{ chat, resets_at, window, text,

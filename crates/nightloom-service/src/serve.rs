@@ -3471,6 +3471,8 @@ impl Host for ServeHost {
             engine: Some(AGENT.to_string()),
             pending: lock(&self.pending).values().cloned().collect(),
             voice: None,
+            // Item 1310: Away runs its own turns; there is no Mac load.
+            load: None,
         }
     }
 

@@ -6,7 +6,7 @@
   import { BY_HOME_TIP } from "../lib/homeRoutes";
   import { adoptsRead, holdsEnded } from "../lib/turnEndView";
   import { rereadUntilHeld } from "./endedRead";
-  import { startingNote } from "../lib/startingNote";
+  import { phoneLoad, startingNote } from "../lib/startingNote";
   import { takeBlockKey } from "../lib/codeBlockKeys";
   /**
    * The phone page (nightshift backlog 091, Shape B; redesigned in item 246
@@ -1076,7 +1076,9 @@
     return () => clearInterval(id);
   });
   const startingHere = $derived(
-    busyHere && live === null ? startingNote({ since: busySince, now: startTick, started: null, load: null, on: "phone" }) : null,
+    busyHere && live === null
+      ? startingNote({ since: busySince, now: startTick, started: null, load: phoneLoad(remote, sameHost), on: "phone" })
+      : null,
   );
   /** Item 1014: the pill says the rail's model (what the next send uses) in short — "haiku 5.5", never cut to
    *  "claude-hai"; the newest reply's model only until the rail is read, or when the rail is on the default. */
@@ -1795,7 +1797,9 @@
       // Item 1042: a stream silent past two heartbeats while shown is dead
       // (a network change, a frozen page) — drop it; the loop opens another.
       if (streamOpen && document.visibilityState === "visible" && streamDead(true, streamAt, Date.now())) abort?.abort();
-      if (link === "online" && (remote.busy || live !== null || queue.length > 0 || pendingNew)) void refreshState();
+      // Item 1310: an aside asking re-reads it too, so its waiting line's load is fresh.
+      const asideAsking = Object.values(asides).some((a) => a?.state === "asking");
+      if (link === "online" && (remote.busy || live !== null || queue.length > 0 || pendingNew || asideAsking)) void refreshState();
       // Wave 3 B2: the other host's state while one of its chats is shown
       // (its approvals, its limit pause), and the running turn's budget
       // ledger while a turn runs in the chat on screen.
@@ -6014,6 +6018,7 @@
             available={hasFeature(remote, "aside")}
             media={canMedia}
             host={remote.host}
+            load={phoneLoad(remote, sameHost)}
             aside={asides[chatId] ?? null}
             past={asidePast}
             problem={asideProblem}

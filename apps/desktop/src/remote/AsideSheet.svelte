@@ -51,6 +51,8 @@
     media?: boolean;
     /** `/api/state`'s `host`, for the sentence when it does not. */
     host?: string | null;
+    /** Item 1310: the Mac's 1-minute load (`phoneLoad`), or null: the waiting line's "the Mac is busy". */
+    load?: number | null;
     /** The aside asked from this page on this chat, if any. */
     aside: Aside | null;
     past: PastAside[] | null;
@@ -99,7 +101,7 @@
     /** Item 1297c (1285's open note): the wait card is up with its own Stop — the sheet's Stop would be a second. */
     stopOnCard?: boolean;
   }
-  let { chat, title, available, media = false, host = undefined, aside, past, problem, cache = null, price = null, carry = null, updates = null, onask, onstop, batches = [], onbatchstop = async () => {}, oncopy, toolBox = undefined, waitCard = undefined, pending = undefined, sentChips = undefined, gsheetCards = undefined, changes = undefined, replyHead = undefined, model = null, limitCard = undefined, budget = undefined, ctxLimit = null, stopOnCard = false }: Props = $props();
+  let { chat, title, available, media = false, host = undefined, load = null, aside, past, problem, cache = null, price = null, carry = null, updates = null, onask, onstop, batches = [], onbatchstop = async () => {}, oncopy, toolBox = undefined, waitCard = undefined, pending = undefined, sentChips = undefined, gsheetCards = undefined, changes = undefined, replyHead = undefined, model = null, limitCard = undefined, budget = undefined, ctxLimit = null, stopOnCard = false }: Props = $props();
 
   // Item 1297c: the thread's context dial — its newest answer's, else the newest earlier one's (the thread it continues).
   const ctx = $derived(asideContext(aside?.figures ?? past?.[0]?.figures, ctxLimit));
@@ -183,7 +185,7 @@
     return () => clearInterval(id);
   });
   const startLine = $derived(
-    quietAsk && askedAt ? startingNote({ since: askedAt.at, now: startTick, started: null, load: null, on: "phone" }) : null,
+    quietAsk && askedAt ? startingNote({ since: askedAt.at, now: startTick, started: null, load, on: "phone" }) : null,
   );
   // Item 1054: a question this aside's answer ends on folds to "1 question dismissed · show" with its X, kept in
   // this page's store under `aside:<chat>` + the exchange. A phone aside is one exchange — the next Ask is a new
