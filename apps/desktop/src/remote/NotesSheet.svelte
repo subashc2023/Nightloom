@@ -132,11 +132,19 @@
     });
   });
 
+  /** Item 1352 (7): the project tab with no project open — a plain grey line, not the server's words in red. */
+  let noFolder = $state(false);
+  const NO_FOLDER = /^no project is open\b/i;
   async function load(s: NoteScope = scope) {
     scope = s;
     problem = null;
+    noFolder = false;
     list = null;
     drafts = noteDraftKeys();
+    if (s === "project" && project === "unfiled") {
+      noFolder = true;
+      return;
+    }
     if (!available) {
       problem = missingSentence(host, "This Mac's Nightloom is older than the phone page: update it to read notes here.");
       return;
@@ -145,7 +153,9 @@
       const got = await client.notes(s, project);
       if (scope === s) list = got.slice().sort((a, b) => b.modified.localeCompare(a.modified));
     } catch (e) {
-      problem = say(e);
+      const said = say(e);
+      if (s === "project" && NO_FOLDER.test(said)) noFolder = true;
+      else problem = said;
     }
   }
 
@@ -324,7 +334,9 @@
       if (start.scope === "project" || start.scope === "knowledge") scope = start.scope;
       void load(scope);
       void openNote(start.scope, start.name);
-    } else void load("project");
+    }
+    // Item 1352 (7): with no project open the sheet opens on the Vault (~~on the project tab's error line~~).
+    else void load(project === "unfiled" ? "knowledge" : "project");
   });
 </script>
 
@@ -342,6 +354,7 @@
     <button role="tab" aria-selected={scope === "knowledge"} class:on={scope === "knowledge"} onclick={() => load("knowledge")}>Vault</button>
   </div>
   {#if problem}<p class="ns-problem">{problem}</p>{/if}
+  {#if noFolder}<p class="ns-note" data-no-folder>No project is open, so there is no shared notes folder — the Vault and the notes below are yours everywhere.</p>{/if}
   {#if available}
     <div class="ns-list">
       {#each FIXED as f (f.scope)}
@@ -353,7 +366,7 @@
         </button>
       {/each}
     </div>
-    {#if list === null && !problem}
+    {#if list === null && !problem && !noFolder}
       <p class="ns-note">Asking {where}…</p>
     {:else if list}
       <div class="ns-list">

@@ -187,7 +187,7 @@
   import HapticOver from "./HapticOver.svelte";
   import P2Icon from "./P2Icon.svelte";
   import HomeSources from "./HomeSources.svelte";
-  import { dockBadges, groupChats, loadShell, projectHue, relWhen, saveShell, treeGroups, type PhoneTab } from "./phoneShell";
+  import { chipGroups, dockBadges, groupChats, loadShell, projectHue, relWhen, saveShell, treeGroups, type PhoneTab } from "./phoneShell";
   import { hapticsOn, setHaptics } from "./haptics";
   // Item 800: saved prompts after a `/` in the chat's, an aside's and a job's box.
   import { promptBox, setPhonePrompts } from "./promptBox";
@@ -293,7 +293,7 @@
   import { halvesFromHash, keepStored, manifestHref, setManifest } from "./homeScreen";
   import { HOME_PLACE, heldTap, joinDraft, loadPlace, placeFromHash, placeHash, plainError, samePlace, savePlace, triable, type Place } from "./place";
   import { NO_PROJECT, callProject, notesProject, openedProject, placeProject, resolveAsk, unresolvedAsk } from "./screenProject";
-  import { LATE_NOTICE_MS, NEW_CHAT_TURN, noticeFor, turnEndedFor, type EndedTurn } from "./turnNotice";
+  import { calmNotice, LATE_NOTICE_MS, NEW_CHAT_TURN, noticeFor, turnEndedFor, type EndedTurn } from "./turnNotice";
   import { unsavedDrafts, writesInFlight } from "./client";
   import {
     atRisk,
@@ -1036,6 +1036,22 @@
   /** The window size, once the Context sheet has read it for this chat
    *  (`view.context_limit`); the phone has no other source (blocker 1781). */
   let ctxLimits = $state<Record<string, number>>({});
+  /**
+   * Item 1352 (8): the window was learnt only when the Context sheet itself had been opened, so "Context & plan"
+   * read "26k / ?" over an empty ring. The dials (and the header's dial) ask the host's context page for it, once
+   * per chat, quietly.
+   */
+  async function learnLimit() {
+    const id = chatId;
+    if (!id || !chatClient || ctxLimits[id]) return;
+    try {
+      const got = await chatClient.context(id, chatProject);
+      const n = got.view?.context_limit;
+      if (n) ctxLimits = { ...ctxLimits, [id]: n };
+    } catch {
+      // The line stays "/ ?" until a read answers.
+    }
+  }
   const ctxLimit = $derived(chatId ? (ctxLimits[chatId] ?? null) : null);
   /** The model of the newest reply, for the composer's model button. */
   const lastModel = $derived.by(() => {
@@ -1576,6 +1592,8 @@
         }
         if (said === "the turn ended") turnEndedNotice();
         else {
+          // Item 1352 (3): the engine's "interrupted — …" words for a Stop read as "Stopped".
+          said = calmNotice(said);
           lastNotice = { text: said, at: Date.now() };
           note(said);
         }
@@ -1924,7 +1942,9 @@
     // Item 1348: else what was open when the page last went out of sight — iOS starting the Home Screen app
     // again cold (the icon's token hash) is a return too (~~nothing on a token-hash start~~).
     const awayNote = takeAwayResume(Date.now());
-    pendingResume = (fromHash ? null : takeResume(Date.now())) ?? (startPlace && !startPlace.home && awayNote?.chat === startPlace.chat ? awayNote : null);
+    // Item 1352 (11): on Home too — its drawer, sheet, Notes or Projects page come back (~~only when the kept place
+    // was a chat~~); Home's note may name the chat held behind it, which stays held, not opened.
+    pendingResume = (fromHash ? null : takeResume(Date.now())) ?? (startPlace && awayNote && (startPlace.home || awayNote.chat === startPlace.chat) ? awayNote : null);
     window.addEventListener("popstate", onPopState);
     // Item 1155: a tap on a link to a file on the Mac never loads it here (an error page); a toast says where it is.
     document.addEventListener("click", phoneLocalLinkTap((t) => note(t)), true);
@@ -1972,6 +1992,13 @@
     });
     // Item 1042: the network is back — a stream cut by it is opened again.
     window.addEventListener("online", () => catchUp());
+    // Item 1352 (10): the browser knows the network went — the header says so at once (~~"connected" until the
+    // event stream ended, which a cut network can leave open~~); the stream goes, and `online` opens it again.
+    window.addEventListener("offline", () => {
+      if (link === "off") return;
+      link = "offline";
+      abort?.abort();
+    });
     const clock = setInterval(() => (now = Date.now()), 15000);
     // The phone's own light or dark decides which (blocker 577): read here
     // rather than by a media query, so the palette blocks key on one
@@ -2110,6 +2137,8 @@
    * than "near the end"; `jumpCount` is what arrived below since he left the end (a reply still coming counts).
    */
   let awayFromEnd = $state(false);
+  /** Item 1352 (3): the ⌄ jump button is up, where a dock toast would sit. */
+  const jumpUp = $derived(!home && chatId !== null && jumpLook.at !== "none" && awayFromEnd);
   let jumpBase = 0;
   const jumpCount = $derived(awayFromEnd ? Math.max(0, rows.length - jumpBase) + (liveHere && live ? 1 : 0) : 0);
   function readEnd() {
@@ -2517,6 +2546,8 @@
   const drawerOpenness = $derived(dragX !== null ? (dragX + drawerW) / drawerW : drawer ? 1 : 0);
   // Item 1048: the drawer's tree, the Chats tab's groups, and when the dock shows.
   const tree = $derived(treeGroups(projects, recents));
+  // Item 1352 (1): the Chats tab's chips, busiest first, no empty projects.
+  const chips = $derived(chipGroups(tree, shell.chatsFilter));
   const chatGroups = $derived(groupChats(recents, shell.chatsFilter, Date.now()));
   // Item 1065: the dock stays while the drawer opens and leaves with it (`away`, the drawer motion); his 1048 mock.
   const showDock = $derived(home && !!client && sheet === null && !projectsView);
@@ -3743,6 +3774,7 @@
   function openDials() {
     sheet = "dials";
     void refreshUsage();
+    void learnLimit();
     if (!rail && client && hasFeature(remote, "rail")) {
       void client
         .rail()
@@ -5260,7 +5292,7 @@
           </header>
           <div class="p2-chips">
             <button class="p2-chip p2-g" class:on={shell.chatsFilter === null} onclick={() => (shell = { ...shell, chatsFilter: null })}>All</button>
-            {#each tree as g (g.pid)}
+            {#each chips as g (g.pid)}
               <button class="p2-chip p2-g p2-h{g.hue}" class:on={shell.chatsFilter === g.pid} onclick={() => (shell = { ...shell, chatsFilter: g.pid })}><span class="p2-pdot"></span>{g.name}</button>
             {/each}
           </div>
@@ -5525,7 +5557,7 @@
           {@const resumed = ran || hand || r.edited ? null : parseResumeMessage(r.said)}
           <div class="turn user" data-row={i} class:enter={i >= enterFrom && !still} class:removed={r.removed} use:arrive={{ channel: "phone" }}>
             <div class="bubble" use:press={() => openMenu(r)}>
-              {#if r.images > 0}<span class="pics">{r.images} photo{r.images === 1 ? "" : "s"}</span>{/if}{#each r.files as f, fi (fi)}<span class="file-card"><span class="file-badge">{fileBadgeOf(f)}</span><span class="file-name">{f}</span></span>{/each}{#if hand}<div class="hb-card" data-handoff-bubble><div class="hb-head">Nightloom hand-off · wrap-up sent for you</div><div class="hb-headline">{#if hand.goal}<span class="hb-goal">Goal</span>{/if}{hand.headline}</div><details><summary>The message · {hand.lines} {hand.lines === 1 ? "line" : "lines"}</summary><pre>{hand.text}</pre></details></div>{:else if resumed}<div class="hb-card rb" data-resume-bubble><div class="hb-head">{resumed.kind === "limit" ? "Continue after the limit" : "Continue, as it asked"} · sent for you</div><div class="hb-headline">{resumed.kind === "limit" ? (resumed.agents > 0 ? `Go on where it stopped · picks up ${resumed.agents === 1 ? "1 subagent" : `${resumed.agents} subagents`}` : "Go on where it stopped") : resumed.next || "Go on from where it stopped"}</div><details><summary>The message</summary><pre>{resumed.text}</pre></details></div>{:else if ran}<div class="ran-card"><div class="ran-head">Ran in terminal · {ran.status}</div><div class="ran-cmd">{ran.command}</div>{#if ran.output}<details><summary>Output</summary><pre>{ran.output}</pre></details>{/if}</div>{:else}<PhoneUserText text={r.said} />{/if}
+              {#if r.images > 0}{#if r.pics && r.pics.some((x) => !!x.data)}<span class="pic-row" data-sent-pics>{#each r.pics.filter((x) => !!x.data) as pic, pi (pi)}<img class="pic-thumb" src={`data:${pic.media_type};base64,${pic.data}`} alt={`Photo ${pi + 1}`} use:viewable={{ label: "Photo" }} />{/each}</span>{:else}<span class="pics">{r.images} photo{r.images === 1 ? "" : "s"}</span>{/if}{/if}{#each r.files as f, fi (fi)}<span class="file-card"><span class="file-badge">{fileBadgeOf(f)}</span><span class="file-name">{f}</span></span>{/each}{#if hand}<div class="hb-card" data-handoff-bubble><div class="hb-head">Nightloom hand-off · wrap-up sent for you</div><div class="hb-headline">{#if hand.goal}<span class="hb-goal">Goal</span>{/if}{hand.headline}</div><details><summary>The message · {hand.lines} {hand.lines === 1 ? "line" : "lines"}</summary><pre>{hand.text}</pre></details></div>{:else if resumed}<div class="hb-card rb" data-resume-bubble><div class="hb-head">{resumed.kind === "limit" ? "Continue after the limit" : "Continue, as it asked"} · sent for you</div><div class="hb-headline">{resumed.kind === "limit" ? (resumed.agents > 0 ? `Go on where it stopped · picks up ${resumed.agents === 1 ? "1 subagent" : `${resumed.agents} subagents`}` : "Go on where it stopped") : resumed.next || "Go on from where it stopped"}</div><details><summary>The message</summary><pre>{resumed.text}</pre></details></div>{:else if ran}<div class="ran-card"><div class="ran-head">Ran in terminal · {ran.status}</div><div class="ran-cmd">{ran.command}</div>{#if ran.output}<details><summary>Output</summary><pre>{ran.output}</pre></details>{/if}</div>{:else}<PhoneUserText text={r.said} />{/if}
             </div>
             <div class="stamp">
               {#if r.removed}{"removed from the context · "}{:else if r.edited}{"edited · "}{/if}{shortWhen(r.at)}
@@ -5685,8 +5717,8 @@
       <!-- Item 1013: over Home (fixed, z 6) a dock toast was drawn under it; `over-home` lifts it above. -->
       {#if toast && toastChat}
         {@const go = toastChat}
-        <button class="toast toast-go" class:over-home={home} transition:fly={{ y: 8, duration: motion(180) }} onclick={() => ((toast = null), void openChat(go))}>{toast} ›</button>
-      {:else if toast}<div class="toast" class:over-home={home} transition:fly={{ y: 8, duration: motion(180) }}>{toast}</div>{/if}
+        <button class="toast toast-go" class:over-home={home} class:over-jump={jumpUp} transition:fly={{ y: 8, duration: motion(180) }} onclick={() => ((toast = null), void openChat(go))}>{toast} ›</button>
+      {:else if toast}<div class="toast" class:over-home={home} class:over-jump={jumpUp} transition:fly={{ y: 8, duration: motion(180) }}>{toast}</div>{/if}
       {#if queue.length > 0 || sending.length > 0}
         <div class="queue">
           {#each sending as m (m.id)}
@@ -7517,6 +7549,10 @@
     z-index: 3;
   }
   /* Item 1013: Home covers the dock; a note said there is drawn above it. */
+  /* Item 1352 (3): the ⌄ jump button sits where the toast did (both just above the dock); the toast goes over it. */
+  .toast.over-jump {
+    bottom: calc(100% + 60px);
+  }
   .toast.over-home {
     position: fixed;
     bottom: calc(64px + env(safe-area-inset-bottom, 0px));
@@ -8056,6 +8092,28 @@
     margin: 4px 0 0;
     max-height: 50vh;
     overflow: auto;
+  }
+  /* Item 1352 (4): what he sent, as small pictures above his words (tap to view, as in the composer). */
+  .pic-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .pic-thumb {
+    width: 72px;
+    height: 72px;
+    object-fit: cover;
+    border-radius: 10px;
+    border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
+    cursor: zoom-in;
+    transition: transform 140ms ease, box-shadow 140ms ease;
+  }
+  .pic-thumb:hover {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #c96) 45%, transparent);
+  }
+  .pic-thumb:active {
+    transform: scale(0.96);
   }
   .pics {
     display: block;
