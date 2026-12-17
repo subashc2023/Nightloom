@@ -11,6 +11,7 @@
 
 import { wholeTableEnds } from "./mathCopy";
 import { quoteText } from "./mathPaste";
+import { mathParts } from "./userMath";
 
 /** What he highlighted, and where. */
 export interface AsideQuote {
@@ -344,24 +345,35 @@ export function quoteSummary(text: string, max: number, opts: { math?: boolean; 
 /** Item 880: every formula as inline `$x$` on one line — `$$x$$`, `\[x\]`
  *  and `\(x\)`, across lines too — since a chip has one line. */
 function inlineFence(s: string): string {
-  return s.replace(
-    /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)/g,
-    (_m, a: string | undefined, b: string | undefined, c: string | undefined) => `$${(a ?? b ?? c ?? "").replace(/\s+/g, " ").trim()}$`,
-  );
+  // Item 1332 (review 3): a backtick code span stays as typed, as his sent message keeps it (`userMath.ts`).
+  return s
+    .split(/(`[^`\n]*`)/)
+    .map((seg, i) =>
+      i % 2 === 1
+        ? seg
+        : seg.replace(
+            /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)/g,
+            (_m, a: string | undefined, b: string | undefined, c: string | undefined) => `$${(a ?? b ?? c ?? "").replace(/\s+/g, " ").trim()}$`,
+          ),
+    )
+    .join("");
 }
 
-/** `one` cut to `max` characters, never inside a `$…$` formula: a cut that
- *  would land in one cuts before it (after it, when it opens the line). */
+/** `one` cut to `max` characters, never inside a formula: a cut that
+ *  would land in one cuts before it (after it, when it opens the line).
+ *  Item 1332 (review 1, 2): the formulas are the ones `MathText` draws (`mathParts`:
+ *  `typedMathOk`'s `$…$`, so a price's `$` opens none, and bare LaTeX such as `\frac{1}{2}`). */
 function cutOutsideMath(one: string, max: number): string {
   if (one.length <= max) return one;
   let at = max;
-  for (const m of one.matchAll(/(?<!\\)\$[^$]+\$/g)) {
-    const from = m.index;
-    const to = from + m[0].length;
-    if (from < at && at < to) {
+  let from = 0;
+  for (const p of mathParts(one)) {
+    const to = from + (p.kind === "math" ? p.src.length : p.text.length);
+    if (p.kind === "math" && from < at && at < to) {
       at = from > 0 ? from : to;
       break;
     }
+    from = to;
   }
   return at >= one.length ? one : `${one.slice(0, at).trimEnd()}…`;
 }
