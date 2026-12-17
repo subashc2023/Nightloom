@@ -13,6 +13,7 @@ import {
   addShared,
   dropShared,
   loadPrefs,
+  resetOff1343,
   loadShared,
   markTold,
   asideRecipient,
@@ -140,6 +141,16 @@ export const shared: { notes: SharedNote[]; prefs: SharePrefs } = $state({
   notes: prune(loadShared(store() ?? { getItem: () => null }), Date.now()),
   prefs: loadPrefs(store() ?? { getItem: () => null }),
 });
+
+// Item 1343: one-time turn-back-on of every chat's old chat-wide "off" (the strip's old button).
+{
+  const s = store();
+  const fresh = s ? resetOff1343($state.snapshot(shared.prefs) as SharePrefs, s, Date.now()) : null;
+  if (fresh) {
+    shared.prefs = fresh;
+    savePrefs(fresh, s!);
+  }
+}
 
 function saveSharedNow(): void {
   const s = store();
