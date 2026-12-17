@@ -112,10 +112,15 @@ async function readClaude(): Promise<void> {
 export function signInsDone(): Partial<Record<AccountId, boolean>> {
   const g = accounts.gemini;
   return {
-    claude: auth.phase === "signed-in",
+    // Review: also once Claude reads signed in after being signed out when the terminal opened, whatever the
+    // phase (its own poll may have timed out before he finished).
+    claude: auth.phase === "signed-in" || (claudeWasOut && auth.signedIn === true),
     gemini: accounts.geminiPhase === "idle" && g.at === "read" && g.status.signed_in === true,
   };
 }
+
+/** Item 1325 review: Claude read signed out when its inline terminal opened. */
+let claudeWasOut = false;
 
 /** Item 1325: close each inline sign-in terminal whose row now reads Signed in. */
 export function settleInline(): Promise<void> {
@@ -364,7 +369,10 @@ export async function signInTo(id: AccountId): Promise<void> {
   accounts.errors[id] = null;
   try {
     if (id === "claude") {
-      await claudeSignIn((at, line) => openInline("claude", at, line));
+      await claudeSignIn((at, line) => {
+        claudeWasOut = auth.signedIn === false;
+        return openInline("claude", at, line);
+      });
     } else if (id === "gemini") {
       await geminiSignIn();
     } else {

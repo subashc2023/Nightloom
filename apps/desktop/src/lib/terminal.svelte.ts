@@ -796,6 +796,13 @@ export async function openLooseShell(cwd: string, cols = 80, rows = 12): Promise
   }
 }
 
+/** Item 1325 review: whether the keyboard is in a loose shell's terminal (Settings' sign-in terminal), which then
+ *  owns the keys Settings and the window would otherwise take. */
+export function looseFocused(active: Element | null = typeof document !== "undefined" ? document.activeElement : null): boolean {
+  if (!active) return false;
+  return term.loose.some((s) => lives.get(s.id)?.host.contains(active) ?? false);
+}
+
 /** Item 1325: a loose shell ends — its pty, its xterm, its queued bytes. */
 export function closeLooseShell(id: number): void {
   const i = term.loose.findIndex((s) => s.id === id);
@@ -1071,6 +1078,9 @@ export function resetHeight(): void {
  * own key handler does the same from the keydown.
  */
 export function takeMenuCommand(id: string): boolean {
+  // Item 1325 review: Settings' inline sign-in terminal has the keyboard — the tab chords are its, never the chat
+  // tabs' behind Settings (⌘W must not close a chat tab there).
+  if (looseFocused()) return id === "new_tab" || id === "close_tab" || id === "next_tab" || id === "prev_tab";
   const pane = term.focused;
   const dock = dockAt(pane);
   if (!pane || !dock || !dock.open || dock.collapsed) return false;

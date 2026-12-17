@@ -199,6 +199,8 @@
   // Item 1120: Settings → Accounts (Claude and ChatGPT sign-in).
   import AccountsPane from "./settings/AccountsPane.svelte";
   import { handOffSignIns } from "./settings/inlineSignIn.svelte";
+  import { looseFocused } from "./terminal.svelte";
+  import { layerAbove, openLayer } from "./escapeLayers";
   import { rows as accountRows } from "./settings/accounts.svelte";
   import { navLine as accountsNavLine } from "./settings/accountsPane";
   // Item 800: saved message prompts with blanks.
@@ -323,7 +325,10 @@
   // is its own tab again (backlog 206), so a remembered Cost reopens there.
   let selected = $state(openingPane(app.settingsOpenOn, recentPane()));
   app.settingsOpenOn = null;
+  // Item 1325 review: Settings is an Escape layer, so a dialog opened over it (a confirm) takes Escape alone.
+  const settingsLayer = openLayer("settings");
   onDestroy(() => {
+    settingsLayer.release();
     lastPane = { pane: selected, closedAt: Date.now() };
     // Item 1325: a sign-in terminal still running under an Accounts row becomes a terminal tab, never ended.
     void handOffSignIns();
@@ -1678,6 +1683,10 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
+    // Item 1325: keys typed in an Accounts sign-in terminal are the terminal's — Escape (a CLI's menu), ⌘F, ⌘1…9,
+    // ⌘[ / ⌘] — not Settings'. And Escape with a dialog open over Settings is the dialog's alone (review).
+    if (looseFocused(e.target as Element | null) || looseFocused()) return;
+    if (e.key === "Escape" && layerAbove(settingsLayer.id)) return;
     // Item 844: ⌘F (Ctrl+F elsewhere) puts the cursor in the search box, its words selected.
     if ((isMac ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === "KeyF") {
       e.preventDefault();
@@ -1685,8 +1694,6 @@
       searchEl?.select();
       return;
     }
-    // Item 1325: Escape typed in an Accounts sign-in terminal is the terminal's (a CLI's menu), not Settings'.
-    if (e.key === "Escape" && (e.target as Element | null)?.closest?.(".sit")) return;
     if (e.key === "Escape") {
       app.showSettings = false;
       return;

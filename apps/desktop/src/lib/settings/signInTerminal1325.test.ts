@@ -46,7 +46,7 @@ vi.mock("../api", async (orig) => ({
 }));
 
 const { app } = await import("../state.svelte");
-const { term } = await import("../terminal.svelte");
+const { term, keepLive, looseFocused, takeMenuCommand } = await import("../terminal.svelte");
 const { resetAuthForTest } = await import("../claudeAuth.svelte");
 const store = await import("./accounts.svelte");
 const inline = await import("./inlineSignIn.svelte");
@@ -173,5 +173,41 @@ describe("item 1325: the sign-in terminal inside Settings", () => {
     await inline.closeInline("gemini");
     expect(be.closed).toContain(b);
     expect(term.loose).toHaveLength(0);
+  });
+
+  // Review 2: Claude's own poll gave up (phase back to idle) before he finished; a later read still closes it.
+  it("Claude: a signed-in read after the poll gave up still closes the terminal", async () => {
+    await store.signInTo("claude");
+    expect(term.loose).toHaveLength(1);
+    const { auth } = await import("../claudeAuth.svelte");
+    auth.phase = "idle";
+    be.claudeSignedIn = true;
+    await store.recheck("claude");
+    expect(term.loose).toHaveLength(0);
+    expect(inline.signInTerms.done.claude).toMatch(/Signed in to Claude/);
+  });
+
+  // Review 3: with the keyboard in the sign-in terminal, the tab chords are its (⌘W never closes a chat tab
+  // behind Settings).
+  it("the tab chords stay with the sign-in terminal while it has the keyboard", async () => {
+    await store.signInTo("gemini");
+    const id = term.loose[0].id;
+    const inside = { tag: "textarea" };
+    const host = { contains: (el: unknown) => el === inside, remove: () => {} };
+    keepLive(id, { host, xterm: null, fit: null, exitWritten: false, size: () => ({ cols: 80, rows: 12 }), announce: () => {}, dispose: () => {} } as never);
+    expect(looseFocused(inside as never)).toBe(true);
+    expect(looseFocused({} as never)).toBe(false);
+    const g = globalThis as { document?: unknown };
+    const had = g.document;
+    g.document = { activeElement: inside };
+    try {
+      expect(takeMenuCommand("close_tab")).toBe(true);
+      expect(takeMenuCommand("next_tab")).toBe(true);
+      expect(term.loose).toHaveLength(1);
+      g.document = { activeElement: {} };
+      expect(takeMenuCommand("close_tab")).toBe(false);
+    } finally {
+      g.document = had;
+    }
   });
 });
