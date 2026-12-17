@@ -150,6 +150,22 @@ export interface Background<Segment = unknown, Approval = unknown> extends Parke
    *  the New-chat mode and kind on screen are the project's, not another
    *  page's from the moment it was sent. */
   pendingFromScreen?: boolean;
+  /** Item 1334: a record made off screen (`runInChat`, `runCliInChat`) starts as the message alone; true until its
+   *  chat's log is read under it. While true, `attach` puts the log it reads under what is on screen — a chat
+   *  opened mid-turn never shows the message alone under the chat's birth banner, its history hidden. */
+  logPending?: boolean;
+}
+
+/**
+ * Item 1334: the chat's log with what the window holds past it — its own messages the log has not written yet
+ * (a send off screen is shown before its line lands). A message already in the log's last lines is not drawn twice.
+ */
+export function underLog<E extends { event: string; text?: string }>(log: readonly E[], shown: readonly E[]): E[] {
+  const tail = log.slice(-8);
+  const extra = shown.filter(
+    (e) => e.event === "user_message" && !tail.some((l) => l.event === "user_message" && l.text === e.text),
+  );
+  return [...log, ...extra];
 }
 
 /** Whether a background record runs in a project other than `open`. */

@@ -86,6 +86,7 @@ import {
   inOtherProject,
   liveHost,
   queuedElsewhereToast,
+  underLog,
   type Background,
   type Parked,
 } from "./browse";
@@ -1950,13 +1951,41 @@ export async function unpark(): Promise<void> {
 
 /** Point the backend's open chat at the running one again (backlog 159,
  *  A1). Best-effort: the turn's end re-aligns the backend anyway. */
-async function refocus(session: string | null): Promise<void> {
+async function refocus(session: string | null): Promise<SessionEvent[] | null> {
   try {
     const id = session ?? (await api.turnSession());
-    if (id !== null) await api.openSession(id);
+    if (id !== null) return await api.openSession(id);
   } catch {
     // the turn's end re-aligns (`settleTurnView`)
   }
+  return null;
+}
+
+/**
+ * Item 1334: an off-screen send's record starts as the message alone; its chat's log goes under it here. The
+ * `transcript` read races the turn it starts — Rust refuses it once that turn runs ("the chat is running a turn",
+ * item 1283) — and its refusal was swallowed, so a chat opened mid-turn showed the message alone under the chat's
+ * birth banner (his PoC 7 chat, 6:03 PM 2026-12-16: "looked handed off"). A refused or empty read falls back to the
+ * log on disk (`peekSession`, never refused); `attach` reads again if both fail.
+ */
+async function readLogUnder(id: string, turn: TurnCtx): Promise<void> {
+  let log: SessionEvent[] = [];
+  try {
+    log = await api.transcript(false, id);
+  } catch {
+    // refused while its turn runs: the disk read below
+  }
+  if (log.length === 0) {
+    try {
+      log = (await api.peekSession(id)) ?? [];
+    } catch {
+      // another project's chat, or no log yet: `attach` reads it when he opens it
+    }
+  }
+  const b = app.background[id];
+  if (!b || bgTurns.get(id) !== turn || log.length === 0) return;
+  b.events = underLog(log, b.events);
+  b.logPending = false;
 }
 
 /** A Claude Code turn the window started (backlog 159, A2): the chat it
@@ -2160,7 +2189,10 @@ export async function attach(id: string): Promise<void> {
     app.error = null;
     app.suggestion = null;
     leaveNote();
-    await refocus(id);
+    const read = await refocus(id);
+    // Item 1334: its log never went under the message (the read raced its turn): this open's read does, so the
+    // chat comes back with its history, never the message alone under its birth banner.
+    if (b.logPending && read && read.length > 0 && app.activeSessionId === id) app.events = underLog(read, app.events);
     return false;
   });
   // Ended, or in another project now: opened as any chat is.
@@ -2340,6 +2372,7 @@ export async function runInChat(
     pendingMode: was?.pendingMode ?? "normal",
     pendingKind: was?.pendingKind ?? app.pendingKind,
     events: [mine],
+    logPending: true,
     live: { segments: [] },
     liveUsage: null,
     approvals: [],
@@ -2351,13 +2384,7 @@ export async function runInChat(
   };
   bgTurns.set(id, turn);
   // Its log under the message, for the tab and a pane showing it.
-  void api
-    .transcript(false, id)
-    .then((events) => {
-      const b = app.background[id];
-      if (b && bgTurns.get(id) === turn) b.events = [...events, mine];
-    })
-    .catch(() => {});
+  void readLogUnder(id, turn);
   let failed: string | null = null;
   let res: AgentTurnResult | null = null;
   let delivered: string[] = [];
@@ -2444,6 +2471,7 @@ export async function runCliInChat(
     pendingMode: "normal",
     pendingKind: app.pendingKind,
     events: [mine],
+    logPending: true,
     live: { segments: [] },
     liveUsage: null,
     approvals: [],
@@ -2454,13 +2482,7 @@ export async function runCliInChat(
     name: null,
   };
   bgTurns.set(id, turn);
-  void api
-    .transcript(false, id)
-    .then((events) => {
-      const b = app.background[id];
-      if (b && bgTurns.get(id) === turn) b.events = [...events, mine];
-    })
-    .catch(() => {});
+  void readLogUnder(id, turn);
   const target = { chat: id, project: project.id, job: true as const };
   let failed: string | null = null;
   let codexEnd: CodexTurn | null = null;

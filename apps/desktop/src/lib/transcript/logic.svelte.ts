@@ -2679,6 +2679,9 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   const continuedFrom = $derived.by(() => {
     const session = app.sessions.find((s) => s.id === chatId) ?? null;
     if (!session?.forked_from || session.forked_from.reason !== "handoff") return null;
+    // Item 1334: only at the history's true top — the log's own `session_created` line drawn first. A copy that
+    // holds less (a send off screen before its log is read) never puts the birth banner over a later message.
+    if (evs[0]?.event !== "session_created") return null;
     const line = forkLine(session, app.sessions) ?? "from an earlier chat";
     // Item 1007: HANDOFF.md named only where the hand-off writes one (item 1025: every chat but a plain thread chat).
     return { id: session.forked_from.session, name: line.replace(/^from /, ""), file: writesHandoffFile(session.id) };
