@@ -507,6 +507,8 @@ pub(crate) async fn steer_gemini(
 pub(crate) fn close_aside(app: tauri::AppHandle, state: State<'_, AppState>, aside: String) {
     // Item 1265 follow-up (review): a closed pinned aside is no longer kept warm.
     crate::keep_warm::stop_thread(&app, &aside);
+    // Item 1341 (review): nor watched for auto-compaction, now or after a relaunch.
+    crate::auto_compact_aside::closed(&app, &aside);
     let engines: Vec<Arc<GeminiEngine>> = state
         .gemini
         .lock()

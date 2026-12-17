@@ -259,7 +259,9 @@ fn save_watch(dir: &Path, w: &Watch) {
     let Ok(text) = serde_json::to_string(w) else {
         return;
     };
-    if std::fs::create_dir_all(dir).is_err() {
+    // Its folder is made at the answer (its title, its print); one gone
+    // since (the thread deleted) is not made again.
+    if !dir.is_dir() {
         return;
     }
     let path = dir.join(WATCH_FILE);
@@ -275,10 +277,40 @@ pub(crate) fn forget_watch(dir: &Path) {
     let _ = std::fs::remove_file(dir.join(WATCH_FILE));
 }
 
+/// Item 1341 (review): whether thread `thread` is still open in its chat —
+/// the window's own record of the chat's asides (`aside_store::ASIDES_FILE`
+/// in `chat_dir`, its `open` list, each by the `uid` the window asks and
+/// closes it by). A dismissed thread (moved to `past`, or gone) and a chat
+/// with no record are not.
+fn still_open(chat_dir: &Path, thread: &str) -> bool {
+    nightloom_service::aside_store::read_asides(chat_dir)
+        .and_then(|doc| doc.get("open").and_then(|o| o.as_array()).cloned())
+        .is_some_and(|open| {
+            open.iter()
+                .any(|a| a.get("uid").and_then(|u| u.as_str()) == Some(thread))
+        })
+}
+
+/// Item 1341 (review): the aside `thread` was closed (its ×): the clock
+/// forgets it and a relaunch does not bring it back — he no longer sees it,
+/// so no compaction (and no toast) for it.
+pub fn closed(app: &AppHandle, thread: &str) {
+    let Some(a) = app.try_state::<Asides>() else {
+        return;
+    };
+    a.map().retain(|_, t| {
+        let keep = t.thread != thread;
+        if !keep {
+            forget_watch(&t.dir);
+        }
+        keep
+    });
+}
+
 /// Item 1341: the pinned asides answered at or after `since_ms`, from every
 /// chat's ask folder (`<sessions>/ask/<chat>/asides/<thread>/`) in `dirs`
 /// (each project's sessions folder and the unfiled one) — whether their
-/// chat was written lately or not. `exists(workspace, session)`: the
+/// chat was written lately or not — that are still open in their chat. `exists(workspace, session)`: the
 /// thread's saved session is still there (a trashed one is left alone).
 pub(crate) fn recent_watches(
     dirs: &[PathBuf],
@@ -302,7 +334,10 @@ pub(crate) fn recent_watches(
                 else {
                     continue;
                 };
-                if w.sent_ms < since_ms || !exists(&w.workspace, &w.session) {
+                if w.sent_ms < since_ms
+                    || !still_open(&chat.path(), &w.thread)
+                    || !exists(&w.workspace, &w.session)
+                {
                     continue;
                 }
                 out.extend(w.tracked(&dir));
@@ -797,8 +832,21 @@ mod restored_1341 {
             model: Some("claude-opus-5-5".into()),
             follow,
         };
+        std::fs::create_dir_all(&dir).unwrap();
         save_watch(&dir, &Watch::of("c1__t-1", &t));
+        set_open(&t.chat_dir, true);
         dir
+    }
+
+    /// The window's record of chat `c1`'s asides: `t-1` open, or dismissed.
+    fn set_open(chat_dir: &Path, open: bool) {
+        let t = serde_json::json!({ "uid": "t-1", "turns": [] });
+        let doc = if open {
+            serde_json::json!({ "v": 1, "open": [t], "past": [] })
+        } else {
+            serde_json::json!({ "v": 1, "open": [], "past": [t] })
+        };
+        nightloom_service::aside_store::write_asides(chat_dir, &doc).unwrap();
     }
 
     fn found(sessions: &Path, exists: bool) -> Vec<(String, Tracked)> {
@@ -874,6 +922,34 @@ mod restored_1341 {
         forget_watch(&dir);
         assert!(found(&s, true).is_empty());
         let _ = std::fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn a_dismissed_aside_is_not_re_watched_after_a_relaunch() {
+        let s = sessions("closed");
+        let dir = answered(&s, NOW - 58 * 60_000);
+        let chat_dir = s.join("ask").join("c1");
+        set_open(&chat_dir, false);
+        assert!(found(&s, true).is_empty(), "dismissed: in past, not open");
+        std::fs::remove_file(chat_dir.join(nightloom_service::aside_store::ASIDES_FILE)).unwrap();
+        assert!(found(&s, true).is_empty(), "no record of the chat's asides");
+        set_open(&chat_dir, true);
+        assert_eq!(found(&s, true).len(), 1, "open again");
+        // A deleted thread's folder is not made again by a late answer.
+        std::fs::remove_dir_all(&dir).unwrap();
+        let mut t = found_in_memory();
+        t.dir = dir.clone();
+        save_watch(&dir, &Watch::of("c1__t-1", &t));
+        assert!(!dir.exists());
+        let _ = std::fs::remove_dir_all(&s);
+    }
+
+    fn found_in_memory() -> Tracked {
+        let s = sessions("mem");
+        answered(&s, NOW - 60_000);
+        let t = found(&s, true).remove(0).1;
+        let _ = std::fs::remove_dir_all(&s);
+        t
     }
 
     #[test]
