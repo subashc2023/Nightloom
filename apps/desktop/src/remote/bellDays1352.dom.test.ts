@@ -50,7 +50,8 @@ describe("1352 (5): the bell groups rows by their day", () => {
     expect(heads).toEqual(["Today 2", "Yesterday 3"]);
     expect(document.body.textContent).not.toContain("Tonight");
     const first = document.querySelector(".b5-hrow .p2-rb small");
-    expect(first?.querySelector(".b5-when")?.textContent).toBe("1:30 PM");
+    // ~~"1:30 PM", the row's own words~~ (issue 14, 2026-12-17): the clock time of its `at`.
+    expect(first?.querySelector(".b5-when")?.textContent).toBe("12:00 AM");
   });
 
   it("an older day reads as its weekday and date; an unknown time as Earlier", () => {
