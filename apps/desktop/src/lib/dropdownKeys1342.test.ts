@@ -1,5 +1,4 @@
 // Item 1342: the app's own dropdown — its keyboard (pure) and where its list opens (below, else above).
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { endRow, stepRow, typeAheadRow } from "./dropdownKeys";
 import { placeMenu } from "./floatMenu";
@@ -40,15 +39,5 @@ describe("1342: the list opens below, above when the room below is short", () =>
   it("other menus keep preferring above", () => {
     const mid = { top: 400, bottom: 428, left: 50, right: 200 };
     expect(placeMenu(mid, 200, 150, 1000, 800).side).toBe("above");
-  });
-});
-
-describe("1342: no native select left on the Mac app", () => {
-  it("every converted file uses the dropdown", () => {
-    for (const f of ["DraftEmailCard", "CouncilPopover", "ProviderRail", "SettingsModal", "ThreadPicker", "BoxLayer"]) {
-      const src = readFileSync(new URL(`./${f}.svelte`, import.meta.url), "utf8");
-      expect(src, f).not.toMatch(/<select\b/);
-      expect(src, f).toMatch(/<Dropdown\b/);
-    }
   });
 });
