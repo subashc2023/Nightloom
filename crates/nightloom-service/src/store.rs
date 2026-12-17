@@ -828,6 +828,40 @@ pub fn count(log_dir: &Path) -> usize {
     log_paths(log_dir).map_or(0, |paths| paths.len())
 }
 
+/// Item 1352 (issue 16): whether `a` is a newer copy of a chat than `b` —
+/// the away server holds two copies of a chat both sides wrote, its own
+/// and the Mac's mirror. Newer is the later use (his last message or the
+/// last reply), then more turns; a tie is not newer, so the copy met
+/// first keeps its place. Never an older copy over a newer one: the
+/// mirror's row, sent up before he went on in the chat on the phone, had
+/// kept the row's time and count at the Mac's last pass.
+pub fn newer_copy(a: &SessionSummary, b: &SessionSummary) -> bool {
+    (a.active, a.user_turns) > (b.active, b.user_turns)
+}
+
+/// One row per chat id from several folders' listings, the newest copy of
+/// each ([`newer_copy`]; on a tie the earlier source's), by use, newest
+/// first (item 1068).
+pub fn merge_copies(sources: Vec<Vec<SessionSummary>>) -> Vec<SessionSummary> {
+    let mut rows: Vec<SessionSummary> = Vec::new();
+    let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for row in sources.into_iter().flatten() {
+        match at.get(&row.id) {
+            Some(&i) => {
+                if newer_copy(&row, &rows[i]) {
+                    rows[i] = row;
+                }
+            }
+            None => {
+                at.insert(row.id.clone(), rows.len());
+                rows.push(row);
+            }
+        }
+    }
+    rows.sort_by_key(|a| std::cmp::Reverse(a.active));
+    rows
+}
+
 /// Every session log in the dir, newest first. A missing dir is an empty
 /// listing, not an error — no session has been recorded yet.
 ///
