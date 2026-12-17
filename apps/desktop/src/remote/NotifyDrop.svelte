@@ -15,6 +15,7 @@
   import PushRow from "./PushRow.svelte";
   import type { PushHost } from "./push";
   import { glideFrom, measure, pullCloses, stillNow, swipeClears } from "./screens1065";
+  import { dayGroups } from "./notifyDays";
 
   export interface DropRow {
     key: string;
@@ -22,6 +23,8 @@
     label: string;
     sub: string;
     when: string;
+    /** Item 1352 (5): when it happened (ISO), for its day's head. */
+    at?: string | null;
     tone: "ok" | "bad" | "need";
     /** It opens a chat (a row without one is inert, B4). */
     opens: boolean;
@@ -49,6 +52,8 @@
     onclose: () => void;
   }
   let { rows, unseen, older, never, pushHosts, pushFirst, onmarkone, onmarkall, onclear, onopenrow, ontogglerun, onclose }: Props = $props();
+  // Item 1352 (5): a head per day the rows happened on (~~one "Tonight" for all~~).
+  const days = $derived(dayGroups(rows, (r) => r.at, (r) => r.kids?.length ?? 1, Date.now()));
 
   const still = stillNow();
   let inner = $state<HTMLElement | null>(null);
@@ -224,7 +229,8 @@
     </div>
     <div class="b5-list" bind:this={list}>
       {#if rows.length > 0}
-        <div class="p2-eb b5-eb" data-b5-glide>Tonight <span class="n k-need">{rows.reduce((n, r) => n + (r.kids?.length ?? 1), 0)}</span></div>
+        {#each days as day, di (day.label + di)}
+        <div class="p2-eb b5-eb" data-b5-glide data-b5-day>{day.label} <span class="n k-need">{day.count}</span></div>
         <div class="p2-rc p2-g b5-rows" data-b5-glide>
           {#snippet one(r: DropRow, i: number)}
             <div class="b5-row" class:dealt={!dealt} class:gone={leaving === r.key} style:--i={i} data-b5-glide>
@@ -232,9 +238,9 @@
               <div class="p2-hrow b5-hrow" class:b5-run={!!r.kids} class:open={!!r.open} class:unseen={r.unseen} class:seen={!r.unseen} class:held={sx?.key === r.key} style:--sx={sx?.key === r.key ? `${sx.dx}px` : null} use:swipe={r.key}>
                 <button class="p2-r" disabled={!r.opens && !r.kids} aria-expanded={r.kids ? !!r.open : undefined} onclick={() => (r.kids ? ontogglerun?.(r.key) : onopenrow(r.key))}>
                   <span class="p2-nd" class:done={r.tone === "ok"} class:failed={r.tone === "bad"} class:need={r.unseen && r.tone !== "bad"}>{#if r.tone === "ok"}<P2Icon name="check" />{/if}</span>
-                  <span class="p2-rb"><b>{r.label}</b><small>{r.sub}</small></span>
+                  <!-- Item 1352 (5): the time goes under the title, so the title has the row's width (it was cut at ~16). -->
+                  <span class="p2-rb"><b>{r.label}</b><small><span class="b5-when {r.tone === 'bad' ? 'k-failed' : 'k-done'}">{r.when}</span> · {r.sub}</small></span>
                   {#if r.kids}<span class="p2-ts k-need b5-x" aria-label="{r.kids.length} times">×{r.kids.length}</span>{/if}
-                  <span class="p2-ts {r.tone === 'bad' ? 'k-failed' : 'k-done'}">{r.when}</span>
                   {#if r.kids}<P2Icon name="chev" cls="p2-chev b5-runchev" />{/if}
                 </button>
                 {#if r.unseen}<button class="h-hseen" onclick={() => onmarkone(r.key)} aria-label={r.kids ? `Mark all ${r.kids.length} seen — ${r.label}` : `Mark seen — ${r.label}`}><P2Icon name="check" /></button>{/if}
@@ -247,8 +253,9 @@
               {/if}
             </div>
           {/snippet}
-          {#each rows as r, i (r.key)}{@render one(r, i)}{/each}
+          {#each day.rows as { row: r, i } (r.key)}{@render one(r, i)}{/each}
         </div>
+        {/each}
       {:else}
         <div class="b5-caught" data-b5-glide>
           <span class="p2-nd done b5-big"><P2Icon name="check" /></span>

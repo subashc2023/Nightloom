@@ -1019,7 +1019,7 @@
       const drop = (h: (typeof run.rows)[number]) => {
         const r = h.row;
         const m = doneMark(r.kind);
-        return { key: h.key, unseen: h.unseen, label: r.label ?? "A chat", sub: `${m.mark} · ${plainLine(r.line)}`, when: shortWhen(r.at), tone: (m.tone === "ok" ? "ok" : m.tone === "bad" ? "bad" : "need") as "ok" | "bad" | "need", opens: !!r.chat };
+        return { key: h.key, unseen: h.unseen, label: r.label ?? "A chat", sub: `${m.mark} · ${plainLine(r.line)}`, when: shortWhen(r.at), at: r.at, tone: (m.tone === "ok" ? "ok" : m.tone === "bad" ? "bad" : "need") as "ok" | "bad" | "need", opens: !!r.chat };
       };
       return run.rows.length === 1 ? drop(run.rows[0]) : { ...drop(run.rows[0]), key: run.key, unseen: run.unseen > 0, kids: run.rows.map(drop), open: !!kept.runs[run.key] };
     })}
