@@ -95,14 +95,66 @@ fn track(app: &AppHandle, session: &Session, dir: &std::path::Path) {
     };
     auto.map().insert(
         session.id.clone(),
-        Tracked {
-            project: nightloom_service::cache_miss::project_of(dir),
-            dir: dir.to_path_buf(),
+        tracked(
+            dir,
             reply,
-            model: keep_warm::reply_model(session),
-            ordinary: session.mode() == ChatMode::Normal,
-            claude_code: crate::resume_of(session).is_some(),
-        },
+            keep_warm::reply_model(session),
+            session.mode() == ChatMode::Normal,
+            crate::resume_of(session).is_some(),
+        ),
+    );
+}
+
+fn tracked(
+    dir: &std::path::Path,
+    reply: Reply,
+    model: Option<String>,
+    ordinary: bool,
+    claude_code: bool,
+) -> Tracked {
+    Tracked {
+        project: nightloom_service::cache_miss::project_of(dir),
+        dir: dir.to_path_buf(),
+        reply,
+        model,
+        ordinary,
+        claude_code,
+    }
+}
+
+/// Item 1336: what a launch knows of a restored tab's chat. The clock
+/// remembered only chats it heard a reply in this run or whose rail column
+/// was shown, so a relaunch between a reply and its cache going cold left
+/// the chat unwatched: Master Chat (280k, relaunched 6:10 PM, cold 6:47 PM
+/// on 2026-12-16) sat cold until he opened it. A chat this run already
+/// knows keeps its newer facts.
+fn remember_into(map: &mut HashMap<String, Tracked>, chat: &str, t: Tracked) -> bool {
+    if map.contains_key(chat) {
+        return false;
+    }
+    map.insert(chat.to_string(), t);
+    true
+}
+
+/// Item 1336: every restored tab's chat is under the rule from launch (the
+/// window offers them to keep-warm, `keep_warm_offer_restored`), not only
+/// once its rail shows; a chat found cold past its mark is then caught up
+/// at the next tick.
+pub(crate) fn remember_restored(
+    app: &AppHandle,
+    chat: &str,
+    dir: &std::path::Path,
+    reply: Reply,
+    model: Option<String>,
+    ordinary: bool,
+) {
+    let Some(auto) = app.try_state::<Auto>() else {
+        return;
+    };
+    remember_into(
+        &mut auto.map(),
+        chat,
+        tracked(dir, reply, model, ordinary, true),
     );
 }
 
@@ -619,6 +671,49 @@ mod tests {
         assert_eq!(auto_compact::decide(&f, at), Decision::Compact);
         assert!(!auto_compact::is_cold(&f, at));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 1336: a restored tab's chat is watched from launch; a chat this
+    /// run already heard a reply in keeps that newer reply.
+    #[test]
+    fn a_restored_chat_is_watched_from_launch_and_never_overwrites_a_newer_reply() {
+        let dir = std::path::Path::new("/tmp/nl-1336/ask/c");
+        let r = |sent_ms| Reply {
+            sent_ms,
+            context: 280_257,
+            one_hour: true,
+        };
+        let mut map = HashMap::new();
+        assert!(remember_into(
+            &mut map,
+            "c",
+            tracked(dir, r(1), None, true, true)
+        ));
+        assert_eq!(map["c"].reply.sent_ms, 1);
+        assert!(!remember_into(
+            &mut map,
+            "c",
+            tracked(dir, r(0), None, true, true)
+        ));
+        assert_eq!(map["c"].reply.sent_ms, 1);
+        // Cold for 28 minutes after a relaunch (his 6:47 → 7:15 PM): the
+        // catch-up compacts it at the first tick that sees it.
+        let f = auto_compact::Facts {
+            on: true,
+            never: false,
+            handed_off: false,
+            claude_code: map["c"].claude_code,
+            ordinary: map["c"].ordinary,
+            reply: Some(map["c"].reply),
+            touched_ms: None,
+            kept_warm: false,
+            busy: false,
+            queued: false,
+            tried: false,
+            floor: Some(175_000),
+        };
+        let cold = auto_compact::cold_at(&map["c"].reply, None);
+        assert_eq!(auto_compact::decide(&f, cold + 60_000), Decision::Compact);
     }
 
     /// Item 1271r: the rolling summary folds only an idle, ordinary Claude

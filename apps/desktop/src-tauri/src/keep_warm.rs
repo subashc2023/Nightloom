@@ -557,6 +557,8 @@ struct RestoredFacts {
     reply: keep_warm::Reply,
     resume: String,
     model: Option<String>,
+    /// Item 1336: not incognito or ephemeral (the auto-compact clock's rule).
+    ordinary: bool,
 }
 
 fn restored_facts(session: &Session) -> Option<RestoredFacts> {
@@ -569,6 +571,7 @@ fn restored_facts(session: &Session) -> Option<RestoredFacts> {
         reply: keep_warm::reply_of(session)?,
         resume: crate::resume_of(session)?,
         model: keep_warm::reply_model(session),
+        ordinary: session.mode() == nightloom_core::ChatMode::Normal,
         full,
         dir,
     })
@@ -612,6 +615,18 @@ pub async fn keep_warm_offer_restored(
             }
         };
         let Some(f) = facts else { continue };
+        // Item 1336: the auto-compact clock watches it from launch, whatever
+        // keep-warm decides (a running turn brings its own reply).
+        if !state.agents.busy(&f.full) {
+            crate::auto_compact::remember_restored(
+                &app,
+                &f.full,
+                &f.dir,
+                f.reply,
+                f.model.clone(),
+                f.ordinary,
+            );
+        }
         if state.agents.busy(&f.full) || !holder.0.wants_facts(&f.full, &f.dir) {
             continue;
         }
