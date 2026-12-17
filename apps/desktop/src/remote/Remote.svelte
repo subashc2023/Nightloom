@@ -173,6 +173,7 @@
   import { Hand, atEnd } from "./hand";
   import { sendJumps } from "../lib/sendScroll";
   import { chatPlaceOf, loadChatPlaces, saveChatPlaces, withChatPlace } from "./chatPlaces";
+  import { installSwipeOpen } from "./swipeOpen";
   import { boxAfterRewind, rewoundText } from "./rewindBack";
   import JumpLatest from "./JumpLatest.svelte";
   import { jumpLook } from "./jumpLook.svelte";
@@ -1990,11 +1991,24 @@
     const unfit = trackViewport((fit, was) => {
       if (fit && was && scroller && fit.height < was.height) scroller.scrollTop += was.height - fit.height;
     });
+    // Item 1350: a swipe right anywhere opens the drawer with the finger (the left strip's drag, page-wide);
+    // the drawer's own drag closes it on a swipe left.
+    const unswipe = installSwipeOpen(window, {
+      enabled: () => paired.length > 0 && !drawer && !sheet && dragX === null && edgeAxis === null,
+      onstart: () => void loadDrawer(),
+      onmove: (dx) => (dragX = drawerX(dx, drawerW, false)),
+      onend: (_dx, v, cancelled) => {
+        const x = dragX;
+        dragX = null;
+        if (!cancelled && x !== null && settleOpen(x, drawerW, v)) drawer = true;
+      },
+    });
     return () => {
       clearInterval(clock);
       window.removeEventListener("popstate", onPopState);
       mq.removeEventListener?.("change", scheme);
       unfit();
+      unswipe();
     };
   });
 
