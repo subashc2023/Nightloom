@@ -1474,7 +1474,18 @@
       // Item 763 H8: the first screen is Home; the chat he was in is its
       // "Back to" row.
       startHome = false;
-      if (back?.chat) homeResume = { chat: back.chat, project: back.project, label: Object.values(chatsBy).flat().find((c) => c.id === back.chat)?.label ?? null };
+      if (back?.chat) {
+        homeResume = { chat: back.chat, project: back.project, label: Object.values(chatsBy).flat().find((c) => c.id === back.chat)?.label ?? null };
+        // Item 1352 issue 22: the chat stays behind Home over a reload, as it was (~~a New chat behind it~~). Its
+        // read runs on; Home goes back up before any paint, and no history entry is written for it.
+        const host = back.host && clients[back.host] ? back.host : active;
+        navigating = true;
+        try {
+          void openChat(back.chat, back.project, host);
+        } finally {
+          navigating = false;
+        }
+      }
       chose = true;
       home = true;
       place(true);
@@ -2330,8 +2341,11 @@
   /** Item 300 (A21, A37): the screen in the URL's hash — a history entry
    *  per chat, so Back returns to the chat before — and in storage. */
   function place(replace = false) {
+    // Item 1352 issue 22: Home keeps the chat behind it (its "Back to" row), so a reload or relaunch has it too.
     const p: Place = home
-      ? HOME_PLACE
+      ? homeResume
+        ? { chat: homeResume.chat, project: homeResume.project, host: chatId === homeResume.chat ? chatHost : null, home: true }
+        : HOME_PLACE
       : chatId
       ? { chat: chatId, project: (asked?.chat === chatId ? asked.project : null) ?? placeProject(chatPid, projects.length > 0), host: chatHost }
       : { chat: null, project: newProject ?? (activePid || null), host: null };

@@ -140,12 +140,15 @@ describe("the Home place (763 H8)", () => {
   it("is #home in the hash and back, and never a chat", () => {
     expect(placeHash(HOME_PLACE)).toBe("#home");
     expect(placeFromHash("#home")).toEqual(HOME_PLACE);
-    expect(placeFromHash("#home&chat=abc")).toEqual({ chat: "abc", project: null, host: null });
+    // Item 1352 issue 22: Home over a chat stays Home, the chat kept behind it.
+    expect(placeFromHash("#home&chat=abc")).toEqual({ chat: "abc", project: null, host: null, home: true });
+    expect(placeHash({ chat: "abc", project: "p", host: "away", home: true })).toBe("#home&chat=abc&project=p&host=away");
+    expect(placeFromHash("#home&chat=abc&project=p&host=away")).toEqual({ chat: "abc", project: "p", host: "away", home: true });
     expect(samePlace(placeFromHash("#home"), HOME_PLACE)).toBe(true);
     expect(samePlace(HOME_PLACE, { chat: null, project: null, host: null })).toBe(false);
   });
   it("reads back from storage", () => {
     expect(readPlace({ home: true, chat: null })).toEqual(HOME_PLACE);
-    expect(readPlace({ home: true, chat: "c" })).toEqual({ chat: "c", project: null, host: null });
+    expect(readPlace({ home: true, chat: "c" })).toEqual({ chat: "c", project: null, host: null, home: true });
   });
 });

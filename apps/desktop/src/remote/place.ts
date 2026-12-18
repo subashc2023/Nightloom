@@ -22,8 +22,8 @@ export interface Place {
    *  the host lists no id for it (the Mac's unfiled chats). */
   project: string | null;
   host: HostRole | null;
-  /** Item 763 H8: the Home screen (the phone's first screen); `chat`,
-   *  `project` and `host` are then null. */
+  /** Item 763 H8: the Home screen (the phone's first screen). Item 1352 issue 22: `chat`, `project` and `host`
+   *  then name the chat held behind Home (its "Back to" row), or are null (~~always null on Home~~). */
   home?: boolean;
 }
 
@@ -34,8 +34,8 @@ const isRole = (v: unknown): v is HostRole => v === "mac" || v === "away";
 
 /** `#chat=<id>&project=<pid>&host=<role>`, or `#new` (and its project). */
 export function placeHash(p: Place): string {
-  if (p.home) return "#home";
-  const parts: string[] = [p.chat ? `chat=${encodeURIComponent(p.chat)}` : "new"];
+  const parts: string[] = [p.home ? "home" : p.chat ? `chat=${encodeURIComponent(p.chat)}` : "new"];
+  if (p.home && p.chat) parts.push(`chat=${encodeURIComponent(p.chat)}`);
   if (p.project) parts.push(`project=${encodeURIComponent(p.project)}`);
   if (p.host) parts.push(`host=${p.host}`);
   return `#${parts.join("&")}`;
@@ -65,7 +65,8 @@ export function placeFromHash(hash: string): Place | null {
     else if (key === "project" && value) project = value;
     else if (key === "host" && isRole(value)) host = value;
   }
-  if (isHome && !chat) return { ...HOME_PLACE };
+  // Item 1352 issue 22: Home over the chat behind it (~~`#home&chat=c` read as the chat~~).
+  if (isHome) return chat ? { chat, project, host, home: true } : { ...HOME_PLACE };
   if (!chat && !isNew) return null;
   return { chat, project, host };
 }
@@ -80,7 +81,8 @@ export function readPlace(v: unknown): Place | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
   const str = (x: unknown) => (typeof x === "string" && x ? x : null);
-  if (o.home === true && !str(o.chat)) return { ...HOME_PLACE };
+  // Item 1352 issue 22: Home keeps the chat behind it (~~`{home, chat}` read as the chat~~).
+  if (o.home === true) return str(o.chat) ? { chat: str(o.chat), project: str(o.project), host: isRole(o.host) ? o.host : null, home: true } : { ...HOME_PLACE };
   return { chat: str(o.chat), project: str(o.project), host: isRole(o.host) ? o.host : null };
 }
 
