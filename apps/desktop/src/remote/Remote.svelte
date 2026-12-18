@@ -195,7 +195,7 @@
   // Item 763 H8: Home, the phone's first screen.
   import HomeFirst from "./HomeFirst.svelte";
   import NewChatCard from "./NewChatCard.svelte"; // Item 1065: New chat 1 (his round-2 pick)
-  import { LANES, churnAt, dropIn, emptyLanes, laneCount, loadRecentSearches, otherWithHits, pushRecentSearch, saveRecentSearches, modeOf, type CardRow } from "./screens1065";
+  import { LANES, churnAt, dropIn, emptyLanes, laneCount, laneSoFar, searchingPlaces, loadRecentSearches, otherWithHits, pushRecentSearch, saveRecentSearches, modeOf, type CardRow } from "./screens1065";
   import JobChatCard from "./JobChatCard.svelte";
   import { parseRepeat, parseWatch, type WatchPrefill } from "./jobs";
   import UsageLine from "./UsageLine.svelte";
@@ -664,6 +664,11 @@
   const found = $derived<SearchResult | null>(lanes[searchScope].result);
   const searching = $derived(lanes[searchScope].busy);
   const searchProblem = $derived(lanes[searchScope].problem);
+  /** Item 1352 issue 21: hits a place that answered first can show while the tile he is on still scans. */
+  const soFar = $derived(laneSoFar(searchScope, lanes));
+  /** The list drawn: the tile's own answer, else what has come in so far. */
+  const listed = $derived<SearchResult | null>(found ?? soFar?.result ?? null);
+  const placesBusy = $derived(LANES.filter((l) => lanes[l.scope].busy).length || 3);
   let recentSearches = $state<string[]>(loadRecentSearches());
   /** The scanning tiles' churning digits: a clock that runs only while a lane scans. */
   let churnT = $state(0);
@@ -5411,9 +5416,9 @@
           {#if searchOn}
             {#if searchProblem}
               <p class="p2-empty">{searchProblem}</p>
-            {:else if !found}
-              <p class="p2-eb s5-sum">Searching {LANES.filter((l) => lanes[l.scope].busy).length || 3} places…</p>
-            {:else if found.matches === 0}
+            {:else if !listed}
+              <p class="p2-eb s5-sum">{searchingPlaces(placesBusy)}</p>
+            {:else if found && found.matches === 0}
               {@const other = otherWithHits(searchScope, lanes)}
               <p class="p2-eb s5-sum">{searchSummary(found)}{searchWhere ? ` · in ${searchWhere}` : ""}{searching ? " · searching…" : ""}</p>
               <div class="s5-nomatch p2-g" data-s5-nomatch>
@@ -5421,10 +5426,15 @@
                 <small>{other ? `${other.label} has ${other.n} — tap its tile` : LANES.some((l) => l.scope !== searchScope && lanes[l.scope].busy) ? "Still looking in the other places…" : "Nothing in the other places either."}</small>
               </div>
             {:else}
-              <p class="p2-eb s5-sum">{searchSummary(found)}{searchWhere ? ` · in ${searchWhere}` : ""}{searching ? " · searching…" : ""}</p>
-              {#key found}
+              {#if found}
+                <p class="p2-eb s5-sum">{searchSummary(found)}{searchWhere ? ` · in ${searchWhere}` : ""}{searching ? " · searching…" : ""}</p>
+              {:else if soFar}
+                <!-- Item 1352 issue 21: the first answers in, the rest still coming. -->
+                <p class="p2-eb s5-sum" data-s5-sofar>{searchSummary(soFar.result)} so far · {soFar.label} · {searchingPlaces(placesBusy)}</p>
+              {/if}
+              {#key listed}
                 <div class="s5-hits" use:dropIn={`[data-s5-tile="${searchScope}"]`}>
-                  {#each found.groups as g (g.id)}
+                  {#each listed.groups as g (g.id)}
                     <button class="p2-hit p2-g" onclick={() => void openChat(g.id, g.project?.id ?? null)}>
                       <P2Icon name="chats" />
                       <span class="p2-rb">
@@ -5437,7 +5447,7 @@
                       </span>
                     </button>
                   {/each}
-                  {#each found.notes as n (`${n.scope}/${n.name}`)}
+                  {#each listed.notes as n (`${n.scope}/${n.name}`)}
                     <button class="p2-hit p2-g" onclick={() => openNotes({ scope: n.scope as NoteScope, name: n.name })}>
                       <P2Icon name="pencil" />
                       <span class="p2-rb">

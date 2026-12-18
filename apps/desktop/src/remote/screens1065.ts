@@ -169,6 +169,24 @@ export function otherWithHits(cur: SearchScope, lanes: Record<SearchScope, Lane>
   return null;
 }
 
+/**
+ * Item 1352 issue 21: what a tile still scanning can show already — the slow first All chats search sat empty for
+ * up to 14 s while This project had answered. This project's chats are a part of All chats, so its hits stand in
+ * until All's own answer lands (notes and This project have no smaller place to borrow from: null).
+ */
+export function laneSoFar(cur: SearchScope, lanes: Record<SearchScope, Lane>): { result: SearchResult; label: string } | null {
+  if (cur !== "all" || lanes.all.result || !lanes.all.busy) return null;
+  const r = lanes.this.result;
+  if (!r || r.groups.length === 0) return null;
+  const matches = r.groups.reduce((n, g) => n + g.hits, 0);
+  return { result: { ...r, notes: [], matches }, label: "This project" };
+}
+
+/** "Searching 1 place…", "Searching 3 places…" (~~"1 PLACES"~~, issue 21). */
+export function searchingPlaces(n: number): string {
+  return `Searching ${n} place${n === 1 ? "" : "s"}…`;
+}
+
 /** A tile's churning digits while it scans: a repeatable run of numbers (seeded per tile, so the three differ). */
 export function churnAt(ms: number, seed: number): string {
   let s = (seed * 7919 + Math.floor(ms / 70)) & 0x7fffffff;
