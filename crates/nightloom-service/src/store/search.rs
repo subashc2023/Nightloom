@@ -793,7 +793,10 @@ mod tests {
             ROW_LIMIT + 3
         );
         assert_eq!(r.groups.len(), 4);
-        assert!(r.groups.iter().all(|g| !g.rows.is_empty()), "every card has a line");
+        assert!(
+            r.groups.iter().all(|g| !g.rows.is_empty()),
+            "every card has a line"
+        );
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(other).unwrap();
     }
