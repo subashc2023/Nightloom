@@ -139,6 +139,8 @@ export interface Lane {
   result: SearchResult | null;
   busy: boolean;
   problem: string | null;
+  /** Item 1353: `result` is the parts in so far, the rest still being read. */
+  partial?: boolean;
 }
 
 export const emptyLanes = (): Record<SearchScope, Lane> => ({
@@ -147,9 +149,15 @@ export const emptyLanes = (): Record<SearchScope, Lane> => ({
   notes: { result: null, busy: false, problem: null },
 });
 
+/** A lane's whole answer: null while it has none or only some of its parts (item 1353). */
+export function laneDone(l: Lane): SearchResult | null {
+  return l.partial ? null : l.result;
+}
+
 /** A tile's number while a query is in: its match count once landed, null while it scans (the tile churns). */
 export function laneCount(l: Lane): number | null {
-  return l.result ? l.result.matches : null;
+  const r = laneDone(l);
+  return r ? r.matches : null;
 }
 
 /** The hits a lane shows: chats in the chat scopes, notes in Notes — each lane keeps to its own kind, so a hit
@@ -175,11 +183,34 @@ export function otherWithHits(cur: SearchScope, lanes: Record<SearchScope, Lane>
  * until All's own answer lands (notes and This project have no smaller place to borrow from: null).
  */
 export function laneSoFar(cur: SearchScope, lanes: Record<SearchScope, Lane>): { result: SearchResult; label: string } | null {
-  if (cur !== "all" || lanes.all.result || !lanes.all.busy) return null;
+  // Item 1353: the tile's own parts in so far come first, once they hold a hit.
+  const own = lanes[cur];
+  if (own.partial && own.result && own.result.groups.length + own.result.notes.length > 0)
+    return { result: own.result, label: LANES.find((l) => l.scope === cur)?.label ?? "" };
+  if (cur !== "all" || laneDone(lanes.all) || !lanes.all.busy) return null;
   const r = lanes.this.result;
   if (!r || r.groups.length === 0) return null;
   const matches = r.groups.reduce((n, g) => n + g.hits, 0);
   return { result: { ...r, notes: [], matches }, label: "This project" };
+}
+
+/**
+ * Item 1353: two parts of one search as one answer — counts added, chats newest first (each once), notes after.
+ */
+export function joinParts(a: SearchResult, b: SearchResult): SearchResult {
+  const seen = new Set(a.groups.map((g) => g.id));
+  const groups = [...a.groups, ...b.groups.filter((g) => !seen.has(g.id))];
+  groups.sort((x, y) => (y.modified ?? "").localeCompare(x.modified ?? ""));
+  return {
+    matches: a.matches + b.matches,
+    messages: a.messages + b.messages,
+    chats: a.chats + b.chats,
+    shown: a.shown + b.shown,
+    elapsed_ms: a.elapsed_ms + b.elapsed_ms,
+    groups,
+    notes: [...a.notes, ...b.notes],
+    next: b.next ?? null,
+  };
 }
 
 /** "Searching 1 place…", "Searching 3 places…" (~~"1 PLACES"~~, issue 21). */

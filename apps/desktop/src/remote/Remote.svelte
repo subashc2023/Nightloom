@@ -195,7 +195,7 @@
   // Item 763 H8: Home, the phone's first screen.
   import HomeFirst from "./HomeFirst.svelte";
   import NewChatCard from "./NewChatCard.svelte"; // Item 1065: New chat 1 (his round-2 pick)
-  import { LANES, churnAt, dropIn, emptyLanes, laneCount, laneSoFar, searchingPlaces, loadRecentSearches, otherWithHits, pushRecentSearch, saveRecentSearches, modeOf, type CardRow } from "./screens1065";
+  import { LANES, churnAt, dropIn, emptyLanes, joinParts, laneCount, laneDone, laneSoFar, searchingPlaces, loadRecentSearches, otherWithHits, pushRecentSearch, saveRecentSearches, modeOf, type CardRow } from "./screens1065";
   import JobChatCard from "./JobChatCard.svelte";
   import { parseRepeat, parseWatch, type WatchPrefill } from "./jobs";
   import UsageLine from "./UsageLine.svelte";
@@ -661,7 +661,8 @@
   });
   /** Item 1065, Search 2: every scope searched at once — one lane per tile, each with its own answer. */
   let lanes = $state(emptyLanes());
-  const found = $derived<SearchResult | null>(lanes[searchScope].result);
+  // Item 1353: a lane still reading its parts has no whole answer yet; its parts show as "so far" (`soFar`).
+  const found = $derived<SearchResult | null>(laneDone(lanes[searchScope]));
   const searching = $derived(lanes[searchScope].busy);
   const searchProblem = $derived(lanes[searchScope].problem);
   /** Item 1352 issue 21: hits a place that answered first can show while the tile he is on still scans. */
@@ -4250,11 +4251,22 @@
     await Promise.all(
       LANES.map(async ({ scope }) => {
         try {
-          const r = await api.search(q, scope, ctl.signal);
-          if (searchAbort === ctl) lanes = { ...lanes, [scope]: { result: r, busy: false, problem: null } };
+          // Item 1353: asked in parts — each part's hits show as they come ("so far"), until the last (no `next`).
+          // A host that does not know parts answers whole, without `next`.
+          let from = 0;
+          let got: SearchResult | null = null;
+          for (;;) {
+            const r = await api.search(q, scope, ctl.signal, from);
+            if (searchAbort !== ctl) return;
+            got = got ? joinParts(got, r) : r;
+            const next = typeof r.next === "number" && r.next > from ? r.next : null;
+            lanes = { ...lanes, [scope]: { result: got, busy: next !== null, problem: null, partial: next !== null } };
+            if (next === null) break;
+            from = next;
+          }
         } catch (e) {
           if (searchAbort === ctl && !ctl.signal.aborted)
-            lanes = { ...lanes, [scope]: { result: lanes[scope].result, busy: false, problem: e instanceof Unreachable ? `${ActiveWord} is unreachable.` : String(e instanceof Error ? e.message : e) } };
+            lanes = { ...lanes, [scope]: { result: laneDone(lanes[scope]), busy: false, problem: e instanceof Unreachable ? `${ActiveWord} is unreachable.` : String(e instanceof Error ? e.message : e) } };
         }
       }),
     );

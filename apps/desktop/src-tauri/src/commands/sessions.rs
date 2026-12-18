@@ -90,6 +90,17 @@ pub(crate) async fn search_everywhere(
     query: String,
     scope: SearchScope,
 ) -> Result<store::search::SearchResult, String> {
+    search_everywhere_from(state, query, scope, None).await
+}
+
+/// Item 1353: [`search_everywhere`] in parts for the phone (`from`: `store::search::search_from`); the Mac's own
+/// panel asks for the whole search.
+pub(crate) async fn search_everywhere_from(
+    state: State<'_, AppState>,
+    query: String,
+    scope: SearchScope,
+    from: Option<usize>,
+) -> Result<store::search::SearchResult, String> {
     let active = state.active().await;
     let chats: Vec<store::search::ChatSource> = match scope {
         SearchScope::This => vec![store::search::ChatSource {
@@ -121,7 +132,8 @@ pub(crate) async fn search_everywhere(
         }
         _ => Vec::new(),
     };
-    blocking(move || store::search::search(&chats, &notes, &query)).await
+    blocking(move || store::search::search_from(&chats, &notes, &query, from, store::search::PART))
+        .await
 }
 
 /// Rename a session, recording a `Title` event on its log.

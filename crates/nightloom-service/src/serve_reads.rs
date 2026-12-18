@@ -365,12 +365,19 @@ pub fn search_sources(places: &Places, scope: SearchScope) -> (Vec<ChatSource>, 
     (chats, notes)
 }
 
-/// `GET /api/search`: the Mac's search-everywhere result.
-pub async fn search(places: Places, q: &str, scope: SearchScope) -> Result<SearchResult, String> {
+/// `GET /api/search`: the Mac's search-everywhere result. Item 1353: `from` asks for it in parts
+/// (`store::search::search_from`); `None` is the whole search.
+pub async fn search(
+    places: Places,
+    q: &str,
+    scope: SearchScope,
+    from: Option<usize>,
+) -> Result<SearchResult, String> {
     let q = q.to_string();
     blocking(move || {
         let (chats, notes) = search_sources(&places, scope);
-        store::search::search(&chats, &notes, &q).map_err(|e| e.to_string())
+        store::search::search_from(&chats, &notes, &q, from, store::search::PART)
+            .map_err(|e| e.to_string())
     })
     .await
 }
@@ -946,13 +953,17 @@ mod tests {
         drop(u);
 
         let mut p = places(&home, &registry, None);
-        let before = search(p.clone(), "SPAR", SearchScope::All).await.unwrap();
+        let before = search(p.clone(), "SPAR", SearchScope::All, None)
+            .await
+            .unwrap();
         assert_eq!(
             before.chats, 1,
             "without the mirror only the server's copy: {before:?}"
         );
         p.mirror = Some(layout);
-        let all = search(p.clone(), "SPAR", SearchScope::All).await.unwrap();
+        let all = search(p.clone(), "SPAR", SearchScope::All, None)
+            .await
+            .unwrap();
         assert_eq!(all.chats, 2, "{all:?}");
         let ids: Vec<&str> = all.groups.iter().map(|g| g.chat.id.as_str()).collect();
         assert_eq!(ids.iter().filter(|id| **id == titled).count(), 1, "{ids:?}");
@@ -962,12 +973,14 @@ mod tests {
             Some("Value Generalization")
         );
         // `this` in No project reads the Mac's no-project chats; in the project, its own.
-        let none = search(p.clone(), "accepted", SearchScope::This)
+        let none = search(p.clone(), "accepted", SearchScope::This, None)
             .await
             .unwrap();
         assert_eq!(none.chats, 1);
         let inside = p.for_project(Some(&project.id)).unwrap();
-        let here = search(inside, "criteria", SearchScope::This).await.unwrap();
+        let here = search(inside, "criteria", SearchScope::This, None)
+            .await
+            .unwrap();
         assert_eq!(here.chats, 1);
     }
 
@@ -993,7 +1006,9 @@ mod tests {
         drop(s);
         let mut p = p;
         p.mirror = Some(layout);
-        let found = search(p, "zanzibar", SearchScope::This).await.unwrap();
+        let found = search(p, "zanzibar", SearchScope::This, None)
+            .await
+            .unwrap();
         assert_eq!(found.chats, 1, "{found:?}");
     }
 
@@ -1013,25 +1028,25 @@ mod tests {
 
         // `all`: found from no current project.
         let p = places(&home, &registry, None);
-        let found = search(p.clone(), "marmalade", SearchScope::All)
+        let found = search(p.clone(), "marmalade", SearchScope::All, None)
             .await
             .unwrap();
         assert!(found.matches >= 1, "{found:?}");
         assert_eq!(found.groups.len(), 1);
         // `this` with no current project looks at the unfiled chats only.
-        let none = search(p.clone(), "marmalade", SearchScope::This)
+        let none = search(p.clone(), "marmalade", SearchScope::This, None)
             .await
             .unwrap();
         assert_eq!(none.matches, 0);
         // `this` in the project finds it.
         let inside = places(&home, &registry, Some(&project.id));
-        let here = search(inside.clone(), "marmalade", SearchScope::This)
+        let here = search(inside.clone(), "marmalade", SearchScope::This, None)
             .await
             .unwrap();
         assert!(here.matches >= 1);
         // `notes` reaches the vault.
         note_write(&inside, "knowledge", "jam.md", "marmalade is orange").unwrap();
-        let notes = search(inside.clone(), "marmalade", SearchScope::Notes)
+        let notes = search(inside.clone(), "marmalade", SearchScope::Notes, None)
             .await
             .unwrap();
         assert!(!notes.notes.is_empty());

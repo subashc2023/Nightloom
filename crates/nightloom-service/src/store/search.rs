@@ -133,7 +133,16 @@ pub struct SearchResult {
     pub elapsed_ms: u64,
     pub groups: Vec<ChatGroup>,
     pub notes: Vec<NoteGroup>,
+    /// Item 1353: a search asked in parts ([`search_from`]) stopped here — ask again `from` this; absent when it
+    /// is whole. A host or page that never asks in parts never sees it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<usize>,
 }
+
+/// Item 1353: how long one part of a search asked in parts reads before it answers. The first search after the
+/// Away machine starts read every log from a cold disk for ~9 s before anything showed (1352 audit pass 5); in
+/// parts, the first hits are on the phone after about this long.
+pub const PART: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Search the chat directories and note folders for `query`. Chats come
 /// back newest first, rows in message order; notes by name. A missing
@@ -142,6 +151,20 @@ pub fn search(
     chats: &[ChatSource],
     notes: &[NoteSource],
     query: &str,
+) -> Result<SearchResult, StoreError> {
+    search_from(chats, notes, query, None, PART)
+}
+
+/// Item 1353: [`search`], in parts. `from: None` is the whole search. `from: Some(n)` starts at the `n`th log (the
+/// sources' logs in order, each source's by path) and stops once `part` has passed, with `next` where to go on —
+/// at least one log per part, so it always moves. Notes are read in the last part. A chat in two sources is still
+/// read once, in its newer copy: the choice is made over every source in every part.
+pub fn search_from(
+    chats: &[ChatSource],
+    notes: &[NoteSource],
+    query: &str,
+    from: Option<usize>,
+    part: std::time::Duration,
 ) -> Result<SearchResult, StoreError> {
     let started = Instant::now();
     let mut out = SearchResult::default();
@@ -171,13 +194,31 @@ pub fn search(
     let chosen: std::collections::HashMap<String, PathBuf> =
         newest.into_iter().map(|(id, s)| (id, s.path)).collect();
     let mut seen = std::collections::HashSet::new();
+    let mut cursor = Cursor {
+        at: 0,
+        start: from.unwrap_or(0),
+        stop: from.map(|_| started + part),
+    };
     for source in chats {
-        search_dir(source, &needle, &mut out, &mut budget, &chosen, &mut seen)?;
+        if search_dir(
+            source,
+            &needle,
+            &mut out,
+            &mut budget,
+            &chosen,
+            &mut seen,
+            &mut cursor,
+        )? {
+            out.next = Some(cursor.at);
+            break;
+        }
     }
     out.groups
         .sort_by_key(|g| std::cmp::Reverse(g.chat.modified));
-    for source in notes {
-        search_notes(source, &needle, &mut out, &mut budget);
+    if out.next.is_none() {
+        for source in notes {
+            search_notes(source, &needle, &mut out, &mut budget);
+        }
     }
     out.elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(out)
@@ -329,6 +370,15 @@ impl<'a> Spoken<'a> {
     }
 }
 
+/// Item 1353: where a search asked in parts is — the logs counted so far, the first one this part reads, and when
+/// it stops (`None`: the whole search).
+struct Cursor {
+    at: usize,
+    start: usize,
+    stop: Option<Instant>,
+}
+
+/// One source's logs; `true` when the part's time ran out with logs left after the cursor.
 fn search_dir(
     source: &ChatSource,
     needle: &Needle,
@@ -336,9 +386,10 @@ fn search_dir(
     budget: &mut usize,
     chosen: &std::collections::HashMap<String, PathBuf>,
     seen: &mut std::collections::HashSet<String>,
-) -> Result<(), StoreError> {
+    cursor: &mut Cursor,
+) -> Result<bool, StoreError> {
     if !source.dir.is_dir() {
-        return Ok(());
+        return Ok(false);
     }
     // The summaries come from the listing cache; the logs are read here
     // only for their text.
@@ -346,7 +397,19 @@ fn search_dir(
         .into_iter()
         .map(|s| (s.path.clone(), s))
         .collect();
-    for log in log_files(&source.dir)? {
+    // Item 1353: by path, so a part asked again counts the same logs in the same order.
+    let mut logs = log_files(&source.dir)?;
+    logs.sort_by(|a, b| a.path.cmp(&b.path));
+    for log in logs {
+        let at = cursor.at;
+        cursor.at += 1;
+        if at < cursor.start {
+            continue;
+        }
+        if at > cursor.start && cursor.stop.is_some_and(|stop| Instant::now() >= stop) {
+            cursor.at = at;
+            return Ok(true);
+        }
         let Some(summary) = summaries.get(&log.path) else {
             continue;
         };
@@ -382,7 +445,7 @@ fn search_dir(
             rows: rows.into_iter().take(keep).collect(),
         });
     }
-    Ok(())
+    Ok(false)
 }
 
 /// Every matching message of one log, in order, each with its position
@@ -662,6 +725,60 @@ mod tests {
             project: None,
             dir: dir.to_path_buf(),
         }
+    }
+
+    #[test]
+    fn a_search_in_parts_answers_part_by_part_and_finds_what_the_whole_one_does() {
+        // Item 1353: the first search after Away starts sat ~9 s on an empty list; in parts, each answer carries
+        // what it found and `next`, until the last — together, exactly the whole search's chats, each once.
+        let (a, b) = (scratch(), scratch());
+        let mut ids = Vec::new();
+        for i in 0..3 {
+            ids.push(logged(&a, &[(&format!("spare key {i}"), "ok")]));
+        }
+        ids.push(logged(&b, &[("no hit here", "the spare tyre")]));
+        logged(&b, &[("nothing", "at all")]);
+        // The same chat in both sources is read once, in either part.
+        let copy = fs::read_dir(&a)
+            .unwrap()
+            .flatten()
+            .find(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+            .unwrap()
+            .path();
+        fs::copy(&copy, b.join(copy.file_name().unwrap())).unwrap();
+        let sources = [one(&a), one(&b)];
+        let whole = search(&sources, &[], "spare").unwrap();
+        assert_eq!(whole.chats, 4);
+        assert!(whole.next.is_none());
+
+        let mut from = Some(0);
+        let mut parts = 0;
+        let mut found: Vec<String> = Vec::new();
+        while let Some(at) = from {
+            let r =
+                search_from(&sources, &[], "spare", Some(at), std::time::Duration::ZERO).unwrap();
+            parts += 1;
+            found.extend(r.groups.iter().map(|g| g.chat.id.clone()));
+            if let Some(n) = r.next {
+                assert!(n > at, "a part always moves on: {at} -> {n}");
+            }
+            from = r.next;
+            assert!(parts < 20);
+        }
+        assert!(
+            parts >= 5,
+            "one log a part when the time is up at once: {parts}"
+        );
+        found.sort();
+        ids.sort();
+        assert_eq!(found, ids);
+        // Serialised: a whole search has no `next`; a part has it.
+        assert!(serde_json::to_value(&whole).unwrap().get("next").is_none());
+        let first =
+            search_from(&sources, &[], "spare", Some(0), std::time::Duration::ZERO).unwrap();
+        assert_eq!(serde_json::to_value(&first).unwrap()["next"], 1);
+        fs::remove_dir_all(a).unwrap();
+        fs::remove_dir_all(b).unwrap();
     }
 
     #[test]

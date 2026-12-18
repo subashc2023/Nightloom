@@ -4167,8 +4167,9 @@ impl Host for ServeHost {
         &self,
         q: &str,
         scope: SearchScope,
+        from: Option<usize>,
     ) -> Result<crate::store::search::SearchResult, String> {
-        serve_reads::search(self.read_places()?, q, scope).await
+        serve_reads::search(self.read_places()?, q, scope, from).await
     }
 
     async fn project_new(&self, req: NewProjectRequest) -> Result<ProjectRow, String> {

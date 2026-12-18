@@ -669,10 +669,13 @@ pub trait Host: Send + Sync + 'static {
         Err(NOT_AVAILABLE.into())
     }
     /// Search everywhere, as the Mac's panel does.
+    /// Item 1353: `from` asks for the search in parts (`store::search::search_from`): each answer carries `next`
+    /// until the last. `None` is the whole search, as before.
     async fn search(
         &self,
         _q: &str,
         _scope: SearchScope,
+        _from: Option<usize>,
     ) -> Result<crate::store::search::SearchResult, String> {
         Err(NOT_AVAILABLE.into())
     }
@@ -1973,7 +1976,9 @@ async fn search(State(shared): State<Arc<Shared>>, uri: Uri) -> Response {
             "a search is `this`, `all` or `notes`, not `{scope}`"
         ));
     };
-    answer(shared.host.search(q.trim(), scope).await)
+    // Item 1353: `from` — a part of the search, so the phone shows the first hits while the rest is read.
+    let from = api::query_param(uri.query(), "from").and_then(|f| f.parse::<usize>().ok());
+    answer(shared.host.search(q.trim(), scope, from).await)
 }
 
 async fn project_new(
@@ -2703,12 +2708,15 @@ mod tests {
             &self,
             q: &str,
             scope: SearchScope,
+            from: Option<usize>,
         ) -> Result<crate::store::search::SearchResult, String> {
             if scope == SearchScope::This && q == "nothing open" {
                 return Err("no project is open".into());
             }
+            // Item 1353: a part's `from` comes through; the fake answers the next one up to 2.
             Ok(crate::store::search::SearchResult {
                 matches: q.len(),
+                next: from.filter(|f| *f < 2).map(|f| f + 1),
                 ..Default::default()
             })
         }
@@ -5036,6 +5044,15 @@ mod tests {
         .await;
         assert_eq!(status, 200);
         assert_eq!(v["matches"], 11);
+        assert!(v.get("next").is_none(), "a whole search has no next: {v}");
+        // Item 1353: `from` asks for a part; the answer says where to go on.
+        let (status, v) = get_json(
+            &c,
+            format!("{base}/api/search?q=hi&scope=all&from=1"),
+            &token,
+        )
+        .await;
+        assert_eq!((status, v["next"].as_u64()), (200, Some(2)));
         let (status, _) = get_json(&c, format!("{base}/api/search"), &token).await;
         assert_eq!(status, 400, "no query");
         let (status, _) = get_json(&c, format!("{base}/api/search?q=a&scope=moon"), &token).await;

@@ -444,6 +444,8 @@ export interface SearchChatGroup {
   project?: { id: string; name: string } | null;
   hits: number;
   rows: SearchHit[];
+  /** The chat's last change (the flattened summary's), newest first when parts are joined (item 1353). */
+  modified?: string;
 }
 export interface SearchNoteGroup {
   scope: string;
@@ -460,6 +462,8 @@ export interface SearchResult {
   elapsed_ms: number;
   groups: SearchChatGroup[];
   notes: SearchNoteGroup[];
+  /** Item 1353: asked in parts (`from`), where the next part starts; absent on the last (or a whole search). */
+  next?: number | null;
 }
 export type SearchScope = "this" | "all" | "notes";
 
@@ -1799,8 +1803,10 @@ export class Client {
     await this.call(notePath(scope, name, project), { method: "DELETE" });
   }
 
-  async search(q: string, scope: SearchScope, signal?: AbortSignal): Promise<SearchResult> {
-    const r = (await (await this.call(`/search?q=${encodeURIComponent(q)}&scope=${scope}`, { signal })).json()) as SearchResult;
+  /** Item 1353: `from` asks for a part of the search (its answer's `next` is where the next part starts). */
+  async search(q: string, scope: SearchScope, signal?: AbortSignal, from?: number): Promise<SearchResult> {
+    const part = from === undefined ? "" : `&from=${from}`;
+    const r = (await (await this.call(`/search?q=${encodeURIComponent(q)}&scope=${scope}${part}`, { signal })).json()) as SearchResult;
     // Item 515: a passage in a note for the CLI reads as the file names.
     return r && Array.isArray(r.groups) ? { ...r, groups: r.groups.map((g) => ({ ...g, rows: g.rows.map((h) => ({ ...h, ...cleanPassage(h) })) })) } : r;
   }

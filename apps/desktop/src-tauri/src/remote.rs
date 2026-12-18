@@ -1133,13 +1133,21 @@ impl Host for DesktopHost {
         &self,
         q: &str,
         scope: api::SearchScope,
+        from: Option<usize>,
     ) -> Result<store::search::SearchResult, String> {
         let scope = match scope {
             api::SearchScope::This => crate::SearchScope::This,
             api::SearchScope::All => crate::SearchScope::All,
             api::SearchScope::Notes => crate::SearchScope::Notes,
         };
-        crate::search_everywhere(self.state_of(), q.to_string(), scope).await
+        // Item 1353: the phone asks in parts (`from`), as it does Away.
+        crate::commands::sessions::search_everywhere_from(
+            self.state_of(),
+            q.to_string(),
+            scope,
+            from,
+        )
+        .await
     }
 
     async fn project_new(&self, req: api::NewProjectRequest) -> Result<ProjectRow, String> {
