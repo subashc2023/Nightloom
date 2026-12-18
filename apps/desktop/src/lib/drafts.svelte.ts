@@ -482,6 +482,18 @@ export function draftFor(key: string): Draft {
   return d;
 }
 
+/**
+ * Item 1354: nothing left worth keeping — no text, no chip, no held
+ * message and no comment on a passage. The one test every "drop the
+ * entry when it empties" uses: before, the queue paths (a turn's end
+ * settling its injected rows above all) left comments out, so a reply
+ * ending deleted the whole draft of a box holding only a half-typed
+ * comment (his comment lost 2026-12-18 2:49 PM).
+ */
+export function isEmptyDraft(d: Pick<Draft, "text" | "attachments" | "queue" | "comments">): boolean {
+  return !d.text && d.attachments.length === 0 && d.queue.length === 0 && !d.comments?.length;
+}
+
 /** Non-empty text, at least one chip, or a held message: ~~what earns the
  *  row its mark~~ — since backlog 346 (2026-10-12) what must not be dropped
  *  without asking (an aside's discard question); the mark reads
@@ -621,7 +633,7 @@ export function removeComment(key: string, id: number): void {
   discarded.set(key, stack);
   d.comments = d.comments.filter((x) => x.id !== id);
   if (d.comments.length === 0) delete d.comments;
-  if (!d.text && d.attachments.length === 0 && d.queue.length === 0 && !d.comments) delete drafts[key];
+  if (isEmptyDraft(d)) delete drafts[key];
   schedule();
 }
 
@@ -683,7 +695,7 @@ export function withdrawComments(key: string, ids: readonly number[]): void {
   if (!d?.comments || ids.length === 0) return;
   d.comments = d.comments.filter((c) => !ids.includes(c.id));
   if (d.comments.length === 0) delete d.comments;
-  if (!d.text && d.attachments.length === 0 && d.queue.length === 0 && !d.comments) delete drafts[key];
+  if (isEmptyDraft(d)) delete drafts[key];
   schedule();
 }
 
@@ -915,7 +927,7 @@ export function moveQueue(from: string, to: string): void {
   if (!src || src.queue.length === 0) return;
   draftFor(to).queue.push(...src.queue);
   src.queue = [];
-  if (!src.text && src.attachments.length === 0) delete drafts[from];
+  if (isEmptyDraft(src)) delete drafts[from];
   schedule();
 }
 
@@ -924,7 +936,7 @@ export function shiftQueue(key: string): QueuedMessage | null {
   const d = drafts[key];
   if (!d || d.queue.length === 0) return null;
   const q = d.queue.shift()!;
-  if (!d.text && d.attachments.length === 0 && d.queue.length === 0) delete drafts[key];
+  if (isEmptyDraft(d)) delete drafts[key];
   schedule();
   return q;
 }
@@ -983,7 +995,7 @@ export function markDelivered(id: string): boolean {
       const at = d.queue[i]!.inject?.nowAt;
       if (at !== undefined) onHurriedTaken(key, at);
       d.queue.splice(i, 1);
-      if (!d.text && d.attachments.length === 0 && d.queue.length === 0) delete drafts[key];
+      if (isEmptyDraft(d)) delete drafts[key];
       schedule();
       return true;
     }
@@ -1029,7 +1041,7 @@ export function settleInjected(turn: string, delivered: string[]): void {
       }
     }
     if (d.queue.length !== before) changed = true;
-    if (!d.text && d.attachments.length === 0 && d.queue.length === 0) delete drafts[key];
+    if (isEmptyDraft(d)) delete drafts[key];
   }
   if (changed) schedule();
 }
@@ -1052,7 +1064,7 @@ export function dropQueued(key: string, id: number): void {
   if (!d) return;
   const i = d.queue.findIndex((q) => q.id === id);
   if (i >= 0) d.queue.splice(i, 1);
-  if (!d.text && d.attachments.length === 0 && d.queue.length === 0) delete drafts[key];
+  if (isEmptyDraft(d)) delete drafts[key];
   schedule();
 }
 
