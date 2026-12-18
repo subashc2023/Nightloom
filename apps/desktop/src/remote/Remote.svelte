@@ -2172,6 +2172,9 @@
   });
   function jumpToLatest() {
     if (!scroller) return;
+    // Item 1352 issue 20: his tap on ⌄ asked for the end — the reply's follow there is not held off by his last scroll.
+    finger.release();
+    hisPlace = false;
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: reducedMotion() ? "auto" : "smooth" });
   }
 
@@ -2284,7 +2287,7 @@
   // Before the DOM changes: "at the end" is judged without the new card.
   $effect.pre(() => {
     const key = `${limitHere ? "L" : ""}${heldHere ? "B" : ""}`;
-    if (key && key !== cardsSeen && nearBottom()) void tick().then(scrollToEnd);
+    if (key && key !== cardsSeen && nearBottom()) void tick().then(() => scrollToEnd());
     cardsSeen = key;
   });
 
@@ -2304,7 +2307,7 @@
         scroller?.querySelector(`[data-approval="${CSS.escape(fresh)}"]`)?.scrollIntoView({ block: "end", behavior: reducedMotion() ? "auto" : "smooth" });
       });
     const held = queue.length;
-    if (held > heldSeen && nearBottom()) void tick().then(scrollToEnd);
+    if (held > heldSeen && nearBottom()) void tick().then(() => scrollToEnd());
     heldSeen = held;
   });
 
@@ -2714,7 +2717,9 @@
 
   /** After the DOM has the new rows (a tick, not a frame: a page in the
    *  background gets no frames, and it should still land at the end). */
-  function scrollToEnd() {
+  function scrollToEnd(asked = false) {
+    // Item 1352 issue 20: his own Send asked for it — his last scroll's grace does not stop it.
+    if (asked) finger.release();
     void tick().then(() => {
       // Item 1171: never under his finger, and never a fresh smooth scroll when already there.
       if (!scroller || finger.on(performance.now()) || atEnd(scroller)) return;
@@ -2727,7 +2732,10 @@
    *  opened at the top on the phone — a smooth scroll over the whole log,
    *  cut short while the rows were still laying out). Instant, and again
    *  as the rows settle, until he touches the list himself. */
-  function pinToEnd() {
+  function pinToEnd(asked = false) {
+    // Item 1352 issue 20: a pin his own Send (or any tap of his off the list) asked for survives the 900 ms grace
+    // and a momentum glide still running; only a new touch or wheel on the list after it began stops it.
+    if (asked) finger.release();
     const gen = ++pinGen;
     hisPlace = false;
     let mine = true;
@@ -2826,7 +2834,7 @@
     const shows = sendLands();
     if (link !== "online" || remote.busy) {
       hold(text, attempt.nonce);
-      if (shows) pinToEnd();
+      if (shows) pinToEnd(true);
       return;
     }
     const project = sendProject;
@@ -2855,8 +2863,8 @@
         // Item 1121 wave 2 (d): a ChatGPT reply takes no message mid-reply from here; it goes when the reply ends.
         note(queuedNote(chatEngineOf(events, remote.engine)));
         // Item 1311: and his message waits under the reply, flown in from the box, as on the Mac.
-        midJoin(chatId, text, joinedAt, loggedAt, box);
-        if (shows) pinToEnd();
+        midJoin(chatId, text, joinedAt, loggedAt, box, shows);
+        if (shows) pinToEnd(true);
         return;
       }
       live = emptyTurn();
@@ -2864,7 +2872,8 @@
       // already, but it has not moved.
       launch("phone", box);
       unsettle(chatId, text);
-      const lands = sendLands();
+      // Item 1352 issue 20: decided where he was when he tapped Send (`shows`), not after the answer came back.
+      const lands = shows;
       // Drawn at once rather than after the log's re-read: his message is
       // the one thing on the page he already knows the text of.
       events = [
@@ -2879,7 +2888,7 @@
       ];
       // Item 1316 (1): the live fold starts here, whole, on this log.
       startLiveFold(true, chatId);
-      if (lands) pinToEnd();
+      if (lands) pinToEnd(true);
     } catch (e) {
       // Nothing sent: the photos go back into the composer.
       photos = [...sentPhotos, ...photos];
@@ -3070,7 +3079,7 @@
           ...(documents.length > 0 ? { documents } : {}),
         },
       ];
-      scrollToEnd();
+      scrollToEnd(true);
     } catch (e) {
       fail(e);
     }
@@ -3096,7 +3105,7 @@
   });
   /** The host answered `queued`: a waiting bubble flies in from `from` — or, when the turn took it before the answer
    *  came back, its joined bubble flies from there. */
-  function midJoin(chat: string | null, text: string, joinedBefore: number, loggedBefore: number, from: Element | null) {
+  function midJoin(chat: string | null, text: string, joinedBefore: number, loggedBefore: number, from: Element | null, asked?: boolean) {
     if (!chat || chat !== chatId) return;
     if (liveHere && joinedCount(live?.joined, text) > joinedBefore) {
       launch(PHONE_QUEUED, from);
@@ -3104,13 +3113,14 @@
       void tick().then(() => flyJoinedFrom(scroller ?? document, text, l));
       return;
     }
-    const lands = sendLands();
+    // Item 1352 issue 20: his Send's own decision when it came from his tap; a held one going later reads the place now.
+    const lands = asked ?? sendLands();
     launch(PHONE_QUEUED, from);
     midSent = [
       ...midSent,
       { id: ++midSeq, chat, text, joinedBefore, loggedBefore, line: midLine(chatEngineOf(events, remote.engine)), at: Date.now(), liveSeen: live !== null && live !== endedLive },
     ];
-    if (lands) pinToEnd();
+    if (lands) pinToEnd(asked !== undefined);
   }
   /** A waiting bubble leaving: the joined one that replaces it brightens from its dim (item 1084). */
   function midLeaves(_node: HTMLElement, text: string) {
@@ -3181,6 +3191,8 @@
   async function sendElsewhere(text: string, images: ImageInput[], nonce: string, documents: DocumentInput[] = []) {
     if (!chatClient || !chatId) return;
     const sentPhotos = photos;
+    // Item 1352 issue 20: where he was when he tapped Send.
+    const shows = sendLands();
     setDraft("");
     photos = [];
     const flying = startSending(text);
@@ -3194,7 +3206,7 @@
       // its next step (and holds it for the turn's end only when it cannot).
       note(status === "queued" ? (chatRole === "away" ? "Sent to Away — it goes when its turn ends" : "Sent to the Mac mid-turn — Claude takes it as soon as it can") : `Sent to ${chatRole === "away" ? "Away" : "the Mac"}`);
       if (status !== "queued") unsettle(chatId, text);
-      const lands = sendLands();
+      const lands = shows;
       // Item 1311: it flies up from the box, as a send to the answering host does (backlog 194).
       launch("phone", box);
       events = [
@@ -3207,7 +3219,7 @@
           ...(documents.length > 0 ? { documents } : {}),
         },
       ];
-      if (lands) pinToEnd();
+      if (lands) pinToEnd(true);
     } catch (e) {
       photos = [...sentPhotos, ...photos];
       endSending(flying);
@@ -4136,6 +4148,8 @@
     councilProblem = null;
     const attempt = nonceFor(lastTry, `council:${chatId}\n${text}`);
     lastTry = attempt;
+    // Item 1352 issue 20: where he was when he tapped Send.
+    const shows = sendLands();
     try {
       const sentTo = chatId;
       const { status, chat: into } = await chatClient.send(sentTo, text, { project, council, nonce: attempt.nonce });
@@ -4150,10 +4164,10 @@
         note("The Mac is mid-turn — the council goes when it ends");
         return true;
       }
-      const lands = sendLands();
+      const lands = shows;
       live = emptyTurn();
       events = [...events, { event: "user_message", text, at: new Date().toISOString() }];
-      if (lands) pinToEnd();
+      if (lands) pinToEnd(true);
       note(`Asked ${council.seats.length} seats`);
       return true;
     } catch (e) {

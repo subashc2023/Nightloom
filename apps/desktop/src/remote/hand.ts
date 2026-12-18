@@ -34,6 +34,14 @@ export class Hand {
     this.down = false;
     this.last = now;
   }
+  /**
+   * Item 1352 issue 20: his finger left the list for a control (a tap on Send): the grace and any momentum still
+   * running end here, so a scroll he asked for is never cancelled by the scroll he just made.
+   */
+  release(): void {
+    this.down = false;
+    this.last = -Infinity;
+  }
   /** A scroll event: his momentum keeps the hands off while it runs; a
    *  scroll the page made when his hands were off does not count. */
   scrolled(now: number): void {
