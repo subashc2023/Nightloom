@@ -2152,10 +2152,16 @@
   /** Item 1352 (3): the ⌄ jump button is up, where a dock toast would sit. */
   const jumpUp = $derived(!home && chatId !== null && jumpLook.at !== "none" && awayFromEnd);
   let jumpBase = 0;
-  const jumpCount = $derived(awayFromEnd ? Math.max(0, rows.length - jumpBase) + (liveHere && live ? 1 : 0) : 0);
+  /**
+   * Item 1352 issue 19: what is drawn below him — the log's rows and his messages waiting in a running turn
+   * (`midHere`, item 1311; held and sending ones sit in the dock, always seen). A Send from further up (313 keeps
+   * his place) counts at once, so the ⌄ shows it landed.
+   */
+  const belowNow = () => rows.length + midHere.length;
+  const jumpCount = $derived(awayFromEnd ? Math.max(0, belowNow() - jumpBase) + (liveHere && live ? 1 : 0) : 0);
   function readEnd() {
     const away = !!chatId && !!scroller && !nearBottom();
-    if (away && !awayFromEnd) jumpBase = rows.length;
+    if (away && !awayFromEnd) jumpBase = belowNow();
     awayFromEnd = away;
   }
   $effect(() => {

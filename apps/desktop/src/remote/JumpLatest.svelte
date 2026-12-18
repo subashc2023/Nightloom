@@ -21,7 +21,11 @@
     onjump: () => void;
   }
   let { look, shown, speaking, count, onjump }: Props = $props();
-  const label = $derived(speaking ? "Jump to the latest message; the reply is still coming" : count > 0 ? `Jump to the latest message; ${count} new below` : "Jump to the latest message");
+  const label = $derived(
+    `Jump to the latest message${count > 0 ? `; ${count} new below` : ""}${speaking ? `${count > 0 ? "," : ";"} the reply is still coming` : ""}`,
+  );
+  /** Item 1352 issue 19: the count drawn on the ⌄ (the label alone left a Send from further up looking lost). */
+  const shownCount = $derived(count > 9 ? "9+" : String(count));
 </script>
 
 {#if look === "A"}
@@ -29,6 +33,8 @@
   <button class="jl jl-a p2-g p2-gi" class:shown class:speaking data-jump-latest="A" aria-label={label} aria-hidden={!shown} tabindex={shown ? 0 : -1} onclick={onjump}>
     <span class="jl-dots" aria-hidden="true"><i><b></b></i><i><b></b></i><i><b></b></i></span>
     <svg class="jl-arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>
+    <!-- Item 1352 issue 19: how many arrived below, on the glass; it pops each time the figure changes (his Send, then the reply). -->
+    {#if count > 0}{#key count}<span class="p2-badge jl-n" class:b-chats={speaking} data-jump-count aria-hidden="true">{shownCount}</span>{/key}{/if}
   </button>
 {:else if look === "B"}
   <!-- B: the ⌄ by the thumb (right edge, above the box), with how many arrived below; live while a reply streams. -->
@@ -254,6 +260,33 @@
     opacity: 0;
     transform: translateY(-4px) scale(0.4);
   }
+  /* Item 1352 issue 19: the count pops in, and again as it changes, so a Send from further up is seen to land. */
+  .jl.shown .jl-n {
+    animation: jl-pop 0.32s var(--p2-ease, ease-out);
+  }
+  @keyframes jl-pop {
+    0% {
+      transform: scale(0.4);
+      opacity: 0;
+    }
+    60% {
+      transform: scale(1.22);
+      opacity: 1;
+    }
+    100% {
+      transform: none;
+    }
+  }
+  /* Hover highlight (a pointer only): the accent's edge on the glass. */
+  @media (hover: hover) {
+    .jl.shown:not(.speaking):hover,
+    .jl-c.shown:not(.speaking):hover {
+      border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+      box-shadow:
+        0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent),
+        0 8px 22px rgba(0, 0, 0, 0.32);
+    }
+  }
   /* A press gathers the dots into the ⌄, as the Mac's hover does. */
   .jl-a.speaking:active .jl-dots {
     opacity: 0;
@@ -285,6 +318,7 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
+    .jl.shown .jl-n,
     .shown.speaking .jl-dots b,
     .jl-c.shown.speaking .jl-c-dots b,
     .jl-b.shown.speaking {
