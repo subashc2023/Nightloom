@@ -169,6 +169,16 @@ export function chipGroups(groups: readonly TreeGroup[], selected: string | null
     .map(({ g }) => g);
 }
 
+/**
+ * Item 1352 issue 13 (audit pass 2, p2-07-drawer.png): the drawer's tree kept registry order — Muton 0, College 10,
+ * ARENA 8.0 0 … — with his busiest projects below the fold. The same order as the Chats tab's chips and the Projects
+ * page (newest chat first); empty projects stay (their + starts a chat) but go last, in registry order.
+ */
+export function drawerGroups(groups: readonly TreeGroup[]): TreeGroup[] {
+  const busy = chipGroups(groups.filter((g) => g.count > 0), null);
+  return [...busy, ...groups.filter((g) => g.count === 0)];
+}
+
 /** A running task's age on its row (mock phone 1: "3m", "12m", "1h 4m"); empty when unknown. */
 export function elapsedShort(since: number | null | undefined, now: number): string {
   if (!since) return "";

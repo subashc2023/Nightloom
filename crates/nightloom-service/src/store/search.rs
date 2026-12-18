@@ -151,10 +151,28 @@ pub fn search(
     }
     let mut budget = ROW_LIMIT;
     // Item 1352 (issue 6): a chat in two sources (the away server's mirror
-    // of a Mac chat and its own folder) is searched once, in the first.
+    // of a Mac chat and its own folder) is searched once — in its newer
+    // copy (issue 16, `newer_copy`), the first source's on a tie.
+    let mut newest: std::collections::HashMap<String, SessionSummary> =
+        std::collections::HashMap::new();
+    for source in chats {
+        if !source.dir.is_dir() {
+            continue;
+        }
+        for s in list(&source.dir)? {
+            match newest.get(&s.id) {
+                Some(have) if !super::newer_copy(&s, have) => {}
+                _ => {
+                    newest.insert(s.id.clone(), s);
+                }
+            }
+        }
+    }
+    let chosen: std::collections::HashMap<String, PathBuf> =
+        newest.into_iter().map(|(id, s)| (id, s.path)).collect();
     let mut seen = std::collections::HashSet::new();
     for source in chats {
-        search_dir(source, &needle, &mut out, &mut budget, &mut seen)?;
+        search_dir(source, &needle, &mut out, &mut budget, &chosen, &mut seen)?;
     }
     out.groups
         .sort_by_key(|g| std::cmp::Reverse(g.chat.modified));
@@ -316,6 +334,7 @@ fn search_dir(
     needle: &Needle,
     out: &mut SearchResult,
     budget: &mut usize,
+    chosen: &std::collections::HashMap<String, PathBuf>,
     seen: &mut std::collections::HashSet<String>,
 ) -> Result<(), StoreError> {
     if !source.dir.is_dir() {
@@ -331,7 +350,9 @@ fn search_dir(
         let Some(summary) = summaries.get(&log.path) else {
             continue;
         };
-        if !seen.insert(summary.id.clone()) {
+        if chosen.get(&summary.id).is_some_and(|p| *p != log.path)
+            || !seen.insert(summary.id.clone())
+        {
             continue;
         }
         let raw = match fs::read(&log.path) {
@@ -348,12 +369,12 @@ fn search_dir(
         out.matches += hits;
         out.messages += rows.len();
         out.chats += 1;
-        let keep = rows.len().min(*budget);
-        *budget -= keep;
+        // Item 1352 issue 15: a chat past the budget keeps its first row, so
+        // every card has a line to read (~~listed with its count and no
+        // rows~~ — "20 matches" with nothing under it, audit pass 2).
+        let keep = rows.len().min(*budget).max(1);
+        *budget = budget.saturating_sub(keep);
         out.shown += keep;
-        // A chat past the budget still counts, and is still listed with its
-        // count and no rows — the group header is the reader's cue that
-        // there is more than the panel shows.
         out.groups.push(ChatGroup {
             chat: summary.clone(),
             project: source.project.clone(),
@@ -764,12 +785,18 @@ mod tests {
         // Two dirs of two chats each: four chats of 240 messages.
         assert_eq!(r.messages, 960);
         assert_eq!(r.chats, 4);
-        assert_eq!(r.shown, ROW_LIMIT);
+        // The first chat fills the budget; each later one keeps its first
+        // row (item 1352 issue 15; ~~exactly ROW_LIMIT~~).
+        assert_eq!(r.shown, ROW_LIMIT + 3);
         assert_eq!(
             r.groups.iter().map(|g| g.rows.len()).sum::<usize>(),
-            ROW_LIMIT
+            ROW_LIMIT + 3
         );
         assert_eq!(r.groups.len(), 4);
+        assert!(
+            r.groups.iter().all(|g| !g.rows.is_empty()),
+            "every card has a line"
+        );
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(other).unwrap();
     }

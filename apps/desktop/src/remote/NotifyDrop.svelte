@@ -15,7 +15,7 @@
   import PushRow from "./PushRow.svelte";
   import type { PushHost } from "./push";
   import { glideFrom, measure, pullCloses, stillNow, swipeClears } from "./screens1065";
-  import { dayGroups } from "./notifyDays";
+  import { dayGroups, rowTime } from "./notifyDays";
 
   export interface DropRow {
     key: string;
@@ -239,7 +239,7 @@
                 <button class="p2-r" disabled={!r.opens && !r.kids} aria-expanded={r.kids ? !!r.open : undefined} onclick={() => (r.kids ? ontogglerun?.(r.key) : onopenrow(r.key))}>
                   <span class="p2-nd" class:done={r.tone === "ok"} class:failed={r.tone === "bad"} class:need={r.unseen && r.tone !== "bad"}>{#if r.tone === "ok"}<P2Icon name="check" />{/if}</span>
                   <!-- Item 1352 (5): the time goes under the title, so the title has the row's width (it was cut at ~16). -->
-                  <span class="p2-rb"><b>{r.label}</b><small><span class="b5-when {r.tone === 'bad' ? 'k-failed' : 'k-done'}">{r.when}</span> · {r.sub}</small></span>
+                  <span class="p2-rb"><b>{r.label}</b><small><span class="b5-when {r.tone === 'bad' ? 'k-failed' : 'k-done'}">{rowTime(r.at, r.when)}</span> · {r.sub}</small></span>
                   {#if r.kids}<span class="p2-ts k-need b5-x" aria-label="{r.kids.length} times">×{r.kids.length}</span>{/if}
                   {#if r.kids}<P2Icon name="chev" cls="p2-chev b5-runchev" />{/if}
                 </button>

@@ -42,3 +42,14 @@ export function dayGroups<T>(rows: readonly T[], at: (r: T) => string | null | u
   });
   return out;
 }
+
+/**
+ * Item 1352 issue 14 (audit pass 2, p2-05-bell.png): under the YESTERDAY head every row read "Yesterday · Done" —
+ * the head said it already and the time was lost. Under a day head a row shows its clock time ("7:04 PM"); a row
+ * with no known time keeps the words it came with.
+ */
+export function rowTime(at: string | null | undefined, when: string): string {
+  const t = at ? Date.parse(at) : NaN;
+  if (!Number.isFinite(t)) return when;
+  return new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+}

@@ -220,6 +220,7 @@
   import { lineDiff } from "../lib/diff";
   import { Unreachable } from "./client";
   import { missingSentence } from "./hosts";
+  import { kTokens } from "./look";
   import LayerEditor, { heldLayerDraft, heldLayerKinds } from "./LayerEditor.svelte";
 
   interface Props {
@@ -239,8 +240,13 @@
     onclose: () => void;
     /** Item 572: the window size once read, for the page's header dial. */
     onlimit?: (limit: number) => void;
+    /** Item 1352 (17): the chat's context as the page's ring and strip show it (the last reply's measure) — the
+     *  sheet's head shows the same figure, so "context" reads one number on every screen. */
+    used?: { tokens: number; estimated: boolean } | null;
+    /** The window as the page knows it (the ring's), before this sheet's own read answers. */
+    limit?: number | null;
   }
-  let { api, chat, project, title, engine, busy, canLayers, host = undefined, onclose, onlimit }: Props = $props();
+  let { api, chat, project, title, engine, busy, canLayers, host = undefined, onclose, onlimit, used = null, limit = null }: Props = $props();
 
   let reply = $state<ContextReply | null>(null);
   let loading = $state(true);
@@ -394,17 +400,23 @@
       <p class="cx-note">{loading ? "Reading the chat's context from the Mac…" : "Nothing to show."}</p>
     {:else}
       {@const t = view.totals}
-      <div class="cx-total">
-        <span class="cx-num">{t.unestimated > 0 ? "≥" : ""}{t.tokens.toLocaleString("en-US")}</span>
-        {#if view.context_limit}
-          <span class="cx-dim">/ {(view.context_limit / 1000).toFixed(0)}k · {Math.round((t.tokens / view.context_limit) * 100)}%</span>
-        {:else}
-          <span class="cx-dim">{agent ? "tokens Nightloom appends" : "tokens"}</span>
+      {@const win = view.context_limit || limit}
+      {#if used}
+        <!-- Item 1352 (17): the ring's and the strip's figure, the same words (~~the layers' sum over "/ 1000k"~~). -->
+        <div class="cx-total" data-cx-used>
+          <span class="cx-num">{used.estimated ? "~" : ""}{kTokens(used.tokens)}</span>
+          {#if win}<span class="cx-dim">of {kTokens(win)} · {Math.round((used.tokens / win) * 100)}%</span>{:else}<span class="cx-dim">in context</span>{/if}
+        </div>
+        {#if win}
+          <div class="cx-bar"><div class="cx-fill" style="width: {Math.min(100, (used.tokens / win) * 100)}%"></div></div>
         {/if}
-        <span class="cx-est">estimated</span>
-      </div>
-      {#if view.context_limit}
-        <div class="cx-bar"><div class="cx-fill" style="width: {Math.min(100, (t.tokens / view.context_limit) * 100)}%"></div></div>
+        <p class="cx-note" data-cx-adds>{t.unestimated > 0 ? "≥" : ""}{t.tokens.toLocaleString("en-US")} {agent ? "tokens Nightloom adds" : "tokens in the layers below"} · estimated</p>
+      {:else}
+        <div class="cx-total">
+          <span class="cx-num">{t.unestimated > 0 ? "≥" : ""}{t.tokens.toLocaleString("en-US")}</span>
+          <span class="cx-dim">{agent ? "tokens Nightloom adds" : "tokens"}{win ? ` · of ${kTokens(win)}` : ""}</span>
+          <span class="cx-est">estimated</span>
+        </div>
       {/if}
       {#if layers?.mode && MODE_NOTE[layers.mode]}<p class="cx-note">{MODE_NOTE[layers.mode]}</p>{/if}
       {#if due}<p class="cx-note accent">Changed — the Mac applies it with this chat's next message.</p>{/if}

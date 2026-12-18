@@ -3555,14 +3555,11 @@ impl Host for ServeHost {
             let Some(mirror) = mirror else {
                 return Ok(own);
             };
-            // The mirror's row wins: after a pull the Mac owns the chat
-            // and sends it back up.
-            let mut rows = store::list(&mirror)?;
-            let seen: HashSet<String> = rows.iter().map(|s| s.id.clone()).collect();
-            rows.extend(own.into_iter().filter(|s| !seen.contains(&s.id)));
-            // By use, not the file's time, which a rename moves (item 1068).
-            rows.sort_by_key(|a| std::cmp::Reverse(a.active));
-            Ok(rows)
+            // After a pull the Mac owns the chat and sends it back up, but
+            // he may have gone on in it here since: the newer copy's row
+            // wins (item 1352, issue 16), the mirror's on a tie. By use,
+            // not the file's time, which a rename moves (item 1068).
+            Ok(store::merge_copies(vec![store::list(&mirror)?, own]))
         })
         .await
         .map_err(|e| e.to_string())?
@@ -6712,6 +6709,69 @@ esac
             assert!(ws.is_dir(), "made, so a turn can start in it");
         }
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Item 1352 issue 16: a chat he went on with on the phone after the
+    /// Mac mirrored it back listed with the mirror's old time and turn
+    /// count ("1h", 5 messages, after six new sends). The newer copy's row
+    /// wins, whichever side wrote it.
+    #[tokio::test]
+    async fn serve_lists_the_newer_copy_of_a_chat_both_sides_hold() {
+        crate::project::set_config_dir(
+            std::env::temp_dir().join(format!("nightloom-home-{}", std::process::id())),
+        );
+        let root = std::env::temp_dir().join(format!("nightloom-serve-{}", uuid::Uuid::new_v4()));
+        let unfiled = root.join("unfiled").join("sessions");
+        let workspace = root.join("ws");
+        std::fs::create_dir_all(&unfiled).unwrap();
+        std::fs::create_dir_all(&workspace).unwrap();
+        let layout = crate::sync::Layout::new(&root);
+        let mirror = layout.unfiled_sessions();
+        std::fs::create_dir_all(&mirror).unwrap();
+        let copy_up = |log: &Path| {
+            std::fs::copy(log, mirror.join(log.file_name().unwrap())).unwrap();
+        };
+        // Started on Away, mirrored back by the Mac, then gone on with here.
+        let mut phone = Session::start(&unfiled, ChatMode::Normal, ChatKind::Build).unwrap();
+        phone.record_user("first, on the phone");
+        let phone_id = phone.id.clone();
+        let phone_log = phone.log_path().unwrap().to_path_buf();
+        copy_up(&phone_log);
+        std::thread::sleep(Duration::from_millis(5));
+        phone.record_user("second, on the phone");
+        phone.record_user("third, on the phone");
+        drop(phone);
+        // The other way: the Mac went on after Away's copy was taken.
+        let mut mac = Session::start(&unfiled, ChatMode::Normal, ChatKind::Build).unwrap();
+        mac.record_user("first");
+        let mac_id = mac.id.clone();
+        let mac_log = mac.log_path().unwrap().to_path_buf();
+        drop(mac);
+        copy_up(&mac_log);
+        let mut later = Session::load(mirror.join(mac_log.file_name().unwrap())).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        later.record_user("went on, on the Mac");
+        drop(later);
+
+        let cfg = ServeConfig {
+            binary: stand_in(&root),
+            model: None,
+            hook_exe: None,
+            assets: None,
+            unfiled_dir: unfiled.clone(),
+            home: root.clone(),
+            unfiled_workspace: workspace.clone(),
+            nightshift_root: None,
+        };
+        let host = ServeHost::new(cfg, Registry::load_from(root.join("projects.json")));
+        let rows = host.chats(Some(NO_PROJECT_ID)).await.unwrap();
+        assert_eq!(rows.iter().filter(|r| r.id == phone_id).count(), 1);
+        let p = rows.iter().find(|r| r.id == phone_id).unwrap();
+        assert_eq!(p.user_turns, 3, "the phone's live copy, not the mirror's 1");
+        let m = rows.iter().find(|r| r.id == mac_id).unwrap();
+        assert_eq!(m.user_turns, 2, "the Mac's newer copy");
+        assert_eq!(rows[0].id, mac_id, "newest use first");
+        assert_eq!(rows[1].id, phone_id, "then the phone's, by its last send");
     }
 
     /// Item 275 on the server: the Mac's no-project chats, mirrored, list

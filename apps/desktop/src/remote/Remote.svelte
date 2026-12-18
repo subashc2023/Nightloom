@@ -187,7 +187,7 @@
   import HapticOver from "./HapticOver.svelte";
   import P2Icon from "./P2Icon.svelte";
   import HomeSources from "./HomeSources.svelte";
-  import { chipGroups, dockBadges, groupChats, loadShell, projectHue, relWhen, saveShell, treeGroups, type PhoneTab } from "./phoneShell";
+  import { chipGroups, dockBadges, drawerGroups, groupChats, loadShell, projectHue, relWhen, saveShell, treeGroups, type PhoneTab } from "./phoneShell";
   import { hapticsOn, setHaptics } from "./haptics";
   // Item 800: saved prompts after a `/` in the chat's, an aside's and a job's box.
   import { promptBox, setPhonePrompts } from "./promptBox";
@@ -257,7 +257,7 @@
   import { UNFILED, lastActive as chatWhen, projectSummaries, recentRows } from "./recents";
   import ProjectsSheet from "./ProjectsSheet.svelte";
   // Item 572 (Filament IV stage 11): the phone's own look, the context dial.
-  import { applyLook, cacheLeft, contextLine, hostLook, kTokens, loadLook, saveLook, type ContextLine, type Look } from "./look";
+  import { applyLook, cacheLeft, contextLine, hostLook, kTokens, loadCtxLimits, loadLook, saveCtxLimits, saveLook, type ContextLine, type Look } from "./look";
   // Wave O: the cache chip's price and tooltip, as the Mac's.
   import { newestReply, phoneCache } from "./cacheChip";
   import { phoneCarryTokens } from "../lib/asideCarry";
@@ -1034,25 +1034,37 @@
     if (chipTip) chipTipTimer = setTimeout(() => (chipTip = false), 5000);
   }
   /** The window size, once the Context sheet has read it for this chat
-   *  (`view.context_limit`); the phone has no other source (blocker 1781). */
-  let ctxLimits = $state<Record<string, number>>({});
+   *  (`view.context_limit`); the phone has no other source (blocker 1781).
+   *  Item 1352 (17): kept on this phone, so the strip has it from a chat's first paint after a reload. */
+  let ctxLimits = $state<Record<string, number>>(loadCtxLimits());
+  $effect(() => saveCtxLimits(ctxLimits));
   /**
    * Item 1352 (8): the window was learnt only when the Context sheet itself had been opened, so "Context & plan"
    * read "26k / ?" over an empty ring. The dials (and the header's dial) ask the host's context page for it, once
    * per chat, quietly.
    */
+  /** Chats whose window was read in this page's life: a kept window (1352, 17) is still read once, as the model may
+   *  have changed since. */
+  const ctxAsked = new Set<string>();
   async function learnLimit() {
     const id = chatId;
-    if (!id || !chatClient || ctxLimits[id]) return;
+    if (!id || !chatClient || ctxAsked.has(id)) return;
+    ctxAsked.add(id);
     try {
       const got = await chatClient.context(id, chatProject);
       const n = got.view?.context_limit;
       if (n) ctxLimits = { ...ctxLimits, [id]: n };
     } catch {
-      // The line stays "/ ?" until a read answers.
+      // The line stays "/ ?" until a read answers; the next open asks again.
+      ctxAsked.delete(id);
     }
   }
   const ctxLimit = $derived(chatId ? (ctxLimits[chatId] ?? null) : null);
+  // Item 1352 (17): the window is read when a chat opens (~~only when the dials opened~~), so the strip says
+  // "of 1M" without a tap; once per chat (`learnLimit` returns when it is known).
+  $effect(() => {
+    if (chatId && chatClient && link === "online") untrack(() => void learnLimit());
+  });
   /** The model of the newest reply, for the composer's model button. */
   const lastModel = $derived.by(() => {
     for (let i = rows.length - 1; i >= 0; i--) {
@@ -5915,7 +5927,8 @@
               </span>
             </div>
           {/if}
-          {#each tree as g, gi (g.pid)}
+          <!-- Item 1352 (13): busiest first, as the chips and the Projects page; empty projects last. -->
+          {#each drawerGroups(tree) as g, gi (g.pid)}
             <div class="p2-tg" style:--d="{gi * 0.08}s">
               <div class="p2-tg-h">
                 <span class="p2-pdot p2-tg-dot {g.pid === UNFILED ? 'k-dim' : `p2-h${g.hue}`}" aria-hidden="true"></span>
@@ -6000,6 +6013,8 @@
           host={remote.host}
           onclose={() => (contextOn = false)}
           onlimit={(n) => (ctxLimits = { ...ctxLimits, [chatId!]: n })}
+          used={ctxLine.used !== null ? { tokens: ctxLine.used, estimated: !!ctxLine.estimated } : null}
+          limit={ctxLimit}
         />
         </div>
       {/key}

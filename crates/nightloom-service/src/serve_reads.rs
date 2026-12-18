@@ -972,6 +972,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn search_on_away_reads_the_newer_copy_of_a_chat_both_sides_hold() {
+        // Item 1352 issue 16's class: with the mirror first, a chat he went
+        // on with on the phone was searched in the Mac's older copy, so a
+        // word from his new sends was not found.
+        let home = scratch();
+        let registry = Registry::load_from(home.join("projects.json"));
+        let layout = crate::sync::Layout::new(&home);
+        let mirror = layout.unfiled_sessions();
+        std::fs::create_dir_all(&mirror).unwrap();
+        let p = places(&home, &registry, None);
+        let own = p.this_dir();
+        std::fs::create_dir_all(&own).unwrap();
+        let mut s = Session::start(own.clone(), ChatMode::Normal, ChatKind::Build).unwrap();
+        s.record_user("an old line");
+        let log = s.log_path().unwrap().to_path_buf();
+        std::fs::copy(&log, mirror.join(log.file_name().unwrap())).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        s.record_user("a zanzibar line sent from the phone");
+        drop(s);
+        let mut p = p;
+        p.mirror = Some(layout);
+        let found = search(p, "zanzibar", SearchScope::This).await.unwrap();
+        assert_eq!(found.chats, 1, "{found:?}");
+    }
+
+    #[tokio::test]
     async fn search_finds_a_word_in_a_fixture_log_and_running_names_its_chat() {
         let home = scratch();
         let mut registry = Registry::load_from(home.join("projects.json"));

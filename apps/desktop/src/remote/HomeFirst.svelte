@@ -649,6 +649,10 @@
   function typedTell() {
     saveDraft(tellKey, tell);
   }
+  /** Item 1352 issue 18 (audit pass 2, p2-03-home-watching.png): on a host without Home (Away) the box was a dead
+   *  composer — ~300 px he could type into and never send. Shown only where Home can take it, or while that is not
+   *  known yet (reading, or a failed read), or while it holds his words (a draft is never hidden from him). */
+  const tellShown = $derived(!!homeTarget(home) || (feed === null && (loading || problem !== null)) || tell.trim() !== "");
   // The phone's view in focus (its stage's tab), told to the Mac just before a Tell Home message so Home reads where
   // he typed from (846 §7 step 3). Best-effort: an older Mac or the away server sends the words without it.
   let stageWhere = $state({ view: "watch", task: "" });
@@ -978,7 +982,8 @@
   <div class="p2-eb">Home's desk</div>
   <HomeStage {client} {home} {scan} needs={total} {fil} bind:this={stageRef} tick={bump} bind:watching bind:where={stageWhere} onopen={(c, p) => onopen(c, p)} {onnote} />
 
-  <!-- 5. Tell Home: the box stays, under everything (item 1048: under Home's stage). -->
+  <!-- 5. Tell Home: the box stays, under everything (item 1048: under Home's stage); none where Home is not set up (1352, 18). -->
+  {#if tellShown}
   <div class="h-sec tell" data-home-section="tell">
     <label class="h-tell-label" for="h-tell">Tell Home…</label>
     <textarea id="h-tell" class="p2-g" rows="2" bind:value={tell} oninput={typedTell} placeholder="Check why CI is red in Nightloom" data-home-tell></textarea>
@@ -988,6 +993,7 @@
       <HapticTap class="p2-a {tellBusy || !tell.trim() || !homeTarget(home) ? 'off' : ''}" disabled={tellBusy || !tell.trim() || !homeTarget(home)} onpress={sendTell}>Send</HapticTap>
     </div>
   </div>
+  {/if}
   {#if !ondock}
   <button class="h-row link jobs" onclick={onjobs} data-home-jobs>
     <span class="h-row-top">
