@@ -113,6 +113,7 @@
     type ExtraOp,
     type Try,
   } from "./client";
+  import { loadCardDrafts, saveCardDrafts } from "./cardDrafts";
   import { renderMarkdown } from "../lib/markdown";
   import PhoneRefCards from "./PhoneRefCards.svelte";
   import { installDraftEmails } from "../lib/draftEmails.svelte"; // Item 1259: the email draft card
@@ -4626,7 +4627,7 @@
   }
 
   // ---- the cards --------------------------------------------------------------
-  let notes = $state<Record<string, string>>({});
+  let notes = $state<Record<string, string>>(loadCardDrafts().notes);
   // Item 766: the secret card's value is the card's own (`SecretAsk`); kept
   // on the chat's host, then a bare Allow.
   async function useSecret(req: ApprovalRequest, name: string, value: string, keepAt: string | null = null): Promise<string | null> {
@@ -4666,10 +4667,24 @@
       store: (itemId, field, alwaysFor) => via.bitwardenStore(req.chat ?? chatId ?? "", name, itemId, field, alwaysFor),
     };
   }
-  let picks = $state<Record<string, Record<number, string[]>>>({});
-  let others = $state<Record<string, Record<number, string>>>({});
+  // Item 1354: the cards' typed words and picks come back after a reload or relaunch (`cardDrafts.ts`).
+  const keptCards = loadCardDrafts();
+  let picks = $state<Record<string, Record<number, string[]>>>(keptCards.picks);
+  let others = $state<Record<string, Record<number, string>>>(keptCards.others);
   // Item 712: his comment on each option, by call, question, label.
-  let optNotes = $state<Record<string, Record<number, Record<string, string>>>>({});
+  let optNotes = $state<Record<string, Record<number, Record<string, string>>>>(keptCards.optNotes);
+  $effect(() => {
+    // Read deeply (bind:value writes into `notes` in place), then written as he types.
+    const d = $state.snapshot({ notes, others, optNotes, picks });
+    saveCardDrafts(d);
+  });
+  /** Item 1354: an answer that went drops its card's kept words. */
+  function forgetCard(id: string): void {
+    if (id in notes) delete notes[id];
+    if (id in others) others = Object.fromEntries(Object.entries(others).filter(([k]) => k !== id));
+    if (id in optNotes) optNotes = Object.fromEntries(Object.entries(optNotes).filter(([k]) => k !== id));
+    if (id in picks) picks = Object.fromEntries(Object.entries(picks).filter(([k]) => k !== id));
+  }
   let planThen = $state<Record<string, "ask" | "auto">>({});
 
   async function answer(
@@ -4696,6 +4711,8 @@
     else if (otherState) otherState = { ...otherState, pending: otherState.pending.filter((p) => p.id !== req.id) };
     try {
       await via.approve({ id: req.id, name: req.name, decision, reason, answer: answerPayload, then });
+      // Item 1354: answered — its kept words are done with (set aside asks again, so they stay).
+      if (decision !== "later") forgetCard(req.id);
       // Item 743: set aside is remembered until the same call is answered.
       const chat = chatId ?? "";
       const key = asideKey(req.name, req.input);
