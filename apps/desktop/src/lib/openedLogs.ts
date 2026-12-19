@@ -41,7 +41,20 @@ export async function readOpened(id: string): Promise<SessionEvent[]> {
   return events;
 }
 
-/** Drop what is kept (one chat, or all): for the tests. */
+/**
+ * Item 1360: the chats whose tabs just closed (same project, gone from the strip) — their logs are let go now rather
+ * than when eight others push them out: a long chat's parsed log is many MB of the page's ~1 GB.
+ */
+export function closedChats(before: ReadonlySet<string>, after: ReadonlySet<string>): string[] {
+  return [...before].filter((id) => !after.has(id));
+}
+
+/** How many logs are kept now (tests, the efficiency check). */
+export function keptCount(): number {
+  return kept.size;
+}
+
+/** Drop what is kept (one chat, or all): for the tests, and a closed tab's chat (1360). */
 export function forgetOpened(id?: string): void {
   if (id === undefined) kept.clear();
   else kept.delete(id);

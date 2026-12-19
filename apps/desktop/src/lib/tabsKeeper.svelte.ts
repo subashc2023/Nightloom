@@ -10,8 +10,11 @@
 import { untrack } from "svelte";
 import { app, flushNewProject, flushTabs } from "./state.svelte";
 import { term } from "./terminal.svelte";
+import { closedChats, forgetOpened } from "./openedLogs";
 
 const SAVE_DELAY_MS = 250;
+let lastProject: string | null = null;
+let lastChats: ReadonlySet<string> = new Set();
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 function flush(): void {
@@ -37,6 +40,16 @@ if (typeof window !== "undefined") {
         for (const t of p.tabs) void JSON.stringify(t.content);
       }
       for (const s of term.shells) void s.pane;
+      // Item 1360: a chat whose tab closed (same project) lets its kept log go.
+      const chats = new Set<string>();
+      for (const p of ws.panes)
+        for (const t of p.tabs) if (t.content.kind === "chat" && t.content.session) chats.add(t.content.session);
+      const proj = app.project?.id ?? null;
+      untrack(() => {
+        if (proj === lastProject) for (const id of closedChats(lastChats, chats)) forgetOpened(id);
+        lastProject = proj;
+        lastChats = chats;
+      });
       // Item 1219: the side panel's aside is kept with the tabs.
       void app.asidePanel;
       void app.asidePanelThread;
