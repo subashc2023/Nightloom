@@ -264,10 +264,16 @@ pub enum AtSend {
 /// Item 1355: the rule at his send. A ready summary is swapped in while
 /// his auto-compact switch is on, the chat is over [`SWAP_AT`] and he has
 /// not said "Not now" — a send is never a decline.
-pub fn at_send(s: &Stretch, on: bool, summary: Summary) -> AtSend {
+///
+/// Item 1362: never while a turn runs in the chat (`busy`). The swap would
+/// wait on the chat's lock for the whole turn — holding his send — and the
+/// summary, made before that turn, would leave its replies out; it is
+/// dropped instead, and the first idle after the turn makes a fresh one.
+pub fn at_send(s: &Stretch, on: bool, summary: Summary, busy: bool) -> AtSend {
     match summary {
         Summary::None => AtSend::Nothing,
         Summary::Making => AtSend::Cancel,
+        Summary::Ready if busy => AtSend::Cancel,
         Summary::Ready if on && !s.declined && s.context >= SWAP_AT => AtSend::Swap,
         Summary::Ready => AtSend::Cancel,
     }
@@ -492,14 +498,17 @@ mod tests {
         let mut s = Stretch::default();
         s.replied(0, 271_000, FLOOR, None);
         talk(&mut s, MIN, 5, 271_000);
-        assert_eq!(at_send(&s, true, Summary::Ready), AtSend::Swap);
+        assert_eq!(at_send(&s, true, Summary::Ready, false), AtSend::Swap);
+        // Item 1362: a turn running in the chat — dropped, never waited on
+        // (the turn would hold his send and leave the summary stale).
+        assert_eq!(at_send(&s, true, Summary::Ready, true), AtSend::Cancel);
         // One being made no longer matches the chat: dropped, made again.
-        assert_eq!(at_send(&s, true, Summary::Making), AtSend::Cancel);
-        assert_eq!(at_send(&s, true, Summary::None), AtSend::Nothing);
+        assert_eq!(at_send(&s, true, Summary::Making, false), AtSend::Cancel);
+        assert_eq!(at_send(&s, true, Summary::None, false), AtSend::Nothing);
         // His switch off, or his "Not now": no swap.
-        assert_eq!(at_send(&s, false, Summary::Ready), AtSend::Cancel);
+        assert_eq!(at_send(&s, false, Summary::Ready, false), AtSend::Cancel);
         s.declined = true;
-        assert_eq!(at_send(&s, true, Summary::Ready), AtSend::Cancel);
+        assert_eq!(at_send(&s, true, Summary::Ready, false), AtSend::Cancel);
         assert_eq!(decide(&s, &facts(271_000)), Step::No(Why::Declined));
     }
 

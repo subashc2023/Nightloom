@@ -560,7 +560,8 @@ async fn swap(
 /// swapped chat. Whether it went in; on failure (the chat moved another
 /// way) the message goes on the full chat and the next idle makes a new
 /// summary. A summary still being made is left to [`sent`], which
-/// cancels it.
+/// cancels it; so is a ready one while a turn runs in the chat (item 1362:
+/// never waited on — the first idle after the turn makes a fresh one).
 pub async fn swap_at_send(app: &AppHandle, state: &crate::AppState, key: &str) -> bool {
     let Some(busy) = app.try_state::<Busy>() else {
         return false;
@@ -568,6 +569,9 @@ pub async fn swap_at_send(app: &AppHandle, state: &crate::AppState, key: &str) -
     let on = nightloom_service::auto_compact::load_default(
         nightloom_service::project::config_dir().as_deref(),
     );
+    // Item 1362: a turn holds the chat's log for its length; the swap would
+    // wait on it (holding this send) and then find the log moved.
+    let running = state.chats.running().iter().any(|c| c == key);
     let taken = {
         let mut inner = busy.guard();
         let summary = match inner.jobs.get(key) {
@@ -576,7 +580,7 @@ pub async fn swap_at_send(app: &AppHandle, state: &crate::AppState, key: &str) -
             Some(Job::Ready { .. }) => rule::Summary::Ready,
         };
         let s = inner.stretches.get(key).cloned().unwrap_or_default();
-        if rule::at_send(&s, on, summary) != rule::AtSend::Swap {
+        if rule::at_send(&s, on, summary, running) != rule::AtSend::Swap {
             return false;
         }
         inner.jobs.remove(key)
