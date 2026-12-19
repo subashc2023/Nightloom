@@ -244,6 +244,12 @@ pub(crate) async fn send_agent(
         Some(id) => chat_target(&state, id, project.as_deref()).await?,
         None => state.chats.target(),
     };
+    // Item 1355: a busy-stretch summary that is ready goes in first, so this
+    // message goes out on the swapped chat, as after his Compact — before
+    // the agent's lock and the chat's, which the swap takes.
+    if let Some(id) = target.id() {
+        crate::busy_stretch::swap_at_send(&app, &state, id).await;
+    }
     let active_project = state
         .workspaces
         .lock()

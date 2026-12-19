@@ -184,6 +184,8 @@ export interface CompactEvent {
   stage: CompactState["stage"];
   message: string;
   trigger?: api.CompactTrigger;
+  /** Item 1355: a busy-stretch summary swapped in at his send (its toast carries Undo for that turn). */
+  at_send?: boolean;
 }
 
 /** Item 1063: the window's one extra reader of every event (`autoCompact.svelte.ts`: reload + toast). */

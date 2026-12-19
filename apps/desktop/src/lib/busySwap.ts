@@ -39,7 +39,8 @@ function k(tokens: number): string {
 
 /** The card's title: where the chat is and what the click does. */
 export function swapTitle(f: BusyFigures, aside = false): string {
-  return `${aside ? "Aside" : "Chat"} at ${k(f.context)}, ${f.sends} sends this stretch — a summary is ready`;
+  // Item 1355: the swap no longer waits on this card — his next message goes out on the summary.
+  return `${aside ? "Aside" : "Chat"} at ${k(f.context)}, ${f.sends} sends this stretch — your next message continues from a summary`;
 }
 
 /** The card's figures, one short line: the saving first. */
@@ -56,14 +57,20 @@ export function swapTip(f: BusyFigures): string {
 }
 
 /** The accept button's tooltip. */
-export const SWAP_GO_TIP = "Swap in place, as Compact does\nUndo is on the divider; your draft stays";
+export const SWAP_GO_TIP = "Swap now, as Compact does (your next message would)\nUndo is on the divider; your draft stays";
 /** The dismiss button's tooltip. */
-export const SWAP_NOT_NOW_TIP = "Keep the full chat\nNo new offer until a new stretch";
+export const SWAP_NOT_NOW_TIP = "Keep the full chat\nNo swap until a new stretch";
 
 /** What the window says when a busy-stretch swap went in (the open chat's names where Undo is). */
 export function swapDoneToast(chatTitle: string | null): string {
   if (chatTitle === null) return "Continued from the summary — Undo is on the divider";
   return `“${chatTitle}” continued from the summary — Undo is on its divider`;
+}
+
+/** Item 1355: the toast when his send swapped the summary in (its Undo takes the chat back to the full one). */
+export function swapAtSendToast(chatTitle: string | null): string {
+  if (chatTitle === null) return "Your message went out on the summary (chat over 250k) — Undo goes back to the full chat";
+  return `“${chatTitle}”: your message went out on the summary (over 250k) — Undo goes back to the full chat`;
 }
 
 /** Hold the card's place while a click is in flight, so a second click does nothing. */

@@ -16,7 +16,7 @@ const f: BusyFigures = {
 
 describe("item 1271: the busy-stretch card's words", () => {
   it("names the size, the sends, the saving and the pay-back", () => {
-    expect(swapTitle(f)).toBe("Chat at 262k, 5 sends this stretch — a summary is ready");
+    expect(swapTitle(f)).toBe("Chat at 262k, 5 sends this stretch — your next message continues from a summary");
     expect(swapTitle(f, true)).toMatch(/^Aside at 262k/);
     expect(swapDetail(f)).toBe("saves ≈ $0.12/send · pays back in 4 sends");
     expect(swapDetail({ ...f, payback_sends: 1 })).toBe("saves ≈ $0.12/send · pays back next send");

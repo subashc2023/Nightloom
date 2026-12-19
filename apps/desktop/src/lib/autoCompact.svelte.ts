@@ -44,10 +44,12 @@ export function startAutoCompactNotices(): void {
       // Another chat than the open one is named (its title, cut to ~40 characters).
       const open = e.chat === app.activeSessionId;
       const meta = open ? null : app.sessions.find((s) => s.id === e.chat);
-      const n = autoCompactNotice(e.stage, e.trigger, open ? null : chatName(meta?.title, meta?.first_user));
+      const n = autoCompactNotice(e.stage, e.trigger, open ? null : chatName(meta?.title, meta?.first_user), e.at_send === true);
       if (!n) return;
       if (n.reload) void reloadChat(e.chat).catch(() => {});
-      addToast(n.toast);
+      // Item 1355: the swap at his send — Undo for that turn, on the toast (the divider has it too once drawn).
+      if (n.undo) addToast(n.toast, { label: "Undo", run: () => void undoAfterReply(e.chat) }, UNDO_TOAST_MS);
+      else addToast(n.toast);
     });
     // Item 1113 (d): an Undo brings the full chat back, and its reading
     // with it: the card returns if that is past the mark (read as a rewind
@@ -73,11 +75,11 @@ async function listenAsideCompact(): Promise<void> {
   if (asideListening) return;
   asideListening = true;
   try {
-    await listen<{ chat: string; thread: string; stage: string; title?: string | null; trigger?: string | null }>("aside-compact", (e) => {
-      const { chat, thread, stage, title, trigger } = e.payload;
+    await listen<{ chat: string; thread: string; stage: string; title?: string | null; trigger?: string | null; at_send?: boolean }>("aside-compact", (e) => {
+      const { chat, thread, stage, title, trigger, at_send } = e.payload;
       // Item 1297 (#7): the thread draws its compaction's divider and Summary — re-read it.
       void loadAsideCompact(chat, thread);
-      const toast = asideCompactToast(stage, title, trigger);
+      const toast = asideCompactToast(stage, title, trigger, at_send === true);
       if (!toast) return;
       addToast(toast, {
         label: "Undo",
@@ -87,6 +89,33 @@ async function listenAsideCompact(): Promise<void> {
   } catch {
     asideListening = false; // no Tauri (a test page): try again at the next start
   }
+}
+
+/** Item 1355: how long the swap-at-send toast (with its Undo) stays — the length of a typical reply. */
+export const UNDO_TOAST_MS = 60_000;
+
+/** Item 1355: how long an Undo pressed during the reply waits for it to end. */
+export const UNDO_WAIT_MS = 30 * 60_000;
+
+/**
+ * Item 1355: the swap-at-send toast's Undo. The reply that went out on the summary is running as he presses it; the
+ * chat's Undo cannot run under a reply (Rust refuses it), so it waits for the reply's end, says so, then goes in
+ * through the divider's own path. Another chat than the open one is undone at once (its reply's state is not here).
+ */
+export async function undoAfterReply(chat: string, poll = 500): Promise<boolean> {
+  if (app.activeSessionId === chat && app.busy) {
+    addToast("Undo goes in when this reply ends — the reply on the summary stays out of the full chat");
+    let waited = 0;
+    while (app.activeSessionId === chat && app.busy && waited < UNDO_WAIT_MS) {
+      await new Promise((r) => setTimeout(r, poll));
+      waited += poll;
+    }
+    if (app.activeSessionId === chat && app.busy) {
+      addToast("Not undone: the reply is still running — Undo is on the divider");
+      return false;
+    }
+  }
+  return undoFromDivider(chat, app.project?.id ?? null);
 }
 
 /** Undo from a compaction's divider: the rail's path, then the chat re-read. */

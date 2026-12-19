@@ -40,6 +40,10 @@ struct CompactEvent {
     /// Item 1063: `click`, `auto-cold` or `fly` — the window reloads the
     /// chat and shows its notice for an automatic one.
     trigger: String,
+    /// Item 1355: a busy-stretch summary swapped in at his send (the
+    /// window's toast then carries Undo for that turn).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    at_send: bool,
 }
 
 fn tell(
@@ -56,6 +60,21 @@ fn tell(
             stage,
             message: message.into(),
             trigger: trigger.to_string(),
+            at_send: false,
+        },
+    );
+}
+
+/// [`tell`] for a busy-stretch swap: `at_send` when his send did it.
+fn tell_swap(app: &AppHandle, chat: &str, stage: &'static str, message: String, at_send: bool) {
+    let _ = app.emit(
+        "claude-compact",
+        CompactEvent {
+            chat: chat.to_string(),
+            stage,
+            message,
+            trigger: nightloom_service::busy_stretch::TRIGGER.to_string(),
+            at_send,
         },
     );
 }
@@ -1199,12 +1218,14 @@ pub(crate) async fn prepare_swap(
 /// His "Continue from summary": write `held` as his Compact click writes a
 /// compaction (the same files, divider and Undo), if the chat has not
 /// moved; the telemetry line and the window's event as for any compaction.
+/// `at_send`: his send did it (item 1355), not his click.
 pub(crate) async fn accept_swap(
     app: &AppHandle,
     state: &AppState,
     chat: &str,
     held: Held,
     surface: &str,
+    at_send: bool,
 ) -> Result<CompactReply, String> {
     let claim = Claim::take(chat).ok_or("This chat is already compacting")?;
     let Held {
@@ -1214,13 +1235,12 @@ pub(crate) async fn accept_swap(
         ..
     } = held;
     draft.line.surface = surface.to_string();
-    let trigger = draft.line.trigger.clone();
     let out = finish(state, chat, *ready, &mut draft).await;
     drop(claim);
     keep(draft, &out, started).await;
     match &out {
-        Ok(r) => tell(app, chat, &trigger, "done", done_message(r)),
-        Err(e) => tell(app, chat, &trigger, "failed", e.clone()),
+        Ok(r) => tell_swap(app, chat, "done", done_message(r), at_send),
+        Err(e) => tell_swap(app, chat, "failed", e.clone(), at_send),
     }
     out
 }
