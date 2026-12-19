@@ -130,6 +130,10 @@ pub fn ask(
 ) -> Verdict {
     let asked = ask_path(gate, &call.id);
     let answered = answer_path(gate, &call.id);
+    // Item 1216d review: an answer left from an earlier call of the same
+    // id (his Allow landing as that call gave up) must never answer this
+    // one before its card is shown.
+    let _ = std::fs::remove_file(&answered);
     let written = std::fs::create_dir_all(gate).is_ok()
         && serde_json::to_vec(call)
             .ok()
@@ -357,6 +361,16 @@ fn hook_engine(args: &[String]) -> String {
 /// under `--setting-sources ""`, its `allow` runs a `Write` in `-p`'s
 /// default mode, and its `deny` stops it.
 pub fn decide_hook(gate: &Path, args: &[String], stdin_json: &str) -> super::ask::HookReply {
+    decide_hook_within(gate, args, stdin_json, CARD_WAIT)
+}
+
+/// [`decide_hook`] with the card's wait as given (tests).
+pub fn decide_hook_within(
+    gate: &Path,
+    args: &[String],
+    stdin_json: &str,
+    card_wait: Duration,
+) -> super::ask::HookReply {
     let v: Value = serde_json::from_str(stdin_json).unwrap_or(Value::Null);
     let id = v
         .get("tool_use_id")
@@ -384,7 +398,7 @@ pub fn decide_hook(gate: &Path, args: &[String], stdin_json: &str) -> super::ask
         engine: hook_engine(args),
         pid: std::process::id(),
     };
-    match ask(gate, &call, POLL, CARD_WAIT, &alive, None) {
+    match ask(gate, &call, POLL, card_wait, &alive, None) {
         Verdict::Allow => super::ask::HookReply::allow(None),
         Verdict::Deny(why) => super::ask::HookReply::deny(why),
     }
@@ -533,6 +547,26 @@ mod tests {
         dead.pid = 999_999;
         std::fs::write(ask_path(&gate, "t5"), serde_json::to_vec(&dead).unwrap()).unwrap();
         assert!(pending(&chat).is_empty());
+        let _ = std::fs::remove_dir_all(&chat);
+    }
+
+    /// Item 1216d review: an Allow left behind by an earlier call of the
+    /// same id (it landed as that call gave up) never answers a new one.
+    #[test]
+    fn a_left_over_answer_never_answers_a_new_call() {
+        let chat = scratch("stale");
+        let gate = gate_for(&chat.join("forks/r.jsonl"));
+        std::fs::create_dir_all(&gate).unwrap();
+        std::fs::write(answer_path(&gate, "c1"), br#"{"decision":"allow"}"#).unwrap();
+        let v = ask(
+            &gate,
+            &call("c1"),
+            Duration::from_millis(10),
+            Duration::from_millis(200),
+            &|| true,
+            None,
+        );
+        assert_eq!(v, Verdict::Deny(UNANSWERED.into()));
         let _ = std::fs::remove_dir_all(&chat);
     }
 
