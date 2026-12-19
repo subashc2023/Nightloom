@@ -838,6 +838,9 @@
         <pre class="val">{f.value}</pre>
       </div>
     {/each}
+    {#if helper}
+      <div class="arg"><pre class="val" data-card-helper>{helperNote(helper)}</pre></div>
+    {/if}
   </div>
 
   <div class="actions">

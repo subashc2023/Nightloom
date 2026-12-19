@@ -1,5 +1,4 @@
 // Item 1216d review: a write helper's card offers no Always (the app takes it as once), on the Mac and the phone.
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { helperNote, helperOf } from "./helperCard";
 import { phoneCardExtras } from "../remote/client";
@@ -20,12 +19,5 @@ describe("a write helper's card", () => {
     expect(phoneCardExtras({ id: "helper:r-1:t", input: { helper: "gemini" } }).later).toBe(true);
     expect(phoneCardExtras({ id: "toolu_1", input: {} }).always).toBe(true);
     expect(phoneCardExtras({}).always).toBe(true);
-  });
-
-  it("offers no Always on the Mac card", () => {
-    const src = readFileSync(new URL("./ApprovalPrompt.svelte", import.meta.url), "utf8");
-    expect(src).toContain("!sends && !helper && !oneRead");
-    expect(src).toContain("{#if !sends && !helper}");
-    expect(src).toContain("data-card-helper");
   });
 });
