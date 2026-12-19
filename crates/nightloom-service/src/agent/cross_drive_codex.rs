@@ -169,9 +169,26 @@ fn failed(message: &str) -> Value {
 /// thread and the turn, put each approval on the card in `gate`, and emit
 /// `codex exec --json` lines until the turn ends.
 pub async fn drive(a: &DriveArgs, gate: &Path, alive: Alive, emit: &mut dyn FnMut(Value)) {
+    drive_within(a, gate, alive, emit, cross_gate::CARD_WAIT).await
+}
+
+/// [`drive`] with the card's wait as given (tests).
+pub async fn drive_within(
+    a: &DriveArgs,
+    gate: &Path,
+    alive: Alive,
+    emit: &mut dyn FnMut(Value),
+    card_wait: std::time::Duration,
+) {
     // His Codex MCP servers off for this process (item 1216d review finding
     // 1): an MCP tool call is neither a command nor a file change, so it
     // would never reach his card. `app-server` has no `--ignore-user-config`.
+    // Item 1216d review: an allow rule of his own (Codex's exec-policy
+    // `.rules`) would run a matching command without asking his card.
+    if let Some(why) = allow_rules(&codex_home(), &a.cwd) {
+        emit(failed(&why));
+        return;
+    }
     let off = match mcp_off(&a.binary, &a.cwd).await {
         Ok(off) => off,
         Err(why) => {
@@ -251,21 +268,26 @@ pub async fn drive(a: &DriveArgs, gate: &Path, alive: Alive, emit: &mut dyn FnMu
                     | "applyPatchApproval" => {
                         let call = st.asked(&method, &params);
                         let item = call.id.clone();
+                        let legacy = !method.starts_with("item/");
+                        // Item 1216d review: an approval that would grant
+                        // more than the card shows is refused unasked.
+                        if let Some(why) = beyond_the_card(&params, &call) {
+                            st.declined.insert(item, why.to_string());
+                            let reply =
+                                json!({ "decision": if legacy { "denied" } else { "decline" } });
+                            if client.respond(id, reply).await.is_err() {
+                                emit(failed("Codex's app-server exited mid-turn"));
+                                return;
+                            }
+                            continue;
+                        }
                         let g = gate.to_path_buf();
                         let al = alive.clone();
                         let verdict = tokio::task::spawn_blocking(move || {
-                            cross_gate::ask(
-                                &g,
-                                &call,
-                                cross_gate::POLL,
-                                cross_gate::CARD_WAIT,
-                                &|| al(),
-                                None,
-                            )
+                            cross_gate::ask(&g, &call, cross_gate::POLL, card_wait, &|| al(), None)
                         })
                         .await
                         .unwrap_or_else(|_| Verdict::Deny(cross_gate::UNANSWERED.into()));
-                        let legacy = !method.starts_with("item/");
                         match verdict {
                             Verdict::Allow => {
                                 json!({ "decision": if legacy { "approved" } else { "accept" } })
@@ -426,6 +448,83 @@ pub fn turn_params(thread: &str, cwd: &str, prompt: &str) -> Value {
         },
     })
 }
+
+/// Codex's home folder: `CODEX_HOME`, else `~/.codex`.
+fn codex_home() -> PathBuf {
+    std::env::var_os("CODEX_HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".codex")))
+        .unwrap_or_default()
+}
+
+/// Why write mode is refused when an exec-policy rules file of his says
+/// `allow` (item 1216d review): Codex runs a command such a rule matches
+/// without asking, so it would never reach his card. Looked for in
+/// `<home>/rules` and the chat folder's `.codex/rules` (inferred from
+/// Codex's rules feature; none existed on this Mac on 2026-12-18), and
+/// refused rather than read the rule language.
+pub fn allow_rules(home: &Path, cwd: &Path) -> Option<String> {
+    for dir in [home.join("rules"), cwd.join(".codex").join("rules")] {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.extension().is_some_and(|x| x == "rules")
+                && std::fs::read_to_string(&path).is_ok_and(|t| t.contains("allow"))
+            {
+                return Some(format!(
+                    "Codex has a rules file that lets commands run without asking ({}), so the \
+                     ChatGPT helper's write mode was refused: its commands could skip your card",
+                    path.display()
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// Why an approval request may not go on his card (item 1216d review),
+/// or `None` when the card shows all an allow would let run. Codex's
+/// `accept` on these grants more than the one command or change drawn:
+/// a host reached through the network (the helper's sandbox has none), input
+/// typed into a command already running (the request does not carry the
+/// input), any other request kind, or a standing write root
+/// (`grantRoot`); and a card with no command or no change would ask him
+/// to allow what it does not show. Measured fields: `codex app-server
+/// generate-json-schema`, codex-cli 0.173.0, 2026-12-18.
+pub fn beyond_the_card(params: &Value, call: &Asked) -> Option<&'static str> {
+    let set = |k: &str| params.get(k).is_some_and(|v| !v.is_null());
+    if set("networkApprovalContext") || set("proposedNetworkPolicyAmendments") {
+        return Some(REFUSED_NETWORK);
+    }
+    if params
+        .get("kind")
+        .and_then(Value::as_str)
+        .is_some_and(|k| k != "command")
+    {
+        return Some(REFUSED_KIND);
+    }
+    if set("grantRoot") {
+        return Some(REFUSED_ROOT);
+    }
+    let empty = |k: &str| match call.input.get(k) {
+        Some(Value::String(s)) => s.trim().is_empty(),
+        Some(Value::Array(a)) => a.is_empty(),
+        _ => true,
+    };
+    if (call.name == "Bash" && empty("command")) || (call.name != "Bash" && empty("changes")) {
+        return Some(REFUSED_BLANK);
+    }
+    None
+}
+
+/// What the helper's model reads for each [`beyond_the_card`] refusal.
+pub const REFUSED_NETWORK: &str = "Not run: a Nightloom helper has no network access, and the user is never asked for it. Do not try it another way; carry on without it.";
+pub const REFUSED_KIND: &str = "Not run: a Nightloom helper may only run new commands and edit files, each on the user's card; this kind of request is refused. Do not try it another way; carry on without it.";
+pub const REFUSED_ROOT: &str = "Not run: a Nightloom helper writes only inside the chat's folder, and a standing write grant is never asked for. Do not try it another way; carry on without it.";
+pub const REFUSED_BLANK: &str = "Not run: the request did not say what would run or change, so it could not be shown to the user. Do not try it another way; carry on without it.";
 
 /// One turn's state while its notifications arrive.
 #[derive(Default)]
@@ -934,6 +1033,91 @@ mod tests {
         assert!(t.done && t.is_error);
         assert!(t.error.unwrap().contains("did not start"));
         let _ = std::fs::remove_dir_all(&chat);
+    }
+
+    /// Item 1216d review: an approval that would grant more than the card
+    /// shows is refused unasked (field names: codex-cli 0.173.0's schema).
+    #[test]
+    fn an_approval_beyond_the_card_is_refused_unasked() {
+        let bash = |cmd: &str| Asked {
+            id: "i".into(),
+            name: "Bash".into(),
+            input: json!({ "command": cmd }),
+            engine: ENGINE_WORD.into(),
+            pid: 1,
+        };
+        let edit = |changes: Value| Asked {
+            id: "i".into(),
+            name: "Edit".into(),
+            input: json!({ "file_path": "a", "changes": changes }),
+            engine: ENGINE_WORD.into(),
+            pid: 1,
+        };
+        let plain = json!({"itemId": "i", "command": "touch a", "networkApprovalContext": null});
+        assert_eq!(beyond_the_card(&plain, &bash("touch a")), None);
+        let net = json!({"networkApprovalContext": {"host": "x.com", "protocol": "https"}});
+        assert_eq!(
+            beyond_the_card(&net, &bash("curl x.com")),
+            Some(REFUSED_NETWORK)
+        );
+        let amend =
+            json!({"proposedNetworkPolicyAmendments": [{"action": "allow", "host": "x.com"}]});
+        assert_eq!(
+            beyond_the_card(&amend, &bash("curl x.com")),
+            Some(REFUSED_NETWORK)
+        );
+        for kind in ["writeStdin", "humanCommand", "somethingNew"] {
+            let p = json!({ "kind": kind });
+            assert_eq!(
+                beyond_the_card(&p, &bash("cat")),
+                Some(REFUSED_KIND),
+                "{kind}"
+            );
+        }
+        assert_eq!(
+            beyond_the_card(&json!({"kind": "command"}), &bash("ls -la")),
+            None
+        );
+        let root = json!({"grantRoot": "/"});
+        let one = json!([{"path": "a", "kind": "add", "diff": "+x"}]);
+        assert_eq!(
+            beyond_the_card(&root, &edit(one.clone())),
+            Some(REFUSED_ROOT)
+        );
+        assert_eq!(beyond_the_card(&json!({}), &edit(one)), None);
+        assert_eq!(
+            beyond_the_card(&json!({}), &edit(json!([]))),
+            Some(REFUSED_BLANK)
+        );
+        assert_eq!(
+            beyond_the_card(&json!({}), &bash("  ")),
+            Some(REFUSED_BLANK)
+        );
+    }
+
+    /// Item 1216d review: an allow rule of his in Codex's exec policy
+    /// refuses write mode; none, or a rule that only forbids, does not.
+    #[test]
+    fn an_allow_rule_of_his_refuses_write_mode() {
+        let home = scratch("rules-home");
+        let cwd = scratch("rules-cwd");
+        assert_eq!(allow_rules(&home, &cwd), None, "no rules folder");
+        std::fs::create_dir_all(home.join("rules")).unwrap();
+        std::fs::write(
+            home.join("rules/a.rules"),
+            "prefix_rule(pattern=[\"rm\"], decision=\"forbidden\")\n",
+        )
+        .unwrap();
+        assert_eq!(allow_rules(&home, &cwd), None, "forbid only");
+        std::fs::create_dir_all(cwd.join(".codex/rules")).unwrap();
+        std::fs::write(
+            cwd.join(".codex/rules/b.rules"),
+            "prefix_rule(pattern=[\"git\"], decision=\"allow\")\n",
+        )
+        .unwrap();
+        assert!(allow_rules(&home, &cwd).is_some_and(|w| w.contains("b.rules")));
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&cwd);
     }
 
     #[test]
