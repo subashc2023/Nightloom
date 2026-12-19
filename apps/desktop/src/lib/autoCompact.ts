@@ -35,7 +35,9 @@ export function autoCompactNotice(
   if (trigger === "after-reply") {
     const name = chatTitle === null ? "" : `“${shortTitle(chatTitle)}” `;
     if (stage === "done") return { reload: true, toast: `${name}compacted after the reply ended — the next message starts from the summary` };
-    if (stage === "failed" && message && !message.includes("you cancelled")) return { reload: false, toast: `${name}compact after the reply did not happen: ${message}` };
+    // A send that won the race at the turn's end fails that try only — Rust waits again (and says so if it gives up).
+    const raced = !!message && (message.startsWith("A reply is running in this chat") || message.startsWith("A message went in while compacting"));
+    if (stage === "failed" && message && !message.includes("you cancelled") && !raced) return { reload: false, toast: `${name}compact after the reply did not happen: ${message}` };
     return null;
   }
   const t = triggerOf(trigger);

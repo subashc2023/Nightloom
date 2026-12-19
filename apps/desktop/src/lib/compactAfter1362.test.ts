@@ -89,6 +89,14 @@ describe("item 1362: Compact while a reply (or its background step) runs", () =>
       /did not happen: the summary came back short/,
     );
     expect(autoCompactNotice("failed", "after-reply", null, false, "Not compacted — you cancelled it")).toBeNull();
+    // A send won the race at the turn's end: that try failed, Rust waits again — no "did not happen" toast.
+    expect(autoCompactNotice("failed", "after-reply", null, false, "A reply is running in this chat — compact when it ends")).toBeNull();
+    expect(
+      autoCompactNotice("failed", "after-reply", null, false, "A message went in while compacting — nothing changed; compact again"),
+    ).toBeNull();
+    expect(
+      autoCompactNotice("failed", "after-reply", null, false, "Not compacted — messages kept going in as the reply ended")?.toast,
+    ).toMatch(/messages kept going in/);
     expect(autoCompactNotice("waiting", "after-reply", null)).toBeNull();
     // His plain click still has no notice here (its own toast).
     expect(autoCompactNotice("done", "click", null)).toBeNull();

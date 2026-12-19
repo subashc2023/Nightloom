@@ -423,6 +423,13 @@ async fn wait_then_compact(
                             "Compacts when this reply ends",
                         );
                     }
+                    // The window skips a race's own `failed` (it waits
+                    // again), so the last one says why here.
+                    Err(e) if raced(&e) => {
+                        return Some(
+                            "Not compacted — messages kept going in as the reply ended".into(),
+                        );
+                    }
                     _ => return None,
                 }
             }
