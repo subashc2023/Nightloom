@@ -6,6 +6,10 @@
   import AsideCard from "./AsideCard.svelte";
   import AsidesList from "./AsidesList.svelte";
   import { cardWaits } from "./transcriptWindow.svelte";
+  import { recoverBranch, turnsAfter } from "./asideBranch";
+  import { scheduleAsideSave } from "./asides.svelte";
+  import { liveCompaction } from "./autoCompact";
+  import { viewOf } from "./fullHistory.svelte";
   import {
     CARD_GAP,
     PREFERRED_CARD_HEIGHT,
@@ -16,6 +20,7 @@
     type AsideAnchor,
     type CardBox,
     type Placement,
+    type Rect,
   } from "./asideCard";
 
   /**
@@ -66,7 +71,70 @@
    *  drawn — its card is drawn when the turn is. ~~One he moved is fixed to
    *  the window, not to the passage, and stays.~~ (struck 2026-11-16, item
    *  734: a moved card is kept from its passage and waits with it.) */
-  const waitsForTurn = (a: Aside) => cardWaits(a, drawn);
+  // Item 1359: a composer thread waits for its branch turn as a passage's waits for its passage.
+  const waitsForTurn = (a: Aside) => {
+    if (cardWaits(a, drawn)) return true;
+    const b = branchAt(a);
+    return b !== null && !drawn(b) && !underFloor(b);
+  };
+  /** Item 1359: the turn a composer thread branched at, when a turn of the chat came after it — else its home above
+   *  the composer is that same place, and it stays there. Null for a passage thread (its anchor places it). */
+  function branchAt(a: Aside): number | null {
+    if (a.anchor || a.quote) return null;
+    const b = a.branch ?? null;
+    return b !== null && turnsAfter(app.events, b) ? b : null;
+  }
+  /** Item 1359: Model's view does not draw the turns the live compaction replaced; a thread branched among them is
+   *  drawn by the summary — over the first turn drawn. */
+  function underFloor(b: number): boolean {
+    if (viewOf(session) !== "model") return false;
+    const live = liveCompaction(app.events)?.index;
+    return live != null && b <= live;
+  }
+  /** Item 1359: where a branched card hangs — the foot of its branch turn's element (the chat's own, not a card's),
+   *  or, under Model's view's floor, just above the first turn drawn. Null while neither is in the DOM. */
+  function branchRect(b: number): Rect | null {
+    const host = inner;
+    if (!host) return null;
+    const own = (sel: string) => [...host.querySelectorAll<HTMLElement>(sel)].filter((el) => !el.closest(".aside-card"));
+    if (drawn(b)) {
+      const el = own(`[data-turn="${b}"]`).pop();
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { top: r.bottom, bottom: r.bottom, left: r.left, right: r.right };
+    }
+    if (!underFloor(b)) return null;
+    const first = own("[data-turn]")[0];
+    if (!first) return null;
+    const r = first.getBoundingClientRect();
+    const y = r.top - 2 * CARD_GAP;
+    return { top: y, bottom: y, left: r.left, right: r.right };
+  }
+  // Item 1359: a composer thread from before 1359 gets its branch back from its own data (`recoverBranch`) once the
+  // open chat's log is the one on screen, and keeps it (written with the thread). A card he had dragged kept column
+  // px from the content's top, which the render window and every new turn shift: it goes home to its branch.
+  $effect(() => {
+    const events = app.events;
+    const chat = session;
+    const first = events[0];
+    if (chat === null || first?.event !== "session_created" || first.id !== chat) return;
+    let changed = false;
+    for (const a of app.asides) {
+      if (a.anchor || a.quote || a.draft) continue;
+      let b = a.branch ?? null;
+      if (b === null) {
+        b = untrack(() => recoverBranch(a, events));
+        if (b === null) continue;
+        a.branch = b;
+        changed = true;
+      }
+      if (a.moved?.from === "column" && turnsAfter(events, b)) {
+        a.moved = null;
+        changed = true;
+      }
+    }
+    if (changed) untrack(() => scheduleAsideSave());
+  });
   /** The cards drawn here: every open thread not in a tab or the panel,
    *  and not waiting for its turn to be drawn. */
   // Item 704: an empty aside made for a tab whose thread was gone holds
@@ -165,6 +233,21 @@
     for (const a of app.asides) {
       const onCard = shownIds.has(a.id);
       if (!onCard && a.id !== besideId) continue;
+      // Item 1359: a composer card under the turn it branched at, placed as a passage's card is under its passage.
+      const b = onCard ? branchAt(a) : null;
+      if (b !== null) {
+        const r = branchRect(b);
+        if (!r) continue;
+        const height = cards[a.id]?.element()?.offsetHeight ?? PREFERRED_CARD_HEIGHT;
+        tops734[a.id] = r.top - hostRect.top;
+        const p = placeCard(r, hostRect, vpRect, height, "below");
+        next[a.id] = p;
+        if (!a.moved) {
+          boxes.push({ top: p.top, left: p.left, width: p.width, height });
+          spread.push(a.id);
+        }
+        continue;
+      }
       const m = markOf(a);
       if (!m || !a.anchor) continue;
       wanted.add(a.id);
@@ -210,6 +293,7 @@
   $effect(() => {
     for (const a of app.asides) {
       void a.anchor;
+      void a.branch;
       void a.draft;
       void a.folded;
       void a.moved;
@@ -251,7 +335,7 @@
     if (a.folded) unfoldAside(a);
     // Its turn above the drawn window (item 484): drawn first, so the card
     // has its passage to sit under.
-    if (waitsForTurn(a)) await reveal(a.anchor!.turn);
+    if (waitsForTurn(a)) await reveal(a.anchor?.turn ?? a.branch!);
     await place();
     const el = cards[id]?.element();
     if (!el) return;
