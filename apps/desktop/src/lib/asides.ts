@@ -328,6 +328,8 @@ interface StoredAside {
   parent?: AsideParent;
   /** Item 1265: a pinned aside's own session, where it branched, its main-chat mark (`Aside.cli`). */
   cli?: AsideCli;
+  /** Item 1359: a composer aside's branch point, a log index (`Aside.branch`). */
+  branch?: number;
 }
 
 function storeTurn(t: AsideTurn): StoredTurn | null {
@@ -501,7 +503,14 @@ function storeAside(a: Aside): StoredAside | null {
   // Item 1265: the thread's own session and branch point, so a relaunch continues it.
   const cli = cleanCli(a.cli);
   if (cli) out.cli = cli;
+  // Item 1359: where a composer aside branched, so its card is drawn there after a relaunch.
+  if (!a.anchor && cleanBranch(a.branch) !== null) out.branch = a.branch!;
   return out;
+}
+
+/** Item 1359: a stored branch point — a log index, or none. */
+export function cleanBranch(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
 }
 
 /** Item 1220: a stored `parent` read back (or written): a label and a non-empty chain of carries, each with a label,
@@ -729,7 +738,8 @@ function loadAside(v: unknown): Aside | null {
     if (typeof a.rewoundAt === "number" && Number.isInteger(a.rewoundAt) && a.rewoundAt > 0) x.rewoundAt = a.rewoundAt;
     // Item 734: where he moved the card; one kept from a passage needs it.
     const moved = cleanMoved(a.moved);
-    if (moved && (moved.from === "column" || anchor)) x.moved = moved;
+    // Item 1359: or from a composer aside's branch turn (its "passage" is that turn's foot).
+    if (moved && (moved.from === "column" || anchor || cleanBranch(a.branch) !== null)) x.moved = moved;
     // Item 1055: the size he gave the card.
     const size = cleanSize(a.size);
     if (size) x.size = size;
@@ -747,6 +757,9 @@ function loadAside(v: unknown): Aside | null {
     // Item 1265: the pinned thread's own session and branch point.
     const cli = cleanCli(a.cli);
     if (cli) x.cli = cli;
+    // Item 1359: a composer aside's branch point.
+    const branch = anchor ? null : cleanBranch(a.branch);
+    if (branch !== null) x.branch = branch;
     return x;
   };
   if (a.draft === true) {

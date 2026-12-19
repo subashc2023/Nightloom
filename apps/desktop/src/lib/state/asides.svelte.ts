@@ -20,6 +20,7 @@ import { pdfFileName, pdfRoute } from "../attachKinds";
 import type { Attachment, AsidePinOut, AsidePinRequest, AsideResult, AsideSendOptions, SessionEvent, TurnEvent } from "../types";
 import { chatChoice } from "./connection.svelte";
 import { mainReplies, updatesBlock, updatesSince, withUpdates } from "../asideUpdates";
+import { branchTurn } from "../asideBranch";
 import { carriedExchanges, endedEmpty, possiblyUnheard } from "../asideStopped";
 import { deliveredNotice } from "../midTurn";
 import { type Segment, app, closeThinking, applyToSegments, chatNameFor } from "../state.svelte";
@@ -230,6 +231,11 @@ export interface Aside {
    *  aside, which has no passage; the card then sits above the composer
    *  (blocker 225). */
   anchor: AsideAnchor | null;
+  /** Item 1359: a composer aside's branch point — the log index of the chat's turn it was first asked after (its
+   *  last finished reply then), so its card is drawn under that turn in every state, not at the chat's foot
+   *  (`asideBranch.ts`). Absent for a passage aside (its `anchor` is its place) and for one asked in an empty chat.
+   *  Written with the thread. */
+  branch?: number | null;
   /** ~~Where he moved the floating card, in window px (backlog 156): kept
    *  while the thread is open, never saved — a relaunch puts the card back
    *  under its passage.~~ (struck 2026-11-16, item 734: in window px the
@@ -611,6 +617,12 @@ export async function askAside(
     // Item 1265: an aside of an aside starts where its parent stands — its session, its main-chat mark.
     if (ask.parent?.cli?.session) thread.cli = branchCli(ask.parent);
     ask.onOpen?.(thread);
+  }
+  // Item 1359: a composer thread's first question fixes where it branched, so its card stays under that turn.
+  if (!thread.quote && !thread.anchor && thread.branch == null) {
+    const at = hev ?? (host.open ? { events: app.events, busy: app.busy } : null);
+    const b = at ? branchTurn(at.events, at.busy) : null;
+    if (b !== null) thread.branch = b;
   }
   if (pin) {
     const cli = (thread.cli ??= {});

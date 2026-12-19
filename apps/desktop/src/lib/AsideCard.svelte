@@ -339,7 +339,7 @@
         done.width,
         { left: f.left, top: f.top, width: f.width, height: f.height },
         { top: v.top, bottom: v.bottom },
-        a.anchor ? passageTop : null,
+        a.anchor || a.branch != null ? passageTop : null,
       );
     } else if (a.moved) a.moved = { ...a.moved, width: Math.round(done.width) };
   }
@@ -410,7 +410,7 @@
         width,
         { left: f.left, top: f.top, width: f.width, height: f.height },
         { top: v.top, bottom: v.bottom },
-        a.anchor ? passageTop : null,
+        a.anchor || a.branch != null ? passageTop : null,
       );
       return;
     }
