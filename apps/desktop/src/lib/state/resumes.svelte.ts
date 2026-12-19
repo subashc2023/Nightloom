@@ -4,7 +4,7 @@ import { clearAwaySent, extractStartPrompt, handoff, markUnattended, noteSystemI
 import { handoffChildren } from "../chatList";
 import { chatName, notifyTurnEnd } from "../notify";
 import { limitPauseFrom, resumeDelayMs, resumeMessage, type LimitPause } from "../limit";
-import { askedResume, asideResumeKey, dueResumes, extractContinue, limitResumeTime, nextResumeAt, readResumes, RESUMES_KEY, writeResumes, type ChatResume } from "../chatResume";
+import { askedResume, asideResumeKey, dueResumes, extractContinue, keepAskedTime, limitResumeTime, nextResumeAt, readResumes, RESUMES_KEY, writeResumes, type ChatResume } from "../chatResume";
 import { liveHost } from "../browse";
 import type { AgentTurnResult, AsideResult, SessionEvent, Usage } from "../types";
 import { chatHome, asideAsking, asideChatOf, asideHost, asideStash, followUpAside, type Aside, type AsideHost } from "./asides.svelte";
@@ -69,6 +69,12 @@ const resumeWent = new Map<string, number>();
 const resuming = new Set<string>();
 /** The pending chat's key: a pause with no chat id yet. */
 const NO_CHAT = "";
+
+/** Item 1363: the log's word for what a new ask did to a waiting one. */
+function askedHow(prev: ChatResume | undefined, now: ChatResume): string {
+  if (!prev || prev.why !== "asked" || prev.at === null) return "";
+  return prev.at === now.at ? " kept" : ` moved from ${new Date(prev.at).toISOString()}`;
+}
 
 function resumeLog(text: string): void {
   void api.scheduleLog(`resume ${text}`).catch(() => {});
@@ -152,8 +158,12 @@ export function noteTurnLimit(
     const prompt = chat && !res.is_error && reply ? extractStartPrompt(reply) : null;
     const ask = chat && !res.is_error && reply && !prompt ? extractContinue(reply) : null;
     if (chat && ask) {
-      resumes[key] = askedResume(chat, home, ask, app.planUsage, Date.now());
-      resumeLog(`asked ${key.slice(0, 8)} at=${new Date(resumes[key].at as number).toISOString()} (${ask.at})`);
+      // Item 1363: a reply repeating the waiting ask keeps its time (never back to "+50m" from now); another time
+      // moves it, and its card says so.
+      const now = Date.now();
+      const prev = resumes[key];
+      resumes[key] = keepAskedTime(prev, askedResume(chat, home, ask, app.planUsage, now), now);
+      resumeLog(`asked ${key.slice(0, 8)} at=${new Date(resumes[key].at as number).toISOString()} (${ask.at})${askedHow(prev, resumes[key])}`);
       if (app.connection?.engine === "claude-code") void api.reserveChatAgent(chat, true).catch(() => {});
       armResumes();
       return;
@@ -410,10 +420,13 @@ export function noteAsideTurnEnd(
   }
   const ask = ended && !ended.is_error && ended.answer ? extractContinue(ended.answer) : null;
   if (ask) {
-    const r = askedResume(key, home, ask, app.planUsage, Date.now());
+    const now = Date.now();
+    const prev = resumes[key];
+    // Item 1363: as a chat's — a repeated ask keeps the thread's time.
+    const r = keepAskedTime(prev, askedResume(key, home, ask, app.planUsage, now), now);
     if (r.pause) r.pause.text = ask.text ? `This aside asked Nightloom to continue it then: ${ask.text}` : "This aside asked Nightloom to continue it then.";
     resumes[key] = { ...r, aside: { chat, uid } };
-    resumeLog(`asked ${key.slice(0, 14)} chat=${chat?.slice(0, 8) ?? "new"} at=${new Date(resumes[key].at as number).toISOString()} (${ask.at})`);
+    resumeLog(`asked ${key.slice(0, 14)} chat=${chat?.slice(0, 8) ?? "new"} at=${new Date(resumes[key].at as number).toISOString()} (${ask.at})${askedHow(prev, resumes[key])}`);
     keepAgent();
     armResumes();
     return;

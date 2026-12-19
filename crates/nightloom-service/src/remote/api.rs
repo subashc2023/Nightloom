@@ -202,6 +202,11 @@ pub struct LimitPause {
     /// own resume message, or none for a continue-later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sends: Option<String>,
+    /// Item 1363: a continue-later whose time a later reply moved — the
+    /// time it said before (Unix seconds; the Mac's `movedFromMs`), so the
+    /// phone's card says its reply moved it. `None`: never moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<i64>,
 }
 
 fn mac() -> String {

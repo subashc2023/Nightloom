@@ -787,6 +787,8 @@ export interface LimitPauseWire {
   /** Item 1294 (w-fr-mac's `LimitCard.sends`): the exact message Continue sends — the chat's resume entry's text (a
    *  continue-later's own continue message), which the phone cannot know otherwise. Absent with no entry. */
   sends?: string;
+  /** Item 1363: a continue-later whose time a later reply moved — the time it said before (Unix seconds). Absent: never moved. */
+  moved_from?: number;
 }
 
 /** The window's palette and pause as `remote.rs` keeps them. */
@@ -807,6 +809,7 @@ export function windowState(): { palette: string | null; look: "filament" | "cla
           resume_at: secs(app.limitResumeAt),
           paused_at: secs(p.hitAtMs),
           agents: p.agents,
+          ...(p.movedFromMs != null ? { moved_from: secs(p.movedFromMs) as number } : {}),
           ...(resumes[p.session ?? ""]?.text ? { sends: resumes[p.session ?? ""]!.text } : {}),
         }
       : null,

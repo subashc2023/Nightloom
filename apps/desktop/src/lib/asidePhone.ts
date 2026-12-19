@@ -58,6 +58,8 @@ export interface PhoneAsideLimit {
   subagents: string[];
   /** Item 1294c: those children with their agent ids — the phone's card shows the exact message Continue sends. */
   agents: StoppedAgent[];
+  /** Item 1363: a continue-later whose time a later reply moved — the time it said before. Absent: never moved. */
+  moved_from?: number;
 }
 
 export function phoneAsideFigures(t: PhoneAsideTurn | null): PhoneAsideFigures {
@@ -75,7 +77,7 @@ const secs = (ms: number | null | undefined): number | null => (ms == null ? nul
 
 /** `resumeAt`: when the Mac's own entry continues the thread (ms), if it holds one. */
 export function phoneAsideLimit(p: LimitPause, resumeAt: number | null = null): PhoneAsideLimit {
-  return { chat: p.session, resets_at: secs(p.resetsAtMs), window: p.window, text: p.text, resume_at: secs(resumeAt), paused_at: secs(p.hitAtMs), subagents: p.subagents, agents: p.agents };
+  return { chat: p.session, resets_at: secs(p.resetsAtMs), window: p.window, text: p.text, resume_at: secs(resumeAt), paused_at: secs(p.hitAtMs), subagents: p.subagents, agents: p.agents, ...(p.movedFromMs != null ? { moved_from: secs(p.movedFromMs) as number } : {}) };
 }
 
 export interface PhoneAsideStart {

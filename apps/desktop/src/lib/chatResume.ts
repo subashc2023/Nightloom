@@ -48,6 +48,9 @@ export interface ChatResume {
   pause: LimitPause | null;
   /** Why the last try did not go, in a row's words. */
   note?: string;
+  /** Item 1363: an `asked` entry's `at` as the reply wrote it (`+50m`, `reset`, `06:35`) — a later reply repeating it
+   *  keeps this entry's time ([`keepAskedTime`]). */
+  ask?: string;
   /** Item 1287: the entry is an aside thread's, not a chat's — keyed by [`asideResumeKey`] of the thread's stable
    *  `uid`, sent into that thread (its own follow-up) in its own chat (`chat`, null for New chat's). */
   aside?: AsideResumeRef;
@@ -119,6 +122,7 @@ function readPause(v: unknown, chat: string): LimitPause | null {
         }))
       : [],
     hitAtMs: typeof v.hitAtMs === "number" ? v.hitAtMs : 0,
+    ...(typeof v.movedFromMs === "number" ? { movedFromMs: v.movedFromMs } : {}),
   };
 }
 
@@ -146,6 +150,7 @@ export function readResumes(raw: string | null): Record<string, ChatResume> {
       text: v.text,
       pause: readPause(v.pause, chat),
       ...(typeof v.note === "string" ? { note: v.note } : {}),
+      ...(typeof v.ask === "string" ? { ask: v.ask } : {}),
     };
     // Item 1287: an aside's entry keeps its thread across a relaunch; one whose thread cannot be read is left out.
     if (chat.startsWith("aside:")) {
@@ -253,6 +258,7 @@ export function askedResume(
     project,
     at,
     why: "asked",
+    ask: ask.at,
     text: continueMessage(ask),
     pause: {
       session: chat,
@@ -266,4 +272,44 @@ export function askedResume(
       hitAtMs: nowMs,
     },
   };
+}
+
+// ---- Item 1363: a repeated ask keeps its time ----
+//
+// His words (backlog/1363, 2026-12-18): "it definitely restarts to fifty minutes every single time, which is bad."
+// A chat that waits often ends every reply with the same `<continue-later at="+50m">` (his Colab chat did, four
+// replies in two minutes, schedule.log 5:35–5:37 PM); a relative time read from each reply's end set a fresh
+// now + 50 min every time. Now the timer counts to the moment it was first set for: a reply repeating the ask keeps
+// that time (its newer note is taken); a reply asking a different time moves it, and the card says its reply did,
+// and from when.
+
+/** `+50m`, `+50 min`, `+50min` alike; blank is `reset`. */
+function askKey(at: string): string {
+  const a = at.trim().toLowerCase().replace(/\s+/g, "") || "reset";
+  return a.replace(/min$/, "m");
+}
+
+/** Whether two replies asked the same time. */
+export function sameAsk(a: string, b: string): boolean {
+  return askKey(a) === askKey(b);
+}
+
+/** The entry a new ask leaves when `prev` still waits: `next` (made by [`askedResume`] at `nowMs`) with `prev`'s time
+ *  when it repeats `prev`'s ask, or marked as moved (from `prev`'s time) when it asks another. Either way the card's
+ *  ring starts where the first ask set it. An entry from before this field (no `ask`) counts as repeated unless the
+ *  new time is sooner. Anything else — no `prev`, a limit pause, one he cancelled, one whose time has come — is `next`. */
+export function keepAskedTime(prev: ChatResume | undefined, next: ChatResume, nowMs: number): ChatResume {
+  if (!prev || prev.why !== "asked" || prev.at === null || prev.at <= nowMs || next.at === null || !next.pause) return next;
+  const repeated = prev.ask === undefined ? next.at >= prev.at : sameAsk(prev.ask, next.ask ?? "reset");
+  const hitAtMs = prev.pause?.hitAtMs ?? next.pause.hitAtMs;
+  if (repeated || next.at === prev.at) {
+    const movedFromMs = prev.pause?.movedFromMs;
+    return {
+      ...next,
+      at: prev.at,
+      ask: prev.ask ?? next.ask,
+      pause: { ...next.pause, resetsAtMs: prev.at - RESUME_MARGIN_MS, hitAtMs, ...(movedFromMs != null ? { movedFromMs } : {}) },
+    };
+  }
+  return { ...next, pause: { ...next.pause, hitAtMs, movedFromMs: prev.at } };
 }

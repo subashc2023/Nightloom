@@ -2225,6 +2225,7 @@ impl ServeHost {
                 why: "limit".into(),
                 at: ar::limit_resume_time(hit.resets_at, now, last),
                 text: resume_message(&hit.agents),
+                ask: None,
                 made_ms: chrono::Utc::now().timestamp_millis(),
                 limit: Some(PauseCard {
                     resets_at: hit.resets_at,
@@ -2244,17 +2245,19 @@ impl ServeHost {
             && let Some(ask) = ar::extract_continue(&end.answer)
         {
             let plan = crate::plan_usage::current(crate::plan_usage::MaxAge::OnHand);
+            let fresh = ar::continue_time(&ask.at, ar::Resets::of(&plan), now, &ar::his_zone());
+            // Item 1363: a repeated ask keeps the thread's waiting time.
+            let at = {
+                let held = lock(&self.aside_resumes);
+                ar::keep_asked_time(held.get(&k).map(|w| &w.resume), &ask.at, fresh, now)
+            };
             Some(AsideResume {
                 chat: chat.to_string(),
                 key: key.to_string(),
                 why: "asked".into(),
-                at: Some(ar::continue_time(
-                    &ask.at,
-                    ar::Resets::of(&plan),
-                    now,
-                    &ar::his_zone(),
-                )),
+                at: Some(at),
                 text: ar::continue_message(&ask.text),
+                ask: Some(ask.at.clone()),
                 limit: None,
                 made_ms: chrono::Utc::now().timestamp_millis(),
             })
@@ -4421,6 +4424,7 @@ impl Host for ServeHost {
             paused_at: Some(p.at),
             // The away server's Continue sends the pause's own resume message, which the phone works out itself.
             sends: None,
+            moved_from: None,
         })
     }
 
@@ -7174,6 +7178,7 @@ mod aside_away_tests {
             at: Some(i64::MAX / 2),
             text: "go".into(),
             limit: None,
+            ask: None,
             made_ms: 0,
         };
         let path = crate::aside_resume::path_in(&crate::sync::Layout::new(&root).state());

@@ -107,6 +107,27 @@ describe("1287: an aside's <continue-later> is scheduled like a chat's", () => {
     expect(calls.some((c) => c.cmd === "reserve_chat_agent" && c.args.chat === "chat-b")).toBe(true);
   });
 
+  it("1363: his follow-up 10 min later answered with the same +80m ask keeps the first time (~70 min left)", async () => {
+    const a = await askedOffScreen();
+    const first = resumes[KEY]!.at!;
+    const t = Date.now();
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => t + 10 * 60_000);
+    try {
+      answers.push({ answer: ASK });
+      await followUpAside("and the rest?", a);
+      expect(resumes[KEY]!.at).toBe(first);
+      expect(resumes[KEY]!.pause?.movedFromMs).toBeUndefined();
+      expect(logs().some((l) => /resume asked aside:uid-1 .* kept/.test(l))).toBe(true);
+      // Another time moves it, and says from when.
+      answers.push({ answer: ASK.replace("+80m", "+20m") });
+      await followUpAside("sooner?", a);
+      expect(resumes[KEY]!.at! - (t + 10 * 60_000)).toBe(20 * 60_000);
+      expect(resumes[KEY]!.pause?.movedFromMs).toBe(first);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("at its time the continue message goes into that aside, off screen, by its own send; a plain answer ends it", async () => {
     const a = await askedOffScreen();
     resumes[KEY]!.at = Date.now() - 1000;

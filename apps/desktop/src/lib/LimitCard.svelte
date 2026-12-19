@@ -41,6 +41,8 @@
   const left = $derived(reset ? "" : untilReset({ resetsAtMs: (p.resetsAtMs ?? now) + RESUME_MARGIN_MS }, now));
   const at = $derived(opensAt == null ? "later" : resetLabel({ resetsAtMs: opensAt }, now));
   const hit = $derived(clockText(p.hitAtMs));
+  // Item 1363: a later reply asked another time — said, never a silent restart.
+  const movedFrom = $derived(asked && p.movedFromMs != null ? clockText(p.movedFromMs) : null);
   const verb = $derived(L.button.split(" ")[0] || "Continue");
   const goes = $derived(verb === "Resume" ? "Resumes" : "Continues");
   const sched = $derived(L.scheduled !== null ? L.scheduled.replace(/^will (continue|resume) at /, `${goes} at `) : null);
@@ -93,7 +95,7 @@
       <span class="lm2-head">{asked ? (reset ? "Its time has come" : "Asked to be continued") : reset ? "The window has reset" : `Paused by the ${which} limit`}<span class="lm2-chev" aria-hidden="true"><Icon name="chev" size={10} /></span></span>
       <span class="lm2-big" class:ready={reset}>{reset ? "Ready to go on" : left || at}</span>
       <span class="lm2-sub">
-        <span class="lm2-seg">{reset ? `reset at ${at}` : `resets at ${at}`}</span><span class="lm2-seg lm2-hit"><i class="lm2-dot" aria-hidden="true">·</i>paused at {hit}</span>{#if stoppedLine}<span class="lm2-seg" use:tip={agentsTip}><i class="lm2-dot" aria-hidden="true">·</i>{agents.length === 1 ? "1 subagent" : `${agents.length} subagents`} waiting</span>{/if}
+        <span class="lm2-seg">{reset ? `reset at ${at}` : `resets at ${at}`}</span><span class="lm2-seg lm2-hit"><i class="lm2-dot" aria-hidden="true">·</i>paused at {hit}</span>{#if movedFrom}<span class="lm2-seg" data-limit-moved><i class="lm2-dot" aria-hidden="true">·</i>moved by its reply from {movedFrom}</span>{/if}{#if stoppedLine}<span class="lm2-seg" use:tip={agentsTip}><i class="lm2-dot" aria-hidden="true">·</i>{agents.length === 1 ? "1 subagent" : `${agents.length} subagents`} waiting</span>{/if}
       </span>
     </button>
     <div class="lm2-acts">{@render act()}</div>
@@ -102,6 +104,7 @@
     <div class="lm3-detail" transition:slide={{ duration: 220 }} data-limit-detail>
       <div class="lm3-line"><span class="lm3-k">{asked ? "It asked" : reset ? "The window" : "The CLI said"}</span><span>{limitSentence(p, now)}</span></div>
       <div class="lm3-line"><span class="lm3-k">Paused at</span><span>{hit}</span></div>
+      {#if movedFrom}<div class="lm3-line"><span class="lm3-k">Moved</span><span>A later reply asked another time: {movedFrom} → {at}</span></div>{/if}
       {#if stoppedLine}<div class="lm3-line"><span class="lm3-k">Subagents</span><span use:tip={agentsTip}>{stoppedLine}</span></div>{/if}
       {#if sends !== null}
         <div class="lm3-k">What {verb} sends</div>
