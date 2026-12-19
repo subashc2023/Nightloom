@@ -611,7 +611,7 @@
             sync();
           })
         : null;
-    io?.observe(canvas);
+    if (canvas) io?.observe(canvas);
     if (hook?.stats) {
       // The harness's bench: n paints back to back, ms per paint (offscreen WebKit throttles the loop itself).
       (window as unknown as { __dialMotionBench: (n: number) => number }).__dialMotionBench = (n) => {

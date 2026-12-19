@@ -117,7 +117,7 @@ describe("the motion rules (581; 574b's rules for ContextDial stand unchanged)",
     // Item 1360: calm under load (`calmNow()`) stops it too.
     // Item 1360b: and off screen (a collapsed rail): an IntersectionObserver on the canvas drives `onScreen`.
     expect(motionSrc).toMatch(/onScreen = es\.some\(\(e\) => e\.isIntersecting\);\s*sync\(\);/);
-    expect(motionSrc).toContain("io?.observe(canvas);");
+    expect(motionSrc).toContain("if (canvas) io?.observe(canvas);");
     expect(motionSrc).toContain('if (running || !onScreen || reduce?.matches || calmNow() || document.visibilityState === "hidden") return;');
     expect(motionSrc).toMatch(/if \(!onScreen \|\| reduce\?\.matches \|\| calmNow\(\) \|\| document\.visibilityState === "hidden"\) stop\(\);/);
     // The still form: time 0, no seconds tick.
