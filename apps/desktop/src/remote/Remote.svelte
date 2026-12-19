@@ -5769,7 +5769,7 @@
         {@render budgetCardView(heldHere)}
       {/if}
       {#if phoneSwap && !liveHere}
-        <!-- Item 1271: the Mac's busy-stretch card — the summary is made; the swap is his tap (Undo in the ⋯ menu). -->
+        <!-- Item 1271: the Mac's busy-stretch card — the summary is made; the swap is his tap, or (item 1355) his next message, which the Mac swaps in first (Undo in the ⋯ menu). -->
         <section class="card" data-card="busy-swap" in:fly={{ y: 16, duration: motion(260), easing: cubicOut }}>
           <div class="card-head">{swapTitle(phoneSwap.figures)}</div>
           <p class="card-note">{swapDetail(phoneSwap.figures)}</p>

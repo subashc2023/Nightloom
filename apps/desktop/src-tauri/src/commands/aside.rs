@@ -517,6 +517,12 @@ pub(crate) async fn ask_aside(
         }
         _ => None,
     };
+    // Item 1355: a pinned thread's busy-stretch summary that is ready goes
+    // in first (its thread file, read just below), so this question starts
+    // from it.
+    if let (Some(_), Some(chat), Some(key)) = (&thread_dir, target.id(), aside.as_deref()) {
+        crate::busy_stretch::swap_at_send(&app, &state, &keep_warm::aside_key_of(chat, key)).await;
+    }
     let mut compact_use = nightloom_service::aside_compact::Use::None;
     if let (Some(r), Some(tdir)) = (resolved.as_mut(), &thread_dir) {
         use nightloom_service::agent::aside_pin::{self, AsidePin};

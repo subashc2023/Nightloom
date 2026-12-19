@@ -111,8 +111,9 @@ pub(crate) async fn prepare_swap(
 }
 
 /// Item 1271: tell the window an aside's compaction went in or did not
-/// (the same event and toast, with its Undo, as its automatic one).
-pub(crate) fn tell_done(app: &AppHandle, t: &Tracked, out: &Result<String, String>) {
+/// (the same event and toast, with its Undo, as its automatic one);
+/// `at_send` when his question swapped it in (item 1355).
+pub(crate) fn tell_done(app: &AppHandle, t: &Tracked, out: &Result<String, String>, at_send: bool) {
     let _ = app.emit(
         "aside-compact",
         AsideCompactEvent {
@@ -125,6 +126,7 @@ pub(crate) fn tell_done(app: &AppHandle, t: &Tracked, out: &Result<String, Strin
             },
             title: keep_warm::read_aside_title(&t.dir),
             trigger: nightloom_service::busy_stretch::TRIGGER,
+            at_send,
         },
     );
 }
@@ -523,6 +525,9 @@ struct AsideCompactEvent {
     title: Option<String>,
     /// Item 1271: `auto-cold`, or `busy-stretch` for his swap.
     trigger: &'static str,
+    /// Item 1355: the busy-stretch swap went in at his question.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    at_send: bool,
 }
 
 /// One look, from the chat clock's tick (its Settings switch is on).
@@ -603,6 +608,7 @@ pub async fn tick(app: &AppHandle, policy: &keep_warm::Policy, now: i64) {
                     },
                     title: keep_warm::read_aside_title(&t.dir),
                     trigger: auto_compact::TRIGGER_MAC,
+                    at_send: false,
                 },
             );
         });

@@ -9,9 +9,14 @@
 //! at least [`SENDS`] sends since it crossed the model's floor (the same
 //! floor auto-compact uses, his Settings → Tuning value), gets a one-shot
 //! summary made in the background (the same strict ledger: all five
-//! sections). Only once it is ready does a card offer "Continue from
-//! summary"; his click swaps the chat in place exactly as his Compact
-//! does (Undo as today). Nothing happens if he does nothing. ~~1247 found
+//! sections). Once it is ready, a card says so and offers "Continue from
+//! summary" now; whether he clicks or not, **his next send swaps it in**
+//! ([`at_send`], item 1355): the message goes out on the swapped chat,
+//! exactly as after his Compact, and the window shows Undo for that turn.
+//! A send never counts as declining; only "Not now" does, for the stretch.
+//! (Until 2026-12-18 nothing happened if he did nothing and a send passed
+//! the card over, one offer a stretch: a card at 271k he never saw was
+//! dropped by his next send and the chat grew to 364k, item 1355.) ~~1247 found
 //! the rolling summary no better than the one-shot one by a clear margin
 //! (R − M CI crossing 0), so per 1271 §3 there is no shadow ledger: the
 //! summary is made once, at the trigger.~~ (2026-12-16) Item 1271r: the
@@ -23,10 +28,11 @@
 //! runs, not with a message queued, not with his auto-compact switch off,
 //! not on a chat marked "never auto-compact", handed off, or on a model
 //! with no floor. A send while the summary is being made cancels it (it
-//! would no longer match the chat); the next idle tries again, at most
-//! [`MAX_TRIES`] times a stretch. One offer per stretch: a summary he
-//! passes over (Not now, or a send) is dropped and not made again until a
-//! new stretch.
+//! would no longer match the chat); the next idle tries again — each idle
+//! while over [`SWAP_AT`], at most [`MAX_TRIES`] tries per [`RETRY_GROWTH`]
+//! of the chat's growth (the cost guard). A summary that is ready but no
+//! longer current at the send (the chat moved another way) is dropped and
+//! the send goes on the full chat; the next idle makes a new one.
 //!
 //! This module is the rule, the card's figures and the telemetry rows; the
 //! shell (the desktop's `busy_stretch.rs`) owns the clock, the summary and
@@ -47,8 +53,13 @@ pub const SENDS: u32 = 5;
 /// A gap between his sends longer than this ends a stretch.
 pub const GAP_MS: i64 = 60 * 60_000;
 
-/// Background summaries tried in one stretch (a send cancels one).
+/// Background summaries tried per [`RETRY_GROWTH`] of context (a send
+/// cancels one being made).
 pub const MAX_TRIES: u32 = 3;
+
+/// Item 1355: once [`MAX_TRIES`] are spent, the chat must grow this much
+/// past the first of them before more are tried.
+pub const RETRY_GROWTH: u64 = 50_000;
 
 /// The size the chat's cache shrinks to after a swap when no compaction is
 /// logged yet (1241's estimate, `inferred`).
@@ -79,10 +90,12 @@ pub struct Stretch {
     /// The newest reply's context, and the floor of its model.
     pub context: u64,
     pub floor: Option<u64>,
-    /// Background summaries started this stretch.
+    /// Background summaries started since [`Stretch::tries_from`].
     pub tries: u32,
-    /// A card was shown this stretch (taken or passed over).
-    pub offered: bool,
+    /// The context at the first of those tries.
+    pub tries_from: u64,
+    /// His "Not now" this stretch (a send is never a decline, item 1355).
+    pub declined: bool,
 }
 
 impl Stretch {
@@ -91,7 +104,18 @@ impl Stretch {
         self.requests = 0;
         self.measured = 0;
         self.tries = 0;
-        self.offered = false;
+        self.tries_from = 0;
+        self.declined = false;
+    }
+
+    /// A background summary starts now (item 1355: the tries count again
+    /// once the chat has grown [`RETRY_GROWTH`] past the first of them).
+    pub fn try_started(&mut self) {
+        if self.tries == 0 || self.context >= self.tries_from + RETRY_GROWTH {
+            self.tries = 0;
+            self.tries_from = self.context;
+        }
+        self.tries += 1;
     }
 
     fn gap(&mut self, now: i64) {
@@ -157,7 +181,9 @@ pub enum Why {
     Small,
     /// Fewer than [`SENDS`] sends past the floor this stretch.
     Early,
-    Offered,
+    /// His "Not now" this stretch.
+    Declined,
+    /// [`MAX_TRIES`] spent within [`RETRY_GROWTH`].
     TriedOut,
     Busy,
     Queued,
@@ -199,10 +225,10 @@ pub fn decide(s: &Stretch, f: &Facts) -> Step {
     if s.sends < SENDS {
         return Step::No(Why::Early);
     }
-    if s.offered {
-        return Step::No(Why::Offered);
+    if s.declined {
+        return Step::No(Why::Declined);
     }
-    if s.tries >= MAX_TRIES {
+    if s.tries >= MAX_TRIES && context < s.tries_from + RETRY_GROWTH {
         return Step::No(Why::TriedOut);
     }
     if f.queued {
@@ -212,6 +238,39 @@ pub fn decide(s: &Stretch, f: &Facts) -> Step {
         return Step::No(Why::Busy);
     }
     Step::Prepare
+}
+
+/// Where the chat's background summary stands as his message goes out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Summary {
+    None,
+    /// Being made.
+    Making,
+    /// Made, and the chat has not moved since.
+    Ready,
+}
+
+/// What his send does with it (item 1355).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AtSend {
+    /// Swap it in first; the message goes out on the swapped chat.
+    Swap,
+    /// Drop it (one being made would no longer match the chat); the next
+    /// idle makes another.
+    Cancel,
+    Nothing,
+}
+
+/// Item 1355: the rule at his send. A ready summary is swapped in while
+/// his auto-compact switch is on, the chat is over [`SWAP_AT`] and he has
+/// not said "Not now" — a send is never a decline.
+pub fn at_send(s: &Stretch, on: bool, summary: Summary) -> AtSend {
+    match summary {
+        Summary::None => AtSend::Nothing,
+        Summary::Making => AtSend::Cancel,
+        Summary::Ready if on && !s.declined && s.context >= SWAP_AT => AtSend::Swap,
+        Summary::Ready => AtSend::Cancel,
+    }
 }
 
 /// The card's figures, in dollars and tokens.
@@ -282,7 +341,8 @@ pub fn rates(model: Option<&str>) -> Option<(f64, f64)> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Row {
     pub at: chrono::DateTime<chrono::Utc>,
-    /// `offer`, `accept`, `ignore` or `cancel` (a summary not shown).
+    /// `offer`, `accept` (his click), `auto` (swapped in at his send, item
+    /// 1355), `ignore` or `cancel` (a summary not shown).
     pub kind: String,
     pub chat: String,
     /// A pinned aside's thread, for its rows.
@@ -417,24 +477,54 @@ mod tests {
         let mut s = Stretch::default();
         s.replied(0, 260_000, FLOOR, None);
         let t = talk(&mut s, MIN, 6, 260_000);
-        s.offered = true;
-        s.tries = 1;
+        s.declined = true;
+        s.try_started();
         // The swap: the next reply reads the seed only.
         s.sent(t + MIN);
         s.replied(t + 2 * MIN, 48_000, FLOOR, Some(2));
-        assert_eq!((s.sends, s.tries, s.offered), (0, 0, false));
+        assert_eq!((s.sends, s.tries, s.declined), (0, 0, false));
     }
 
+    /// Item 1355: the 3:27 PM card at 271k was dropped by his send 63 s
+    /// later and the chat grew to 364k. A send swaps a ready summary in.
     #[test]
-    fn one_offer_and_three_tries_a_stretch() {
+    fn a_send_over_250k_with_a_ready_summary_swaps_it_in() {
         let mut s = Stretch::default();
-        s.replied(0, 260_000, FLOOR, None);
-        talk(&mut s, MIN, 5, 260_000);
-        s.tries = MAX_TRIES;
-        assert_eq!(decide(&s, &facts(260_000)), Step::No(Why::TriedOut));
-        s.tries = 1;
-        s.offered = true;
-        assert_eq!(decide(&s, &facts(260_000)), Step::No(Why::Offered));
+        s.replied(0, 271_000, FLOOR, None);
+        talk(&mut s, MIN, 5, 271_000);
+        assert_eq!(at_send(&s, true, Summary::Ready), AtSend::Swap);
+        // One being made no longer matches the chat: dropped, made again.
+        assert_eq!(at_send(&s, true, Summary::Making), AtSend::Cancel);
+        assert_eq!(at_send(&s, true, Summary::None), AtSend::Nothing);
+        // His switch off, or his "Not now": no swap.
+        assert_eq!(at_send(&s, false, Summary::Ready), AtSend::Cancel);
+        s.declined = true;
+        assert_eq!(at_send(&s, true, Summary::Ready), AtSend::Cancel);
+        assert_eq!(decide(&s, &facts(271_000)), Step::No(Why::Declined));
+    }
+
+    /// Item 1355: no one-offer limit — a summary that was ready (or being
+    /// made) when he sent is made again at the next idle, every idle while
+    /// over 250k, three tries per 50k of growth.
+    #[test]
+    fn no_one_offer_limit_and_three_tries_per_50k() {
+        let mut s = Stretch::default();
+        s.replied(0, 271_000, FLOOR, None);
+        let mut t = talk(&mut s, MIN, 5, 271_000);
+        for _ in 0..MAX_TRIES {
+            assert_eq!(decide(&s, &facts(s.context)), Step::Prepare);
+            s.try_started();
+            // His send cancels it (or one ready went stale): the next idle.
+            let next = s.context + 10_000;
+            t = talk(&mut s, t, 1, next);
+        }
+        assert_eq!(s.tries_from, 271_000);
+        assert_eq!(decide(&s, &facts(s.context)), Step::No(Why::TriedOut));
+        // 50k past the first try: three more.
+        talk(&mut s, t, 1, 321_000);
+        assert_eq!(decide(&s, &facts(321_000)), Step::Prepare);
+        s.try_started();
+        assert_eq!((s.tries, s.tries_from), (1, 321_000));
     }
 
     #[test]
