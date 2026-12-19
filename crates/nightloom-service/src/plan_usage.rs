@@ -250,8 +250,40 @@ pub fn parse_usage_text(text: &str, now_ms: i64) -> Option<Sample> {
 /// no project and trips on no `.mcp.json`) and parse its text. `None` when
 /// the binary is missing, exits non-zero, prints no figure, or runs past
 /// 90 s. Blocking; ~12 s warm, up to two minutes cold.
+/// Item 1360: the 1-minute load at which `/usage` is not spawned — 3x the
+/// cores, the page's calm threshold (`apps/desktop/src/lib/loadCalm.ts`).
+/// Each run is a whole Claude Code process (~190 MB, ~70 % of a core for
+/// seconds); on an overloaded Mac it only adds to the load, and the reading
+/// on hand (which carries its age) stands in until the load settles.
+pub const SKIP_LOAD_PER_CORE: f64 = 3.0;
+
+/// Whether `/usage` may be spawned at this load (`None`: unreadable → yes).
+pub fn spawn_allowed(load_1m: Option<f64>, cores: usize) -> bool {
+    match load_1m {
+        Some(l) if l.is_finite() => l < SKIP_LOAD_PER_CORE * cores.max(1) as f64,
+        _ => true,
+    }
+}
+
+#[cfg(unix)]
+fn load_1m() -> Option<f64> {
+    let mut avg = [0f64; 3];
+    // SAFETY: `getloadavg` writes at most `nelem` doubles into the buffer.
+    let n = unsafe { libc::getloadavg(avg.as_mut_ptr(), 3) };
+    (n >= 1).then_some(avg[0])
+}
+
+#[cfg(not(unix))]
+fn load_1m() -> Option<f64> {
+    None
+}
+
 fn run_usage_command(now_ms: i64) -> Option<Sample> {
     use std::process::{Command, Stdio};
+    let cores = std::thread::available_parallelism().map_or(8, |n| n.get());
+    if !spawn_allowed(load_1m(), cores) {
+        return None;
+    }
     let dir = std::env::temp_dir().join(format!("nightloom-usage-{}", std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
     let mut cmd = Command::new("claude");
@@ -714,6 +746,16 @@ mod scoped_tests {
         let p = d.join(".claude.json");
         std::fs::write(&p, body).unwrap();
         p
+    }
+
+    #[test]
+    fn usage_is_not_spawned_on_an_overloaded_mac() {
+        // Item 1360: 4:48 PM on 2026-12-18 ran at load ~340 on 8 cores.
+        assert!(!super::spawn_allowed(Some(340.0), 8));
+        assert!(!super::spawn_allowed(Some(24.0), 8));
+        assert!(super::spawn_allowed(Some(23.9), 8));
+        assert!(super::spawn_allowed(None, 8));
+        assert!(super::spawn_allowed(Some(f64::NAN), 8));
     }
 
     /// The shape measured in his cache at 5:09 PM 2026-11-10, trimmed.
