@@ -1120,6 +1120,9 @@ export function asideRows(chat: string): AsideRow[] {
         at: new Date(p.closedAt).toISOString(),
         // A closed thread's turns are stored ones: their kept segments are already `segs`.
         ...(t.segs && t.segs.length > 0 ? { segs: t.segs } : {}),
+        // Item 1216f (blocker 2694 on the phone's Past): its line's model, tokens, own cost and helpers, as an open
+        // card's — not its context, which is the open thread's dial alone (a closed thread asks nothing next).
+        ...phoneAsideFigures({ ...t, context: undefined }),
         ...phoneAsideCut(t),
       })),
     );

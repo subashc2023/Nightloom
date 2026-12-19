@@ -62,7 +62,7 @@ export interface PhoneAsideLimit {
   moved_from?: number;
 }
 
-export function phoneAsideFigures(t: PhoneAsideTurn | null): PhoneAsideFigures {
+export function phoneAsideFigures(t: Pick<PhoneAsideTurn, "model" | "usage" | "added" | "context" | "helpers"> | null): PhoneAsideFigures {
   if (!t) return {};
   return {
     ...(t.model ? { model: t.model } : {}),

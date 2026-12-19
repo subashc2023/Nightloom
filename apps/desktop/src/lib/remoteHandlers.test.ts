@@ -119,7 +119,34 @@ vi.mock("./asideHistory.svelte", () => ({
   pastOf: (chat: string) =>
     chat === "c1"
       ? [{ key: "k1", closedAt: 5, thread: { quote: null, name: "Old", turns: [{ question: "q0", answer: "a0", error: null, cancelled: false }] } }]
-      : [],
+      : chat === "c1216f"
+        ? [
+            {
+              key: "k9",
+              closedAt: 9,
+              thread: {
+                quote: null,
+                name: "Helped",
+                turns: [
+                  {
+                    question: "check it",
+                    answer: "checked",
+                    error: null,
+                    cancelled: false,
+                    model: "claude-opus-5-5",
+                    usage: { input_tokens: 10, output_tokens: 1240 },
+                    added: 0.02,
+                    context: 42_000,
+                    helpers: [
+                      { engine: "openrouter", usd: 0.03, input: 900, cached: 0, output: 50 },
+                      { engine: "gemini", input: 4000, cached: 0, output: 100 },
+                    ],
+                  },
+                ],
+              },
+            },
+          ]
+        : [],
 }));
 vi.mock("./state.svelte", () => {
   const a = fake.app;
@@ -682,6 +709,13 @@ describe("an aside from the phone (wave 2, 2A)", () => {
       { thread: 1, key: null, open: true, name: null, quote: "passage", seq: 4, question: "q", answer: "so f", error: null, cancelled: false, asking: true, at: null },
     ]);
     expect(calls.some((c) => c.startsWith("open"))).toBe(false);
+  });
+
+  it("1216f: a closed thread's rows carry its line's figures and helpers — never its context (the open card's dial)", () => {
+    const [row] = asideRows("c1216f");
+    expect(row).toMatchObject({ open: false, model: "claude-opus-5-5", usage: { output_tokens: 1240 }, added: 0.02 });
+    expect((row as { helpers?: unknown[] }).helpers).toHaveLength(2);
+    expect("context" in row!).toBe(false);
   });
 
   it("Running tasks names every exchange still asking, in any chat", async () => {
