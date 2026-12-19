@@ -41,6 +41,8 @@
   import { keepWarm, loadAllKeepWarm, openKeeper, stopKeeper } from "./keepWarm.svelte";
   import { clockTime, keeperName } from "./keepWarm";
   import { warmPick, warmStands, warmWhy } from "./warmLeft";
+  import { portal, anchorBelow } from "./portal";
+  import { watchSpot, type Placement } from "./cardSpot";
 
   type Shown = { kind: "daily"; row: Row } | { kind: "warm"; chat: string };
   let shown = $state<Shown | null>(null);
@@ -144,7 +146,8 @@
     if (shown?.kind === "warm") tickTimer = setInterval(() => (now = Date.now()), 15_000);
   });
   $effect(() => {
-    leftCorner.height = shown ? height : 0;
+    // Item 1340b: only a card in its place holds room the toasts stack above; a chip holds none.
+    leftCorner.height = shown && placement?.kind === "card" ? height : 0;
   });
   onMount(() => {
     tryTimer = setTimeout(() => void attempt(), CARD_DELAY_MS);
@@ -164,41 +167,157 @@
     stopping = false;
     shown = null;
   }
+
+  // Item 1340b (blocker 2762): one fixed place — the chat column's bottom-right, above its composer — or, when
+  // anything is there, a chip in the tab strip beside the Needs-you pill that opens the same card (`cardSpot.ts`).
+  const CARD_W = 300;
+  let placement = $state<Placement | null>(null);
+  let chipOpen = $state(false);
+  let chipEl = $state<HTMLElement | null>(null);
+  $effect(() => {
+    if (!shown) {
+      placement = null;
+      chipOpen = false;
+      return;
+    }
+    return watchSpot(
+      () => ({ w: Math.min(CARD_W, window.innerWidth - 32), h: height || 132 }),
+      (p) => (placement = p),
+    );
+  });
+  /** Svelte action: the chip goes into the tab strip's slot beside the Needs-you pill (the window's top-right when
+   *  no strip is drawn). */
+  function intoSlot(node: HTMLElement): { destroy(): void } {
+    const slot = document.querySelector<HTMLElement>("[data-left-chip-slot]");
+    if (slot) slot.appendChild(node);
+    else {
+      node.classList.add("lc-chip-loose");
+      document.body.appendChild(node);
+    }
+    return { destroy: () => node.parentNode?.removeChild(node) };
+  }
+  const popAt = $derived.by(() => {
+    if (!chipOpen || !chipEl) return null;
+    return anchorBelow(chipEl.getBoundingClientRect(), Math.min(CARD_W, window.innerWidth - 32), window.innerWidth);
+  });
+  const chipWord = $derived(shown?.kind === "warm" ? "Kept warm" : "Left it?");
 </script>
 
+{#snippet cardBody()}
 {#if shown?.kind === "warm"}
-  {@const chat = shown.chat}
-  {@const st = keepWarm.byChat[chat]}
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div class="lc hud-m lk-shell" role="group" aria-label="Left it? Kept warm" data-left-card data-left-warm bind:clientHeight={height} onpointerenter={enter} onpointerleave={leave} onfocusin={enter} onfocusout={leave} out:fly={out()}>
-    <AskLock header=".lc-head" />
-    <div class="hud-head lc-head">Left it? · kept warm</div>
-    <p class="lc-name">{warmName(chat)}</p>
-    {#if st}<p class="lc-why">{warmWhy(st, now, clockTime)}</p>{/if}
-    <div class="lc-acts">
-      <button class="ns-btn accent" use:tip={"Open it while its cache is warm\nThe next send reads it back cheaply"} onclick={() => done(() => { answerWarm(chat); void openKeeper(chat); })}>Open</button>
-      <button class="ns-btn" disabled={stopping} use:tip={"Stop the pings now, as Settings' Stop does\nThe next send or reply starts them again"} onclick={() => void stopWarm(chat)}>Stop keeping warm</button>
-      <button class="ns-btn ghost" use:tip={"Keep it warm; not asked again until you have been back in it"} onclick={() => done(() => answerWarm(chat))}>Not now</button>
+    {@const chat = shown.chat}
+    {@const st = keepWarm.byChat[chat]}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div class="lc hud-m lk-shell" role="group" aria-label="Left it? Kept warm" data-left-card data-left-warm bind:clientHeight={height} onpointerenter={enter} onpointerleave={leave} onfocusin={enter} onfocusout={leave} out:fly={out()}>
+      <AskLock header=".lc-head" />
+      <div class="hud-head lc-head">Left it? · kept warm</div>
+      <p class="lc-name">{warmName(chat)}</p>
+      {#if st}<p class="lc-why">{warmWhy(st, now, clockTime)}</p>{/if}
+      <div class="lc-acts">
+        <button class="ns-btn accent" use:tip={"Open it while its cache is warm\nThe next send reads it back cheaply"} onclick={() => done(() => { answerWarm(chat); void openKeeper(chat); })}>Open</button>
+        <button class="ns-btn" disabled={stopping} use:tip={"Stop the pings now, as Settings' Stop does\nThe next send or reply starts them again"} onclick={() => void stopWarm(chat)}>Stop keeping warm</button>
+        <button class="ns-btn ghost" use:tip={"Keep it warm; not asked again until you have been back in it"} onclick={() => done(() => answerWarm(chat))}>Not now</button>
+      </div>
     </div>
-  </div>
-{:else if shown?.kind === "daily"}
-  {@const r = shown.row}
-  {@const name = chatName(r.chat)}
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div class="lc hud-m lk-shell" role="group" aria-label="Left it?" data-left-card bind:clientHeight={height} onpointerenter={enter} onpointerleave={leave} onfocusin={enter} onfocusout={leave} out:fly={out()}>
-    <AskLock header=".lc-head" />
-    <div class="hud-head lc-head">Left it?</div>
-    <p class="lc-name" use:tip={r.chat.project ? `In ${r.chat.project.name}` : "Not in a project"}>{name}</p>
-    <p class="lc-why">{whyLine(r)} · {r.days} day{r.days === 1 ? "" : "s"}</p>
-    <div class="lc-acts">
-      <button class="ns-btn accent" use:tip={r.level === "high" ? "Open it at the reply" : "Open it where you stopped reading"} onclick={() => done(() => void openLeft(r))}>{r.level === "high" ? "Open" : "Open where I stopped"}</button>
-      <button class="ns-btn" use:tip={"Move it to Settled in the sidebar\nWrite in it and it comes back"} onclick={() => done(() => settleLeft(r.chat.id, name))}>Left it</button>
-      <button class="ns-btn ghost" use:tip={"Not asked about again for 7 days"} onclick={() => done(() => snoozeLeft(r.chat.id))}>Not now</button>
+  {:else if shown?.kind === "daily"}
+    {@const r = shown.row}
+    {@const name = chatName(r.chat)}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div class="lc hud-m lk-shell" role="group" aria-label="Left it?" data-left-card bind:clientHeight={height} onpointerenter={enter} onpointerleave={leave} onfocusin={enter} onfocusout={leave} out:fly={out()}>
+      <AskLock header=".lc-head" />
+      <div class="hud-head lc-head">Left it?</div>
+      <p class="lc-name" use:tip={r.chat.project ? `In ${r.chat.project.name}` : "Not in a project"}>{name}</p>
+      <p class="lc-why">{whyLine(r)} · {r.days} day{r.days === 1 ? "" : "s"}</p>
+      <div class="lc-acts">
+        <button class="ns-btn accent" use:tip={r.level === "high" ? "Open it at the reply" : "Open it where you stopped reading"} onclick={() => done(() => void openLeft(r))}>{r.level === "high" ? "Open" : "Open where I stopped"}</button>
+        <button class="ns-btn" use:tip={"Move it to Settled in the sidebar\nWrite in it and it comes back"} onclick={() => done(() => settleLeft(r.chat.id, name))}>Left it</button>
+        <button class="ns-btn ghost" use:tip={"Not asked about again for 7 days"} onclick={() => done(() => snoozeLeft(r.chat.id))}>Not now</button>
+      </div>
     </div>
-  </div>
+  {/if}
+{/snippet}
+
+{#if shown}
+  {#if placement?.kind === "chip"}
+    <button
+      class="lc-chip"
+      class:open={chipOpen}
+      use:intoSlot
+      bind:this={chipEl}
+      data-left-chip
+      aria-expanded={chipOpen}
+      use:tip={shown.kind === "warm" ? "A chat you left is being kept warm\nClick for Open, Stop keeping warm, Not now" : "A chat you left\nClick for Open, Left it, Not now"}
+      onclick={() => (chipOpen = !chipOpen)}><span class="lc-chip-dot" aria-hidden="true"></span>{chipWord}</button
+    >
+    {#if chipOpen && popAt}
+      <div class="lc-pop" use:portal style:left="{popAt.left}px" style:top="{popAt.top}px" data-left-pop>{@render cardBody()}</div>
+    {/if}
+  {:else}
+    <!-- Measured unseen until its place is known; then fixed there. -->
+    <div
+      class="lc-place"
+      use:portal
+      data-left-place
+      class:measuring={!placement}
+      style:left={placement?.kind === "card" ? `${placement.spot.left}px` : null}
+      style:top={placement?.kind === "card" ? `${placement.spot.top}px` : null}
+    >
+      {@render cardBody()}
+    </div>
+  {/if}
 {/if}
 
 <style>
+  /* Item 1340b: fixed in its one place (`cardSpot.ts`), over the page's panes, under dialogs. */
+  .lc-place {
+    position: fixed;
+    z-index: 30;
+    pointer-events: none;
+  }
+  .lc-place.measuring {
+    left: 0;
+    top: 0;
+    visibility: hidden;
+  }
+  .lc-pop {
+    position: fixed;
+    z-index: 60;
+  }
+  .lc-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 8px;
+    margin-left: 6px;
+    border: 1px solid var(--border, var(--line2));
+    border-radius: 999px;
+    background: var(--panel, var(--raised));
+    color: var(--text, var(--ink));
+    font: 500 11px var(--mono, ui-monospace, monospace);
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+  }
+  .lc-chip:hover,
+  .lc-chip.open {
+    border-color: color-mix(in srgb, var(--accent) 60%, var(--line2, var(--border)));
+    background: color-mix(in srgb, var(--accent) 10%, var(--panel, var(--raised)));
+  }
+  .lc-chip:active {
+    transform: scale(0.96);
+  }
+  .lc-chip-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  :global(.lc-chip-loose) {
+    position: fixed;
+    top: 8px;
+    right: 12px;
+    z-index: 60;
+  }
   /* Classic: the toasts' own panel. Jarvis: the shared HUD card (hudMenu.css `.hud-m`) over this. */
   .lc {
     pointer-events: auto;

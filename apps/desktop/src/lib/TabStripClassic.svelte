@@ -146,7 +146,7 @@
        not here: the strip is the tabs' and stays the tabs'. The one
        exception is the running badge (backlog 309): the strip is the only
        bar drawn over every view. -->
-  {#if T.lastPane}<NeedsYouBadge /><RunningBadge />{/if}
+  {#if T.lastPane}<NeedsYouBadge /><span class="left-chip-slot" data-left-chip-slot></span><RunningBadge />{/if}
 </div>
 {#if T.catching}
   <!-- Item 877: the strip's drop, reached before the strip (and before the
@@ -204,6 +204,10 @@
 {/if}
 
 <style>
+  /* Item 1340b: where the "Left it?" card's chip goes when its place is taken. */
+  .left-chip-slot {
+    display: contents;
+  }
   /* Item 877: invisible; the strip's own drop marker is its cue. Over the
      pane's open-beside zone (z-index 8), under menus. */
   .strip-catch {

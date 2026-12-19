@@ -1185,7 +1185,8 @@
            or answered. -->
       <!-- Item 771: "Left it?" — once a day, a few seconds, in the toasts' corner; it opens while the corner is empty.
            Item 1237: a kept-warm chat's card stays until answered or cold; while a card is open the toasts stack above it. -->
-      <div class="left-corner" bind:this={cornerEl} style:bottom={leftCorner.lift > 0 ? `calc(0.75rem + ${leftCorner.lift}px)` : null}><LeftItCard /></div>
+      <!-- Item 1340b: the card places itself (`cardSpot.ts`); the lift is the toasts' alone. -->
+      <div class="left-corner" bind:this={cornerEl}><LeftItCard /></div>
       {#if app.toasts.length > 0 || app.pendingApprovals.length > 0 || Object.keys(app.background).length > 0}
         <div class="toasts" style:bottom={leftCorner.height + leftCorner.lift > 0 ? `calc(0.75rem + ${leftCorner.lift + (leftCorner.height > 0 ? leftCorner.height + 8 : 0)}px)` : null}>
           {#each app.toasts as t (t.id)}
