@@ -518,7 +518,7 @@ export async function runAct(chat: string, project: string | null, action: ChatA
         if (why) throw new Error(why.replace("\n", " "));
         let failed: string | null = null;
         // Item 1362: the Mac's one click path — a running reply arms "compact when it ends"; armed, it cancels.
-        await compactClick(
+        const did = await compactClick(
           facts,
           project,
           (t) => (failed = t.startsWith("Compact did not happen") ? t : null),
@@ -528,7 +528,8 @@ export async function runAct(chat: string, project: string | null, action: ChatA
           isCodex(app.connection.engine),
         );
         if (failed) throw new Error(failed);
-        return reply();
+        // Item 1362: the phone's words follow what the Mac did (remote/compactPhone1362.ts).
+        return did === "armed" || did === "cancelled" ? { ...reply(), note: did } : reply();
       }
       await attempt("compact the chat", () => compactSession());
       return reply();

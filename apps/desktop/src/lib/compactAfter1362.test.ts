@@ -102,3 +102,25 @@ describe("item 1362: Compact while a reply (or its background step) runs", () =>
     expect(autoCompactNotice("done", "click", null)).toBeNull();
   });
 });
+
+describe("item 1362: the phone's Compact row and toast follow what the Mac did", async () => {
+  const { compactOutcome, compactRow, compactToast } = await import("../remote/compactPhone1362");
+  it("reads armed after a tap arms it, and back to 'when it ends' after the second tap cancels", () => {
+    expect(compactRow(false, true, false, "claude-code").label).toBe("Compact when it ends");
+    // Armed: the Mac's own armed face, and the tap cancels.
+    expect(compactRow(false, true, true, "claude-code")).toEqual({ label: "Compacts when it ends", sub: "Tap to cancel" });
+    expect(compactToast(compactOutcome("armed"), "Mac")).toMatch(/^Compacts on Mac when this reply ends/);
+    // Cancelled: the Mac's cancel wording, never "Compacts … when this reply ends".
+    expect(compactToast(compactOutcome("cancelled"), "Mac")).toBe("Compact cancelled on Mac — the chat stays as it is");
+    expect(compactRow(false, true, false, "claude-code").label).toBe("Compact when it ends");
+  });
+  it("an idle chat's Compact reads as before", () => {
+    expect(compactOutcome(undefined)).toBeNull();
+    expect(compactOutcome("queued — it goes when the Mac's running turn ends")).toBeNull();
+    expect(compactToast(null, "Mac")).toBe("Compacted on Mac");
+    expect(compactRow(false, false, false, "claude-code").label).toBe("Compact");
+    expect(compactRow(true, true, true, "claude-code").label).toBe("Compacting…");
+    // A turn ended while armed (it compacted): the row is plain again even if the armed mark lingers.
+    expect(compactRow(false, false, true, "claude-code").label).toBe("Compact");
+  });
+});

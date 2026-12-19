@@ -1,6 +1,7 @@
 <script lang="ts">
   import { WITHDRAWN, withdraw } from "../lib/helperCards";
   import { actToast } from "./uncutNote";
+  import { compactOutcome, compactToast, type PhoneCompactOutcome } from "./compactPhone1362";
   import { isImeKey } from "../lib/imeKey";
   import { pasteLinks } from "../lib/linkPaste";
   import { viewable } from "../lib/pictureOpen";
@@ -3403,7 +3404,8 @@
     chat: string,
     project: string | null,
     actions: ChatAction[],
-    label: string,
+    /** Item 1362: or words from the Mac's reply note (Compact armed / cancelled). */
+    label: string | ((note: string | undefined) => string),
     starts = false,
     role: HostRole | null = chatRole,
   ): Promise<boolean> {
@@ -3442,7 +3444,7 @@
         scrollToEnd();
       }
       // Item 1264: a rewind, fork or edit whose history copy could not be cut says so after its label.
-      const said = actToast(label, actions, reply?.note);
+      const said = actToast(typeof label === "function" ? label(reply?.note) : label, actions, reply?.note);
       note(said.text, null, said.ms ?? 4000);
       return true;
     } catch (e) {
@@ -3451,7 +3453,7 @@
     }
   }
 
-  async function act(actions: ChatAction[], label: string, starts = false): Promise<boolean> {
+  async function act(actions: ChatAction[], label: string | ((note: string | undefined) => string), starts = false): Promise<boolean> {
     if (!chatId) return false;
     return actOn(chatId, sendProject, actions, label, starts);
   }
@@ -3798,16 +3800,34 @@
 
   // Item 1058: on a Claude Code chat the Mac runs his Compact (ledger + record, a minute or two).
   let compactBusy = $state(false);
+  /** Item 1362: chats whose Compact the Mac armed from this phone (its reply said so); cleared when the turn ends. */
+  let compactArmed = $state<Record<string, true>>({});
+  /** A Compact request is on its way (arming shows no "Compacting…", but a double tap must not send twice). */
+  let compactSending = false;
+  const compactWaitsHere = $derived(link === "online" && remote.busy && remote.engine === "claude-code" && chatId === remote.active_chat);
+  $effect(() => {
+    if (!remote.busy && Object.keys(compactArmed).length > 0) compactArmed = {};
+  });
   async function compactChat() {
     sheet = null;
-    if (compactBusy) return;
-    compactBusy = true;
+    if (compactBusy || compactSending) return;
+    compactSending = true;
+    const chat = chatId;
+    // Item 1362: while a turn runs the Mac arms "compact when it ends"; armed, the tap cancels — the words follow what
+    // the Mac's reply says it did (compactPhone1362.ts), not a guess.
+    let outcome: PhoneCompactOutcome = null;
+    compactBusy = !compactWaitsHere;
     try {
-      // Item 1362: while a turn runs the Mac arms "compact when it ends" — the toast says so, not "Compacted".
-      const after = remote.busy && remote.engine === "claude-code";
-      if (await act([{ op: "compact" }], after ? `Compacts on ${hostWord} when this reply ends` : `Compacted on ${hostWord}`)) void refreshChats();
+      const ok = await act([{ op: "compact" }], (note) => compactToast((outcome = compactOutcome(note)), hostWord));
+      if (ok && chat) {
+        const next = { ...compactArmed };
+        delete next[chat];
+        compactArmed = outcome === "armed" ? { ...next, [chat]: true } : next;
+      }
+      if (ok && outcome === null) void refreshChats();
     } finally {
       compactBusy = false;
+      compactSending = false;
     }
   }
 
@@ -6133,7 +6153,8 @@
             kind={currentChat?.kind}
             compact={opOk("compact")}
             compacting={compactBusy}
-            compactWaits={link === "online" && remote.busy && remote.engine === "claude-code" && chatId === remote.active_chat}
+            compactWaits={compactWaitsHere}
+            compactArmed={!!chatId && !!compactArmed[chatId]}
             engine={remote.engine}
             compactLine={remote.engine === "claude-code" ? liveCompactLine(events) : null}
             onuncompact={uncompactChat}
@@ -6152,7 +6173,7 @@
             oncouncil={openCouncil}
             oncontinue={continueTurn}
             onkind={switchKind}
-            oncompact={() => (sheet = "compact")}
+            oncompact={() => (compactWaitsHere && chatId && compactArmed[chatId] ? void compactChat() : (sheet = "compact"))}
             oncontext={() => (closeSheet(), (contextOn = true))}
             onrules={openRules}
             onstop={stop}
@@ -6186,7 +6207,7 @@
           <p class="sheet-note">{remote.engine === "claude-code" ? "Sonnet writes a summary of the chat (a minute or two); the next message starts from it, and every earlier turn stays searchable in its record. Nothing is deleted; the Mac can go back to the full chat." : "The Mac summarises the earlier turns for the model, as its own Compact does; the log keeps every message."}</p>
           <div class="actions end">
             <button class="btn" onclick={() => (sheet = "chat")}>Cancel</button>
-            <button class="btn accent" data-act="compact-go" disabled={!!actBlocked} onclick={compactChat}>Compact</button>
+            <button class="btn accent" data-act="compact-go" disabled={!!actBlocked && !compactWaitsHere} onclick={compactChat}>{compactWaitsHere ? "Compact when it ends" : "Compact"}</button>
           </div>
         {:else if sheet === "delete"}
           <div class="sheet-title">Delete “{title}”?</div>
