@@ -20,6 +20,7 @@
 // 590, 200 with a 330 px dial); each pixel is mapped there from the live
 // dial's centre and radius, so it follows the real layout and any resize.
 import { reducedMotion } from "./sendMotion";
+import { calmNow } from "./loadCalm";
 import type { Rgb } from "./newChatGround";
 
 export type ShaderLook = "horizon" | "radar";
@@ -929,7 +930,7 @@ export function shaderGround(
     }
     canvas.style.display = "block";
     frames = 0;
-    still = reducedMotion();
+    still = reducedMotion() || calmNow(); // item 1360: calm under load holds one frame
     if (still) sea.reset();
     if (still || frames === 0) hour = clockHour();
     // Item 671: Reduce motion's one pose still follows the hour, redrawn once a minute.

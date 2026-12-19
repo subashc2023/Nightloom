@@ -12,6 +12,7 @@
 // lit dot ground is off (`--ground-dots: none`: Calm, the classic palettes);
 // Classic's page is WelcomeClassic and never mounts this.
 import { reducedMotion } from "./sendMotion";
+import { calmNow } from "./loadCalm";
 
 // Item 640: Horizon and Radar are WebGL looks (`newChatShader.ts`, their own
 // canvas over the CSS dot tile); this module's canvas stays off for them.
@@ -529,7 +530,7 @@ export function newChatGround(
   }
   function decide() {
     const ground = getComputedStyle(document.documentElement).getPropertyValue("--ground-dots");
-    const want = !!ctx && groundWanted(style, ground, reducedMotion());
+    const want = !!ctx && groundWanted(style, ground, reducedMotion() || calmNow());
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     on = want;
