@@ -50,6 +50,10 @@ pub struct AsideResume {
     /// on the Mac after this (his own message, wherever sent) ends it.
     #[serde(default)]
     pub made_ms: i64,
+    /// Item 1363: an `asked` entry's `at` as the answer wrote it (`+50m`,
+    /// `reset`): a later answer repeating it keeps this entry's time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<String>,
 }
 
 /// The limit pause as the phone's aside card reads it (`asidePhone.ts`
@@ -167,6 +171,33 @@ impl Resets {
             seven_day: secs(&plan.seven_day_resets_at),
         }
     }
+}
+
+/// `+50m`, `+50 min`, `+50min` alike; blank is `reset` (`chatResume.ts` `askKey`).
+fn ask_key(at: &str) -> String {
+    let a: String = at.trim().to_lowercase().split_whitespace().collect();
+    let a = if a.is_empty() { "reset".to_string() } else { a };
+    a.strip_suffix("min").map_or(a.clone(), |s| format!("{s}m"))
+}
+
+/// Item 1363 (`chatResume.ts` `keepAskedTime`, his words: "it definitely
+/// restarts to fifty minutes every single time"): when an answer asks at
+/// `fresh` while `prev` still waits, the time it goes — `prev`'s when the
+/// answer repeats its ask, so the timer counts to the moment first set; the
+/// new one when it asks another. An entry from before the field (no `ask`)
+/// counts as repeated unless the new time is sooner.
+pub fn keep_asked_time(prev: Option<&AsideResume>, ask_at: &str, fresh: i64, now: i64) -> i64 {
+    let Some(p) = prev.filter(|p| p.why == "asked") else {
+        return fresh;
+    };
+    let Some(was) = p.at.filter(|t| *t > now) else {
+        return fresh;
+    };
+    let repeated = match &p.ask {
+        Some(a) => ask_key(a) == ask_key(ask_at),
+        None => fresh >= was,
+    };
+    if repeated { was } else { fresh }
 }
 
 /// The next `HH:MM` on `zone`'s clock after `now` (`schedule.ts` `atTime`):
@@ -444,6 +475,51 @@ mod tests {
         ));
     }
 
+    /// Item 1363: a 50-minute ask, and the same ask again 10 minutes later,
+    /// still goes at the first time (~40 min left), never back to 50; a
+    /// different time moves it; an ask after its time is fresh.
+    #[test]
+    fn a_repeated_ask_keeps_its_first_time() {
+        let t0 = 1_800_000_000;
+        let first = AsideResume {
+            chat: "c".into(),
+            key: "k".into(),
+            why: "asked".into(),
+            at: Some(t0 + 50 * 60),
+            text: "go".into(),
+            limit: None,
+            made_ms: 0,
+            ask: Some("+50m".into()),
+        };
+        let later = t0 + 10 * 60;
+        let fresh = later + 50 * 60;
+        let at = keep_asked_time(Some(&first), "+50 min", fresh, later);
+        assert_eq!(at - later, 40 * 60);
+        // Another time: the answer's.
+        assert_eq!(
+            keep_asked_time(Some(&first), "+20m", later + 20 * 60, later),
+            later + 20 * 60
+        );
+        // Nothing waiting, or its time has passed: fresh.
+        assert_eq!(keep_asked_time(None, "+50m", fresh, later), fresh);
+        assert_eq!(
+            keep_asked_time(Some(&first), "+50m", t0 + 3_700, t0 + 3_100),
+            t0 + 3_700
+        );
+        // A limit entry is not an ask.
+        let limit = AsideResume {
+            why: "limit".into(),
+            ..first.clone()
+        };
+        assert_eq!(keep_asked_time(Some(&limit), "+50m", fresh, later), fresh);
+        // From before the field: a later time is a repeat.
+        let old = AsideResume { ask: None, ..first };
+        assert_eq!(
+            keep_asked_time(Some(&old), "+50m", fresh, later),
+            t0 + 50 * 60
+        );
+    }
+
     #[test]
     fn the_message_is_the_macs_word_for_word() {
         let m = continue_message("run 4");
@@ -473,6 +549,7 @@ mod tests {
                 ..PauseCard::default()
             }),
             made_ms: 0,
+            ask: None,
         };
         save(&p, std::slice::from_ref(&e)).unwrap();
         assert_eq!(load(&p), vec![e.clone()]);

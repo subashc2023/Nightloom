@@ -36,6 +36,9 @@ export interface LimitPause {
   agents: StoppedAgent[];
   /** When the turn ended. */
   hitAtMs: number;
+  /** Item 1363: a continue-later card whose time a later reply moved — the time it said before (ms). Absent: never
+   *  moved (a reply repeating the same ask keeps the first time, `chatResume.ts` `keepAskedTime`). */
+  movedFromMs?: number | null;
 }
 
 /** Margin after the reset before a scheduled resume goes: the clocks

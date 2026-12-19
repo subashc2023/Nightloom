@@ -122,6 +122,8 @@ export interface LimitPauseWire {
   paused_at?: number | string | null;
   /** Item 1294c: every child that had not returned, with its agent id — so the card shows the exact message sent. */
   agents?: StoppedAgent[];
+  /** Item 1363: a continue-later whose time a later reply moved — the time it said before (any form `resetMs` reads). */
+  moved_from?: number | string | null;
   /** Item 1294: the exact message the host's Continue sends (its resume entry's text). Absent from an older host. */
   sends?: string;
 }
@@ -2928,6 +2930,7 @@ export function phoneLimitPause(p: LimitPauseWire, seenAt: number): import("../l
     subagents: Array.isArray(p.subagents) ? p.subagents.filter((x): x is string => typeof x === "string") : [],
     agents: Array.isArray(p.agents) ? stoppedAgentsOf(p.agents) : [],
     hitAtMs: resetMs(p.paused_at) ?? seenAt,
+    ...(resetMs(p.moved_from) != null ? { movedFromMs: resetMs(p.moved_from) } : {}),
   };
 }
 

@@ -2544,6 +2544,7 @@ mod tests {
                 paused_at: Some(1_789_696_200),
                 agents: vec![],
                 sends: None,
+                moved_from: None,
             })
         }
         async fn dream(&self) -> Result<(), String> {
