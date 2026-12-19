@@ -17,6 +17,7 @@ import { rewoundRuns } from "../rewindDraft.svelte";
 // Every Copy button goes through the in-app clipboard ring (backlog 173).
 import { copyText, recordImage, recordText } from "../clipRing.svelte";
 import { onDestroy, tick, untrack, type Snippet } from "svelte";
+import { startingIn } from "../state.svelte";
 import { app, addToast, menuInterceptors, denialReason, draftAside, liveFlags, removeTurn, rewindTo, rewindChoice, saveEdit, saveReplyEdit, sendEdit, loadPaneLog, tabOpening, continuedThisRun, continueWithPrompt, type Segment, asideReads } from "../state.svelte";
 import { scheduledFor } from "../scheduled.svelte";
 import { coldUsdFor } from "../cacheRates.svelte";
@@ -2174,6 +2175,8 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
   let preTop = 0;
   $effect.pre(() => {
     void evs.length;
+    // Item 1358: and before a message he queues or holds is drawn (its waiting bubble under the reply).
+    if (src.queue) void readDraft(src.queue.key).queue.length;
     untrack(() => {
       if (!viewport) return;
       preDistance = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
@@ -2202,6 +2205,7 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
       pinned = true;
       jumpDown = false;
       settleAfterSend();
+      cancelScroll();
       scrollingSelf = true;
       viewport.scrollTop = viewport.scrollHeight;
       requestAnimationFrame(() => (scrollingSelf = false));
@@ -2224,13 +2228,17 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
       // off "new") with the turn already in it; a launch from the box is
       // waiting, so that turn flies too (194 fix pass). A plain open or
       // switch has no fresh launch and loads whole, as before.
-      const fresh = (enterKey === null || enterKey === NEW_SCROLL_KEY) && live && hasLaunch(src.channel);
+      const fresh = (enterKey === null || enterKey === NEW_SCROLL_KEY) && (live || sendStarting()) && hasLaunch(src.channel);
       enterKey = key;
+      sentBelow = 0;
       enterFrom = fresh ? 0 : Infinity;
       enterLen = len;
       return;
     }
-    if (len > enterLen && live) {
+    // Item 1358: his Send is drawn before its turn goes live since item 1262 (`pushEarly`: the bubble, then the
+    // reconnect's await, then `app.live`), so a flush between them saw the log grow with nothing live — no fly-in
+    // and no 313 landing on most Claude Code sends. The box's fresh launch (or the chat's turn starting) marks it.
+    if (len > enterLen && (live || sendStarting())) {
       enterFrom = enterLen;
       // Item 313: a Send from within one screen of the foot lands at the
       // bottom and follows the reply; from further up the place is kept.
@@ -2245,12 +2253,65 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
         jumpDown = false;
       } else if (!pinned) {
         recheckSendJump(key);
+        // Item 1358: kept his place (313) — the ⌄ shows his message went.
+        if (sendStarting()) sentBelow++;
       }
       // Item 1206: landed at the foot — kept there while what the Send changed above it settles (a question's
       // box turning into its answered card a frame later).
-      if (pinned) settleAfterSend();
+      // Item 1358 (the phone's issue 20 on the Mac): a rail jump still easing (`animateScroll`, up to 400 ms after
+      // ⌥↑ or a tick) would pull the view back off the foot every frame, and the flight would find the bubble out
+      // of view — his Send asked for the foot, so the jump ends.
+      if (pinned) {
+        settleAfterSend();
+        cancelScroll();
+      }
     }
     enterLen = len;
+  });
+  /** Item 1358: a Send of his is starting here — the box's launch is fresh (its bubble drawn before the turn is
+   *  live, item 1262), or the open chat's turn is starting (`startingIn`: a send with no launch, as the phone's). */
+  function sendStarting(): boolean {
+    if (hasLaunch(src.channel)) return true;
+    return isChat && app.activeSessionId !== null && startingIn.has(app.activeSessionId);
+  }
+  // Item 1358: his messages sent while he was further up than a screen (313 kept his place), shown on the ⌄
+  // until he is back at the foot — the phone's count (1352 issue 19).
+  let sentBelow = $state(0);
+  // Item 1358 (his words: "if you are slightly above the bottom of the scroll, and you send a cued message, it
+  // doesn't send you to the bottom and show you the cued message with the animation"). A message he queues (a
+  // reply running) or holds (waiting with none) is drawn as a waiting bubble under the reply, not a log entry, so
+  // 313's rule above never saw it. The same rule: from within one screen of the foot it lands at the end — before
+  // its bubble's flight measures it a frame later, so the fly-in plays; from further up his place is kept and the
+  // ⌄ counts it. Only a row added at the end (a failed send put back at the head is not a Send).
+  let queueKey: string | null = null;
+  let queueLen = 0;
+  let queueTail: number | null = null;
+  $effect(() => {
+    const k = src.queue?.key ?? null;
+    const q = k ? readDraft(k).queue : [];
+    const len = q.length;
+    const tail = len > 0 ? q[len - 1]!.id : null;
+    untrack(() => {
+      if (k !== queueKey) {
+        queueKey = k;
+        queueLen = len;
+        queueTail = tail;
+        return;
+      }
+      const grew = len > queueLen && tail !== queueTail;
+      queueLen = len;
+      queueTail = tail;
+      // Not in a pane (the box's send is the open chat's), not while away (backlog 347).
+      if (!grew || inPane || presence.away || !viewport) return;
+      if (!pinned && sendJumps(preDistance, preHeight)) {
+        pinned = true;
+        jumpDown = false;
+      } else if (!pinned) sentBelow++;
+      if (pinned) {
+        settleAfterSend();
+        cancelScroll();
+      }
+    });
   });
   let ghost = $state<Shown | null>(null);
   let ghostKey: string | null = null;
@@ -2559,6 +2620,7 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     navScrolls = viewport.scrollHeight > viewport.clientHeight + 8;
     if (chasing && atBottom()) chasing = false;
     jumpDown = showJumpDown(viewport.scrollTop, viewport.clientHeight, viewport.scrollHeight, chasing);
+    if (!jumpDown) sentBelow = 0;
     if (navTicks.length < MIN_TICKS) {
       navActive = null;
       return;
@@ -3296,6 +3358,9 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
     },
     get jumpDown() {
       return jumpDown;
+    },
+    get sentBelow() {
+      return sentBelow;
     },
     set jumpDown(v) {
       jumpDown = v;

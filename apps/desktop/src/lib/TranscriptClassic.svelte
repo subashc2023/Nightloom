@@ -1035,13 +1035,21 @@
   class="jump-down"
   class:shown={T.jumpDown}
   class:speaking={T.speaking}
-  use:tip={T.speaking ? "The reply is still coming — jump to it and follow along" : "Jump to the latest message — and follow the reply again"}
-  aria-label={T.speaking ? "Jump to the latest message; the reply is still coming" : "Jump to the latest message"}
+  use:tip={T.sentBelow > 0
+    ? `${T.sentBelow === 1 ? "Your message went" : `Your ${T.sentBelow} messages went`} — it's below; jump to it`
+    : T.speaking
+      ? "The reply is still coming — jump to it and follow along"
+      : "Jump to the latest message — and follow the reply again"}
+  aria-label={(T.speaking ? "Jump to the latest message; the reply is still coming" : "Jump to the latest message") +
+    (T.sentBelow > 0 ? `; ${T.sentBelow} sent message${T.sentBelow === 1 ? "" : "s"} below` : "")}
   aria-hidden={!T.jumpDown}
   tabindex={T.jumpDown ? 0 : -1}
   onclick={T.toBottom}
 >
   <span class="jd-dots" aria-hidden="true"><i><b></b></i><i><b></b></i><i><b></b></i></span>
+  <!-- Item 1358: his messages sent from further up than a screen (313 kept his place), counted until he is back at
+       the foot — the phone's ⌄ count (1352 issue 19). Keyed, so each new one pops in. -->
+  {#key T.sentBelow}{#if T.sentBelow > 0}<span class="jd-sent" aria-hidden="true">{T.sentBelow}</span>{/if}{/key}
   <!-- A chevron drawn for this button: the shared `chev` spans 6 of its 20
        units and read as a speck at this size. -->
   <svg class="ns-ico jd-arrow" viewBox="0 0 20 20" aria-hidden="true" style:width="18px" style:height="18px"
@@ -1131,6 +1139,35 @@
     transition:
       opacity 0.16s ease,
       transform 0.16s ease;
+  }
+  /* Item 1358: the count of his sends below, on the ⌄'s shoulder in the accent; pops in. */
+  .jd-sent {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--on-accent, #fff);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 16px;
+    text-align: center;
+    pointer-events: none;
+    animation: jd-sent-pop 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.3);
+  }
+  @keyframes jd-sent-pop {
+    from {
+      transform: scale(0.4);
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .jd-sent {
+      animation: none;
+    }
   }
   .jump-down.shown {
     opacity: 1;
