@@ -268,3 +268,40 @@ describe("1358: a rail jump still easing does not take the Send's landing (the p
     expect(ghosts()).toBe(1);
   }, 30_000);
 });
+
+describe("1358: in an aside (tab and card), a queued follow-up from near the foot lands and flies", () => {
+  const AsideTranscript = () => import("./AsideTranscript.svelte").then((m) => m.default);
+  const asideOf = (asking: boolean) =>
+    ({
+      id: 1358,
+      uid: "uid-1358",
+      quote: null,
+      draft: false,
+      anchor: null,
+      turns: [
+        { seq: 135_800, question: "what next?", attachments: [], partial: "Two ways.", answer: "Two ways.", error: null, cancelled: false, cacheRead: 0, startedAt: 1, model: "claude-opus-5", usage: { input_tokens: 1, output_tokens: 1 }, at: "1970-01-01T00:00:00.002Z" },
+        ...(asking ? [{ seq: 135_801, question: "and then?", attachments: [], partial: "Work", answer: null, error: null, cancelled: false, cacheRead: 0, startedAt: Date.now() }] : []),
+      ],
+    }) as never;
+  for (const frame of ["full", "compact"] as const) {
+    it(`${frame === "full" ? "tab" : "card"}: 300 px above the foot, the queued follow-up pins to the end and flies`, async () => {
+      const { asideDraftKey } = await import("./asides");
+      app.asides = [asideOf(true)];
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const aside = app.asides[0]!;
+      mounted.push(mount(await AsideTranscript(), { target: host, props: { aside, open: true, owner: CHAT, frame, scrollKey: `t-1358-${frame}` } }));
+      await settle();
+      const vp = host.querySelector<HTMLElement>(".transcript")!;
+      const m = model(vp);
+      await place(vp, m, 300);
+      enqueueMessage(asideDraftKey(aside as never), "and the tests too", []);
+      boxLaunch(QUEUED_CHANNEL);
+      await settle();
+      await frames(3);
+      expect(vp.querySelector(".midturn"), "the waiting bubble is drawn").not.toBeNull();
+      expect(m.distance()).toBe(0);
+      expect(ghosts()).toBe(1);
+    }, 30_000);
+  }
+});
