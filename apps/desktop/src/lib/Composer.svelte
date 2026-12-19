@@ -30,7 +30,7 @@
     turnWasStopped,
     chatMode,
   } from "./state.svelte";
-  import { compactBlock, compactLabel, compactNow, compactShown, compacting, compactTip, hasAgentSession } from "./compactCc.svelte";
+  import { compactBlock, compactClick, compactLabel, compactShown, compactTipFor, compactWaits, compacting, hasAgentSession } from "./compactCc.svelte";
   import { reloadOpen } from "./state/sessions.svelte";
   import { MODEL_KEYS, modelChipLabel, providerLabel, thinkingSupport } from "./catalog";
   import { modelList } from "./modelList.svelte";
@@ -4685,7 +4685,8 @@
     if (!chat || coldCcBlock) return;
     // Item 1283: checked after the read, a refused one asked again (`reloadOpen`).
     const reload = async () => void (await reloadOpen(chat));
-    void compactNow(chat, app.project?.id ?? null, (t) => addToast(t), reload, "mac", "click", app.connection?.engine === "codex");
+    // Item 1362: a running reply arms it; armed, the click cancels.
+    void compactClick(coldCcFacts, app.project?.id ?? null, (t) => addToast(t), reload, "mac", app.connection?.engine === "codex");
   }
   $effect(() => {
     if (floating) return;
@@ -5390,7 +5391,7 @@
       <strong class="handoff-min-title" use:tip={coldTip(wwCosts, targetRates)}>{coldTitle(wwContext, switchName)}</strong>
       <span class="spacer"></span>
       {#if coldCcShown}
-        <button class="ns-btn accent small fil-go" data-cold-compact class:sending={coldCcState?.stage === "running"} disabled={!!coldCcBlock} aria-busy={coldCcState?.stage === "running"} use:tip={coldCcBlock ?? compactPriceTip(coldCcPrice, compactTip(app.connection?.engine))} onclick={compactCold}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{compactPriceLabel(compactLabel(coldCcState), coldCcPrice, coldCcState?.stage === "running")}</button>
+        <button class="ns-btn accent small fil-go" data-cold-compact class:sending={coldCcState?.stage === "running"} disabled={!!coldCcBlock} aria-busy={coldCcState?.stage === "running"} use:tip={coldCcBlock ?? (compactWaits(coldCcFacts, coldCcState) || coldCcState?.stage === "waiting" ? compactTipFor(coldCcFacts, coldCcState) : compactPriceTip(coldCcPrice, compactTipFor(coldCcFacts, coldCcState)))} onclick={compactCold}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{compactPriceLabel(compactLabel(coldCcState, compactWaits(coldCcFacts, coldCcState)), coldCcPrice, coldCcState?.stage === "running" || coldCcState?.stage === "waiting")}</button>
         <button class="ns-btn ghost small" data-cold-handoff class:sending={wrapSending} disabled={app.busy || !wrapUpText.trim()} use:tip={"Send the wrap-up; the next chat starts small"} onclick={(e) => void sendWrapUpNow(e.currentTarget)}>{coldWords.handoff}</button>
       {:else}
         <button class="ns-btn accent small fil-go" data-cold-handoff class:sending={wrapSending} disabled={app.busy || !wrapUpText.trim()} use:tip={"Send the wrap-up; the next chat starts small"} onclick={(e) => void sendWrapUpNow(e.currentTarget)}><span class="fil-scan" aria-hidden="true"></span><span class="fil-edge" aria-hidden="true"></span>{coldWords.handoff}</button>

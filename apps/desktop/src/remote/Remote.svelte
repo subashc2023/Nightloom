@@ -3803,7 +3803,9 @@
     if (compactBusy) return;
     compactBusy = true;
     try {
-      if (await act([{ op: "compact" }], `Compacted on ${hostWord}`)) void refreshChats();
+      // Item 1362: while a turn runs the Mac arms "compact when it ends" — the toast says so, not "Compacted".
+      const after = remote.busy && remote.engine === "claude-code";
+      if (await act([{ op: "compact" }], after ? `Compacts on ${hostWord} when this reply ends` : `Compacted on ${hostWord}`)) void refreshChats();
     } finally {
       compactBusy = false;
     }
@@ -6131,6 +6133,7 @@
             kind={currentChat?.kind}
             compact={opOk("compact")}
             compacting={compactBusy}
+            compactWaits={link === "online" && remote.busy && remote.engine === "claude-code" && chatId === remote.active_chat}
             engine={remote.engine}
             compactLine={remote.engine === "claude-code" ? liveCompactLine(events) : null}
             onuncompact={uncompactChat}

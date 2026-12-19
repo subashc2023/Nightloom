@@ -22,12 +22,22 @@ export function autoCompactNotice(
   trigger: unknown,
   chatTitle: string | null = null,
   atSend = false,
+  /** Item 1362: the event's sentence (an `after-reply` failure says why). */
+  message: string | null = null,
 ): { reload: boolean; toast: string; undo?: boolean } | null {
   // Item 1355: his send swapped the summary in — the toast carries Undo for that turn (`undo`).
   if (trigger === "busy-stretch" && atSend)
     return stage === "done" ? { reload: true, toast: swapAtSendToast(chatTitle === null ? null : shortTitle(chatTitle)), undo: true } : null;
   // Item 1271: his "Continue from summary" (on the Mac or the phone) — the chat is re-read wherever it is drawn.
   if (trigger === "busy-stretch") return stage === "done" ? { reload: true, toast: swapDoneToast(chatTitle === null ? null : shortTitle(chatTitle)) } : null;
+  // Item 1362: his Compact armed while a reply ran went (or did not) once the chat was idle — his click gave no
+  // outcome then, so this says it. A cancel he made has its own toast; `waiting` says nothing.
+  if (trigger === "after-reply") {
+    const name = chatTitle === null ? "" : `“${shortTitle(chatTitle)}” `;
+    if (stage === "done") return { reload: true, toast: `${name}compacted after the reply ended — the next message starts from the summary` };
+    if (stage === "failed" && message && !message.includes("you cancelled")) return { reload: false, toast: `${name}compact after the reply did not happen: ${message}` };
+    return null;
+  }
   const t = triggerOf(trigger);
   if (t === "click" || stage !== "done") return null;
   return { reload: true, toast: autoCompactToast(t, chatTitle) };

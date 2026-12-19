@@ -15,7 +15,8 @@ import { undoGoesTo, undoneToast } from "./autoCompact";
 
 /** Per chat: running, or the last outcome's sentence until the next click. */
 export interface CompactState {
-  stage: "running" | "done" | "failed";
+  /** Item 1362: `waiting` — his Compact armed while a reply ran; it goes the moment the chat is idle. */
+  stage: "running" | "waiting" | "done" | "failed";
   message: string;
 }
 
@@ -42,7 +43,9 @@ export function compactShown(f: Pick<CompactFacts, "chat" | "engine" | "mode">):
 export function compactBlock(f: CompactFacts, state: CompactState | undefined): string | null {
   // ~~Item 1125: greyed on a Gemini chat (`GEMINI_COMPACT_BLOCK`)~~ — item 1181: Nightloom's own compaction runs there.
   if (state?.stage === "running") return "Compacting now.\nThe summary takes a minute or two.";
-  if (f.busy) return "A reply is running.\nCompact when it ends.";
+  // Item 1362: armed — the click cancels it; on a Claude Code chat a running reply arms it (`compactWaits`).
+  if (state?.stage === "waiting") return null;
+  if (f.busy && !compactWaits(f, state)) return "A reply is running.\nCompact when it ends.";
   if (!f.hasSession) {
     if (f.engine === "codex") return "Nothing to compact yet.\nThis chat has no Codex thread.";
     if (f.engine === "gemini") return "Nothing to compact yet.\nThis chat has no Gemini reply.";
@@ -108,9 +111,67 @@ export function activeCompact(events: readonly SessionEvent[]): { from_session: 
   }
 }
 
-/** The button's face: the busy word while it runs. */
-export function compactLabel(state: CompactState | undefined): string {
-  return state?.stage === "running" ? "Compacting…" : "Compact";
+/**
+ * Item 1362: his Compact while a reply runs on a Claude Code chat is armed rather than refused. The reply's turn
+ * lives as long as anything it left running — a background command, a Monitor, a background subagent (the CLI's
+ * process stays up and holds the chat) — so compacting now cannot go; it goes the moment the chat is idle.
+ */
+export function compactWaits(f: Pick<CompactFacts, "engine" | "busy" | "hasSession">, state: CompactState | undefined): boolean {
+  return f.busy && f.engine === "claude-code" && f.hasSession && state?.stage !== "running";
+}
+
+/** Item 1362: the tooltips of the armed control, two short lines each. */
+export const AFTER_TIP = "A reply or its background step runs\nCompacts the moment it ends";
+export const AFTER_WAITING_TIP = "Compacts when this reply ends\nClick to cancel";
+
+/** The control's tooltip: why it is off, else what a click does now. */
+export function compactTipFor(f: CompactFacts, state: CompactState | undefined): string {
+  if (state?.stage === "waiting") return AFTER_WAITING_TIP;
+  return compactBlock(f, state) ?? (compactWaits(f, state) ? AFTER_TIP : compactTip(f.engine));
+}
+
+/** The button's face: the busy word while it runs; item 1362's armed words while a reply runs. */
+export function compactLabel(state: CompactState | undefined, waits = false): string {
+  if (state?.stage === "running") return "Compacting…";
+  if (state?.stage === "waiting") return "Compacts when it ends";
+  return waits ? "Compact when it ends" : "Compact";
+}
+
+/**
+ * Item 1362: every Compact control's click (the right panel, an aside's column, the cold card, the phone): armed →
+ * cancel; a running reply on a Claude Code chat → arm; else `compactNow`. Returns what it did.
+ */
+export async function compactClick(
+  f: CompactFacts,
+  project: string | null,
+  toast: (text: string) => void,
+  after: () => Promise<void> | void,
+  surface: api.CompactSurface = "mac",
+  codex = false,
+): Promise<"cancelled" | "armed" | "compacted" | "failed" | "blocked"> {
+  const chat = f.chat;
+  if (!chat) return "blocked";
+  const state = compacting[chat];
+  if (state?.stage === "waiting") {
+    await api.compactAfterCancel(chat).catch(() => false);
+    noteCompact(chat, "failed", "Not compacted — you cancelled it");
+    toast("Compact cancelled — the chat stays as it is");
+    return "cancelled";
+  }
+  if (compactWaits(f, state)) {
+    noteCompact(chat, "waiting", "Compacts when this reply ends");
+    try {
+      await api.compactAfterTurn(chat, project, surface);
+      toast("Compacts when this reply ends — its background steps too; click again to cancel");
+      return "armed";
+    } catch (e) {
+      noteCompact(chat, "failed", String(e));
+      toast(`Compact did not happen: ${String(e)}`);
+      return "failed";
+    }
+  }
+  if (compactBlock(f, state)) return "blocked";
+  return (await compactNow(chat, project, toast, after, surface, "click", codex)) ? "compacted" : "failed";
 }
 
 /** Record an event from Rust (or a direct call's outcome) under its chat. */

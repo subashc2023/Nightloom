@@ -34,6 +34,8 @@
     compact: boolean;
     /** Item 1058: a Compact from this phone is running (the ledger takes a minute or two). */
     compacting?: boolean;
+    /** Item 1362: a turn runs on a Claude Code chat — Compact arms "compact when it ends" rather than being off. */
+    compactWaits?: boolean;
     /** Item 1058: the Mac's engine, for the row's words ("claude-code": ledger + record). */
     engine?: string | null;
     /** Item 1063: the live compaction's divider line ("Compacted automatically while idle · …"), or null. */
@@ -131,9 +133,9 @@
           </button>
         {/if}
         {#if p.compact}
-          <button data-act="compact" onclick={p.oncompact} disabled={!!p.blocked || !!p.compacting} aria-busy={!!p.compacting}>
+          <button data-act="compact" onclick={p.oncompact} disabled={(!!p.blocked && !p.compactWaits) || !!p.compacting} aria-busy={!!p.compacting}>
             {@render p.icon("compact")}
-            <span class="cm-grow">{p.compacting ? "Compacting…" : "Compact"}<small>{p.engine === "claude-code" ? "Sonnet writes a ledger; the next message starts from it" : "Summarise earlier turns to free up room"}</small></span>
+            <span class="cm-grow">{p.compacting ? "Compacting…" : p.compactWaits ? "Compact when it ends" : "Compact"}<small>{p.compactWaits ? "A reply or its background step runs; it compacts the moment it ends" : p.engine === "claude-code" ? "Sonnet writes a ledger; the next message starts from it" : "Summarise earlier turns to free up room"}</small></span>
           </button>
         {/if}
       {/if}

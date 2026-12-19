@@ -906,7 +906,7 @@ export interface ClaudeCompactResult {
 }
 
 /** Where a compaction came from, for its telemetry line (item 1062). */
-export type CompactTrigger = "click" | "auto-cold" | "fly" | "busy-stretch";
+export type CompactTrigger = "click" | "auto-cold" | "fly" | "busy-stretch" | "after-reply";
 export type CompactSurface = "mac" | "aside" | "phone";
 
 /** Item 1058: compact Claude Code chat `chat` — record by code, ledger by one Sonnet request. */
@@ -917,6 +917,17 @@ export function compactClaude(
   surface: CompactSurface = "mac",
 ): Promise<ClaudeCompactResult> {
   return invoke("compact_claude", { chat, project, trigger, surface });
+}
+
+/** Item 1362: his Compact while a reply (or a background step it left running) holds the chat — it compacts the
+ *  moment the chat is idle. Its outcome comes as `claude-compact` events (trigger `after-reply`). */
+export function compactAfterTurn(chat: string, project: string | null, surface: CompactSurface = "mac"): Promise<void> {
+  return invoke("compact_after_turn", { chat, project, surface });
+}
+
+/** Item 1362: cancel a "compact when it ends"; false when none was armed. */
+export function compactAfterCancel(chat: string): Promise<boolean> {
+  return invoke("compact_after_cancel", { chat });
 }
 
 /** Item 1058: "Continue from the full chat instead" — back to the session the compaction left. */

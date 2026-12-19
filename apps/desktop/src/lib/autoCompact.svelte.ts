@@ -44,7 +44,7 @@ export function startAutoCompactNotices(): void {
       // Another chat than the open one is named (its title, cut to ~40 characters).
       const open = e.chat === app.activeSessionId;
       const meta = open ? null : app.sessions.find((s) => s.id === e.chat);
-      const n = autoCompactNotice(e.stage, e.trigger, open ? null : chatName(meta?.title, meta?.first_user), e.at_send === true);
+      const n = autoCompactNotice(e.stage, e.trigger, open ? null : chatName(meta?.title, meta?.first_user), e.at_send === true, e.message);
       if (!n) return;
       if (n.reload) void reloadChat(e.chat).catch(() => {});
       // Item 1355: the swap at his send — Undo for that turn, on the toast (the divider has it too once drawn).
