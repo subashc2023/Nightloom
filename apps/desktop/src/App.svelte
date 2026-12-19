@@ -138,15 +138,13 @@
   import LaunchScreen from "./lib/LaunchScreen.svelte";
   import LeftItCard from "./lib/LeftItCard.svelte";
   import { leftCorner } from "./lib/leftBehind.svelte";
-  import { watchCornerLift } from "./lib/cornerAvoid";
+  import { toastPlace } from "./lib/toastSpot"; // item 1357: the stack sits above the composer, never lifted
   import { launch } from "./lib/launch.svelte";
   import { startScheduleRuntime } from "./lib/scheduleRuntime";
   import { startAutoCompactNotices, watchAutoCompactQueued } from "./lib/autoCompact.svelte";
   import { startBatchWatch } from "./lib/batchRuns.svelte";
 
-  // Item 1328: the corner stack rises above any save/send/action bar it would cover.
-  let cornerEl = $state<HTMLElement | null>(null);
-  $effect(() => watchCornerLift(() => cornerEl, (px) => { leftCorner.lift = px; }));
+  // Item 1328 / 1357: the corner stack no longer lifts; it has one place above the composer (`toastSpot.ts`).
   onMount(() => {
     // The pickers' models from `model-list.json` (item 272); the built-in
     // list until it lands.
@@ -1185,10 +1183,12 @@
            or answered. -->
       <!-- Item 771: "Left it?" — once a day, a few seconds, in the toasts' corner; it opens while the corner is empty.
            Item 1237: a kept-warm chat's card stays until answered or cold; while a card is open the toasts stack above it. -->
-      <!-- Item 1340b: the card places itself (`cardSpot.ts`); the lift is the toasts' alone. -->
-      <div class="left-corner" bind:this={cornerEl}><LeftItCard /></div>
+      <!-- Item 1340b: the card places itself (`cardSpot.ts`). Item 1357: the corner lift is gone, toasts too. -->
+      <div class="left-corner"><LeftItCard /></div>
       {#if app.toasts.length > 0 || app.pendingApprovals.length > 0 || Object.keys(app.background).length > 0}
-        <div class="toasts" style:bottom={leftCorner.height + leftCorner.lift > 0 ? `calc(0.75rem + ${leftCorner.lift + (leftCorner.height > 0 ? leftCorner.height + 8 : 0)}px)` : null}>
+        <!-- Item 1357: the stack's one place is the chat column's bottom, just above its composer (`toastSpot.ts`); it
+             grows upward from there and rises only over an open "Left it?" card. -->
+        <div class="toasts" use:toastPlace style:bottom={leftCorner.height > 0 ? `calc(var(--toast-bottom, 0.75rem) + ${leftCorner.height + 8}px)` : null}>
           {#each app.toasts as t (t.id)}
             <!-- A toast with an action (backlog 066: "Removed from
                  context · Undo"). Every toast takes the pointer for its
@@ -1621,9 +1621,10 @@
   }
   .toasts {
     position: absolute;
-    transition: bottom 0.18s ease;
-    bottom: 0.75rem;
-    right: 0.75rem;
+    bottom: var(--toast-bottom, 0.75rem);
+    right: var(--toast-right, 0.75rem);
+    max-width: var(--toast-maxw, none);
+    align-items: flex-end;
     display: flex;
     flex-direction: column;
     gap: 0.4rem;

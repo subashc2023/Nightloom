@@ -5,7 +5,7 @@
 // only re-placed when the window itself resizes. If anything is in that place when it opens, or comes into it while
 // it is open (a bar, the composer grown by its chips, a Save, an open panel), the card does not lift: it becomes a
 // small "Kept warm" chip in the tab strip beside the Needs-you pill, which opens the same card as a popover. The
-// lift (`cornerAvoid.ts`) is no longer the card's; only the passing toasts still use it.
+// lift (`cornerAvoid.ts`) is gone (item 1357: the toasts have their own one place, `toastSpot.ts`).
 
 export interface Box {
   left: number;
