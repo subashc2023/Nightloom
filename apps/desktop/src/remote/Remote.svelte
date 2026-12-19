@@ -236,7 +236,9 @@
   import { liveCompactLine, undoGoesTo, undoneToast, type ChatFloor } from "../lib/autoCompact"; // item 1063
   // Item 1173: a compacted chat seen two ways on the phone too — the Summary the model started from, or every turn.
   import { liveCompaction } from "../lib/autoCompact";
-  import { partsOf, setView, viewOf, wholeOf } from "../lib/fullHistory.svelte";
+  import { partsOf, setView, viewOf, wholeOf, type ChatView } from "../lib/fullHistory.svelte";
+  // Item 1356 (phone): each view keeps its own place, by turn, as on the Mac.
+  import { nearestTurn, placeIn, saveViewPlace, topFor, viewPlaceOf, type ViewPlace } from "../lib/viewPlace";
   import CompactSummary from "../lib/CompactSummary.svelte";
   import ContextViewSwitch from "../lib/ContextViewSwitch.svelte";
   import RulesSheet from "./RulesSheet.svelte";
@@ -2781,6 +2783,70 @@
     });
   }
 
+  /**
+   * Item 1356 (phone; his words: "if I'm on a certain scrollable section of [Whole] Chat, and then I go into model
+   * view and then [Whole] chat back, it should be putting me back into the same section of the scroll"). The Mac's
+   * rule (`viewPlace.ts`): each view of a chat keeps its own place, by turn (`data-turn`, the log index) and offset, or
+   * "at the end" (the phone's own near-the-end, as the ⌄ reads it). Read before the switch redraws; the destination's
+   * place put back after it — or, the first time, the place just left. A turn under Model's floor opens Model's view
+   * at its top (the Summary); a turn gone since (a compaction, an Undo) falls to the nearest surviving one.
+   */
+  function pickView(w: ChatView) {
+    const id = chatId;
+    const was = viewOf(id);
+    if (!id || w === was || !scroller) {
+      setView(id, w);
+      return;
+    }
+    // His tap on the switch sits inside the list: it asked for this move, so its touch's grace does not cancel it
+    // (item 1352 issue 20's rule for a control).
+    finger.release();
+    const leaving: ViewPlace | null = nearBottom() ? { pinned: true } : placeIn(scroller);
+    saveViewPlace(id, was, leaving);
+    const back = viewPlaceOf(id, w) ?? leaving;
+    setView(id, w);
+    if (back) putViewPlace(back);
+  }
+  /** A view's kept place back, as the rows settle, until he touches the list (`restoreScroll`'s hold). */
+  function putViewPlace(p: ViewPlace) {
+    if (p.pinned) {
+      pinToEnd();
+      return;
+    }
+    // A place he chose: 313's keep on a Send holds for it (item 1352 (2)).
+    hisPlace = true;
+    const gen = ++pinGen;
+    const el = scroller;
+    let mine = true;
+    const stop = () => (mine = false);
+    el?.addEventListener("touchstart", stop, { once: true, passive: true });
+    el?.addEventListener("wheel", stop, { once: true, passive: true });
+    const put = () => {
+      if (finger.on(performance.now())) mine = false; // item 1171
+      if (!mine || gen !== pinGen || !el || scroller !== el) return;
+      const first = rows[fhFloor];
+      const floorTurn = fhFloor > 0 && first ? (first.kind === "user" ? first.index : first.kind === "assistant" ? first.indexes[0] : null) : null;
+      if (floorTurn !== null && p.turn < floorTurn) {
+        el.scrollTop = 0;
+        return;
+      }
+      const turns = [...el.querySelectorAll<HTMLElement>("[data-turn]")].map((n) => Number(n.dataset.turn)).filter(Number.isFinite);
+      const turn = nearestTurn(turns, p.turn, floorTurn);
+      const at = turn === null ? null : el.querySelector<HTMLElement>(`[data-turn="${turn}"]`);
+      if (!at) return;
+      el.scrollTop = topFor(el, at, turn === p.turn ? p.offset : 0);
+    };
+    void tick().then(() => {
+      put();
+      requestAnimationFrame(put);
+      for (const ms of [120, 400, 900]) setTimeout(put, ms);
+      setTimeout(() => {
+        el?.removeEventListener("touchstart", stop);
+        el?.removeEventListener("wheel", stop);
+      }, 1000);
+    });
+  }
+
   /** The composer grows with its text to 40 % of the screen, then scrolls. */
   async function grow() {
     await tick();
@@ -4798,7 +4864,7 @@
       {@const v = viewOf(chatId)}
       <!-- Item 1173 (blocker 2476): no rail on the phone, so the switch sits on the live compaction's line; in Model's
            view the Summary stands under it and nothing before it is drawn. -->
-      <div class="fh-switch"><ContextViewSwitch view={v} wholeLabel={`Whole chat · ~${kTokens(wholeOf(fhParts))}`} tipM="" tipW="" onpick={(w) => setView(chatId, w)} /></div>
+      <div class="fh-switch"><ContextViewSwitch view={v} wholeLabel={`Whole chat · ~${kTokens(wholeOf(fhParts))}`} tipM="" tipW="" onpick={pickView} /></div>
       {#if v === "model"}<div class="fh-sum"><CompactSummary brief={fhLive.brief} at={fhLive.at} chat={chatId} phone /></div>{/if}
     {/if}
   {/each}
@@ -5645,7 +5711,7 @@
           {@const hand = ran || r.edited ? null : parseHandoffMessage(r.said)}
           <!-- Item 1294b: the limit card's Continue, as the Mac draws it — a folded card — until he edits it. -->
           {@const resumed = ran || hand || r.edited ? null : parseResumeMessage(r.said)}
-          <div class="turn user" data-row={i} class:enter={i >= enterFrom && !still} class:removed={r.removed} use:arrive={{ channel: "phone" }}>
+          <div class="turn user" data-row={i} data-turn={r.index} class:enter={i >= enterFrom && !still} class:removed={r.removed} use:arrive={{ channel: "phone" }}>
             <div class="bubble" use:press={() => openMenu(r)}>
               {#if r.images > 0}{#if r.pics && r.pics.some((x) => !!x.data)}<span class="pic-row" data-sent-pics>{#each r.pics.filter((x) => !!x.data) as pic, pi (pi)}<img class="pic-thumb" src={`data:${pic.media_type};base64,${pic.data}`} alt={`Photo ${pi + 1}`} use:viewable={{ label: "Photo" }} />{/each}</span>{:else}<span class="pics">{r.images} photo{r.images === 1 ? "" : "s"}</span>{/if}{/if}{#each r.files as f, fi (fi)}<span class="file-card"><span class="file-badge">{fileBadgeOf(f)}</span><span class="file-name">{f}</span></span>{/each}{#if hand}<div class="hb-card" data-handoff-bubble><div class="hb-head">Nightloom hand-off · wrap-up sent for you</div><div class="hb-headline">{#if hand.goal}<span class="hb-goal">Goal</span>{/if}{hand.headline}</div><details><summary>The message · {hand.lines} {hand.lines === 1 ? "line" : "lines"}</summary><pre>{hand.text}</pre></details></div>{:else if resumed}<div class="hb-card rb" data-resume-bubble><div class="hb-head">{resumed.kind === "limit" ? "Continue after the limit" : "Continue, as it asked"} · sent for you</div><div class="hb-headline">{resumed.kind === "limit" ? (resumed.agents > 0 ? `Go on where it stopped · picks up ${resumed.agents === 1 ? "1 subagent" : `${resumed.agents} subagents`}` : "Go on where it stopped") : resumed.next || "Go on from where it stopped"}</div><details><summary>The message</summary><pre>{resumed.text}</pre></details></div>{:else if ran}<div class="ran-card"><div class="ran-head">Ran in terminal · {ran.status}</div><div class="ran-cmd">{ran.command}</div>{#if ran.output}<details><summary>Output</summary><pre>{ran.output}</pre></details>{/if}</div>{:else}<PhoneUserText text={r.said} />{/if}
             </div>
@@ -5657,7 +5723,7 @@
           {@const changed = turnChanges(r.tools)}
           <!-- Item 905: one hand-off prompt per turn (the last block); earlier ones and prose copies are not drawn. -->
           {@const shown = shownHandoffTexts(r.seq.map((s) => (s.kind === "text" && !s.part.removed ? s.part.text : null)))}
-          <div class="turn reply" data-row={i} class:enter={i >= enterFrom && !still} class:removed={r.removed} use:press={() => openMenu(r)}>
+          <div class="turn reply" data-row={i} data-turn={r.indexes[0]} class:enter={i >= enterFrom && !still} class:removed={r.removed} use:press={() => openMenu(r)}>
             <!-- 300 A2: words and calls in the order they happened. -->
             {#each r.seq as s, k (s.kind === "text" ? `${s.part.index}.${s.part.block}` : `t${k}.${s.tools[0]?.id}`)}
               {#if s.kind === "tools"}{@render toolBox(s.tools, `r${i}.${k}`, false, r)}
