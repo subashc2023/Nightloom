@@ -8,7 +8,7 @@
  * when the pane has no composer. The old corner lift put it at the window's right edge, lifted by the composer.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import appSource from "../App.svelte?raw";
 import { toastPlace } from "./toastSpot";
 
 type R = { left: number; top: number; right: number; bottom: number };
@@ -99,7 +99,8 @@ describe("1357 toasts sit at the bottom of the chat column, above the composer, 
       expect(at.right).toBeLessThanOrEqual(pane.right);
       expect(at.top).toBeGreaterThanOrEqual(pane.top);
       // (b) its bottom within 24 px of the composer's top, not on it
-      const gap = L.composerTop() - at.bottom;
+      const top0 = L.composerTop();
+      const gap = top0 - at.bottom;
       expect(gap).toBeGreaterThanOrEqual(0);
       expect(gap).toBeLessThanOrEqual(24);
       // (c) never over the Context column
@@ -122,7 +123,7 @@ describe("1357 toasts sit at the bottom of the chat column, above the composer, 
       }
       act.destroy();
       // Numbers for the report.
-      console.info(`1357 ${W}x${H}: stack right ${at.right} (column right ${pane.right}, Context left ${L.railBox().left}), bottom ${at.bottom}, composer top ${L.composerTop()}, gap ${gap}`);
+      console.info(`1357 ${W}x${H}: stack right ${at.right} (column right ${pane.right}, Context left ${L.railBox().left}), bottom ${at.bottom}, composer top ${top0}, gap ${gap}`);
     });
   }
 
@@ -152,7 +153,7 @@ describe("1357 toasts sit at the bottom of the chat column, above the composer, 
   });
 
   it("App's stack uses the place, and the corner lift is gone", () => {
-    const src = readFileSync(new URL("../App.svelte", import.meta.url), "utf8");
+    const src = appSource;
     expect(src).toMatch(/<div class="toasts" use:toastPlace/);
     expect(src).not.toMatch(/watchCornerLift|cornerAvoid"|leftCorner\.lift/);
   });
