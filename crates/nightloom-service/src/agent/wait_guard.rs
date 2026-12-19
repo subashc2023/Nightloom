@@ -39,6 +39,32 @@ pub const REFUSED: &str = "Not run: a foreground wait this long holds the user's
      other work, and act on the result when the notification comes. Waits under a minute may stay \
      in the foreground; do not shorten this one only to get past this check.";
 
+/// Item 1362: the Claude Code timer tools that live only inside the CLI's
+/// process. Measured on CLI 2.1.353 (nightshift `1362-report-2026-12-19.md`,
+/// Haiku): a `ScheduleWakeup` of 60 s fired at 121 s while the stdin stayed
+/// open, but Nightloom closes the stdin at a reply's `result` when nothing
+/// it tracks runs (a wakeup is no background task: the CLI lists none), and
+/// the process exited 0.75 s later — the wakeup was gone, compaction or
+/// not. `CronCreate`'s session jobs live in the same process. A background
+/// command, a `Monitor` (a `local_bash` task) and a background subagent do
+/// keep the process — and the turn — open, so they are not refused.
+pub const TIMER_TOOLS: [&str; 2] = ["ScheduleWakeup", "CronCreate"];
+
+/// What the model reads instead of a timer tool's result (item 1362).
+pub const TIMER_REFUSED: &str = "Not run: ScheduleWakeup and CronCreate end with the turn here — \
+     Nightloom closes this session when your reply ends, so the timer would never fire. To be woken \
+     later, end your reply with a line of its own: <continue-later at=\"+30m\">what to do next, in a \
+     sentence</continue-later> (`at`: a delay such as +45m or +2h, a clock time HH:MM, `reset` or \
+     `weekly`); Nightloom then sends this chat a message at that time, and it survives a compaction \
+     and a relaunch. To wait on a command instead, run it with run_in_background: true (or a Monitor) \
+     and you are woken when it ends. A subagent: say in your report what should happen later and \
+     when, for the main agent to schedule.";
+
+/// Whether a call to `tool_name` is a timer tool that dies with the turn.
+pub fn dies_with_turn(tool_name: &str) -> bool {
+    TIMER_TOOLS.contains(&tool_name)
+}
+
 /// Whether a Bash call's input is a long wait in the foreground.
 pub fn holds_messages(tool_input: &Value) -> bool {
     if tool_input
