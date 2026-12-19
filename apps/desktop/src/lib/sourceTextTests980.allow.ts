@@ -260,4 +260,7 @@ export const MARKUP_TESTS: Readonly<Record<string, string>> = {
   // (corners, hover, press, disabled — drawn by WebKit, measured in stills).
   "remote/limit1294e.dom.test.ts": "which Mac components the phone mounts and their ns-btn kinds are markup; the phone's copy of app.css's button rules is CSS (item 1294e)",
   "remote/limit1294c.dom.test.ts": "the L2 card's narrow-width CSS and its mount in the phone's aside sheet are markup (item 1294c)",
+  // Item 1357: the place itself is tested by mounting `toastPlace`; the one source read checks App's `.toasts` carries
+  // the action and the corner lift is gone.
+  "lib/toastSpot1357.dom.test.ts": "App's toast stack carrying use:toastPlace (no corner lift) is wiring markup (item 1357)",
 };
