@@ -111,12 +111,6 @@ fn watch(
 async fn card(app: AppHandle, chat: String, p: Pending, cancel: CancellationToken) {
     let state = app.state::<AppState>();
     let id = p.card_id();
-    let mut input = p.call.input.clone();
-    if let Some(o) = input.as_object_mut() {
-        // Which helper asks, for the card's words.
-        o.entry("helper")
-            .or_insert_with(|| serde_json::Value::String(p.call.engine.clone()));
-    }
     let approver = super::codex::CodexApprover {
         pending: &state.gate.pending,
         calls: &state.codex_calls,
@@ -125,6 +119,52 @@ async fn card(app: AppHandle, chat: String, p: Pending, cancel: CancellationToke
         cancel: &cancel,
         show: |request: ApprovalRequest<'_>| app.emit("tool-approval", request).is_ok(),
     };
+    if settle(&approver, &p, &cancel, HELPER_GONE_POLL).await == Settled::Withdrawn {
+        let _ = app.emit(
+            "approval-nudge",
+            Withdrawn {
+                id: &id,
+                name: &p.call.name,
+                chat: &chat,
+                stage: WITHDRAWN,
+            },
+        );
+    }
+    release(&id);
+}
+
+/// How often an open card looks whether its helper still waits.
+const HELPER_GONE_POLL: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// How one helper card ended.
+#[derive(Debug, Clone, PartialEq)]
+enum Settled {
+    /// His answer (or the turn's Stop) went back to the helper: allowed or not.
+    Answered(bool),
+    /// The helper stopped waiting first: nothing was written back, and the
+    /// card comes down.
+    Withdrawn,
+}
+
+/// The card's part that needs no window (item 1216d): `p` on `approver`'s
+/// card until he answers — written back to the helper's gate — or the
+/// helper stops waiting, when the card's entries are dropped.
+async fn settle<F>(
+    approver: &super::codex::CodexApprover<'_, F>,
+    p: &Pending,
+    cancel: &CancellationToken,
+    gone_poll: std::time::Duration,
+) -> Settled
+where
+    F: Fn(ApprovalRequest<'_>) -> bool + Send + Sync,
+{
+    let id = p.card_id();
+    let mut input = p.call.input.clone();
+    if let Some(o) = input.as_object_mut() {
+        // Which helper asks, for the card's words.
+        o.entry("helper")
+            .or_insert_with(|| serde_json::Value::String(p.call.engine.clone()));
+    }
     let call = PendingCall {
         id: &id,
         name: &p.call.name,
@@ -133,7 +173,7 @@ async fn card(app: AppHandle, chat: String, p: Pending, cancel: CancellationToke
     };
     let gone = async {
         loop {
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            tokio::time::sleep(gone_poll).await;
             let q = p.clone();
             let waiting =
                 tauri::async_runtime::spawn_blocking(move || cross_gate::still_waiting(&q))
@@ -150,49 +190,51 @@ async fn card(app: AppHandle, chat: String, p: Pending, cancel: CancellationToke
     };
     let Some(decision) = decision else {
         // The helper stopped waiting (it ended, timed out, was killed, or
-        // its turn refused it): the card can do nothing now — taken down
-        // here, in the window and on the phone.
-        for key in [id.clone(), format!("{id}@{chat}")] {
-            state
-                .gate
+        // its turn refused it): the card can do nothing now — taken down.
+        for key in [id.clone(), format!("{id}@{}", approver.chat)] {
+            approver
                 .pending
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&key);
-            state
-                .codex_calls
+            approver
+                .calls
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&key);
         }
-        let _ = app.emit(
-            "approval-nudge",
-            Withdrawn {
-                id: &id,
-                name: &p.call.name,
-                chat: &chat,
-                stage: WITHDRAWN,
-            },
-        );
-        release(&id);
-        return;
+        return Settled::Withdrawn;
     };
     let (allow, reason) = match decision {
         Decision::Allow | Decision::AllowAlways => (true, None),
-        Decision::Deny(why) => (
-            false,
-            Some(if cancel.is_cancelled() {
-                cross_gate::STOPPED.to_string()
-            } else if why.trim().is_empty() || why == "the user declined this call" {
-                cross_gate::DECLINED.to_string()
-            } else {
-                format!("{} (the user's words: {why})", cross_gate::DECLINED)
-            }),
-        ),
+        Decision::Deny(why) => (false, Some(refusal(&why, cancel.is_cancelled()))),
     };
+    let q = p.clone();
     let _ =
-        tauri::async_runtime::spawn_blocking(move || cross_gate::answer(&p, allow, reason)).await;
-    release(&id);
+        tauri::async_runtime::spawn_blocking(move || cross_gate::answer(&q, allow, reason)).await;
+    Settled::Answered(allow)
+}
+
+/// What a helper's model reads for a refused card (item 1216d review):
+/// his own words only when they are his — no window to show the card, a
+/// card dropped unanswered, or Later (passed on as is) are not "the
+/// user's words".
+fn refusal(why: &str, stopped: bool) -> String {
+    let why = why.trim();
+    if stopped {
+        cross_gate::STOPPED.to_string()
+    } else if why == nightloom_service::approval::CARD_NOT_SHOWN
+        || why == "the approval prompt was dismissed"
+    {
+        cross_gate::UNANSWERED.to_string()
+    } else if why == nightloom_service::agent::ask::LATER_REASON {
+        // Later: set aside, asked again when the helper calls again.
+        why.to_string()
+    } else if why.is_empty() || why == "the user declined this call" {
+        cross_gate::DECLINED.to_string()
+    } else {
+        format!("{} (the user's words: {why})", cross_gate::DECLINED)
+    }
 }
 
 /// A turn's (or an aside's) helper cards: the watch, aborted when it ends;
@@ -276,3 +318,9 @@ mod tests {
         assert!(!is_up(&id));
     }
 }
+
+/// Item 1216d's card test: a helper's write request on each engine through
+/// the gate to the card and back.
+#[cfg(all(test, unix))]
+#[path = "helper_cards_card_test.rs"]
+mod card_test;
