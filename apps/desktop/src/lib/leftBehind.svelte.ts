@@ -285,4 +285,4 @@ export async function openChatById(id: string): Promise<void> {
   await openSession(id);
 }
 /** The corner card's height while open (0 when closed): the toasts stack above it instead of under it. */
-export const leftCorner = $state<{ height: number; lift: number }>({ height: 0, lift: 0 });
+export const leftCorner = $state<{ height: number }>({ height: 0 });
