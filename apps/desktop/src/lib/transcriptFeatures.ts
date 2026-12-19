@@ -181,8 +181,11 @@ export const KIND_GUARDS = {
   // (TurnAskHost, SessionCutNotice), both classified above.
   // 18 since item 765: the rewind restore-files card, classified above.
   // 19 since item 1120: the ChatGPT plan-limit line, classified above.
-  isChat: 19,
-  inPane: 8,
+  // 20 since item 1358: a send with no box launch counts as starting by the chat's `startingIn` mark (an aside's
+  // follow-up goes live in the same flush as its bubble, so it needs none) — the send's entrance, shared.
+  isChat: 20,
+  // 9 since item 1358: a queued send's 313 landing is the open chat's transcript's (or an aside's), never a pane's.
+  inPane: 9,
   // 8 since item 799: the chapters' scope (an aside keys its renames by its fold name).
   // 9 since item 771: "left it?"'s Open at the newest reply, the chat's only.
   // 10 since item 1056: the aside's ~~disabled~~ Fork helpers (blocker 2392; built 2026-12-01, same guard).
