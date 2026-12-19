@@ -114,8 +114,9 @@ describe("the motion rules (581; 574b's rules for ContextDial stand unchanged)",
   it("one requestAnimationFrame loop, stopped while hidden or under reduced motion, no CSS loops", () => {
     expect(motionSrc.match(/requestAnimationFrame\(/g)?.length).toBe(2); // start + the frame's own re-arm
     expect(motionSrc).toContain('document.addEventListener("visibilitychange", sync)');
-    expect(motionSrc).toContain('if (running || reduce?.matches || document.visibilityState === "hidden") return;');
-    expect(motionSrc).toMatch(/if \(reduce\?\.matches \|\| document\.visibilityState === "hidden"\) stop\(\);/);
+    // Item 1360: calm under load (`calmNow()`) stops it too.
+    expect(motionSrc).toContain('if (running || reduce?.matches || calmNow() || document.visibilityState === "hidden") return;');
+    expect(motionSrc).toMatch(/if \(reduce\?\.matches \|\| calmNow\(\) \|\| document\.visibilityState === "hidden"\) stop\(\);/);
     // The still form: time 0, no seconds tick.
     expect(motionSrc).toContain("draw(ctx, still ? 0 : clock(), still ? NaN : wall(), still);");
     expect(motionSrc).toContain("const surge = still ? 0 :");

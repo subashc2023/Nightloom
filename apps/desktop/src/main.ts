@@ -40,9 +40,13 @@ import { installDraftEmails } from "./lib/draftEmails.svelte";
 import { draftEmailDeps } from "./lib/draftEmailApp";
 import { copyText } from "./lib/clipRing.svelte";
 import { installErrorWatch } from "./lib/errorWatch.svelte";
+import { installLoadCalm } from "./lib/loadCalm";
 
 // Item 874: every uncaught error to logs/frontend-errors.log, and a Reload view bar if Svelte stops drawing.
 installErrorWatch();
+
+// Item 1360: decorative loops stop while the Mac is overloaded; late page ticks are logged.
+installLoadCalm();
 
 // Item 352: copying a rendered formula gives its TeX.
 installMathCopy();

@@ -18,6 +18,7 @@
 // own off-angle and its own return speed; it is shoved out fast and drifts
 // home slowly. How random that is, is one number: SCATTER.
 import { reducedMotion } from "./sendMotion";
+import { calmNow } from "./loadCalm";
 
 /** The CSS tile's size (`background-size: 24px 24px` on `.transcript`). */
 export const DOT_STEP = 24;
@@ -447,7 +448,7 @@ export function dotField(canvas: HTMLCanvasElement, viewport: HTMLElement): { de
 
   function decide() {
     const ground = getComputedStyle(document.documentElement).getPropertyValue("--ground-dots");
-    const want = fieldWanted(ground, reducedMotion(), !!w.__dotFieldOff);
+    const want = fieldWanted(ground, reducedMotion() || calmNow(), !!w.__dotFieldOff);
     if (want === on) {
       if (on) {
         readColour();

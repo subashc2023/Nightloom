@@ -56,6 +56,7 @@
    * token position (`gearKey` redraws it). Without `gear`, as before.
    */
   import { onMount, untrack } from "svelte";
+  import { calmNow } from "./loadCalm";
   import type { GearView } from "./dialDrive";
   import { tip as tipAction } from "./tip";
   import { shortClock } from "./newChatPage";
@@ -564,7 +565,7 @@
     raf = requestAnimationFrame(frame);
   }
   function start() {
-    if (running || reduce?.matches || document.visibilityState === "hidden") return;
+    if (running || reduce?.matches || calmNow() || document.visibilityState === "hidden") return;
     running = true;
     raf = requestAnimationFrame(frame);
   }
@@ -574,7 +575,7 @@
     raf = 0;
   }
   function sync() {
-    if (reduce?.matches || document.visibilityState === "hidden") stop();
+    if (reduce?.matches || calmNow() || document.visibilityState === "hidden") stop();
     else start();
     paint();
   }
@@ -583,7 +584,8 @@
     readInk();
     const mo = new MutationObserver(() => {
       readInk();
-      paint();
+      // Item 1360: `nl-calm` on the root starts/stops the loop.
+      sync();
     });
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-palette", "data-light", "data-theme", "data-layout", "class", "style"] });
     document.addEventListener("visibilitychange", sync);
