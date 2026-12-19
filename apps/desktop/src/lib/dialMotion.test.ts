@@ -115,8 +115,11 @@ describe("the motion rules (581; 574b's rules for ContextDial stand unchanged)",
     expect(motionSrc.match(/requestAnimationFrame\(/g)?.length).toBe(2); // start + the frame's own re-arm
     expect(motionSrc).toContain('document.addEventListener("visibilitychange", sync)');
     // Item 1360: calm under load (`calmNow()`) stops it too.
-    expect(motionSrc).toContain('if (running || reduce?.matches || calmNow() || document.visibilityState === "hidden") return;');
-    expect(motionSrc).toMatch(/if \(reduce\?\.matches \|\| calmNow\(\) \|\| document\.visibilityState === "hidden"\) stop\(\);/);
+    // Item 1360b: and off screen (a collapsed rail): an IntersectionObserver on the canvas drives `onScreen`.
+    expect(motionSrc).toMatch(/onScreen = es\.some\(\(e\) => e\.isIntersecting\);\s*sync\(\);/);
+    expect(motionSrc).toContain("io?.observe(canvas);");
+    expect(motionSrc).toContain('if (running || !onScreen || reduce?.matches || calmNow() || document.visibilityState === "hidden") return;');
+    expect(motionSrc).toMatch(/if \(!onScreen \|\| reduce\?\.matches \|\| calmNow\(\) \|\| document\.visibilityState === "hidden"\) stop\(\);/);
     // The still form: time 0, no seconds tick.
     expect(motionSrc).toContain("draw(ctx, still ? 0 : clock(), still ? NaN : wall(), still);");
     expect(motionSrc).toContain("const surge = still ? 0 :");

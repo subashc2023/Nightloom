@@ -514,6 +514,8 @@
       : null;
   let raf = 0;
   let running = false;
+  // Item 1360: off screen (a collapsed rail, a scrolled-away page) the loop stops; nothing there to see.
+  let onScreen = true;
   const times: number[] = [];
   let frames = 0;
   function paint() {
@@ -565,7 +567,7 @@
     raf = requestAnimationFrame(frame);
   }
   function start() {
-    if (running || reduce?.matches || calmNow() || document.visibilityState === "hidden") return;
+    if (running || !onScreen || reduce?.matches || calmNow() || document.visibilityState === "hidden") return;
     running = true;
     raf = requestAnimationFrame(frame);
   }
@@ -575,7 +577,7 @@
     raf = 0;
   }
   function sync() {
-    if (reduce?.matches || calmNow() || document.visibilityState === "hidden") stop();
+    if (!onScreen || reduce?.matches || calmNow() || document.visibilityState === "hidden") stop();
     else start();
     paint();
   }
@@ -602,6 +604,14 @@
     document.addEventListener("pointerout", onLeave, { passive: true });
     window.addEventListener("blur", onBlur);
     const tick = setInterval(() => (minute = Date.now()), 60_000);
+    const io =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver((es) => {
+            onScreen = es.some((e) => e.isIntersecting);
+            sync();
+          })
+        : null;
+    io?.observe(canvas);
     if (hook?.stats) {
       // The harness's bench: n paints back to back, ms per paint (offscreen WebKit throttles the loop itself).
       (window as unknown as { __dialMotionBench: (n: number) => number }).__dialMotionBench = (n) => {
@@ -625,6 +635,7 @@
       document.removeEventListener("pointerout", onLeave);
       window.removeEventListener("blur", onBlur);
       clearInterval(tick);
+      io?.disconnect();
     };
   });
   // The still form redraws when the 5-hour hand moves.
