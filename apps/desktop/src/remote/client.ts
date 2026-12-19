@@ -7,6 +7,7 @@
  */
 import { footerStopNote, isStandIn, signedOutWords } from "../lib/replyFooter";
 import { resumeMessage } from "../lib/limit";
+import { helperOf } from "../lib/helperCard";
 import { gatewayDown, stalls } from "./stall";
 import type { Source } from "../lib/listen";
 import type { RefActItem, RefActReceipt, RefHeads } from "../lib/api";
@@ -643,10 +644,14 @@ export function parseAsideAsk(data: string): { seq: number; card: ApprovalReques
  * the main chat's next message), no Always (an aside allows once), no Later
  * (it would reach the aside as a Deny), no Rules, and no plan "After
  * approval" pick (the aside's answer carries no `then`).
+ * Item 1216d review: a write helper's card (`helperOf`) offers no Always —
+ * the Mac takes it as this one call.
  */
-export function phoneCardExtras(req: Pick<ApprovalRequest, "aside">): { note: boolean; always: boolean; later: boolean; rules: boolean; planThen: boolean } {
+export function phoneCardExtras(
+  req: Pick<ApprovalRequest, "aside"> & Partial<Pick<ApprovalRequest, "id" | "input">>,
+): { note: boolean; always: boolean; later: boolean; rules: boolean; planThen: boolean } {
   const chat = req.aside === undefined;
-  return { note: chat, always: chat, later: chat, rules: chat, planThen: chat };
+  return { note: chat, always: chat && helperOf(req) === null, later: chat, rules: chat, planThen: chat };
 }
 
 /**

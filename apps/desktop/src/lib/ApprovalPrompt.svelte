@@ -39,6 +39,7 @@
   import { saveAnswerFiles } from "./api";
   import { answerFilesKey, filesToSave, withFilesNote } from "./answerFiles";
   import { isSend } from "./sendGuard";
+  import { helperNote, helperOf } from "./helperCard";
   // Item 1056 (blocker 2407): the question form's X — folded, then the call answered "dismissed" after Undo's window.
   import { FORM_DISMISSED_REASON } from "./askFormDismiss";
   import { formDismissed, formDismisser } from "./askFormDismiss.svelte";
@@ -149,6 +150,8 @@
   const sends = $derived(kind === "call" && isSend(req.name));
   // Item 1059: an incognito chat's read — this one item, once; no standing allow.
   const oneRead = $derived(kind === "call" && isIncognitoRead(req.name, req.once));
+  // Item 1216d review: a write helper's call — the app takes "always" there as once, so none is offered.
+  const helper = $derived(kind === "call" ? helperOf(req) : null);
   const folderScope = $derived(
     addsFolder && (req.input as { scope?: unknown } | undefined)?.scope === "project" ? "project" : "chat",
   );
@@ -780,6 +783,11 @@
           <div class="why open" data-card-note data-card-incognito>{INCOGNITO_READ_NOTE}</div>
         </div>
       {/if}
+      {#if helper && !req.kind}
+        <div class="arg">
+          <div class="why open" data-card-note data-card-helper>{helperNote(helper)}</div>
+        </div>
+      {/if}
       {#if sends && !req.kind}
         <div class="arg">
           <div class="why open" data-card-note data-card-send>This reaches other people, so it asks every time: this one call, once.</div>
@@ -787,11 +795,11 @@
       {/if}
       <div class="actions">
         <button class="ns-btn accent" data-act="allow" data-pick onclick={() => decide("allow")}
-          >{req.kind === "remember" ? "Remember it" : req.kind === "connector" || req.kind === "home_write" ? "Allow once" : sends ? "Allow once" : "Allow"}</button
+          >{req.kind === "remember" ? "Remember it" : req.kind === "connector" || req.kind === "home_write" ? "Allow once" : sends || helper ? "Allow once" : "Allow"}</button
         >
         {#if req.kind === "connector"}
           <button class="ns-btn" data-act="always" data-pick use:tip={ALWAYS_READ_TIP} onclick={() => decide("always")}>Always</button>
-        {:else if !sends && !oneRead && req.aside === undefined && !addsFolder && req.kind !== "remember" && req.kind !== "home_write"}
+        {:else if !sends && !helper && !oneRead && req.aside === undefined && !addsFolder && req.kind !== "remember" && req.kind !== "home_write"}
           <button
             class="ns-btn"
             data-act="always"
@@ -834,7 +842,7 @@
 
   <div class="actions">
     <button class="btn allow" data-pick onclick={() => decide("allow")}>Allow once</button>
-    {#if !sends}
+    {#if !sends && !helper}
       <button class="btn" data-pick onclick={() => decide("always")}>
         Always allow {req.name}
       </button>

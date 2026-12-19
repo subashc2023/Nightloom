@@ -153,6 +153,7 @@
   import { replyPages } from "../lib/replyPages";
   import { trackViewport } from "./viewport";
   import { isSend } from "../lib/sendGuard";
+  import { helperNote, helperOf } from "../lib/helperCard";
   import { isIncognitoRead } from "../lib/incognitoRead";
   import { subagentCalls } from "../lib/subagent";
   import { arrive, launch, reducedMotion, takeLaunch } from "../lib/sendMotion";
@@ -5135,6 +5136,10 @@
         <button class="btn danger" onclick={() => answer(req, "deny")}>Deny</button>
       {/if}
     </div>
+    {#if helperOf(req) !== null && !req.kind}
+      <!-- Item 1216d review: a write helper's call, once (the Mac takes no standing allow for one). -->
+      <p class="card-note" data-card-helper>{helperNote(helperOf(req) ?? "")}</p>
+    {/if}
     {#if ex.always && req.kind === "connector"}
       <p class="card-note">Always: it runs without asking in every read-only chat, on the Mac and Away. Take it back under Rules.</p>
     {/if}
