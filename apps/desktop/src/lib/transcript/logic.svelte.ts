@@ -100,6 +100,7 @@ import { hasText, turnClock } from "../turnTiming";
 // The dot ground the pointer pushes (item 621).
 import { dotField } from "../dotField";
 import { modelFloor, setView, viewOf } from "../fullHistory.svelte";
+import { nearestTurn, placeIn, saveViewPlace, topFor, viewPlaceOf, type ViewPlace } from "../viewPlace";
 import { forgetEditorHistory } from "../editorHistory";
 import { ghostLanded } from "../turnEndView";
 // Item 674: what is drawn — the open chat, a pane's chat, or an aside.
@@ -1925,6 +1926,70 @@ export function transcriptLogic(props: () => TranscriptLogicProps) {
       await tick();
     }
     await growTo(windowFor(drawFrom, at));
+  }
+
+  // Item 1356: each view (Model's view, Whole chat) keeps its own place, by turn, not pixels (`viewPlace.ts`). Read
+  // before the switch redraws (`$effect.pre`: the old view still drawn), put back after it — the place that view
+  // had, or, the first time, the turn he was on (the floor's first turn when that turn is under Model's floor).
+  let placedView: string | null = null;
+  let placedKey: string | null = null;
+  $effect.pre(() => {
+    const view = viewOf(viewKey);
+    const key = viewKey;
+    untrack(() => {
+      const was = placedView;
+      const same = key === placedKey;
+      placedView = view;
+      placedKey = key;
+      if (!same || was === null || was === view || !key || !viewport) return;
+      const leaving = placeIn(viewport);
+      saveViewPlace(key, was, leaving);
+      const back = viewPlaceOf(key, view) ?? leaving;
+      if (back) void tick().then(() => putViewPlace(back));
+    });
+  });
+  async function putViewPlace(p: ViewPlace): Promise<void> {
+    const vp = viewport;
+    if (!vp) return;
+    stopKeeping();
+    if (p.pinned) {
+      pinned = true;
+      scrollingSelf = true;
+      vp.scrollTop = vp.scrollHeight;
+      requestAnimationFrame(() => (scrollingSelf = false));
+      return;
+    }
+    const turns = items.map((it) => it.index);
+    const floorTurn = drawFloor > 0 ? (items[drawFloor]?.index ?? null) : null;
+    const turn = nearestTurn(turns, p.turn, floorTurn);
+    if (turn === null) return;
+    // Under the floor: the Summary card and the first turn after it, from the top.
+    const offset = turn === p.turn ? p.offset : 0;
+    const at = items.findIndex((it) => it.index === turn);
+    if (at >= 0 && at < drawFrom) await growTo(windowFor(drawFrom, at));
+    const put = () => {
+      const v = viewport;
+      if (!v) return;
+      if (floorTurn !== null && p.turn < floorTurn) {
+        scrollingSelf = true;
+        v.scrollTop = 0;
+        requestAnimationFrame(() => (scrollingSelf = false));
+        return;
+      }
+      const el = v.querySelector<HTMLElement>(`[data-turn="${turn}"]`);
+      if (!el) return;
+      scrollingSelf = true;
+      v.scrollTop = topFor(v, el, offset);
+      requestAnimationFrame(() => (scrollingSelf = false));
+    };
+    pinned = false;
+    put();
+    pinned = atBottom();
+    // Held while what is above it draws (pictures, diagrams), as a switch back to the chat is (item 883).
+    const stop = holdWhileDrawing(vp, () => {
+      if (viewport === vp && vp.isConnected && !pinned) put();
+    });
+    keeping = stop;
   }
 
   // Find in chat searches the page's text: the whole chat is drawn while
