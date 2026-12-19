@@ -321,10 +321,14 @@ pub fn card_call(call: &Value) -> (String, Value) {
     let card = match kind {
         "execute" => "Bash".to_string(),
         "edit" if name == "write_file" => "Write".to_string(),
-        "edit" | "delete" | "move" => "Edit".to_string(),
+        "edit" => "Edit".to_string(),
+        // Item 1216d review: a delete or a move says so on his card, never
+        // drawn as an edit of the file it removes.
+        "delete" => "Delete".to_string(),
+        "move" => "Move".to_string(),
         _ => name,
     };
-    if card == "Write" || card == "Edit" {
+    if matches!(card.as_str(), "Write" | "Edit" | "Delete" | "Move") {
         if let Some(p) = path
             && input.get("file_path").is_none()
         {
@@ -338,6 +342,25 @@ pub fn card_call(call: &Value) -> (String, Value) {
     }
     (card, input)
 }
+
+/// Whether his card for `name` would show nothing of what runs: a command
+/// with no command line, or a file action with no file.
+pub fn blank_card(name: &str, input: &Value) -> bool {
+    let empty = |k: &str| {
+        input
+            .get(k)
+            .and_then(Value::as_str)
+            .is_none_or(|s| s.trim().is_empty())
+    };
+    match name {
+        "Bash" => empty("command"),
+        "Write" | "Edit" | "Delete" | "Move" => empty("file_path"),
+        _ => false,
+    }
+}
+
+/// What the helper's model reads when [`blank_card`] refused a call.
+pub const BLANK_CARD: &str = "Not run: the request did not say what would run or change, so it could not be shown to the user. Do not try it another way; carry on without it.";
 
 /// ACP's prompt-answer `usage` in agy stream-json's words. Both count the
 /// thinking inside the output (ACP's `outputTokens`, translate::prompt_usage;
@@ -557,6 +580,17 @@ impl Turn<'_, '_> {
         }
         self.out.tool_seen(call)?;
         let (name, input) = card_call(call);
+        let what = call
+            .get("title")
+            .and_then(Value::as_str)
+            .map(String::from)
+            .unwrap_or_else(|| agy_name(call));
+        // Item 1216d review: a card that cannot show what would run or
+        // change is never put to him.
+        if blank_card(&name, &input) {
+            self.out.declined.push((what, BLANK_CARD.into()));
+            return Ok(pick("reject_once"));
+        }
         let id = call
             .get("toolCallId")
             .and_then(Value::as_str)
@@ -570,11 +604,6 @@ impl Turn<'_, '_> {
             engine: CrossEngine::Gemini.agent_type().to_string(),
             pid: std::process::id(),
         };
-        let what = call
-            .get("title")
-            .and_then(Value::as_str)
-            .map(String::from)
-            .unwrap_or_else(|| agy_name(call));
         match cross_gate::ask(
             self.gate,
             &asked,
@@ -1127,6 +1156,28 @@ mod tests {
         assert!(t.is_error);
         assert!(t.error.unwrap().contains("Authentication required"));
         let _ = std::fs::remove_dir_all(&chat);
+    }
+
+    /// Item 1216d review: a delete or a move is named so on the card, and
+    /// a card that would show nothing of what runs is never put to him.
+    #[test]
+    fn a_delete_says_delete_and_a_blank_card_is_refused() {
+        let d = json!({"toolCallId": "d1", "name": "delete_file", "kind": "delete",
+            "rawInput": {"Path": "/tmp/x/a.txt"}});
+        let (n, i) = card_call(&d);
+        assert_eq!(
+            (n.as_str(), i["file_path"].as_str()),
+            ("Delete", Some("/tmp/x/a.txt"))
+        );
+        assert!(!blank_card(&n, &i));
+        let m = json!({"toolCallId": "m1", "name": "move_file", "kind": "move",
+            "locations": [{"path": "/tmp/x/b.txt"}]});
+        assert_eq!(card_call(&m).0, "Move");
+        let nothing = json!({"toolCallId": "e1", "name": "edit_file", "kind": "edit"});
+        let (n, i) = card_call(&nothing);
+        assert!(blank_card(&n, &i), "an edit of no file");
+        assert!(blank_card("Bash", &json!({ "command": " " })));
+        assert!(!blank_card("Bash", &json!({ "command": "ls" })));
     }
 
     #[test]
