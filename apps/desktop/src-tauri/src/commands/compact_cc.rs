@@ -22,7 +22,7 @@ use nightloom_service::compact_ledger::{self, Folder, Plan};
 use nightloom_service::compact_telemetry::{self as telemetry, CompactionLine, Line};
 use nightloom_service::fly_compact::{self, FlyResult};
 use nightloom_service::{AgentSpec, ClaudeCodeAgent, PassSpec};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -255,6 +255,186 @@ pub(crate) async fn compact_chat(
         Err(e) => tell(&app, &chat, &trigger, "failed", e.clone()),
     }
     out
+}
+
+/// Item 1362: the trigger of his Compact armed while a reply ran.
+pub(crate) const AFTER_TRIGGER: &str = "after-reply";
+
+/// Item 1362: how often a "compact when it ends" looks at the chat, and
+/// how long the chat must stay idle before it goes (a queued message of
+/// his goes out within this at a turn's end, and then it waits again).
+const AFTER_POLL: Duration = Duration::from_secs(2);
+const AFTER_SETTLE: Duration = Duration::from_secs(3);
+/// Past this it gives up and says so (a background step that never ends).
+const AFTER_GIVE_UP: Duration = Duration::from_secs(12 * 3600);
+/// A send that wins the race at the turn's end refuses the compaction as
+/// busy; it waits again, this many times at most.
+const AFTER_TRIES: u32 = 5;
+
+/// Item 1362: chats with a "compact when it ends" armed, each with the
+/// token that cancels it.
+static AFTER: LazyLock<Mutex<HashMap<String, CancellationToken>>> = LazyLock::new(Mutex::default);
+
+fn after_map() -> std::sync::MutexGuard<'static, HashMap<String, CancellationToken>> {
+    AFTER.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// What one look at an armed chat decides (pure, item 1362).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AfterStep {
+    /// A reply (or its background step), an aside or a compaction runs.
+    Wait,
+    /// Idle now: settle, look again, then compact.
+    Settle,
+    /// Idle through the settle: compact.
+    Go,
+    GiveUp,
+}
+
+pub(crate) fn after_step(busy: bool, settled: bool, waited: Duration) -> AfterStep {
+    if waited >= AFTER_GIVE_UP {
+        AfterStep::GiveUp
+    } else if busy {
+        AfterStep::Wait
+    } else if settled {
+        AfterStep::Go
+    } else {
+        AfterStep::Settle
+    }
+}
+
+/// Item 1362: his Compact while a reply runs — the reply's turn lives as
+/// long as anything it left running (a background command, a `Monitor`,
+/// a background subagent: the CLI's process stays up and the chat's agent
+/// is held), so compacting now is refused. This arms it instead: the chat
+/// compacts the moment it is idle, as his click would (trigger
+/// `after-reply`). Every surface hears `waiting`, then the usual `done` or
+/// `failed`. Armed already: nothing more.
+#[tauri::command]
+pub(crate) async fn compact_after_turn(
+    app: AppHandle,
+    chat: String,
+    project: Option<String>,
+    surface: Option<String>,
+) -> Result<(), String> {
+    let cancel = {
+        let mut map = after_map();
+        if map.contains_key(&chat) {
+            return Ok(());
+        }
+        let cancel = CancellationToken::new();
+        map.insert(chat.clone(), cancel.clone());
+        cancel
+    };
+    tell(
+        &app,
+        &chat,
+        AFTER_TRIGGER,
+        "waiting",
+        "Compacts when this reply ends",
+    );
+    tauri::async_runtime::spawn(async move {
+        let outcome = wait_then_compact(&app, &chat, project, surface, &cancel).await;
+        after_map().remove(&chat);
+        if let Some(why) = outcome {
+            tell(&app, &chat, AFTER_TRIGGER, "failed", why);
+        }
+    });
+    Ok(())
+}
+
+/// Item 1362: cancel `chat`'s "compact when it ends"; `false` if none.
+#[tauri::command]
+pub(crate) fn compact_after_cancel(app: AppHandle, chat: String) -> bool {
+    let Some(cancel) = after_map().remove(&chat) else {
+        return false;
+    };
+    cancel.cancel();
+    tell(
+        &app,
+        &chat,
+        AFTER_TRIGGER,
+        "failed",
+        "Not compacted — you cancelled it",
+    );
+    true
+}
+
+/// A compaction refused because a send won the race at the turn's end.
+fn raced(e: &str) -> bool {
+    e == BUSY || e.starts_with("A message went in while compacting")
+}
+
+/// The armed wait: `None` once compacted (its own `done`/`failed` told)
+/// or cancelled (told by [`compact_after_cancel`]); else why it stopped
+/// without compacting, for the caller to tell.
+async fn wait_then_compact(
+    app: &AppHandle,
+    chat: &str,
+    project: Option<String>,
+    surface: Option<String>,
+    cancel: &CancellationToken,
+) -> Option<String> {
+    let started = Instant::now();
+    let mut tries = 0;
+    let mut settled = false;
+    loop {
+        let pause = if settled { AFTER_SETTLE } else { AFTER_POLL };
+        tokio::select! {
+            _ = cancel.cancelled() => return None,
+            _ = tokio::time::sleep(pause) => {}
+        }
+        let state = app.try_state::<AppState>()?;
+        // Not "queued": a continue-later timer may wait an hour, and his
+        // Compact carries it over; a message queued for the turn's end
+        // goes out within the settle, and a race is retried below.
+        let busy = state.agents.busy(chat) || running(chat);
+        match after_step(busy, settled, started.elapsed()) {
+            AfterStep::Wait => settled = false,
+            AfterStep::Settle => settled = true,
+            AfterStep::GiveUp => {
+                return Some("Not compacted — the reply was still running after 12 hours".into());
+            }
+            AfterStep::Go => {
+                if cancel.is_cancelled() {
+                    return None;
+                }
+                // Out of the map first: from here it is an ordinary compaction.
+                after_map().remove(chat);
+                let out = compact_chat(
+                    app,
+                    &state,
+                    chat.to_string(),
+                    project.clone(),
+                    Some(AFTER_TRIGGER.into()),
+                    surface.clone(),
+                )
+                .await;
+                match out {
+                    Err(e) if raced(&e) && tries + 1 < AFTER_TRIES => {
+                        tries += 1;
+                        settled = false;
+                        after_map().insert(chat.to_string(), cancel.clone());
+                        tell(
+                            app,
+                            chat,
+                            AFTER_TRIGGER,
+                            "waiting",
+                            "Compacts when this reply ends",
+                        );
+                    }
+                    // The window skips a race's own `failed` (it waits
+                    // again), so the last one says why here.
+                    Err(e) if raced(&e) => {
+                        return Some(
+                            "Not compacted — messages kept going in as the reply ended".into(),
+                        );
+                    }
+                    _ => return None,
+                }
+            }
+        }
+    }
 }
 
 fn done_message(r: &CompactReply) -> String {
@@ -1521,6 +1701,24 @@ async fn fly_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Item 1362: "compact when it ends" waits while the reply — or a
+    /// background step it left running — holds the chat, goes only after
+    /// an idle settle, and gives up after 12 hours.
+    #[test]
+    fn compact_after_waits_for_the_reply_and_its_background_steps() {
+        let m = Duration::from_secs(60);
+        assert_eq!(after_step(true, false, m), AfterStep::Wait);
+        assert_eq!(after_step(true, true, m), AfterStep::Wait, "busy again");
+        assert_eq!(after_step(false, false, m), AfterStep::Settle);
+        assert_eq!(after_step(false, true, m), AfterStep::Go);
+        assert_eq!(after_step(true, false, AFTER_GIVE_UP), AfterStep::GiveUp);
+        assert!(raced(BUSY));
+        assert!(raced(
+            "A message went in while compacting — nothing changed; compact again"
+        ));
+        assert!(!raced("Compact is for Claude Code chats"));
+    }
 
     fn run(output: u64) -> HelperRun {
         HelperRun {

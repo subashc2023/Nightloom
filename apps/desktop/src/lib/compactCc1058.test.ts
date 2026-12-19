@@ -52,7 +52,10 @@ describe("item 1058: where the control is drawn", () => {
 
   it("is off, with a two-line reason, while a reply runs, while it compacts, and before any session", () => {
     expect(compactBlock(facts, undefined)).toBeNull();
-    const busy = compactBlock({ ...facts, busy: true }, undefined);
+    // ~~A running reply blocked Compact on every engine~~ — item 1362 (2026-12-19): on a Claude Code chat it arms
+    // "compact when it ends" (compactAfter1362.test.ts); a ChatGPT chat keeps the refusal.
+    expect(compactBlock({ ...facts, busy: true }, undefined)).toBeNull();
+    const busy = compactBlock({ ...facts, engine: "codex", busy: true }, undefined);
     expect(busy).toBe("A reply is running.\nCompact when it ends.");
     expect(compactBlock(facts, { stage: "running", message: "" })?.split("\n")).toHaveLength(2);
     expect(compactBlock({ ...facts, hasSession: false }, undefined)).toMatch(/^Nothing to compact yet\.\n/);

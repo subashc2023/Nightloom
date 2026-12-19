@@ -1806,6 +1806,8 @@ fn main() {
             commands::turns::compact,
             commands::compact_cc::compact_claude,
             commands::compact_cc::uncompact_claude,
+            commands::compact_cc::compact_after_turn,
+            commands::compact_cc::compact_after_cancel,
             auto_compact::auto_compact_default,
             auto_compact::auto_compact_set_default,
             tuning::tuning_get,

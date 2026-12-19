@@ -1660,3 +1660,69 @@ cat >/dev/null
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Item 1362: a background command the reply leaves running keeps the
+/// turn — and so the chat's agent lock, which every compaction path reads
+/// as "busy" — until the command ends and the CLI wakes the model: the
+/// stdin is not closed at the first `result` (the stand-in's reader sees
+/// its EOF only after the command's end), and `run_turn` returns after the
+/// woken reply. Lines as measured on CLI 2.1.353 (nightshift
+/// `1362-report-2026-12-19.md`, a `Monitor` — a `local_bash` task).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_background_step_keeps_the_turn_running_until_its_woken_reply() {
+    let dir = std::env::temp_dir().join(format!("nightloom-1362-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (ended, seen) = (dir.join("bg-ended"), dir.join("eof-seen"));
+    let init = r#"{"type":"system","subtype":"init","cwd":"x","tools":[],"mcp_servers":[],"model":"claude-haiku-4-5","permissionMode":"default","session_id":"s-1362"}"#;
+    let result = |text: &str| {
+        format!(
+            r#"{{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"{text}","session_id":"s-1362","stop_reason":"end_turn","usage":{{"input_tokens":1,"output_tokens":1}}}}"#
+        )
+    };
+    let body = format!(
+        r##"read -r line
+exec 3<&0
+( cat <&3 >/dev/null; if [ -e '{ended}' ]; then echo held > '{seen}'; else echo early > '{seen}'; fi ) &
+printf '%s\n' '{init}'
+printf '%s\n' '{{"type":"system","subtype":"background_tasks_changed","tasks":[{{"task_id":"bx1","run_id":"r","task_type":"local_bash","description":"Completion marker after 25-second sleep"}}],"uuid":"u1","session_id":"s-1362"}}'
+printf '%s\n' '{{"type":"system","subtype":"task_started","task_id":"bx1","tool_use_id":"toolu_M","description":"Completion marker after 25-second sleep","is_backgrounded":true,"task_type":"local_bash"}}'
+printf '%s\n' '{first}'
+sleep 1
+touch '{ended}'
+printf '%s\n' '{{"type":"system","subtype":"task_notification","task_id":"bx1","status":"completed","summary":"stream ended","session_id":"s-1362"}}'
+printf '%s\n' '{{"type":"system","subtype":"background_tasks_changed","tasks":[],"uuid":"u2","session_id":"s-1362"}}'
+printf '%s\n' '{init}'
+printf '%s\n' '{second}'
+wait
+"##,
+        ended = ended.display(),
+        seen = seen.display(),
+        first = result("STARTED"),
+        second = result("FINISHED"),
+    );
+    let mut s = AgentSpec::new(&dir);
+    s.binary = stand_in(&dir, &body);
+    let agent = ClaudeCodeAgent::new(s);
+    let cancel = CancellationToken::new();
+    let mut inits = 0;
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(20),
+        agent.run_turn("go", &cancel, &mut |e| {
+            if matches!(e, TurnEvent::AgentInit { .. }) {
+                inits += 1;
+            }
+        }),
+    )
+    .await
+    .expect("the process ended once the command was gone")
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&seen).unwrap_or_default().trim(),
+        "held",
+        "the stdin stayed open past the first result"
+    );
+    assert_eq!(inits, 2, "the turn ran on through the woken command");
+    assert_eq!(outcome.session_id.as_deref(), Some("s-1362"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

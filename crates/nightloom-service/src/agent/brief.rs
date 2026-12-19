@@ -3195,6 +3195,13 @@ fn decide_holding_unheld(
     {
         return HookReply::deny(super::wait_guard::REFUSED.into());
     }
+    // Item 1362: a timer tool lives only in the CLI's process, which ends
+    // with the reply here — refused for every thread, pointed at
+    // `<continue-later>`, Nightloom's own timer, which survives compaction.
+    if input.hook_event_name != PROMPT_EVENT && super::wait_guard::dies_with_turn(&input.tool_name)
+    {
+        return HookReply::deny(super::wait_guard::TIMER_REFUSED.into());
+    }
     // The caps first, before the brief: a torn brief must not lift them.
     // The claims are under a file lock, since the turn's hooks run at once.
     // Order (backlog 165): the window (a stop needs no count), the turn's
@@ -3824,6 +3831,52 @@ pub fn run_hook(args: &[String]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Item 1362: a timer tool dies with the turn's process here (measured:
+    /// a `ScheduleWakeup` never fired once the stdin closed at the reply),
+    /// so every thread's call is refused in words that name
+    /// `<continue-later>`; a `Monitor` and a background command, which keep
+    /// the process and the turn open, pass.
+    #[test]
+    fn a_timer_tool_is_refused_and_pointed_at_continue_later() {
+        let dir = std::env::temp_dir().join(format!("nightloom-1362-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let call = |tool: &str, input: serde_json::Value, agent: Option<&str>| {
+            let mut v = serde_json::json!({"session_id":"s1","hook_event_name":"PreToolUse",
+                "tool_name":tool,"tool_input":input});
+            if let Some(a) = agent {
+                v["agent_id"] = a.into();
+            }
+            super::decide_with(&dir, &v.to_string(), None)
+        };
+        let wake = serde_json::json!({"delaySeconds":60,"prompt":"WOKE-UP","reason":"r"});
+        let cron = serde_json::json!({"cron":"*/5 * * * *","prompt":"check","recurring":true});
+        for r in [
+            call("ScheduleWakeup", wake.clone(), None),
+            call("ScheduleWakeup", wake, Some("agent-1")),
+            call("CronCreate", cron, None),
+        ] {
+            assert_eq!(r.decision(), "deny");
+            assert_eq!(r.reason(), Some(super::super::wait_guard::TIMER_REFUSED));
+            assert!(r.reason().unwrap().contains("<continue-later at="));
+        }
+        for passes in [
+            call(
+                "Monitor",
+                serde_json::json!({"command":"sleep 25; echo done","description":"d"}),
+                None,
+            ),
+            call(
+                "Bash",
+                serde_json::json!({"command":"sleep 540","run_in_background":true}),
+                None,
+            ),
+            call("CronDelete", serde_json::json!({"id":"c1"}), None),
+        ] {
+            assert_ne!(passes.decision(), "deny", "{:?}", passes.reason());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Item 1333: the main thread's foreground long wait is refused in
     /// words that send it to the background; the same call backgrounded,
     /// a short wait, and a subagent's long wait are not.

@@ -1093,6 +1093,12 @@ pub fn decide_under(dir: &Path, home: Option<&Path>, stdin_json: &str, side: boo
         // CLI's own flow decide is the conservative reading.
         Err(_) => return HookReply::new("ask"),
     };
+    // Item 1362: a timer tool would die with the turn; the brief hook
+    // refuses it, and so does this one, so no card asks him to approve a
+    // call that cannot work.
+    if super::wait_guard::dies_with_turn(&input.tool_name) {
+        return HookReply::deny(super::wait_guard::TIMER_REFUSED.into());
+    }
     // `add_folder`'s own gate (item 613), in every position, before any
     // rule: a standing allow must never grant a folder he did not see.
     if input.tool_name == crate::mcp_server::mcp_name(crate::tools::add_folder::NAME) {
@@ -1319,6 +1325,10 @@ pub fn decide_read_only(
         // Not a call anyone can answer, and this entry replaced a refusal.
         Err(_) => return HookReply::deny(super::connector_writes::REASON.into()),
     };
+    // Item 1362: as in [`decide_under`].
+    if super::wait_guard::dies_with_turn(&input.tool_name) {
+        return HookReply::deny(super::wait_guard::TIMER_REFUSED.into());
+    }
     let blocked = approval_rules::verdict(
         &approval_rules::Places {
             all: home.map(Path::to_path_buf),
@@ -2090,6 +2100,29 @@ mod tests {
             updated_input: None,
             plan_then: None,
             grant: None,
+        }
+    }
+
+    /// Item 1362: a timer tool gets no approval card — it would die with
+    /// the turn's process — in any mode, read-only included; the refusal
+    /// names `<continue-later>`.
+    #[test]
+    fn a_timer_tool_is_refused_without_a_card() {
+        let dir = scratch();
+        for mode in ["default", "plan", "auto", "bypassPermissions"] {
+            for tool in ["ScheduleWakeup", "CronCreate"] {
+                let line = json!({"hook_event_name":"PreToolUse","tool_name":tool,
+                    "tool_input":{"delaySeconds":60,"prompt":"p"},"tool_use_id":"t1",
+                    "permission_mode":mode})
+                .to_string();
+                for r in [
+                    decide(&dir, &line),
+                    decide_read_only(&dir, None, &line, false),
+                ] {
+                    assert_eq!(r.decision(), "deny", "{tool} in {mode}");
+                    assert!(r.reason().unwrap().contains("<continue-later"), "{tool}");
+                }
+            }
         }
     }
 

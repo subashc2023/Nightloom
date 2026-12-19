@@ -23,7 +23,7 @@
  */
 import { dropPendingChange, hearsOthers, pendingRows, type PendingRow } from "./asideNotes.svelte";
 import { asideRecipient } from "./sharedChanges";
-import { activeCompact, compactBlock, compactNow, compactShown, compacting, hasAgentSession, undoCompact } from "./compactCc.svelte";
+import { activeCompact, compactBlock, compactClick, compactShown, compacting, hasAgentSession, undoCompact } from "./compactCc.svelte";
 import { contextOf as usageContext } from "./warmWrap";
 import { invoke } from "@tauri-apps/api/core";
 import { actCap, isCodex, isGemini, isOtherCli, offReason } from "./engineCaps";
@@ -510,27 +510,26 @@ export async function runAct(chat: string, project: string | null, action: ChatA
       // Item 1058: a Claude Code chat gets his Compact (ledger + record); the API engine its own.
       // Item 1121 wave 2 (d): a ChatGPT chat the same command (Codex compacts on OpenAI's server).
       if (app.connection.engine === "claude-code" || isCodex(app.connection.engine)) {
-        const why = compactBlock(
-          { chat, engine: app.connection.engine, mode: chatMode(app.events), busy: app.busy, hasSession: hasAgentSession(app.events) },
-          compacting[chat],
-        );
+        const facts = { chat, engine: app.connection.engine, mode: chatMode(app.events), busy: app.busy, hasSession: hasAgentSession(app.events) };
+        const why = compactBlock(facts, compacting[chat]);
         if (!compactShown({ chat, engine: app.connection.engine, mode: chatMode(app.events) })) {
           throw new Error("Compact is off in incognito chats and in chats that keep no log");
         }
         if (why) throw new Error(why.replace("\n", " "));
         let failed: string | null = null;
-        await compactNow(
-          chat,
+        // Item 1362: the Mac's one click path — a running reply arms "compact when it ends"; armed, it cancels.
+        const did = await compactClick(
+          facts,
           project,
           (t) => (failed = t.startsWith("Compact did not happen") ? t : null),
           // Item 1283: checked after the read, a refused one asked again.
           async () => void (await reloadOpen(chat)),
           "phone",
-          "click",
           isCodex(app.connection.engine),
         );
         if (failed) throw new Error(failed);
-        return reply();
+        // Item 1362: the phone's words follow what the Mac did (remote/compactPhone1362.ts).
+        return did === "armed" || did === "cancelled" ? { ...reply(), note: did } : reply();
       }
       await attempt("compact the chat", () => compactSession());
       return reply();

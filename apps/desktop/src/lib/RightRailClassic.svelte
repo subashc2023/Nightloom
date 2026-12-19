@@ -131,7 +131,7 @@
             disabled={!!T.ccBlock}
             aria-busy={T.ccRunning}
             use:tip={T.ccTip}
-            onclick={() => T.compact()}>{T.aside ? (T.ccRunning ? "Compacting the chat…" : "Compact the chat") : T.ccLabel}</button
+            onclick={() => T.compact()}>{T.aside ? (T.ccRunning ? "Compacting the chat…" : T.ccWaiting ? "Compacts the chat when it ends" : T.ccWaits ? "Compact the chat when it ends" : "Compact the chat") : T.ccLabel}</button
           >
           {#if T.ccLive && !T.ccRunning}
             <button

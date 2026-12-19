@@ -10,7 +10,7 @@ import { reloadOpen } from "../state/sessions.svelte";
 import { figuresOf, trackOpenChatFigures } from "../chatFigures.svelte";
 import { modelName, spenderName, stackParts, type ScopedLimits, type SessionFigures } from "../usageFigures";
 import { handOffNow } from "../manualHandoff.svelte";
-import { activeCompact, compactBlock, compactLabel, compactNow, compactShown, compacting, hasAgentSession, undoCompact, compactTip, UNDO_TIP, CODEX_UNDO_TIP } from "../compactCc.svelte";
+import { activeCompact, compactBlock, compactClick, compactLabel, compactShown, compactTipFor, compactWaits, compacting, hasAgentSession, undoCompact, UNDO_TIP, CODEX_UNDO_TIP } from "../compactCc.svelte";
 import { autoCompactDefaults, autoCompactNever, loadAutoCompactDefault, loadNever, setNever, startAutoCompactNotices } from "../autoCompact.svelte";
 import { NEVER_LABEL, asideCompacts, asideFloorModel, compactLine, compactMark, floorForModel, neverTip, undoGoesTo, undoLabel, undoTip } from "../autoCompact";
 import { touchedUntil } from "../keepWarm";
@@ -403,7 +403,8 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
   function compact(): void {
     const chat = ccChat;
     if (!chat || ccBlock) return;
-    void compactNow(chat, app.project?.id ?? null, (t) => addToast(t), reloadIfOpen(chat), aside ? "aside" : "mac", "click", app.connection?.engine === "codex");
+    // Item 1362: a running reply arms it ("Compact when it ends"); armed, the click cancels.
+    void compactClick(ccFacts, app.project?.id ?? null, (t) => addToast(t), reloadIfOpen(chat), aside ? "aside" : "mac", app.connection?.engine === "codex");
   }
   // Item 1063: "Never auto-compact this chat", read from Rust each time the column shows a chat.
   const ccNever = $derived(ccChat ? (autoCompactNever[ccChat] ?? null) : null);
@@ -466,10 +467,17 @@ export function rightRailLogic(props: () => RightRailLogicProps) {
       return ccState?.stage === "running";
     },
     get ccLabel() {
-      return compactLabel(ccState);
+      return compactLabel(ccState, compactWaits(ccFacts, ccState));
+    },
+    /** Item 1362: armed, or a running reply would arm it — the aside column's words say so too. */
+    get ccWaiting() {
+      return ccState?.stage === "waiting";
+    },
+    get ccWaits() {
+      return compactWaits(ccFacts, ccState);
     },
     get ccTip() {
-      return ccBlock ?? compactTip(app.connection?.engine);
+      return compactTipFor(ccFacts, ccState);
     },
     get ccLive() {
       return ccLive;
